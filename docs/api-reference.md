@@ -4336,6 +4336,21 @@ MCP-exposed).
 
 - /api/admin/ai/providers/{name}/key
 
+### `/api/admin/session-analysis/sensitivity/provider-key` — the sensitivity HTTP provider's token
+
+The bearer token Agnes sends to the session sensitivity HTTP provider
+(`session_analysis.sensitivity.provider: http`): admin-only, write-only vault secret (writes need a
+super admin while super admin mode is on). Every method answers `404 session_sensitivity_disabled`
+while the `session_sensitivity` switch is off. `GET` → `{set, configured}` (presence only;
+`configured` says whether the provider is `http`), `PUT {value}` → `204` (`422` empty, `409
+vault_key_not_configured` or `vault_key_invalid`), `DELETE` → `204`. The provider reads the row on
+every call. The value is never returned or audited (`sensitivity.provider_key.update`,
+`sensitivity.provider_key.read`). CLI: `agnes admin sensitivity-key status|set|clear` (`set` reads the
+token from a hidden prompt or one line of stdin, never argv); no MCP tool (vault writes are never
+MCP-exposed).
+
+- /api/admin/session-analysis/sensitivity/provider-key
+
 ### `/api/admin/ai/chat-gateway/key` — the chat LLM gateway's key
 
 The key chat sends to its LLM gateway when `chat.llm.provider` is `gateway` (see

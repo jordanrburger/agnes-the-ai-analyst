@@ -451,6 +451,16 @@ CATALOG: dict[str, AuditEvent] = {
     "ai.key.update": AuditEvent(
         "ai.key.update", "mutation", "The AI key saved from the admin page was set or removed."
     ),
+    "sensitivity.provider_key.update": AuditEvent(
+        "sensitivity.provider_key.update",
+        "mutation",
+        "The session sensitivity HTTP provider's token was set or removed.",
+    ),
+    "sensitivity.provider_key.read": AuditEvent(
+        "sensitivity.provider_key.read",
+        "read",
+        "Whether the session sensitivity HTTP provider's token is saved was read.",
+    ),
     "ai.key.read": AuditEvent("ai.key.read", "read", "Whether an AI key is saved from the admin page was read."),
     "chat.context_cleared": AuditEvent(
         "chat.context_cleared",

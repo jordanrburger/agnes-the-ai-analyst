@@ -8,6 +8,7 @@ from cli.client import api_delete, api_get, api_patch, api_post, api_put, error_
 from cli.commands.admin_activity import activity_app
 from cli.commands.admin_agents import admin_agents_app
 from cli.commands.admin_ai_key import admin_ai_key_app
+from cli.commands.admin_sensitivity_key import admin_sensitivity_key_app
 from cli.commands.admin_analytics import analytics_app as admin_analytics_app
 from cli.commands.admin_artifact_guests import admin_artifact_guests_app
 from cli.commands.admin_artifacts import admin_artifacts_app
@@ -254,6 +255,12 @@ admin_app.add_typer(
     admin_ai_key_app,
     name="ai-key",
     help="Manage the AI features' key, kept in the server's vault.",
+    rich_help_panel=_SECTION_AI,
+)
+admin_app.add_typer(
+    admin_sensitivity_key_app,
+    name="sensitivity-key",
+    help="Manage the session sensitivity HTTP provider's token, kept in the server's vault.",
     rich_help_panel=_SECTION_AI,
 )
 admin_app.add_typer(

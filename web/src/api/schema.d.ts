@@ -5599,6 +5599,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/session-analysis/sensitivity/provider-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["provider_key_status_api_admin_session_analysis_sensitivity_provider_key_get"];
+        put: operations["set_provider_key_api_admin_session_analysis_sensitivity_provider_key_put"];
+        post?: never;
+        delete: operations["remove_provider_key_api_admin_session_analysis_sensitivity_provider_key_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/session-analysis/sensitivity/{source}/{thread_id}/override": {
         parameters: {
             query?: never;
@@ -42207,9 +42223,8 @@ export interface components {
             canonical_id: string;
             merged_id: string;
         };
-        ProviderKeyStatus: {
-            configured: boolean;
-            set: boolean;
+        ProviderKeyBody: {
+            value: string;
         };
         PublishFileBody: {
             content_system?: string | null;
@@ -49784,6 +49799,10 @@ export interface components {
             expires_at: string | null;
             token: string;
         };
+        app__api__admin_ai_key__ProviderKeyStatus: {
+            configured: boolean;
+            set: boolean;
+        };
         app__api__admin_dashboard__SetupStep: {
             aside?: components["schemas"]["SetupStepLink"] | null;
             cta: string;
@@ -49804,6 +49823,10 @@ export interface components {
         };
         app__api__admin_mcp__SecretBody: {
             value: string;
+        };
+        app__api__admin_sensitivity_provider_key__ProviderKeyStatus: {
+            configured: boolean;
+            set: boolean;
         };
         app__api__admin_source_connections__SecretBody: {
             kind: string;
@@ -51994,7 +52017,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ProviderKeyStatus"];
+                    "application/json": components["schemas"]["app__api__admin_ai_key__ProviderKeyStatus"];
                 };
             };
             401: {
@@ -69030,6 +69053,129 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["SensitivityReport"];
                 };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    provider_key_status_api_admin_session_analysis_sensitivity_provider_key_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["app__api__admin_sensitivity_provider_key__ProviderKeyStatus"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_provider_key_api_admin_session_analysis_sensitivity_provider_key_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderKeyBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_provider_key_api_admin_session_analysis_sensitivity_provider_key_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             401: {
                 headers: {

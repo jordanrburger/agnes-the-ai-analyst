@@ -146,6 +146,8 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/store/submissions/{submission_id}/rescan": "store.submission.rescan",
     "POST /api/admin/store/submissions/{submission_id}/retry": "store.submission.retry",
     "PUT /api/admin/registry/{table_id}": "update_table",
+    "PUT /api/admin/session-analysis/sensitivity/provider-key": "sensitivity.provider_key.update",
+    "DELETE /api/admin/session-analysis/sensitivity/provider-key": "sensitivity.provider_key.update",
     "PUT /api/admin/ai/key": "ai.key.update",
     "DELETE /api/admin/ai/key": "ai.key.update",
     "PUT /api/admin/ai/providers/{name}/key": "ai.key.update",
@@ -1893,6 +1895,7 @@ READ_POSTURE: dict[str, str] = {
     # `split-plan` above; same disclosure class (folder counts, never
     # document content).
     "GET /api/admin/sharepoint/connections/{connection_id}/shard-plan": "sharepoint_connection.shard_plan_read",
+    "GET /api/admin/session-analysis/sensitivity/provider-key": "sensitivity.provider_key.read",
     "GET /api/admin/ai/key": "ai.key.read",
     "GET /api/admin/ai/providers/{name}/key": "ai.key.read",
     "GET /api/admin/ai/chat-gateway/key": "ai.key.read",

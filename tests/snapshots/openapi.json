@@ -108802,23 +108802,17 @@
         "title": "ProposedOrganisationMerge",
         "type": "object"
       },
-      "ProviderKeyStatus": {
-        "description": "Whether a named provider's key is saved, and whether `ai.providers` names it. Never the key itself.",
+      "ProviderKeyBody": {
         "properties": {
-          "configured": {
-            "title": "Configured",
-            "type": "boolean"
-          },
-          "set": {
-            "title": "Set",
-            "type": "boolean"
+          "value": {
+            "title": "Value",
+            "type": "string"
           }
         },
         "required": [
-          "set",
-          "configured"
+          "value"
         ],
-        "title": "ProviderKeyStatus",
+        "title": "ProviderKeyBody",
         "type": "object"
       },
       "PublishFileBody": {
@@ -159450,6 +159444,25 @@
         "title": "_TokenResponse",
         "type": "object"
       },
+      "app__api__admin_ai_key__ProviderKeyStatus": {
+        "description": "Whether a named provider's key is saved, and whether `ai.providers` names it. Never the key itself.",
+        "properties": {
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "set": {
+            "title": "Set",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "set",
+          "configured"
+        ],
+        "title": "ProviderKeyStatus",
+        "type": "object"
+      },
       "app__api__admin_dashboard__SetupStep": {
         "properties": {
           "aside": {
@@ -159567,6 +159580,25 @@
           "value"
         ],
         "title": "SecretBody",
+        "type": "object"
+      },
+      "app__api__admin_sensitivity_provider_key__ProviderKeyStatus": {
+        "description": "Whether the HTTP provider's bearer token is saved, and whether `session_analysis.sensitivity.provider` is\n`http`. Never the token itself.",
+        "properties": {
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "set": {
+            "title": "Set",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "set",
+          "configured"
+        ],
+        "title": "ProviderKeyStatus",
         "type": "object"
       },
       "app__api__admin_source_connections__SecretBody": {
@@ -163961,7 +163993,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProviderKeyStatus"
+                  "$ref": "#/components/schemas/app__api__admin_ai_key__ProviderKeyStatus"
                 }
               }
             },
@@ -190196,6 +190228,166 @@
           }
         },
         "summary": "Sensitivity Report",
+        "tags": [
+          "admin-session-analysis"
+        ]
+      }
+    },
+    "/api/admin/session-analysis/sensitivity/provider-key": {
+      "delete": {
+        "description": "Remove the HTTP provider's bearer token. Ratings through the HTTP provider fail until a token is set\nagain. Only while the session_sensitivity switch is on.",
+        "operationId": "remove_provider_key_api_admin_session_analysis_sensitivity_provider_key_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Provider Key",
+        "tags": [
+          "admin-session-analysis"
+        ]
+      },
+      "get": {
+        "description": "Whether the sensitivity HTTP provider has its bearer token saved. Only while the session_sensitivity\nswitch is on.",
+        "operationId": "provider_key_status_api_admin_session_analysis_sensitivity_provider_key_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/app__api__admin_sensitivity_provider_key__ProviderKeyStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Provider Key Status",
+        "tags": [
+          "admin-session-analysis"
+        ]
+      },
+      "put": {
+        "description": "Store the bearer token the sensitivity HTTP provider is called with. The provider reads it on its next\ncall. Only while the session_sensitivity switch is on.",
+        "operationId": "set_provider_key_api_admin_session_analysis_sensitivity_provider_key_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProviderKeyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Provider Key",
         "tags": [
           "admin-session-analysis"
         ]
