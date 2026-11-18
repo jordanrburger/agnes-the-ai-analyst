@@ -455,38 +455,31 @@ def _release_connection_on_detach(dbapi_connection, connection_record) -> None:
 _statement_deadline: contextvars.ContextVar[float | None] = contextvars.ContextVar(
     "agnes_pg_statement_deadline", default=None
 )
-
-
-@contextlib.contextmanager
-def bounded_statements(timeout_ms: int) -> Iterator[None]:
-    outer = _statement_deadline.get()
-    deadline = outer
-    if int(timeout_ms) > 0:
-        own = time.monotonic() + int(timeout_ms) / 1000
-        deadline = own if outer is None else min(own, outer)
-    token = _statement_deadline.set(deadline)
-    try:
-        yield
-    finally:
-        _statement_deadline.reset(token)
-
-
 _statement_cap_ms: contextvars.ContextVar[int | None] = contextvars.ContextVar(
     "agnes_pg_statement_cap_ms", default=None
 )
 
 
 @contextlib.contextmanager
-def capped_statements(timeout_ms: int) -> Iterator[None]:
-    outer = _statement_cap_ms.get()
-    cap = outer
-    if int(timeout_ms) > 0:
-        cap = int(timeout_ms) if outer is None else min(int(timeout_ms), outer)
-    token = _statement_cap_ms.set(cap)
+def _narrowed(var: contextvars.ContextVar[Any], own: float | None) -> Iterator[None]:
+    token = var.set(min((v for v in (var.get(), own) if v is not None), default=None))
     try:
         yield
     finally:
-        _statement_cap_ms.reset(token)
+        var.reset(token)
+
+
+@contextlib.contextmanager
+def bounded_statements(timeout_ms: int) -> Iterator[None]:
+    own = time.monotonic() + int(timeout_ms) / 1000 if int(timeout_ms) > 0 else None
+    with _narrowed(_statement_deadline, own):
+        yield
+
+
+@contextlib.contextmanager
+def capped_statements(timeout_ms: int) -> Iterator[None]:
+    with _narrowed(_statement_cap_ms, int(timeout_ms) if int(timeout_ms) > 0 else None):
+        yield
 
 
 def statement_budget_ms() -> int | None:
