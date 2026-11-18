@@ -188,6 +188,7 @@ do:
 - A step can list only hosts the agent itself may reach. The agent's owner sets those in the agent's settings
   (**Run limits**, **Internet access**), and your administrator decides which hosts any agent may ask for. Readiness
   tells you when a host is not allowed.
+- A step lists at most 20 websites.
 - A step without `egress_allow` reaches no website at all, also when its agent may reach some.
 - `sandbox: {network: none}` also means no website, even with a list.
 
@@ -442,6 +443,10 @@ or "create a ticket" in a helpdesk, even when the workflow has no ready-made act
   other tool is a change, so use `tool.write`.
 - **Changes need an approval.** Every `tool.write` step needs `approval: agent(...)` or `approval: person(...)`.
   The approval shows the connection, the tool and exactly what is sent.
+- **A workflow that reads with a tool needs a person on its writes.** What a tool returns can come from anyone and
+  may try to tell an agent what to do, like a web page. So once a workflow reads with `tool.read` or lets an agent
+  step call a connection's tool, every step that writes outside it needs a person's approval (`approval: person`);
+  an agent's approval is not enough.
 - **If the tool changes.** When an administrator changes the tool's inputs, or whether it counts as a change, the
   workflow stops before calling it and the Readiness tab says so; check the step and activate again.
 - **If the tool doesn't answer.** A change that times out after it may have happened is marked "Not sure it was

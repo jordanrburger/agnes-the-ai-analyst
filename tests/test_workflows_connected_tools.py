@@ -199,3 +199,29 @@ def test_readiness_names_an_agent_that_may_not_use_its_step_tool(monkeypatch, ag
     monkeypatch.setattr(mcp_policy, "agent_tool_policy", lambda agent_id: policy)
     found = rights.agent_tool_gap("u1", "reader", "t_list")
     assert (found is None) if gap is None else (gap in found)
+
+
+def _publish(approval):
+    return {
+        "publish": {
+            "call": "artifact.update",
+            "input": {"artifact": "$bindings.report", "markdown": "Accounts reviewed"},
+            "approval": approval,
+        }
+    }
+
+
+@pytest.mark.parametrize(
+    "definition",
+    [_definition(), _agent_definition(["$bindings.crm.list_accounts"])],
+    ids=["tool-read-step", "agent-connected-tool"],
+)
+def test_an_outside_write_after_a_connection_read_needs_a_persons_approval(definition):
+    definition = copy.deepcopy(definition)
+    definition["bindings"]["report"] = {"artifact": "accounts-report"}
+    definition["do"] = [step for step in definition["do"] if "ticket" not in step]
+    definition["do"].append(_publish("none"))
+    assert [i.code for i in validate_definition(definition).errors] == ["outside_write_needs_person"]
+    definition["do"][-1] = _publish("person")
+    result = validate_definition(definition)
+    assert result.valid, [i.public() for i in result.errors]

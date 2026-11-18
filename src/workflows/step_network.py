@@ -4,7 +4,10 @@ import json
 import re
 import time
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from typing import Any
+
+from services.apps_runner.step_network import MAX_LEASE_SECONDS
 
 WEB_HOSTS_ENV = "AGNES_STEP_WEB_HOSTS"
 WEB_TOOL = "mcp__agnes__web_fetch"
@@ -29,10 +32,20 @@ def narrow_hosts(hosts: list[str] | tuple[str, ...], current: Mapping[str, Any] 
     return sorted(h for h in hosts if h in held)
 
 
-def lease(hosts: list[str] | tuple[str, ...], profile: Mapping[str, Any] | None, *, now: float | None = None) -> dict:
+def lease(
+    hosts: list[str] | tuple[str, ...],
+    profile: Mapping[str, Any] | None,
+    *,
+    started_at: datetime | None = None,
+    now: float | None = None,
+) -> dict:
     minutes = (profile or {}).get("max_run_minutes") or DEFAULT_LEASE_MINUTES
-    start = time.time() if now is None else now
-    return {"hosts": list(hosts), "expires_at": start + 60 * int(minutes)}
+    current = time.time() if now is None else now
+    start = current
+    if isinstance(started_at, datetime):
+        aware = started_at if started_at.tzinfo is not None else started_at.replace(tzinfo=UTC)
+        start = min(aware.timestamp(), current)
+    return {"hosts": list(hosts), "expires_at": start + min(60 * int(minutes), MAX_LEASE_SECONDS)}
 
 
 def web_hosts_env(hosts: list[str] | tuple[str, ...]) -> dict[str, str]:

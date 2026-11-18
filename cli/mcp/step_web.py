@@ -150,16 +150,14 @@ def fetch(url: str, hosts: list[str], *, client: httpx.Client | None = None) -> 
                             raise ToolError(f"the page answered {response.status_code} without a new address")
                         current = check_url(urljoin(current, location), hosts)
                         continue
-                    if response.status_code == 403 and response.headers.get("content-type", "").startswith(
-                        "text/plain"
-                    ):
-                        body = response.read()[:300].decode("utf-8", "replace")
-                        if body.startswith("egress denied:"):
-                            raise refused(body.strip())
                     content_type = response.headers.get("content-type", "").split(";")[0].strip().lower()
                     if content_type not in ALLOWED_TYPES:
                         raise ToolError(f"the page is {content_type or 'of an unknown type'}, not text, HTML or JSON")
                     raw = _read(response)
+                    if response.status_code == 403 and content_type == "text/plain":
+                        denial = raw[:300].decode("utf-8", "replace")
+                        if denial.startswith("egress denied:"):
+                            raise refused(denial.strip())
                     encoding = response.encoding or "utf-8"
                     title, text = page_text(content_type, raw.decode(encoding, "replace"))
                     return {

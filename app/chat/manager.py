@@ -7715,7 +7715,9 @@ class ChatManager:
 
             step_claim = claim_from_session(session)
             if step_claim is not None:
-                step_net = _step_network.lease(step_claim.network, step_claim.profile)
+                step_net = _step_network.lease(
+                    step_claim.network, step_claim.profile, started_at=getattr(session, "started_at", None)
+                )
                 env.update(_step_network.web_hosts_env(step_claim.network))
             if step_claim is not None:
                 exec_profile = step_claim.profile

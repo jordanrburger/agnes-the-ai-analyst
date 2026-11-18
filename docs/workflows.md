@@ -360,7 +360,10 @@ email, with the owner's acknowledgement like any other source; they may not reac
 channel, a Linear issue or a Jira project. Because page text can try to steer an agent, a workflow that contains a
 `web.fetch` (or a nested workflow that does) must give every outside write an unconditional `person` approval: `agent` and
 `agent ... or person ...` do not count, including inside nested workflows, switches, forks and loops
-(`web_write_needs_person`). `agent.start` is not an outside write.
+(`web_write_needs_person`). `agent.start` is not an outside write. The same rule covers a connection's tools, whose
+answers are just as unchecked: a `tool.read` step, an agent step listing `$bindings.<connection>.<tool>`, or a nested
+workflow with either, makes every outside write need a person (`outside_write_needs_person` when no web page is read).
+Reviewed read contracts (`linear.read_*`, `email.find_replies`, the `agnes.*` reads) do not trigger it.
 
 ## Contracts of the data model
 
@@ -599,7 +602,9 @@ operator caps with `agents.execution.allowed_egress_hosts`. At launch the execut
 limits the authority returned and stores it in the step claim (`network`); at dispatch the worker intersects it again
 with the agent's current profile, so a host the agent or the operator withdrew is gone before the sandbox starts. A
 step without a list, or with `sandbox: {network: none}`, gets an empty list: no internet. Hosts are DNS names, a `*.`
-prefix covers subdomains but not the bare name.
+prefix covers subdomains but not the bare name. A step lists at most 20 hosts, the sidecar's own limit
+(`services/apps_runner/step_network.MAX_HOSTS`, which the validator reads), so a step that saves can always start;
+more is `too_many_egress_hosts` at save.
 
 **How it is enforced, per attempt.** The chat manager passes the claim's list and a lease end to
 `DockerSandboxProvider.spawn(step_network=...)`. The apps-runner sidecar (`services/apps_runner/step_network.py`), the
@@ -611,7 +616,17 @@ only process holding the Docker socket, then creates for that one sandbox:
   attached to that network and to `chat.docker_network`. It allows the listed hosts on ports 80 and 443 with the
   post-resolution address check (private, loopback and metadata ranges refused), plus exactly the `host:port` of
   `AGNES_SERVER`, the only private address it lets through, so the in-sandbox relay still reaches Agnes. It runs as
-  `nobody`, read-only, with no capabilities, 64 MB and a quarter of a CPU;
+  `nobody`, read-only, with no capabilities, 64 MB and a quarter of a CPU. It answers only clients from
+  `<sandbox>-net`: the sidecar passes that network's subnet in `STEP_EGRESS_CLIENT_NETWORKS`, and a connection from
+  any other address, such as one from `chat.docker_network` (which the proxy joins as its route out), is closed
+  before a byte is read. It still listens on every interface, because its address on `<sandbox>-net` is assigned only
+  when it starts, and pinning one would need a subnet the sidecar picks itself.
+  It also binds each request to the name it was opened for, so an allowed name cannot front another site behind the
+  same CDN or ingress: a `CONNECT` tunnel must open with a TLS ClientHello whose server name (SNI) is the `CONNECT`
+  host (no SNI for an address), plain bytes are tunnelled only to the Agnes address, and then the first request's
+  `Host` must name it; a plain `http://` request needs exactly one `Host` header naming the requested host. Later
+  requests on a kept-alive plain tunnel to the Agnes address are not parsed; plain HTTP there reaches the app itself,
+  not a shared ingress;
 - the sandbox itself on `<sandbox>-net` only, with `HTTP(S)_PROXY` pointing at that proxy and `NO_PROXY` loopback only.
   A program that ignores the proxy settings has no route at all.
 
@@ -619,9 +634,12 @@ only process holding the Docker socket, then creates for that one sandbox:
 answered, failed or was cancelled), the chat manager kills it as soon as the bound turn is settled instead of pausing
 it, and removing the sandbox removes its proxy and its network in the same sidecar call (measured locally: gone
 within a second of the run ending, 1.8 s after a cancel). The proxy also carries a lease end (`max_run_minutes` of the
-step's limits, 120 minutes when there is none): at that time it refuses new connections, closes the open ones and
-exits, so a sandbox that outlives its removal has no network either. Leftover proxies and empty step networks are
-swept on the next confined spawn.
+step's limits, 120 minutes when there is none, never more than the sidecar's 24 hours), counted from when the step's
+session started, so a sandbox started again for the same attempt keeps the first end and one started after it is
+refused: at that time it refuses new connections, closes the open ones and
+exits, so a sandbox that outlives its removal has no network either. Leftover proxies and empty step networks of the
+same instance (label `agnes.instance`) are swept on the next confined spawn; another instance on the same Docker
+daemon keeps its own.
 
 **Failure is closed.** Readiness probes the sidecar (`GET /sandboxes/<probe>/status`, 3 seconds) and is red
 `step_network_unavailable` (an operator fix) when it does not answer or does not report the `step_network`
@@ -633,8 +651,9 @@ even when the agent has one; it runs in a docker sandbox.
 **Reading pages.** A step with a non-empty list gets one more tool in its `agnes mcp` server: `web_fetch(url)`
 (`cli/mcp/step_web.py`), registered only in a confined workflow-step session. It reads one page with `GET` through the
 step's proxy: `http` or `https` on the default ports, no user info, no cookies, redirects re-checked (at most 5), HTML,
-text or JSON only, at most 2 MB, title plus the first 20,000 characters of text, marked as untrusted. A host outside the
-list, or a connection the proxy refuses, is answered with an `egress_refused:` error; the chat manager latches that
+text or JSON only, at most 2 MB, title plus the first 20,000 characters of text, marked as untrusted. A site's own error page,
+a plain-text 403 included, comes back as the page with its status; only the proxy's own `egress denied:` answer counts
+as a refusal. A host outside the list, or a connection the proxy refuses, is answered with an `egress_refused:` error; the chat manager latches that
 result as the step refusal `egress_refused`, so the attempt fails like any other refused tool.
 
 **Validation and disclosure.** A step with a non-empty `egress_allow` makes the workflow one that reads web pages:

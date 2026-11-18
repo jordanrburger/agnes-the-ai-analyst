@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import copy
+from types import SimpleNamespace
 
 import pytest
 
+from src.workflows import definition_view as view
 from src.workflows.actions import common
 from src.workflows.actions.errors import ActionRefused
 from src.workflows.actions.recipients import normalise
@@ -160,3 +162,78 @@ def test_a_send_may_only_address_someone_on_the_approved_list(monkeypatch):
     assert refused.value.code == "recipient_not_approved"
     monkeypatch.setattr("src.workflows.actions.recipients.approved_addresses", lambda ctx, raw, field: None)
     assert common.data_recipient(None, "$debtor.email", "email", "ann@example.com") is None
+
+
+def _recipients(sql):
+    return {
+        "call": "agnes.recipients",
+        "input": {"sql": sql, "key": "id", "email": "email", "name": "name", "max": 50},
+        "approval": "person($bindings.sender_person)",
+    }
+
+
+def _loop(name, source, send):
+    return {
+        name: {
+            "for": {
+                "in": f"${source}.output.recipients",
+                "as": "item",
+                "max_iterations": 50,
+                "do": [
+                    {
+                        send: {
+                            "call": "email.send",
+                            "input": {"to": ["$item.email"], "subject": "Hello", "body": "Hello $item.name"},
+                            "approval": "agent($bindings.reviewer)",
+                            "dedupe_by": "$item.key",
+                        }
+                    }
+                ],
+            }
+        }
+    }
+
+
+def test_sequential_loops_reusing_item_each_send_to_their_own_approved_list(monkeypatch):
+    definition = _definition()
+    definition["do"] = [
+        {"prospects": _recipients("SELECT id, name, email FROM prospects")},
+        {"customers": _recipients("SELECT id, name, email FROM customers")},
+        _loop("each_prospect", "prospects", "send_prospect"),
+        _loop("each_customer", "customers", "send_customer"),
+    ]
+    result = validate_definition(definition)
+    assert result.valid, [i.public() for i in result.errors]
+    assert view.step_destinations(definition, "send_prospect", "email.send") == {"data:prospects"}
+    assert view.step_destinations(definition, "send_customer", "email.send") == {"data:customers"}
+
+    rows = [
+        {
+            "run_id": "r1",
+            "step_path": "prospects",
+            "state": "succeeded",
+            "output": {"recipients": [{"email": "ann@example.com"}]},
+        },
+        {
+            "run_id": "r1",
+            "step_path": "customers",
+            "state": "succeeded",
+            "output": {"recipients": [{"email": "bob@example.com"}]},
+        },
+    ]
+
+    class _Repo:
+        def steps_for_root(self, root_run_id):
+            return rows
+
+    monkeypatch.setattr("src.workflows.actions.disclosure.pinned_definition", lambda ctx: (definition, []))
+    monkeypatch.setattr("src.repositories.workflow_engine_repo", lambda: _Repo())
+
+    def ctx(step):
+        return SimpleNamespace(step_name=step, run_id="r1", root_run_id="r1")
+
+    assert common.data_recipient(ctx("send_prospect"), "$item.email", "email", "ann@example.com") == "prospects"
+    assert common.data_recipient(ctx("send_customer"), "$item.email", "email", "bob@example.com") == "customers"
+    with pytest.raises(ActionRefused) as refused:
+        common.data_recipient(ctx("send_prospect"), "$item.email", "email", "bob@example.com")
+    assert refused.value.code == "recipient_not_approved"
