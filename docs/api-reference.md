@@ -1476,7 +1476,13 @@ job's problems on the same account.
   not check everything. Newly opened problems in one report are sent together
   in one post to the instance alert webhook (`notifications.alert_webhook_url`),
   if set, including when other problems of the job are already open. Repeating
-  or closing problems sends no post. At most 100 problems; `key` matches `[a-z0-9][a-z0-9._:-]{0,99}` and is
+  or closing problems sends no post. *Service problem posts:* each such post is
+  one row of the `service_problem_posts` outbox, tried once at once and then by
+  the worker's `service-problem-posts` job (every minute) with the same body,
+  backing off from 30 seconds up to an hour, at most 8 tries in all (about two
+  hours); a post that never got through is kept as `dead`. A post whose
+  problems were all closed before it got through, or with no alert webhook set
+  any more, is not sent (`discarded`). Finished rows are deleted after 30 days. At most 100 problems; `key` matches `[a-z0-9][a-z0-9._:-]{0,99}` and is
   listed once; `title` is 1-200 characters, `body` up to 500; newlines and tabs
   fold into single spaces, any other control character is refused;
   otherwise `422 service_problem_invalid` and nothing changes. Answers

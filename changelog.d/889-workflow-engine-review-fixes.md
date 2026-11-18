@@ -34,9 +34,13 @@
   migration adds three indexes, and on a table over a million rows it skips
   them and logs the `CREATE INDEX CONCURRENTLY` statement to run off-peak.
 - **Instance workflow alerts reach the alert webhook when the workflow is
-  paused**, also during an outage that was already alerted; the webhook post is
-  retried twice. A run that succeeds after the pause no longer closes the alert
+  paused**, also during an outage that was already alerted. A run that succeeds after the pause no longer closes the alert
   of the still paused workflow, a failure of a run whose version was replaced no
   longer pauses the new version, and a job that reports its own failure is
   shown to admins even when it then exits 0.
+- **An alert post the alert webhook does not take is no longer lost.** Every
+  post of a newly reported service problem or instance workflow alert is kept in
+  an outbox and the worker retries it every minute with backoff, for about two
+  hours, with the same text; it is dropped when its problems were closed in the
+  meantime.
 - **A workflow's failure notice opens the workflow page** instead of the artifact page.

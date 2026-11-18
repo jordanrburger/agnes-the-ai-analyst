@@ -3264,6 +3264,7 @@ JOB_POSTURE: dict[str, str] = {
     "workflow-run": "job.run",
     "workflow-sweep": "job.run",
     "workflow-event-deliveries": "job.run",
+    "service-problem-posts": "job.run",
     "workflow-watch": "job.run",
     "personal-agent-digest": "job.run",
     "personal-agent-deliver": "job.run",
