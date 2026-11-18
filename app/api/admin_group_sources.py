@@ -4,8 +4,9 @@ from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
+from app.api.directory_sync_report import SYNC_REPORT_DESCRIPTION, SyncReport, load_sync_report
 from app.auth.access import require_admin
 from app.auth.group_sources import okta, okta_config, okta_keys
 from app.auth.group_sources.types import AdminGroupReport as DirectoryAdminGroupReport
@@ -80,6 +81,7 @@ class OktaSourceStatus(BaseModel):
     last_failure_at: datetime | None
     last_failure_outcome: str | None
     it_request: str
+    sync_report: SyncReport = Field(description=SYNC_REPORT_DESCRIPTION)
 
 
 class OktaTestGroup(BaseModel):
@@ -191,6 +193,7 @@ def _status() -> OktaSourceStatus:
         vault_ready=can_store_secrets(),
         it_request=_it_request(public, cfg.group_centric),
         okta_memberships=repo.membership_count(okta.SOURCE),
+        sync_report=load_sync_report("okta"),
         **stats,
     )
 
@@ -250,7 +253,7 @@ def admin_group_report(report: DirectoryAdminGroupReport | None, hints: dict[str
 
 @router.get("", response_model=OktaSourceStatus)
 def get_okta_source(user: dict = Depends(require_admin)) -> OktaSourceStatus:
-    """Settings, key presence and health of the Okta group source. Never returns the signing key."""
+    """Settings, key presence and health of the Okta group source, and `sync_report`: `groups` and `people`, each saying in words what works and what does not (`state`, `summary`) and, for a missing permission, which one to grant, where and what does not work until then; `people` is `off` while directory sync is off. Never returns the signing key."""
     status = _status()
     log_safe(user_id=user.get("id"), action="group_source.read", resource=RESOURCE)
     return status

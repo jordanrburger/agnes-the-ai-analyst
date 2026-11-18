@@ -8,6 +8,8 @@ import pytest
 import sqlalchemy as sa
 import yaml
 from cryptography.fernet import Fernet
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat
 from google.auth.exceptions import DefaultCredentialsError, RefreshError, TransportError
 
 from scripts.dev.directory_mocks.state import Mock
@@ -69,31 +71,30 @@ class FakeGoogle:
         self.closed = True
 
 
-def _settings(tmp_path, *, sync=True, okta_mode="user", sources=None) -> None:
+def _settings(tmp_path, *, sync=True, okta_mode="user", sources=None, entra=True, auth=None) -> None:
     from app import instance_config
 
     directory: dict = {"sync": {"enabled": sync}}
     if sources:
         directory["sources"] = sources
-    (tmp_path / "state" / "instance.yaml").write_text(
-        yaml.dump(
-            {
-                "features": {"people": True, "google_group_source": True},
-                "directory": directory,
-                "group_sources": {
-                    "entra": {"enabled": True, "tenant_id": TENANT_ID, "client_id": CLIENT_ID},
-                    "okta": {
-                        "enabled": True,
-                        "domain": OKTA_HOST,
-                        "client_id": OKTA_CLIENT_ID,
-                        "membership_mode": okta_mode,
-                        "group_prefix": "agnes-",
-                    },
-                    "google": {"enabled": True, "subject": "admin@lumen-labs.example", "sa_email": GOOGLE_SA},
-                },
-            }
-        )
-    )
+    settings: dict = {
+        "features": {"people": True, "google_group_source": True},
+        "directory": directory,
+        "group_sources": {
+            "entra": {"enabled": entra, "tenant_id": TENANT_ID, "client_id": CLIENT_ID},
+            "okta": {
+                "enabled": True,
+                "domain": OKTA_HOST,
+                "client_id": OKTA_CLIENT_ID,
+                "membership_mode": okta_mode,
+                "group_prefix": "agnes-",
+            },
+            "google": {"enabled": True, "subject": "admin@lumen-labs.example", "sa_email": GOOGLE_SA},
+        },
+    }
+    if auth:
+        settings["auth"] = auth
+    (tmp_path / "state" / "instance.yaml").write_text(yaml.dump(settings))
     instance_config._instance_config = None
 
 
@@ -123,7 +124,7 @@ def one_sync(tmp_path, monkeypatch, pg_engine):
     group_resync._reset_for_tests()
     person._reset_for_tests()
     google_people.reset_clients()
-    build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+    client, token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
     _settings(tmp_path)
     pem = okta_keys.generate_signing_key()
     system_secrets_repo().upsert(okta_config.VAULT_KEY, pem)
@@ -145,7 +146,15 @@ def one_sync(tmp_path, monkeypatch, pg_engine):
     for user in (alice, bob, carol):
         users_repo().create(id=user["id"], email=user["email"], name=user["email"].split("@")[0].title())
         google_group_sync_state_repo().mark_google_sign_in(user["id"])
-    yield SimpleNamespace(engine=pg_engine, tmp_path=tmp_path, okta=fake, graph=graph, google=google)
+    yield SimpleNamespace(
+        engine=pg_engine,
+        tmp_path=tmp_path,
+        okta=fake,
+        graph=graph,
+        google=google,
+        client=client,
+        auth={"Authorization": f"Bearer {token}"},
+    )
     person._reset_for_tests()
     okta.set_client_factory(None)
     entra.set_client_factory(None)
@@ -594,3 +603,102 @@ def test_a_failed_directory_write_is_recorded_and_groups_still_apply(one_sync, m
     assert _groups(alice["id"], "google_sync")
     assert person.flush()
     assert directory_repo().sync_header("sync:google")["person_error"] == "error"
+
+
+def _sync_row(world, provider: str) -> dict:
+    reply = world.client.get("/api/admin/directory/sync", headers=world.auth)
+    assert reply.status_code == 200, reply.text
+    return next(row for row in reply.json()["providers"] if row["provider"] == provider)
+
+
+def _store_google_key() -> dict:
+    from app.auth.group_sources import google_config
+    from src.repositories import system_secrets_repo
+
+    pem = (
+        rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        .private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption())
+        .decode()
+    )
+    key = {
+        "type": "service_account",
+        "client_email": "keyed@lumen-labs.iam.gserviceaccount.example",
+        "client_id": "104242424242424242424",
+        "private_key": pem,
+        "token_uri": "https://oauth2.googleapis.com/token",
+    }
+    system_secrets_repo().upsert(google_config.VAULT_KEY, json.dumps(key))
+    return key
+
+
+def _drop_google_key() -> None:
+    from app.auth.group_sources import google_config
+    from src.repositories import system_secrets_repo
+
+    system_secrets_repo().delete(google_config.VAULT_KEY)
+
+
+def test_okta_group_mode_without_users_read_reports_people_partial(one_sync):
+    from app.auth.directory_sync import sweep
+
+    _settings(one_sync.tmp_path, okta_mode="group")
+    one_sync.okta.granted_scopes = {"okta.groups.read"}
+    sweep.sweep_provider("okta")
+    okta_row = _sync_row(one_sync, "okta")
+    assert okta_row["people"]["state"] == "partial"
+    assert okta_row["people"]["missing_permission"] == "okta.users.read"
+    assert okta_row["groups"]["state"] == "ok"
+
+
+def test_entra_with_delegated_sign_in_only_reports_people_not_configured(one_sync):
+    _settings(one_sync.tmp_path, entra=False, auth={"sso": {"group_sync_enabled": True}})
+    entra_row = _sync_row(one_sync, "entra")
+    assert entra_row["people"]["state"] == "not_configured"
+    assert (
+        entra_row["people"]["summary"]
+        == "Not configured: add the Entra Group Source app credentials with User.Read.All."
+    )
+    assert (entra_row["groups"]["state"], entra_row["groups"]["summary"]) == ("off", "Switched off.")
+
+
+def test_the_group_source_page_reports_groups_and_people(one_sync):
+    report = one_sync.client.get("/api/admin/group-sources/okta", headers=one_sync.auth).json()["sync_report"]
+    assert (report["groups"]["state"], report["people"]["state"]) == ("ok", "ok")
+    _settings(one_sync.tmp_path, sync=False)
+    report = one_sync.client.get("/api/admin/group-sources/okta", headers=one_sync.auth).json()["sync_report"]
+    assert report["people"]["state"] == "off"
+
+
+def test_google_missing_permission_names_the_service_account_and_where_its_client_id_is(one_sync):
+    from app.auth.directory_sync import permission
+
+    permission.note_missing_permission("google", MISSING_SCOPE["google"])
+    key = _store_google_key()
+    keyed = _sync_row(one_sync, "google")["people"]["where_to_grant"]
+    assert key["client_id"] in keyed and key["client_email"] in keyed
+    _drop_google_key()
+    keyless = _sync_row(one_sync, "google")["people"]["where_to_grant"]
+    assert '"OAuth 2 Client ID"' in keyless and GOOGLE_SA in keyless
+
+
+def test_a_refused_google_signing_is_a_missing_permission_in_the_report_and_the_run(one_sync, monkeypatch):
+    from app.auth import group_sync
+    from app.auth.directory_sync.resync import run_now
+    from src.directory.sync import signing_permission
+
+    _google_world(monkeypatch)
+    monkeypatch.setattr(
+        group_sync,
+        "directory_credentials",
+        lambda subject, sa, key, scope: FakeCredentials("t", TransportError(IAM_REFUSAL)),
+    )
+    granted = signing_permission(GOOGLE_SA)
+    run = run_now("google")["providers"][0]
+    assert run["message"] == f"1 could not be read until {granted.name} is granted: {granted.where_to_grant}."
+    people = _sync_row(one_sync, "google")["people"]
+    assert (people["state"], people["missing_permission"], people["where_to_grant"]) == (
+        "missing_permission",
+        "Service Account Token Creator on the service account itself",
+        granted.where_to_grant,
+    )
+    assert GOOGLE_SA in granted.where_to_grant and GOOGLE_SA in people["provider_message"]

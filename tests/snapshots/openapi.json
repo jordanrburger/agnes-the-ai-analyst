@@ -60361,16 +60361,9 @@
             "description": "Age of the stored change cursor (Entra delta link, Okta last-updated mark); null before the first sweep.",
             "title": "Cursor Age Seconds"
           },
-          "hint": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Hint"
+          "groups": {
+            "$ref": "#/components/schemas/SyncPart",
+            "description": "How group memberships are read from this provider, in words."
           },
           "interval_minutes": {
             "default": 60,
@@ -60454,17 +60447,9 @@
             "description": "When a sweep of this provider last finished without an error.",
             "title": "Last Sweep At"
           },
-          "missing_scope": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The permission to grant, while `scope` is `missing`.",
-            "title": "Missing Scope"
+          "people": {
+            "$ref": "#/components/schemas/SyncPart",
+            "description": "How people's directory profiles are read from this provider, in words."
           },
           "provider": {
             "enum": [
@@ -60473,16 +60458,6 @@
               "google"
             ],
             "title": "Provider",
-            "type": "string"
-          },
-          "scope": {
-            "description": "`missing` when the provider refused the read permission, `ok` after a good read, else `unknown`.",
-            "enum": [
-              "ok",
-              "missing",
-              "unknown"
-            ],
-            "title": "Scope",
             "type": "string"
           },
           "source": {
@@ -60500,7 +60475,8 @@
           "source",
           "label",
           "configured",
-          "scope",
+          "groups",
+          "people",
           "counts"
         ],
         "title": "DirectorySyncProvider",
@@ -63722,6 +63698,10 @@
             "title": "Secret Present",
             "type": "boolean"
           },
+          "sync_report": {
+            "$ref": "#/components/schemas/SyncReport",
+            "description": "Groups and people read from this provider, each in words: what works, what does not and, for a missing permission, which one to grant and where."
+          },
           "tenant_id": {
             "title": "Tenant Id",
             "type": "string"
@@ -63747,7 +63727,8 @@
           "last_success_at",
           "last_failure_at",
           "last_failure_outcome",
-          "it_request"
+          "it_request",
+          "sync_report"
         ],
         "title": "EntraSourceStatus",
         "type": "object"
@@ -72579,6 +72560,10 @@
             "title": "Subject",
             "type": "string"
           },
+          "sync_report": {
+            "$ref": "#/components/schemas/SyncReport",
+            "description": "Groups and people read from this provider, each in words: what works, what does not and, for a missing permission, which one to grant and where."
+          },
           "synced_users": {
             "title": "Synced Users",
             "type": "integer"
@@ -72604,7 +72589,8 @@
           "last_success_at",
           "last_failure_at",
           "last_failure_outcome",
-          "it_request"
+          "it_request",
+          "sync_report"
         ],
         "title": "GoogleSourceStatus",
         "type": "object"
@@ -103172,6 +103158,10 @@
             ],
             "title": "Public Jwk"
           },
+          "sync_report": {
+            "$ref": "#/components/schemas/SyncReport",
+            "description": "Groups and people read from this provider, each in words: what works, what does not and, for a missing permission, which one to grant and where."
+          },
           "vault_ready": {
             "title": "Vault Ready",
             "type": "boolean"
@@ -103196,7 +103186,8 @@
           "last_success_at",
           "last_failure_at",
           "last_failure_outcome",
-          "it_request"
+          "it_request",
+          "sync_report"
         ],
         "title": "OktaSourceStatus",
         "type": "object"
@@ -147115,6 +147106,100 @@
         "title": "SupportSecretsStatus",
         "type": "object"
       },
+      "SyncPart": {
+        "properties": {
+          "missing_permission": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The permission to grant, when one is missing.",
+            "title": "Missing Permission"
+          },
+          "provider_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The provider's own words for the last failure, when it gave any.",
+            "title": "Provider Message"
+          },
+          "state": {
+            "description": "`ok` when it works, `partial` when only part is read, `missing_permission` when the provider refused a permission, `error` when the last read failed, `off` when it is switched off, `not_configured` when it is not set up.",
+            "enum": [
+              "ok",
+              "partial",
+              "missing_permission",
+              "error",
+              "off",
+              "not_configured"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "summary": {
+            "description": "What works and what does not, in words.",
+            "title": "Summary",
+            "type": "string"
+          },
+          "where_to_grant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where in the provider to grant the permission.",
+            "title": "Where To Grant"
+          },
+          "without_it": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What does not work until the permission is granted.",
+            "title": "Without It"
+          }
+        },
+        "required": [
+          "state",
+          "summary"
+        ],
+        "title": "SyncPart",
+        "type": "object"
+      },
+      "SyncReport": {
+        "properties": {
+          "groups": {
+            "$ref": "#/components/schemas/SyncPart",
+            "description": "How group memberships are read from the provider."
+          },
+          "people": {
+            "$ref": "#/components/schemas/SyncPart",
+            "description": "How people's directory profiles are read from the provider."
+          }
+        },
+        "required": [
+          "groups",
+          "people"
+        ],
+        "title": "SyncReport",
+        "type": "object"
+      },
       "SyncSettingsUpdate": {
         "properties": {
           "datasets": {
@@ -178474,7 +178559,7 @@
     },
     "/api/admin/directory/sync": {
       "get": {
-        "description": "The state of directory sync per identity provider, always Microsoft Entra ID, Okta and Google Workspace in that order: whether its Group Source is configured, whether the read permission is granted (`scope`) and, when not, which one to grant (`missing_scope`, with a `hint`), when it last read (`last_run_at`, every attempt) and when a sweep last finished without an error (`last_sweep_at`, with `interval_minutes` between sweeps and the age of the change cursor in `cursor_age_seconds`), the last error code and the provider's own words for it (`last_error`, `last_error_message`), and the counts: people it reported, people it stopped reporting (stale, values kept), people only it knows (owned), people of an import or admin edit it filled an empty field of (filled), people whose provider value differs from what an admin edit or an import holds (shadowed), people it reports as having left who are still inside the grace period (`departures_pending`) and people it lists that could not be paired with one person (`unmatched`). Sync fills only what an admin edit or an import leaves empty. While the People section is off it answers `409 people_disabled`, and while `directory.sync.enabled` is off `409 directory_sync_off`.",
+        "description": "The state of directory sync per identity provider, always Microsoft Entra ID, Okta and Google Workspace in that order: whether its Group Source is configured; `groups` and `people`, each saying in words what works and what does not, with a `state` of `ok`, `partial` (Okta in group mode without okta.users.read: only people in the mirrored groups are read), `missing_permission`, `error`, `off` or `not_configured`, a `summary`, and, for a missing permission, which one to grant (`missing_permission`), where (`where_to_grant`) and what does not work until then (`without_it`), plus the provider's own words for the last failure (`provider_message`); when it last read (`last_run_at`, every attempt) and when a sweep last finished without an error (`last_sweep_at`, with `interval_minutes` between sweeps and the age of the change cursor in `cursor_age_seconds`), the last error code and the provider's own words for it (`last_error`, `last_error_message`), and the counts: people it reported, people it stopped reporting (stale, values kept), people only it knows (owned), people of an import or admin edit it filled an empty field of (filled), people whose provider value differs from what an admin edit or an import holds (shadowed), people it reports as having left who are still inside the grace period (`departures_pending`) and people it lists that could not be paired with one person (`unmatched`). Sync fills only what an admin edit or an import leaves empty. While the People section is off it answers `409 people_disabled`, and while `directory.sync.enabled` is off `409 directory_sync_off`.",
         "operationId": "directory_sync_status_api_admin_directory_sync_get",
         "parameters": [
           {
@@ -180310,7 +180395,7 @@
     },
     "/api/admin/group-sources/entra": {
       "get": {
-        "description": "Settings, secret presence and health of the Microsoft Entra ID group source. Never returns the client secret.",
+        "description": "Settings, secret presence and health of the Microsoft Entra ID group source, and `sync_report`: `groups` and `people`, each saying in words what works and what does not (`state`, `summary`) and, for a missing permission, which one to grant, where and what does not work until then; `people` is `off` while directory sync is off. Never returns the client secret.",
         "operationId": "get_entra_source_api_admin_group_sources_entra_get",
         "parameters": [
           {
@@ -180818,7 +180903,7 @@
     },
     "/api/admin/group-sources/google": {
       "get": {
-        "description": "Settings, key presence and health of the Google Workspace group source: `managed` says whether the settings come from instance.yaml or from the environment variables, `environment` shows the environment values, `key_client_email` is the stored service account's address. Never returns key material.",
+        "description": "Settings, key presence and health of the Google Workspace group source: `managed` says whether the settings come from instance.yaml or from the environment variables, `environment` shows the environment values, `key_client_email` is the stored service account's address, and `sync_report` holds `groups` and `people`, each saying in words what works and what does not (`state`, `summary`) and, for a missing permission, which one to grant, where and what does not work until then; `people` is `off` while directory sync is off. Never returns key material.",
         "operationId": "get_google_source_api_admin_group_sources_google_get",
         "parameters": [
           {
@@ -181178,7 +181263,7 @@
     },
     "/api/admin/group-sources/okta": {
       "get": {
-        "description": "Settings, key presence and health of the Okta group source. Never returns the signing key.",
+        "description": "Settings, key presence and health of the Okta group source, and `sync_report`: `groups` and `people`, each saying in words what works and what does not (`state`, `summary`) and, for a missing permission, which one to grant, where and what does not work until then; `people` is `off` while directory sync is off. Never returns the signing key.",
         "operationId": "get_okta_source_api_admin_group_sources_okta_get",
         "parameters": [
           {

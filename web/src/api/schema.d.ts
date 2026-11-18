@@ -35373,7 +35373,7 @@ export interface components {
             configured: boolean;
             counts: components["schemas"]["DirectorySyncCounts"];
             cursor_age_seconds?: number | null;
-            hint?: string | null;
+            groups: components["schemas"]["SyncPart"];
             interval_minutes: number;
             label: string;
             last_error?: string | null;
@@ -35382,9 +35382,8 @@ export interface components {
             last_run_at?: string | null;
             last_success_at?: string | null;
             last_sweep_at?: string | null;
-            missing_scope?: string | null;
+            people: components["schemas"]["SyncPart"];
             provider: "entra" | "okta" | "google";
-            scope: "ok" | "missing" | "unknown";
             source: "sync:entra" | "sync:okta" | "sync:google";
         };
         DirectorySyncRunIn: {
@@ -35888,6 +35887,7 @@ export interface components {
             not_eligible_users: number;
             per_user_problems: number;
             secret_present: boolean;
+            sync_report: components["schemas"]["SyncReport"];
             tenant_id: string;
             vault_ready: boolean;
         };
@@ -37173,6 +37173,7 @@ export interface components {
             managed: boolean;
             sa_email: string;
             subject: string;
+            sync_report: components["schemas"]["SyncReport"];
             synced_users: number;
             vault_ready: boolean;
         };
@@ -41798,6 +41799,7 @@ export interface components {
             public_jwk: {
                 [key: string]: string;
             } | null;
+            sync_report: components["schemas"]["SyncReport"];
             vault_ready: boolean;
         };
         OktaStateBody: {
@@ -48492,6 +48494,18 @@ export interface components {
             inbound: components["schemas"]["SupportInboundStatus"];
             min_length: number;
             secrets: components["schemas"]["SupportSecretStatus"][];
+        };
+        SyncPart: {
+            missing_permission?: string | null;
+            provider_message?: string | null;
+            state: "ok" | "partial" | "missing_permission" | "error" | "off" | "not_configured";
+            summary: string;
+            where_to_grant?: string | null;
+            without_it?: string | null;
+        };
+        SyncReport: {
+            groups: components["schemas"]["SyncPart"];
+            people: components["schemas"]["SyncPart"];
         };
         SyncSettingsUpdate: {
             datasets: {

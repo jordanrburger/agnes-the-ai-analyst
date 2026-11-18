@@ -4,9 +4,10 @@ from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.api.admin_group_sources import _write
+from app.api.directory_sync_report import SYNC_REPORT_DESCRIPTION, SyncReport, load_sync_report
 from app.auth.access import require_admin
 from app.auth.group_sources import google, google_config
 from app.auth.rate_limit import limiter as _rate_limiter
@@ -83,6 +84,7 @@ class GoogleSourceStatus(BaseModel):
     last_failure_at: datetime | None
     last_failure_outcome: str | None
     it_request: str
+    sync_report: SyncReport = Field(description=SYNC_REPORT_DESCRIPTION)
 
 
 class GoogleTestGroup(BaseModel):
@@ -173,6 +175,7 @@ def _status() -> GoogleSourceStatus:
         vault_ready=can_store_secrets(),
         google_memberships=repo.membership_count(),
         it_request=_it_request(key, saved.subject or env.subject),
+        sync_report=load_sync_report("google"),
         **repo.stats(),
     )
 
@@ -210,7 +213,7 @@ def _test_config() -> google_config.GoogleConfig:
 
 @router.get("", response_model=GoogleSourceStatus)
 def get_google_source(user: dict = Depends(require_admin), _on: None = Depends(_require_switch)) -> GoogleSourceStatus:
-    """Settings, key presence and health of the Google Workspace group source: `managed` says whether the settings come from instance.yaml or from the environment variables, `environment` shows the environment values, `key_client_email` is the stored service account's address. Never returns key material."""
+    """Settings, key presence and health of the Google Workspace group source: `managed` says whether the settings come from instance.yaml or from the environment variables, `environment` shows the environment values, `key_client_email` is the stored service account's address, and `sync_report` holds `groups` and `people`, each saying in words what works and what does not (`state`, `summary`) and, for a missing permission, which one to grant, where and what does not work until then; `people` is `off` while directory sync is off. Never returns key material."""
     status = _status()
     log_safe(user_id=user.get("id"), action="group_source.read", resource=RESOURCE)
     return status

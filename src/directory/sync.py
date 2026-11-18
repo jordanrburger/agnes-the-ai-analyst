@@ -58,6 +58,7 @@ GROUP_PERMISSION_CODES: dict[str, frozenset[str]] = {
     "okta": frozenset({"scope_not_granted", "role_missing", "group_listing_forbidden"}),
     "entra": frozenset({"permission_missing"}),
 }
+SIGNING_NOT_GRANTED = "signing_not_granted"
 MISSING_SCOPE = {p: PEOPLE_PERMISSIONS[p].name for p in PROVIDERS}
 MISSING_SCOPE_CODES = ("scope_not_granted", "permission_missing")
 SETTINGS_PATH = {
@@ -93,6 +94,16 @@ def people_permission(provider: str, *, service_account: str | None = None, clie
             'The client id is in Google Cloud console → IAM → Service accounts → the account → "OAuth 2 Client ID".'
         )
     return Permission(permission.name, where, permission.without_it)
+
+
+def signing_permission(service_account: str | None = None) -> Permission:
+    account = service_account or "the service account Agnes runs as"
+    return Permission(
+        "Service Account Token Creator on the service account itself",
+        f"Google Cloud console → IAM → Service accounts → {account} → Permissions → Grant access: "
+        "add the service account itself with the role Service Account Token Creator",
+        "Agnes cannot get a Google token, so no groups or people are read from Google",
+    )
 
 
 def not_configured_message(provider: str) -> str:

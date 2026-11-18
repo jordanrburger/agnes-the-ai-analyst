@@ -12,6 +12,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption,
 from app.auth.jwt import create_access_token
 from scripts.dev.directory_mocks.state import Mock
 from scripts.dev.directory_mocks.transport import mock_client
+from src.directory.sync import PEOPLE_PERMISSIONS
 from tests._fake_graph import CLIENT_ID, TENANT_ID
 
 from ._parity_sweep_util import build_seeded_client
@@ -302,12 +303,14 @@ def test_a_renamed_unit_and_a_new_manager_follow_the_provider(world):
 
 def test_a_missing_permission_is_named_in_the_providers_words(world):
     world.mock.scenario("bad_permission", vendor="entra")
-    failed = world.sweep("entra")
-    assert failed["failed"] == 1 and failed["read"] == 0
-    status = world.status("entra")
-    assert status["last_error"] == "permission_missing"
-    assert "Authorization_RequestDenied" in status["last_error_message"]
-    assert status["missing_scope"] == "User.Read.All"
+    world.sweep("entra")
+    people = world.status("entra")["people"]
+    assert people["state"] == "missing_permission"
+    assert people["missing_permission"] == "User.Read.All"
+    assert people["where_to_grant"] == PEOPLE_PERMISSIONS["entra"].where_to_grant
+    assert people["without_it"] == 'No titles, managers, units or status changes from Entra; no "Only in Entra" list'
+    assert "Authorization_RequestDenied" in people["provider_message"]
+    assert world.status("entra")["groups"]["state"] == "ok"
 
 
 def test_a_sweep_fills_only_what_an_import_and_an_admin_edit_leave_empty(world):

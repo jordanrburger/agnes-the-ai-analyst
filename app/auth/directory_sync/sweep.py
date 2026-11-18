@@ -109,7 +109,9 @@ def sweep_provider(
         return tally
     except ListingError as error:
         _record_error(provider, error)
-        tally.update(failed=1, blocked=1 if error.missing_scope else 0, missing_scope=error.missing_scope)
+        tally.update(
+            failed=1, blocked=1 if error.missing_scope else 0, missing_scope=error.missing_scope, error=error.code
+        )
         tally["message"] = error.detail or error.code
         return tally
     except Exception:
@@ -195,7 +197,9 @@ def read_one(provider: str, email: str) -> dict[str, Any]:
         found = _module(provider).read_person(email)
     except ListingError as error:
         permission.note_person_read_error(provider, error)
-        tally.update(failed=1, blocked=1 if error.missing_scope else 0, missing_scope=error.missing_scope)
+        tally.update(
+            failed=1, blocked=1 if error.missing_scope else 0, missing_scope=error.missing_scope, error=error.code
+        )
         tally["message"] = error.detail or error.code
         return tally
     if isinstance(found, ProfileGone):
