@@ -2543,6 +2543,31 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="memory_question_decide",
+        purpose="rollout",
+        issue=3258,
+        introduced="2026-11-18",
+        config_keys=("corporate_memory_v2", "question_decide"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Lets an admin decide an Open Knowledge Question in place. Its panel names who asked, within what each "
+            "asker's signals let the viewer see, with how many times and when each first and last asked. Draft "
+            "asks Agnes for an answer and a suggested destination; the admin edits it and picks where it goes: a "
+            "company memory item (through proposal, check and approval as before), a company decision recorded in "
+            "their name that closes the question, or a definition note on an existing metric for semantic review. "
+            "The people who asked are notified with their own wording: at once for a decision or a metric note, "
+            "when the proposal is applied for a memory answer (never if it is rejected), and when a decision "
+            "request closes the question. Needs `corporate_memory_v2` on. Postgres-only. Draft makes one LLM "
+            "call, priced per person, 20 an hour at most; nothing else does. Off: the panel and notifications "
+            "behave as before."
+        ),
+    ),
+    Switch(
         name="memory_impact_honest_numbers",
         purpose="rollout",
         issue=3258,

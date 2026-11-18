@@ -9426,6 +9426,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Answer or Not me, once per conversation and three times a week at most per person."
             ),
         },
+        "question_decide": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Decide an open question in place: see who asked, draft an answer with Agnes, approve it as a memory "
+                "item, decision or metric note in one step, and notify the people who asked."
+            ),
+        },
         "impact_honest_numbers": {
             "kind": "bool",
             "default": False,

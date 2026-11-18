@@ -115,6 +115,14 @@ class QuestionWording:
     split: bool
 
 
+@dataclass(frozen=True)
+class Ask:
+    user_id: str | None
+    audience_hint: str | None
+    question_key: str
+    asked_at: datetime
+
+
 @dataclass
 class OpenQuestion:
     question_id: str
@@ -148,6 +156,7 @@ class OpenQuestion:
     linked_gaps: list[tuple[str, str]] = field(default_factory=list)
     asker_ids: frozenset[str] = frozenset()
     audiences: frozenset[tuple[str | None, str | None]] = frozenset()
+    asks: tuple[Ask, ...] = ()
 
     @property
     def member_keys(self) -> list[str]:
@@ -367,6 +376,7 @@ def _group(
         threads=threads,
         asker_ids=frozenset(users),
         audiences=frozenset((s.get("audience_hint"), s["user_id"]) for s in signals),
+        asks=tuple(Ask(s["user_id"], s.get("audience_hint"), s["k"], s["created_at"]) for s in signals),
     )
 
 

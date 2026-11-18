@@ -1253,6 +1253,28 @@ class TestMemoryOpenQuestionsSmoke:
         assert c.get(base, headers=_analyst_headers(seeded_app_both)).status_code == 403
 
 
+class TestMemoryQuestionDecideSmoke:
+    def test_every_route_answers_on_both_backends(self, seeded_app_both, monkeypatch):
+        from app import switches
+
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        base = "/api/memory/open-questions"
+        assert c.post(f"{base}/q_x/draft", json={}, headers=h).json()["detail"]["error"] == "not_found"
+        real = switches.switch_value
+        on = {"corporate_memory_v2", "memory_question_decide"}
+        monkeypatch.setattr(switches, "switch_value", lambda name: name in on or real(name))
+        responses = [
+            c.post(f"{base}/q_x/draft", json={}, headers=h),
+            c.post(f"{base}/q_x/resolution", json={"target": "decision", "text": "Yes."}, headers=h),
+        ]
+        if seeded_app_both["backend"] == "duckdb":
+            assert [r.status_code for r in responses] == [501] * 2, [r.text for r in responses]
+            return
+        assert [r.status_code for r in responses] == [404, 404], [r.text for r in responses]
+        assert [r.json()["detail"]["error"] for r in responses] == ["question_not_found"] * 2
+        assert c.post(f"{base}/q_x/draft", json={}, headers=_analyst_headers(seeded_app_both)).status_code == 403
+
+
 class TestMemoryQuestionOffersSmoke:
     def test_every_route_answers_on_both_backends(self, seeded_app_both, monkeypatch):
         from app import switches

@@ -8105,6 +8105,15 @@ FIELDS: dict[str, _Field] = {
         "finished answer with Answer and Not me. Once per conversation, three times a week at most.",
         "control": "toggle",
     },
+    "corporate_memory_v2.question_decide": {
+        "label": "Decide open questions in place",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Show who asked an open question, draft an answer with Agnes, approve it as a memory item, a decision "
+        "or a metric note in one step, and tell the people who asked.",
+        "control": "toggle",
+    },
     "corporate_memory_v2.impact_honest_numbers": {
         "label": "Honest numbers on Health & impact",
         "area": "knowledge",

@@ -15,6 +15,10 @@ import type {
   ItemPage,
   Impact,
   OpenQuestion,
+  OpenQuestionDetail,
+  QuestionDraft,
+  QuestionResolution,
+  QuestionResolutionBody,
   SourceGap,
   SourceGapPage,
   SourceGapStatus,
@@ -175,6 +179,25 @@ export function improvementApi(api: ApiClient) {
         api.POST('/api/memory/open-questions/{question_id}/answer', {
           params: { path: { question_id: id } },
           body: { answer },
+        }),
+      ),
+    questionDetail: (id: string): Promise<OpenQuestionDetail> =>
+      unwrap(
+        api.GET('/api/memory/open-questions/{question_id}', {
+          params: { path: { question_id: id } },
+        }),
+      ),
+    draftQuestionAnswer: (id: string): Promise<QuestionDraft> =>
+      unwrap(
+        api.POST('/api/memory/open-questions/{question_id}/draft', {
+          params: { path: { question_id: id } },
+        }),
+      ),
+    resolveQuestion: (id: string, body: QuestionResolutionBody): Promise<QuestionResolution> =>
+      unwrap(
+        api.POST('/api/memory/open-questions/{question_id}/resolution', {
+          params: { path: { question_id: id } },
+          body,
         }),
       ),
     dismissQuestion: (id: string, note: string | null): Promise<OpenQuestion> =>

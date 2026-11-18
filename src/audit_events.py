@@ -3271,6 +3271,18 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An admin answered an open knowledge question; the answer was recorded as a memory signal for review.",
     ),
+    "memory.open_question_draft": AuditEvent(
+        "memory.open_question_draft",
+        "mutation",
+        "An admin asked Agnes to draft an answer to an open knowledge question; one model call, nothing stored.",
+    ),
+    "memory.open_question_resolved": AuditEvent(
+        "memory.open_question_resolved",
+        "mutation",
+        "An admin decided an open knowledge question in one step, as a memory signal for review, a company "
+        "decision that closed it, or a note proposed on a metric; params name the destination and how many "
+        "askers were told.",
+    ),
     "memory.question_offer_requested": AuditEvent(
         "memory.question_offer_requested",
         "mutation",

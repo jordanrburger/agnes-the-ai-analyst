@@ -86,6 +86,11 @@ def announce_answered(decision: dict[str, Any], actor_id: str | None) -> None:
     request = decision_requests_repo().get(decision["request_id"])
     if request is not None and request["status"] == "decided" and request["decision_id"] == decision["id"]:
         request_notify.resolved(request, decision, actor_id)
+        if request.get("question_key"):
+            from src.corporate_memory.question_decide import announce_request_decision
+
+            told = set(decision_requests_repo().voters(request["id"])) | {request["requested_by"]}
+            announce_request_decision(request["question_key"], decision, actor_id, already_told=told)
 
 
 def replacement_hook(old_id: str | None) -> Hook | None:
