@@ -1871,14 +1871,16 @@ last assistant answer without its `sources` block, capped at 16,000 characters, 
 titles and statements; never a full transcript, and never a private conversation, which the
 conversation set already leaves out. For each item the model answers `applies` and `used`.
 
-Each call makes one attempt per model: no truncation or rate-limit retries. Before every model
-attempt, including a cascade escalation or a provider fallback, the run reserves that attempt's
-ceiling with `src/llm_pricing.py`: input counted as one token per UTF-8 byte of everything sent plus
-1,000 tokens of framing, which no tokenizer exceeds, and the full output allowance; the first attempt
-is priced on the resolved model, any further one at the most expensive tier. An attempt whose
-reservation would pass `max_usd` is not made and the run stops, so the reserved total is a ceiling
-the real spend stays under. The dry run's `estimated_usd_ceiling` covers first attempts only. The
-calls land in `llm_calls` under purpose `memory_use_judge` for the real figure. The run writes
+Each call is one attempt on one model: no truncation or rate-limit retries, and a route's cascade or
+fallback model is refused before it is called, so a truncated, refused or failed answer counts in
+`calls_failed`. A call's ceiling is priced with `src/llm_pricing.py` on the resolved model: input
+counted as one token per UTF-8 byte of everything sent plus 1,000 tokens of framing, which no
+tokenizer exceeds, and the full output allowance. Before each call the run stops if what it has
+spent so far plus that ceiling would pass `max_usd`. After each call the call's actual cost, priced
+from the usage the model reported, replaces its ceiling in what was spent; a call that reported no
+usage keeps its ceiling and is counted in `calls_priced_by_estimate`. The dry run's
+`estimated_usd_ceiling` is the sum of the ceilings. The calls land in `llm_calls` under purpose
+`memory_use_judge`. The run writes
 nothing to memory. Its job result keeps per-item counts only (`agnes admin memory use-judge-result
 JOB_ID`, `GET /api/memory/use-report/judge/{job_id}`): loaded and judged, applied, used; candidates
 judged and confirmed misses; unanswered. A run happens only when someone with authority for that

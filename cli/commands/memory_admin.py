@@ -1126,7 +1126,8 @@ def memory_use_judge_result(
         return
     typer.echo(
         f"model: {result['model'] or 'unresolved'}  calls: {result['calls_made']} of {result['calls_planned']}  "
-        f"failed: {result['calls_failed']}  spend ceiling: ${result['spent_usd_ceiling']:.2f} of ${result['max_usd']:.2f}"
+        f"failed: {result['calls_failed']}  spent: ${result['spent_usd']:.2f} of ${result['max_usd']:.2f}"
+        + (f"  priced by estimate: {result['calls_priced_by_estimate']}" if result.get("calls_priced_by_estimate") else "")
         + (f"  stopped: {result['stopped']}" if result.get("stopped") else "")
     )
     for item in result["items"]:

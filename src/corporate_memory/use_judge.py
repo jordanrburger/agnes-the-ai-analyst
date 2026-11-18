@@ -121,6 +121,10 @@ class BudgetSpent(Exception):
     pass
 
 
+class SecondModelRefused(Exception):
+    pass
+
+
 def attempt_ceiling_usd(model: str | None, task: Task) -> float:
     from src.llm_pricing import call_cost_usd
 
@@ -128,15 +132,39 @@ def attempt_ceiling_usd(model: str | None, task: Task) -> float:
     return call_cost_usd(model=model or None, input_tokens=len(sent) + FRAMING_TOKENS, output_tokens=MAX_OUTPUT_TOKENS)
 
 
+def usage_cost_usd(by_model: Mapping[str, Mapping[str, int]]) -> float | None:
+    from src.llm_pricing import call_cost_usd
+
+    if not by_model:
+        return None
+    return sum(
+        call_cost_usd(
+            model=model or None,
+            input_tokens=int(usage.get("input_tokens") or 0),
+            output_tokens=int(usage.get("output_tokens") or 0),
+            cache_read_tokens=int(usage.get("cache_read_input_tokens") or 0),
+            cache_creation_tokens=int(usage.get("cache_creation_input_tokens") or 0),
+        )
+        for model, usage in by_model.items()
+    )
+
+
 class Budget:
     def __init__(self, max_usd: float) -> None:
         self.max_usd = max_usd
-        self.reserved = 0.0
+        self.spent = 0.0
+        self.estimated_calls = 0
 
     def reserve(self, usd: float) -> None:
-        if self.reserved + usd > self.max_usd:
+        if self.spent + usd > self.max_usd:
             raise BudgetSpent
-        self.reserved += usd
+        self.spent += usd
+
+    def settle(self, reserved: float, actual: float | None) -> None:
+        if actual is None:
+            self.estimated_calls += 1
+            return
+        self.spent += actual - reserved
 
 
 class Reservation:
@@ -145,10 +173,15 @@ class Reservation:
         self.model = model
         self.task = task
         self.attempts = 0
+        self.reserved = 0.0
 
     def __call__(self) -> None:
-        self.budget.reserve(attempt_ceiling_usd(self.model if self.attempts == 0 else None, self.task))
-        self.attempts += 1
+        if self.attempts:
+            raise SecondModelRefused
+        ceiling = attempt_ceiling_usd(self.model, self.task)
+        self.budget.reserve(ceiling)
+        self.reserved = ceiling
+        self.attempts = 1
 
 
 def _empty_item(item: Mapping) -> dict[str, Any]:
@@ -171,6 +204,7 @@ def judge(
     model: str,
     max_usd: float,
     call: Callable[[Task, Reservation], Mapping[str, Any]],
+    actual_cost: Callable[[], float | None],
 ) -> dict[str, Any]:
     counts = {str(item["id"]): _empty_item(item) for item in items}
     budget = Budget(max_usd)
@@ -178,22 +212,23 @@ def judge(
     stopped = None
     for task in tasks:
         reservation = Reservation(budget, model, task)
+        payload: Mapping[str, Any] | None = None
         try:
             payload = call(task, reservation)
         except BudgetSpent:
-            made += reservation.attempts > 0
-            for item_id in task.roles:
-                counts[item_id]["unanswered"] += reservation.attempts > 0
             stopped = "max_usd"
-            break
         except Exception:
-            made += reservation.attempts > 0
             logger.warning("memory use judge: the call for one conversation failed", exc_info=True)
+        if reservation.attempts:
+            made += 1
+            budget.settle(reservation.reserved, actual_cost())
+        if stopped:
+            break
+        if payload is None:
             failed += 1
             for item_id in task.roles:
                 counts[item_id]["unanswered"] += 1
             continue
-        made += 1
         answered = {str(j.get("item_id")): j for j in payload.get("judgements") or [] if isinstance(j, Mapping)}
         for item_id, role in task.roles.items():
             row = counts[item_id]
@@ -217,7 +252,8 @@ def judge(
         "calls_made": made,
         "calls_failed": failed,
         "max_usd": max_usd,
-        "spent_usd_ceiling": round(budget.reserved, 6),
+        "spent_usd": round(budget.spent, 6),
+        "calls_priced_by_estimate": budget.estimated_calls,
         "stopped": stopped,
         "items": per_item,
     }
@@ -299,5 +335,10 @@ def run(days: int, now: datetime, max_usd: float, *, extractor: Any = None) -> d
                 before_attempt=reservation,
             )
 
-    result = judge(tasks, evidence.items, model=model, max_usd=max_usd, call=call)
+    def actual_cost() -> float | None:
+        from connectors.llm.cascade import usage_by_model
+
+        return usage_cost_usd(usage_by_model(built))
+
+    result = judge(tasks, evidence.items, model=model, max_usd=max_usd, call=call, actual_cost=actual_cost)
     return {"days": days, "generated_at": now.isoformat(), **result}

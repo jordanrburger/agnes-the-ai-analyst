@@ -11651,12 +11651,15 @@ used in the final answer. Without `confirm` it answers `estimate`
 (`model`, `conversations`, `calls`, `pairs`, `estimated_usd_ceiling` with
 every first attempt priced at its upper bound, `max_usd`, `fits_cap`) and
 calls nothing. With it, it queues one job and answers 202 with `job_id`;
-`409 nothing_to_judge` when no conversation qualifies. The run stops before
-any model attempt, escalations included, whose upper-bound cost would pass `max_usd`, records its calls in the LLM ledger under
+`409 nothing_to_judge` when no conversation qualifies. Each call is one
+attempt on one model (a cascade or fallback model is refused), and the run
+stops before a call whose ceiling, added to the actual cost spent so far,
+would pass `max_usd`. It records its calls in the LLM ledger under
 purpose `memory_use_judge`, sends only the facet task summary, the final
 answer (capped) and the item statements, and writes nothing to memory.
 `GET /api/memory/use-report/judge/{job_id}` returns the run's state and, once
-done, `result`: calls planned, made and failed, `spent_usd_ceiling`,
+done, `result`: calls planned, made and failed, `spent_usd` (actual cost,
+or the ceiling for `calls_priced_by_estimate`),
 `stopped`, and per item `judged_loaded`, `applied_when_loaded`,
 `used_when_loaded`, `judged_candidates`, `confirmed_misses` and `unanswered`.
 Both are super admin only, `404` while the `memory_use_judge` switch is off,

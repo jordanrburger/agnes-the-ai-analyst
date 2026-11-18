@@ -138,11 +138,13 @@ class _Judge:
 
     def __init__(self):
         self.prompts = []
+        self.last_usage = None
 
     def extract_json(self, *, prompt, max_tokens, json_schema, schema_name, system, max_attempts, before_attempt):
         assert max_attempts == 1
         before_attempt()
         self.prompts.append(prompt)
+        self.last_usage = {"input_tokens": 500, "output_tokens": 50}
         return {"judgements": [{"item_id": "m_vat", "applies": True, "used": False}]}
 
 
@@ -156,7 +158,7 @@ def test_use_judge_prices_without_calling_and_stops_at_its_cap(engine):
     assert estimate["fits_cap"] and judge.prompts == []
     body = use_judge.run(30, NOW, 2.0, extractor=judge)
     item = body["items"][0]
-    assert (body["calls_made"], body["stopped"]) == (3, None)
+    assert (body["calls_made"], body["stopped"], body["calls_priced_by_estimate"]) == (3, None, 0)
     assert (item["judged_loaded"], item["applied_when_loaded"], item["used_when_loaded"]) == (1, 1, 0)
     assert (item["judged_candidates"], item["confirmed_misses"]) == (2, 2)
     assert all("```sources" not in prompt for prompt in judge.prompts)
@@ -164,17 +166,84 @@ def test_use_judge_prices_without_calling_and_stops_at_its_cap(engine):
     assert (capped["calls_made"], capped["stopped"]) == (0, "max_usd")
 
 
-def test_use_judge_reserves_every_model_attempt_including_an_escalation():
+def _task():
     from src.corporate_memory import use_judge
 
-    task = use_judge.Task("t1", "summary", "answer", ({"id": "m_vat", "title": "VAT", "statement": "net"},), {"m_vat": "loaded"})
-    primary = use_judge.attempt_ceiling_usd("claude-haiku-5-5", task)
+    item = {"id": "m_vat", "title": "VAT", "statement": "net"}
+    return use_judge.Task("t1", "summary", "answer", (item,), {"m_vat": use_judge.ROLE_LOADED})
+
+
+def test_use_judge_counts_actual_cost_and_stops_before_the_next_call_would_pass_the_cap():
+    from src.corporate_memory import use_judge
+
+    task = _task()
+    ceiling = use_judge.attempt_ceiling_usd("claude-haiku-5-5", task)
+    calls = []
+
+    def call(task, reservation):
+        reservation()
+        calls.append(task)
+        return {"judgements": []}
+
+    body = use_judge.judge(
+        [task, task, task],
+        [{"id": "m_vat", "title": "VAT"}],
+        model="claude-haiku-5-5",
+        max_usd=1.0,
+        call=call,
+        actual_cost=lambda: 1.0 - ceiling / 2,
+    )
+    assert (len(calls), body["calls_made"], body["stopped"]) == (1, 1, "max_usd")
+    assert body["spent_usd"] == round(1.0 - ceiling / 2, 6)
+
+
+def test_use_judge_makes_one_attempt_on_one_model():
+    from connectors.llm.exceptions import LLMTruncatedError
+    from src.corporate_memory import use_judge
+
+    task = _task()
+    attempts = []
+
+    def truncated(task, reservation):
+        reservation()
+        attempts.append("truncated")
+        raise LLMTruncatedError("cut off")
 
     def escalating(task, reservation):
         reservation()
+        attempts.append("primary")
         reservation()
+        attempts.append("secondary")
         return {"judgements": []}
 
-    body = use_judge.judge([task, task], [{"id": "m_vat", "title": "VAT"}], model="claude-haiku-5-5", max_usd=primary * 1.5, call=escalating)
-    assert (body["calls_made"], body["stopped"], body["items"][0]["unanswered"]) == (1, "max_usd", 1)
-    assert body["spent_usd_ceiling"] <= primary * 1.5
+    for call, failed_at in ((truncated, "truncated"), (escalating, "primary")):
+        attempts.clear()
+        body = use_judge.judge(
+            [task],
+            [{"id": "m_vat", "title": "VAT"}],
+            model="claude-haiku-5-5",
+            max_usd=2.0,
+            call=call,
+            actual_cost=lambda: None,
+        )
+        assert attempts == [failed_at]
+        assert (body["calls_made"], body["calls_failed"], body["stopped"]) == (1, 1, None)
+        assert body["calls_priced_by_estimate"] == 1
+
+
+def test_use_judge_builds_its_extractor_on_the_session_analysis_model(monkeypatch):
+    import app.instance_config as instance_config
+    import app.worker.kinds_session_facets as facets
+    from src.corporate_memory import use_judge
+
+    built = {}
+    monkeypatch.setattr(
+        instance_config,
+        "get_value",
+        lambda *keys, default=None: " claude-haiku-5-5 " if keys == ("session_analysis", "model") else default,
+    )
+    monkeypatch.setattr(
+        facets, "session_analysis_extractor", lambda model, purpose: built.update(model=model, purpose=purpose)
+    )
+    use_judge._extractor()
+    assert built == {"model": "claude-haiku-5-5", "purpose": use_judge.PURPOSE}
