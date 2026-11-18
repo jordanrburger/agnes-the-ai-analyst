@@ -7,7 +7,8 @@
   var token = script.getAttribute("data-watch-token") || "";
   var shown = Number(script.getAttribute("data-version")) || 0;
   var ttl = Number(script.getAttribute("data-watch-token-ttl")) || 0;
-  var screen = script.getAttribute("data-screen") === "1";
+  var guest = script.getAttribute("data-guest") === "1";
+  var screen = !guest && script.getAttribute("data-screen") === "1";
   if (!share || !token || !shown) { return; }
 
   var EVERY_MS = 30000;
@@ -70,7 +71,7 @@ html.agnes-presenting .pubwatch { display: none; }
     }
     if (head <= shown) { return; }
     if (!note) { mountNote(); }
-    note.textContent = "v" + head + " has been published · Show it";
+    note.textContent = guest ? "A newer version is available · Switch" : "v" + head + " has been published · Show it";
     note.hidden = false;
   }
 

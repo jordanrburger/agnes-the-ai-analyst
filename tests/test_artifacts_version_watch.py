@@ -87,3 +87,35 @@ def test_no_token_or_another_artifacts_token_gets_nothing(reader_client):
 
     assert _head(reader_client, None).status_code == 403
     assert _head(reader_client, other).status_code == 403
+
+
+def _guest_kind_token(reader_state, *, subject: str = "", kind: str = "g") -> str:
+    from datetime import timedelta
+
+    from app.auth.jwt import create_access_token
+    from src.artifacts.secrets import WATCH_TOKEN_TYPE
+
+    pub = reader_state["artifact"]
+    claims = {
+        "art": str(pub["id"]),
+        "shr": str(pub["share_id"]),
+        "gen": int(pub.get("share_generation") or 0),
+        "pep": int(pub.get("password_epoch") or 0),
+        "knd": kind,
+        "gst": {"gid": "agg_1", "gsid": "s1", "gen": 0, "gep": 0, "sexp": 0, "iexp": 0},
+    }
+    return create_access_token(subject, "", timedelta(minutes=5), typ=WATCH_TOKEN_TYPE, extra_claims=claims)
+
+
+@pytest.mark.parametrize(
+    "token_args",
+    [{}, {"subject": "u_1"}, {"kind": "u"}],
+    ids=["guests_off", "guest_kind_with_a_subject", "unknown_kind"],
+)
+def test_a_guest_kind_token_never_reads_as_a_public_link_or_member_token(reader_client, reader_state, token_args):
+    assert _head(reader_client, _token(reader_client)).status_code == 200
+
+    response = _head(reader_client, _guest_kind_token(reader_state, **token_args))
+
+    assert response.status_code == 403
+    assert "head_version" not in response.text

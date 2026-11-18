@@ -95,6 +95,14 @@ and on its comments page, ends the guest session at once. If
 the same browser is also signed in to {{ brand }}, the {{ brand }} account is
 used and the guest sign-in is ignored.
 
+## When a newer version is published
+
+While a guest reads the latest version, the page says "A newer version is
+available · Switch" when someone publishes a new one. The page never changes
+on its own: the guest keeps reading the version they have open, and
+**Switch** opens the newest version. The notice stops once the guest's access
+or session ends.
+
 ## What a guest cannot do
 
 - Mention people, or search for people to mention.

@@ -4701,9 +4701,19 @@ viewer half rides `artifact_viewer`.
   session and level, password epoch), so the answer is never more than a
   reload would show. It shows the same notice, or with `?refresh=auto`
   reloads the page when the head moves, and also when the token is refused
-  or expires so the page's own gates decide again. A guest's page carries no
-  watch. A signed-in reader opening the link in a tab is forwarded to the
+  or expires so the page's own gates decide again. A signed-in reader opening the link in a tab is forwarded to the
   viewer with `refresh=auto` kept.
+- **Guest chrome.** The guest chrome on the latest version carries the
+  same script with a guest watch token: kind `knd="g"`, an empty subject,
+  and the guest id, guest session id, invitation `generation`, guest epoch
+  and both end times, expiring no later than the guest session or the
+  invitation. `GET /p/{share_id}/head` checks such a token through the
+  guest's own gates (`live_principal`, `reader_session_ended`, both guest
+  switches, `external_access`), never as a member or a public-link reader,
+  and keeps the share generation and password epoch checks. The notice
+  reads "A newer version is available · Switch" and Switch loads the newest
+  version in the chrome; the guest page never reloads on its own and
+  `?refresh=auto` does not make it follow new versions.
 - **Live data in screen mode.** The live-data helper re-reads the manifest
   every `refresh_min_interval_s` (the artifact's refresh interval, at least
   the instance's `min_refresh_interval_s`), reloads the results the page
@@ -4845,7 +4855,11 @@ guest chrome is the reader-host page around the document
 guest even where the artifact viewer is off: its header shows
 "<name> (guest)" (the full disclosure is the hover text), the byline says
 reads are recorded, and a Sign out button posts the guest sign-out
-directly with the page's CSRF token. The review page says the same in its
+directly with the page's CSRF token. While the latest version is open, the
+chrome says when a newer one is published ("A newer version is available ·
+Switch"), and stops asking once the guest is removed, signed out, past the
+session or invitation end, or guests are switched off (see *New versions
+while reading, and screen mode*). The review page says the same in its
 "who you are" block, with the same Sign out button.
 
 A guest Reader never comments or sends a form answer, even while "Anyone
