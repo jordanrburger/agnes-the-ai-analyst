@@ -3556,10 +3556,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         introduced="2026-11-04",
         issue=6500,
+        default_on_since="2026-11-18",
         config_keys=("extraction", "facts", "spend_cap_enabled"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -3567,8 +3568,8 @@ SWITCHES: tuple[Switch, ...] = (
             "A daily spend cap on fact extraction, across every SharePoint connection, set in "
             "extraction.facts.daily_spend_cap_usd. Today's spend comes from the llm_calls ledger, from "
             "00:00 UTC. At the cap, passes stop between documents and no new pass starts until the "
-            "next day or until an admin raises the number. On with no number set caps nothing, and "
-            "status says so."
+            "next day or until an admin raises the number. With no number set the cap is 50 US dollars "
+            "a day; 0 caps nothing, and status says so. Off: extraction spending is not capped."
         ),
     ),
     Switch(
@@ -5491,6 +5492,29 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="worker_load_metrics",
+        purpose="rollout",
+        issue=7708,
+        introduced="2026-11-18",
+        config_keys=("features", "worker_load_metrics"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="operations",
+        editable=True,
+        description=(
+            "API worker load metrics: every server process records, per minute, the request count, wall time "
+            "and CPU time of each route, its event-loop lag and how long requests waited for a database "
+            "connection, and keeps seven days of it. `GET /api/admin/telemetry/worker-load`, `agnes admin "
+            "telemetry worker-load` and the MCP tool `admin_telemetry_worker_load` show the routes that use "
+            "the most CPU and the state of each process. Off: nothing new is measured (minutes collected before are still written), the route "
+            "answers 404, the command says the switch is off and the MCP tool is hidden. Each process rereads "
+            "the switch every ten seconds, also while it is still writing earlier minutes. Rows are pruned "
+            "after seven days whether the switch is on or off. Postgres only."
+        ),
+    ),
+    Switch(
         name="agent_instruction_history",
         purpose="rollout",
         issue=4330,
@@ -6842,6 +6866,29 @@ SWITCHES: tuple[Switch, ...] = (
             "models on Vertex's OpenAI-compatible endpoint stay unlabelled. A label that breaks Vertex's rules is "
             "cleaned or dropped, never sent. Off: no label is added. The broker drops a sandbox's own "
             "X-Vertex-AI-Labels header either way. Read on every call."
+        ),
+    ),
+    Switch(
+        name="memory_check_backfill",
+        purpose="rollout",
+        issue=7705,
+        introduced="2026-11-17",
+        config_keys=("features", "memory_check_backfill"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Memory items applied without a memory check get one, so the scheduled re-check covers them too. "
+            "When a re-check tick has fewer than three items due and today's check budget has room, it drafts "
+            "checks for one active, shared item that has none, the one changed longest ago, and asks for that "
+            "item to be re-checked; the next tick runs the check like any other re-check, and a check that "
+            "fails files the usual update proposal for a person. An item the check runner cannot read as its "
+            "audience is skipped until it can; an item whose drafting returned no check is not tried again until "
+            "it is revised. Drafting counts toward check_daily_budget_usd. Off: as before, an item without a "
+            "check is never re-checked. Postgres only. Read on every re-check tick."
         ),
     ),
 )

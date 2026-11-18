@@ -1,7 +1,7 @@
 """Index the workflow run references that the run prune's cascade follows
 
-Revision ID: 0578_workflow_prune_indexes
-Revises: 0577_workflow_test_snapshots
+Revision ID: 0579_workflow_prune_indexes
+Revises: 0578_workflow_test_snapshots
 Create Date: 2026-11-18
 """
 
@@ -13,8 +13,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0578_workflow_prune_indexes"
-down_revision: str | Sequence[str] | None = "0577_workflow_test_snapshots"
+revision: str = "0579_workflow_prune_indexes"
+down_revision: str | Sequence[str] | None = "0578_workflow_test_snapshots"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

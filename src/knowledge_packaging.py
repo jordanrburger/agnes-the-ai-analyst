@@ -69,7 +69,6 @@ logger = logging.getLogger(__name__)
 ARTIFACT_FORMAT_VERSION = 1
 _STATE_FILE = "state.json"
 SHAREPOINT_EXCLUDED_KEY = "sharepoint_excluded"
-SHAREPOINT_ORIGIN = "sharepoint"
 SHAREPOINT_EXCLUDED_SUFFIX = ".sp-excluded.duckdb"
 
 #: Default page size for the bounded chunk reads below — small enough to
@@ -130,11 +129,19 @@ def _iter_chunk_batches(corpus_id: str, batch_size: int = _DEFAULT_CHUNK_BATCH_S
         after_id = batch[-1]["id"]
 
 
+def _non_sharepoint_file_ids(corpus_id: str) -> set[str]:
+    from src.repositories import corpus_files_repo
+
+    return set(corpus_files_repo().list_ids_outside_sharepoint(corpus_id))
+
+
 def _package_chunk_batches(corpus_id: str, batch_size: int, exclude_sharepoint: bool) -> Iterator[List[Dict[str, Any]]]:
     if not exclude_sharepoint:
         yield from _iter_chunk_batches(corpus_id, batch_size)
         return
-    other_ids = {f["id"] for f in _list_files(corpus_id) if f.get("sp_origin") != SHAREPOINT_ORIGIN}
+    other_ids = _non_sharepoint_file_ids(corpus_id)
+    if not other_ids:
+        return
     for batch in _iter_chunk_batches(corpus_id, batch_size):
         kept = [ch for ch in batch if ch.get("file_id") in other_ids]
         if kept:
@@ -439,7 +446,7 @@ def run_packaging_pass(
         cid = corpus["id"]
         live_ids.add(cid)
         try:
-            chunk_count = _count_chunks(cid)
+            chunk_count = 0 if exclude and not _non_sharepoint_file_ids(cid) else _count_chunks(cid)
             if chunk_count > cap and exclude:
                 chunk_count = _sharepoint_free_chunk_count(cid, batch_size)
             if chunk_count > cap:
