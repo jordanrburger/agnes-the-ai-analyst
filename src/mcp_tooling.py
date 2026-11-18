@@ -1364,6 +1364,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "data_request_list": "List Data Requests",
     "data_request_get": "Get Data Request",
     "data_request_resolve": "Close Data Request",
+    "data_request_start": "Start Data Request",
     "decision_request_file": "Open Decision Request Draft",
     "semantic_feedback_resolve": "Close Semantic Layer Issue Report",
     "apply_semantic_model": "Apply Semantic Model Document",

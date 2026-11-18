@@ -59,6 +59,10 @@ _Avoid_: Contradiction, conflict (unqualified)
 A count, sum, average, median, minimum or maximum computed only over what the caller can read, with the number of facts it left out and why. Exact over that caller's view, not the company's true number. Shown as `graph_aggregate` and `agnes graph aggregate`.
 _Avoid_: Aggregate query, total (unqualified), true number
 
+**Typed Value**:
+The value of an Attribute that the ontology declares a number, integer, date or datetime, read once when the Claim is stored and kept beside the value as written. A number keeps its currency symbol or code as its unit, and a list Attribute keeps each item of a JSON array. Values the graph can't read stay unparsed and are never guessed at. Exact Answers never add values with different units.
+_Avoid_: Parsed attribute, coerced value, normalized value
+
 **Second Hop**:
 In an Exact Answer, one more relationship type followed from one end of the first relationship, such as projects for a client and then that client's industry. The node it reaches is the far end. A subject with no second hop the caller can read is counted as `no_via`, which doesn't mean it has none.
 _Avoid_: Join, path, multi-hop (an Exact Answer follows at most one)
@@ -953,7 +957,7 @@ The card the web chat shows under an answer the agent could not give: one senten
 _Avoid_: Can't-Answer Report (that is the filed report), refusal card
 
 **Data Request**:
-A request, gathered from Can't-Answer Reports, for data that is not in Agnes at all. There is one open request per missing thing, and reporting it again adds the reporter to it without telling them that anyone else asked. An admin resolves it as added, a duplicate of another request or declined, and the people who reported it are told when it is added or declined.
+A request, gathered from Can't-Answer Reports, for data that is not in Agnes at all. There is one open request per missing thing, and reporting it again adds the reporter to it without telling them that anyone else asked. A report may carry a **source hint**: where the person said the data lives (a system, a schema or table, a report or dashboard that already uses it) together with their own words saying so. An admin may mark an open request **in progress**, which its reporters see on their own reports, and resolves it as added, a duplicate of another request or declined; the people who reported it are told when it is added or declined.
 _Avoid_: Source Gap (the data is there), data ticket
 
 **Open Knowledge Question**:
@@ -1269,6 +1273,10 @@ _Avoid_: anonymous session, orphan session
 **Required Telemetry**:
 An instance setting naming the groups whose members' coding-agent sessions must reach the instance. For a member, `agnes onboard` turns session telemetry on and `agnes update` turns it back on when it was switched off.
 _Avoid_: mandatory telemetry, forced telemetry, telemetry enforcement
+
+**Telemetry Mode**:
+How a person's machine decides which Claude Code sessions it sends: `always` sends every session except from folders turned off with `agnes telemetry off`, `opt-in` sends only from folders turned on with `agnes telemetry on`, and `required` sends every session whatever a folder says, because the person is a Required Telemetry member. A person chooses `always` or `opt-in` only while the server offers the choice; Codex is set up only in `always`.
+_Avoid_: telemetry switch (that is the `AGNES_TELEMETRY` value a folder carries), per-folder telemetry, consent mode
 
 **Quiet Telemetry**:
 A person who holds a telemetry token and had a Claude Code or Codex session uploaded within the quiet window, but from whom no telemetry arrived in it. Shown to admins as "Telemetry gone quiet" and to the person in `agnes telemetry status`.

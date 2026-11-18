@@ -2701,6 +2701,9 @@ CATALOG: dict[str, AuditEvent] = {
     "data_request.resolve": AuditEvent(
         "data_request.resolve", "mutation", "An admin resolved a Data Request as added, a duplicate or declined."
     ),
+    "data_request.start": AuditEvent(
+        "data_request.start", "mutation", "An admin marked a Data Request in progress: someone is bringing the data in."
+    ),
     "certification_request.file": AuditEvent(
         "certification_request.file",
         "mutation",
