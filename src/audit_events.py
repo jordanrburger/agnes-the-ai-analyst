@@ -5634,6 +5634,12 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "A service account with the Find users right looked up user ids by id, email or linked identity.",
     ),
+    "chat.tool_denied": AuditEvent(
+        "chat.tool_denied",
+        "system",
+        "A Copilot conversation's pre-tool policy refused a tool call before it ran; the tool name and a "
+        "reason class, never the arguments.",
+    ),
 }
 
 

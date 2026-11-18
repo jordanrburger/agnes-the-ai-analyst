@@ -1455,6 +1455,13 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   person's session could reach at that moment. A session someone starts with
   their own default agent writes no entry while that agent is not limited in
   any way.
+  On the Copilot chat engine, a tool call chat refuses before it runs
+  writes a `chat.tool_denied` entry with the conversation, the tool and why
+  it was refused (for example not authorized for the session, or blocked by
+  a plugin hook), never the call's arguments. One turn writes at most 100
+  such entries; the run's `tool_denials` count keeps the full number. Filter
+  the action `chat.tool_denied` to count refusals per day, or run
+  `agnes admin activity --action chat.tool_denied --since 24h`.
 - [Telemetry](/admin/telemetry): tool, skill and agent use, query activity
   and AI cost. Pick a time window, search the events, or narrow them by
   user, tool, source and event type; each filter shows how many events it
