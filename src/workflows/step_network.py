@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from collections.abc import Mapping
 from typing import Any
@@ -36,6 +37,36 @@ def lease(hosts: list[str] | tuple[str, ...], profile: Mapping[str, Any] | None,
 
 def web_hosts_env(hosts: list[str] | tuple[str, ...]) -> dict[str, str]:
     return {WEB_HOSTS_ENV: json.dumps(list(hosts))} if hosts else {}
+
+
+UNAVAILABLE_CODE = "step_network_unavailable"
+
+
+def unavailable_message(state: str) -> str:
+    reason = (
+        "did not answer"
+        if state == "unreachable"
+        else "is from an older release that cannot create a step's own network"
+    )
+    return (
+        "each agent step runs in a network of its own that the apps-runner sidecar creates, and the "
+        f"sidecar {reason}, so the step cannot start"
+    )
+
+
+_CONNECTION_FAILURE = re.compile(
+    r"errno|name resolution|getaddrinfo|connection (refused|reset|error|failed)|connecterror|unreachable", re.I
+)
+
+
+def sidecar_problem(error: str) -> str | None:
+    if not _CONNECTION_FAILURE.search(error):
+        return None
+    try:
+        state = sidecar_state()
+    except Exception:
+        return None
+    return None if state == "ok" else unavailable_message(state)
 
 
 def sidecar_state() -> str:

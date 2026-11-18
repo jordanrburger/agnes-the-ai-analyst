@@ -16,7 +16,7 @@ import { SHOW_KEY } from '../../features/workflows/keys'
 import { scheduleNote } from '../../features/workflows/runs'
 import { useRuns } from '../../features/workflows/useRuns'
 import { useRunNow } from '../../features/workflows/useRunNow'
-import { useStartForm } from '../../features/workflows/useStartForm'
+import { startCheckProblem, useStartForm } from '../../features/workflows/useStartForm'
 import { workflowsApi } from '../../features/workflows/api'
 import { ApprovalsTab } from '../../features/workflows/ApprovalsTab'
 import { TasksSection } from '../../features/workflows/TasksSection'
@@ -121,8 +121,11 @@ function WorkflowRoute() {
     !query.isError &&
     mayOperate(show, role, 'start_run') &&
     show?.active_version != null &&
-    state.kind === 'active'
-  const startsFromForm = useStartForm(client, show, runNowAvailable).form !== undefined
+    state.kind === 'active' &&
+    show?.needs_reactivation !== true
+  const startForm = useStartForm(client, show, runNowAvailable)
+  const startsFromForm = startForm.form !== undefined
+  const startProblem = startCheckProblem(startForm)
   const schedule = runsPage.data?.schedule
   const scheduleFact = schedule ? scheduleFactOf(schedule) : null
   const runNowButton = startsFromForm ? (
@@ -143,7 +146,10 @@ function WorkflowRoute() {
       <IconButton
         variant={controls.canActivate ? 'secondary' : 'primary'}
         label="Run now"
-        disabled={runNow.busy}
+        disabled={runNow.busy || startForm.checking || startProblem !== null}
+        disabledReason={
+          startProblem ?? (startForm.checking ? 'Checking how this workflow starts…' : undefined)
+        }
         onClick={runNow.start}
       >
         {runNow.busy ? 'Starting…' : 'Run now'}

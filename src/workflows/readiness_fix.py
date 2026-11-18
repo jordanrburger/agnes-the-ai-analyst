@@ -220,6 +220,7 @@ DESIGNER = "/workflows/{wf}?designer=1"
 DESIGNER_PREFIX = "Change it in the workflow designer: "
 WORKFLOW_PAGE = "/workflows/{wf}"
 WORKFLOW_SETTINGS = "/workflows/{wf}?tab=settings"
+LENDER_PAGE = "/workflow-consents/{wf}"
 SERVER_CONFIG = "/admin/server-config"
 CONNECTIONS_ADMIN = "/admin/mcp-sources"
 RETRY = "Use Check connections to retry; if it repeats, look at the connection"
@@ -249,23 +250,24 @@ def _operator(action: str) -> Rule:
 
 
 _LENDER_CONSENT = (
-    "{who} has to lend the connection for everything this workflow asks for. Agnes does not ask them: share the "
-    "workflow with {who} so they can lend it from the Settings tab; a narrower consent they already gave is "
-    "withdrawn there first and then lent again"
+    "{who} has to lend the connection for everything this workflow asks for. Agnes sends them a notification that "
+    "opens {page}, where they lend it without needing access to the workflow; a narrower consent they already gave "
+    "is withdrawn there first and then lent again"
 )
 _ASK_TO_LEND = (
-    "Someone has to lend the connection for everything this workflow asks for. Agnes does not ask them: share the "
-    "workflow with them so they can lend it from the Settings tab; a narrower consent is withdrawn there first"
+    "Someone has to lend the connection for everything this workflow asks for. Agnes sends them a notification "
+    "that opens {page}, where they lend it without needing access to the workflow; a narrower consent is withdrawn "
+    "there first"
 )
 _LENDER_AGENT = (
-    "{who} has to lend their agent to this workflow with the command agnes workflow consent grant, the agent as "
-    "the connection (agent:<agent>) and one --operation run:<step> or approve:<step> per step named above. Agnes "
-    "does not ask them"
+    "{who} has to lend their agent to this workflow. Agnes sends them a notification that opens {page}, where they "
+    "lend it without needing access to the workflow, or they use the command agnes workflow consent grant, the "
+    "agent as the connection (agent:<agent>) and one --operation run:<step> or approve:<step> per step named above"
 )
 _ASK_AGENT = (
-    "The agent's owner has to lend it to this workflow with the command agnes workflow consent grant, the agent as "
-    "the connection (agent:<agent>) and one --operation run:<step> or approve:<step> per step named above. Agnes "
-    "does not ask them"
+    "The agent's owner has to lend it to this workflow. Agnes sends them a notification that opens {page}, where "
+    "they lend it without needing access to the workflow, or they use the command agnes workflow consent grant, the "
+    "agent as the connection (agent:<agent>) and one --operation run:<step> or approve:<step> per step named above"
 )
 _SENDER_CONSENT = (
     "{who} has to approve sending email as them with the command agnes workflow consent grant --connection "
@@ -411,6 +413,17 @@ DEFAULT_REMEDIES: dict[str, Rule] = {
         "The operator of this deployment has to run chat sandboxes on the docker provider (chat.provider in the "
         "instance configuration file, or AGNES_CHAT_PROVIDER in the server environment)"
     ),
+    "job_not_granted": _admin("grant the workflow its job with the command agnes workflow grant-job", None, False),
+    "job_not_found": _admin("deploy the app with the granted job, or grant a job the app declares", None, False),
+    "job_has_schedule": _admin(
+        "set the job's schedule to manual in the app's agnes-config/jobs.json and deploy the app", None, False
+    ),
+    "service_account_changed": _admin(
+        "bind the app to its service account again, or grant the job again with the command agnes workflow grant-job",
+        None,
+        False,
+    ),
+    "service_account_inactive": _admin("reactivate the app's service account", "/admin/users", False),
     "sandbox_config_unreadable": _admin("repair the sandbox configuration"),
     "replies_template_invalid": _admin("correct the reply address template"),
     "replies_authserv_missing": _admin("set the trusted authentication server id for replies"),
@@ -419,6 +432,20 @@ DEFAULT_REMEDIES: dict[str, Rule] = {
     ),
     "replies_mailbox_unreachable": _admin("check the reply mailbox credentials and server", None, True),
 }
+
+
+def _lender_page(encoded_id: str) -> str:
+    path = LENDER_PAGE.format(wf=encoded_id)
+    return absolute_url(path) or path
+
+
+def _fill(text: str, encoded_id: str, **values: str) -> str:
+    from string import Formatter
+
+    slots = {name for _literal, name, _spec, _conversion in Formatter().parse(text) if name}
+    if "page" in slots:
+        values["page"] = _lender_page(encoded_id)
+    return text.format(**values) if slots else text
 
 
 def designer_link(workflow_id: str) -> str:
@@ -436,7 +463,7 @@ def default_fix(
     encoded = quote(workflow_id, safe="")
     link = rule.link.format(wf=encoded) if rule.link else None
     if person and rule.person_text:
-        text = rule.person_text.format(who=person)
+        text = _fill(rule.person_text, encoded, who=person)
         if rule.person_text in _OWNER_RELAYED:
             return Fix(text=text, actor="owner", link=link, owner_only=True, others_text=text)
         return Fix(text=text, actor=f"person:{person}")
@@ -444,7 +471,8 @@ def default_fix(
     if rule.actor == "admin":
         return admin_fix(rule.text, link, settings_only=rule.settings)
     if rule.link == WORKFLOW_SETTINGS:
-        return Fix(text=rule.text, actor=rule.actor, link=link, owner_only=True, others_text=rule.text)
+        text = _fill(rule.text, encoded)
+        return Fix(text=text, actor=rule.actor, link=link, owner_only=True, others_text=text)
     if designer_what is not None:
         return Fix(
             text=rule.text,

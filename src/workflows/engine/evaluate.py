@@ -9,9 +9,10 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 
+from src.workflows.dsl import MAX_EXPRESSION_DEPTH
 from src.workflows.expressions import (
-    _MAX_DEPTH,
     REFERENCE_PATTERN,
+    TOO_DEEP,
     ExpressionError,
     Reference,
     _tokens,
@@ -236,8 +237,8 @@ class _Evaluator:
             return value
         if kind == "op" and value == "(":
             self.depth += 1
-            if self.depth > _MAX_DEPTH:
-                raise EvaluationError("the expression nests too deeply")
+            if self.depth > MAX_EXPRESSION_DEPTH:
+                raise EvaluationError(TOO_DEEP)
             inner = self.disjunction()
             if self.take() != ("op", ")"):
                 raise EvaluationError("a parenthesis is not closed")

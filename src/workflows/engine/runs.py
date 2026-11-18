@@ -374,7 +374,7 @@ def authorize_run(
     deputy = deputy_may_view and is_person and deputy_of(root["artifact_id"], caller_user_id)
     if level is None and not deputy:
         raise RunRefused("run_not_found", "no such run", 404)
-    if exposure.is_instance_owner(root["owner_user_id"]) and not exposure.is_instance_admin(user):
+    if exposure.is_instance_owner(root["owner_user_id"]) and not exposure.is_instance_admin(user, stopping=True):
         raise RunRefused("insufficient_level", "only an admin operates an instance workflow", 403)
     submitted_by_other = root["trigger_kind"] == "form" and root["initiator_user_id"] != root["owner_user_id"]
     if not (
@@ -403,13 +403,30 @@ def cancel_run(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, Any]
     from src.repositories import workflow_runs_repo
 
     run = run_for(run_id)
-    root = authorize_run(user, run, caller_user_id)
+    try:
+        root = authorize_run(user, run, caller_user_id)
+    except RunRefused as exc:
+        if exc.code == "run_not_found" and _opens_run(user, caller_user_id, run):
+            raise RunRefused(
+                "insufficient_level",
+                "only an Editor of the workflow or the person who started the run can stop it",
+                403,
+            ) from None
+        raise
     root_id = root["id"]
     if root["state"] in TERMINAL_STATES:
         return {"run_id": root_id, "state": root["state"], "already_finished": True}
     workflow_runs_repo().request_cancel(root_id)
     kick_run(root_id, priority=PERSON_STARTED)
     return {"run_id": root_id, "state": "cancelling", "already_finished": False}
+
+
+def _opens_run(user: Any, caller_user_id: str, run: dict[str, Any]) -> bool:
+    try:
+        authorize_run(user, run, caller_user_id, deputy_may_view=True)
+    except RunRefused:
+        return can_settle_any(user, caller_user_id, run)
+    return True
 
 
 def list_runs(
@@ -510,7 +527,7 @@ def _settle_view(user: Any, caller_user_id: str, run: dict[str, Any]) -> dict[st
     mine = [
         i
         for i in engine.invocations_for_root(root_id)
-        if i["state"] == "outcome_unknown" and can_reconcile(caller_user_id, artifacts[i["run_id"]], i)
+        if i["state"] == "outcome_unknown" and can_reconcile(caller_user_id, artifacts[i["run_id"]], i, user)
     ]
     if not mine:
         return None
@@ -558,7 +575,7 @@ def _inspect_full(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, A
     artifacts = {r["id"]: r["artifact_id"] for r in tree}
     is_person = not isinstance(user, PRINCIPAL_TYPES)
     invocations = [
-        i | {"can_reconcile": is_person and can_reconcile(caller_user_id, artifacts[i["run_id"]], i)}
+        i | {"can_reconcile": is_person and can_reconcile(caller_user_id, artifacts[i["run_id"]], i, user)}
         for i in snapshot["invocations"]
         if i["run_id"] in seen
     ]

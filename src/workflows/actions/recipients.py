@@ -173,8 +173,8 @@ class AgnesRecipients:
         cap = min(int(content["max"]), ceiling())
         if snapshot.get("over_cap") or int(snapshot.get("found") or 0) > cap:
             raise ActionRefused(
-                f"the query returned more people than this step may contact in one run ({cap}); nobody was "
-                "contacted. Narrow the query or raise max",
+                f"The query found more people than this step may contact in one run (at most {cap}), so nobody "
+                "was contacted. Narrow the query, or raise the step's max.",
                 code="recipients_over_cap",
             )
         plan = build_plan(ctx, contract, content=content, destination={"tables": tables})

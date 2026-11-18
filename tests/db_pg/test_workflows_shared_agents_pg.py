@@ -250,6 +250,33 @@ def test_a_lent_approver_is_ready_only_with_the_agent_and_a_live_consent(world, 
     assert _ready(aid).ready
 
 
+def test_a_missing_loan_asks_the_lender_once_and_their_page_lends_it_without_the_workflow(world, shared):  # noqa: F811
+    from src.repositories import notifications_inbox_repo
+
+    aid = _save_raw(world, _lent_definition())
+    _grant(aid)
+    _lender_agent()
+    report = _ready(aid)
+    assert "agent_loan_missing" in _codes(report) and "agent_missing" not in _codes(report)
+    assert cons.ask_lenders(report) == 1
+    cons.ask_lenders(report)
+    asks = [n for n in notifications_inbox_repo().list_for_user(LENDER) if n["kind"] == cons.ASK_KIND]
+    assert len(asks) == 1 and asks[0]["url"] == f"/workflow-consents/{aid}"
+    assert cons.consent_request(aid, STRANGER) is None
+    shown = {ask["kind"]: ask for ask in cons.consent_request(aid, LENDER)["asks"]}
+    assert shown["connection"]["consent"] is not None
+    assert (shown["agent"]["connection"], shown["agent"]["consent"]) == (APPROVE_NOTIFY, None)
+    assert shown["agent"]["operations"] == ["approve:notify"] and "copied into runs" in shown["agent"]["disclosure"]
+    _lend(aid)
+    lent = {ask["kind"]: ask for ask in cons.consent_request(aid, LENDER)["asks"]}
+    assert lent["agent"]["consent"]["connection_ref"] == APPROVE_NOTIFY
+    assert [
+        n["resolved_at"] is not None
+        for n in notifications_inbox_repo().list_for_user(LENDER)
+        if n["kind"] == cons.ASK_KIND
+    ] == [True]
+
+
 def test_the_lenders_grant_is_refused_when_it_is_not_theirs_or_not_asked(world, shared):  # noqa: F811
     aid = _save_raw(world, _lent_definition())
 
@@ -273,7 +300,9 @@ def test_activation_copies_the_lent_agent_into_an_agent_of_the_borrower(lent_run
     assert clone["owner_user_id"] == OWNER and clone["status"] == "ready"
     assert clone["system_prompt"] == LENDER_PROMPT and clone["slug"] == pin["slug"]
     assert pin["source_agent_id"] == "wfa-chief" and pin["lender_user_id"] == LENDER
-    assert "workflow_agent_borrowed" in [n["kind"] for n in notifications_inbox_repo().list_for_user(LENDER)]
+    (notice,) = [n for n in notifications_inbox_repo().list_for_user(LENDER) if n["kind"] == "workflow_agent_borrowed"]
+    assert notice["title"] != "Your agent was copied into a workflow" and "your agent chief" in notice["body"]
+    assert notice["url"] == f"/workflow-consents/{lent_run['artifact_id']}"
 
 
 def test_a_lent_approver_runs_the_copy_for_the_borrower_and_nobody_sees_it_through_the_source_agent(lent_run):
@@ -419,8 +448,13 @@ def test_the_copy_is_managed_the_borrower_cannot_change_it_and_a_tampered_copy_s
         lambda: repo.set_scope(clone_id, []),
         lambda: agent_action_policy_repo().replace(clone_id, {}, OWNER),
         lambda: agent_execution_profiles_repo().upsert(
-            clone_id, sandbox_template=None, egress_allow=[], max_turns=1, tool_timeout_s=None,
-            run_budget_usd=None, updated_by=OWNER,
+            clone_id,
+            sandbox_template=None,
+            egress_allow=[],
+            max_turns=1,
+            tool_timeout_s=None,
+            run_budget_usd=None,
+            updated_by=OWNER,
         ),
         lambda: agent_pauses_repo().pause(clone_id, OWNER),
         lambda: resource_grants_repo().create("g", "agent", clone_id),
@@ -490,7 +524,12 @@ def test_one_copy_per_workflow_and_a_deleted_copy_is_made_again_on_activation(le
 
 
 def test_a_rework_approval_by_a_lent_agent_or_the_owner_runs_under_the_borrower(lent_run):  # noqa: F811
-    from src.repositories import agent_runs_repo, workflow_activations_repo, workflow_approvals_repo, workflow_dispatch_repo
+    from src.repositories import (
+        agent_runs_repo,
+        workflow_activations_repo,
+        workflow_approvals_repo,
+        workflow_dispatch_repo,
+    )
 
     pin = _pins(lent_run)["cos"]
     approvers = workflow_activations_repo().get(lent_run["activation_id"])["execution_snapshot"]["approvers"]

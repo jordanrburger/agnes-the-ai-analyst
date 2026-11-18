@@ -491,17 +491,51 @@ def test_an_interval_schedule_has_a_ceiling_of_one_year(schedule, valid):
 @pytest.mark.parametrize(
     ("schedule", "budget", "codes"),
     [
-        ("after 1m", {"minutes": 10}, []),
-        ("after 2h", {"minutes": 10}, []),
+        ("after 15m", {"minutes": 10}, []),
+        ("after 2h", {"minutes": 10080}, []),
         ("after 0m", {"minutes": 10}, ["invalid_schedule"]),
-        ("after 5m", {"usd": 1}, ["time_limit_required"]),
+        ("after 1m", {"minutes": 10}, ["invalid_schedule"]),
+        ("after 15m", {"usd": 1}, ["time_limit_required"]),
+        ("after 15m", {"minutes": 99999999999}, ["time_limit_required"]),
     ],
 )
-def test_a_delay_schedule_starts_at_one_minute_and_needs_a_time_limit(schedule, budget, codes):
+def test_a_delay_schedule_of_a_persons_workflow_starts_at_15_minutes_and_needs_a_bounded_time_limit(
+    schedule, budget, codes
+):
     raw = _base()
     raw["trigger"] = {"schedule": schedule}
     raw["budget"] = budget
     assert [i.code for i in validate_definition(raw).errors] == codes
+
+
+@pytest.mark.parametrize(
+    ("instance", "schedule", "minutes", "codes"),
+    [
+        (True, "after 1m", 9, []),
+        (True, "after 1m", 10081, ["time_limit_required"]),
+        (False, "after 15m", 9, ["app_job_instance_only"]),
+    ],
+)
+def test_only_an_instance_workflow_starts_an_app_job_or_runs_a_minute_after_the_last_run(
+    monkeypatch, instance, schedule, minutes, codes
+):
+    monkeypatch.setattr(contracts, "_available", lambda name: True)
+    raw = {
+        "workflow": "data-sync",
+        "goal": "Start the data sync",
+        "trigger": {"schedule": schedule},
+        "budget": {"usd": 1, "minutes": minutes},
+        "do": [{"sync": {"call": "app.run_job", "approval": "none", "input": {"app": "data-sync", "job": "sync"}}}],
+    }
+    assert _codes(raw, ValidationContext(instance_only=instance)) == codes
+
+
+def test_a_check_nests_up_to_32_parentheses_and_a_deeper_one_is_refused_naming_the_limit():
+    raw = _base()
+    raw["do"][1]["assess"].update(checks=[{"validate": "(" * 32 + "true" + ")" * 32}])
+    assert validate_definition(raw).valid
+    raw["do"][1]["assess"].update(checks=[{"validate": "(" * 33 + "true" + ")" * 33}])
+    assert [(i.code, "32" in i.message) for i in validate_definition(raw).errors] == [("invalid_expression", True)]
 
 
 def test_one_unusable_schedule_does_not_stop_the_others_from_starting(monkeypatch):

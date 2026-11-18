@@ -260,8 +260,8 @@ class WorkflowShow(BaseModel):
         default_factory=list,
         description=(
             "What the caller may do to an instance workflow as an admin (activate, deactivate, pause, resume, "
-            "start_run, test_run, save_version, grant_job); with the engine switch off only the stopping ones; "
-            "empty otherwise."
+            "start_run, test_run, save_version, grant_job, resolve_outcome_unknown); with the engine switch off only "
+            "the stopping ones; empty otherwise."
         ),
     )
 

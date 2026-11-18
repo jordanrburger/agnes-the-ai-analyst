@@ -345,6 +345,16 @@ class WorkflowRun(Base):
         Index("ix_workflow_runs_artifact", "artifact_id", "created_at"),
         Index("ix_workflow_runs_root", "root_run_id"),
         Index("ix_workflow_runs_state", "state"),
+        Index(
+            "ix_workflow_runs_seeded_from",
+            "seeded_from_run_id",
+            postgresql_where=text("seeded_from_run_id IS NOT NULL"),
+        ),
+        Index(
+            "ix_workflow_runs_replayed_from",
+            "replayed_from_run_id",
+            postgresql_where=text("replayed_from_run_id IS NOT NULL"),
+        ),
     )
 
 
@@ -422,6 +432,11 @@ class WorkflowInvocation(Base):
         CheckConstraint("effect = 'read' OR retry <> 'safe'", name="ck_workflow_invocations_write_retry"),
         Index("ix_workflow_invocations_run", "run_id"),
         Index("ix_workflow_invocations_state", "state"),
+        Index(
+            "ix_workflow_invocations_step_run",
+            "step_run_id",
+            postgresql_where=text("step_run_id IS NOT NULL"),
+        ),
     )
 
 

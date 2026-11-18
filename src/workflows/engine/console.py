@@ -93,7 +93,35 @@ def next_schedule(artifact_id: str, now: datetime | None = None) -> dict[str, An
     return {"status": "scheduled", "next_at": slot} if slot else None
 
 
-def _step_state(step: dict[str, Any]) -> str:
+SENT_BACK = "sent_back"
+
+
+def sent_back_ids(steps: list[dict[str, Any]]) -> set[str]:
+    from src.workflows.rework import BRANCH_MARK
+
+    rounds: dict[tuple[str, str], int] = {}
+    for step in steps:
+        decision = step.get("decision") or {}
+        if isinstance(decision.get("iteration"), int) and "phase" in decision:
+            prefix = f"{step.get('branch') or ''}{step['step_path']}{BRANCH_MARK}"
+            rounds[(step["run_id"], prefix)] = decision["iteration"]
+    found: set[str] = set()
+    if not rounds:
+        return found
+    for step in steps:
+        if step["state"] not in ("failed", "rejected"):
+            continue
+        branch = step.get("branch") or ""
+        for (run_id, prefix), current in rounds.items():
+            number = branch[len(prefix) :].split("/", 1)[0] if branch.startswith(prefix) else ""
+            if run_id == step["run_id"] and number.isdigit() and int(number) < current:
+                found.add(str(step["id"]))
+    return found
+
+
+def _step_state(step: dict[str, Any], sent_back: set[str] | None = None) -> str:
+    if sent_back and str(step["id"]) in sent_back:
+        return SENT_BACK
     if step["state"] == "failed" and (step.get("decision") or {}).get("cancelled") is True:
         return "cancelled"
     return str(step["state"])
@@ -101,9 +129,10 @@ def _step_state(step: dict[str, Any]) -> str:
 
 def _progress(root_id: str, steps: list[dict[str, Any]]) -> dict[str, Any]:
     mine = [s for s in steps if s["run_id"] == root_id]
+    sent_back = sent_back_ids(steps)
     counts: dict[str, int] = {}
     for step in mine:
-        state = _step_state(step)
+        state = _step_state(step, sent_back)
         counts[state] = counts.get(state, 0) + 1
     return {
         "finished": sum(1 for s in mine if s["state"] in FINISHED_STATES),
@@ -124,6 +153,7 @@ _KIND_ORDER = {
             "task_answered",
             "approval_escalated",
             "approval_decided",
+            "data_read",
             "action_sent",
             "cancel_requested",
             "receipt_event",
@@ -141,8 +171,11 @@ def _activity(
     approvals: list[dict[str, Any]],
     tasks: list[dict[str, Any]],
 ) -> tuple[list[dict[str, Any]], bool]:
+    from src.workflows import contracts as contract_registry
+
     path_of = {s["id"]: s["step_path"] for s in steps}
     branch_of = {s["id"]: s.get("branch") or "" for s in steps}
+    sent_back = sent_back_ids(steps)
     events: list[dict[str, Any]] = []
 
     def add(at: Any, kind: str, run_id: str, step_run_id: str | None = None, **extra: Any) -> None:
@@ -172,7 +205,7 @@ def _activity(
             "step_finished",
             step["run_id"],
             step["id"],
-            state=_step_state(step),
+            state=_step_state(step, sent_back),
             attempts=step["attempts"],
         )
     for approval in approvals:
@@ -186,8 +219,10 @@ def _activity(
         add(task["created_at"], "task_opened", task["run_id"], task["step_run_id"])
         add(task["answered_at"], "task_answered", task["run_id"], task["step_run_id"])
     for invocation in invocations:
+        contract = contract_registry.get_contract(str(invocation.get("contract_name") or ""))
+        sent = "data_read" if contract is not None and contract.effect == "read" else "action_sent"
         for attempt in invocation["attempts"]:
-            add(attempt.get("sent_at"), "action_sent", invocation["run_id"], invocation["step_run_id"])
+            add(attempt.get("sent_at"), sent, invocation["run_id"], invocation["step_run_id"])
         for receipt in invocation["receipts"]:
             for event in receipt.get("history", []):
                 add(

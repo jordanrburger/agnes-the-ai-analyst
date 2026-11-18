@@ -36,6 +36,7 @@ async function versionForm(
     schema_digest: '',
     fields,
     can_submit: shown.paused == null,
+    can_open_workflow: true,
   }
 }
 
@@ -135,7 +136,10 @@ function WorkflowFormRoute() {
           : 'Workflow form',
         title: form.title?.trim() || form.workflow || 'Start a workflow',
         subtitle: form.goal ?? undefined,
-        back: { href: `/workflows/${encodeURIComponent(id)}`, label: 'Back to the workflow' },
+        back:
+          test || form.can_open_workflow
+            ? { href: `/workflows/${encodeURIComponent(id)}`, label: 'Back to the workflow' }
+            : undefined,
       })}
       notes={(form) =>
         form.can_submit ? null : (

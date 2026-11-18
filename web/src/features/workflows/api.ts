@@ -14,6 +14,7 @@ import type {
   WebhookTriggerSecret,
   WorkflowActivation,
   WorkflowConsent,
+  WorkflowConsentRequest,
   WorkflowDeputies,
   WorkflowDeputy,
   WorkflowForm,
@@ -212,6 +213,12 @@ export function workflowsApi(api: ApiClient) {
           params: { path: { artifact_id: id, consent_id: consentId } },
         }),
       ),
+    consentRequest: (id: string): Promise<WorkflowConsentRequest> =>
+      unwrap(
+        api.GET('/api/workflows/{artifact_id}/consent-request', {
+          params: { path: { artifact_id: id } },
+        }),
+      ),
     deputies: (id: string): Promise<WorkflowDeputies> =>
       unwrap(
         api.GET('/api/workflows/{artifact_id}/deputies', { params: { path: { artifact_id: id } } }),
@@ -298,7 +305,7 @@ export function workflowsApi(api: ApiClient) {
         }),
       ),
     handover: (id: string, newOwner: string): Promise<WorkflowHandover> =>
-      unwrap(
+      irreversible(
         api.POST('/api/workflows/{artifact_id}/handover', {
           params: { path: { artifact_id: id } },
           body: { new_owner_user_id: newOwner },
@@ -374,7 +381,7 @@ export function workflowsApi(api: ApiClient) {
     run: (runId: string): Promise<WorkflowRunDetail> =>
       unwrap(api.GET('/api/workflow-runs/{run_id}', { params: { path: { run_id: runId } } })),
     cancelRun: (runId: string): Promise<WorkflowRunCancel> =>
-      unwrap(
+      irreversible(
         api.POST('/api/workflow-runs/{run_id}/cancel', { params: { path: { run_id: runId } } }),
       ),
     reconcileInvocation: (
@@ -382,7 +389,7 @@ export function workflowsApi(api: ApiClient) {
       invocationId: string,
       outcome: WorkflowReconcileOutcome,
     ): Promise<WorkflowReconcile> =>
-      unwrap(
+      irreversible(
         api.POST('/api/workflow-runs/{run_id}/invocations/{invocation_id}/reconcile', {
           params: { path: { run_id: runId, invocation_id: invocationId } },
           body: { outcome },

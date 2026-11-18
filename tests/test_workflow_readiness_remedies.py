@@ -216,9 +216,9 @@ def test_each_kind_of_consent_names_its_own_action():
     agent = fixes.default_fix("agent_loan_missing", "wf-1", "Lena Lender")
     sender = fixes.default_fix("sender_consent_missing", "wf-1", "Lena Lender")
     assert lend and agent and sender
-    assert "withdrawn" in lend.text and "Settings tab" in lend.text
-    assert "agent" in agent.text and "agnes workflow consent grant" in agent.text and "Settings tab" not in agent.text
-    assert "agnes-mail" in sender.text and "Settings tab" not in sender.text
+    assert "withdrawn" in lend.text and "/workflow-consents/wf-1" in lend.text
+    assert "agnes workflow consent grant" in agent.text and "/workflow-consents/wf-1" in agent.text
+    assert "agnes-mail" in sender.text and "/workflow-consents/" not in sender.text
     assert "--operation email.send" in sender.text and "--operation run:<step>" in agent.text
 
 

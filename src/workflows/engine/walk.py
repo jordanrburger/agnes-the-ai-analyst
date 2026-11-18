@@ -48,6 +48,7 @@ from src.workflows.engine.executors import (
 )
 from src.workflows.engine.status import Status
 from src.workflows.errors import (
+    AUTHORITY_UNAVAILABLE,
     FEATURE_DISABLED,
     NOT_AUTHORIZED,
     WORKFLOW_PAUSED,
@@ -212,7 +213,9 @@ class Walk:
 
     def verdict(self, call: Any, *args: Any) -> Any:
         unavailable = S.blocked(
-            "authority_unavailable: the executor gave no authority decision", self.co.after(S.BLOCKED_RECHECK_SECONDS)
+            "authority_unavailable: the executor gave no authority decision",
+            self.co.after(S.BLOCKED_RECHECK_SECONDS),
+            AUTHORITY_UNAVAILABLE,
         )
         if call is None:
             return unavailable
@@ -224,7 +227,11 @@ class Walk:
             if is_action_blocked(exc):
                 return self.blocked_by(exc)
             logger.warning("workflow run %s: the authority check raised", self.run["id"], exc_info=True)
-            return S.blocked(f"authority_unavailable: {type(exc).__name__}", self.co.after(S.BLOCKED_RECHECK_SECONDS))
+            return S.blocked(
+                f"authority_unavailable: {type(exc).__name__}",
+                self.co.after(S.BLOCKED_RECHECK_SECONDS),
+                AUTHORITY_UNAVAILABLE,
+            )
         if decision is None:
             return unavailable
         if not decision.allowed:
@@ -661,6 +668,9 @@ class Walk:
         except Exception as exc:
             if is_action_blocked(exc):
                 return self.blocked_by(exc)
+            refusal = refusal_text(exc)
+            if refusal is not None:
+                return self.fail_step(sr, refusal, code=getattr(exc, "code", None))
             logger.warning("workflow step %s: planning raised", sr["step_path"], exc_info=True)
             return self.fail_step(sr, f"planning failed: {type(exc).__name__}: {exc}", code=getattr(exc, "code", None))
         problem = self.plan_problem(contract, plan)
@@ -1264,8 +1274,16 @@ class Walk:
                 return index
         return default if default is not None else "none"
 
+    def mark_started(self, sr: dict[str, Any]) -> dict[str, Any]:
+        if sr.get("started_at") is not None or sr.get("finished_at") is not None:
+            return sr
+        return (
+            self.repo.update_step(self.root_id, sr["id"], fence=self.co.fence, state="running", keep_decision=True)
+            or sr
+        )
+
     def control_fork(self, name: str, body: dict[str, Any], ctx: Ctx, scope: Scope) -> Status:
-        sr = self.ensure(name, ctx)
+        sr = self.mark_started(self.ensure(name, ctx))
         aggregate = S.DONE
         ended = False
         for branch_name, branch in body["fork"].items():
@@ -1287,7 +1305,7 @@ class Walk:
     def control_rework(self, name: str, body: dict[str, Any], ctx: Ctx, scope: Scope) -> Status:
         block = body["rework"]
         limit = int(block["max_repeats"])
-        sr = self.ensure(name, ctx)
+        sr = self.mark_started(self.ensure(name, ctx))
         decision = dict(sr["decision"] or {})
         if self.seeded_before_start() and "iteration" not in decision:
             saved = self.co.seed_decision(self.run, name, ctx.branch, ctx.iteration)
@@ -1435,6 +1453,14 @@ class Walk:
 
 def is_action_blocked(exc: BaseException) -> bool:
     return isinstance(exc, ActionBlocked) or type(exc).__name__ == "ActionBlocked"
+
+
+def refusal_text(exc: BaseException) -> str | None:
+    from src.workflows.actions.errors import ActionRefused
+
+    if not isinstance(exc, ActionRefused) or not exc.message or exc.message == exc.code:
+        return None
+    return exc.message[:1].upper() + exc.message[1:]
 
 
 def parse_time(value: Any) -> datetime | None:

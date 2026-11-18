@@ -43,9 +43,9 @@ def escape_markup(text: str) -> str:
 
 def feedback_variable(feedback: dict[str, Any] | None, iteration: int, max_repeats: int) -> dict[str, Any]:
     if not feedback:
-        return {"iteration": iteration, "max_repeats": max_repeats, "feedback": None}
+        return {"iteration": iteration + 1, "max_repeats": max_repeats, "feedback": None}
     return {
-        "iteration": iteration,
+        "iteration": iteration + 1,
         "max_repeats": max_repeats,
         "feedback": {
             "step": feedback.get("step"),
