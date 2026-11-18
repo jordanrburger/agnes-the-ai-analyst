@@ -2643,6 +2643,15 @@
   min-width: 0;
 }
 
+.start-cards__item > .resolve-row {
+  flex: 1;
+  min-width: 0;
+}
+
+.start-cards__item .resolve-row__inner {
+  display: flex;
+}
+
 .start-card {
   display: flex;
   flex: 1;
