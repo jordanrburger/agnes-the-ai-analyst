@@ -35,7 +35,7 @@ class Applied:
     touched: set[str] = field(default_factory=set)
 
 
-VENDOR_IDENTITY_KINDS = frozenset({"workday", "personio", "scim"})
+VENDOR_IDENTITY_KINDS = frozenset({"scim"})
 
 
 def provider_of(source: str) -> str:
@@ -478,21 +478,16 @@ def recompute_departure(conn: sa.Connection, person_ids: set[str]) -> dict[str, 
     rows = conn.execute(
         sa.text(
             """WITH held AS (
-                 SELECT person_id, 'sync' AS grp,
+                 SELECT person_id,
                         (account_status IN ('disabled', 'deleted')
                          OR (account_status = 'suspended' AND source = ANY(:suspended))) AS gone
                  FROM directory_sync_rows WHERE person_id = ANY(:ids)
                  UNION ALL
-                 SELECT r.person_id, CASE WHEN o.kind LIKE 'hris:%' THEN 'hr' ELSE 'sync' END,
-                        r.employment_status = 'terminated'
-                 FROM directory_source_rows r JOIN org_sources o ON o.source = r.source
+                 SELECT r.person_id, r.employment_status = 'terminated'
+                 FROM directory_source_rows r
                  WHERE r.person_id = ANY(:ids) AND r.employment_status IS NOT NULL),
                s AS (
-                 SELECT person_id,
-                        CASE WHEN bool_or(grp = 'hr')
-                             THEN COALESCE(bool_and(gone) FILTER (WHERE grp = 'hr'), false)
-                             ELSE COALESCE(bool_and(gone) FILTER (WHERE grp = 'sync'), false) END AS gone
-                 FROM held GROUP BY person_id)
+                 SELECT person_id, bool_and(gone) AS gone FROM held GROUP BY person_id)
                UPDATE directory_people p SET
                  status = CASE WHEN s.gone THEN 'departed' ELSE 'active' END,
                  departed_at = CASE WHEN s.gone THEN COALESCE(p.departed_at, now()) END

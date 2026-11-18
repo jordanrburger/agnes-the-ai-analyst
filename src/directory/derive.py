@@ -175,7 +175,6 @@ def load_contributions(conn: sa.Connection, person_ids: Iterable[str]) -> dict[s
         sa.text(
             "SELECT r.person_id, r.source, r.fields, r.present_fields FROM directory_source_rows r "
             "JOIN org_sources o ON o.source = r.source WHERE r.person_id = ANY(:ids) "
-            "AND r.employment_status IS DISTINCT FROM 'future' "
             "ORDER BY o.rank NULLS LAST, r.source"
         ),
         {"ids": list(found)},

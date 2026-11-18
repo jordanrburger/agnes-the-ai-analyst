@@ -12,7 +12,6 @@ DEFAULT_HOSTS = {
     "admin.googleapis.com": "google",
     "oauth2.googleapis.com": "google",
     "www.googleapis.com": "google",
-    "api.personio.de": "personio",
 }
 
 
@@ -21,10 +20,6 @@ def _vendor_for(host: str, hosts: dict[str, str]) -> str | None:
         return hosts[host]
     if "okta" in host:
         return "okta"
-    if "workday" in host:
-        return "workday"
-    if "personio" in host:
-        return "personio"
     if "google" in host:
         return "google"
     if "microsoft" in host:
