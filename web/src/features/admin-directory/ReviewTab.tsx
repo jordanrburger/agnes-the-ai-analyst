@@ -583,10 +583,12 @@ function ProviderNoticeActions({ row }: { row: ProviderNotice }) {
   )
 }
 
-function noticeFacts(row: ProviderNotice): string {
+export function noticeFacts(row: ProviderNotice): string {
   return [
     row.email,
-    ...row.providers.map((p) => `disabled in ${providerLabel(p.source)}, active in ${row.held_by}`),
+    ...row.providers
+      .filter((p) => p.departure)
+      .map((p) => `${p.account_status} in ${providerLabel(p.source)}, active in ${row.held_by}`),
   ].join(' · ')
 }
 

@@ -14,7 +14,7 @@ import { HeldEmptyDialog } from './HeldEmptyDialog'
 import { MainSourceDialog } from './MainSourceDialog'
 import { MainSourcePicker } from './MainSourcePicker'
 import { mainSourceKey, readMainSource } from './mainSource'
-import { sourceColumns, sourceGroups, sourcesMeta, type SourceRow } from './sources'
+import { sourceColumns, sourceGroups, sourcesMeta, type Move, type SourceRow } from './sources'
 
 export function SourcesTab({
   api,
@@ -47,8 +47,7 @@ export function SourcesTab({
     retry: false,
   })
   const move = useMutation({
-    mutationFn: ({ row, position }: { row: SourceRow; position: number }) =>
-      moveSource(row.key, position),
+    mutationFn: ({ source, rank }: Move) => moveSource(source, rank),
     meta: { success: { inPlace: true }, errorShownInline: true },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ADMIN_DIRECTORY_KEY })
@@ -98,11 +97,7 @@ export function SourcesTab({
         }
         nothingFound="No sources match this search."
         body={{
-          columns: sourceColumns(
-            undefined,
-            (row, position) => move.mutate({ row, position }),
-            move.isPending,
-          ),
+          columns: sourceColumns(undefined, (target) => move.mutate(target), move.isPending),
           groups: sourceGroups,
           rowKey: (row) => row.key,
           selectedKey: opened,
