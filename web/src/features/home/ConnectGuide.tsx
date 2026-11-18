@@ -113,14 +113,20 @@ function guideSteps(id: string, brand: string, url: string): GuideStep[] {
                   Open Claude connectors
                 </ExternalButton>
               </div>
-              <p className="tw:m-0">Not listed? Add it yourself:</p>
-              <div>
-                <ExternalButton href={claudeAddUrl(brand, url)} variant="secondary">
-                  Add to Claude
-                </ExternalButton>
+              <div className="tw:flex tw:flex-col tw:gap-3 tw:rounded-lg tw:bg-muted tw:p-4">
+                <p className="tw:m-0">
+                  <strong>Not in the list?</strong> Add it yourself. Claude opens with {brand}{' '}
+                  already filled in, so you only click <strong>Add</strong> and then{' '}
+                  <strong>Connect</strong>.
+                </p>
+                <div>
+                  <ExternalButton href={claudeAddUrl(brand, url)} variant="secondary">
+                    Add to Claude
+                  </ExternalButton>
+                </div>
+                <CopyValue label="Or paste this connector URL" value={url} />
+                <AdminRequestFold brand={brand} url={url} />
               </div>
-              <CopyValue label="Connector URL" value={url} />
-              <AdminRequestFold brand={brand} url={url} />
             </>
           ),
         },
@@ -434,13 +440,25 @@ export function ConnectGuide({
 }) {
   const steps = guideSteps(agentId, brand, url)
   return (
-    <ol className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-6 tw:p-0">
+    <ol className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:p-0">
       {steps.map((step, index) => (
-        <li key={step.title} className="tw:flex tw:flex-col tw:gap-2 tw:text-sm">
-          <h4 className="tw:m-0 tw:text-sm tw:font-semibold tw:text-foreground">
-            {index + 1}. {step.title}
-          </h4>
-          {step.body}
+        <li
+          key={step.title}
+          className={`tw:flex tw:gap-4 tw:py-5 tw:text-sm${index > 0 ? ' tw:border-t tw:border-border' : ''}`}
+        >
+          <span
+            aria-hidden
+            className="tw:flex tw:size-6 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-full tw:bg-muted tw:text-sm tw:font-semibold tw:text-muted-foreground"
+          >
+            {index + 1}
+          </span>
+          <div className="tw:flex tw:min-w-0 tw:flex-1 tw:flex-col tw:gap-3">
+            <h3 className="tw:m-0 tw:text-base tw:font-semibold tw:text-foreground">
+              <span className="tw:sr-only">Step {index + 1}: </span>
+              {step.title}
+            </h3>
+            {step.body}
+          </div>
         </li>
       ))}
     </ol>

@@ -58,25 +58,26 @@ export function ConnectTools({ client, data, brand, brandShort, tool }: ConnectT
   }
 
   return (
-    <div className="tw:flex tw:flex-col tw:gap-6">
+    <div className="tw:flex tw:max-w-prose tw:flex-col tw:gap-6">
       {data.mcp_connector_ui ? (
-        <Segmented
-          type="single"
-          aria-label="Choose your AI tool"
-          value={choice}
-          onValueChange={pick}
-        >
-          <Segmented.Item value="claude">Claude · Recommended</Segmented.Item>
-          <Segmented.Item value="claude-code">Claude Code</Segmented.Item>
-          {others.length > 0 ? <Segmented.Item value="other">Other tools</Segmented.Item> : null}
-          <Segmented.Item value="terminal">Terminal</Segmented.Item>
-        </Segmented>
+        <div className="tw:w-fit tw:max-w-full tw:overflow-x-auto">
+          <Segmented
+            type="single"
+            aria-label="Choose your AI tool"
+            value={choice}
+            onValueChange={pick}
+          >
+            <Segmented.Item value="claude">Claude · Recommended</Segmented.Item>
+            <Segmented.Item value="claude-code">Claude Code</Segmented.Item>
+            {others.length > 0 ? <Segmented.Item value="other">Other tools</Segmented.Item> : null}
+            <Segmented.Item value="terminal">Terminal</Segmented.Item>
+          </Segmented>
+        </div>
       ) : null}
       {choice === 'claude' ? (
         <div className="tw:flex tw:flex-col tw:gap-6">
           <p className="tw:m-0 tw:max-w-prose tw:text-sm tw:text-muted-foreground">
-            Covers claude.ai and Claude Desktop. A connector added on claude.ai shows up in Claude
-            Desktop too.
+            For claude.ai and the Claude desktop app. Connect once and it works in both.
           </p>
           <ConnectGuide agentId="claude" brand={brand} url={url} />
           <Troubleshooting brand={brand} url={url} topics={['greyed', 'permission', 'signin']} />
