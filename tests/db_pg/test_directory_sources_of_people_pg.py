@@ -6,7 +6,9 @@ from typing import Any
 import pytest
 import sqlalchemy as sa
 
+from src.directory.main_source import MainSourceError
 from src.directory.sync import ListedUser
+from src.repositories.directory_imports_pg import DirectoryImportsPgRepository
 from src.repositories.directory_pg import DirectoryPgRepository
 
 pytestmark = pytest.mark.pg_only
@@ -60,6 +62,14 @@ def _import(repo, source, rows):
 
 def _listed(repo, source, *users):
     return repo.apply_listed(source, list(users))
+
+
+def _person(repo, email):
+    return repo.resolve_person(email)["id"]
+
+
+def _set_main(repo, source):
+    return repo.set_main_source(source, plan_id=repo.main_source_plan(source)["plan_id"])
 
 
 def test_providers_are_ranked_on_their_source_row_and_always_fill_after_imports(repo):
@@ -137,3 +147,96 @@ def test_dropping_the_main_source_decides_its_people_without_a_main_source(repo)
     assert status("ada@x.com") == "active"
     assert repo.remove_source("hr")["source"] == "hr"
     assert status("ada@x.com") == "departed"
+
+
+def test_choosing_a_main_source_hides_provider_only_people_and_switching_it_off_restores_them_unchanged(
+    repo, pg_engine_at_head
+):
+    _import(repo, "hr", [{"email": "ada@x.com", "title": "Hr Title"}])
+    _listed(
+        repo,
+        "sync:okta",
+        ListedUser(external_id="o1", email="ada@x.com", title="Okta"),
+        ListedUser(external_id="o2", email="bob@x.com", title="Okta Bob", aliases=("robert@x.com",)),
+    )
+    bob = _person(repo, "bob@x.com")
+    identities = _identities(bob)
+    changes = scalar("SELECT count(*) FROM directory_changes")
+    plan = repo.main_source_plan("hr")
+    assert (plan["leaving"]["count"], plan["returning"]["count"], plan["departures"]["count"]) == (1, 0, 0)
+    assert [p["email"] for p in plan["leaving"]["sample"]] == ["bob@x.com"]
+    assert repo.set_main_source("hr", plan_id=plan["plan_id"])["source"] == "hr"
+    assert repo.main_source() == {"source": "hr", "kind": "import"}
+    assert repo.get("bob@x.com") is None and repo.get("ada@x.com")["title"] == "Hr Title"
+    assert _identities(bob) == identities and repo.resolve_person("robert@x.com")["id"] == bob
+    off = repo.main_source_plan(None)
+    assert off["returning"]["count"] == 1
+    repo.set_main_source(None, plan_id=off["plan_id"])
+    assert repo.get("bob@x.com")["title"] == "Okta Bob"
+    assert scalar("SELECT count(*) FROM directory_changes") == changes
+
+
+def test_a_stale_plan_an_ineligible_source_and_a_move_above_the_main_source_are_refused(repo):
+    _import(repo, "hr", [{"email": "ada@x.com"}])
+    _import(repo, "lms", [{"email": "ada@x.com"}])
+    plan = repo.main_source_plan("lms")
+    _listed(repo, "sync:okta", ListedUser(external_id="o3", email="cy@x.com"))
+    with pytest.raises(MainSourceError) as stale:
+        repo.set_main_source("lms", plan_id=plan["plan_id"])
+    assert stale.value.code == "main_source_plan_stale" and repo.main_source() is None
+    with pytest.raises(MainSourceError) as kind:
+        repo.main_source_plan("sync:okta")
+    assert kind.value.code == "main_source_not_eligible"
+    with pytest.raises(MainSourceError) as missing:
+        repo.main_source_plan("nope")
+    assert missing.value.code == "directory_source_not_found"
+    _set_main(repo, "lms")
+    assert [s["source"] for s in repo.list_sources() if s["kind"] == "import"] == ["lms", "hr"]
+    with pytest.raises(MainSourceError) as pinned:
+        repo.set_source_rank("lms", 2)
+    assert pinned.value.code == "directory_source_main_pinned"
+    assert repo.set_source_rank("hr", 1) is True
+    assert [(s["source"], s["rank"]) for s in repo.list_sources() if s["kind"] == "import"] == [("lms", 1), ("hr", 2)]
+
+
+def test_with_a_main_source_provider_status_never_departs_a_person_it_holds(repo):
+    _import(repo, "hr", [{"email": "ada@x.com"}])
+    _set_main(repo, "hr")
+    _listed(repo, "sync:okta", ListedUser(external_id="o1", email="ada@x.com", account_status="deleted"))
+    assert status("ada@x.com") == "active"
+    _import(repo, "hr", [{"email": "zed@x.com"}])
+    assert status("ada@x.com") == "departed"
+
+
+def test_the_main_source_renames_a_person_it_pairs_by_alias_on_its_next_write_and_never_at_once(repo):
+    _listed(repo, "sync:okta", ListedUser(external_id="o1", email="ada@x.com", aliases=("ada.l@x.com",)))
+    _import(repo, "hr", [{"email": "ada.l@x.com", "title": "Eng"}])
+    ada = _person(repo, "ada@x.com")
+    plan = repo.main_source_plan("hr")
+    assert plan["primary_emails"]["sample"] == [
+        {"person_id": ada, "email": "ada@x.com", "name": None, "new_email": "ada.l@x.com"}
+    ]
+    repo.set_main_source("hr", plan_id=plan["plan_id"])
+    assert repo.resolve_person(ada)["primary_email"] == "ada@x.com"
+    _import(repo, "hr", [{"email": "ada.l@x.com", "title": "Eng"}])
+    assert repo.resolve_person(ada)["primary_email"] == "ada.l@x.com" and "ada@x.com" in repo.aliases(ada)
+    _listed(repo, "sync:okta", ListedUser(external_id="o1", email="ada.okta@x.com"))
+    assert repo.resolve_person(ada)["primary_email"] == "ada.l@x.com" and "ada.okta@x.com" in repo.aliases(ada)
+
+
+def test_removing_the_main_source_lists_provider_only_people_again(repo):
+    _import(repo, "hr", [{"email": "ada@x.com"}])
+    _listed(repo, "sync:okta", ListedUser(external_id="o2", email="bob@x.com", title="Okta Bob"))
+    _set_main(repo, "hr")
+    assert repo.get("bob@x.com") is None
+    assert repo.remove_source("hr")["source"] == "hr"
+    assert repo.main_source() is None and repo.get("bob@x.com")["title"] == "Okta Bob"
+
+
+def test_with_a_main_source_an_import_plan_counts_provider_held_people_as_leaving(repo, pg_engine_at_head):
+    _import(repo, "hr", [{"email": "ada@x.com"}])
+    _listed(repo, "sync:okta", ListedUser(external_id="o1", email="ada@x.com"))
+    imports = DirectoryImportsPgRepository(pg_engine_at_head)
+    assert imports.held_elsewhere("hr", {"ada@x.com"}) == {"ada@x.com"}
+    _set_main(repo, "hr")
+    assert imports.held_elsewhere("hr", {"ada@x.com"}) == set()

@@ -521,3 +521,22 @@ def test_a_revert_plan_counts_the_later_imports_it_discards(tmp_path, monkeypatc
     assert revert.json()["summary"]["discards"] == 2
     last = client.post(f"{BASE}/hr/imports/{ids[2]}/revert", headers=admin)
     assert last.json()["summary"]["discards"] == 0
+
+
+def test_an_unchanged_main_import_still_renames_the_people_it_pairs_by_alias(tmp_path, monkeypatch, pg_engine):
+    from src.directory.sync import ListedUser
+    from src.repositories import directory_repo
+
+    client, admin = _client(tmp_path, monkeypatch, pg_engine)
+    directory_repo().apply_listed(
+        "sync:okta", [ListedUser(external_id="o1", email="ada@x.com", aliases=("ada.l@x.com",))]
+    )
+    rows = [{"email": "ada.l@x.com", "title": "Eng"}]
+    assert _apply(client, admin, _plan(client, admin, rows=rows).json()["plan_id"]).status_code == 200
+    repo = directory_repo()
+    repo.set_main_source("hr", plan_id=repo.main_source_plan("hr")["plan_id"])
+    assert repo.resolve_person("ada.l@x.com")["primary_email"] == "ada@x.com"
+    again = _plan(client, admin, rows=rows).json()
+    assert again["no_change"] is True
+    assert _apply(client, admin, again["plan_id"]).status_code == 200
+    assert directory_repo().resolve_person("ada.l@x.com")["primary_email"] == "ada.l@x.com"

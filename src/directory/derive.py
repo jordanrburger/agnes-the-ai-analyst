@@ -8,6 +8,7 @@ from typing import Any
 import sqlalchemy as sa
 
 from src.directory.changes import entries_for, record
+from src.directory.departure import INCLUDED_FIELD, current_main
 from src.directory.sync import SYNC_FIELDS, SYNC_SOURCES, departure_grace_days
 from src.directory.units import unit_path_of
 
@@ -88,6 +89,7 @@ class Contribution:
     imports: list[dict[str, Any]] = field(default_factory=list)
     syncs: list[dict[str, Any]] = field(default_factory=list)
     past_grace: bool = False
+    main_set: bool = False
 
 
 def _pick(contribution: Contribution, name: str, edits: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
@@ -111,6 +113,13 @@ def _pick(contribution: Contribution, name: str, edits: dict[str, Any]) -> tuple
 def resolve(contribution: Contribution, *, with_edits: bool = True) -> dict[str, Any] | None:
     edits = contribution.edits if with_edits else {}
     if contribution.past_grace or edits.get(HIDDEN_FIELD):
+        return None
+    if (
+        contribution.main_set
+        and contribution.syncs
+        and not contribution.imports
+        and INCLUDED_FIELD not in contribution.edits
+    ):
         return None
     edited = {name for name in edits if name != HIDDEN_FIELD}
     if contribution.imports:
@@ -144,8 +153,9 @@ def load_contributions(conn: sa.Connection, person_ids: Iterable[str]) -> dict[s
     wanted = sorted(set(person_ids))
     if not wanted:
         return {}
+    main_set = current_main(conn) is not None
     found = {
-        r[0]: Contribution(email=r[1], past_grace=bool(r[2]))
+        r[0]: Contribution(email=r[1], past_grace=bool(r[2]), main_set=main_set)
         for r in conn.execute(
             sa.text(
                 "SELECT id, lower(primary_email), "
@@ -246,7 +256,9 @@ def canonical_managers(conn: sa.Connection, emails: Iterable[str]) -> dict[str, 
     }
 
 
-def derive(conn: sa.Connection, person_ids: Iterable[str], *, locked: bool = False) -> dict[str, list[str]]:
+def derive(
+    conn: sa.Connection, person_ids: Iterable[str], *, locked: bool = False, log_changes: bool = True
+) -> dict[str, list[str]]:
     contributions = load_contributions(conn, person_ids)
     if not contributions:
         return {}
@@ -291,7 +303,7 @@ def derive(conn: sa.Connection, person_ids: Iterable[str], *, locked: bool = Fal
             and (old.get("filled_from") or None) == new["filled_from"]
         ):
             continue
-        if old is None or fields:
+        if log_changes and (old is None or fields):
             logged.extend(entries_for(email, old, new, new["source"]))
         writes.append(
             {

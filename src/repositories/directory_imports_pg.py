@@ -11,6 +11,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 from src.directory.derive import derive
+from src.directory.main_source import apply_main_renames
 from src.directory.import_plan import Plan, SourceState, matches_terms, state_fingerprint, stored_row, unaccepted
 from src.repositories.directory_pg import (
     _lock_all,
@@ -243,7 +244,8 @@ class DirectoryImportsPgRepository:
                                       WHERE r.person_id = p.id AND r.source <> :source AND r.removed_at IS NULL)
                               OR EXISTS (SELECT 1 FROM directory_admin_edits e
                                          WHERE e.person_id = p.id AND e.field <> 'hidden')
-                              OR EXISTS (SELECT 1 FROM directory_sync_rows s WHERE s.person_id = p.id))"""
+                              OR (NOT EXISTS (SELECT 1 FROM org_sources o WHERE o.main)
+                                  AND EXISTS (SELECT 1 FROM directory_sync_rows s WHERE s.person_id = p.id)))"""
                 ),
                 {"emails": sorted(emails), "source": source},
             ).all()
@@ -593,6 +595,7 @@ class DirectoryImportsPgRepository:
                         ),
                         {"by": applied_by, "generated_at": generated_at, "source": source},
                     )
+                derive(conn, apply_main_renames(conn, source), locked=True)
             elif payload.get("remove_source"):
                 drop_source(conn, source)
                 result_header = {"version": 0}

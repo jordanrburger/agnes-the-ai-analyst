@@ -17,6 +17,7 @@ from src.repositories.directory_scim_pg import delete_in, insert_in, update_in
 from src.repositories.directory_pg import (
     _RANKED_KINDS_SQL,
     _ranked_imports,
+    _rederive_everyone,
     _renumber_imports,
     _write_import_counts,
 )
@@ -203,7 +204,7 @@ class DirectoryHrPgRepository:
         with self._engine.begin() as conn:
             lock_all(conn)
             found = conn.execute(
-                sa.text("SELECT kind FROM org_sources WHERE source = :s AND kind = ANY(:k)"),
+                sa.text("SELECT kind, main FROM org_sources WHERE source = :s AND kind = ANY(:k)"),
                 {"s": source, "k": [SCIM_KIND]},
             ).first()
             if found is None:
@@ -219,9 +220,17 @@ class DirectoryHrPgRepository:
             )
             conn.execute(sa.text("DELETE FROM org_sources WHERE source = :s"), {"s": source})
             _renumber_imports(conn, _ranked_imports(conn))
-            recompute_departure(conn, people)
-            derive(conn, people, locked=True)
-        return {"source": source, "kind": found[0], "removed_emails": sorted(r[1] for r in removed if r[2] is None)}
+            if found[1]:
+                _rederive_everyone(conn, log_changes=False)
+            else:
+                recompute_departure(conn, people)
+                derive(conn, people, locked=True)
+        return {
+            "source": source,
+            "kind": found[0],
+            "removed_emails": sorted(r[1] for r in removed if r[2] is None),
+            "was_main": bool(found[1]),
+        }
 
     def unmatched_count(self, source: str) -> int:
         with self._engine.connect() as conn:

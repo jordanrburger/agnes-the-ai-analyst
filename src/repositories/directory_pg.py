@@ -18,7 +18,14 @@ from src.directory.derive import (
     ensure_admin_source,
     source_values,
 )
-from src.directory.departure import ADMIN_HOLD, SYNC_KIND, holding_order, load_holdings, purge_expired_removals
+from src.directory.departure import (
+    ADMIN_HOLD,
+    SYNC_KIND,
+    current_main,
+    holding_order,
+    load_holdings,
+    purge_expired_removals,
+)
 from src.directory.derive import field_value as _field_value
 from src.directory.derive import lock_all as _lock_all
 from src.directory.derive import lock_emails as _lock_emails
@@ -35,6 +42,7 @@ from src.directory.pairing import (
     provider_of,
     recompute_departure,
 )
+from src.directory.main_source import MainSourceError, apply_main_renames, plan_main_source
 from src.directory.unmatched import provider_for
 from src.directory.hr_pairing import (
     IDENTITY_KIND,
@@ -66,6 +74,7 @@ _PERSON_COLUMNS = "p.id, p.primary_email, p.user_id, p.status"
 _RANKED_KINDS_SQL = "'import', 'scim'"
 _SOURCE_ORDER_SQL = "main DESC, (kind = 'sync'), rank NULLS LAST, source"
 _EDIT_BATCH = 500
+_REDERIVE_CHUNK = 1000
 _ACCOUNT_MATCH = "EXISTS (SELECT 1 FROM users u WHERE lower(u.email) = {email})"
 
 
@@ -317,9 +326,10 @@ def _display_row(name: str, row: dict[str, Any]) -> Any:
 
 def _renumber_imports(conn: sa.Connection, ordered: list[str]) -> None:
     if ordered:
+        main = current_main(conn)
         conn.execute(
             sa.text(f"UPDATE org_sources SET rank = :rank WHERE source = :source AND kind IN ({_RANKED_KINDS_SQL})"),
-            [{"source": s, "rank": i} for i, s in enumerate(ordered, 1)],
+            [{"source": s, "rank": i} for i, s in enumerate(sorted(ordered, key=lambda s: s != main), 1)],
         )
 
 
@@ -351,11 +361,20 @@ def _renumber_providers(conn: sa.Connection, ordered: list[str]) -> None:
         )
 
 
-def drop_source(conn: sa.Connection, source: str) -> list[str] | None:
-    exists = conn.execute(
-        sa.text("SELECT 1 FROM org_sources WHERE source = :source AND kind = 'import'"), {"source": source}
-    ).first()
-    if exists is None:
+def _rederive_everyone(conn: sa.Connection, *, log_changes: bool = True) -> None:
+    purge_expired_removals(conn)
+    everyone = [r[0] for r in conn.execute(sa.text("SELECT id FROM directory_people ORDER BY id")).all()]
+    for start in range(0, len(everyone), _REDERIVE_CHUNK):
+        chunk = set(everyone[start : start + _REDERIVE_CHUNK])
+        recompute_departure(conn, chunk)
+        derive(conn, chunk, locked=True, log_changes=log_changes)
+
+
+def drop_source(conn: sa.Connection, source: str) -> dict[str, Any] | None:
+    was_main = conn.execute(
+        sa.text("SELECT main FROM org_sources WHERE source = :source AND kind = 'import'"), {"source": source}
+    ).scalar()
+    if was_main is None:
         return None
     removed = conn.execute(
         sa.text("DELETE FROM directory_source_rows WHERE source = :source RETURNING email, person_id, removed_at"),
@@ -364,9 +383,12 @@ def drop_source(conn: sa.Connection, source: str) -> list[str] | None:
     people = {r[1] for r in removed}
     conn.execute(sa.text("DELETE FROM org_sources WHERE source = :source"), {"source": source})
     _renumber_imports(conn, _ranked_imports(conn))
-    recompute_departure(conn, people)
-    derive(conn, people, locked=True)
-    return sorted(r[0] for r in removed if r[2] is None)
+    if was_main:
+        _rederive_everyone(conn, log_changes=False)
+    else:
+        recompute_departure(conn, people)
+        derive(conn, people, locked=True)
+    return {"removed_emails": sorted(r[0] for r in removed if r[2] is None), "was_main": bool(was_main)}
 
 
 def write_source_rows(
@@ -465,7 +487,7 @@ def write_source_rows(
         affected = set(held.values()) | set(kept_people)
     else:
         affected = {held[e] for e in removal_emails} | set(kept_people)
-    affected |= purged
+    affected |= purged | apply_main_renames(conn, source)
     recompute_departure(conn, affected)
     derive(conn, affected, locked=True)
     _write_import_counts(conn, source)
@@ -523,8 +545,42 @@ class DirectoryPgRepository:
             raise ValueError(reserved)
         with self._engine.begin() as conn:
             _lock_all(conn)
-            removed = drop_source(conn, source)
-        return None if removed is None else {"source": source, "removed_emails": removed}
+            dropped = drop_source(conn, source)
+        return None if dropped is None else {"source": source, **dropped}
+
+    def main_source(self) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            found = conn.execute(sa.text("SELECT source, kind FROM org_sources WHERE main")).first()
+        return {"source": found[0], "kind": found[1]} if found else None
+
+    def main_source_plan(self, target: str | None) -> dict[str, Any]:
+        with self._engine.connect() as conn:
+            conn.execution_options(isolation_level="REPEATABLE READ")
+            with conn.begin():
+                return plan_main_source(conn, target)
+
+    def set_main_source(self, target: str | None, *, plan_id: str) -> dict[str, Any]:
+        with self._engine.begin() as conn:
+            _lock_all(conn)
+            plan = plan_main_source(conn, target)
+            if plan["plan_id"] != plan_id:
+                raise MainSourceError(
+                    "main_source_plan_stale",
+                    "The directory changed since the preview; preview the main source again.",
+                    409,
+                )
+            previous = plan["current"]
+            if target != previous:
+                conn.execute(sa.text("UPDATE org_sources SET main = false WHERE main"))
+                if target is not None:
+                    conn.execute(sa.text("UPDATE org_sources SET main = true WHERE source = :t"), {"t": target})
+                    _renumber_imports(conn, [target, *(s for s in _ranked_imports(conn) if s != target)])
+                _rederive_everyone(conn, log_changes=False)
+        return {
+            "source": target,
+            "previous": previous,
+            **{name: plan[name]["count"] for name in ("leaving", "returning", "departures", "primary_emails")},
+        }
 
     def list_sources(self) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
@@ -956,6 +1012,12 @@ class DirectoryPgRepository:
             ordered = _ranked_imports(conn)
             if source not in ordered:
                 return False
+            if source == current_main(conn):
+                raise MainSourceError(
+                    "directory_source_main_pinned",
+                    f"{source!r} is the main source; it stays first in the source order.",
+                    409,
+                )
             ordered.remove(source)
             ordered.insert(min(max(rank, 1), len(ordered) + 1) - 1, source)
             _renumber_imports(conn, ordered)
