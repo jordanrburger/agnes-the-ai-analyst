@@ -6,6 +6,7 @@ from typing import Any
 
 import yaml
 
+from scripts.eval.checks import CheckRefused
 from scripts.eval.lock import load_lock, verify_lock
 from scripts.eval.wide_company.scoring import NameIndex, row_key, score_agreement
 from scripts.eval.wide_company.test_a import (
@@ -23,10 +24,12 @@ def run_test_a_report(
     protocol_path: Path,
     graded: Path,
     out: Path,
-    build_usd: float,
+    build_usd: float | None,
     pilot: bool,
     controls_path: Path | None = None,
 ) -> dict[str, Any]:
+    if build_usd is None and not pilot:
+        raise CheckRefused("give --build-usd, what Agnes's graph build cost; the cost reading includes it")
     lock = load_lock(lock_path)
     verify_lock(lock)
     protocol = Protocol.load(protocol_path)
@@ -49,7 +52,7 @@ def run_test_a_report(
         cases,
         protocol,
         agreement,
-        build_usd=build_usd,
+        build_usd=build_usd or 0.0,
         pilot=pilot,
         controls=controls,
     )

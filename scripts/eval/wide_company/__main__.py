@@ -98,7 +98,10 @@ def _parser() -> argparse.ArgumentParser:
     test_a.add_argument("--protocol", type=Path, default=Path("tests/fixtures/eval/test_a/protocol.yaml"))
     test_a.add_argument("--graded", type=Path, required=True, help="graded.jsonl written by score")
     test_a.add_argument(
-        "--build-usd", type=float, default=0.0, help="What Agnes's graph build cost, for cost per right value"
+        "--build-usd",
+        type=float,
+        default=None,
+        help="What Agnes's graph build cost, for cost per right value; required unless --pilot",
     )
     test_a.add_argument(
         "--pilot", action="store_true", help="Compare only the cases the plain arm answered; no verdict"
@@ -219,9 +222,13 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "test-a-report":
             from scripts.eval.wide_company.test_a_run import run_test_a_report
 
-            report = run_test_a_report(
-                args.lock, args.protocol, args.graded, args.out, args.build_usd, args.pilot, args.controls
-            )
+            try:
+                report = run_test_a_report(
+                    args.lock, args.protocol, args.graded, args.out, args.build_usd, args.pilot, args.controls
+                )
+            except CheckRefused as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return 1
         elif args.command == "judge-controls":
             from scripts.eval.wide_company.test_a_run import write_controls
 

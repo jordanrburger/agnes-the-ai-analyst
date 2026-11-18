@@ -89,17 +89,21 @@ def arm_table(rows: Sequence[Mapping[str, Any]], build_usd: float = 0.0) -> dict
     }
 
 
-def case_rates(rows: Sequence[Mapping[str, Any]]) -> dict[str, float]:
+def case_rates(rows: Sequence[Mapping[str, Any]], runs: int = 1) -> dict[str, float]:
     by_case: dict[str, list[float]] = defaultdict(list)
     for row in _scored(rows):
         by_case[str(row["case_id"])].append(1.0 if row.get("right_value") else 0.0)
-    return {case: mean(values) for case, values in by_case.items()}
+    return {case: mean(values) for case, values in by_case.items() if len(values) >= runs}
 
 
 def paired(
-    agnes: Sequence[Mapping[str, Any]], plain: Sequence[Mapping[str, Any]], case_ids: Sequence[str], protocol: Protocol
+    agnes: Sequence[Mapping[str, Any]],
+    plain: Sequence[Mapping[str, Any]],
+    case_ids: Sequence[str],
+    protocol: Protocol,
+    runs: int = 1,
 ) -> dict[str, Any]:
-    a, p = case_rates(agnes), case_rates(plain)
+    a, p = case_rates(agnes, runs), case_rates(plain, runs)
     both = [c for c in case_ids if c in a and c in p]
     missing = sorted(c for c in case_ids if c not in both)
     diffs = [a[c] - p[c] for c in both]
@@ -178,9 +182,10 @@ def build_test_a_report(
         tables[arm] = {"all": arm_table(own, build)}
         for tier in sorted({tiers[str(r["case_id"])] for r in own}):
             tables[arm][tier] = arm_table([r for r in own if tiers[str(r["case_id"])] == tier])
-    comparison = paired(agnes, plain, head_ids, protocol)
+    runs = 1 if pilot else int(protocol.raw["runs"]["headline"])
+    comparison = paired(agnes, plain, head_ids, protocol, runs)
     by_tier = {
-        tier: paired(agnes, plain, [c for c in head_ids if tiers[c] == tier], protocol)
+        tier: paired(agnes, plain, [c for c in head_ids if tiers[c] == tier], protocol, runs)
         for tier in protocol.raw["headline_tiers"]
         if any(tiers[c] == tier for c in head_ids)
     }
@@ -193,10 +198,10 @@ def build_test_a_report(
     )
     blocks = []
     if comparison["missing"]:
-        blocks.append(f"{len(comparison['missing'])} headline cases lack a scored answer in one arm")
+        blocks.append(f"{len(comparison['missing'])} headline cases lack a scored run in one arm")
     if share is None:
         blocks.append("no second judge checked the scoring")
-    if controls is None:
+    if controls is None or not controls["planted"]:
         blocks.append("no planted control answers checked the judge")
     reading = comparison["reading"]
     judge_failed = share is not None and share < float(protocol.thresholds["judge_agreement"])

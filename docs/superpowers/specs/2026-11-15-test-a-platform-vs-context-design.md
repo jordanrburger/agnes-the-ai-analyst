@@ -112,8 +112,11 @@ Claude Code, headless (`claude -p --bare`), run by `wide_company plain` in a fol
 | Tools | Read, Grep, Glob and its own sub-agents. No shell, no web, no writing |
 | Instructions | Claude Code's own system prompt plus a four-line note naming the folders (`plain_arm.yaml`) |
 
-It runs with its own empty config folder, so no user skills, hooks or memory reach it, and it is billed on the API key
-it is given.
+It runs with its own empty config folder per asker, so no user skills, hooks or memory reach it, and it is billed on
+the API key it is given. Its file tools can't read outside the asker's folder: each call sets Claude Code's
+`permissions.blockReadsOutsideWorkingDirectories` and adds only that asker's own saved tool output with `--add-dir`.
+Stage 2's plain answers ran before this guard; their recorded tool calls read only their own asker's folder and their
+own saved tool output, plus one match count over `/tmp`, which holds no documents.
 
 ### C: Agnes with its platform
 
@@ -319,7 +322,10 @@ One harness PR, no product code: the seed rule, the data layer generator and its
 tables, metrics and items onto the bench stack (reusing the company-brain benchmark's loaders where they fit), the
 plain arm's SQL tool over MCP, and a Test A lock pinning all of it. Proved on the stub stack with zero model calls.
 
-### Stage 2: the comparison
+### Stage 2: the comparison, as first priced
+
+Superseded by "Stage 2 re-priced from the pilot" above, whose 80-case row is the budget asked for. This table is the
+plan before the pilot, kept for the record.
 
 | Step | Answers | Estimate | Hard cap |
 |---|---|---|---|
