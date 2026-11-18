@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import logging
 import time
 from collections.abc import Callable
@@ -18,6 +20,7 @@ from connectors.sharepoint.crawler import (
     CrawlStats,
     CrawlTimeout,
     DriveTarget,
+    _ExclusionIndex,
     GraphAuth,
     GraphGone,
     GraphTransport,
@@ -70,6 +73,9 @@ DEFER_WHILE_CRAWLING_S = 60
 MAX_PARENT_LOOKUPS = 500
 GRAPH_STABLE_ID_PREFIX = "graph:"
 PROGRESS_LOG_EVERY_PAGES = 10
+ROUTE_CACHE_TTL_S = 3600
+
+_ROUTE_CACHE: dict[tuple[str, str, str], tuple[float, list[DriveTarget], _ExclusionIndex]] = {}
 
 
 class LimitedGraphTransport(GraphTransport):
@@ -160,6 +166,7 @@ def _running_crawl(connection_id: str) -> dict[str, Any] | None:
 
 def _progress(run: _Run) -> dict[str, Any]:
     stats = run.stats
+    elapsed = time.monotonic() - stats.started
     return {
         "pages": run.pages,
         "rows": run.rows,
@@ -169,7 +176,17 @@ def _progress(run: _Run) -> dict[str, Any]:
         "errors": stats.errors,
         "unresolved": run.unresolved,
         "parent_lookups": run.parents.lookups,
-        "elapsed_s": round(time.monotonic() - run.stats.started),
+        "downloads": stats.downloads,
+        "mb": stats.bytes_downloaded // (1024 * 1024),
+        "requests": stats.requests,
+        "http_429": stats.http_429,
+        "throttle_wait_s": round(stats.throttle_wait_s),
+        "retry_wait_s": round(stats.retry_wait_s),
+        "item_s": round(stats.item_seconds),
+        "max_in_flight": stats.max_in_flight,
+        "convert_failed": stats.convert_failed,
+        "files_per_min": round((stats.new + stats.changed) * 60 / max(elapsed, 1), 1),
+        "elapsed_s": round(elapsed),
     }
 
 
@@ -266,6 +283,23 @@ def _parent_id(row: dict[str, Any]) -> str | None:
     return parent if isinstance(parent, str) and parent else None
 
 
+def _scope_fingerprint(scope: dict[str, Any]) -> str:
+    return hashlib.sha256(json.dumps(scope, sort_keys=True, default=str).encode()).hexdigest()
+
+
+async def _resolve_scope(
+    connection_id: str, drive_id: str, scope: dict[str, Any], transport: LimitedGraphTransport
+) -> tuple[list[DriveTarget], _ExclusionIndex]:
+    key = (connection_id, drive_id, _scope_fingerprint(scope))
+    cached = _ROUTE_CACHE.get(key)
+    if cached is not None and time.monotonic() - cached[0] < ROUTE_CACHE_TTL_S:
+        return cached[1], cached[2]
+    targets = [t for t in await _drive_targets(transport, scope) if t.drive_id == drive_id]
+    exclusions = await _excluded_path_prefixes(transport, scope) if targets else _ExclusionIndex()
+    _ROUTE_CACHE[key] = (time.monotonic(), targets, exclusions)
+    return targets, exclusions
+
+
 async def _build_routes(
     connection: dict[str, Any], drive_id: str, transport: LimitedGraphTransport, stored_matches: Any
 ) -> list[_Route]:
@@ -276,6 +310,7 @@ async def _build_routes(
         if isinstance(scope, dict) and scope.get("source_scope_id") and scope.get("collection_id")
     ]
     routes: list[_Route] = []
+    used: set[tuple[str, str, str]] = set()
     for scope in scopes:
         scope_id = str(scope["source_scope_id"])
         kind = scope_kind(scope_id)
@@ -283,7 +318,8 @@ async def _build_routes(
             continue
         if kind == "folder" and str(scope.get("drive_id") or "") != drive_id:
             continue
-        targets = [t for t in await _drive_targets(transport, scope) if t.drive_id == drive_id]
+        used.add((connection_id, drive_id, _scope_fingerprint(scope)))
+        targets, exclusions = await _resolve_scope(connection_id, drive_id, scope, transport)
         if not targets:
             continue
         min_modified, _source = resolve_min_modified(connection, scope=scope)
@@ -292,7 +328,7 @@ async def _build_routes(
             source_scope_id=scope_id,
             collection_id=str(scope["collection_id"]),
             anonymize=bool(scope.get("anonymize")),
-            exclusions=await _excluded_path_prefixes(transport, scope),
+            exclusions=exclusions,
             zone_routes_by_drive=await _zone_routes_for_scope(transport, connection, scope),
             min_modified=min_modified,
             legacy_ctags={},
@@ -307,6 +343,8 @@ async def _build_routes(
                     excluded_folder_ids=_excluded_folder_ids(scope),
                 )
             )
+    for key in [k for k in _ROUTE_CACHE if k[:2] == (connection_id, drive_id) and k not in used]:
+        del _ROUTE_CACHE[key]
     return routes
 
 
@@ -588,6 +626,11 @@ async def _run_rounds(run: _Run, retry_failed: bool) -> dict[str, Any]:
         retry_failed=retry_failed,
         failed_items=len(run.state.get("failed_items") or {}),
         routes=len(run.routes),
+        setup_s=round(time.monotonic() - run.stats.started),
+        concurrency=run.stats.concurrency,
+        concurrency_source=run.stats.concurrency_source,
+        max_file_mb=run.max_file_mb,
+        timeout_s=round(run.deadline.timeout_s),
     )
     if retry_failed:
         await _replay_failed(run)

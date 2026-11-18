@@ -9,6 +9,7 @@ import sqlalchemy as sa
 
 from connectors.sharepoint import content_delta, crawler, graph_client
 from connectors.sharepoint.access.http import AccessHttp
+from connectors.sharepoint.drive_paths import ITEM_REL_PATH_SELECT
 from connectors.sharepoint.settings import SharePointSettings
 from src.repositories import (
     corpus_file_sources_repo,
@@ -52,6 +53,7 @@ class FakeGraph:
         self.next_cursor = f"{DELTA}?token=c1"
         self.delta_urls: list[str] = []
         self.items: dict[str, dict] = {}
+        self.rel_path_lookups: list[str] = []
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         path = urlsplit(str(request.url)).path
@@ -65,6 +67,8 @@ class FakeGraph:
             return httpx.Response(200, content=b"bytes")
         if path.startswith(ITEM_PREFIX):
             item_id = path.removeprefix(ITEM_PREFIX)
+            if request.url.params.get("$select") == ITEM_REL_PATH_SELECT:
+                self.rel_path_lookups.append(item_id)
             bodies = {
                 "folder-a": {
                     "id": "folder-a",
@@ -167,6 +171,7 @@ def _rows(engine, sql: str) -> list[tuple]:
 def env(pg_env, monkeypatch):  # noqa: F811
     from src.repositories import sharepoint_acl_repo
 
+    monkeypatch.setattr(content_delta, "_ROUTE_CACHE", {})
     _seed_uploader("uploader1")
     _seed_collection(collection_id="col_a", created_by="uploader1")
     source_connections_repo().create(
@@ -232,6 +237,28 @@ def test_a_run_and_a_deferral_are_logged_without_item_names(env, pg_env, caplog)
     for event in ("finished", "deferred"):
         assert any(f": {event} connection=conn1 drive={DRIVE} " in m for m in events), event
     assert not any("item-new" in m or "folder-a" in m for m in events)
+
+
+def test_scope_routes_are_resolved_once_and_again_after_the_scope_changes(env, pg_env):  # noqa: F811
+    content_delta.run_content_delta("conn1", DRIVE)
+    assert env.rel_path_lookups == ["folder-a"]
+    content_delta.run_content_delta("conn1", DRIVE)
+    assert env.rel_path_lookups == ["folder-a"]
+    source_connections_repo().update(
+        "conn1",
+        config={
+            "scopes": [
+                {
+                    "source_scope_id": "folder-a",
+                    "drive_id": DRIVE,
+                    "collection_id": "col_a",
+                    "min_modified": "2024-01-01",
+                }
+            ]
+        },
+    )
+    content_delta.run_content_delta("conn1", DRIVE)
+    assert env.rel_path_lookups == ["folder-a", "folder-a"]
 
 
 def test_file_moved_out_of_every_scope_is_deleted(env, pg_env):  # noqa: F811
