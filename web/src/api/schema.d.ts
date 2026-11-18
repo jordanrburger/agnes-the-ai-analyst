@@ -48506,7 +48506,7 @@ export interface components {
         };
         SyncReport: {
             groups: components["schemas"]["SyncPart"];
-            people: components["schemas"]["SyncPart"];
+            people?: components["schemas"]["SyncPart"] | null;
         };
         SyncSettingsUpdate: {
             datasets: {

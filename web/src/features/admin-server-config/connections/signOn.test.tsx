@@ -372,6 +372,20 @@ describe('signOn connections', () => {
       screen.getByText(/Okta refused the read\. Groups and imports keep working\./),
     ).toBeInTheDocument()
     expect(screen.getByText(/okta\.users\.read: Applications/)).toBeInTheDocument()
+    expect(screen.getByText('People')).toBeInTheDocument()
+  })
+
+  it('shows only the Groups part on the Okta card while the People section is off', async () => {
+    const api = apiWith({
+      [`GET ${SSO}`]: PG,
+      [`GET ${OKTA}`]: ok(
+        okta({ sync_report: { groups: { state: 'ok', summary: 'Syncing.' }, people: null } }),
+      ),
+    })
+    renderIn(api)
+    await open('card-group-sources-section')
+    expect(await screen.findByText('Syncing.')).toBeInTheDocument()
+    expect(screen.queryByText('People')).not.toBeInTheDocument()
   })
 
   it('saves the Okta admin group by ID without touching the other settings', async () => {

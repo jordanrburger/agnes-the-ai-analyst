@@ -17,42 +17,76 @@ export function partTone(part: SyncPart): StatusTone {
   }
 }
 
-export function partFacts(report: { groups: SyncPart; people: SyncPart }, label: string): Fact[] {
-  const parts: [string, SyncPart][] = [
-    ['Groups', report.groups],
-    ['People', report.people],
-  ]
+interface PartReport {
+  groups: SyncPart
+  people?: SyncPart | null
+}
+
+function sideFacts(
+  parts: [string, SyncPart][],
+  label: string,
+  text: (part: SyncPart) => string | null | undefined,
+): Fact[] {
+  const said = parts.flatMap(([name, part]) => {
+    const value = text(part)
+    return value ? [{ name, value }] : []
+  })
+  const distinct = [...new Set(said.map((entry) => entry.value))]
+  if (distinct.length < 2) return distinct.map((value) => ({ label, value }))
+  return said.map(({ name, value }) => ({ label: `${label} (${name})`, value }))
+}
+
+export function partFacts(report: PartReport, label: string): Fact[] {
+  const parts: [string, SyncPart][] = [['groups', report.groups]]
+  if (report.people) parts.push(['people', report.people])
   const facts: Fact[] = parts.map(([name, part]) => ({
-    label: name,
+    label: name === 'groups' ? 'Groups' : 'People',
     value: (
       <>
         <StatusMark quiet tone={partTone(part)} /> {part.summary}
       </>
     ),
   }))
-  for (const [, part] of parts)
-    if (part.missing_permission)
-      facts.push({
-        label: 'Grant',
-        value: `${part.missing_permission}: ${part.where_to_grant ?? 'in the provider settings'}`,
-      })
-  for (const [, part] of parts)
-    if (part.provider_message)
-      facts.push({ label: `In ${label}'s words`, value: part.provider_message })
+  facts.push(
+    ...sideFacts(parts, 'Grant', (part) =>
+      part.missing_permission
+        ? `${part.missing_permission}: ${part.where_to_grant ?? 'in the provider settings'}`
+        : null,
+    ),
+  )
+  facts.push(...sideFacts(parts, `In ${label}'s words`, (part) => part.provider_message))
   return facts
 }
 
+function needsYou(part: SyncPart): boolean {
+  return part.state === 'missing_permission' || part.state === 'partial'
+}
+
+export function neededParts(row: DirectorySyncProvider): SyncPart[] {
+  return [row.groups, row.people].filter(needsYou)
+}
+
+export function neededPermissions(row: DirectorySyncProvider): string[] {
+  const names = [
+    ...new Set(neededParts(row).map((part) => part.missing_permission ?? 'a read permission')),
+  ]
+  return names.filter((name) => !names.some((other) => other !== name && other.includes(name)))
+}
+
 export function permissionNotice(row: DirectorySyncProvider): NoteItem | null {
-  for (const part of [row.people, row.groups]) {
-    if (part.state !== 'missing_permission' && part.state !== 'partial') continue
-    const permission = part.missing_permission ?? 'a read permission'
-    return {
-      id: `adm-dir-sync-${row.provider}`,
-      tone: 'warn',
-      title: `${row.label}: ${permission} is missing`,
-      detail: `${part.without_it ?? part.summary}. Grant it: ${part.where_to_grant ?? `in ${row.label}'s settings`}.`,
-      action: { label: 'Open settings', href: settingsHref(row.provider) },
-    }
+  const parts = neededParts(row)
+  if (parts.length === 0) return null
+  const steps = parts.map(
+    (part) =>
+      `${part.without_it ?? part.summary.replace(/\.$/, '')}. Grant ${
+        part.missing_permission ?? 'the read permission'
+      }: ${part.where_to_grant ?? `in ${row.label}'s settings`}.`,
+  )
+  return {
+    id: `adm-dir-sync-${row.provider}`,
+    tone: 'warn',
+    title: `${row.label} needs ${neededPermissions(row).join(' and ')}`,
+    detail: [...new Set(steps)].join(' '),
+    action: { label: 'Open settings', href: settingsHref(row.provider) },
   }
-  return null
 }

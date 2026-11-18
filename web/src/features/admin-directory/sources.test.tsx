@@ -32,6 +32,22 @@ const syncStatus = (configured: Record<string, boolean>): DirectorySyncStatus =>
   }) as unknown as DirectorySyncStatus
 
 describe('directorySourceRows', () => {
+  it('names on the provider row the permission the banner asks for, also when only part is read', () => {
+    const [row] = syncStatus({ okta: true }).providers
+    const partial = {
+      ...row,
+      people: {
+        state: 'partial',
+        summary: 'Okta refused the read of every user.',
+        missing_permission: 'okta.users.read',
+      },
+    } as DirectorySyncStatus['providers'][number]
+    const okta = directorySourceRows([], { providers: [partial] }).find(
+      (r) => r.key === 'sync:okta',
+    )
+    expect(okta?.problem).toMatchObject({ tone: 'needs-you', reason: 'Grant okta.users.read' })
+  })
+
   it('pins the main source after admin edits, never moves it, and groups providers last by their rank', () => {
     const rows = directorySourceRows(
       [

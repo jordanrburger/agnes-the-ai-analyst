@@ -207,11 +207,34 @@ describe('Admin → Directory tabs', () => {
       json({ providers: [oktaRow({ people: missingUsersRead })] }),
     )
     mount(`${PATH}?tab=sync`)
-    expect(await screen.findByText('Okta: okta.users.read is missing')).toBeInTheDocument()
+    expect(await screen.findByText('Okta needs okta.users.read')).toBeInTheDocument()
     expect(
-      screen.getByText(/Grant it: Applications → the Agnes app → Okta API Scopes → Grant/),
+      screen.getByText(
+        /Grant okta\.users\.read: Applications → the Agnes app → Okta API Scopes → Grant/,
+      ),
     ).toBeInTheDocument()
-    expect(screen.getByText(/okta\.users\.read: Applications → the Agnes app/)).toBeInTheDocument()
+    expect(
+      screen.getByText('okta.users.read: Applications → the Agnes app → Okta API Scopes → Grant'),
+    ).toBeInTheDocument()
+  })
+
+  it('labels each part when groups and people need different permissions, and the banner names both', async () => {
+    const missingRole = {
+      ...missingUsersRead,
+      summary: 'Okta refused the group read.',
+      missing_permission: 'the Read-only Administrator role',
+      where_to_grant: 'Applications → the Agnes app → Admin roles',
+      without_it: 'Group memberships from Okta are not refreshed',
+    }
+    handlers.set('GET /api/admin/directory/sync', () =>
+      json({ providers: [oktaRow({ groups: missingRole, people: missingUsersRead })] }),
+    )
+    mount(`${PATH}?tab=sync`)
+    expect(
+      await screen.findByText('Okta needs the Read-only Administrator role and okta.users.read'),
+    ).toBeInTheDocument()
+    expect(screen.getByText('Grant (groups)')).toBeInTheDocument()
+    expect(screen.getByText('Grant (people)')).toBeInTheDocument()
   })
 
   it('shows the Sync tab with one line about the setting while sync is off', async () => {
