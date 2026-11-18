@@ -135,7 +135,7 @@ from rich.table import Table
 from rich.text import Text
 
 from cli.client import api_delete, api_get, api_patch, api_post, api_put
-from cli.commands.admin_sharepoint_access import access_app, scope_load, webhook_secret_app
+from cli.commands.admin_sharepoint_access import access_app, webhook_secret_app
 from cli.lib.terminal_text import terminal_plain, terminal_row, terminal_text
 from cli.lib.user_input import decode_user_text
 from cli.query_hints import sharepoint_connection_not_found_hint
@@ -151,7 +151,6 @@ connection_app = typer.Typer(help="Manage SharePoint connections.")
 collections_app = typer.Typer(help="Manage a connection's per-scope collections.")
 acl_app = typer.Typer(help="Configure ACL mirroring for SharePoint connections.")
 graph_app = typer.Typer(help="Maintain the Claim Extraction ledger.")
-scope_app.command("load")(scope_load)
 admin_sharepoint_app.add_typer(scope_app, name="scope", rich_help_panel=_SECTION_SETTINGS)
 admin_sharepoint_app.add_typer(connection_app, name="connection", rich_help_panel=_SECTION_SETTINGS)
 admin_sharepoint_app.add_typer(collections_app, name="collections", rich_help_panel=_SECTION_SETTINGS)
@@ -2460,6 +2459,31 @@ def crawl_config(
             f"schedule: {resolved_schedule.get('value')} (source: {resolved_schedule.get('source')}) "
             f"— next run: {next_run or 'not scheduled'}"
         )
+
+
+@scope_app.command("load")
+def scope_load(
+    connection_id: str = typer.Argument(..., help="SharePoint source_connections id"),
+    scope_id: str = typer.Argument(..., help="source_scope_id of a folder or drive scope"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Load a scope on a never-walked library without crawling the connection.
+
+    Starts a permission walk of the scope's drive alone. When it finishes, the content delta lists that drive
+    once and ingests what the connection's scopes on it cover; other drives keep syncing meanwhile. Watch it with
+    `agnes admin sharepoint access status` and `agnes admin sharepoint runs`. A drive that is already walked is
+    reported and left alone. Needs document mode.
+    """
+    resp = api_post(f"/api/admin/sharepoint/connections/{connection_id}/scopes/load", json={"scope_id": scope_id})
+    if resp.status_code not in (200, 202):
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body))
+    elif body["status"] == "drive_already_managed":
+        typer.echo(f"drive {body['drive_id']} is already walked; nothing started")
+    else:
+        typer.echo(f"drive {body['drive_id']}: job {body['job_id']}{' (already queued)' if body['deduped'] else ''}")
 
 
 @scope_app.command("set-mode")

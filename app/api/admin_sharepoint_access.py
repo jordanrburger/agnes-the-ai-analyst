@@ -318,27 +318,22 @@ def load_scope(
     queued) when the drive is already walked. `404 scope_not_found`, `409 not_document_mode`,
     `409 walk_in_progress` (a permission walk of the drive was started without a first load),
     `422 site_scope` or `422 no_drive`."""
-    from connectors.sharepoint.scope_load import REFUSAL_STATUS, ScopeLoadRefused, request_scope_load
+    from connectors.sharepoint.scope_load import ScopeLoadRefused, request_scope_load
 
     row = _sharepoint_connection_or_404(connection_id)
     try:
         outcome = request_scope_load(row, body.scope_id)
     except ScopeLoadRefused as exc:
-        raise HTTPException(status_code=REFUSAL_STATUS[exc.refusal], detail={"error": exc.refusal.value}) from exc
-    if outcome.job_id is None:
+        raise HTTPException(status_code=exc.status, detail={"error": exc.error}) from exc
+    if outcome["job_id"] is None:
         response.status_code = 200
     log_safe(
         user_id=user["id"],
         action="sharepoint.scope_load_requested",
         resource=f"connection:{connection_id}",
-        params={"scope_id": body.scope_id, "drive_id": outcome.drive_id, "status": outcome.status},
+        params={"scope_id": body.scope_id, "drive_id": outcome["drive_id"], "status": outcome["status"]},
     )
-    return {
-        "status": outcome.status,
-        "drive_id": outcome.drive_id,
-        "job_id": outcome.job_id,
-        "deduped": outcome.deduped,
-    }
+    return outcome
 
 
 @router.post(

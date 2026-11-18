@@ -1,16 +1,21 @@
 from __future__ import annotations
 
+import json
+
 import pytest
 import sqlalchemy as sa
 
 NEW_DRIVE = "b!new"
 WALKED_DRIVE = "b!walked"
+LIBRARY_DRIVE = "b!library"
 SITE_URL = "https://contoso.sharepoint.com/sites/x"
 SITE_ID = "contoso.sharepoint.com,site-guid,web-guid"
 SCOPES = [
     {"source_scope_id": "folder-new", "drive_id": NEW_DRIVE, "collection_id": "col_new"},
     {"source_scope_id": "folder-walked", "drive_id": WALKED_DRIVE, "collection_id": "col_walked"},
     {"source_scope_id": "contoso.sharepoint.com,site-guid,web-guid", "collection_id": "col_site"},
+    {"source_scope_id": "folder-nodrive", "collection_id": "col_nodrive"},
+    {"source_scope_id": LIBRARY_DRIVE, "collection_id": "col_library"},
 ]
 
 
@@ -51,10 +56,7 @@ def _queued_jobs() -> list[tuple[str, dict]]:
 
     with get_engine().connect() as conn:
         rows = conn.execute(sa.text("SELECT kind, payload_json FROM jobs WHERE status = 'queued' ORDER BY id"))
-        return [
-            (kind, payload if isinstance(payload, dict) else __import__("json").loads(payload))
-            for kind, payload in rows
-        ]
+        return [(kind, payload if isinstance(payload, dict) else json.loads(payload)) for kind, payload in rows]
 
 
 def test_loading_a_scope_walks_only_its_drive_and_repeating_it_queues_nothing_new(env):
@@ -68,6 +70,7 @@ def test_loading_a_scope_walks_only_its_drive_and_repeating_it_queues_nothing_ne
     again = _load(env, "folder-new")
     assert again.status_code == 202 and again.json()["deduped"] and again.json()["job_id"] == first.json()["job_id"]
     assert len(_queued_jobs()) == 1
+    assert _load(env, LIBRARY_DRIVE).json()["drive_id"] == LIBRARY_DRIVE
 
 
 def test_loading_a_scope_on_a_walked_drive_queues_nothing(env):
@@ -82,15 +85,20 @@ def test_loading_a_scope_on_a_walked_drive_queues_nothing(env):
     assert _queued_jobs() == []
 
 
-def test_a_scope_load_is_refused_for_an_unknown_scope_a_site_scope_a_plain_walk_and_collection_mode(env, monkeypatch):
-    assert (_load(env, "nope").status_code, _load(env, "nope").json()["detail"]["error"]) == (404, "scope_not_found")
-    site = _load(env, SCOPES[2]["source_scope_id"])
-    assert (site.status_code, site.json()["detail"]["error"]) == (422, "site_scope")
+def _refusal(env, scope_id: str) -> tuple[int, str]:
+    resp = _load(env, scope_id)
+    return resp.status_code, resp.json()["detail"]["error"]
+
+
+def test_a_scope_load_is_refused_for_an_unknown_scope_a_site_scope_no_drive_a_plain_walk_and_collection_mode(
+    env, monkeypatch
+):
     from connectors.sharepoint.access import jobs
 
+    assert _refusal(env, "nope") == (404, "scope_not_found")
+    assert _refusal(env, SCOPES[2]["source_scope_id"]) == (422, "site_scope")
+    assert _refusal(env, "folder-nodrive") == (422, "no_drive")
     jobs.enqueue_walk("conn1", NEW_DRIVE)
-    plain = _load(env, "folder-new")
-    assert (plain.status_code, plain.json()["detail"]["error"]) == (409, "walk_in_progress")
+    assert _refusal(env, "folder-new") == (409, "walk_in_progress")
     monkeypatch.setattr("src.sharepoint_access.read_model.current", lambda: "collection")
-    collection = _load(env, "folder-new")
-    assert (collection.status_code, collection.json()["detail"]["error"]) == (409, "not_document_mode")
+    assert _refusal(env, "folder-new") == (409, "not_document_mode")
