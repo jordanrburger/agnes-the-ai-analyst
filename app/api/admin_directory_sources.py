@@ -194,7 +194,9 @@ class MainSourcePlanOut(BaseModel):
     )
     returning: MainSourceGroup = Field(description="People who join the directory again.")
     departures: MainSourceGroup = Field(description="People whose status changes between active and departed.")
-    primary_emails: MainSourceGroup = Field(description="People whose primary email changes to the main source's.")
+    primary_emails: MainSourceGroup = Field(
+        description="People whose primary email changes to the main source's: not on confirm, but the next time the main source sends them."
+    )
 
 
 class MainSourceSetIn(BaseModel):
@@ -232,7 +234,7 @@ def get_main_source(user: dict = Depends(require_admin), _g: None = Depends(_gat
 def preview_main_source(
     body: MainSourcePreviewIn, user: dict = Depends(require_admin), _g: None = Depends(_gate)
 ) -> MainSourcePlanOut:
-    """Show what making `source` the main source (`null`: no main source) would change, and write nothing: who leaves the directory (`leaving`, and `edited_leaving` for people with admin edits that stay), who joins it again (`returning`), who becomes departed or active (`departures`) and whose primary email changes (`primary_emails`), each as a `count` and a `sample` of at most 20. `plan_id` identifies this exact preview; `PUT /main-source` applies it only while nothing changed. `404 directory_source_not_found`, `422 main_source_not_eligible` for a source that is not an import, API, job or SCIM source. While the directory is switched off on the instance it answers `409 directory_disabled`. While the People section is off it answers `409 people_disabled`."""
+    """Show what making `source` the main source (`null`: no main source) would change, and write nothing: who leaves the directory (`leaving`, and `edited_leaving` for people with admin edits that stay), who joins it again (`returning`), who becomes departed or active (`departures`) and whose primary email changes the next time the main source sends them (`primary_emails`), each as a `count` and a `sample` of at most 20. `plan_id` identifies this exact preview; `PUT /main-source` applies it only while nothing changed. `404 directory_source_not_found`, `422 main_source_not_eligible` for a source that is not an import, API, job or SCIM source. While the directory is switched off on the instance it answers `409 directory_disabled`. While the People section is off it answers `409 people_disabled`."""
     try:
         plan = directory_repo().main_source_plan(body.source)
     except MainSourceError as exc:
@@ -250,7 +252,7 @@ def preview_main_source(
 def set_main_source(
     body: MainSourceSetIn, user: dict = Depends(require_admin), _g: None = Depends(_gate)
 ) -> MainSourceSetOut:
-    """Make `source` the main source (`null`: drop it), applying the preview named by `plan_id`. The people the preview listed leave or return, statuses and primary emails change, and the main source goes first in the source order. `409 main_source_plan_stale` when the directory changed since the preview; preview again. `404 directory_source_not_found`, `422 main_source_not_eligible`. Answers the counts applied. This route is not offered over MCP: it changes who is in the directory, so the admin confirms it in Directory > Sources or with the CLI. While the directory is switched off on the instance it answers `409 directory_disabled`. While the People section is off it answers `409 people_disabled`."""
+    """Make `source` the main source (`null`: drop it), applying the preview named by `plan_id`. The people the preview listed leave or return, statuses change, and the main source goes first in the source order. Primary emails do not change on confirm: each person in `primary_emails` gets the main source's address the next time the main source sends them (an import or a SCIM push), and the old address becomes an alias. `409 main_source_plan_stale` when the directory changed since the preview; preview again. `404 directory_source_not_found`, `422 main_source_not_eligible`. Answers the counts applied. This route is not offered over MCP: it changes who is in the directory, so the admin confirms it in Directory > Sources or with the CLI. While the directory is switched off on the instance it answers `409 directory_disabled`. While the People section is off it answers `409 people_disabled`."""
     try:
         done = directory_repo().set_main_source(body.source, plan_id=body.plan_id)
     except MainSourceError as exc:

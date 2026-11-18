@@ -54,4 +54,34 @@ describe('MainSourceDialog', () => {
     await waitFor(() => expect(previews).toBe(2))
     expect(await screen.findByRole('button', { name: 'Make hr the main source' })).toBeEnabled()
   })
+
+  it('says how many people the 20-person sample leaves out', async () => {
+    const sample = Array.from({ length: 20 }, (_, i) => ({
+      person_id: `p${i}`,
+      email: `u${i}@x.com`,
+    }))
+    vi.stubGlobal(
+      'fetch',
+      async () =>
+        new Response(
+          JSON.stringify({
+            plan_id: 'p1',
+            source: 'hr',
+            current: null,
+            leaving: { count: 25, sample },
+            edited_leaving: group(0),
+            returning: group(0),
+            departures: group(0),
+            primary_emails: group(0),
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+    )
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MainSourceDialog source="hr" current={null} onClose={() => undefined} />
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByText('and 5 more people')).toBeInTheDocument()
+  })
 })

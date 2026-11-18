@@ -188,7 +188,8 @@ def import_rows(
     FILE is JSON (a list of rows, or an object with `source`, `generated_at` and `rows`) or CSV with a header,
     uploaded as it is and read on the server. Each row needs an `email`; `name`, `unit`, `unit_path`,
     `manager_email` and `title` are optional, and --columns maps other header names onto them. The file speaks
-    only for the columns it has: a column present decides that field even when a cell is empty.
+    only for the columns it has; an empty cell means unknown, so the next source in the source order fills it,
+    unless the source holds that field even when empty (`source update --held-empty`).
     --mode replace (default) makes the file everyone the source holds; upsert adds or updates only the people
     named; delete removes the people named from this source. The plan is printed first. Guards refuse an empty
     file, one that removes many people, an older snapshot and rows with a bad email; accept one with --accept CODE
@@ -246,7 +247,9 @@ def sources(
 ) -> None:
     """Show every directory source in source order, or set that order.
 
-    Per field, an admin edit wins, then the first imported source that speaks for the field, then directory sync.
+    Per field, an admin edit wins, then the first source with a value for the field (the main source first, then
+    imports and SCIM sources, then the identity providers in their own order), unless a source holds the field even
+    when empty. Each provider shows its rank among the providers; move it with `source update sync:okta --rank N`.
     --order hr,lms puts hr first and lms second; imported sources you leave out follow in their old order.
     """
     if order is not None:
@@ -268,8 +271,20 @@ def sources(
         return
     rows = body["sources"]
     admin = [r for r in rows if r.get("kind") == "admin"]
-    imports = [r for r in rows if r.get("kind", "import") not in ("admin", "sync")]
-    connected = [p for p in providers if p["configured"]]
+    imports = sorted(
+        (r for r in rows if r.get("kind", "import") not in ("admin", "sync")),
+        key=lambda r: (not r.get("main"), r.get("rank") is None, r.get("rank") or 0),
+    )
+    ranked = {
+        r["source"]: r
+        for r in sorted(
+            (r for r in rows if r.get("kind") == "sync"),
+            key=lambda r: (r.get("rank") is None, r.get("rank") or 0, r["source"]),
+        )
+    }
+    by_source = {p["source"]: p for p in providers}
+    connected = [by_source[s] for s in ranked if by_source.get(s, {}).get("configured")]
+    connected += [p for p in providers if p["configured"] and p["source"] not in ranked]
     offered = [p for p in providers if not p["configured"]]
     if not (admin or imports or connected):
         typer.echo("No directory imported yet.")
@@ -291,8 +306,14 @@ def sources(
         _print_held(row)
     for provider in connected:
         position += 1
-        line = f"{position}. {provider['label']} sync ({provider['source']}): {_people(provider['counts']['people'])}"
+        held = ranked.get(provider["source"], {})
+        rank = f", rank {held['rank']} among the providers" if held.get("rank") is not None else ""
+        line = (
+            f"{position}. {provider['label']} sync ({provider['source']}{rank}): "
+            f"{_people(provider['counts']['people'])}"
+        )
         typer.echo(f"{line}, last read {provider['last_run_at'] or 'never'}")
+        _print_held(held)
         if provider["people"]["missing_permission"]:
             typer.echo(f"   Missing permission: {provider['people']['missing_permission']}")
     for provider in offered:
@@ -376,9 +397,9 @@ def remove_source(
 ) -> None:
     """Remove an imported source and the people it holds.
 
-    It has the same effect as an import that no longer lists any of them: the people leave the directory
-    unless another source, directory sync or an admin edit still holds them. Admin edits stay.
-    It is recorded as an import, so `plan revert` brings the source back.
+    Its rows go at once, unlike an import that stops listing someone: a person no other source, directory sync
+    or admin edit holds leaves the directory right away, with no grace period and no Departed entry. Admin edits
+    stay. It is recorded as an import, so `plan revert` brings the source back.
     """
     if not yes and not typer.confirm(f"Remove the source {source!r} and every person it holds?"):
         typer.echo("Nothing removed.")

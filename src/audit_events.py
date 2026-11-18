@@ -5304,7 +5304,7 @@ CATALOG: dict[str, AuditEvent] = {
     "directory.review_include": AuditEvent(
         "directory.review_include",
         "mutation",
-        "An admin added a person only an identity provider lists, or took it back.",
+        "An admin added a person only an identity provider lists, or took it back; or a source started listing such a person and released the admin's hold.",
     ),
     "directory.review_ignore": AuditEvent(
         "directory.review_ignore",

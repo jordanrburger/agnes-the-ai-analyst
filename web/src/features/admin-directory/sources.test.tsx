@@ -52,11 +52,49 @@ describe('directorySourceRows', () => {
     const hr = rows.find((r) => r.key === 'hr')
     expect(hr).toMatchObject({ main: true })
     expect(hr).not.toHaveProperty('movable')
-    expect(rows.find((r) => r.key === 'lms')?.movable).toMatchObject({ up: false })
+    expect(rows.find((r) => r.key === 'lms')?.movable).toEqual({ up: undefined, down: undefined })
     expect(sourceGroups(rows).map((g) => [g.key, g.rows.map((r) => r.key)])).toEqual([
       ['sources', ['admin', 'hr', 'lms']],
       ['providers', ['sync:okta', 'sync:entra', 'sync:google']],
     ])
+  })
+
+  it('moves a provider by the stored ranks of every provider row, connected or not', () => {
+    const rows = directorySourceRows(
+      [
+        source({ source: 'sync:google', kind: 'sync', rank: 1 }),
+        source({ source: 'sync:okta', kind: 'sync', rank: 2 }),
+        source({ source: 'sync:entra', kind: 'sync', rank: 3 }),
+      ],
+      syncStatus({ okta: true, entra: true, google: false }),
+    )
+    const okta = rows.find((r) => r.key === 'sync:okta')
+    const entra = rows.find((r) => r.key === 'sync:entra')
+    expect(okta?.movable).toEqual({ up: undefined, down: { source: 'sync:okta', rank: 3 } })
+    expect(entra?.movable).toEqual({ up: { source: 'sync:entra', rank: 2 }, down: undefined })
+  })
+
+  it('moves a provider that has no row yet by lifting it above its neighbour', () => {
+    const rows = directorySourceRows(
+      [
+        source({ source: 'sync:google', kind: 'sync', rank: 1 }),
+        source({ source: 'sync:okta', kind: 'sync', rank: 2 }),
+      ],
+      syncStatus({ okta: true, entra: true, google: false }),
+    )
+    expect(rows.filter((r) => r.group === 'providers').map((r) => r.key)).toEqual([
+      'sync:okta',
+      'sync:entra',
+      'sync:google',
+    ])
+    expect(rows.find((r) => r.key === 'sync:okta')?.movable?.down).toEqual({
+      source: 'sync:entra',
+      rank: 2,
+    })
+    expect(rows.find((r) => r.key === 'sync:entra')?.movable?.up).toEqual({
+      source: 'sync:entra',
+      rank: 2,
+    })
   })
 
   it('lets an import be removed and remembers a rename', () => {

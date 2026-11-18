@@ -927,7 +927,7 @@ class DirectoryPgRepository:
         derive(conn, [person_id], locked=True)
         _write_admin_header(conn, set_by, person_id, had=had)
 
-    def include_person(self, person_id: str, *, set_by: str | None) -> bool:
+    def include_person(self, person_id: str, *, set_by: str | None) -> str:
         with self._engine.begin() as conn:
             _lock_all(conn)
             held = conn.execute(
@@ -935,19 +935,20 @@ class DirectoryPgRepository:
                 {"person": person_id, "field": HELD_FIELD},
             ).first()
             if held is not None:
-                return False
+                return "already_included"
+            if not _review.is_only_in_provider(conn, person_id, with_ignored=True):
+                return "not_only_in_provider"
             conn.execute(
                 sa.text("DELETE FROM directory_admin_edits WHERE person_id = :person AND field = :field"),
                 {"person": person_id, "field": IGNORED_FIELD},
             )
             self._write_review_edit(conn, person_id, HELD_FIELD, {"left_at": None}, set_by=set_by)
-        return True
+        return "included"
 
     def ignore_person(self, person_id: str, *, set_by: str | None) -> bool:
         with self._engine.begin() as conn:
             _lock_all(conn)
-            listed, _ = _review.only_in_provider(conn, 10**9, None)
-            if person_id not in {i["person_id"] for i in listed}:
+            if not _review.is_only_in_provider(conn, person_id):
                 return False
             fingerprint = _review.fingerprint_of(conn, person_id)
             self._write_review_edit(conn, person_id, IGNORED_FIELD, {"fingerprint": fingerprint}, set_by=set_by)

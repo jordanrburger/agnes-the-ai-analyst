@@ -35,7 +35,12 @@ export interface SourceRow {
   stale?: boolean
   history?: boolean
   scim?: boolean
-  movable?: { position: number; up: boolean; down: boolean }
+  movable?: { up?: Move; down?: Move }
+}
+
+export interface Move {
+  source: string
+  rank: number
 }
 
 type PartialRow = Omit<SourceRow, 'precedence' | 'group'>
@@ -147,7 +152,11 @@ export function directorySourceRows(
       ...row,
       movable:
         ranked.length > 1
-          ? { position: index + 1, up: index > first, down: index < ranked.length - 1 }
+          ? {
+              up: index > first ? { source: source.source, rank: index } : undefined,
+              down:
+                index < ranked.length - 1 ? { source: source.source, rank: index + 2 } : undefined,
+            }
           : undefined,
     }
   })
@@ -155,20 +164,35 @@ export function directorySourceRows(
     sources.filter((source) => source.kind === 'sync').map((source) => [source.source, source]),
   )
   const providers = sync?.providers ?? []
-  const synced = providers
-    .filter((row) => row.configured)
-    .sort(
-      (a, b) =>
-        (syncSources.get(a.source)?.rank ?? Infinity) -
-        (syncSources.get(b.source)?.rank ?? Infinity),
-    )
-    .map((row, index, all): PartialRow => ({
-      ...syncRow(row, syncSources.get(row.source)),
-      movable:
-        all.length > 1
-          ? { position: index + 1, up: index > 0, down: index < all.length - 1 }
-          : undefined,
-    }))
+  const configured = providers.filter((row) => row.configured)
+  const stored = [...syncSources.values()]
+    .sort((a, b) => (a.rank ?? Infinity) - (b.rank ?? Infinity) || (a.source < b.source ? -1 : 1))
+    .map((source) => source.source)
+  const order = [
+    ...stored,
+    ...configured.map((row) => row.source).filter((source) => !syncSources.has(source)),
+  ]
+  const rankOf = (source: string) => order.indexOf(source) + 1
+  const synced = configured
+    .sort((a, b) => rankOf(a.source) - rankOf(b.source))
+    .map((row, index, all): PartialRow => {
+      const above = all[index - 1]
+      const below = all[index + 1]
+      return {
+        ...syncRow(row, syncSources.get(row.source)),
+        movable:
+          all.length > 1
+            ? {
+                up: above ? { source: row.source, rank: rankOf(above.source) } : undefined,
+                down: below
+                  ? syncSources.has(below.source)
+                    ? { source: row.source, rank: rankOf(below.source) }
+                    : { source: below.source, rank: rankOf(row.source) }
+                  : undefined,
+              }
+            : undefined,
+      }
+    })
   const offered = providers.filter((row) => !row.configured).map((row) => syncRow(row))
   const adminRows: PartialRow[] =
     admin.length > 0 || !corrections
@@ -272,7 +296,7 @@ const SOURCES_META =
 export const sourcesMeta = (peopleOn: boolean) =>
   peopleOn ? `${SOURCES_META}; a Job Description is always the person’s own.` : `${SOURCES_META}.`
 
-export type MoveSource = (row: SourceRow, position: number) => void
+export type MoveSource = (move: Move) => void
 
 function Order({ row, onMove, busy }: { row: SourceRow; onMove?: MoveSource; busy?: boolean }) {
   const move = row.movable
@@ -296,7 +320,7 @@ function Order({ row, onMove, busy }: { row: SourceRow; onMove?: MoveSource; bus
             aria-label={`Move ${row.name} up`}
             disabled={!move.up || busy}
             disabledReason={move.up ? undefined : 'It is already first'}
-            onClick={() => onMove(row, move.position - 1)}
+            onClick={() => move.up && onMove(move.up)}
           >
             <ChevronUp aria-hidden size={16} />
           </Button>
@@ -307,7 +331,7 @@ function Order({ row, onMove, busy }: { row: SourceRow; onMove?: MoveSource; bus
             aria-label={`Move ${row.name} down`}
             disabled={!move.down || busy}
             disabledReason={move.down ? undefined : 'It is already last'}
-            onClick={() => onMove(row, move.position + 1)}
+            onClick={() => move.down && onMove(move.down)}
           >
             <ChevronDown aria-hidden size={16} />
           </Button>

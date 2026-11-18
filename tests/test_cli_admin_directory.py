@@ -201,6 +201,49 @@ def test_sync_status_prints_groups_and_people_and_how_to_grant(monkeypatch):
     assert "  In Okta's words: invalid_scope" in out
 
 
+def test_sources_puts_the_main_source_first_and_providers_in_their_rank_with_held_fields(monkeypatch):
+    def provider(name, label):
+        return {
+            "label": label,
+            "source": f"sync:{name}",
+            "configured": True,
+            "people": {
+                "state": "ok",
+                "summary": "Syncing.",
+                "missing_permission": None,
+                "where_to_grant": None,
+                "without_it": None,
+                "provider_message": None,
+            },
+            "last_run_at": None,
+            "counts": {"people": 1},
+        }
+
+    sources = {
+        "sources": [
+            {**_source("lms"), "rank": 2},
+            {**_source("hr"), "rank": 1, "main": True},
+            {**_source("sync:google", "sync"), "rank": 1},
+            {**_source("sync:entra", "sync"), "rank": 2, "held_empty": ["title"]},
+            {**_source("sync:okta", "sync"), "rank": 3},
+        ]
+    }
+    providers = {"providers": [provider("okta", "Okta"), provider("entra", "Microsoft Entra ID")]}
+    monkeypatch.setattr(
+        "cli.commands.admin_directory.api_get",
+        lambda path, **kw: Reply(200, providers if path.endswith("/sync") else sources),
+    )
+
+    result = CliRunner().invoke(admin_directory_app, ["sources"])
+
+    assert result.exit_code == 0, result.output
+    lines = result.output.splitlines()
+    assert lines[0].startswith("1. hr MAIN SOURCE") and lines[1].startswith("2. lms")
+    assert lines[2].startswith("3. Microsoft Entra ID sync (sync:entra, rank 2 among the providers)")
+    assert lines[3] == "   holds when empty: title"
+    assert lines[4].startswith("4. Okta sync (sync:okta, rank 3 among the providers)")
+
+
 def test_remove_source_asks_unless_yes(monkeypatch):
     calls = []
 
@@ -499,6 +542,18 @@ def test_main_source_set_previews_asks_and_sends_the_plan_id(monkeypatch):
     declined = CliRunner().invoke(admin_directory_app, ["main-source", "set", "--none"], input="n\n")
     assert declined.exit_code == 1 and len(sent) == 1
     assert CliRunner().invoke(admin_directory_app, ["main-source", "set"]).exit_code == 1
+
+
+def test_main_source_set_with_json_shows_the_plan_before_asking(monkeypatch):
+    sent = []
+    monkeypatch.setattr("cli.commands.admin_directory_main.api_post", lambda path, **kw: Reply(200, _main_plan()))
+    monkeypatch.setattr(
+        "cli.commands.admin_directory_main.api_put",
+        lambda path, **kw: sent.append(kw["json"]) or Reply(200, {"source": "hr"}),
+    )
+    result = CliRunner().invoke(admin_directory_app, ["main-source", "set", "hr", "--json"], input="n\n")
+    assert result.exit_code == 1 and sent == []
+    assert result.output.index('"plan_id"') < result.output.index("Apply this?")
 
 
 def test_main_source_set_reports_a_stale_plan(monkeypatch):

@@ -232,7 +232,7 @@ class DirectoryImportsPgRepository:
         with self._engine.connect() as conn:
             return _state(conn, source)
 
-    def held_elsewhere(self, source: str, emails: Collection[str]) -> set[str]:
+    def held_elsewhere(self, source: str, emails: Collection[str], *, removing: bool = False) -> set[str]:
         if not emails:
             return set()
         with self._engine.connect() as conn:
@@ -244,10 +244,11 @@ class DirectoryImportsPgRepository:
                                       WHERE r.person_id = p.id AND r.source <> :source AND r.removed_at IS NULL)
                               OR EXISTS (SELECT 1 FROM directory_admin_edits e
                                          WHERE e.person_id = p.id AND e.{HOLDING_EDIT_SQL})
-                              OR (NOT EXISTS (SELECT 1 FROM org_sources o WHERE o.main)
+                              OR (NOT EXISTS (SELECT 1 FROM org_sources o
+                                              WHERE o.main AND NOT (:removing AND o.source = :source))
                                   AND EXISTS (SELECT 1 FROM directory_sync_rows s WHERE s.person_id = p.id)))"""
                 ),
-                {"emails": sorted(emails), "source": source},
+                {"emails": sorted(emails), "source": source, "removing": removing},
             ).all()
         return {r[0] for r in found}
 

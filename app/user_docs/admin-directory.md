@@ -208,7 +208,9 @@ whole organization as of its export, not a list of changes. A file that holds
 only part of the organization would remove everyone it leaves out, which is
 what the guards are for. Remove a source on purpose with `agnes admin directory
 remove-source <source>`; that is also a plan, applied at once, that you can
-revert. A file the command cannot read as rows, or an import with no source
+revert. Removing a source deletes its rows at once: a person no other source,
+directory sync or admin edit holds leaves the directory right away, without the
+grace period and without an entry in the departed list. A file the command cannot read as rows, or an import with no source
 name, is refused before anything is sent.
 
 Importing the same file again gives a plan that says **no change**: applying
@@ -361,7 +363,9 @@ agnes admin directory source update sync:okta --rank 2
 ```
 
 That puts `hr` first and `lms` second; sources you leave out follow in their old
-order. The same is `PATCH /api/admin/directory/sources/{source}` with
+order. `agnes admin directory sources` prints the one list in this order, each
+provider with its rank among the providers and the fields it holds even when
+empty; a provider's rank counts every provider row, connected or not. The same is `PATCH /api/admin/directory/sources/{source}` with
 `{"rank": 1}` over REST, and the `admin_directory_source_rank` tool over MCP.
 The `directory.sources.<provider>.rank` key in `instance.yaml` is gone; the order
 is kept on the source rows.
@@ -463,14 +467,20 @@ the identity providers only help.
 | Rule | With a main source | Without a main source |
 |---|---|---|
 | Who is in the directory | The main source and every source an admin added: other imports, jobs and SCIM sources, for example a contractors file. Okta, Google and Microsoft add nobody. | As before: directory sync adds people too. |
-| Departure | The highest source in the [source order](#source-order) that holds the person and is not a provider decides. An account disabled in a provider is only a notice under Review. | As before: a person leaves when every source that knows them agrees. |
+| Departure | The highest source in the [source order](#source-order) that holds the person and is not a provider decides. An account disabled in a provider is only a notice under Review. | A person leaves when every source that knows them lets them go. An import or SCIM source that still lists the person keeps them, so an account disabled in a provider is then a notice under Review too. |
 | People only in Okta, Google or Microsoft | Not listed, but kept with their ids, aliases and history. Review lists them under **Only in Okta**, **Only in Google** or **Only in Microsoft**, where you can add them to the directory or ignore them. | Listed. |
 | Field values (unit, manager, title, name) | An admin edit, then the main source, then the other sources in order, then Okta, Google and Microsoft. | The same, without a main source. |
 | An empty field | It means unknown: the next source in order fills it, unless the source [holds the field even when empty](#fields-held-even-when-empty). An admin edit always wins. | The same. |
 | Primary email | From the main source. Confirming it renames nobody; the main source's next write does, for a person it pairs by employee id or alias, and the old address stays as an alias. | From the highest source in the order. |
 | Choosing or changing the main source | A preview first, then a confirmation. | |
 
-Without a main source everything works as it did.
+Without a main source the directory works much as before, with three
+differences: an empty value means unknown, a person an import or SCIM source
+stops listing departs with the grace period, and an import or SCIM source that
+still lists a person keeps them active. So a person an import lists stays
+active when Okta disables their account, and a SCIM source that ends their
+employment does not depart them while an import still lists them; Review shows
+the provider's notice.
 
 | Setting | Where | Default |
 |---|---|---|
@@ -521,7 +531,13 @@ nobody is deleted. Review shows them under **Only in Okta**, **Only in Google**
 or **Only in Microsoft**:
 
 - **Add to the directory** lists the person and holds them: you hold the person
-  until you use **Mark as left**.
+  until you use **Mark as left**. If the main source or another import or SCIM
+  source later lists the person, that source decides from then on: your hold
+  is released, the audit log records it as `directory.review_include` with the
+  source's name, and when that source drops the person they leave like anyone
+  else. Only a person in the list can be added; anyone else answers
+  `409 directory_person_not_only_in_provider`. A person you ignored can still
+  be added.
 - **Ignore** hides the person from the list until the provider's data about them
   changes.
 
@@ -529,13 +545,18 @@ People search still finds a person who has an account as **Not in the
 directory**. Nothing here changes who can reach what. Over the CLI these are
 `agnes admin directory only-in-provider`; over REST `GET /api/admin/directory/only-in-provider`
 and `PATCH /api/admin/directory/people/{person}` with `included`, `ignored` or `left`.
+These need the People section on (`409 people_disabled` otherwise), as does
+releasing `included` or `ignored` with `DELETE /api/admin/directory/people/{person}/edits/{field}`.
 
 ### Disabled in the provider, active in the source
 
 A provider never departs a person while a main source is set. When Okta, Google
 or Microsoft disables an account the source still lists as active, Review shows
 a notice, **Disabled in the provider, active in the source**
-(`agnes admin directory provider-notices`). Fix it in the source. A person you
+(`agnes admin directory provider-notices`), with each provider's own word
+(disabled, deleted, or suspended for Google). The same notice appears without a
+main source, for a person an import or SCIM source still lists. Fix it in the
+source. A person you
 added with **Add to the directory** leaves through **Mark as left**, which is
 refused while a higher source still holds them.
 
@@ -643,11 +664,13 @@ marked at once and People shows **Not reported by ‹provider›**. Left means:
 Entra `accountEnabled` is false, or the user is deleted; Okta deprovisioned or
 deleted; Google suspended, archived or deleted. An Okta **suspended** user is on
 leave and stays. When several providers know the person, they have left when
-every one of them says so.
+every one of them says so. An import or SCIM source that still lists the person
+counts as well: while it does, a provider that disables the account does not
+depart them, and Review shows a notice instead.
 
 A person an import or a SCIM source stops listing is not dropped at once: the
 row stays until the grace period ends and the person shows in the departed
-list. Reverting an import deletes at once.
+list. Reverting an import, or removing a whole source, deletes at once.
 
 With a [main source](#main-source) the highest source in the order that holds
 the person and is not a provider decides, and a provider never departs anyone;
@@ -864,28 +887,28 @@ The REST calls behind the commands, documented in the
 | `POST /api/admin/directory/sources/{source}/imports/{id}/revert` | admins | Plan the undo of an applied import |
 | `PUT /api/admin/directory/sources/{source}` | admins | Plan and apply in one call; the body is `{"generated_at": "...", "rows": [...]}`, plus `"dry_run": true` to plan only and `"accept"`; a guard that trips answers `409 import_guard_not_accepted` |
 | `PUT /api/directory/sources/{source}` | a service account token with `directory-import:{source}` | The same, for a job; counts only |
-| `DELETE /api/admin/directory/sources/{source}` | admins | Remove an imported source and the people it holds, as a plan applied at once that can be reverted |
+| `DELETE /api/admin/directory/sources/{source}` | admins | Remove an imported source and the people it holds, as a plan applied at once that can be reverted; its rows go at once, without the grace period |
 | `GET /api/admin/directory/sources` | admins | The sources in source order, the main source first and the providers last, and their counts |
 | `POST /api/admin/directory/sources` | admins | Add a SCIM source: `name`, `kind` (`scim`) and an optional `rank` |
 | `GET /api/admin/directory/sources/{source}` | admins | One SCIM source: place in the source order, endpoint, users pushed, last push and unmatched records |
 | `POST /api/admin/directory/sources/{source}/scim-token` | admins | Issue the SCIM bearer token, shown once |
 | `/scim/v2/Users`, `/ServiceProviderConfig`, `/Schemas`, `/ResourceTypes`, `/Groups` | an identity provider with a SCIM token | SCIM 2.0 (RFC 7644) |
 | `PATCH /api/admin/directory/sources/{source}` | admins | Move a source in the source order (`rank`), set the fields it holds even when empty (`held_empty`), save its `columns` map, set `stale_after_hours` and `mass_removal_threshold` |
-| `GET /api/admin/directory/main-source` | admins | The main source and its source order |
+| `GET /api/admin/directory/main-source` | admins | The main source and the sources that can become it (`eligible`), with how many people each holds |
 | `POST /api/admin/directory/main-source/preview` | admins | Preview choosing a main source (or none): leaving, leaving with an admin edit, returning, departures, primary-email changes; answers a `plan_id` |
 | `PUT /api/admin/directory/main-source` | admins | Confirm a preview with its `plan_id`; `409` when it is stale |
 | `GET /api/admin/directory/only-in-provider` | admins | People only an identity provider knows while a main source is set |
-| `GET /api/admin/directory/provider-notices` | admins | Accounts disabled in a provider while the source holds the person active |
+| `GET /api/admin/directory/provider-notices` | admins | Accounts a provider reports as having left while a source still holds the person active; `departure` marks which providers say so |
 | `GET /api/admin/directory/people/{person}` | admins | Read one person's record, edits, aliases and linked records |
 | `PATCH /api/admin/directory/people/{person}` | admins | Set admin edits for a person by email or id; `included`, `ignored` or `left` for the review lists |
-| `DELETE /api/admin/directory/people/{person}/edits/{field}` | admins | Release one admin edit |
+| `DELETE /api/admin/directory/people/{person}/edits/{field}` | admins | Release one admin edit; `included` and `ignored` need the People section on |
 | `GET /api/admin/directory/differences` | admins | The admin edits that differ from the sources |
 | `GET /api/admin/directory/unmatched` | admins | The provider records sync could not pair with one person |
 | `POST /api/admin/directory/people/{person}/link` | admins | Link an account (`user_id`) or an unmatched record (`unmatched_id`) to a person |
 | `DELETE /api/admin/directory/people/{person}/link` | admins | Undo a link; `?unmatched_id=` for a provider record |
 | `POST /api/admin/directory/people/{person}/aliases` | admins | Add an alias address |
 | `DELETE /api/admin/directory/people/{person}/aliases/{email}` | admins | Remove an alias |
-| `GET /api/admin/directory/departed` | admins | People the providers report as having left, with their grace period |
+| `GET /api/admin/directory/departed` | admins | People who left the directory, whichever source dropped them, a provider reported them or an admin marked them as left, with their grace period |
 | `GET /api/directory/people/{person}/photo` | anyone signed in | A person's photo through the instance |
 | `GET /api/directory/person?email=` | anyone signed in | One person's card; your own without `email` |
 | `GET /api/directory/unit?name=` | anyone signed in | One unit; `name` may be a path with ` / ` between the levels |

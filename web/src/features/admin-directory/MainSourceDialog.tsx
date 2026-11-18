@@ -2,6 +2,7 @@ import { Button } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { CollapsibleList, DialogShell, StateView } from '../../patterns'
+import { pluralize } from '../../patterns/pluralize'
 import { toast } from '../../patterns/toast'
 import { PEOPLE_KEY } from '../people/api'
 import { ADMIN_DIRECTORY_KEY, directoryFailure, failureCode } from './api'
@@ -20,6 +21,8 @@ export interface MainSourceDialogProps {
 }
 
 export const STALE_PREVIEW = 'Something changed since this preview. Preview again.'
+
+const moreThanSample = (rest: number) => `and ${pluralize(rest, 'more person', 'more people')}`
 
 function personItem(person: MainSourcePerson) {
   const change = person.new_email
@@ -101,6 +104,13 @@ export function MainSourceDialog({ source, current, onClose }: MainSourceDialogP
             <Button
               type="button"
               disabled={!plan || preview.isFetching}
+              disabledReason={
+                !plan
+                  ? 'The preview has not loaded yet'
+                  : preview.isFetching
+                    ? 'The preview is being worked out again'
+                    : undefined
+              }
               isLoading={apply.isPending}
               onClick={() => {
                 if (!plan) return
@@ -139,6 +149,11 @@ export function MainSourceDialog({ source, current, onClose }: MainSourceDialogP
             items={line.group.sample.map(personItem)}
             initialCount={5}
           />
+          {line.group.count > line.group.sample.length && (
+            <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+              {moreThanSample(line.group.count - line.group.sample.length)}
+            </p>
+          )}
         </div>
       ))}
     </DialogShell>
