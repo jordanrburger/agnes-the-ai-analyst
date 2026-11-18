@@ -941,8 +941,18 @@ def test_the_document_binds_only_its_parents_first_port_and_replays_over_it():
     assert result["code"] == "invalid_value"
 
 
-def test_a_document_served_without_a_load_token_keeps_nothing():
-    assert _draft_helper("no_load_token_no_drafts") == {"posted": 0}
+@pytest.mark.parametrize(
+    ("scenario", "expected"),
+    [
+        ("no_load_token_no_drafts", {"posted": 0}),
+        ("radios_group_per_form", {"f:n:pick@0": "=y", "f:n:pick@1": "=x"}),
+        ("an_empty_valued_radio_is_not_no_selection", {"stored": "=", "quiet": True, "loud": False}),
+        ("fields_inside_a_shadow_root_are_not_captured", {"f:n:outside#0": "y"}),
+    ],
+    ids=["no_load_token", "radios_per_form", "empty_valued_radio", "shadow_root"],
+)
+def test_the_document_keeps_answers_by_field_rules(scenario, expected):
+    assert _draft_helper(scenario) == expected
 
 
 def test_the_document_counts_value_limits_in_utf8_bytes():
@@ -950,10 +960,6 @@ def test_the_document_counts_value_limits_in_utf8_bytes():
     assert result["skipped"] == ["f:i:notes"]
     assert result["kept"] == 10000
     assert result["code"] == "too_large"
-
-
-def test_radio_groups_are_one_field_per_form_and_name():
-    assert _draft_helper("radios_group_per_form") == {"f:n:pick@0": "=y", "f:n:pick@1": "=x"}
 
 
 def test_a_restored_field_the_document_re_renders_is_filled_in_its_new_element():
@@ -970,14 +976,6 @@ def test_a_restore_the_author_transforms_fires_its_events_once():
         "changes": 1,
         "value": "HI (checked)",
     }
-
-
-def test_a_selected_empty_valued_radio_is_kept_apart_from_no_selection():
-    assert _draft_helper("an_empty_valued_radio_is_not_no_selection") == {"stored": "=", "quiet": True, "loud": False}
-
-
-def test_fields_inside_a_shadow_root_are_neither_captured_nor_restored():
-    assert _draft_helper("fields_inside_a_shadow_root_are_not_captured") == {"f:n:outside#0": "y"}
 
 
 def test_a_select_whose_options_arrive_later_is_restored_once_they_do():
