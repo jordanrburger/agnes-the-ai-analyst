@@ -3456,9 +3456,9 @@ def _route_collection(path: str, drive_id: str, ctx: _ScopeContext) -> str:
 def _within_item_db_bound(method: Callable[..., Any]) -> Callable[..., Any]:
     @functools.wraps(method)
     def bounded(*args: Any, **kwargs: Any) -> Any:
-        from src.db_pg import bounded_statements
+        from src.db_pg import capped_statements
 
-        with bounded_statements(_item_timeout_seconds() * 1000):
+        with capped_statements(_item_timeout_seconds() * 1000):
             return method(*args, **kwargs)
 
     return bounded

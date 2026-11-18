@@ -463,27 +463,40 @@ def _release_connection_on_detach(dbapi_connection, connection_record) -> None:
 _statement_deadline: contextvars.ContextVar[float | None] = contextvars.ContextVar(
     "agnes_pg_statement_deadline", default=None
 )
+_statement_cap_ms: contextvars.ContextVar[int | None] = contextvars.ContextVar(
+    "agnes_pg_statement_cap_ms", default=None
+)
+
+
+@contextlib.contextmanager
+def _narrowed(var: contextvars.ContextVar[Any], own: float | None) -> Iterator[None]:
+    token = var.set(min((v for v in (var.get(), own) if v is not None), default=None))
+    try:
+        yield
+    finally:
+        var.reset(token)
 
 
 @contextlib.contextmanager
 def bounded_statements(timeout_ms: int) -> Iterator[None]:
-    outer = _statement_deadline.get()
-    deadline = outer
-    if int(timeout_ms) > 0:
-        own = time.monotonic() + int(timeout_ms) / 1000
-        deadline = own if outer is None else min(own, outer)
-    token = _statement_deadline.set(deadline)
-    try:
+    own = time.monotonic() + int(timeout_ms) / 1000 if int(timeout_ms) > 0 else None
+    with _narrowed(_statement_deadline, own):
         yield
-    finally:
-        _statement_deadline.reset(token)
+
+
+@contextlib.contextmanager
+def capped_statements(timeout_ms: int) -> Iterator[None]:
+    with _narrowed(_statement_cap_ms, int(timeout_ms) if int(timeout_ms) > 0 else None):
+        yield
 
 
 def statement_budget_ms() -> int | None:
     deadline = _statement_deadline.get()
+    cap = _statement_cap_ms.get()
     if deadline is None:
-        return None
-    return max(0, int((deadline - time.monotonic()) * 1000))
+        return cap
+    remaining = max(0, int((deadline - time.monotonic()) * 1000))
+    return remaining if cap is None else min(remaining, cap)
 
 
 STATEMENT_BOUND_SQLSTATES = frozenset({"55P03", "57014"})
