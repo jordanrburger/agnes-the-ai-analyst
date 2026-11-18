@@ -1018,6 +1018,16 @@ _RUN_BINDINGS_MAX = 256
 _RUN_END_FRAME_TYPES = frozenset({"run_progress", "run_end"})
 _DENIED_TOOL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
 
+
+def _write_tool_denied_audit(*, details: dict[str, Any], **kwargs: Any) -> None:
+    if details.get("run_id") is None and details.get("turn_id") is not None:
+        from src.repositories import agent_runs_repo
+
+        with contextlib.suppress(Exception):
+            details["run_id"] = agent_runs_repo().run_id_for_turn(details["session_id"], details["turn_id"])
+    write_audit(details=details, **kwargs)
+
+
 #: How a turn's outcome ratchets when several frames in one turn have an
 #: opinion (see ``ChatManager._note_turn_outcome``). A cancel is the loudest
 #: — the user asked for it and expects to see it named — then a budget stall
@@ -9162,6 +9172,7 @@ class ChatManager:
         tool = frame.get("tool")
         reason = frame.get("reason")
         self._write_audit_off_loop(
+            writer=_write_tool_denied_audit,
             user_email=live.user_email,
             action="chat.tool_denied",
             details={
@@ -9175,13 +9186,14 @@ class ChatManager:
             result="denied",
         )
 
-    def _write_audit_off_loop(self, **kwargs: Any) -> None:
+    def _write_audit_off_loop(self, writer: Callable[..., None] | None = None, **kwargs: Any) -> None:
+        writer = writer or write_audit
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
-            write_audit(**kwargs)
+            writer(**kwargs)
             return
-        task = loop.create_task(asyncio.to_thread(write_audit, **kwargs))
+        task = loop.create_task(asyncio.to_thread(writer, **kwargs))
         self._audit_writes.add(task)
         task.add_done_callback(self._audit_writes.discard)
 
