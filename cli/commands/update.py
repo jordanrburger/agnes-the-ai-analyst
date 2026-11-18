@@ -893,6 +893,15 @@ def _step_telemetry(*, report: list[dict]) -> None:
     cfg = load_config()
     policy = server_policy()
     required = required_in(policy)
+    if required is True and cfg.get("telemetry_mode") == "opt-in":
+        save_config({"telemetry_mode": "always"})
+        report.append(
+            {
+                "stage": "telemetry-mode",
+                "status": "ok",
+                "detail": "your group must send session telemetry, so opt-in mode was switched back to always",
+            }
+        )
     if not cfg.get("telemetry_enabled"):
         if required is True:
             _enable_required_telemetry(report)

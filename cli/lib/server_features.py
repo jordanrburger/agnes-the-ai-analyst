@@ -9,6 +9,7 @@ MCP_FAST_START_WINDOWS = "mcp-fast-start-windows"
 AGNES_PRIVATE_EVERYWHERE = "agnes-private-everywhere"
 GROK_BOT_SKILLS = "grok-bot-skills"
 TELEMETRY_HONOURS_CONTENT_EXPORT = "telemetry-honours-content-export"
+TELEMETRY_OPT_IN = "telemetry-opt-in"
 
 
 def _current_server() -> str:
