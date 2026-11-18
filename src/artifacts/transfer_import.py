@@ -73,6 +73,7 @@ MAX_UNSUPPORTED_SHOWN = 50
 UPLOAD_CHUNK = 1 << 20
 STATUSES = ("draft", "final", "trashed")
 PRESENTATIONS = ("off", "available", "start")
+OPEN_AS_MODES = ("viewer", "full_page")
 HEAD_MODES = ("latest", "pinned")
 SOURCE_TYPES = ("html", "markdown")
 SUMMARY_SOURCES = ("author", "llm")
@@ -148,6 +149,7 @@ REPORT_LISTS: dict[str, int] = {
     "omissions": MAX_REPORT_ITEMS,
     "source_instance_links": MAX_REPORT_ITEMS,
     "missing_static_assets": MAX_REPORT_ITEMS,
+    "parts_not_kept": MAX_REPORT_ITEMS,
 }
 
 
@@ -415,6 +417,8 @@ def validate_importable(svc: Any, manifest: Manifest) -> None:
         raise ArchiveInvalid(f"unknown artifact status {art.status!r}", reason="unstorable", member="artifact.status")
     if art.presentation not in PRESENTATIONS:
         raise ArchiveInvalid("unknown presentation mode", reason="unstorable", member="artifact.presentation")
+    if art.open_as not in OPEN_AS_MODES:
+        raise ArchiveInvalid("unknown open_as mode", reason="unstorable", member="artifact.open_as")
     if home.head_mode is not None and home.head_mode not in HEAD_MODES:
         raise ArchiveInvalid("unknown head mode", reason="unstorable", member="pages[home].head_mode")
     _guard("artifact.reader_menu_hidden", normalize_reader_menu_hidden, list(art.reader_menu_hidden))
@@ -1350,6 +1354,13 @@ class _Replay:
                     detached.setdefault((kind, system_ref), []).append(new)
             if version.files.queries is not None and not row.get("queries_key"):
                 unresolved.append({"version": new, "original": version.number, "queries": self.query_names(version)})
+        with_parts = {
+            self.vmap[version.number]: version.number for version in manifest.home_revisions() if version.files.parts
+        }
+        kept = self.composed_numbers(list(with_parts))
+        parts_not_kept = [
+            {"version": new, "original": original} for new, original in sorted(with_parts.items()) if new not in kept
+        ]
         links: list[str] = []
         missing_static: list[str] = []
         refs = [r for v in manifest.revisions for r in (v.files.html, v.files.source)]
@@ -1390,11 +1401,18 @@ class _Replay:
             "omissions": omissions,
             "source_instance_links": links,
             "missing_static_assets": missing_static,
+            "parts_not_kept": parts_not_kept,
             "source": {"base_url": manifest.source.base_url, "artifact_id": manifest.source.artifact_id},
             "notes": self.notes(),
             "provenance": PROVENANCE_NOTE,
         }
         return fit_report(scrub(report))
+
+    def composed_numbers(self, numbers: list[int]) -> set[int]:
+        from src.artifacts.composed_publish import optional_repo
+
+        repo = optional_repo()
+        return repo.composed_versions(self.artifact_id, numbers) if repo is not None and numbers else set()
 
     def query_names(self, version: transfer.RevisionEntry) -> list[str]:
         try:
@@ -1503,6 +1521,7 @@ class _Replay:
                 form_responses=art.form_responses,
                 live_cursors=art.live_cursors,
                 presentation=art.presentation,
+                open_as=art.open_as,
                 head_mode=head_mode,
                 head_version=head_version,
             )

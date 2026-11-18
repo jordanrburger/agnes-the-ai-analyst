@@ -266,6 +266,9 @@ body {
 }
 
 .gr-toast[hidden] { display: none; }
+.gr-toast input { display: block; box-sizing: border-box; width: min(520px, 80vw); margin-top: 6px; padding: 6px 8px; border: 0; border-radius: var(--ds-radius-sm); background: var(--gr-bg); color: var(--gr-ink); font: inherit; }
+.gr-toast button { margin-top: 6px; padding: 4px 10px; border: 0; border-radius: var(--ds-radius-sm); background: transparent; color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
+.gr-toast button:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
 
 @media (max-width: 900px) {
   .gr-by { display: none; }

@@ -1,0 +1,239 @@
+.space-folder-card {
+  --sheet-tone: var(--ds-kind-page);
+  --sheet-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --folder-tab: 24px;
+  --folder-radius: var(--ds-radius-card);
+  --folder-back: color-mix(in oklch, var(--sheet-tone) 22%, var(--ds-surface));
+  --folder-back-deep: color-mix(in oklch, var(--sheet-tone) 30%, var(--ds-surface));
+  --folder-front: color-mix(in oklch, var(--sheet-tone) 14%, var(--ds-surface));
+  --folder-front-deep: color-mix(in oklch, var(--sheet-tone) 19%, var(--ds-surface));
+  --folder-edge: color-mix(in srgb, white 55%, transparent);
+  --folder-tab-top: var(--folder-back);
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  aspect-ratio: 4 / 3;
+  min-width: 0;
+  padding-top: var(--folder-tab);
+  container-type: inline-size;
+  perspective: 1400px;
+}
+
+:root[data-theme='dark'] .space-folder-card {
+  --folder-back: color-mix(in oklch, var(--sheet-tone) 22%, var(--ds-surface));
+  --folder-back-deep: color-mix(in oklch, var(--sheet-tone) 28%, var(--ds-surface));
+  --folder-front: color-mix(in oklch, var(--sheet-tone) 26%, var(--ds-surface));
+  --folder-front-deep: color-mix(in oklch, var(--sheet-tone) 32%, var(--ds-surface));
+  --folder-edge: color-mix(in srgb, white 14%, transparent);
+  --folder-tab-top: color-mix(in oklch, var(--sheet-tone) 30%, var(--ds-surface));
+}
+
+.space-folder-card__back {
+  position: absolute;
+  inset: var(--folder-tab) 0 0;
+  z-index: 0;
+  border-radius: 0 var(--folder-radius) var(--folder-radius);
+  background: linear-gradient(180deg, var(--folder-back) 0%, var(--folder-back-deep) 100%);
+  box-shadow: none;
+  transition: box-shadow 320ms var(--sheet-ease);
+}
+
+.space-folder-card__back::before {
+  content: '';
+  position: absolute;
+  bottom: calc(100% - 1px);
+  left: 0;
+  width: 136px;
+  height: calc(var(--folder-tab) + 1px);
+  background: linear-gradient(180deg, var(--folder-tab-top) 0%, var(--folder-back) 70%);
+  clip-path: path('M0 25 V12 Q0 0 12 0 H100 C110 0 114 4 119 12 C124 21 127 25 136 25 Z');
+}
+
+.space-folder-card__pocket {
+  position: relative;
+  z-index: 1;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: 0 var(--folder-radius) var(--folder-radius);
+}
+
+.space-folder-card__pocket > a {
+  position: absolute;
+  inset: 0;
+  display: block;
+}
+
+.space-folder-card__sheets {
+  position: absolute;
+  inset: 20px 0 -56px;
+  display: block;
+}
+
+.space-folder-card__sheet,
+.space-folder-card__ghost {
+  position: absolute;
+  top: var(--sheet-top, 18px);
+  bottom: 0;
+  left: 50%;
+  width: 66%;
+  margin-left: -33%;
+  border-radius: var(--ds-radius-lg);
+  transform-origin: 50% 100%;
+  transition: transform 460ms var(--sheet-ease);
+}
+
+.space-folder-card__sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  overflow: hidden;
+  padding: 10px 13px;
+}
+
+.space-folder-card__sheet[data-cover] {
+  padding: 0;
+}
+
+.space-folder-card__sheet[data-cover] > img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top center;
+}
+
+.space-folder-card__sheet-title {
+  overflow: hidden;
+  color: var(--ds-text-primary);
+  font-size: var(--fs-12-5, 12.5px);
+  font-weight: var(--fw-600, 600);
+  line-height: 18px;
+  letter-spacing: -0.005em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.space-folder-card__sheet .page-sheet__lines {
+  gap: 6px;
+}
+
+.space-folder-card__sheet .page-sheet__line {
+  height: 4px;
+}
+
+.space-folder-card__sheets[data-count='2'] .space-folder-card__sheet[data-slot='0'] {
+  --sheet-top: 6px;
+  z-index: 1;
+  transform: translateX(-8%) rotate(-1.5deg);
+}
+
+.space-folder-card__sheets[data-count='2'] .space-folder-card__sheet[data-slot='1'] {
+  --sheet-top: 38px;
+  z-index: 2;
+  transform: translateX(7%) rotate(0.75deg);
+}
+
+.space-folder-card__sheets[data-count='3'] .space-folder-card__sheet[data-slot='0'] {
+  --sheet-top: 0px;
+  z-index: 1;
+  transform: translateX(-11%) rotate(-1.5deg);
+}
+
+.space-folder-card__sheets[data-count='3'] .space-folder-card__sheet[data-slot='1'] {
+  --sheet-top: 31px;
+  z-index: 2;
+  transform: translateX(0%) rotate(1deg);
+}
+
+.space-folder-card__sheets[data-count='3'] .space-folder-card__sheet[data-slot='2'] {
+  --sheet-top: 62px;
+  z-index: 3;
+  transform: translateX(10%) rotate(-0.5deg);
+}
+
+.space-folder-card__ghost {
+  border: 1.5px dashed color-mix(in oklch, var(--sheet-tone) 55%, var(--ds-text-muted));
+  background: color-mix(in oklch, var(--ds-surface) 35%, transparent);
+}
+
+.space-folder-card__front {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 3;
+  height: 24%;
+  border-radius: var(--folder-radius);
+  background: linear-gradient(180deg, var(--folder-front) 0%, var(--folder-front-deep) 100%);
+  box-shadow:
+    inset 0 1px 0 var(--folder-edge),
+    0 -6px 14px -10px color-mix(in srgb, black 35%, transparent);
+}
+
+.space-folder-card__front > .card-badges {
+  bottom: calc(100% + 8px);
+}
+
+.space-folder-card__select {
+  top: 8px;
+  left: 8px;
+}
+
+.space-folder-card__actions {
+  top: 8px;
+  right: 8px;
+}
+
+:is(.index-card:hover, .index-card:focus-within) .space-folder-card__back {
+  box-shadow: none;
+}
+
+:is(.index-card:hover, .index-card:focus-within)
+  .space-folder-card__sheets[data-count='1']
+  .space-folder-card__sheet {
+  transform: translateY(-8px);
+}
+
+:is(.index-card:hover, .index-card:focus-within)
+  .space-folder-card__sheets[data-count='2']
+  .space-folder-card__sheet[data-slot='0'] {
+  transform: translateX(-12%) translateY(-6px) rotate(-3deg);
+}
+
+:is(.index-card:hover, .index-card:focus-within)
+  .space-folder-card__sheets[data-count='2']
+  .space-folder-card__sheet[data-slot='1'] {
+  transform: translateX(11%) translateY(-4px) rotate(1.75deg);
+}
+
+:is(.index-card:hover, .index-card:focus-within)
+  .space-folder-card__sheets[data-count='3']
+  .space-folder-card__sheet[data-slot='0'] {
+  transform: translateX(-15%) translateY(-6px) rotate(-3deg);
+}
+
+:is(.index-card:hover, .index-card:focus-within)
+  .space-folder-card__sheets[data-count='3']
+  .space-folder-card__sheet[data-slot='1'] {
+  transform: translateX(0%) translateY(-5px) rotate(2deg);
+}
+
+:is(.index-card:hover, .index-card:focus-within)
+  .space-folder-card__sheets[data-count='3']
+  .space-folder-card__sheet[data-slot='2'] {
+  transform: translateX(13%) translateY(-4px) rotate(-1deg);
+}
+
+:is(.index-card:hover, .index-card:focus-within) .space-folder-card__ghost {
+  transform: translateY(-6px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .space-folder-card__sheet,
+  .space-folder-card__ghost,
+  .space-folder-card__front,
+  .space-folder-card__back {
+    transition: none;
+  }
+}

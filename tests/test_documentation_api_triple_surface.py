@@ -92,6 +92,9 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/workflow-approvals": ("workflow approvals", "workflow_approvals"),
     "/api/workflow-tasks": ("workflow tasks", "workflow_tasks"),
     "/api/workflows/dsl": ("workflow dsl", "workflow_dsl"),
+    "/api/workflows/templates": ("workflow templates", "workflow_templates"),
+    "/api/workflows/templates/{template_id}": ("workflow template", "workflow_template_get"),
+    "/api/workflows/{artifact_id}/recipients-preview": ("workflow recipients", "workflow_recipients_preview"),
     "/api/workflows/validate": ("workflow validate", "workflow_validate"),
     "/api/workflows/bpmn-drafts": ("workflow import-bpmn", "workflow_import_bpmn"),
     "/api/workflows/{artifact_id}": ("workflow show", "workflow_show"),
@@ -111,6 +114,8 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/workflows/{artifact_id}/resume": ("workflow resume", "workflow_resume"),
     "/api/workflows/{artifact_id}/consents": ("workflow consent grant", "workflow_consent_grant"),
     "/api/workflows/{artifact_id}/consents/{consent_id}": ("workflow consent revoke", "workflow_consent_revoke"),
+    "/api/workflows/{artifact_id}/consent-request": ("workflow consent asked", "workflow_consent_request"),
+    "/api/workflows/{artifact_id}/consent-asks": ("workflow consent ask", "workflow_consent_ask"),
     "/api/workflows/{artifact_id}/deputies": ("workflow deputy list", "workflow_deputies"),
     "/api/workflows/{artifact_id}/deputies/{deputy_user_id}": ("workflow deputy add", "workflow_deputy_set"),
     "/api/workflows/{artifact_id}/handover": ("workflow handover", "workflow_handover"),
@@ -240,8 +245,13 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/admin/telemetry/required": ("admin telemetry required", "admin_telemetry_required"),
     "/api/admin/telemetry/quiet": ("admin telemetry quiet", "admin_telemetry_quiet"),
     "/api/admin/telemetry/health": ("admin telemetry health", "admin_telemetry_health"),
+    "/api/admin/telemetry/worker-load": ("admin telemetry worker-load", "admin_telemetry_worker_load"),
     "/api/me/telemetry": ("telemetry status", "telemetry_status"),
     "/api/admin/telemetry/identities/{identity_id}": ("admin telemetry assign", "admin_telemetry_identity_assign"),
+    "/api/admin/telemetry/identities/{identity_id}/claims": (
+        "admin telemetry claims",
+        "admin_telemetry_identity_claims",
+    ),
     # Cross-domain, cross-source completeness (F4.1) — deliberately a
     # DIFFERENT path from the Keboola-only report above, which it aggregates
     # rather than replaces. The tag/untag mutations are in the cohort, not
@@ -4438,6 +4448,11 @@ _EXEMPT: dict[str, str] = {
         "admin trigger for the sp-acl-walk job — CLI-reachable (agnes admin sharepoint access walk), not "
         "MCP-exposed, same reasoning as the acl-sync trigger: an operator job trigger, not an analyst surface"
     ),
+    "/api/admin/sharepoint/connections/{connection_id}/scopes/load": (
+        "admin trigger for the first load of one SharePoint scope — CLI-reachable (agnes admin sharepoint scope "
+        "load), not MCP-exposed, same reasoning as the acl-sync trigger: an operator job trigger, not an analyst "
+        "surface"
+    ),
     "/api/admin/sharepoint/connections/{connection_id}/access/acl-refresh": (
         "admin trigger for sp-acl-refresh runs of every managed drive — CLI-reachable (agnes admin sharepoint "
         "access acl-refresh), not MCP-exposed, same reasoning as the acl-sync trigger"
@@ -4494,6 +4509,19 @@ _EXEMPT: dict[str, str] = {
         "replace a connection's SharePoint site-group -> Agnes-group ACL mirroring map — "
         "CLI-reachable (agnes admin sharepoint acl map-site-group) but deliberately not "
         "MCP-exposed: mirrors scopes/scopes-bulk's own group-grant/visibility-write exemption"
+    ),
+    "/api/sharepoint/connections/{connection_id}/sites": (
+        "register, remove and list a connection's SharePoint sites by URL: CLI-reachable (agnes admin sharepoint "
+        "site add|remove|list) but deliberately not MCP-exposed, since its callers are an outside onboarding "
+        "script's narrow service-account token and admins, and removing a site purges documents"
+    ),
+    "/api/admin/sharepoint/connections/{connection_id}/site-registration": (
+        "name a connection's site registrars and preset groups: CLI-reachable (agnes admin sharepoint site "
+        "registration) but not MCP-exposed under the admin credential-provisioning exemption"
+    ),
+    "/api/admin/sharepoint/connections/{connection_id}/site-registration/tokens": (
+        "mint a write:sharepoint-sites token for a site registrar: CLI-reachable (agnes admin sharepoint site "
+        "token) but never MCP-exposed under the admin credential-provisioning exemption"
     ),
     "/api/admin/sharepoint/connections/{connection_id}/manual-sites": (
         "persist/forget a site the admin resolved by URL — the Sites.Selected escape "
@@ -4727,6 +4755,25 @@ _EXEMPT: dict[str, str] = {
     ),
     "/api/memory/source-gaps/merge": (
         "admin merges open source gaps into one; CLI only (agnes admin memory gaps merge), never MCP (spec §7)"
+    ),
+    "/api/memory/question-asks": (
+        "a person lists the open knowledge questions they were asked; CLI only (agnes memory asks list), "
+        "never MCP: an answer or merge is the person's own act, never an agent's (spec §7)"
+    ),
+    "/api/memory/question-asks/{ask_id}": (
+        "a person reads one question they were asked with its look-alikes; CLI only (agnes memory asks show), "
+        "never MCP (spec §7)"
+    ),
+    "/api/memory/question-asks/{ask_id}/answer": (
+        "a person answers a question they were asked, merging the look-alikes they marked; CLI only "
+        "(agnes memory asks answer), never MCP: a merge is always a person's click (spec §7)"
+    ),
+    "/api/memory/question-asks/{ask_id}/not-me": (
+        "a person passes a question they were asked to the next candidate; CLI only (agnes memory asks not-me), "
+        "never MCP (spec §7)"
+    ),
+    "/api/memory/question-asks/{ask_id}/dismissal": (
+        "a person dismisses a question they were asked; CLI only (agnes memory asks dismiss), never MCP (spec §7)"
     ),
     "/api/memory/curated-questions": (
         "a curator reads the open knowledge questions in their domains; CLI only "

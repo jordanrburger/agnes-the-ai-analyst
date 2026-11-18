@@ -46,6 +46,21 @@ change would let the agent do more (a connection signed in with your account,
 a new allowed action, resuming a paused agent), nothing changes until you press
 **Apply change** on the card; **Decline** drops it.
 
+Where your admin turned it on, a change you ask for in chat follows how much you let that agent
+do without asking (see [How much agents may do without asking](/documentation/agent-approvals)):
+
+- **Always ask:** every change waits for **Apply change** on its card.
+- **Everything except critical:** a change is made at once with **Undo**; a change that lets the
+  agent do more waits for the card. Adding or changing a routine and changing what the agent
+  checks with you before acting count as that.
+- **Everything:** every change is made at once with **Undo**, routines too.
+
+Whatever you choose, deleting the agent, letting it do more without asking you (a looser approval
+level or more tools in unattended runs), sharing it with everyone and removing every limit on its
+allowed actions always wait for the card. A card that changes routines is applied in your browser,
+not from a terminal. Sharing an artifact from a chat with an agent someone else shared with you
+also shows a card first.
+
 Everything you can set in the agent builder you can also ask for in chat: its
 status (draft or ready), instructions from an artifact, team channels, run
 limits and internet access, the runtime and answer review, triggers, the connection
@@ -93,8 +108,10 @@ command line too:
 - `agnes agent settings-change list --status pending` lists the changes your
   agents proposed, `show <id>` shows one, and `confirm <id>`, `decline <id>` or
   `undo <id>` decide it. Confirming and undoing need your own full-surface
-  personal token, because they can widen what an agent may do; declining works
-  with the token `agnes auth login` stores and from Claude.
+  personal token, and only for a change that does not widen what an agent may
+  do; a critical change, or an undo that would widen it, is confirmed in
+  {{ brand }}. Declining works with the token `agnes auth login` stores and
+  from Claude.
 - `agnes agent connection list <agent>` shows every service with whether you can
   use it and whether the agent does, `attach <agent> <service id>` and
   `detach <agent> <service id>` change that, and `request-access <service id>`

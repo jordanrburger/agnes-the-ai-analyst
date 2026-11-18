@@ -739,11 +739,6 @@
       "count": 1,
       "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
     },
-    "features/admin-telemetry/sections.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
-    },
     "features/admin-users/dialogs.tsx": {
       "kind": "debt",
       "count": 1,
@@ -1165,11 +1160,6 @@
       "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
     },
     "routes/admin/telemetry_.health.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
-    },
-    "routes/admin/telemetry.tsx": {
       "kind": "debt",
       "count": 1,
       "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
@@ -1655,14 +1645,13 @@
       "kind": "not-a-page",
       "reason": "The people filter is inside the Share dialog, which is not a route: the dialog has no URL of its own to hold the term, and closing it discards the term."
     },
-    "features/artifact-detail/PeopleGrants.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
-    },
     "features/artifact-detail/SharingEditor.tsx": {
       "kind": "not-a-page",
       "reason": "The people filter sits inside the Share dialog: closing it discards the term, so there is no route state to return to."
+    },
+    "features/artifact-detail/ShareRequests.tsx": {
+      "kind": "not-a-page",
+      "reason": "The access-request filter sits inside the Share dialog: closing it discards the term, so there is no route state to return to."
     },
     "features/artifact-detail/SpaceCuration.tsx": {
       "kind": "debt",

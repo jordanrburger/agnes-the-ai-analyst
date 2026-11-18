@@ -41,11 +41,13 @@ from app.auth.access import require_admin, require_admin_all_surface
 from app.auth.dependencies import _get_db
 from app.auth.group_sources import group_labels
 from app.auth.super_admin import require_super_admin
+from app.chat.copilot_background_policy import BACKGROUND_RUN_BUDGET_USD
 from app.config_env_refs import SECRET_KEY_PATTERNS, refused_env_refs
 from app.coordination import CoordinationUnavailable
 from app.cursor import MAX_INT4, MAX_OFFSET
 from app.instance_overlay import load_raw_overlay as _load_raw_overlay
 from app.instance_overlay import overlay_write_lock as _overlay_write_lock
+from app.instance_overlay import replace_overlay_file as _replace_overlay_file
 from app.instance_overlay import write_overlay_sections as _write_overlay_sections
 from app.marketplace_server.git_backend import GIT_CACHE_DEFAULT_MAX_MB
 from app.services.admin_queue_notify import refreshes_admin_queue
@@ -56,6 +58,7 @@ from app.utils import resolve_local_parquet_glob
 from connectors.bigquery.access import BqAccess, get_bq_access
 from connectors.databricks.client import validate_workspace_host
 from connectors.jira import config as jira_config
+from connectors.sharepoint.facts_pass_limits import DEFAULT_DAILY_SPEND_CAP_USD
 from connectors.snowflake.settings import (
     SF_PRIVATE_KEY_ENV,
     SF_PRIVATE_KEY_PASSPHRASE_ENV,
@@ -282,6 +285,20 @@ def _changed_patch_value(before: dict, sections: dict[str, dict[str, Any]], sect
     if value is None or value == "" or value == stored:
         return None
     return value
+
+
+def _validate_instance_slug_in_patch(before: dict, sections: dict[str, dict[str, Any]]) -> None:
+    from app.instance_config import is_valid_instance_slug
+
+    value = _changed_patch_value(before, sections, "instance", "slug")
+    if value is not None and not is_valid_instance_slug(value):
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "instance.slug must be 1-63 lower-case letters, digits and hyphens, starting with a letter "
+                f"and not ending with a hyphen, got {value!r}"
+            ),
+        )
 
 
 def _validate_logo_mark_in_patch(before: dict, sections: dict[str, dict[str, Any]]) -> None:
@@ -2153,6 +2170,7 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
         MEMORY_CHECK_MARGIN_BOUNDS,
         MEMORY_CHECK_PARALLEL_BOUNDS,
         MEMORY_CHECK_RUNS_BOUNDS,
+        MEMORY_KEEP_QUOTED_MIN_CHARS_BOUNDS,
         MEMORY_MIN_DISTINCT_USERS_BOUNDS,
         MEMORY_RECHECK_INTERVAL_BOUNDS,
         MEMORY_STALE_AFTER_BOUNDS,
@@ -2226,6 +2244,7 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
         ("check_parallel_attempts", MEMORY_CHECK_PARALLEL_BOUNDS),
         ("recheck_interval_days", MEMORY_RECHECK_INTERVAL_BOUNDS),
         ("stale_after_days", MEMORY_STALE_AFTER_BOUNDS),
+        ("keep_quoted_min_chars", MEMORY_KEEP_QUOTED_MIN_CHARS_BOUNDS),
     ):
         rules[("corporate_memory_v2", key)] = (int, lo, hi)
     for key, (_fdefault, flo, fhi) in (
@@ -4363,9 +4382,21 @@ def _validate_copilot_activation(before: dict, prospective: dict) -> None:
                     + RUNTIME_SWITCH
                     + " is on; turn it on in the same save or set another model.",
                 )
-        budget = settings.get("background_run_budget_usd", 0.25)
+        from app.chat.copilot_background_policy import (
+            BACKGROUND_RUN_MODEL,
+            BACKGROUND_RUN_TIME_LIMIT_SECONDS,
+            validate_background_run_model,
+            validate_background_run_time_limit,
+        )
+
+        budget = settings.get("background_run_budget_usd", BACKGROUND_RUN_BUDGET_USD)
         if isinstance(budget, bool) or not isinstance(budget, (int, float)) or not math.isfinite(budget) or budget <= 0:
             raise ValueError("Background run budget must be a finite positive number")
+
+        validate_background_run_model(settings.get("background_run_model", BACKGROUND_RUN_MODEL))
+        validate_background_run_time_limit(
+            settings.get("background_run_time_limit_seconds", BACKGROUND_RUN_TIME_LIMIT_SECONDS)
+        )
     except (TypeError, ValueError, OverflowError) as exc:
         refuse("copilot_policy_invalid", "chat.copilot", str(exc))
     for agent in agents_repo().list(include_managed=True):
@@ -5374,6 +5405,7 @@ _KEY_EFFECT: dict[tuple[str, ...], str] = {
     ("chat", "concurrency_per_user"): "live",
     ("chat", "max_message_chars"): "live",
     ("chat", "vertex_background_model"): "live",
+    ("chat", "vertex_background_default"): "live",
     ("chat", "copilot"): "live",
     ("chat", "slack_recheck_seconds"): "live",
     ("chat", "companion_copy_stale_after_seconds"): "live",
@@ -5755,14 +5787,25 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
             },
         },
+        "vertex_background_default": {
+            "kind": "bool",
+            "default": _flag_default("chat", "vertex_background_default", True),
+            "hint": (
+                "Chat on Vertex AI only: when chat.vertex_background_model is blank, the chat CLI's "
+                "background work runs on the latest Haiku instead of its own default, "
+                "an older Sonnet, which answers 404 in a project that has not enabled it. Haiku "
+                "must be enabled in the project. A saved chat.vertex_background_model still wins. Read when a "
+                "chat session starts."
+            ),
+        },
         "vertex_background_model": {
             "kind": "string",
             "default": "",
             "hint": (
                 "Chat on Vertex AI only: the Vertex model id the chat CLI uses for its background work "
-                "(reading a web page it fetched and the like), for example claude-haiku-5-5. Blank keeps the "
-                "CLI's own default, which is claude-sonnet-4-5@20250929 and answers 404 in a project "
-                "that has not enabled it. The model must be enabled in the project; an agent with a "
+                "(reading a web page it fetched and the like), for example claude-haiku-5-5. Blank uses the "
+                "latest Haiku while chat.vertex_background_default is on; with it off, the CLI's own default, "
+                "an older Sonnet, answers 404 in a project that has not enabled it. The model must be enabled in the project; an agent with a "
                 "pinned model must also list it in chat.agent_api_utility_models. Read when a chat "
                 "session starts, so a save applies to the next session without a restart."
             ),
@@ -5773,7 +5816,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Chat engine inside Docker sandboxes: claude-code or copilot. Copilot requires Postgres, "
                 "the copilot_conversations rollout switch and its durable-turn, agent-job "
-                "and cancellation prerequisites. Changing the engine needs a restart."
+                "and cancellation prerequisites. Changing the engine needs a restart. On copilot a marketplace "
+                "plugin contributes its skills, its slash commands, its agents, its MCP servers and its PreToolUse, "
+                "PostToolUse, PostToolUseFailure, UserPromptSubmit and SessionStart hooks, which Agnes runs before "
+                "its approval gate, so a hook can block a call but never approve one. Its hooks for other events "
+                "are not loaded, and the server log names each plugin that ships them."
             ),
         },
         "copilot": {
@@ -5782,11 +5829,29 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "fields": {
                 "background_run_budget_usd": {
                     "kind": "float",
-                    "default": 0.25,
+                    "default": BACKGROUND_RUN_BUDGET_USD,
                     "hint": (
                         "Finite positive observed-spend limit for a conversation's background run, in USD. "
                         "Read at admission and dispatch, clamped to smaller agent and conversation limits. "
                         "Increasing it cannot enlarge an already admitted run; this is not an invoice guarantee."
+                    ),
+                },
+                "background_run_model": {
+                    "kind": "string",
+                    "default": "claude-opus-5-5",
+                    "hint": (
+                        "Claude model a conversation's background run uses, at high reasoning effort: "
+                        "claude-haiku-5-5, claude-sonnet-5-5 or claude-opus-5-5. Read at each admission; "
+                        "an admitted run keeps the model it started with."
+                    ),
+                },
+                "background_run_time_limit_seconds": {
+                    "kind": "int",
+                    "default": 600,
+                    "hint": (
+                        "Longest a conversation's background run may take, in whole seconds from 60 to 3600. "
+                        "Read at each admission and clamped to the agent's response timeout; an admitted run "
+                        "keeps its deadline."
                     ),
                 },
                 "choice": {
@@ -5906,6 +5971,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "their chat session, so the composer's /<skill-name> menu entries "
                 "actually resolve. Turning it OFF removes marketplace skills from "
                 "that menu too — the menu never offers what nothing delivers. "
+                "With chat.harness copilot plugin skills, slash commands, agents, MCP servers and the hooks Copilot can run are delivered. "
                 "Resolved from the same overlay-only source as chat.enabled."
             ),
         },
@@ -7715,12 +7781,22 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "watcher check."
             ),
         },
+        "recipients_max_per_run": {
+            "kind": "int",
+            "default": 100,
+            "hint": (
+                "The most people one workflow step may contact in a run when it takes their addresses from a "
+                "query (agnes.recipients). A step's own max is cut to this; a longer list fails the run before "
+                "anyone is contacted. 1 to 500; default 100. Read on every run."
+            ),
+        },
         "approver_budget_usd": {
             "kind": "float",
             "default": 0.05,
             "hint": (
-                "The most one approver-agent check of a workflow action may cost, in US dollars. An action whose "
-                "text would cost more to check is denied without asking the approver. Default 0.05. Read on every check."
+                "The most one model's answer to an approver-agent check of a workflow action may cost, in US dollars. "
+                "An action whose text would cost more to check is denied without asking the approver. Default 0.05. "
+                "Read on every check."
             ),
         },
     },
@@ -7794,7 +7870,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "How many days to keep the detail of finished workflow runs before the daily "
                 "retention-prune sweep deletes them. Empty: runs of instance workflows are kept "
                 "30 days and people's workflows forever. A number applies to every workflow; "
-                "0 = keep forever. Open runs and each workflow's newest 50 runs stay, and every "
+                "0 = keep forever, and a number below 7 counts as 7. Open runs, each workflow's newest 50 runs and "
+                "its newest successful run stay, and every "
                 "run leaves a workflow.run.finish audit record, kept for the audit log's own retention. Read fresh by the sweep."
             ),
         },
@@ -9248,6 +9325,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 90,
             "hint": "Propose retiring a memory item nobody used and no re-check verified for this many days. A person decides each proposal. 0 never proposes it. Clamped 0-3650.",
         },
+        "keep_quoted_min_chars": {
+            "kind": "int",
+            "default": 20,
+            "hint": (
+                "With memory_keep_quoted_evidence on: the shortest evidence quote, in characters after collapsing "
+                "spaces, that keeps its evidence when a re-read misses the lesson. A shorter quote is withdrawn as "
+                "before. Clamped 1-500. Read on every capture."
+            ),
+        },
         "trust_upstream_approval": {
             "kind": "bool",
             "default": False,
@@ -9300,6 +9386,30 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "open proposal of the same domain and scope, and let reviewers merge two waiting proposals."
             ),
         },
+        "question_domain_coverage": {
+            "kind": "float",
+            "default": 0.75,
+            "hint": (
+                "How much of a domain's wording an open question must cover before a suggested domain reaches the "
+                "domain's curators without an admin confirming it, while question routing is on. Clamped 0.5-1.0."
+            ),
+        },
+        "question_domain_margin": {
+            "kind": "float",
+            "default": 1.5,
+            "hint": (
+                "How many times the next domain's score the best one must reach for that confident suggestion. "
+                "Clamped 1.0-10.0."
+            ),
+        },
+        "question_routing": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Ask the person most likely to know each open question in their inbox, with Answer, Not me and "
+                "Dismiss, three asks a week at most per person."
+            ),
+        },
         "curator_routing": {
             "kind": "bool",
             "default": False,
@@ -9322,6 +9432,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Health & impact: counts that agree, rates only from 10 conversations on each side, a flag where "
                 "conversations an item reached do worse, and automatic approvals shown apart from a reviewer's."
+            ),
+        },
+        "impact_interactive_only": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Health & impact: compare only conversations a person started, leaving out scheduled, delegated "
+                "and API runs and notification feeds."
             ),
         },
     },
@@ -10120,15 +10238,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
                 "spend_cap_enabled": {
                     "kind": "bool",
-                    "default": _flag_default_path(("extraction", "facts", "spend_cap_enabled"), False),
+                    "default": _flag_default_path(("extraction", "facts", "spend_cap_enabled"), True),
                     "hint": (
                         "Turns on the daily spend cap on fact extraction (the extraction_facts_spend_cap "
-                        "switch). On with no amount in daily_spend_cap_usd caps nothing."
+                        "switch). With no amount in daily_spend_cap_usd the cap is 50 US dollars a day; "
+                        "0 caps nothing."
                     ),
                 },
                 "daily_spend_cap_usd": {
                     "kind": "float",
-                    "default": 0,
+                    "default": DEFAULT_DAILY_SPEND_CAP_USD,
                     "hint": (
                         "Most fact extraction may spend in one UTC day, in US dollars, across every "
                         "connection. Only used while extraction_facts_spend_cap is on; 0 caps "
@@ -10142,6 +10261,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "Reads a long markdown table in table parts, one model call per run of rows, each "
                         "with the table's header row (the extraction_facts_table_parts switch). Off: one "
                         "call per document."
+                    ),
+                },
+                "ledger_rows_enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("extraction", "facts", "ledger_rows_enabled"), False),
+                    "hint": (
+                        "Keep the extraction ledger as one database row per document instead of one large "
+                        "JSON value per connection, so a checkpoint writes only what changed. A connection "
+                        "moves to rows the first time it is read or written while this is on, and stays on "
+                        "rows if it is turned off again. Postgres only."
                     ),
                 },
                 "empty_reply_guard_enabled": {
@@ -10280,7 +10409,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
                 "batch_by_default": {
                     "kind": "bool",
-                    "default": True,
+                    "default": _flag_default_path(("extraction", "facts", "batch_by_default"), True),
                     "hint": (
                         "Use the Anthropic Batches API for extraction when no transport is saved: half the "
                         "price per document, with up to 24 hours of latency per batch. A saved transport on "
@@ -10499,6 +10628,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "uploaded from their Agnes workspace count, Adoption marks them Uploads only, and Claude Code shows "
                 "a one-line notice at session start where telemetry is off and the server does not require it. "
                 "OFF shows none of it."
+            ),
+        },
+        "worker_load_metrics": {
+            "kind": "bool",
+            "default": _flag_default("features", "worker_load_metrics", False),
+            "hint": (
+                "API worker load metrics: every server process records per minute the request count, wall time "
+                "and CPU time of each route, its event-loop lag and the wait for a database connection, and "
+                "keeps seven days. OFF measures nothing new (earlier minutes are still written), closes the route, makes the command say so "
+                "and hides the MCP tool. Needs a Postgres-backed instance."
             ),
         },
         "telemetry_health": {
@@ -10896,9 +11035,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Agentic workflows: processes written in a declarative language, stored as a workflow "
                 "Artifact and validated before they can run, with /api/workflows*, `agnes workflow` and "
-                "the workflow_* MCP tools. Needs Artifacts and the Postgres app-state backend. OFF by "
-                "default. Off: every workflow surface answers 404, unless agent_workflows_engine is on. "
-                "Read on every request."
+                "the workflow_* MCP tools. Covers email, Jira, data and web reads, rework loops, other "
+                "people's agents and phone calls; each still needs its own configuration. Needs Artifacts "
+                "and the Postgres app-state backend. OFF by default. Off: every workflow surface answers "
+                "404, unless agent_workflows_engine is on. Read on every request."
             ),
         },
         "agent_workflows_engine": {
@@ -10909,72 +11049,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "triggers run while agent_workflows is off. Non-admins get 404 on every workflow "
                 "surface; admins see only instance workflows and cannot create one. OFF by default. "
                 "Read on every request."
-            ),
-        },
-        "workflow_rework_loops": {
-            "kind": "bool",
-            "default": _flag_default("features", "workflow_rework_loops", False),
-            "hint": (
-                "Workflow rework loops: a rework block returns a workflow to its start when an approval "
-                "inside it is rejected, with the reason, up to a declared number of repeats, and an approver "
-                "agent may hand an approval to a person. Needs Agentic workflows. OFF by default. Off: "
-                "definitions that use them are refused. Read on every request."
-            ),
-        },
-        "workflow_email_send": {
-            "kind": "bool",
-            "default": _flag_default("features", "workflow_email_send", False),
-            "hint": (
-                "Workflow email: a workflow sends an email from the instance's mail relay in a named "
-                "person's name after that person approves the exact text, and reads direct replies "
-                "from the instance's technical reply mailbox. Needs agentic workflows and a "
-                "configured mail relay. OFF by default. Off: the email actions do not exist."
-            ),
-        },
-        "workflow_shared_agents": {
-            "kind": "bool",
-            "default": _flag_default("features", "workflow_shared_agents", False),
-            "hint": (
-                "Other people's agents in workflows: a person can lend an agent to run or approve named steps "
-                "of one workflow; activation copies it into an agent of the workflow's owner. Needs "
-                "agent_workflows. OFF by default. Off: such workflows are not ready and their steps and "
-                "approvals stop. Read on every call."
-            ),
-        },
-        "workflow_data_reads": {
-            "kind": "bool",
-            "default": _flag_default("features", "workflow_data_reads", False),
-            "hint": (
-                "Data for workflow agents: the agnes.query and agnes.search_collection actions, whose "
-                "results reach an agent step as input. Needs agentic workflows. OFF by default. Off: "
-                "workflows cannot use them. Read on every call."
-            ),
-        },
-        "workflow_web_reads": {
-            "kind": "bool",
-            "default": _flag_default("features", "workflow_web_reads", False),
-            "hint": (
-                "Web pages for workflow agents: the web.fetch action reads public https pages from domains a "
-                "workflow binds with web_domain bindings, and hands their text to an agent step as input. "
-                "Needs agentic workflows. OFF by default. Off: workflows cannot use it. Read on every call."
-            ),
-        },
-        "workflow_jira_actions": {
-            "kind": "bool",
-            "default": _flag_default("features", "workflow_jira_actions", False),
-            "hint": (
-                "Workflow Jira action: `jira.create_issue` creates an issue in a Jira project through the "
-                "Atlassian connection, with site, project and issue type fixed by a `jira_project` binding. "
-                "Needs agent_workflows. OFF by default. Off: the action does not exist. Read on every call."
-            ),
-        },
-        "workflow_phone_calls": {
-            "kind": "bool",
-            "default": _flag_default("features", "workflow_phone_calls", False),
-            "hint": (
-                "Workflow phone calls: `phone.call` lets an agent ring a number and ask fixed questions "
-                "after a person approves the exact call. Needs agent_workflows and voice calls. OFF by default. Off: the action does not exist and no new call "
-                "is placed; calls already placed finish. Read on every call."
             ),
         },
         "desktop_app_download": {
@@ -11438,6 +11512,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "once, with an Undo. OFF by default. Takes effect on the next approval card."
             ),
         },
+        "settings_follow_approval_level": {
+            "kind": "bool",
+            "default": _flag_default("features", "settings_follow_approval_level", False),
+            "hint": (
+                "Settings and schedule changes an agent makes from a person's chat follow that person's approval "
+                "level; a few always ask. OFF by default. Takes effect on the next request."
+            ),
+        },
         "approval_levels": {
             "kind": "bool",
             "default": _flag_default("features", "approval_levels", False),
@@ -11494,6 +11576,24 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "`agnes admin sync-cancel`. The next scheduled sync starts as usual; the Admin guide says what data a "
                 "cancelled run keeps. "
                 "OFF by default. Takes effect immediately."
+            ),
+        },
+        "sharepoint_scope_load": {
+            "kind": "bool",
+            "default": _flag_default("features", "sharepoint_scope_load", False),
+            "hint": (
+                "Lets an admin load one SharePoint scope on a library the connection has never walked with "
+                "`agnes admin sharepoint scope load`, without a crawl of the whole connection. OFF by default. "
+                "Takes effect immediately."
+            ),
+        },
+        "sharepoint_site_registration": {
+            "kind": "bool",
+            "default": _flag_default("features", "sharepoint_site_registration", False),
+            "hint": (
+                "Lets a service account named on a SharePoint connection add, remove and list that connection's "
+                "sites by URL with a token Agnes mints for it. A removed site, or one whose grant Graph confirms is "
+                "revoked, is purged. OFF by default. Takes effect immediately."
             ),
         },
         "google_group_source": {
@@ -11638,6 +11738,24 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "New knowledge hinted as one team's reaches only the author's group; an author in several groups "
                 "waits for a person. Review shows the hint and flags knowledge reaching everyone on one person's "
                 "word. OFF by default. Takes effect on the next run of the improvement agent."
+            ),
+        },
+        "memory_group_checks": {
+            "kind": "bool",
+            "default": _flag_default("features", "memory_group_checks", False),
+            "hint": (
+                "Memory checks run for knowledge kept for one group, as that group's members see it, whichever "
+                "group settings are on. A group that was deleted or has no members is never checked as everyone; "
+                "its proposals wait for a person. OFF by default. Takes effect on the next check run."
+            ),
+        },
+        "memory_keep_quoted_evidence": {
+            "kind": "bool",
+            "default": _flag_default("features", "memory_keep_quoted_evidence", False),
+            "hint": (
+                "A re-read of a conversation keeps proposal evidence whose quote is still in the conversation, "
+                "instead of withdrawing it because the new read missed the lesson. OFF by default. Takes effect "
+                "on the next capture."
             ),
         },
         "memory_group_scoped_knowledge": {
@@ -11935,6 +12053,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Re-run memory checks that ran out of the daily check budget once there is room, send proposals "
                 "whose checks never run to a person, and show waiting and stuck review work on Loop health. "
                 "Takes effect on the next check run."
+            ),
+        },
+        "memory_check_backfill": {
+            "kind": "bool",
+            "default": _flag_default("features", "memory_check_backfill", False),
+            "hint": (
+                "Draft memory checks for applied items that have none, one item per re-check tick within the "
+                "daily check budget, so the scheduled re-check covers them. Takes effect on the next re-check tick."
             ),
         },
         "admin_pause_covers_reads": {
@@ -12464,6 +12590,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "verifying the login page before trusting it treats an unset name "
                 "as unattributed and may refuse to proceed. Distinct from `brand` "
                 "below (the product name) — this is the deploying organization."
+            ),
+        },
+        "slug": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "Short machine name of this instance: lower-case letters, digits and hyphens, starting with a "
+                "letter. Labels this instance's Vertex AI calls as agnes_instance. Empty = the product events "
+                "name, else the host of the public URL."
             ),
         },
         # Product-name brand string (distinct from `name` above — the
@@ -13153,6 +13288,19 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "Vertex call (vision, scan OCR, anonymization, fact extraction, auto-title, guardrails); "
                         "an explicit extraction.facts.vertex_region still wins. Chat turns through the broker "
                         "stay on the chat region."
+                    ),
+                },
+                "request_labels": {
+                    "kind": "map",
+                    "key_kind": "string",
+                    "value_kind": "string",
+                    "default": {},
+                    "hint": (
+                        "Extra billing labels sent with Vertex calls while the vertex_request_labels switch is on, "
+                        "next to agnes_instance and agnes_workload (chat models on Vertex's OpenAI-compatible "
+                        "endpoint are not labelled). Setting agnes_instance here replaces the instance slug. Lowercase letters, digits, _ and -, at most 63 characters; anything else "
+                        "is cleaned or dropped. Keep values few and fixed: Google allows 1,000 distinct values per "
+                        "label key over the billing account's lifetime."
                     ),
                 },
             },
@@ -14585,6 +14733,34 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
     ("instance", "client_navigation"): (
         "it is ignored; every instance uses client-side navigation. Send null to remove a leftover value."
     ),
+    ("features", "workflow_data_reads"): (
+        "it is ignored; reading Agnes data in a workflow is part of agentic workflows and on wherever features.agent_workflows is on. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "workflow_email_send"): (
+        "it is ignored; sending email from a workflow is part of agentic workflows and on wherever features.agent_workflows is on. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "workflow_jira_actions"): (
+        "it is ignored; the Jira action in a workflow is part of agentic workflows and on wherever features.agent_workflows is on. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "workflow_rework_loops"): (
+        "it is ignored; a rework loop in a workflow is part of agentic workflows and on wherever features.agent_workflows is on. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "workflow_shared_agents"): (
+        "it is ignored; lending an agent to a workflow is part of agentic workflows and on wherever features.agent_workflows is on. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "workflow_web_reads"): (
+        "it is ignored; reading web pages in a workflow is part of agentic workflows and on wherever features.agent_workflows is on. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "workflow_phone_calls"): (
+        "it is ignored; a phone call from a workflow is part of agentic workflows and on wherever features.agent_workflows is on. "
+        "Send null to remove a leftover value."
+    ),
 }
 
 
@@ -14769,7 +14945,7 @@ def update_server_config(
     request: ServerConfigUpdateRequest,
     background: BackgroundTasks,
     user: dict = Depends(require_super_admin),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+    conn: duckdb.DuckDBPyConnection | None = Depends(_get_db),
 ):
     """Patch instance.yaml from the /admin/server-config editor.
 
@@ -14949,6 +15125,7 @@ def update_server_config(
         overlay_before = _read_overlay_leniently(config_path)
 
         _validate_logo_mark_in_patch(before, request.sections)
+        _validate_instance_slug_in_patch(before, request.sections)
 
         # Field-level danger gate, INSIDE the lock and before any write, on the
         # SAME snapshot the merge below and the audit diff are computed from — a
@@ -23186,11 +23363,7 @@ def configure_instance(
         # Atomic write to writable data volume — same tmp + os.replace pattern
         # as the server-config editor so a concurrent save can't tear the file.
         config_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp_path = config_path.with_suffix(config_path.suffix + ".tmp")
-        tmp_path.write_text(yaml.dump(overlay, default_flow_style=False, sort_keys=False))
-        # 0600 before the rename — see the server-config editor above.
-        os.chmod(tmp_path, 0o600)
-        os.replace(tmp_path, config_path)
+        _replace_overlay_file(config_path, yaml.dump(overlay, default_flow_style=False, sort_keys=False))
         logger.info("Wrote instance config to %s", config_path)
 
     # Persist secrets to .env_overlay (in data volume, never in git)

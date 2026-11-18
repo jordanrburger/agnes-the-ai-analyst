@@ -35,10 +35,11 @@ from urllib.parse import quote, urlencode
 import httpx
 from mcp.server.lowlevel.server import Server as LowLevelServer
 from mcp.server.mcpserver import MCPServer
-from pydantic import Field
+from pydantic import Field, WithJsonSchema
 
 from app.api.mcp.monitoring_tools import MONITORING_TOOL_NAMES, register_monitoring_tools
 from app.switches import get_switch
+from src.artifacts import edit_ops
 from src.artifacts.recent_opens import PRIVATE_HISTORY_TOOL_NAMES
 from src.data_apps import tables as data_app_tables
 from src.data_apps.files import MCP_UPLOAD_MAX_BYTES
@@ -62,6 +63,9 @@ from src.mcp_tooling import (
 from src.models.issue_reports import ISSUE_STATUS_ACTIVE
 
 logger = logging.getLogger(__name__)
+
+_ArtifactEditOps = Annotated[list[dict[str, Any]], WithJsonSchema(edit_ops.ops_schema())]
+_ArtifactEditTake = Annotated[dict[str, int] | None, WithJsonSchema(edit_ops.take_schema())]
 
 
 @functools.cache
@@ -245,19 +249,41 @@ def _updated_at(row: dict) -> datetime:
     return stamp if stamp.tzinfo else stamp.replace(tzinfo=UTC)
 
 
+def _text(value: Any) -> str:
+    return value.strip() if isinstance(value, str) else ""
+
+
+_ERROR_BODY_LIMIT = 600
+
+
+def _message_error(detail: dict, message: str) -> str:
+    code_key = next((key for key in ("code", "error") if _text(detail.get(key))), None)
+    code = _text(detail.get(code_key)) if code_key else ""
+    hint = _text(detail.get("hint"))
+    blank_machine_keys = {key for key in ("code", "error", "hint") if detail.get(key) in (None, "")}
+    used = {"message", code_key, "hint" if hint else None} | blank_machine_keys
+    rest = {key: value for key, value in detail.items() if key not in used}
+    head = f"{message} Hint: {hint}" if hint else message
+    tail = f" ({code})" if code else ""
+    details = f" Details: {json.dumps(rest, ensure_ascii=False, default=str)}" if rest else ""
+    room = max(_ERROR_BODY_LIMIT - len(tail), 0)
+    head = head if len(head) <= room else f"{head[: max(room - 1, 0)]}…"
+    room = max(_ERROR_BODY_LIMIT - len(head) - len(tail), 0)
+    details = details if len(details) <= room else details[:room]
+    return f"{head}{tail}{details}"
+
+
 def _plain_error(detail: Any) -> str | None:
-    if not isinstance(detail, dict) or not set(detail) <= {"code", "message"}:
+    if not isinstance(detail, dict):
         return None
-    code = detail.get("code")
-    code = code.strip() if isinstance(code, str) else ""
-    message = detail.get("message")
-    sentence = message.strip() if isinstance(message, str) else ""
-    if not sentence and code:
-        words = code.replace("_", " ")
-        sentence = f"{words[:1].upper()}{words[1:]}."
-    if not sentence:
+    message = _text(detail.get("message"))
+    if message:
+        return _message_error(detail, message)
+    code = _text(detail.get("code"))
+    if not code or not set(detail) <= {"code", "message"}:
         return None
-    return f"{sentence} ({code})" if code else sentence
+    words = code.replace("_", " ")
+    return f"{words[:1].upper()}{words[1:]}. ({code})"
 
 
 def _raise_for_status_with_detail(r: httpx.Response) -> None:
@@ -293,7 +319,7 @@ def _raise_for_status_with_detail(r: httpx.Response) -> None:
         body = detail
     else:
         body = json.dumps(detail, ensure_ascii=False)
-    suffix = f" — {body[:600]}" if body.strip() else ""
+    suffix = f" — {body[:_ERROR_BODY_LIMIT]}" if body.strip() else ""
     raise httpx.HTTPStatusError(
         f"{r.status_code} {r.reason_phrase}{suffix}",
         request=r.request,
@@ -1258,9 +1284,11 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "admin_telemetry_required",
     "admin_telemetry_quiet",
     "admin_telemetry_health",
+    "admin_telemetry_worker_load",
     "telemetry_status",
     "admin_telemetry_identity_assign",
     "admin_telemetry_identity_unassign",
+    "admin_telemetry_identity_claims",
     # Cross-domain, cross-SOURCE completeness (F4.1) — what each connected
     # source lacks in semantics/metrics/glossary/skill/agent/knowledge base.
     # Triple-surface with /api/admin/semantic-model/coverage* + `agnes
@@ -1661,6 +1689,9 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_decision_delete",
     "artifact_decision_suggest",
     "workflow_dsl",
+    "workflow_templates",
+    "workflow_template_get",
+    "workflow_recipients_preview",
     "workflow_validate",
     "workflow_import_bpmn",
     "workflow_list",
@@ -1686,7 +1717,9 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "workflow_pause",
     "workflow_resume",
     "workflow_consents",
+    "workflow_consent_request",
     "workflow_consent_grant",
+    "workflow_consent_ask",
     "workflow_consent_revoke",
     "workflow_deputies",
     "workflow_deputy_set",
@@ -2141,6 +2174,9 @@ DECISION_TOOL_NAMES: frozenset[str] = frozenset(
 WORKFLOW_TOOL_NAMES: frozenset[str] = frozenset(
     {
         "workflow_dsl",
+        "workflow_templates",
+        "workflow_template_get",
+        "workflow_recipients_preview",
         "workflow_validate",
         "workflow_import_bpmn",
         "workflow_list",
@@ -2159,7 +2195,9 @@ WORKFLOW_TOOL_NAMES: frozenset[str] = frozenset(
         "workflow_pause",
         "workflow_resume",
         "workflow_consents",
+        "workflow_consent_request",
         "workflow_consent_grant",
+        "workflow_consent_ask",
         "workflow_consent_revoke",
         "workflow_deputies",
         "workflow_deputy_set",
@@ -2265,6 +2303,7 @@ _FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ..
     ),
     (SHARED_KNOWLEDGE_TOOL_NAMES | OWNER_SHARE_TOOL_NAMES, "features", "knowledge_repository_sharing", "", False),
     (frozenset({"directory_person", "directory_unit"}), "features", "directory", "", False),
+    (frozenset({"admin_telemetry_identity_claims"}), "features", "telemetry_identity_hints", "", False),
     (ISSUE_CONNECTOR_TOOL_NAMES, "features", "issue_connectors", "", False),
     (
         frozenset(DATA_APP_TOOL_NAMES)
@@ -2843,6 +2882,14 @@ def feature_hidden_tool_names() -> frozenset[str]:
         health_on = False
     if not health_on:
         hidden.add("admin_telemetry_health")
+    try:
+        from src.observability.worker_load import enabled as worker_load_enabled
+
+        worker_load_on = worker_load_enabled()
+    except Exception:  # noqa: BLE001
+        worker_load_on = False
+    if not worker_load_on:
+        hidden.add("admin_telemetry_worker_load")
     try:
         from src.issue_triage import triage_on
 
@@ -5296,7 +5343,7 @@ def register_foundation_tools(
 
     @tool(read_only=False, idempotent=True)
     async def my_schedule_set(name: str, schedule: str, prompt: str, enabled: bool = True, timezone: str = "") -> dict:
-        """Create or replace one schedule of the agent you are running as, by name: a routine it runs on its own ("Morning brief", "Check the diet answers"). `schedule` is `daily HH:MM[,HH:MM]`, `every Nm` / `every Nh` or `cron <5 fields>`, with clock times in the person's own time zone (or in `timezone`). `prompt` is what the agent does on each run; write it for a run where no one is typing. Use it when the person asks for a routine or changes one, and for your own follow-ups that are not a task. An agent keeps at most 20 schedules. Works only inside a live session of the agent's owner; outside the owner's own turn (a scheduled, triggered or delegated run) it may instead return `status: pending`, a proposal the owner confirms on a card, so do not claim it is done. Runs without a prompt.
+        """Create or replace one schedule of the agent you are running as, by name: a routine it runs on its own ("Morning brief", "Check the diet answers"). `schedule` is `daily HH:MM[,HH:MM]`, `every Nm` / `every Nh` or `cron <5 fields>`, with clock times in the person's own time zone (or in `timezone`). `prompt` is what the agent does on each run; write it for a run where no one is typing. Use it when the person asks for a routine or changes one, and for your own follow-ups that are not a task. An agent keeps at most 20 schedules. Works only inside a live session of the agent's owner; outside the owner's own turn (a scheduled, triggered or delegated run), and in it when the owner chose to approve every change or the change adds or changes a routine, it may instead return `status: pending`, a proposal the owner confirms on a card, so do not claim it is done. Runs without a prompt.
 
         Args:
             name: The schedule's name, as the person calls it (up to 64 characters); an existing one is replaced.
@@ -5319,7 +5366,7 @@ def register_foundation_tools(
 
     @tool(read_only=False, destructive=True, idempotent=True)
     async def my_schedule_delete(name: str) -> dict:
-        """Delete one schedule of the agent you are running as, by name. Deleting a name that does not exist is harmless. Works only inside a live session of the agent's owner. Runs without a prompt.
+        """Delete one schedule of the agent you are running as, by name. Deleting a name that does not exist is harmless. Works only inside a live session of the agent's owner. It may instead return `status: pending`, a proposal the owner confirms on a card, so do not claim it is done. Runs without a prompt.
 
         Args:
             name: The schedule's name, as `my_schedules_list` shows it.
@@ -5327,6 +5374,8 @@ def register_foundation_tools(
         Mirrors ``DELETE /api/v1/own-schedules/{name}``.
         """
         status, data = await _wallet_call("DELETE", f"/api/v1/own-schedules/{_path_segment(name)}")
+        if status == 202:
+            return data
         if status in (200, 204):
             return {"status": "deleted", "name": name}
         if status == 404:
@@ -5388,6 +5437,7 @@ def register_foundation_tools(
         tone: str = "",
         template_entity_id: str = "",
         greeting: str = "",
+        check_before: str = "",
     ) -> dict:
         """Create a lasting Agnes agent for the person: it appears in their Agents list, keeps its own
         conversation and stays after this chat ends. Call it whenever the person asks in this live chat
@@ -5400,10 +5450,15 @@ def register_foundation_tools(
         (two or three words, such as "Invoice Summariser" or "Pipeline Watch"). Leave it empty only when
         they said neither: the agent then gets a generated name they can rename. `instructions`: the
         agent's continuing responsibility, from the person's words; empty when they gave none. Choose a
-        short stable `key` for this creation and reuse it on retry. `greeting`: one sentence the agent
-        opens its conversation with, in the person's language. When the person already said what the
-        agent should check with them before acting, end `instructions` with that check line: the new
-        agent then opens with its greeting and asks no setup questions.
+        short stable `key` for this creation and reuse it on retry. `greeting`: one sentence in which the
+        agent introduces itself to its owner, in the person's language; never a reply to anyone and never
+        the agent's job output. `check_before`: when the person said what the agent should check with them
+        before acting, the closest of `writes` (before any write, send or delete), `outside` (before
+        anything that leaves Agnes: sending, sharing or posting), `deletes` (before deleting anything or
+        spending money) or `every_step` (before every step: show the plan first); the strictest that still
+        lets the job run, `writes` when in doubt. Leave it empty when they said nothing about it: the new
+        agent asks them. With `instructions` and `check_before` set, the agent opens with its greeting and
+        asks no setup questions.
 
         Resolve named knowledge with `library_list(tab="knowledge", query=...)` and confirm its kind and
         id with `library_show(kind=..., item_id=...)`; pass only confirmed ids. Pass specific knowledge,
@@ -5432,6 +5487,7 @@ def register_foundation_tools(
             ("tone", tone),
             ("template_entity_id", template_entity_id),
             ("greeting", greeting),
+            ("check_before", check_before),
         ):
             if value.strip():
                 payload[field] = value
@@ -5489,7 +5545,7 @@ def register_foundation_tools(
 
         Pass only what changes. `instructions` replaces the whole text; `knowledge`, `plugins` and `connections` replace the whole list (ids from `library_list`); `surfaces`, `sign_in_modes` and `action_policy` are merged into what the agent has (`null` removes an entry); `action_policy` is the allowed actions: `{tool_id: {}}` lets the agent call a connection tool with no limits, `{tool_id: {arg: {"fixed": value}}}` or `{arg: {"allowed": [values]}}` limits an argument, and once it holds any tool every other tool is blocked, so to allow only some tools pass those and `null` for the others it holds (tool ids and arguments: `choices.action_policy` of `agent_settings_get`; it is not `unattended_tools`, which only skips the question before a tool the agent may already call). `schedules` is the full list of routines `[{"name", "schedule_local", "prompt", "enabled"}]`, clock times in the person's time zone or `timezone`. `tone` is one of `concise`, `friendly`, `formal`, `playful`. `computer` is the computer the agent works on: a computer id of the person's, `own` for the agent's own computer (created when it has none), or an empty string for no assignment. `status` is `draft` or `ready` (only a ready agent can be shared). `runtime` is `sandbox` or `tools` (how unattended runs execute); `run_review` is `off`, `background` or `always` (review answers before delivery). `instructions_artifact` is the id of an artifact the agent then follows as its instructions (`""` stops); pass the id the person gives even when you cannot read that artifact yourself, because Agnes checks it with the person's own access. `channels_allowed` lets the agent join team channels. `execution_profile` sets run limits, merged (`null` returns a field to the instance default): `sandbox_template`, `egress_allow` (extra internet hosts the sandbox may reach), `max_turns`, `tool_timeout_s`, `run_budget_usd`, `max_run_minutes`. `voice` sets voice calls, merged: `enabled`, `voice_name`, `language_hint` (`auto`, `cs`, `en`), `twilio_number`, `require_pin`. `paused: true` pauses the agent (it starts no runs, schedules or chats), `false` resumes it. `unattended_tools` is the full list of grant keys the agent may use without asking in unattended runs (keys from `agent_settings_get`). `sharing` is the full list of groups (ids or names, `everyone` for the whole workspace) the agent is shared with; `[]` makes it private again; only a `ready` agent can be shared. `spending` sets the agent's standing USD budget: `amount_usd`, `period` (`none` or `monthly`), `task` (what it pays for), `per_purchase_cap_usd`, `expires_in_days`; `{"revoke": true}` removes it. `triggers` maps a trigger name to `{"prompt_template", "verifier", "event_filter", "payload_filter", "rate_limit_per_hour", "enabled"}` (merged; `null` removes the trigger); its address and secret are shown to the person once on the card, never to you. `token_budget_monthly` is the agent's monthly token cap, a whole number of tokens; `0` removes the cap. `my_approval_level` is how much the person lets this agent do without asking them: `ask`, `except_critical`, `everything` or `default`. `lifecycle` is one action: `duplicate`, `save_as_template` or `delete`; `save_as_template` takes `template_name` and `template_description` (at least 60 characters: what the template's agents do). Read the current values and the accepted ones with `agent_settings_get` first; in the person's own live turn its `choices.knowledge` lists the data, memory domains and collections they can give an agent, even ones you cannot see yourself. Adding knowledge, plugins or connections beyond what this agent reaches now becomes a card the person confirms. Never ask the person to type a password, token or secret in the chat: call `agent_secret_offer` for the agent's own connection token, Git token, agent token or a trigger's secret.
 
-        In the person's own live turn the change is applied at once (`status: applied`) and the chat shows it with an Undo; tell them in one line what changed. In a scheduled, triggered or delegated run, or for a critical change (a connection signed in with the owner's account, a new allowed action, team channels, more internet access, a higher run limit, a new runtime or review policy, a higher or removed monthly token cap, turning voice calls on, sharing with more people, a spending budget, a trigger, a change to unattended tools, a looser approval level, deleting the agent, pausing the agent of this chat), it becomes a card the person confirms (`status: pending`); say so and do not claim it is done. `ignored` lists values that were not accepted or are switched off on this instance. Nothing the person cannot use is ever added (`scope_item_not_accessible`). Runs without a prompt.
+        In the person's own live turn the change is usually applied at once (`status: applied`) and the chat shows it with an Undo; tell them in one line what changed. Where the person chose to approve every change, or for a new or changed routine or a changed check, it may instead become a card (`status: pending`), so always read `status`. In a scheduled, triggered or delegated run, or for a critical change (a connection signed in with the owner's account, a new allowed action, team channels, more internet access, a higher run limit, a new runtime or review policy, a higher or removed monthly token cap, turning voice calls on, sharing with more people, a spending budget, a trigger, a change to unattended tools, a looser approval level, deleting the agent, pausing the agent of this chat), it becomes a card the person confirms (`status: pending`); say so and do not claim it is done. `ignored` lists values that were not accepted or are switched off on this instance. Nothing the person cannot use is ever added (`scope_item_not_accessible`). Runs without a prompt.
 
         Mirrors ``POST /api/v1/agent-settings-changes``.
         """
@@ -5652,7 +5708,7 @@ def register_foundation_tools(
         schedules: list[dict] | None = None,
         clear: list[str] | None = None,
     ) -> dict:
-        """Change your own setup when the person who owns you asks for it ("be shorter", "Asana matters more than GitHub", "send the brief at 7:30", "I have no priorities now"), all in one call and applied at once. Pass only what changes: `instructions` replaces your whole instructions text, `tone` the tone line ("concise", "warm and brief"), `priorities` a short text block of what matters most, in order; an empty string leaves that field as it is. To empty a field, name it in `clear` (`clear=["priorities"]` for "drop my priorities"; `tone` cleared falls back to the default tone): never write a placeholder such as "None set." into it. `schedules` is the FULL list of your routines as `[{"name": ..., "schedule_local": "daily 07:30", "prompt": ..., "enabled": true}]`, clock times in the person's time zone; a routine left out of the list is deleted, so start from `my_settings_get`. A routine's time lives only in its schedule: a request such as "send the brief at 7:30" or "back to 08:00" changes the routine's `schedule_local` (here or with `my_schedule_set`) and nothing else, never a standing instruction. The previous version is kept for `my_settings_undo`. Works only inside a live session of the agent's owner; outside the owner's own turn (a scheduled, triggered or delegated run) it may instead return `status: pending`, a proposal the owner confirms on a card, so do not claim it is done. Runs without a prompt.
+        """Change your own setup when the person who owns you asks for it ("be shorter", "Asana matters more than GitHub", "send the brief at 7:30", "I have no priorities now"), all in one call and applied at once. Pass only what changes: `instructions` replaces your whole instructions text, `tone` the tone line ("concise", "warm and brief"), `priorities` a short text block of what matters most, in order; an empty string leaves that field as it is. To empty a field, name it in `clear` (`clear=["priorities"]` for "drop my priorities"; `tone` cleared falls back to the default tone): never write a placeholder such as "None set." into it. `schedules` is the FULL list of your routines as `[{"name": ..., "schedule_local": "daily 07:30", "prompt": ..., "enabled": true}]`, clock times in the person's time zone; a routine left out of the list is deleted, so start from `my_settings_get`. A routine's time lives only in its schedule: a request such as "send the brief at 7:30" or "back to 08:00" changes the routine's `schedule_local` (here or with `my_schedule_set`) and nothing else, never a standing instruction. The previous version is kept for `my_settings_undo`. Works only inside a live session of the agent's owner; outside the owner's own turn (a scheduled, triggered or delegated run), and in it when the owner chose to approve every change or the change adds or changes a routine, it may instead return `status: pending`, a proposal the owner confirms on a card, so do not claim it is done. Runs without a prompt.
 
         Args:
             instructions: New instructions text, or empty to keep the current one.
@@ -5693,12 +5749,12 @@ def register_foundation_tools(
 
     @tool(read_only=False, idempotent=True)
     async def my_settings_undo() -> dict:
-        """Take your last setup change back: instructions, tone, priorities and schedules return to the version kept before the last `my_settings_update`; the state before the undo is kept, so a second call goes forward again. Use it when the person says the change was wrong. Works only inside a live session of the agent's owner. Runs without a prompt.
+        """Take your last setup change back: instructions, tone, priorities and schedules return to the version kept before the last `my_settings_update`; the state before the undo is kept, so a second call goes forward again. Use it when the person says the change was wrong. Works only inside a live session of the agent's owner. It may instead return `status: pending`, a proposal the owner confirms on a card, so do not claim it is done. Runs without a prompt.
 
         Mirrors ``POST /api/v1/own-settings/undo``.
         """
         status, data = await _wallet_call("POST", "/api/v1/own-settings/undo", json_body={})
-        if status == 200:
+        if status in (200, 202):
             return data
         detail = data.get("detail") if isinstance(data, dict) else None
         reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
@@ -9732,6 +9788,22 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
+    @tool(read_only=True, title="Read API Worker Load")
+    async def admin_telemetry_worker_load(window: str = "1h", limit: int = 50) -> dict:
+        """API worker load (admin only): the routes that used the most CPU, with request count, wall time and CPU on the event loop and in worker threads, and per server process the event-loop lag, the CPU not attributed to a route and the database connection pool waits. `window` is 15m, 1h, 6h or 24h; `limit` caps the routes listed.
+
+        Mirrors ``GET /api/admin/telemetry/worker-load`` and ``agnes admin telemetry worker-load``.
+        """
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/telemetry/worker-load",
+                headers=headers_fn(),
+                params={"window": window, "limit": limit},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return {**r.json(), "origin": "server"}
+
     @tool(read_only=True, title="Read My Telemetry Status")
     async def telemetry_status() -> dict:
         """When your Claude Code or Codex session telemetry last reached Agnes and whether it went quiet while you kept using Agnes.
@@ -9744,16 +9816,26 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True, title="List Client Identities")
-    async def admin_telemetry_identities(unassigned: bool = False, limit: int = 100) -> dict:
+    async def admin_telemetry_identities(
+        unassigned: bool = False, with_unassigned_sessions: bool = False, limit: int = 100, cursor: str | None = None
+    ) -> dict:
         """Client identities seen through shared telemetry tokens and the account each is assigned to (admin only).
 
+        While the server's identity paging switch is on, each identity carries ``unassigned_sessions``,
+        ``with_unassigned_sessions`` keeps only identities with one or more, most first, and the response's
+        ``next_cursor`` goes back as ``cursor`` for the next page, with ``total`` counting every match.
         Mirrors ``GET /api/admin/telemetry/identities`` and ``agnes admin telemetry identities``.
         """
+        params: dict[str, Any] = {"unassigned": unassigned, "limit": limit}
+        if with_unassigned_sessions:
+            params["with_unassigned_sessions"] = True
+        if cursor:
+            params["cursor"] = cursor
         async with _self_call_client() as c:
             r = await c.get(
                 f"{base_url}/api/admin/telemetry/identities",
                 headers=headers_fn(),
-                params={"unassigned": unassigned, "limit": limit},
+                params=params,
                 timeout=30,
             )
             _raise_for_status_with_detail(r)
@@ -9789,6 +9871,22 @@ def register_foundation_tools(
             )
             _raise_for_status_with_detail(r)
             return {"unassigned": True}
+
+    @tool(read_only=True, title="Read Identity Claims")
+    async def admin_telemetry_identity_claims(identity_id: str, limit: int = 20) -> dict:
+        """What a client identity's latest stored telemetry batches said about who sent them: `agnes.user`, `user.email`, `service.name` and `os.type` per batch (admin only).
+
+        Mirrors ``GET /api/admin/telemetry/identities/{identity_id}/claims`` and ``agnes admin telemetry claims``.
+        """
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/telemetry/identities/{_path_segment(identity_id)}/claims",
+                headers=headers_fn(),
+                params={"limit": limit},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
 
     @tool(read_only=True)
     async def admin_semantic_coverage() -> dict:
@@ -17445,15 +17543,15 @@ def register_foundation_tools(
     async def artifact_edit(
         artifact_id: str,
         base_version: int,
-        ops: list[dict],
+        ops: _ArtifactEditOps,
         idempotency_key: str,
         from_version: int | None = None,
         note: str | None = None,
-        take: dict[str, int] | None = None,
+        take: _ArtifactEditTake = None,
     ) -> dict:
-        """Apply edit operations to one version of an HTML artifact and publish the result as its new version, as an Editor or explicitly granted agent.
+        """Apply edit operations to one version of an HTML artifact and publish the result as its new version, as an Editor or explicitly granted agent. Each item of ops is one object whose op field names the operation, with exactly these fields: replace_text {"op": "replace_text", "old": "EMEA grew 4%", "new": "EMEA grew 6%"} or {"op": "replace_text", "span": "s14_3f2a9c0d1b7e", "new": "Q3 revenue: $4.3M"} (old is the text as a reader sees it, span an id from artifact_outline); on a composed version also set_text {"op": "set_text", "block_id": "b3", "text": "Q3 revenue: $4.3M"}, insert_block {"op": "insert_block", "html": "<p>Next steps</p>", "after": "b3"} (or "before"), delete_block {"op": "delete_block", "block_id": "b5"}, set_block {"op": "set_block", "block_id": "b3", "html": "<p>New lead</p>"}, set_data {"op": "set_data", "dataset": "phases", "json_pointer": "/1/weeks", "value": 5}, put_data {"op": "put_data", "dataset": "phases", "json": [...]} and patch_part {"op": "patch_part", "part": "design", "old": "gap:1rem", "new": "gap:2rem"}. base_version is the newest version; take {"design": N, "behaviour": N} copies those parts from version N. Quote the answer's receipt.summary verbatim; when artifact_render is available, check the look with it (artifact_id, version = published_version) and report its outcome and every error it lists, otherwise say the look was not checked.
 
-        ops is a list of operations. Today the only one is replace_text:
+        ops is a list of operations. On a single HTML page the only one is replace_text:
         {"op": "replace_text", "old": TEXT, "new": TEXT}, where old is the text
         exactly as a reader sees it and must occur once inside one element's
         text, or {"op": "replace_text", "span": ID, "new": TEXT} with a span id
@@ -17466,10 +17564,14 @@ def register_foundation_tools(
         companion_conflict and nothing is published: tell the person, never
         fall back to a full rewrite on your own. The answer carries a server
         receipt: hashes of the page and the companion before and after,
-        markup_unchanged, text_changes, pinned_head and a notice. Report the
-        receipt and claim nothing beyond it; how the page looks was not
-        checked. Retrying with the same idempotency_key returns the first
-        receipt. Mirrors POST /api/artifacts/{id}/edits.
+        markup_unchanged, text_changes, pinned_head, a notice and a summary
+        sentence. Quote the summary verbatim and claim nothing beyond the
+        receipt; how the page looks was not checked until you run
+        artifact_render on the published version, where it is available. An operation with a missing
+        or unknown field is refused with invalid_edit naming that operation's
+        required_fields, optional_fields and one valid example. Retrying with
+        the same idempotency_key returns the first receipt. Mirrors
+        POST /api/artifacts/{id}/edits.
 
         On a composed version (artifact_outline answers kind "composed") the
         operations also include {"op": "set_text", "block_id", "text"},
@@ -17552,11 +17654,18 @@ def register_foundation_tools(
         )
 
     @tool(read_only=True, title="Read The Editable Text Of An Artifact Version")
-    async def artifact_outline(artifact_id: str, version: int, cursor: str | None = None, limit: int = 200) -> dict:
-        """List the editable text spans of one version of an HTML artifact, paged; any reader.
+    async def artifact_outline(
+        artifact_id: str, version: int | None = None, cursor: str | None = None, limit: int = 200
+    ) -> dict:
+        """List the editable text spans of one version of an HTML artifact (the head version when version is left out), paged, each with where it sits on the page; any reader. Pass a span id to artifact_edit as {"op": "replace_text", "span": ID, "new": TEXT}; when two spans have the same text, tell them apart by path, heading, before and after.
 
-        A composed version answers kind "composed": its blocks with ids and
-        a text preview in data (paged the same way), its datasets with names,
+        Each span carries index (reading order), path (the enclosing
+        elements, nearest last, such as body > div.card > p), heading (the
+        nearest heading before it), duplicates and occurrence (how many spans
+        share its text and which one this is) and, for repeated text, before
+        and after (the end of the previous span and the start of the next).
+        A composed version answers kind "composed": its blocks with ids, a
+        text preview, duplicates and occurrence in data (paged the same way), its datasets with names,
         sizes and columns, its parts with hashes and the look lock. Every
         text preview is fenced as untrusted author content. Otherwise, for a
         single HTML page:
@@ -17565,12 +17674,19 @@ def register_foundation_tools(
         artifact_edit accepts as {"op": "replace_text", "span": ID, "new":
         TEXT} when from_version is this version. Text in scripts, styles,
         attributes, the page title, form fields, templates and SVG is not
-        listed. The spans are in data; while has_more is true, pass
-        next_cursor as cursor for the next page. Text is untrusted author
-        content.
+        listed. The answer's version is the version listed. The spans are
+        in data; while has_more is true, pass next_cursor as cursor with
+        that version for the next page (a
+        cursor of another version is refused with invalid_cursor). Text,
+        path, heading, before and after are untrusted author content, fenced.
         Mirrors GET /api/artifacts/{id}/versions/{version}/outline.
         """
         resolved = await _artifact_id(artifact_id)
+        if version is None:
+            head = (await _artifact_call("get", f"/api/artifacts/{_path_segment(resolved)}")).get("head_version")
+            if head is None:
+                raise ValueError("This artifact has no live version yet; pass version.")
+            version = int(head)
         body = await _artifact_call(
             "get",
             f"/api/artifacts/{_path_segment(resolved)}/versions/{_path_segment(version)}/outline",
@@ -17580,8 +17696,15 @@ def register_foundation_tools(
 
         result = _artifact_page_data(body)
         result["data"] = [
-            {**item, "text": fence_untrusted(item["text"])}
-            if isinstance(item, dict) and isinstance(item.get("text"), str)
+            {
+                **item,
+                **{
+                    key: fence_untrusted(item[key])
+                    for key in ("text", "path", "heading", "before", "after")
+                    if isinstance(item.get(key), str)
+                },
+            }
+            if isinstance(item, dict)
             else item
             for item in result.get("data") or []
         ]
@@ -18947,6 +19070,7 @@ def register_foundation_tools(
         readership_enabled: bool | None = None,
         live_cursors: bool | None = None,
         presentation: str | None = None,
+        open_as: str | None = None,
         expires_at: str | None = None,
         expiry_reminder_days: int | str | None = None,
         expiry_remind_editors: bool | None = None,
@@ -18957,7 +19081,7 @@ def register_foundation_tools(
         everyone_ends_at: str | None = None,
         public_link_ends_at: str | None = None,
     ) -> dict:
-        """Change an artifact's settings — People & access, Lifecycle and Ask Agnes on the detail page; Editors.
+        """Mark an artifact final or reopen it as a draft, or change its other settings — title, People & access, comments, expiry and Ask Agnes; Editors.
 
         Only the fields you pass change; with none, this just reads the
         artifact (``artifact_get``). ``visibility`` is owner-only and is its
@@ -19003,6 +19127,9 @@ def register_foundation_tools(
                                    (today's behaviour, the default) | ``"start"``
                                    (the reader head opens straight into presentation
                                    mode).
+            open_as:              ``"viewer"`` (the in-app viewer, the default) |
+                                   ``"full_page"`` (members open the standalone
+                                   viewer with the whole window).
             expires_at:           ``YYYY-MM-DD`` (or a full ISO datetime) for the
                                    status bar's "Valid until" date, or the literal
                                    string ``"none"`` to clear it. Only settable
@@ -19079,6 +19206,7 @@ def register_foundation_tools(
                 "readership_enabled": readership_enabled,
                 "live_cursors": live_cursors,
                 "presentation": presentation,
+                "open_as": open_as,
                 "expiry_remind_editors": expiry_remind_editors,
                 "chat_enabled": chat_enabled,
             }.items()
@@ -19647,6 +19775,63 @@ def register_foundation_tools(
         """
         return await _artifact_call("get", "/api/workflows/dsl")
 
+    @tool(read_only=True, title="List Workflow Templates")
+    async def workflow_templates(department: str | None = None) -> dict:
+        """List the curated workflow templates, grouped by department, to start a new workflow from.
+
+        A template is inspiration: pick the one closest to the person's process, read it with
+        ``workflow_template_get`` and adapt it (bindings, queries, approvals, schedule, budgets) before
+        validating and saving. A template whose ``available`` is false uses an action or feature that is
+        off on this instance (``missing`` names the actions).
+
+        Args:
+            department: Only this department's templates (for example ``Finance``).
+
+        Returns ``{"templates": [{"id", "title", "department", "summary", "actions", "missing",
+        "available"}], "departments"}``. Mirrors ``GET /api/workflows/templates`` and ``agnes workflow templates``.
+        """
+        query = urlencode({"department": department}) if department else ""
+        return await _artifact_call("get", "/api/workflows/templates" + (f"?{query}" if query else ""))
+
+    @tool(read_only=True, title="Read A Workflow Template")
+    async def workflow_template_get(template_id: str) -> dict:
+        """Read one curated workflow template: what it does and its definition, as data and as YAML.
+
+        Nothing is saved. The definition holds placeholder bindings (``your-...``, ``example.com``) and
+        placeholder tables in its queries; replace every one with the person's own before validating.
+
+        Args:
+            template_id: The template's ``id`` from ``workflow_templates``.
+
+        Returns the template's fields plus ``definition`` and ``yaml``. Mirrors
+        ``GET /api/workflows/templates/{template_id}`` and ``agnes workflow template``.
+        """
+        return await _artifact_call("get", f"/api/workflows/templates/{_path_segment(template_id)}")
+
+    @tool(read_only=True, title="Preview Who A Workflow Would Contact")
+    async def workflow_recipients_preview(artifact_id: str, step: str, version: int | None = None) -> dict:
+        """Preview who an ``agnes.recipients`` step would contact if the workflow ran now. Nothing is sent.
+
+        Runs the step's query read-only with the owner's data access and applies the same rules as a run:
+        addresses are checked and normalised, rows without a key or a valid address and duplicates are
+        skipped, and a list longer than the step's ``max`` (cut to the instance limit) is ``over_cap``.
+        The owner only.
+
+        Args:
+            artifact_id: The workflow's artifact id, share id, or reader link.
+            step:        The name of the ``agnes.recipients`` step.
+            version:     A saved version number; omitted, the newest saved version.
+
+        Returns ``{"step", "count", "cap", "over_cap", "truncated", "recipients": [{"key", "name", "email",
+        "phone"}] (first 100), "skipped": [{"key", "reason"}], "skipped_count", "sources"}``. Mirrors
+        ``POST /api/workflows/{id}/recipients-preview`` and ``agnes workflow recipients``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        body: dict[str, Any] = {"step": step, **({"version": version} if version else {})}
+        return await _artifact_call(
+            "post", f"/api/workflows/{_path_segment(artifact_id)}/recipients-preview", json=body
+        )
+
     @tool(read_only=True, title="Check A Workflow Definition")
     async def workflow_validate(definition: dict[str, Any] | None = None, yaml: str | None = None) -> dict:
         """Check a workflow definition without saving it; every problem comes back with a code and a path.
@@ -19707,9 +19892,10 @@ def register_foundation_tools(
             versions_before: Page the version list (50 per page): only versions below this number; the
                          response names the next page in ``versions_next_before``.
 
-        Returns ``{"artifact_id", "title", "owner_user_id", "paused", "active_version", "versions": [...],
-        "version": {"version_number", "digest", "definition", "yaml", "contract_drift"}}``. Mirrors
-        ``GET /api/workflows/{id}`` and ``agnes workflow show``.
+        Returns ``{"artifact_id", "title", "owner_user_id", "paused", "active_version", "can_test_versions",
+        "versions": [...], "version": {"version_number", "digest", "definition", "yaml", "contract_drift",
+        "test_refusal"}}``; ``test_refusal`` says why the caller may not test that version, null when they may.
+        Mirrors ``GET /api/workflows/{id}`` and ``agnes workflow show``.
         """
         artifact_id = await _artifact_id(artifact_id)
         query = {
@@ -19838,8 +20024,9 @@ def register_foundation_tools(
         input: dict[str, Any] | None = None,
         replay_run_id: str | None = None,
         expected_activation_id: str | None = None,
+        version: int | None = None,
     ) -> dict:
-        """Start a test run: reads run live, writes are simulated and labelled. Only the owner may.
+        """Start a test run: reads run live, writes are simulated and labelled. The owner or the workflow's Editors may; from a step or as a replay, only the owner.
 
         Args:
             artifact_id:     The workflow's artifact id, share id, or reader link.
@@ -19852,6 +20039,12 @@ def register_foundation_tools(
                              event context. Not combined with ``from_step`` or ``seed_run_id``.
             expected_activation_id: With ``replay_run_id``: refuse with ``version_changed`` if the active
                              activation is another one.
+            version:         A saved version to test instead of the active one. Its readiness check must show no
+                             problem except the data-sharing acknowledgements (``409 not_ready`` otherwise). Not
+                             combined with ``from_step``, ``seed_run_id`` or ``replay_run_id``. A test reads with
+                             the owner's access, so an Editor may test only a version the owner saved or one that
+                             was activated (``403 owner_must_test``; ``workflow_show`` gives each version's
+                             ``test_refusal``).
 
         Returns the run. Mirrors ``POST /api/workflows/{id}/test-runs`` and ``agnes workflow test-run``.
         """
@@ -19865,6 +20058,7 @@ def register_foundation_tools(
                 "input": input,
                 "replay_run_id": replay_run_id,
                 "expected_activation_id": expected_activation_id,
+                "version": version,
             }.items()
             if v is not None
         }
@@ -19961,7 +20155,7 @@ def register_foundation_tools(
             status:      Only runs in these groups: ``running``, ``needs_you``, ``failed``, ``stopped``, ``finished``.
             mode:        ``live`` or ``test``; omitted: both.
 
-        Returns ``runs``, ``steps_executed``, ``total_usd``, ``average_usd`` (null without runs), ``includes_reserved`` and ``has_runs``.
+        Returns ``runs``, ``steps_executed``, ``total_usd`` and ``average_usd`` (what the runs cost, settled; average null without runs), ``cost_final`` (false while a step is still running or its cost is not known yet) and ``has_runs``.
         Mirrors ``GET /api/workflows/{id}/runs/summary`` and ``agnes workflow runs-summary``.
         """
         artifact_id = await _artifact_id(artifact_id)
@@ -20034,7 +20228,9 @@ def register_foundation_tools(
         its authority is current and all performed readiness checks pass), ``ready_to_activate`` (nothing blocks
         activating this version; disclosures may still need confirming, or the activation needs renewing) or
         ``needs_attention`` (a check blocks activation). ``ready`` only says whether activating now would need
-        no new acknowledgement.
+        no new acknowledgement. An ``ok`` check ``tool_changed_since_activation`` means a connected tool changed
+        since the active version was activated: its runs stop before calling the tool, and activating pins the
+        tool as it is now; tell the owner and give its fix.
 
         Returns ``{"ready", "readiness_state", "version_number", "digest", "authority_epoch",
         "current_activation_id",
@@ -20135,6 +20331,20 @@ def register_foundation_tools(
         artifact_id = await _artifact_id(artifact_id)
         return await _artifact_call("get", f"/api/workflows/{_path_segment(artifact_id)}/consents")
 
+    @tool(read_only=True, title="Show What A Workflow Asks You To Lend")
+    async def workflow_consent_request(artifact_id: str) -> dict:
+        """Show what a workflow asks you to lend: one of your agents or connections, for which steps or operations.
+
+        Works without access to the workflow itself, for the person it asks. Returns ``{"artifact_id",
+        "workflow_title", "owner_name", "owner_email", "asks": [{"kind", "connection", "name", "operations",
+        "steps", "expires_at", "disclosure", "consent"}], "other_consents"}``; lend one with
+        ``workflow_consent_grant`` (its ``connection`` and ``operations``), withdraw with
+        ``workflow_consent_revoke`` (``consent.id``). Mirrors ``GET /api/workflows/{id}/consent-request`` and
+        ``agnes workflow consent asked``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        return await _artifact_call("get", f"/api/workflows/{_path_segment(artifact_id)}/consent-request")
+
     @tool(read_only=False, title="Grant A Workflow Consent")
     async def workflow_consent_grant(
         artifact_id: str,
@@ -20189,6 +20399,25 @@ def register_foundation_tools(
                 payload[key] = value
         return await _artifact_call("post", f"/api/workflows/{_path_segment(artifact_id)}/consents", json=payload)
 
+    @tool(read_only=False, idempotent=True, title="Ask Lenders For A Workflow")
+    async def workflow_consent_ask(artifact_id: str, version: int | None = None) -> dict:
+        """Ask the people a workflow still waits for to lend their connection or agent — its owner only, a person.
+
+        Each person whose consent or lent agent the version misses gets one notification that opens the page
+        where they lend it; asking again in the same authority epoch notifies nobody twice. Checking readiness
+        never asks anyone, and a refused activation asks too.
+
+        Args:
+            artifact_id: The workflow's artifact id, share id, or reader link.
+            version:     The version to check; the active one, else the latest.
+
+        Returns ``{"version_number", "asked"}``. Mirrors ``POST /api/workflows/{id}/consent-asks`` and
+        ``agnes workflow consent ask``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        payload: dict[str, Any] = {} if version is None else {"version": version}
+        return await _artifact_call("post", f"/api/workflows/{_path_segment(artifact_id)}/consent-asks", json=payload)
+
     @tool(read_only=False, destructive=True, idempotent=True, title="Revoke A Workflow Consent")
     async def workflow_consent_revoke(artifact_id: str, consent_id: str) -> dict:
         """Withdraw a consent — the person who gave it or the workflow's owner. An active workflow is paused.
@@ -20222,7 +20451,7 @@ def register_foundation_tools(
 
         Args:
             artifact_id:    The workflow's artifact id, share id, or reader link.
-            deputy_user_id: The deputy's user id.
+            deputy_user_id: The deputy's email or user id.
             ends_at:        ISO timestamp when the grant ends.
 
         Mirrors ``PUT /api/workflows/{id}/deputies/{user}`` and ``agnes workflow deputy add``.
@@ -20236,7 +20465,8 @@ def register_foundation_tools(
 
     @tool(read_only=False, destructive=True, idempotent=True, title="Remove A Workflow Deputy")
     async def workflow_deputy_remove(artifact_id: str, deputy_user_id: str) -> dict:
-        """End a deputy grant — owner only. Returns ``{"ok": true}``. Mirrors
+        """End a deputy grant — owner only; ``deputy_user_id`` is the deputy's email or user id.
+        Returns ``{"ok": true}``. Mirrors
         ``DELETE /api/workflows/{id}/deputies/{user}`` and ``agnes workflow deputy remove``.
         """
         artifact_id = await _artifact_id(artifact_id)
@@ -20246,7 +20476,7 @@ def register_foundation_tools(
 
     @tool(read_only=False, title="Hand Over A Workflow")
     async def workflow_handover(artifact_id: str, new_owner_user_id: str) -> dict:
-        """Hand a workflow to another person — its owner only, and only a person.
+        """Hand a workflow to another person — its owner only, and only a person, named by email or user id.
 
         The workflow is paused, its authority epoch moves, pending approvals are void, deputies are removed
         and every consent that does not allow succession lapses. The new owner resumes it, asks for the

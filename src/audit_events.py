@@ -2107,6 +2107,33 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An admin removed a SharePoint site previously added by URL.",
     ),
+    "sharepoint_connection.site_registration_set": AuditEvent(
+        "sharepoint_connection.site_registration_set",
+        "mutation",
+        "An admin named the service accounts that may register a SharePoint connection's sites, and the groups "
+        "granted each new site's collection.",
+    ),
+    "sharepoint_site.register": AuditEvent(
+        "sharepoint_site.register",
+        "mutation",
+        "A site registrar (a named service account, or an admin) added a granted SharePoint site to a connection.",
+    ),
+    "sharepoint_site.remove": AuditEvent(
+        "sharepoint_site.remove",
+        "mutation",
+        "A site registrar removed a registered SharePoint site and purged its documents, facts and collection.",
+    ),
+    "sharepoint_site.revoked_purge": AuditEvent(
+        "sharepoint_site.revoked_purge",
+        "mutation",
+        "A crawl confirmed the app's grant on a registered SharePoint site is gone and purged the site's documents, "
+        "facts and collection.",
+    ),
+    "sharepoint_site.revoked_purge_held": AuditEvent(
+        "sharepoint_site.revoked_purge_held",
+        "mutation",
+        "A crawl found every registered site on a connection refused at once and held their purges for an admin.",
+    ),
     "sharepoint_connection.scope_bulk_add": AuditEvent(
         "sharepoint_connection.scope_bulk_add",
         "mutation",
@@ -2171,6 +2198,12 @@ CATALOG: dict[str, AuditEvent] = {
         "sharepoint.access_walk_requested",
         "mutation",
         "An admin started a permission walk of a SharePoint connection's drives.",
+    ),
+    "sharepoint.scope_load_requested": AuditEvent(
+        "sharepoint.scope_load_requested",
+        "mutation",
+        "An admin started the first load of one SharePoint scope: a permission walk of its drive alone, "
+        "followed by the content delta's first listing of that drive.",
     ),
     "sharepoint.membership_refresh_requested": AuditEvent(
         "sharepoint.membership_refresh_requested",
@@ -3226,6 +3259,18 @@ CATALOG: dict[str, AuditEvent] = {
         "A conversation re-read at a newer signal prompt version withdrew the proposal evidence it no longer "
         "supports and re-pointed the rest to the new signals.",
     ),
+    "memory.evidence_kept": AuditEvent(
+        "memory.evidence_kept",
+        "mutation",
+        "A conversation re-read did not find a lesson again, but the proposal evidence's quote is still in the "
+        "conversation word for word, so the evidence was kept instead of withdrawn.",
+    ),
+    "memory.evidence_restored": AuditEvent(
+        "memory.evidence_restored",
+        "mutation",
+        "An operator restored proposal evidence that a conversation re-read had withdrawn, because its quote is "
+        "still in the conversation word for word.",
+    ),
     "memory.source_gap_promoted": AuditEvent(
         "memory.source_gap_promoted",
         "mutation",
@@ -3257,6 +3302,22 @@ CATALOG: dict[str, AuditEvent] = {
         "user.question_offers.update",
         "mutation",
         "A user turned offers of open knowledge questions in chat on or off for themselves.",
+    ),
+    "memory.question_ask_answered": AuditEvent(
+        "memory.question_ask_answered",
+        "mutation",
+        "A person answered an open knowledge question they were asked; any look-alikes they marked were merged "
+        "first and the answer was recorded as a memory signal for review.",
+    ),
+    "memory.question_ask_passed": AuditEvent(
+        "memory.question_ask_passed",
+        "mutation",
+        "A person said they were not the one to answer an open knowledge question they were asked.",
+    ),
+    "memory.question_ask_dismissed": AuditEvent(
+        "memory.question_ask_dismissed",
+        "mutation",
+        "A person dismissed an open knowledge question they were asked.",
     ),
     "memory.open_question_dismissed": AuditEvent(
         "memory.open_question_dismissed",
@@ -3383,6 +3444,9 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "sharepoint_connection.scopes_read": AuditEvent(
         "sharepoint_connection.scopes_read", "read", "An admin read a SharePoint connection's configured scopes."
+    ),
+    "sharepoint_site.list": AuditEvent(
+        "sharepoint_site.list", "read", "A site registrar listed the sites registered on a SharePoint connection."
     ),
     "sharepoint_connection.tree_browse": AuditEvent(
         "sharepoint_connection.tree_browse",
@@ -4870,6 +4934,12 @@ CATALOG: dict[str, AuditEvent] = {
         "A person agreed to lend their own connection to a workflow for named operations; the workflow's "
         "authority epoch moved and the owner was told.",
     ),
+    "workflow.consent.ask": AuditEvent(
+        "workflow.consent.ask",
+        "mutation",
+        "A workflow's owner asked the people whose consent or lent agent a version still misses to lend it; "
+        "each got one notification per missing consent and authority epoch.",
+    ),
     "workflow.consent.revoke": AuditEvent(
         "workflow.consent.revoke",
         "mutation",
@@ -4896,6 +4966,12 @@ CATALOG: dict[str, AuditEvent] = {
         "workflow.event_webhook.reenable",
         "mutation",
         "A workflow's owner turned run-event deliveries back on after repeated failures had stopped them.",
+    ),
+    "workflow.recipients.preview": AuditEvent(
+        "workflow.recipients.preview",
+        "read",
+        "A workflow's owner previewed who a recipients step would contact now; its query ran read-only with the "
+        "owner's data access and nothing was sent. Only the step and the count are recorded.",
     ),
     "workflow.event_webhook.read": AuditEvent(
         "workflow.event_webhook.read",
@@ -4944,8 +5020,9 @@ CATALOG: dict[str, AuditEvent] = {
     "workflow.handover": AuditEvent(
         "workflow.handover",
         "mutation",
-        "A workflow's owner handed it to another person: it was paused, the authority epoch moved, pending "
-        "approvals were voided and consents that do not allow succession lapsed.",
+        "A workflow changed owner, by its owner's handover or an admin's transfer: it was paused, the authority "
+        "epoch moved, pending approvals were voided and consents that do not allow succession lapsed; params "
+        "say who did it (by) and how many approvals, tasks, consents and deputies it ended.",
     ),
     "workflow.job_grant": AuditEvent(
         "workflow.job_grant",
@@ -5293,11 +5370,21 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "An admin read the session telemetry health: refused requests, headroom, report freshness and coverage.",
     ),
+    "telemetry.worker_load.read": AuditEvent(
+        "telemetry.worker_load.read",
+        "read",
+        "An admin read the API worker load: CPU and wall time per route, event-loop lag and database pool waits.",
+    ),
     "telemetry.identity.assign": AuditEvent(
         "telemetry.identity.assign", "mutation", "An admin assigned a client identity to an account."
     ),
     "telemetry.identity.unassign": AuditEvent(
         "telemetry.identity.unassign", "mutation", "An admin removed a client identity's assignment."
+    ),
+    "telemetry.identity.claims_read": AuditEvent(
+        "telemetry.identity.claims_read",
+        "read",
+        "An admin read what a client identity's stored telemetry batches said about who sent them.",
     ),
     "product_events.flush": AuditEvent(
         "product_events.flush",
@@ -5388,6 +5475,11 @@ CATALOG: dict[str, AuditEvent] = {
         "ops_export.provisioned",
         "mutation",
         "The operator's provisioning call configured the ops export destination and Storage token.",
+    ),
+    "llm.provisioned": AuditEvent(
+        "llm.provisioned",
+        "mutation",
+        "The operator's provisioning call pointed chat and the main AI provider at a Vertex project.",
     ),
     "ops_export.status.read": AuditEvent(
         "ops_export.status.read",
@@ -5575,6 +5667,12 @@ CATALOG: dict[str, AuditEvent] = {
         "user.lookup",
         "read",
         "A service account with the Find users right looked up user ids by id, email or linked identity.",
+    ),
+    "chat.tool_denied": AuditEvent(
+        "chat.tool_denied",
+        "system",
+        "A Copilot conversation's pre-tool policy refused a tool call before it ran; the tool name and a "
+        "reason class, never the arguments.",
     ),
 }
 

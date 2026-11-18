@@ -15,6 +15,7 @@ from src.corporate_memory.open_questions import (
     OpenQuestion,
     OpenQuestionError,
     answer_open_question,
+    dismiss_open_question,
     find_open_question,
     open_groups,
 )
@@ -37,6 +38,7 @@ CANDIDATE_LIMIT = 200
 ANSWER_MAX = 2000
 OUTCOME_ANSWERED = "answered"
 OUTCOME_NOT_ME = "not_me"
+OUTCOME_DISMISSED = "dismissed"
 
 
 @dataclass(frozen=True)
@@ -310,6 +312,37 @@ def answer_ask(ask_id: str, *, user: Mapping[str, Any], answer: str) -> Offer:
 def decline_ask(ask_id: str, *, user_id: str) -> Offer:
     _own_open_ask(ask_id, user_id)
     settled = memory_question_asks_repo().settle(ask_id, user_id=user_id, outcome=OUTCOME_NOT_ME)
+    if settled is None:
+        raise OpenQuestionError("ask_settled", 409)
+    return _offer(settled)
+
+
+def meant_for_ids(user: Mapping[str, Any], questions: Sequence[OpenQuestion]) -> set[str]:
+    people = load_people()
+    directory = _directory()
+    domain_ids = _domain_ids(user)
+    user_id = str(user["id"])
+    return {
+        question.question_id
+        for question in questions
+        if question_is_offerable(question, people)
+        and reaches(question, user_id, domain_ids=domain_ids, directory=directory)
+    }
+
+
+def dismiss_ask(ask_id: str, *, user: Mapping[str, Any], note: str | None = None) -> Offer:
+    from src.repositories import memory_open_questions_repo
+
+    user_id = str(user["id"])
+    row = _own_open_ask(ask_id, user_id)
+    question_id = str(row["question_id"])
+    if not still_meant_for(user, question_id):
+        raise OpenQuestionError("ask_not_found", 404)
+    with memory_open_questions_repo().question_lock(find_open_question(question_id).question_id) as held:
+        if not held or find_open_question(question_id).status != QUESTION_OPEN:
+            raise OpenQuestionError("question_decided", 409)
+        dismiss_open_question(question_id, actor_id=user_id, note=note)
+    settled = memory_question_asks_repo().settle(ask_id, user_id=user_id, outcome=OUTCOME_DISMISSED)
     if settled is None:
         raise OpenQuestionError("ask_settled", 409)
     return _offer(settled)

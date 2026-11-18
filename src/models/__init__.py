@@ -194,6 +194,7 @@ from src.models.issue_connectors import (
 )
 from src.models.issue_reports import IssueComment, IssueCommentAttachment, IssueReport
 from src.models.support_pull_state import SupportPullState
+from src.models.service_problem_posts import ServiceProblemPost
 from src.models.issue_triage import (
     IssueAnswerHold,
     IssueReleasedKey,
@@ -279,6 +280,7 @@ from src.models.personal_agent import (
 )
 from src.models.ops_export import OpsExportState
 from src.models.otlp_ledger import OtlpLockWaitMinute, OtlpOutcomeMinute, OtlpRejectedTokenMinute
+from src.models.worker_load import WorkerLoadMinute, WorkerRouteMinute
 from src.models.product_events import McpClientName, ProductEvent, ProductEventsState
 from src.models.push import PushDelivery, PushDevice
 from src.models.process_restart import ProcessRestartRequest
@@ -311,7 +313,7 @@ from src.models.session_topics import (
 from src.models.share_requests import ShareRequest
 from src.models.connection_access_requests import ConnectionAccessRequest
 from src.models.sharepoint_access import SpContentDependency
-from src.models.sharepoint_state import SharepointConnectionState, SharepointCrawlItem
+from src.models.sharepoint_state import SharepointConnectionState, SharepointCrawlItem, SharepointFactsDoc
 from src.models.sso import SsoConfig, UserExternalIdentity
 from src.models.store import (
     MarketplacePlugin,
@@ -631,6 +633,7 @@ __all__ = [
     "IssueConnectorMessage",
     "IssueConnectorPerson",
     "SupportPullState",
+    "ServiceProblemPost",
     "IssueReleasedKey",
     "IssueResponderMove",
     "IssueTriage",
@@ -738,6 +741,7 @@ __all__ = [
     "ConnectionAccessRequest",
     "SharepointConnectionState",
     "SharepointCrawlItem",
+    "SharepointFactsDoc",
     "SpContentDependency",
     "SourceConnection",
     "SsoConfig",
@@ -783,6 +787,8 @@ __all__ = [
     "OtlpLockWaitMinute",
     "OtlpOutcomeMinute",
     "OtlpRejectedTokenMinute",
+    "WorkerLoadMinute",
+    "WorkerRouteMinute",
     "ProductEventsState",
     "PushDelivery",
     "PushDevice",

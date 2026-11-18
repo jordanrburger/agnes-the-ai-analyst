@@ -487,6 +487,58 @@ contract `10` or newer; startup refuses an unsupported or incomplete selection. 
 The seam governs the native sandbox runner on the `docker` provider; the
 kai-agent engine owns its own agent loop.
 
+Questions to the person behave the same on both harnesses. The `copilot`
+adapter replaces the Copilot SDK's built-in `ask_user` (one question with
+plain choices) with its own `ask_user` tool that takes the
+`AskUserQuestion` shape: one to four `questions`, each with a `header`,
+`multiSelect` and two to four `options` carrying a `label` and a
+`description`. Its handler runs the same `QuestionGate` (*Question gate* below),
+so the web card, the answers and the model-facing texts for a dismissal,
+an unattended session and a timeout are the Claude harness's. A dismissal
+lets the turn continue; a timeout ends it through the gate as it does
+there. Action-mode sessions get no question tool on either harness.
+
+Plan mode behaves the same on both harnesses too. Copilot gets two custom
+tools named like Claude's, `EnterPlanMode` and `ExitPlanMode`, with
+descriptions that tell the agent when to plan, and both pass through the
+same `ApprovalGate`: entering is free while approvals work and refused when
+they do not, and `ExitPlanMode` carries the plan on the same plan card with
+the same frames, timeout and copy. A change typed on the card comes back to
+the agent as `plan_change_message`, and the agent stays in plan mode to
+revise the plan. A plain deny (**Cancel the plan**, or Esc) is a rejection: on
+Copilot it ends plan mode and the agent is told the plan was cancelled and
+must not be carried out, so a later request (a background run, say) is not
+refused as planning. The bridge recognises the rejection by the gate's deny
+reason being exactly the plan copy's plain `denied` text; a change, a timeout
+or an unattended refusal keeps plan mode. On the Claude harness the CLI keeps
+plan mode after any deny, so the agent asks what to change. The SDK's own plan mode is not used: there the client
+switches the mode (`agent_mode`) and the plan lives in a `plan.md` file,
+while on the Claude harness the agent decides to plan. Differences: Claude
+Code also blocks its own file edit tools in plan mode, which Copilot does not
+have; on Copilot plan mode refuses background runs, and every other call
+still goes through the approval gate. Plan mode lasts, across turns, until
+the plan is approved or rejected or the runner restarts. Subagents, in fast and routed conversations
+alike, can neither enter or leave plan mode nor start or change a background
+run: the gate refuses those calls from a child, and the plan tools' handlers
+act only for the conversation's own session.
+
+Copilot has no Read tool, so its sessions get a custom `view_image` tool
+(`app/chat/copilot_view_image.py`, audited as `Read`) that returns a workspace
+image as a binary tool result: the path must resolve, after symlinks, to a
+regular file inside the session workspace, the bytes must sniff as PNG, JPEG,
+GIF or WebP (at most 20 MB), and an image over 1568 px or 3.75 MB is
+downscaled with Pillow before it is sent. The session declares vision support
+through `model_capabilities`, because the Copilot runtime drops tool images
+for a model whose vision limits it does not know. Every Claude model on the
+Anthropic wire sees images; a named provider's model does when its id starts
+with a known vision family (`gpt-4o`, `gpt-4.1`, `gpt-5`, `o3`, `o4`,
+`gemini`, `claude`), and any other model gets a tool failure that tells the
+agent to say it cannot see the image. The runtime rewrites "the Read tool" to
+`view_image` in the system prompt and in each user message it sends, so the
+upload lines and the artifact selection instruction name the tool that
+exists; the stored message keeps its original text. Action mode offers
+neither tool.
+
 Provider and harness selection require a restart. A running manager keeps
 its loaded `ChatConfig` until restart, even when an admin has saved another
 selection. Workers without a local manager load the same writable overlay;
@@ -535,7 +587,357 @@ verified against the CLI's init handshake, not assumed:
 | MCP server | `plugin:kbl:probe-mcp` | `probe-mcp` |
 
 `GET /api/chat/skills` reports the token for the running provider, which is what
-keeps the composer's slash menu honest. Three notes on the flattened shape:
+keeps the composer's slash menu honest.
+
+**On the Copilot engine** (`chat.provider: docker`, `chat.harness: copilot`) the
+same tree is written into the workspace, but no Claude Code plugin is installed:
+`marketplace_delivery()` answers `skills`, and the plugins' skills, slash
+commands, agents and MCP servers are what reach the session.
+`app/chat/copilot_runtime._session_context_files` hands every directory in
+`.claude/agnes-marketplace/plugins/` that holds a `SKILL.md` to the Copilot SDK
+as an explicit skill root, ahead of the bundled `.claude/skills`, so a skill
+keeps its bare name and a marketplace skill wins a name clash, as in the menu.
+An explicit root per skill, not the `plugins/` folder, because the SDK's own
+scan stops at the first `SKILL.md` on a path and skips hidden folders; and a
+`SKILL.md` with no frontmatter block is not loaded at all, so the menu leaves
+those out too. When two plugins in a stack ship a skill of the same name, one
+rule picks the winner for both sides (`marketplace_skill_winners` in
+`app/chat/skills_catalog.py`: the built-in plugin first, otherwise the last
+plugin in the marketplace resolver's order), and the export drops every other
+copy's `SKILL.md`, so the skill the menu describes is the one the session runs. Nothing resolves `${CLAUDE_PLUGIN_ROOT}` there, so each exported
+`SKILL.md` has it rewritten to its plugin's path relative to the workspace, plus
+a line naming that root. Agents load as subagents (see *Subagents on Copilot*
+below). Per kind:
+
+| Component | On Copilot | Why |
+|---|---|---|
+| skill | loaded, `/<name>` | `skill_directories` takes discovery-only roots with no filesystem grant; the skill runs through the same bash tool and approvals as every turn |
+| slash command | expanded by Agnes, `/<plugin>:<command>` | the SDK has no loader for Claude Code commands, so the server expands the command itself (below) |
+| agent | loaded, `<plugin>:<agent>` | Agnes builds each `custom_agents` entry itself from the plugin's `agents/*.md`; the subagent's tool calls pass the same pre-tool policy and approvals as the main agent's |
+| hook | `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `UserPromptSubmit`, `SessionStart` run; other events are not loaded | Agnes runs them from its own SDK hook handlers, never through the SDK's file hooks (see *Plugin hooks on Copilot* below) |
+| MCP server | loaded, `plugin_<plugin>_<server>` | Agnes reads each shipped plugin's servers itself (below) and adds them to the session's `mcp_servers`, never through the SDK's `plugin_directories`, which would start them outside that list and the MCP gate |
+
+**Plugin MCP servers on Copilot.** When a session opens,
+`app/chat/copilot_runtime._plugin_servers` reads, for every plugin in the
+shipped `marketplace.json` (the plugins Claude Code would install, from the same
+`./plugins/<folder>`), the `mcpServers` of its `.mcp.json` and of its
+`plugin.json` (`app/chat/marketplace_payload.plugin_mcp_servers`).
+`${CLAUDE_PLUGIN_ROOT}` expands to the plugin's folder in the workspace and is
+also set in a stdio server's environment. A server is named as Claude Code names
+it, `plugin_<plugin>_<server>` with any character outside `[A-Za-z0-9_-]`
+replaced by `_`, so its tools are `mcp__plugin_<plugin>_<server>__<tool>` on
+both engines and the `plugin_` prefix keeps it from shadowing `agnes`,
+`agnes-foundation` or `browser`. A second server with the same name, or one
+that is not a `stdio` command or an `http`/`sse` URL, is skipped with a warning.
+The servers are read once per runner, before the first turn, so a file the
+agent writes into the tree later starts nothing. A stdio server runs inside the
+sandbox as the sandbox user, like the agent's own shell commands, with no
+credential beyond what that shell already has. Fast and routed conversations
+both keep them (only `agnes` and `agnes-foundation` give way to the lazy
+foundation tools), action mode drops them, and every tool goes through the MCP
+gate and `ApprovalGate.check` as on Claude Code: no plugin tool is on a
+read-only list, so each call asks first, and a server that is not in the
+session's configuration is still denied.
+
+**Plugin hooks on Copilot** (`app/chat/copilot_plugin_hooks.py`). The session
+keeps `enable_file_hooks: false` and `hook_directories: []`, so the SDK never
+runs a plugin's hooks on its own. Agnes reads each plugin's `hooks/hooks.json`
+plus what its `plugin.json` `hooks` names (a hooks file or folder, an inline
+hooks object, or a list mixing both, in the listed order) in the
+marketplace manifest's order, which is the resolver's order the Claude harness
+installs in, and runs the matching commands itself from its SDK hook handlers:
+
+| Claude Code event | Copilot hook it runs from | Effect on Copilot |
+|---|---|---|
+| `PreToolUse` | `on_pre_tool_use` | exit 2, `permissionDecision: deny`, legacy `decision: block` or `continue: false` refuses the call with the hook's message; `additionalContext` reaches the model; `allow` and `ask` are no opinion |
+| `PostToolUse` | `on_post_tool_use` | runs after the call; exit 2 stderr, `decision: block` reason and `additionalContext` reach the model |
+| `PostToolUseFailure` | `on_post_tool_use_failure` | as `PostToolUse`, for a failed call |
+| `UserPromptSubmit` | `on_user_prompt_submitted` | exit 2 or `decision: block` refuses the message, no model turn runs and the hook's message is the answer; plain stdout or `additionalContext` is added as context |
+| `SessionStart` | `on_session_start` | plain stdout or `additionalContext` is added as context; the matcher sees `startup` or `resume`; what the hook appends to `$CLAUDE_ENV_FILE` is sourced before every later bash command of the session |
+
+Every other event (`Stop`, `SubagentStop`, `Notification`, `PreCompact`,
+`SessionEnd`, …) and every hook whose `type` is not `command` is skipped and
+named in the server warning. Input JSON, matchers and exit codes follow Claude
+Code: the hook gets `session_id`, `cwd`, `hook_event_name`,
+`permission_mode` and the event's fields on stdin, with tool names translated to
+the Claude names hooks match on (`bash` is `Bash`, an MCP tool is
+`mcp__<server>__<tool>`); a matcher of letters, digits, `_` and `|` is an exact
+list, anything else a regular expression; matching hooks run in parallel,
+identical commands once. Each command runs with `bash -c` in the workspace, as
+the session user, with `CLAUDE_PROJECT_DIR` and `CLAUDE_PLUGIN_ROOT` set; its
+`timeout` (seconds, default 600) kills its process group, and a timed-out or
+failing hook (exit code other than 0 and 2) has no effect. A hook still running
+when its turn is cancelled or the session's processes are cleaned up is killed
+the same way and reaped in the background.
+
+`CLAUDE_ENV_FILE` is set for `SessionStart` hooks only, as in Claude Code. It is
+`.agnes-runtime/copilot/hook-env.sh` in the workspace (directory `0700`),
+emptied when a new session starts and kept on resume. The bash tool sources it
+in front of each command it runs, after the approval gate has ruled on the
+command as written; the runner's own process, the gate and the other hooks
+never read it.
+
+Where the hooks sit relative to the approval gate: in `CopilotBridge.pre_tool`
+they run after Agnes's own refusals (stopped turn, unknown tool, action mode,
+tool budget) and, for an MCP tool, after the call is paired with its registered
+execution, so a hook matches the exact `mcp__<server>__<tool>` name, including
+a plugin server's; then the gate runs. A hook refusal ends the call without a card.
+Anything else falls through to the gate unchanged, so a hook `allow` never
+approves a call that the gate refuses or asks about, and a call needing approval
+still raises the card. `updatedInput` from a hook is ignored on Copilot: the
+card must show the call that runs. Action-mode sessions load no plugin hooks.
+
+**Refused tool calls on Copilot are audited.** Each refusal by
+`CopilotBridge.pre_tool`, and the approval gate's refusal of a `bash` command,
+is sent to the host as a `tool_denied` frame on the runner's frame channel
+(`{turn_id, tool, reason}`, at most 100 per turn) and never reaches a client.
+The manager writes it, while `copilot_conversations` is on, as one
+`chat.tool_denied` audit row (`result: denied`) whose `params` hold
+`session_id`, `run_id`, `turn_id`, the tool name and a reason class from
+`COPILOT_TOOL_DENIAL_REASONS` in `app/chat/types.py` (`not_authorized`,
+`unpaired`, `subagent_disallowed`, `subagent_refused`, `plugin_hook`,
+`approval_denied`, `approval_gate_unavailable`, `tool_call_budget`,
+`plan_mode`, `root_session_required`, `bound_conversation_required`,
+`tool_discovery_unavailable`, `routing_unavailable`); a tool name or reason
+outside that shape is stored as `other`. Arguments and refusal text are never
+stored. The turn's Copilot diagnostics in `agent_runs.end_detail` count
+`tool_denials` and `unpaired_tool_calls`. Count refusals per day with the
+Activity Center action filter `chat.tool_denied` (`GET
+/api/admin/activity?action_prefix=chat.tool_denied&since_minutes=1440`,
+`agnes admin activity --action chat.tool_denied --since 24h`).
+
+**Workspace instructions on Copilot** (`app/chat/copilot_instructions.py`).
+The session keeps `enable_config_discovery: false` and
+`skip_custom_instructions: true`, so the SDK reads no instruction or MCP file on
+its own; Agnes loads them with Claude Code's rules, checked against Claude
+Code 2.1.286 by capturing the requests it sends and against 2.1.326 (the
+sandbox image's CLI on 2026-11-17) in a real chat:
+
+- **Files and order.** `~/.claude/CLAUDE.md`, the `~/.claude/rules/**/*.md`
+  without `paths`, `CLAUDE.md`, `.claude/CLAUDE.md`, the
+  `.claude/rules/**/*.md` without `paths`, then `CLAUDE.local.md`, each as
+  `Contents of <path> (<kind>):` under Claude Code's own preamble. Frontmatter
+  is dropped, and so is an HTML comment block that starts with `<!--` at the
+  very start of a line outside a code block, up to the line holding `-->`:
+  text after `-->` on that line stays, and a comment inside a line or after
+  indentation stays, as in Claude Code 2.1.326. Rules are taken in path
+  order (Claude Code takes them in directory order). `.claude/CLAUDE.local.md`
+  is not a Claude Code memory file; the shipped workspace `CLAUDE.md` imports
+  it with `@.claude/CLAUDE.local.md` (and an admin's own template gets the
+  import appended when it lacks one), so personal instructions load on both
+  harnesses and on a laptop, and a missing file is skipped silently, as
+  Claude Code does. The always-loaded text stops at 200,000 characters, each
+  file at 100,000.
+- **`@path` imports.** An `@path` after a space or at a line start pulls the
+  file in right after the one that names it; a relative path counts from the
+  lexical path of the importing file (a symlinked `CLAUDE.md` does not move
+  it), `~/` from the home directory. Imports nest four levels deep, each file
+  loads once, and an `@path` inside a code span, a fenced block or any HTML
+  comment is text (the same detection decides whether an admin's own
+  template already imports `.claude/CLAUDE.local.md`). A
+  project file imports only files inside the session directory, a user file
+  only files inside the home directory (Claude Code asks before an import from
+  outside the project and nobody can answer in a sandbox, so it skips them).
+- **Path-conditional rules and nested `CLAUDE.md`.** A rule whose frontmatter
+  has `paths` (a list or a comma-separated string of globs, with `**` and
+  `{a,b}`) is left out of the prompt. Claude Code adds it, as
+  `Contents of <path>:`, after the first tool call that reads a matching file
+  (2.1.286 only after `Read`; 2.1.326 also after a `Bash` command such as
+  `cat`), and a subfolder's `CLAUDE.md` after the first read inside it. On
+  Copilot a `bash` command whose arguments name an existing file inside the
+  session, or a `view_image` path, counts as that read: the hook result of the
+  call carries the rule or the `CLAUDE.md`. Each is added once per agent (the
+  main agent and each subagent separately) and again after a compaction. One
+  rule decides every call, read from the files on disk at that moment, as
+  Claude Code 2.1.326 does (checked by editing rules mid-session under the
+  CLI): a delivered file whose text changed is sent again, whatever its new
+  `paths` (moved, unscoped or rescoped), and a deleted one is forgotten; an
+  undelivered rule is sent when a file touched in this call matches its
+  current `paths`, including a rule created mid-session; an undelivered rule
+  without `paths` is not sent mid-session and joins the always-loaded text
+  when the system message is next built (each turn on Copilot; Claude Code
+  reads it when its process starts). Everything one call adds shares one
+  200,000-character budget; a file that does not fit stays pending and goes
+  out on the next tool call of any kind, budget permitting. An `@path` import in a path-scoped rule loads with the always-
+  loaded text, as in Claude Code 2.1.326, and the rule itself arrives as
+  written. A `paths` list that holds or expands to more than 256 globs (or a
+  pattern over 1,000 characters) makes the rule never apply, with a warning in the
+  runner log, so a crafted `{a,b}{a,b}…` pattern cannot exhaust memory.
+  Copilot frames hook results as tool output, which the agent is told not to
+  take instructions from, so the prompt lists the path-scoped rules and says
+  that this text comes from the workspace; without that note the agent
+  refused the rule in a real run.
+- **Containment.** Workspace files are untrusted input. A file is read only
+  when it resolves, after symlinks, to a regular file inside the session
+  directory or the shared workspace it links to (the home directory's
+  `.claude` for user files), so a symlink or `..` out of the workspace, a
+  FIFO or a device is skipped rather than followed.
+- **System prompt: replaced, as before.** Copilot's `system_message` keeps
+  `mode: "replace"`: the Copilot runtime's default prompt is written for its
+  own identity and tool set (file view and edit tools, its own instruction
+  discovery), which the session switches off, so appending to it would tell
+  the agent about tools it cannot call. The Claude harness appends to Claude
+  Code's preset instead. The workspace instructions are the same text on both;
+  Claude Code sends them in the first user message, Copilot in the system
+  message.
+
+**Project MCP servers on Copilot.** `<session>/.mcp.json` is read once per
+runner, before the first turn, under the same containment. Each `mcpServers`
+entry of type `stdio` (the default), `http` or `sse` starts in the session
+next to the plugin servers, with `${VAR}` and `${VAR:-default}` expanded from
+the runner's environment, which the agent's shell already sees. The name is
+kept as written, so tools are `mcp__<name>__<tool>` as in Claude Code; a name
+outside `[A-Za-z0-9_-]{1,64}`, a reserved name (`agnes`, `agnes-foundation`,
+`agnes-delegation`, `agnes-wallet`, `browser`, `host`), a name starting with
+`plugin_` and a name in `disabledMcpjsonServers` of any settings file are
+skipped, and only the first 64 entries are read. A `stdio` server runs from the session directory, as Claude Code runs
+it from the project directory. Every tool goes through the MCP gate and
+`ApprovalGate.check`, so each call raises an approval card, as it does on the
+Claude harness, where the sandbox's Claude Code starts the same servers.
+
+**Settings on Copilot.** The Claude harness loads the `user`, `project` and
+`local` setting sources (`~/.claude/settings.json`, `.claude/settings.json`,
+`.claude/settings.local.json`). On Copilot:
+
+| Setting | On Copilot |
+|---|---|
+| `hooks` | run from the same handlers as plugin hooks (above), all three files first (at most 64 hooks; the rest are named in the warning), with `CLAUDE_PROJECT_DIR` set; events Copilot does not run are named under `settings` in the warning. The bundled workspace `PreToolUse` hook also runs inside the approval gate, as on Claude Code |
+| `disabledMcpjsonServers` | honoured |
+| `enableAllProjectMcpServers`, `enabledMcpjsonServers` | not needed: every project server starts, as on the sandbox's Claude Code, and each call asks |
+| `permissions` | not applied: the rules name Claude Code's own tools (`Read`, `Edit`, `WebFetch`, …), which a Copilot session does not have; the approval gate and the workspace hook decide on both harnesses |
+| `env` | not applied: the shell and MCP servers inherit the runner's environment, which carries the model relay and Agnes endpoints the runner checks; a workspace sets variables for later commands with a `SessionStart` hook and `$CLAUDE_ENV_FILE`, which works on both |
+| `model`, `effortLevel`, `alwaysThinkingEnabled` | ignored on both: the model and effort are Agnes's routing decision for each turn |
+| `outputStyle` | not applied: it edits Claude Code's default prompt, which Copilot replaces |
+| `enabledPlugins`, `extraKnownMarketplaces` | not read: Agnes ships the marketplace tree and reads it itself (above) |
+| `apiKeyHelper`, `awsAuthRefresh`, `statusLine`, `theme`, `cleanupPeriodDays` and other CLI login or display settings | no meaning in a headless session behind the model relay |
+
+**Context exhausted on Copilot.** The run's `context_exhausted` fact is true when
+the turn ends with a Copilot `session.error` of `errorType: "context_limit"`
+(the runtime's class for "prompt is too long" and its relatives) or a message
+saying the prompt is too long, from the main agent; the Claude harness reads
+the same fact from a `model_context_window_exceeded` stop or a "prompt is too
+long" error.
+
+**Slash commands on Copilot.** The composer offers a plugin's command under the
+same token as on `claude-code`, `/<plugin>:<command>`. When the person's own
+words start with that token, the server replaces them, before the message
+reaches the sandbox, with the command's body. Blocks the server puts ahead of
+those words (attached artifacts, a selection from a document, an item from the
+person's day, a reply to a scheduled run) are recognised by their own parsers
+and kept in front of the body unchanged. The body has its frontmatter removed,
+`${CLAUDE_PLUGIN_ROOT}` rewritten to the plugin's path in the workspace, and
+the arguments substituted the way Claude Code 2.1.286 (the sandbox's CLI)
+does, checked against that CLI rather than its docs (`app/chat/plugin_commands.py`):
+
+- `$ARGUMENTS` is everything after the token;
+- `$0`, `$1`, … and `$ARGUMENTS[0]`, … are the arguments split with shell
+  quoting, counted from 0; one past the last argument stays as written;
+  unbalanced quotes make the whole text one argument;
+- a body with none of these gets `ARGUMENTS: <text>` appended;
+- substitution is one pass, so a `$1` inside the person's own text stays text.
+
+The chat history keeps the message as the person typed it. The command runs
+for the identity the session's plugins were delivered for (a co-session or an
+agent session narrows it) and only when the session's marketplace is current,
+so the menu, the delivered tree and the expansion name the same commands. The
+token, a winning skill of the same name and two plugins shipping one token
+follow one rule, `marketplace_command_winners` in
+`app/chat/skills_catalog.py`: a skill wins over a command (as in Claude Code),
+otherwise the last plugin in the marketplace resolver's order. A command file
+that is a symlink or resolves outside its plugin is neither offered nor read.
+Frontmatter that changes the run is not applied: `allowed-tools` pre-approves
+tools in Claude Code, which would widen what Agnes's approval gate allows, so
+every tool call a command causes goes through the same gate as any other turn;
+`model` is ignored because the model is Agnes's routing decision. A
+``!`command` `` or `@file` line in the body reaches the model as text, which
+it can act on with its own tools, through the same gate.
+
+When the server writes the tree for a Copilot chat it logs a warning for each
+plugin that ships one of the kinds that do not load (for hooks, the events
+Copilot does not run), and the `chat.harness` hint in `/admin/server-config`
+says the same. The runner still warms up each skill's
+`requirements.txt` from the shipped manifest.
+
+#### Subagents on Copilot
+
+The main agent hands work to a subagent with the SDK's built-in `task` tool,
+which Agnes reports as `Task`, so the web chat shows it as *Delegating to a
+subagent* exactly as on the Claude harness, with `subagent_type`,
+`description` and `prompt` as its arguments. The subagent's own tool calls
+arrive as ordinary `tool_call`/`tool_result` frames.
+
+- **Which subagents.** The SDK's `general-purpose` and `explore` agents, and
+  every agent the person's plugins ship. Its other built-in agents (`task`,
+  `code-review`, `research`, `security-review`) are excluded through
+  `excluded_builtin_agents`, and `agent_directories` stays empty: the SDK
+  never scans a folder for agents. `CopilotBridge.subagent_refusal` refuses a
+  `task` call naming any other agent type.
+- **Plugin agents.** `copilot_runtime._marketplace_agent_files` reads
+  `plugins/*/agents/**/*.md` from the exported tree. The name is
+  `<plugin>:<agent>`, the token the Claude harness uses (the plugin's name in
+  the tree's `marketplace.json`, then the frontmatter `name` or else the file
+  stem). When two
+  agents share that name, `marketplace_agent_winners` in
+  `app/chat/skills_catalog.py` applies the skills' rule (the last plugin in the
+  resolver's order wins) and the export drops the other file. The body is the
+  prompt, with `${CLAUDE_PLUGIN_ROOT}` rewritten to the plugin's path. At most
+  64 agents and 100,000 characters per prompt; a symlinked file or an agent
+  with no body is skipped.
+- **Frontmatter.** `description` is what the main agent reads to choose.
+  `tools` follows Claude Code: absent or containing `*` inherits the
+  session's tools; present but empty (`tools:`, `tools: []`) means no tools;
+  otherwise `Bash`, `Read`, `AskUserQuestion`, `Skill`, `ToolSearch` and
+  `mcp__<server>__<tool>` of a server the session already has (a plugin's
+  own servers included, as `mcp__plugin_<plugin>_<server>__<tool>`) map to
+  their Copilot names and anything else is dropped. The SDK intersects the list
+  with the session's `available_tools` (verified: listing a built-in the
+  session does not offer does not grant it), so `tools` only narrows.
+  `disallowedTools` removes exactly the named tools, matched the way Claude
+  Code matches them: a tool name (`Bash(rm *)` removes `Bash`),
+  `mcp__<server>__<tool>`, a whole server as `mcp__<server>` or
+  `mcp__<server>__*`, and every MCP tool as `mcp__*`. It is enforced in
+  `CopilotBridge.pre_tool` by the call's `agentType`, so it also covers the
+  inherited MCP tools the SDK's `tools` list cannot name: a native tool is
+  checked before execution, an MCP tool against the server and tool of the
+  execution it is paired with (the identity the approval gate uses, since a
+  flattened name such as `agnes-foundation-catalog` can be read as two
+  servers); a subagent call without a known `agentType` is refused. `model` is not applied: every
+  subagent runs on the turn's model and effort, because the model relay
+  rejects a request for any other model and fails the turn. A `task` call
+  asking for another `model`, `reasoning_effort` or `context_tier`, or for
+  `mode: background`, is refused before it starts.
+- **Same rules as the main agent.** Each tool call a subagent makes reaches
+  `on_pre_tool_use` (`CopilotBridge.pre_tool`) carrying `agentId` and
+  `parentAgentId`, so it is counted against the turn's tool-call budget,
+  paired with its execution and checked by the approval gate like the main
+  agent's; its shell commands run through the same `bash` handler. A subagent
+  cannot start another subagent: `task` from a subagent is refused. Its model
+  requests reach the same relay with `parent_agent_id` set and count toward
+  the turn's model-call limit; with tier routing on, and in the lightweight
+  conversation, only a direct child of the session is let through.
+- **Usage and Stop.** The subagent's `assistant.usage` events count toward
+  the turn, and its completions go through the same broker, so turn usage and
+  cost include it. Stop aborts the session; the SDK ends a running subagent
+  with it (`subagent.completed` with `cancelled: true`), and unfinished steps
+  get the usual interrupted result.
+- **Lightweight conversation.** A person's private web chat (relay
+  protocol 4, `fast_conversation_allowed`) offers the same `task` tool and
+  agents. The subagent runs in the foreground of the turn on the
+  conversation's fixed model and effort (Haiku 5.5, low): the broker pins the
+  `copilot_fast_model` ticket to that model and refuses any other body, and a
+  subagent's requests reach it through the same relay and ticket, so nothing
+  about the broker changes. The relay lets a model request through only from
+  the session itself or from its direct child (`parent_agent_id` is the
+  session, `agent_id` is the subagent's own id), on an open turn that was not
+  stopped. The foundation tools the lightweight conversation registers
+  lazily (`agnes-foundation-<tool>`) work in a subagent too, as
+  `mcp__agnes-foundation__<tool>` in its `tools` and `disallowedTools`, with
+  the same pairing and approval; discovering more tools
+  (`agnes_tools_search`) and the background-run tools stay with the main
+  agent. Longer work still goes to a background run.
+- **Not offered** in action mode.
+
+Three notes on the flattened shape:
 
 - **Hooks are added, never replaced.** Each plugin's `hooks/hooks.json` is
   merged into the workspace template's `.claude/settings.json` per event: the
@@ -1021,6 +1423,24 @@ auto-allowed: with no one able to approve the exit the agent would be
 trapped in a mode it could never leave, and auto-allowing the exit would be
 the very hole this closes.
 
+**A denial with a change.** An `approval_decision` frame with `decision:
+"deny"` may carry `change`, what the person wants instead (up to 4 000
+characters; the WebSocket keeps it only with the `quick_choices` rollout on).
+The gate puts it in the deny reason the agent reads: for a plan the agent
+revises the plan, for any other call the agent is told the call was not
+performed and to change it the way the person asked. Both harnesses pass it
+through the same gate, so on `copilot` the change reaches the model through
+the pre-tool hook's deny reason (and through the `bash` tool's denied result),
+as it does through the PreToolUse hook on `claude-code`. A model reads a tool
+result as untrusted, so without more it took the person's words for an
+injection and refused to retry, on both harnesses. The system prompt therefore
+says (`runner._DENIAL_PROMPT`, appended on `claude-code` and part of the
+Copilot system message) that a denial naming what the user asked for instead
+carries the person's own words from the card, and the workspace CLAUDE.md's
+"if it is declined, stop" rule makes the same exception. In the web chat the
+plan card's **Change the plan** box and, with `quick_choices` on, the
+**Something else** box under an ordinary approval card send it.
+
 The gate is armed on every surface. Whether a given request can be
 answered is decided per request, at the manager's fan-out, from the
 sinks attached at that moment — the web WebSocket's `GapReplayGate` is
@@ -1463,6 +1883,12 @@ deployment; the second does not depend on the first:
   runner is Python. This holds in every egress mode and whatever the
   deployment's own infrastructure does. On a host without a metadata server
   (on-prem) the routes are harmless and nothing is refused.
+
+**Workflow agent steps** do not use the mode above at all: each step's sandbox gets its own `internal` network
+`<sandbox>-net` and a proxy container `<sandbox>-egress` the apps-runner starts
+from the sandbox image, which lets through only the hosts the step declares
+(ports 80 and 443) and the Agnes server. Both are removed with the sandbox.
+See [`workflows.md` → Step network](workflows.md#step-network).
 
 The in-workspace PreToolUse hook still applies in all modes as
 defense-in-depth (advisory only — see the Security model above).
@@ -2248,8 +2674,13 @@ actually starts one writes an audit row (`chat.session.prepare`).
 
 **Providers that do not pre-warm answer `False`.** `SandboxProvider.prepare` is
 optional in effect: the docker provider returns `False` because the manager
-already spawns its runner on WebSocket attach, before the user has typed, so
-the wait this removes is not on its critical path.
+already spawns its runner on WebSocket attach. With the selected Docker/Copilot
+engine and the `copilot_conversations` rollout, the manager starts the runner
+itself instead (see *Conversation preparation and background work*): a fresh
+lightweight conversation through its fixed executor, and any other own web
+conversation (routed, pinned model, or one whose sandbox is gone) through the
+same resume-or-spawn path a WebSocket attach takes. Both share the in-flight
+limit (`docker_max_total_sandboxes`), the cooldown and the owner-lease check.
 
 ### Session files — engine wire contract
 
@@ -2422,8 +2853,9 @@ How it works:
 - **No session-title call:** the runner starts the CLI with a session name
   (`--name`), so the CLI never asks a model for a session title of its own;
   Agnes titles chats itself. Without a name, the CLI makes that call on its
-  background model, which on Vertex is `claude-sonnet-4-5@20250929` unless
-  `chat.vertex_background_model` names another, and a project that has not
+  background model, which on Vertex is the latest Haiku unless
+  `chat.vertex_background_model` names another or `chat.vertex_background_default`
+  is off, where it is `claude-sonnet-4-5@20250929` and a project that has not
   enabled that model refuses it twice on every turn.
 
 Operator prerequisites:
@@ -3146,7 +3578,44 @@ limits. Metadata search does not grant permission to invoke its results.
 Cold resume refreshes the catalog rather than trusting workspace schemas.
 The transport has one owned lifetime and closes before Stop or retirement
 can report a settled final boundary. Ordinary executors and configurations
-without foundation HTTP retain their existing MCP setup.
+without foundation HTTP retain their existing MCP setup. The fixed executor
+keeps every other MCP server the session is configured with, such as the
+computer's `browser` server, as a direct MCP server, because foundation does
+not reach those.
+
+The Copilot gate (`CopilotBridge.pre_tool` in `app/chat/copilot_runtime.py`)
+recognises the MCP servers the session was configured with
+(`CopilotBridge.known_servers()`: the servers handed to the SDK session, plus
+`agnes-foundation` while its tools are reached lazily), not a fixed list. A
+tool of any other server is denied with "Tool is not authorized for this
+session". A recognised tool takes the same `ApprovalGate.check` decision as on
+the Claude Agent SDK harness, so the `browser` server's read tools run without
+a card and its other tools ask for approval. The SDK reports a tool as
+`<server>-<tool>`; the longest configured server name wins, and the call must
+still pair with an execution the SDK attributed to that same server, so a
+misread name is denied as unpaired.
+
+The Claude harness's in-process servers `agnes-delegation` and `agnes-wallet`
+reach Copilot as custom tools (`app/chat/copilot_native_tools.py`) named
+`agnes-delegation-delegate_to_agent`, `agnes-wallet-paid_fetch`,
+`agnes-wallet-wallet_status`, `agnes-wallet-wallet_discover` and the Purchased
+Access tools (`agnes-wallet-wallet_buy_access`, `agnes-wallet-wallet_access_*`
+and the adapter tools such as `agnes-wallet-apify_call_actor`). Both server
+names count as known servers, so each tool resolves to the same canonical
+`mcp__agnes-delegation__…` or `mcp__agnes-wallet__…` name as on the Claude
+harness and takes the same `ApprovalGate.check` decision: `delegate_to_agent`
+asks for approval, and the wallet tools the Spending Mandate covers run without
+a card. The handlers are the Claude harness's own (`_call_delegation_endpoint`,
+`_paid_fetch`, `_wallet_discover`, `_access_tool_specs` in `app/chat/runner.py`),
+so they call the same relay-routed endpoints under the session's own identity,
+and every limit (depth-1, one delegation per turn, the caller binding, the
+Spending Mandate) stays server-side. They are offered in every Copilot session
+except action mode, as on the Claude harness. In a Channel Thread the tools are
+present but the session's `channel_session` ticket reaches only the read
+allowlist in `src/chat_channels/capabilities.py`, so the delegate and wallet
+routes are refused on both harnesses. A handler runs
+only for the root session's current, paired and approved call; a subagent's call
+is denied.
 
 The packaged core definitions are checked with
 `python3 scripts/generate_copilot_core_tools.py --root . --output app/chat/copilot_core_tools.json --check`. Generation runs
@@ -3477,6 +3946,14 @@ before Send. Preparation is tracked and deduplicated, admits no model turn
 and never delays saving a question. Agent and personal-memory choices stay
 editable until Send; changing them or leaving cleans up unused empty work.
 A failed executor preparation retains the owned conversation for normal Send.
+Preparation also starts routed and pinned-model conversations and own
+conversations whose sandbox is gone, so `prepare` is useful without a
+WebSocket. Home's ask bar uses that: the first keystroke creates and prepares
+one conversation, Send opens `/chat?session=<id>` and sends the question into
+it, and leaving Home or 50 seconds without Send releases it. The Ask palette
+does the same from the moment it opens. An unused preparation that no socket
+attached to follows `chat.on_detach` after `min(60 s, idle_grace_seconds)`:
+it is paused, or killed under `on_detach: kill`.
 The browser also establishes its governed WebSocket before Send and adopts
 that exact connection on the first question. Until then, its frames stay
 hidden and only heartbeat traffic is sent. A failed handshake uses a fresh
@@ -3493,7 +3970,8 @@ executor has finished preparing. Reduced motion uses a static outline, hidden
 tabs pause its pulse, and preparation does not disable the composer.
 
 The selected Copilot background-work path requires Postgres durable turns
-and durable agent jobs. A confirmed fixed conversation can
+and durable agent jobs. A confirmed fixed conversation, or a routed one (an
+agent with a pinned model, a chosen model or automatic tiers), can
 admit one same-profile background run per initiating turn, with at most one
 nonterminal run per conversation and no child recursion. The native
 `agnes_background_run` and `agnes_background_update` tools accept only a
@@ -3502,8 +3980,24 @@ outside model arguments; the internal `/api/broker/copilot-background`
 route derives the actor, profile, parent, destination and authority from
 the current main-scoped ticket and stored rows.
 
-The worker uses the existing durable agent-job queue and fixed Opus 5.5/high
-policy before API automatic-light or tools-runtime dispatch. A PG-only
+Both kinds of parent pass the same identity check
+(`background_parent_allowed`): a web conversation of the person who owns
+both the conversation and its agent, who runs the initiating turn, may use
+chat and may read the conversation. A fixed conversation adds its fast-only
+conditions on top. Shared chats (channel threads and co-sessions), delegated
+chats, authoring-profile and artifact-companion conversations, and agents
+the person does not own have no background runs: the worker is a fresh
+durable job that runs as the person and the agent, so it would lose a
+delegation chain's depth and budget, a profile's or companion's binding, or
+post the person's results to people with other access. The worker refuses
+every step that needs approval, as before, and the agent is told to do such
+steps in the conversation.
+
+The worker uses the existing durable agent-job queue and a fixed model at high
+reasoning effort before API automatic-light or tools-runtime dispatch. The
+model is the agent's pinned model when it has one (which must be a Claude
+model), otherwise the live `chat.copilot.background_run_model` (default
+`claude-opus-5-5`), chosen at admission and kept for the run. A PG-only
 lineage receipt preserves admission deduplication after terminal cleanup,
 retains retry-session identities for cost floors and binds result delivery.
 Permanent chat or account deletion scrubs identifying bindings and update
@@ -3514,10 +4008,11 @@ locks, so a stale result cannot post after deletion. Missing or deleted parents
 refuse dispatch and later model calls instead of letting a retained child fall
 back to an ordinary worker. Retained spend totals are not rewritten, and results
 have no replacement destination.
-The live `chat.copilot.background_run_budget_usd` default is USD 0.25;
+The live `chat.copilot.background_run_budget_usd` default is USD 1.00;
 smaller admitted, profile, remaining root and instance limits win. A later
-increase cannot enlarge an admitted run. The deadline is at most ten
-minutes or the stricter existing job limit. These are observed-spend
+increase cannot enlarge an admitted run. The deadline is the live
+`chat.copilot.background_run_time_limit_seconds` (default 600, 60 to 3600)
+or the stricter existing job limit, fixed at admission. These are observed-spend
 limits, not advance invoice reservations; delayed or incomplete usage
 retains its uncertainty. Physical calls carry their validated job ID.
 

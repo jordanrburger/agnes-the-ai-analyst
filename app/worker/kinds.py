@@ -2708,10 +2708,22 @@ def _run_admin_queue_notifications(payload: dict) -> dict:
     return run_admin_queue_notifications(payload)
 
 
+def _run_memory_question_asks(payload: dict) -> dict:
+    from src.corporate_memory.question_inbox import run_asks
+
+    return run_asks()
+
+
 def _run_sharepoint_crawl_watch(payload: dict) -> dict:
     from app.services.sharepoint_crawl_watch import run_sharepoint_crawl_watch
 
     return run_sharepoint_crawl_watch(payload)
+
+
+def _run_telemetry_identity_watch(payload: dict) -> dict:
+    from app.services.telemetry_identity_watch import run_telemetry_identity_watch
+
+    return run_telemetry_identity_watch(payload)
 
 
 def _run_artifacts_access_ends(payload: dict) -> dict:
@@ -2736,6 +2748,12 @@ def _run_agent_job_deliveries(payload: dict) -> dict:
     from app.worker.kinds_agent_job_deliveries import run_agent_job_deliveries
 
     return run_agent_job_deliveries(payload)
+
+
+def _run_service_problem_posts(payload: dict) -> dict:
+    from app.worker.kinds_service_problem_posts import run_service_problem_posts
+
+    return run_service_problem_posts(payload)
 
 
 def _run_agent_schedule_result_post(payload: dict) -> Any:
@@ -3506,6 +3524,15 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="memory-question-asks",
+            handler=_run_memory_question_asks,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
             name="sharepoint-origin-classify",
             handler=_run_sharepoint_origin_classify,
             lane=EXTRACTION_LANE,
@@ -3605,6 +3632,15 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="telemetry-identity-watch",
+            handler=_run_telemetry_identity_watch,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
             name="service-account-token-expiry",
             handler=_run_service_account_token_expiry,
             lane=LIGHT_LANE,
@@ -3625,6 +3661,15 @@ def register_all_kinds() -> None:
         JobKind(
             name="agent-job-deliveries",
             handler=_run_agent_job_deliveries,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="service-problem-posts",
+            handler=_run_service_problem_posts,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,

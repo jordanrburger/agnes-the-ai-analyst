@@ -254,9 +254,23 @@ class UnbackedProposalOut(BaseModel):
 
 class UnbackedEvidenceOut(BaseModel):
     count: int = Field(
-        description="Open memory proposals with live signal evidence that no stored signal of its conversation backs."
+        description="Open memory proposals with live signal evidence that no stored signal of its conversation backs, "
+        "leaving out evidence kept because its quote is still in the conversation."
     )
     proposals: list[UnbackedProposalOut] = Field(description="The oldest of those proposals, at most 100.")
+    kept_by_quote: int = Field(
+        default=0,
+        description="Memory proposals, open or decided, with live evidence a conversation re-read kept because its "
+        "quote is still in the conversation; no stored signal backs it, so it is counted here and not above.",
+    )
+
+
+class RereadEvidenceOut(BaseModel):
+    kept: int = Field(
+        description="Proposal evidence a conversation re-read did not find again but kept, because its quote is "
+        "still in the conversation."
+    )
+    withdrawn: int = Field(description="Proposal evidence a conversation re-read withdrew.")
 
 
 class ReviewBucketOut(BaseModel):
@@ -301,8 +315,25 @@ class QuestionOffersOut(BaseModel):
     unanswered: int = Field(description="Of those, neither answered nor declined.")
 
 
+class QuestionAsksHealthOut(BaseModel):
+    asked: int = Field(0, description="Inbox asks made in the last 7 days.")
+    answered: int = Field(0, description="Inbox asks answered in the last 7 days, whenever they were made.")
+    not_me: int = Field(0, description="Inbox asks passed on with Not me in the last 7 days.")
+    dismissed: int = Field(0, description="Inbox asks dismissed in the last 7 days.")
+    expired: int = Field(
+        0,
+        description="Inbox asks closed in the last 7 days without an answer from the person asked: left for 7 days, "
+        "or settled by someone else first.",
+    )
+
+
 class PipelineOut(BaseModel):
     days: int
+    question_asks: QuestionAsksHealthOut | None = Field(
+        default=None,
+        description="Asks to the person most likely to know an open question, over the last 7 days whatever `days` "
+        "is. Null while `memory_question_routing` is off.",
+    )
     authors_outside_listed_groups: int = Field(
         default=0,
         description="Open proposals from authors in none of the groups that keep their own knowledge: they can reach "
@@ -342,6 +373,11 @@ class PipelineOut(BaseModel):
     kai: KaiOut
     captures: CaptureHealthOut
     unbacked_evidence: UnbackedEvidenceOut
+    reread_evidence: RereadEvidenceOut | None = Field(
+        default=None,
+        description="Proposal evidence kept and withdrawn by conversation re-reads in the window; null while the "
+        "memory_keep_quoted_evidence switch is off.",
+    )
     question_offers: QuestionOffersOut | None = Field(
         default=None,
         description="Open knowledge questions offered in chat in the window and what became of them; null while "
@@ -447,6 +483,12 @@ class ImpactOut(BaseModel):
         description="The `memory_impact_honest_numbers` switch is on: the fields marked so are set and the page "
         "shows them.",
     )
+    interactive_only: bool = Field(
+        default=False,
+        description="The `memory_impact_interactive_only` switch is on: conversation counts, rates, the comparison "
+        "and every Topic, Category and Theme row count only conversations a person started that ran at least one "
+        "turn, leaving out scheduled, delegated, workflow and API runs and notification feeds.",
+    )
     conversations_attributed: int
     attributed_success_rate: float | None
     comparison: ImpactComparisonOut
@@ -483,7 +525,7 @@ def memory_impact(
     days: int = Query(14, ge=1, le=90),
     _user: dict = Depends(require_admin),
 ) -> ImpactOut:
-    """Corporate memory's impact on chat and analyst conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations an item reached with their success rate beside conversations none reached (in the same Conversation Topics when topic clustering has an active run, otherwise all of them), per Topic and rolled up to Category and Theme. That comparison is not a measure of effect: who an item reaches is not random, and reaching a conversation does not mean it was used. A corpus whose usage is not recorded yet is reported as not attributable and left out of the comparison. While the `memory_impact_honest_numbers` switch is on, it also counts the items behind the conversations an item reached, marks which nodes have at least 10 conversations on each side, flags a node whose conversations an item reached succeeded at least 15 points less often (on a Category or Theme, also within its Topics, weighted by the conversations an item reached) with its open Topic Findings and items, and counts the decisions made without a reviewer. Admin only."""
+    """Corporate memory's impact on chat and analyst conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations an item reached with their success rate beside conversations none reached (in the same Conversation Topics when topic clustering has an active run, otherwise all of them), per Topic and rolled up to Category and Theme. That comparison is not a measure of effect: who an item reaches is not random, and reaching a conversation does not mean it was used. A corpus whose usage is not recorded yet is reported as not attributable and left out of the comparison. While the `memory_impact_interactive_only` switch is on, both sides count only conversations a person started that ran at least one turn. While the `memory_impact_honest_numbers` switch is on, it also counts the items behind the conversations an item reached, marks which nodes have at least 10 conversations on each side, flags a node whose conversations an item reached succeeded at least 15 points less often (on a Category or Theme, also within its Topics, weighted by the conversations an item reached) with its open Topic Findings and items, and counts the decisions made without a reviewer. Admin only."""
     from app.auth.super_admin import reads_transcript_derived
     from app.switches import switch_value
     from src.corporate_memory.impact import compute_impact
@@ -493,6 +535,7 @@ def memory_impact(
         datetime.now(UTC),
         honest=bool(switch_value("memory_impact_honest_numbers")),
         findings_on=bool(switch_value("session_analysis")),
+        interactive_only=bool(switch_value("memory_impact_interactive_only")),
     )
     if not reads_transcript_derived(_user):
         for key in ("topics", "categories", "themes"):

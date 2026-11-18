@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.api.agent_builder import PATCHABLE, _sanitize_patch
+from app.api import agent_settings_level as level
 from app.api.agent_settings_change_out import (
     AgentSettingsChangeListOut,
     AgentSettingsChangeOut,
@@ -39,7 +40,7 @@ from app.auth.agent_surface_parity import (
     require_person_credential_for_agents,
     require_session_or_person_credential,
 )
-from app.auth.dependencies import _get_db, get_current_user, require_human_credential
+from app.auth.dependencies import _get_db, get_current_user, require_human_credential, require_session_token
 from app.chat.tool_runtime import RUN_REVIEWS, RUNTIMES
 from src.agent_chat_setup.check_before import CHECK_BEFORE, check_before_of, with_check_before
 from src.agent_chat_setup.switch import require_enabled
@@ -79,6 +80,16 @@ CHOICES = {
 }
 CHANGE_FENCE = "settings_change"
 OWNER_SIGN_IN_MODES = frozenset({"owner", "owner_only"})
+UNATTENDED = "unattended"
+PAUSES = "pauses"
+WIDENS = "widens"
+WAIT_REASONS = {
+    level.ASK_LEVEL: "You chose to approve every change this agent makes, so it waits for you.",
+    level.ALWAYS: "This change always waits for you, whatever you let the agent do without asking.",
+    level.CRITICAL: "This change lets the agent do more, so it waits for you unless you let this agent do everything "
+    "without asking.",
+    level.BROWSER_ONLY: "A trigger's address and secret are shown only in your browser, so this change waits for you.",
+}
 LABELS = {
     "name": "Name",
     "role": "Role",
@@ -111,6 +122,7 @@ MESSAGES = {
     "change_not_undoable": "A copy, a template or a deleted agent cannot be undone.",
     "human_turn_required": "Only you can do this, in your own chat with the agent.",
     "undo_on_card": "Going back would widen what the agent may do, so undo it on the change's card.",
+    "schedule_needs_browser": "A change to the agent's schedules is confirmed only in your browser.",
     "setting_not_available": "This setting cannot be changed from here.",
     "mcp_source_not_found": "That connection does not exist.",
     "trigger_not_found": "That trigger does not exist.",
@@ -301,6 +313,12 @@ def _offered(key: str, value: str, held: Any) -> bool:
 
 
 def is_critical(values: dict[str, Any], current: dict[str, Any]) -> bool:
+    if level.enabled() and level.critical(values, current):
+        return True
+    return _widens_reach(values, current)
+
+
+def _widens_reach(values: dict[str, Any], current: dict[str, Any]) -> bool:
     if values.get("_beyond_reach"):
         return True
     if any(setting.widens(values[key], current.get(key)) for key, setting in SETTINGS.items() if key in values):
@@ -318,7 +336,14 @@ def is_critical(values: dict[str, Any], current: dict[str, Any]) -> bool:
     if policy is None:
         return False
     held = current["action_policy"]
+    if any(tool_id not in policy for tool_id in held):
+        return True
     return any(tool_id not in held or held[tool_id] != rules for tool_id, rules in policy.items())
+
+
+def _require_session_if_critical(request: Request | None, user: dict[str, Any], critical: bool) -> None:
+    if critical and request is not None:
+        require_session_token(request, user)
 
 
 def _owner(owner_id: str) -> dict[str, Any]:
@@ -536,10 +561,15 @@ def undoable(values: dict[str, Any]) -> bool:
 
 
 def _reason(row: dict[str, Any], values: dict[str, Any]) -> str | None:
-    if row["status"] != "pending" or row["origin"] != "person" and not row["critical"]:
+    if row["status"] != "pending":
         return None
     if values.get("lifecycle") == "delete":
         return "Deleting an agent always waits for you."
+    waits = row["patch"].get("waits")
+    if waits in WAIT_REASONS:
+        return WAIT_REASONS[waits]
+    if row["origin"] != "person" and not row["critical"]:
+        return None
     if row["critical"]:
         return "This change widens what the agent may do, so it always waits for you."
     return "Pausing stops this conversation, so it waits until you apply it."
@@ -636,7 +666,10 @@ def _record(
     applied: bool,
     human: bool,
     critical: bool,
+    waits: str | None = None,
+    own_setup: str | None = None,
 ) -> dict[str, Any]:
+    marks = {"waits": waits, "own_setup": own_setup}
     row = agent_settings_changes_repo().create(
         max_pending=None if applied else MAX_PENDING_PER_AGENT,
         id=str(uuid.uuid4()),
@@ -646,7 +679,7 @@ def _record(
         status="applying" if applied else "pending",
         origin="person" if human else "agent",
         critical=critical,
-        patch={"values": values},
+        patch={"values": values, **{key: mark for key, mark in marks.items() if mark}},
         before=_before(values, current),
         expires_at=None if applied else datetime.now(UTC) + PROPOSAL_TTL,
     )
@@ -714,6 +747,8 @@ def propose_change(
     values: dict[str, Any],
     current: dict[str, Any],
     human: bool = False,
+    waits: str | None = None,
+    own_setup: str | None = None,
 ) -> dict[str, Any]:
     return _record(
         agent=agent,
@@ -724,6 +759,8 @@ def propose_change(
         applied=False,
         human=human,
         critical=is_critical(values, current),
+        waits=waits,
+        own_setup=own_setup,
     )
 
 
@@ -738,15 +775,40 @@ def record_change(
     ctx: Ctx,
 ) -> dict[str, Any]:
     owner_id = str(owner["id"])
-    if not human or is_critical(values, current) or _stops_this_turn(values, agent, session_id):
+    waits = wait_reason(values, current, agent, owner, session_id, human)
+    if waits is not None:
         return propose_change(
-            agent=agent, owner_id=owner_id, session_id=session_id, values=values, current=current, human=human
+            agent=agent,
+            owner_id=owner_id,
+            session_id=session_id,
+            values=values,
+            current=current,
+            human=human,
+            waits=waits,
         )
     with _agent_lock(str(agent["id"])):
         fresh = current_settings(agent, owner_id)
         if not all(_same(key, fresh.get(key), current.get(key)) for key in _restorable(values)):
             raise _err(409, "changed_since")
         return _apply_now(agent, owner, session_id, values, current, ctx)
+
+
+def wait_reason(
+    values: dict[str, Any],
+    current: dict[str, Any],
+    agent: dict[str, Any],
+    owner: dict[str, Any],
+    session_id: str | None,
+    human: bool,
+) -> str | None:
+    if not human:
+        return UNATTENDED
+    if _stops_this_turn(values, agent, session_id):
+        return PAUSES
+    critical = is_critical(values, current)
+    if not level.enabled():
+        return WIDENS if critical else None
+    return level.waits(values, current, level.level_for(owner, str(agent["id"])), critical)
 
 
 def _stops_this_turn(values: dict[str, Any], agent: dict[str, Any], session_id: str | None) -> bool:
@@ -773,7 +835,7 @@ def _apply_now(
         current=current,
         applied=True,
         human=True,
-        critical=False,
+        critical=is_critical(values, current),
     )
     repo = agent_settings_changes_repo()
     try:
@@ -788,10 +850,16 @@ def _apply_now(
     return applied
 
 
-def own_setup_proposal(session_id: str, agent: dict[str, Any], owner_id: str, values: dict[str, Any]) -> dict | None:
+def own_setup_proposal(
+    session_id: str, agent: dict[str, Any], owner_id: str, values: dict[str, Any], intent: str = "update"
+) -> dict | None:
     from src.agent_chat_setup.switch import enabled
 
-    if not enabled() or _human_turn(session_id, _owner(owner_id)):
+    if not enabled():
+        return None
+    owner = _owner(owner_id)
+    human = _human_turn(session_id, owner)
+    if human and not level.enabled():
         return None
     current = current_settings(agent, owner_id)
     held_check = current.get("check_before")
@@ -800,7 +868,19 @@ def own_setup_proposal(session_id: str, agent: dict[str, Any], owner_id: str, va
     values = {key: value for key, value in values.items() if not _same(key, current.get(key), value)}
     if not values:
         return None
-    row = propose_change(agent=agent, owner_id=owner_id, session_id=session_id, values=values, current=current)
+    waits = wait_reason(values, current, agent, owner, session_id, human)
+    if waits is None:
+        return None
+    row = propose_change(
+        agent=agent,
+        owner_id=owner_id,
+        session_id=session_id,
+        values=values,
+        current=current,
+        human=human,
+        waits=waits,
+        own_setup=intent if level.enabled() else None,
+    )
     return change_view(row, agent)
 
 
@@ -812,7 +892,7 @@ def change_agent_settings(
     authenticated: Any = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
-    """Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`), `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`), `status`, `runtime`, `run_review`, `instructions_artifact` (an artifact id, `""` stops), `channels_allowed`, `execution_profile` and `voice` (both merged; `null` resets a field), `paused` and `computer` (the computer it works on: a computer id of the person's, `own` or an empty string for none). A setting switched off on this instance is returned in `ignored`. `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) with an agent they own the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action, allowing team channels, more internet access, a raised run limit, another sandbox or resuming a paused agent) and pausing the agent of the calling session. A turn with an agent someone else owns and shared with the person only proposes. Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`."""
+    """Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`), `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`), `status`, `runtime`, `run_review`, `instructions_artifact` (an artifact id, `""` stops), `channels_allowed`, `execution_profile` and `voice` (both merged; `null` resets a field), `paused` and `computer` (the computer it works on: a computer id of the person's, `own` or an empty string for none). A setting switched off on this instance is returned in `ignored`. `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) with an agent they own the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action, allowing team channels, more internet access, a raised run limit, another sandbox or resuming a paused agent) and pausing the agent of the calling session. With `settings_follow_approval_level` on, the owner's approval level for the agent decides in their live turn: `ask` makes every change a proposal, `except_critical` applies it at once unless it is critical, and `everything` applies it at once, critical changes and schedules too; adding or changing a schedule and changing a `check_before` that is set are critical, and deleting the agent, a looser `my_approval_level`, more `unattended_tools`, sharing with everyone and removing every allowed-action limit always wait for the owner. A turn with an agent someone else owns and shared with the person only proposes. Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`."""
     session_id, owner_id, _email = principal
     owner = _owner(owner_id)
     session = chat_session_repo().get_session(session_id)
@@ -1097,8 +1177,13 @@ def undo_settings_change(
     user: dict = Depends(require_human_credential),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
-    """Undo an applied settings change from the owner's browser, or with `agent_surface_parity` on from their own full-surface personal token (`agnes agent settings-change undo`): the changed fields return to their values before it. `409 changed_since` when one of them was changed again afterwards, `409 change_not_applied` for a change that is pending, declined or already undone, `409 change_not_undoable` for a copy, a template or a delete."""
-    return _undo(change_id, str(user["id"]), Ctx(owner=_owner(str(user["id"])), conn=conn, request=request))
+    """Undo an applied settings change from the owner's browser, or with `agent_surface_parity` on from their own full-surface personal token (`agnes agent settings-change undo`): the changed fields return to their values before it. `409 changed_since` when one of them was changed again afterwards, `409 change_not_applied` for a change that is pending, declined or already undone, `409 change_not_undoable` for a copy, a template or a delete. With `settings_follow_approval_level` on, a change of the agent's schedules is undone only from the browser (`403 schedule_needs_browser`)."""
+    _schedules_in_browser(_owned_change(change_id, str(user["id"])), request, user)
+
+    def reach(restore: dict[str, Any], current: dict[str, Any]) -> None:
+        _require_session_if_critical(request, user, is_critical(restore, current))
+
+    return _undo(change_id, str(user["id"]), Ctx(owner=_owner(str(user["id"])), conn=conn, request=request), reach)
 
 
 @router.post("/{change_id}/undo-in-chat", response_model=AgentSettingsChangeOut)
@@ -1135,12 +1220,35 @@ def confirm_settings_change(
     user: dict = Depends(require_human_credential),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
-    """Apply a proposed settings change, from the owner's own browser session, or with `agent_surface_parity` on from their own full-surface personal token (`agnes agent settings-change confirm`); never a CLI login token, a Claude connector or an agent run. `409 changed_since` when a field it changes was changed after the proposal, `409 change_not_pending` once it was decided or expired. `revealed` carries what the owner sees once: a new trigger's address and secret, the link to a copy."""
+    """Apply a proposed settings change, from the owner's own browser session, or with `agent_surface_parity` on from their own full-surface personal token (`agnes agent settings-change confirm`); never a CLI login token, a Claude connector or an agent run. With `settings_follow_approval_level` on, a change of the agent's schedules is confirmed only from the browser (`403 schedule_needs_browser`). `409 changed_since` when a field it changes was changed after the proposal, `409 change_not_pending` once it was decided or expired. `revealed` carries what the owner sees once: a new trigger's address and secret, the link to a copy."""
     user_id = str(user["id"])
     row = _owned_change(change_id, user_id)
+    _schedules_in_browser(row, request, user)
     ctx = Ctx(owner=_owner(user_id), conn=conn, request=request)
     with _agent_lock(str(row["agent_id"])):
         return _confirm_locked(_owned_change(change_id, user_id, reap=False), user_id, ctx)
+
+
+def _keep_own_version(agent: dict[str, Any], user_id: str, intent: str | None) -> tuple[dict, dict | None] | None:
+    from app.api.agent_self_settings import keep_previous_version
+
+    return keep_previous_version(agent, user_id, intent) if intent else None
+
+
+def _drop_own_version(agent: dict[str, Any], kept: tuple[dict, dict | None] | None) -> None:
+    from app.api.agent_self_settings import forget_saved_version
+
+    if kept is not None:
+        forget_saved_version(str(agent["id"]), kept)
+
+
+def _schedules_in_browser(row: dict[str, Any], request: Request, user: dict) -> None:
+    if not level.enabled() or "schedules" not in row["patch"].get("values", {}):
+        return
+    try:
+        require_session_token(request, user)
+    except HTTPException as exc:
+        raise _err(403, "schedule_needs_browser") from exc
 
 
 def _confirm_locked(row: dict[str, Any], user_id: str, ctx: Ctx) -> dict:
@@ -1151,15 +1259,20 @@ def _confirm_locked(row: dict[str, Any], user_id: str, ctx: Ctx) -> dict:
     current = current_settings(agent, user_id)
     if not _unchanged_since(row, current, row["before"]):
         raise _err(409, "changed_since")
+    critical = bool(row["critical"]) or is_critical(row["patch"].get("values", {}), current)
+    _require_session_if_critical(ctx.request, ctx.owner, critical)
     repo = agent_settings_changes_repo()
     claimed = repo.transition(change_id, "pending", "applying", user_id)
     if claimed is None:
         raise _err(409, "change_not_pending")
     values = claimed["patch"].get("values", {})
+    kept = None
     try:
+        kept = _keep_own_version(agent, user_id, claimed["patch"].get("own_setup"))
         apply_or_restore(agent, values, claimed["before"], ctx)
     except Exception:
         repo.restore_status(change_id, "pending")
+        _drop_own_version(agent, kept)
         raise
     settled = {**claimed["patch"], "values": values}
     claimed = repo.transition(change_id, "applying", "applied", user_id, patch=settled) or claimed

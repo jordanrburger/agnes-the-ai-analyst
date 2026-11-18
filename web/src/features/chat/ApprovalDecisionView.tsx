@@ -114,6 +114,7 @@ export const ApprovalDecisionView = ({
       denyLabel={view.denyLabel}
       sending={card.sending}
       onDecide={onDecide}
+      onChangeRequest={(change) => onDecide('deny', change)}
     >
       {pending}
     </QuickApprovalFrame>

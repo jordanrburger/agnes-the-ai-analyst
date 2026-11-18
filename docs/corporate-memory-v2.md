@@ -496,7 +496,37 @@ back to the last supported revision, or a recheck. Nothing retires an item by
 itself, a rejected proposal stays rejected, and a source gap stays on the
 Source gaps tab. Each proposal touched writes one `memory.evidence_superseded`
 audit row with how many rows were withdrawn and re-pointed, and the proposal's
-evidence history shows the withdrawal. A second capture at the same version
+evidence history shows the withdrawal. With the `memory_keep_quoted_evidence`
+switch on, a row that would be withdrawn is kept live instead when the
+conversation still contains its `evidence_quote` word for word, compared after
+collapsing whitespace, ignoring case and redacting contact details as capture
+does. It reads every message of the conversation rather than the excerpt the
+signal pass read, keeps the signal pass's role rule (a `user_taught` or
+`user_corrected` quote counts only in a user turn, so an assistant echoing the
+words does not), and needs the quote to be at least
+`corporate_memory_v2.keep_quoted_min_chars` characters (default 20) after
+collapsing whitespace, so "yes" or a bare number is withdrawn as before. A kept
+row is marked `kept_reason = 'quote_in_conversation'`, with the lost signal's
+subject in `kept_subject`, files no retire, revert or recheck, and its proposal
+gets one `memory.evidence_kept` audit row with the count and the reason. Later
+re-reads of the same conversation end reconcile kept rows as if their lesson
+were still stored, even a re-read that follows one which stored no signals at
+all: a re-read that finds the lesson again, by subject or statement, re-points
+the row and clears the mark, and one that finds neither the lesson nor the
+quote withdraws it. This holds for every re-read: a newer prompt version
+and an admin's same-end recapture alike. While the switch is on, Loop health
+reports `reread_evidence` (`kept`, `withdrawn`) over its window, summed from
+those two audit actions. `scripts/restore_kept_quote_evidence.py` restores rows
+a re-read withdrew before the switch existed, for the proposals it is given, by
+the same rules: dry run by default, `--apply` only with `--expect` naming the
+exact evidence ids, restored rows marked like kept ones, one
+`memory.evidence_restored` audit row each carrying `--ticket`. It never
+restores a row whose proposal still has live evidence from the same
+conversation (that row was withdrawn as a superseded duplicate), refuses
+`--apply` while an affected item has an open retire or update proposal not
+named in `--allow-open-proposals`, checked again inside the restore
+transaction after it takes the same locks the withdrawal path takes, in the
+same order (proposals, then items), and rolls back when one is open. A second capture at the same version
 finds no older signals and changes nothing. If the reconcile fails, the whole
 capture rolls back, the older signals stay, and the capture is recorded as
 pending, so it is retried like a capture whose signal pass failed (and
@@ -521,7 +551,9 @@ be reconciled after the fact. Before an instance moves to
 `approval_policy: auto`, an admin should look at open proposals whose live
 `signal` evidence no longer matches any stored signal of its conversation.
 *Loop health* lists them under *Open memory proposals whose evidence no stored
-signal backs* (`unbacked_evidence` on `GET /api/memory/pipeline`), from this query:
+signal backs* (`unbacked_evidence` on `GET /api/memory/pipeline`), from this
+query. Evidence kept because its quote is still in the conversation is left out
+and counted on its own as `unbacked_evidence.kept_by_quote`:
 
 ```sql
 SELECT p.id, p.subject, p.status, p.support_distinct_users
@@ -530,6 +562,7 @@ WHERE p.target_kind = 'memory' AND p.status IN ('drafted', 'evaluating', 'unveri
   AND EXISTS (
     SELECT 1 FROM improvement_proposal_evidence e
     WHERE e.proposal_id = p.id AND e.evidence_kind = 'signal' AND e.withdrawn_at IS NULL
+      AND e.kept_reason IS NULL
       AND NOT EXISTS (
         SELECT 1 FROM memory_signals s
         WHERE s.source = e.source AND s.thread_id = e.thread_id AND s.signal_kind = e.signal_kind
@@ -1097,7 +1130,18 @@ checks.
 Only proposals addressed to everyone are checked. The runner cannot hold a
 group's data access, so a proposal addressed to a group ends `unverified`
 with `audience_not_checkable`, without drafting a check or spending anything,
-and waits for a person. A proposal in any memory domain is checked, including
+and waits for a person. With the `memory_group_checks` switch on, a proposal
+or applied item addressed to a group is checked whichever group switches are
+on: the check session reads what that group's members receive (items for
+everyone plus that group's, never another group's or anyone's personal
+notes). A group that was deleted or has no active members is never checked as
+everyone: the evaluation ends `audience_group_unavailable`, the proposal gets
+`needs_person: group_unavailable`, and a re-check of an applied item records
+the same reason, never a failing verdict and never a proposal; the Knowledge
+item list returns `check_blocked: group_unavailable` for it. Each tick re-queues
+such a proposal once its group has an active member again, within the daily
+check budget and the usual three proposals per tick. An item applied without
+checks has no checks to re-run, so this switch does not draft checks for it. A proposal in any memory domain is checked, including
 a domain shared only with a staff group: a check session sees the memory
 domains the runner reaches (granted to the `Everyone` group or with the
 everyone scope) plus the proposal's own domains, the same in both arms. That is
@@ -1117,7 +1161,8 @@ the proposal addressed to everyone can now be checked, for example because it
 was judged before checks reached every memory domain, the tick re-queues it,
 at most three per tick and only while it has fewer than two evaluations. A
 proposal addressed to a group stays `unverified` for a person, and its check
-label says it is shared with a group.
+label says it is shared with a group, until `memory_group_checks` is turned on
+and the next tick re-queues it.
 
 ### Settings
 
@@ -1657,6 +1702,30 @@ evaluation per revision (`audience_not_checkable` for a group item,
 names none) and is never proposed for
 update on that basis.
 
+**Items applied without a check** (`memory_check_backfill`, off by default).
+An item applied without memory checks is never due, because only items with
+an active check are. With the switch on, a tick that has fewer than three
+items due, did not stop on the budget, and still has room in today's check
+budget drafts checks for one such item: active, shared with everyone or a
+group, no active check, changed longest ago. That includes an item whose
+checks were all retired, which is the same gap. Items the runner cannot read
+as their audience are skipped when the item is picked, so a group item comes
+back once group checks can read it. The tick reads candidates 20 at a time,
+at most 200, until it finds one it can read. Drafting uses the proposal path's drafter with the
+item's statement as the claim and the item as the expected source, at most
+two checks. They are stored with origin `authored` and `created_by`
+`memory-check-backfill`, and the item's re-check is requested, so the next
+tick runs them through the table above: a failing check files the usual
+`update` proposal for a person. When drafting returns no check, the item gets
+one `unverified` evaluation with reason `checks_not_drafted` at its revision
+and is not tried again until it is revised. A format error or a refusal is
+an answer and counts the same; a timeout, rate limit or other model error
+records nothing, and a later tick tries the item again. What it spends: one drafting
+call (`memory_check_draft`) per item, counted in `check_daily_budget_usd`,
+then the re-check's own attempts. At most 24 items a day, with one per
+hourly tick. The tick's stats report `checks_backfilled`,
+`checks_not_drafted` and `check_draft_errors`.
+
 **Staleness.** Each tick also proposes retiring active items that nobody
 received or retrieved, and no re-check verified, for `stale_after_days`
 (default `90`; `0` turns it off), and that changed no later than that. At most
@@ -1718,6 +1787,16 @@ Category and Theme, by durable taxonomy node, so it holds across refits
 recorded usage in the window is shown as not attributable yet and left out
 of the comparison. Both routes are admin only; on the DuckDB app-state backend
 they answer the typed `501`.
+
+With the `memory_impact_interactive_only` switch on (`corporate_memory_v2.impact_interactive_only`,
+off by default), `compute_impact` and the taxonomy's node impact count only interactive conversations
+on both sides: those `started_by_sql` classifies as `person` with a `turn_count` above 0. Automated
+runs (schedule, webhook, delegation, event and task triggers, delegated chats), API runs and
+notification feeds with no turn are left out. `session_facets.agent_id` cannot serve as the marker,
+because ordinary web chat runs on the default agent and carries it too. Without this switch, a node
+can be flagged only because scheduled runs that get no items succeed at a different rate from chats
+that get every item. The response carries `interactive_only: true`, and the page's comparison note
+says so.
 
 With the `memory_impact_honest_numbers` switch on (`corporate_memory_v2.impact_honest_numbers`,
 off by default), both responses carry `honest_numbers: true` and the page reads them:

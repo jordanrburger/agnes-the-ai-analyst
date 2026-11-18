@@ -1543,12 +1543,6 @@ def get_agent_workflows_works() -> bool:
     return exposure.engine_on()
 
 
-def get_workflow_jira_actions_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("workflow_jira_actions"))
-
-
 def get_agnes_features_enabled() -> bool:
     from app.switches import switch_value
 
@@ -2075,6 +2069,18 @@ def get_instance_copyright() -> str:
     if raw is None:
         raw = get_value("instance", "copyright", default="")
     return (raw or "").strip()
+
+
+INSTANCE_SLUG_RE = re.compile(r"[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?")
+
+
+def is_valid_instance_slug(value: object) -> bool:
+    return isinstance(value, str) and INSTANCE_SLUG_RE.fullmatch(value) is not None
+
+
+def get_instance_slug() -> str | None:
+    value = get_value("instance", "slug", default="")
+    return value if is_valid_instance_slug(value) else None
 
 
 def get_instance_brand() -> str:
@@ -3286,23 +3292,18 @@ def get_llm_calls_retention_days() -> int:
         return 0
 
 
-def get_workflow_runs_retention_days() -> int | None:
-    """How many days to keep the detail of finished workflow runs before the daily
-    ``retention-prune`` sweep deletes them.
+WORKFLOW_RUNS_MIN_DAYS = 7
 
-    Reads ``retention.workflow_runs_days``. Unset (the default): runs of instance
-    workflows are kept 30 days and people's workflows forever. A set value applies
-    to every workflow; ``0`` keeps every run forever. Open runs, a workflow's newest
-    50 runs and runs something unresolved still points at are never pruned; the
-    ``workflow.run.finish`` audit record stays. Postgres-only.
-    """
+
+def get_workflow_runs_retention_days() -> int | None:
     val = get_value("retention", "workflow_runs_days", default=None)
     if val is None or val == "":
         return None
     try:
-        return max(int(val), 0)
+        days = int(val)
     except (TypeError, ValueError):
         return None
+    return 0 if days <= 0 else max(days, WORKFLOW_RUNS_MIN_DAYS)
 
 
 def get_artifact_visits_retention_days() -> int:
@@ -3796,8 +3797,6 @@ _ARTIFACTS_DS_LIMIT_DEFAULTS: dict = {
     "max_guidance_bytes": 262144,
     "max_palette": 12,
     "max_description_chars": 500,
-    "max_font_links": 4,
-    "font_hosts": ["fonts.googleapis.com"],
 }
 
 
@@ -4185,10 +4184,7 @@ def artifacts_limits() -> dict:
     raw = dict(_artifacts_section("limits", default={}) or {})
     out: dict = {k: int(_set_or_default(raw, k, d)) for k, d in _ARTIFACTS_LIMIT_DEFAULTS.items()}
     ds_raw = dict(_artifacts_section("design_systems", default={}) or {})
-    out["design_systems"] = {
-        k: (list if isinstance(d, list) else int)(_set_or_default(ds_raw, k, d))
-        for k, d in _ARTIFACTS_DS_LIMIT_DEFAULTS.items()
-    }
+    out["design_systems"] = {k: int(_set_or_default(ds_raw, k, d)) for k, d in _ARTIFACTS_DS_LIMIT_DEFAULTS.items()}
     return out
 
 
@@ -4483,6 +4479,7 @@ MEMORY_CHECK_MARGIN_BOUNDS = (0.5, 0.1, 1.0)
 MEMORY_CHECK_PARALLEL_BOUNDS = (4, 1, 16)
 MEMORY_RECHECK_INTERVAL_BOUNDS = (14, 0, 365)
 MEMORY_STALE_AFTER_BOUNDS = (90, 0, 3650)
+MEMORY_KEEP_QUOTED_MIN_CHARS_BOUNDS = (20, 1, 500)
 MEMORY_AUTO_AUDIENCE_HINTS = ("org-wide", "team")
 MEMORY_AUTO_AUDIENCE_HINTS_DEFAULT = ("org-wide",)
 
@@ -4548,6 +4545,13 @@ def _memory_auto_audience_hints() -> tuple[str, ...]:
         return MEMORY_AUTO_AUDIENCE_HINTS_DEFAULT
     hints = tuple(h for h in MEMORY_AUTO_AUDIENCE_HINTS if h in raw)
     return hints or MEMORY_AUTO_AUDIENCE_HINTS_DEFAULT
+
+
+def memory_keep_quoted_min_chars() -> int:
+    default, lo, hi = MEMORY_KEEP_QUOTED_MIN_CHARS_BOUNDS
+    return clamped_int(
+        get_value("corporate_memory_v2", "keep_quoted_min_chars", default=default), default=default, lo=lo, hi=hi
+    )
 
 
 def get_memory_config() -> dict | None:

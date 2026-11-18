@@ -383,6 +383,14 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   plugin. A stack with more files and folders needs a higher **Most plugin
   files in a chat**. A save applies to the next chat that starts, without a
   restart.
+  When chat runs on the Copilot engine (`chat.harness: copilot`), a plugin
+  contributes its skills, its slash commands, its agents, its MCP servers and
+  its `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `UserPromptSubmit`
+  and `SessionStart` hooks. {{ brand }} runs those hooks itself, before its
+  approval check, so a hook can block a tool call or add context but never
+  approve a call that needs the approval card. Its hooks for other events
+  (such as `Stop` or `Notification`) are not loaded, and the server log names
+  each plugin that ships them when its files are copied into a chat.
 - [MCP sources](/admin/mcp-sources): offer external MCP servers and their
   tools to people. **+ Connect an MCP server** opens a builder: describe the
   server in the conversation on the left and it fills in the configuration on
@@ -482,7 +490,9 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   `--no-mutating`, `--enabled` or `--disabled`, `--description` or `--description-file`, and
   `--input-schema`; only the fields you pass change, so the tool's grants and
   its stored schema stay as they are. The change is audited with the names of
-  the fields that changed.
+  the fields that changed. A workflow reads with a tool only once you mark it
+  `--no-mutating` here: the read-only flag a tool gets when it is registered
+  comes from the connected server and does not count.
   A tool that returns a very large result can fill a chat's context. In
   [Instance settings](/admin/server-config), switch on **Shorten oversized MCP
   tool results** and set **Largest MCP tool result** (default 100,000
@@ -799,6 +809,20 @@ needs a region that serves it; the built-in Haiku default is Haiku 5.5, which
 `eu` serves. A key matches every snapshot of the model, and the change applies to the next
 call. To remove a mapping, send `null` for it through the API.
 
+With the **vertex_request_labels** switch on, Vertex calls carry billing
+labels: `agnes_instance` (the instance's name: **Instance slug** under
+**AI → AI provider**, else the product events name, else the host of the
+public URL), `agnes_hostname` (the
+host of the public URL), when the call has one `agnes_workload` (chat,
+extraction, OCR and so on) and, on Google Cloud, `gcp_project_id` and
+`gcp_project_number` (the project the instance runs in), which Google copies
+into the billing export. An instance outside Google Cloud sends no `gcp_*`
+labels. Chat models reached through Vertex's OpenAI-compatible
+endpoint are not labelled. **AI → vertex → request_labels** adds your own fixed labels, such as
+a cost centre, or replaces `agnes_instance`. Keys and values use lowercase
+letters, digits, `_` and `-`; anything else is cleaned up. Keep the values few
+and fixed: Google allows 1,000 different values per label key.
+
 If you host data apps, the files those apps let people upload (pictures,
 PDFs) go to a store of their own, chosen by **Backend** under the **Data apps**
 section here. The apps never hold a storage credential: they ask {{ brand }},
@@ -833,11 +857,14 @@ extraction, the store's security review and the AI key check, so enable Haiku
 enabled memory runs on the session analysis model and the server log says so.
 
 On Vertex AI the chat command line does its background work, such as reading a
-web page it fetched, on `claude-sonnet-4-5@20250929` unless told otherwise, and
-a project that has not enabled that model answers 404 to it. **Chat → Advanced
-settings → Model for chat background work on Vertex AI** names a model your
-project has enabled, for example `claude-haiku-5-5`, and applies to the
-next chat session. It is separate from the model the chat answers with. An agent
+web page it fetched, on the latest Haiku unless told otherwise, so enable Haiku
+in the project. **Chat → Advanced settings → Model for chat background work on
+Vertex AI** names another model your project has enabled, and applies to the
+next chat session. **Latest Haiku for chat background work on Vertex AI** in the
+same place is on by default; turned off, a blank model falls back to the command
+line's own default, an older Sonnet that answers 404 in a project that has not
+enabled it. It is
+separate from the model the chat answers with. An agent
 pinned to another model also needs this model listed in
 `chat.agent_api_utility_models`, or the call is refused.
 
@@ -1188,10 +1215,14 @@ from forming in the first place:
   match is on the name, a different spelling of the name itself does not block
   the merge: the kept entity keeps its name and the other stays one of its
   names. A different value for any other attribute still turns the merge into a
-  review item. When matching entities cannot all be merged together, because
-  of their collections or a keep-apart, each one joins the first group, in
-  that same order, it can join with every member; the groups that result
-  become review items against each other.
+  review item. Entities with different values of the same Identifying
+  Attribute, such as two SKUs, are never merged, even when their names match.
+  An entity without that attribute that matches more than one of them, such as
+  a bare "Rain Shell" beside "Rain Shell RS-100" and "Rain Shell RS-200", is
+  merged with none of them. Both become review items. When matching entities
+  cannot all be merged together, because of their collections or a keep-apart,
+  each one joins the first group, in that same order, it can join with every
+  member; the groups that result become review items against each other.
 
 Whether a match may join entities from different collections follows **Who can
 see a graph node**:
@@ -1237,9 +1268,10 @@ suggestions are listed in the order they build on each other: each counts only
 what the ones above it leave apart, and an attribute that joins nothing new is
 left out. A person name also says how many of its joins rest on initials alone.
 Each comes with
-a few example pairs it would join and how many of its joins would put together
-entities with different values of another identifier, such as two SKUs: a
-suggestion with any of those is probably wrong. Read the examples before you
+a few example pairs it would join and how many pairs it matches that hold
+different values of an identifier, such as two SKUs. The plan keeps those pairs
+apart, as the settings do, so they are not counted as joins. A suggestion with
+many of them is probably wrong. Read the examples before you
 mark one. Try a
 suggestion with the `--identity type.attribute=role` it prints, and mark it in
 the ontology once the plan looks right. Apply the plan as above, with
@@ -1393,6 +1425,11 @@ reports are behind, and who is covered, for the last hour, 24 hours, 7 or 30
 days. It says what it cannot see and never claims that nothing was lost. See
 [Sending your Claude Code and Codex sessions](/documentation/session-telemetry).
 
+With the `telemetry_identity_assign` switch on, each identity under
+**Sessions without an account** has **Assign**: pick a person, or keep the
+suggested account, and its sessions move to them. Admins get an Inbox update
+when identities newly need an account.
+
 ### From the CLI (technical)
 
 - `agnes admin telemetry ingest-status`: when the last batch arrived,
@@ -1400,7 +1437,18 @@ days. It says what it cannot see and never claims that nothing was lost. See
   telemetry inbox (see below): batches waiting, how long the oldest has
   waited, and failed batches by reason.
 - `agnes admin telemetry identities [--unassigned]`: the client
-  identities seen through shared tokens.
+  identities seen through shared tokens. With the
+  `telemetry_identity_paging` switch on, each also shows how many of its
+  sessions are unassigned, `--with-unassigned-sessions` lists only the
+  identities that have some, most first, and the list ends with the total
+  and the `--cursor` for the next page (`--all` reads every page). With the
+  `telemetry_identity_hints` switch on, each also shows a `hint`: the
+  e-mails its sessions sent that matched no account.
+- `agnes admin telemetry claims <identity-id>`: what the identity's
+  telemetry from the last 7 days says about who sent it (needs the same
+  switch).
+- `agnes admin sessions list --identity <identity-id>`: that identity's
+  sessions.
 - `agnes admin telemetry assign <identity-id> <e-mail or user id>` and
   `agnes admin telemetry unassign <identity-id>`.
 - `agnes admin telemetry required [--stale-after-days N]`: the members of
@@ -1411,9 +1459,27 @@ days. It says what it cannot see and never claims that nothing was lost. See
   in the section above (needs the `quiet_telemetry` switch).
 - `agnes admin telemetry health [--window 1h|24h|7d|30d] [--json]`: the same
   as the Telemetry health page (needs the `telemetry_health` switch).
+- `agnes admin telemetry worker-load [--window 15m|1h|6h|24h] [--limit N]
+  [--json]`: which routes use the server's CPU and how loaded each server
+  process is (needs the `worker_load_metrics` switch; see below).
 
 The same actions are in the admin API under `/api/admin/telemetry/ingest`,
-`/api/admin/telemetry/identities`, `/api/admin/telemetry/quiet` and `/api/admin/telemetry/health`.
+`/api/admin/telemetry/identities`, `/api/admin/telemetry/quiet`,
+`/api/admin/telemetry/health` and `/api/admin/telemetry/worker-load`.
+
+### What is the server busy with?
+
+When the server is slow and you need to know which requests cost it the most,
+turn on the `worker_load_metrics` switch in
+[Instance settings](/admin/server-config). From then on every server process
+records, once a minute, how many requests each route served, how long they
+took and how much processor time they used, how late its event loop ran, and
+how long requests waited for a database connection. It keeps seven days.
+`agnes admin telemetry worker-load` lists the routes by processor time and one
+line per server process; the `admin_telemetry_worker_load` tool returns the
+same. Nothing about who called or what was sent is stored, only route
+templates and numbers. Turn the switch off again when you are done: while it
+is off nothing is measured. It needs a Postgres-backed instance.
 
 ## After setup: keep an eye on things
 
@@ -1431,6 +1497,13 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   person's session could reach at that moment. A session someone starts with
   their own default agent writes no entry while that agent is not limited in
   any way.
+  On the Copilot chat engine, a tool call chat refuses before it runs
+  writes a `chat.tool_denied` entry with the conversation, the tool and why
+  it was refused (for example not authorized for the session, or blocked by
+  a plugin hook), never the call's arguments. One turn writes at most 100
+  such entries; the run's `tool_denials` count keeps the full number. Filter
+  the action `chat.tool_denied` to count refusals per day, or run
+  `agnes admin activity --action chat.tool_denied --since 24h`.
 - [Telemetry](/admin/telemetry): tool, skill and agent use, query activity
   and AI cost. Pick a time window, search the events, or narrow them by
   user, tool, source and event type; each filter shows how many events it
@@ -1546,6 +1619,10 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   must also hold inside its Topics, weighted by the conversations an item reached, so a place isn't flagged
   only because items reach its harder Topics more often. This is not a measure of effect,
   since who an item reaches isn't random, but it is where to look for an item that is wrong or out of date.
+  With **Compare only conversations people started** on, both sides count only conversations a person
+  started that ran at least one turn. Scheduled, delegated and API runs and notification feeds are left
+  out, because they reach different items, or none, and succeed at different rates for reasons unrelated
+  to memory. The note under "Is it helping" says so.
   The reviewer table and the Approved number count what a person decided apart from what was approved or
   closed automatically. Memory domains are shared with groups on
   [Access](/admin/access) and created, renamed, deleted and restored with

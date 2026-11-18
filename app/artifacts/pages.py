@@ -681,7 +681,7 @@ def _ai_section(instructions: str) -> str:
     )
 
 
-def _gate_script(share_id: str, sign_in_url: str = "") -> str:
+def _gate_script(share_id: str, sign_in_url: str = "", passage_cookie: str = "") -> str:
     """The gate pages' one script tag (``/_static/gate.js``): in a browser
     it continues into ``sign_in_url`` (empty on the unlock page, which has
     nowhere to go).
@@ -690,11 +690,12 @@ def _gate_script(share_id: str, sign_in_url: str = "") -> str:
     return (
         '<script src="/_static/gate.js"'
         f' data-share="{html.escape(share, quote=True)}"'
-        f' data-sign-in="{html.escape(sign_in_url, quote=True)}"></script>'
+        f' data-sign-in="{html.escape(sign_in_url, quote=True)}"'
+        f' data-passage-cookie="{html.escape(passage_cookie, quote=True)}"></script>'
     )
 
 
-def sign_in_page(share_id: str, *, sign_in_url: str, instructions: str) -> str:
+def sign_in_page(share_id: str, *, sign_in_url: str, instructions: str, passage_cookie: str = "") -> str:
     """The ``401`` page every HTML client gets for an instance-only artifact.
 
     With JavaScript (a person's browser) ``gate.js`` continues straight into
@@ -712,7 +713,7 @@ def sign_in_page(share_id: str, *, sign_in_url: str, instructions: str) -> str:
 <h1>Sign in to read this artifact</h1>
 <p>This artifact is shared with signed-in members of this Agnes instance.</p>
 <a class="btn btn-primary btn-wide" href="{html.escape(sign_in_url, quote=True)}">Sign in</a>
-{_gate_script(share_id, sign_in_url)}
+{_gate_script(share_id, sign_in_url, passage_cookie)}
 </div>
 {_ai_section(instructions)}
 </div>""",
@@ -1314,6 +1315,7 @@ def status_bar_script_tag(
     expiry_warning_days: int = 14,
     draft_mode: str = "badge",
     connect_base: str | None = None,
+    markdown_url: str | None = None,
 ) -> str:
     """The status-bar tag (design spec §2), appended like the reader menu.
 
@@ -1355,6 +1357,8 @@ def status_bar_script_tag(
         attrs.append(("data-support-url", support_url))
     if connect_base:
         attrs.append(("data-connect-base", connect_base))
+    if markdown_url:
+        attrs.append(("data-markdown-url", markdown_url))
     rendered = "".join(_html_attr(name, str(value)) for name, value in attrs)
     return f'<script src="/_static/status-bar.js"{rendered}></script>'
 
@@ -1479,6 +1483,10 @@ def embed_player_page(ref: EmbedRef) -> str:
 def read_notice_script_tag(*, named: bool = False) -> str:
     attr = ' data-named="1"' if named else ""
     return f'<script src="/_static/read-notice.js"{attr}></script>'
+
+
+def passage_script_tag() -> str:
+    return '<script src="/_static/passage.js"></script>'
 
 
 def engagement_script_tag(
@@ -1691,6 +1699,17 @@ def presence_script_tag(share_id: str, *, token: str) -> str:
     )
 
 
+def version_watch_script_tag(share_id: str, *, token: str, ttl_s: int, version: int | None, screen: bool) -> str:
+    version_text = str(int(version)) if version is not None else ""
+    return (
+        '<script src="/_static/version-watch.js"'
+        f"{_html_attr('data-share', share_id)}"
+        f"{_html_attr('data-watch-token', token)}"
+        f"{_html_attr('data-watch-token-ttl', str(int(ttl_s)))}"
+        f"{_html_attr('data-version', version_text)}" + (' data-screen="1"' if screen else "") + "></script>"
+    )
+
+
 def live_data_script_tag(
     share_id: str,
     token: str,
@@ -1699,6 +1718,7 @@ def live_data_script_tag(
     ttl_s: int | None = None,
     form_responses: bool = False,
     version: int | None = None,
+    screen: bool = False,
 ) -> str:
     """The live-data helper tag (wave 2 §2.3), appended like the menu above.
 
@@ -1725,6 +1745,7 @@ def live_data_script_tag(
         + (' data-public-snapshot="1"' if public_snapshot else "")
         + (' data-form-responses="1"' if form_responses else "")
         + (f' data-version="{html.escape(version_text, quote=True)}"' if form_responses and version is not None else "")
+        + (' data-screen="1"' if screen else "")
         + "></script>"
     )
 
@@ -1742,6 +1763,7 @@ def unlock_page(
     base_url: str = "",
     instructions: str = "",
     next_path: str = "",
+    passage_cookie: str = "",
 ) -> str:
     """The password form for a locked artifact (spec §8.3).
 
@@ -1776,7 +1798,7 @@ def unlock_page(
 {error_html}
 </form>
 <p class="hint">Don’t have it? Ask the person who shared this link.</p>
-{_gate_script(share_id)}
+{_gate_script(share_id, "", passage_cookie)}
 </div>
 {_ai_section(instructions)}
 </div>
@@ -2696,7 +2718,8 @@ def guest_reader_page(
     version: int | None,
     latest_version: int | None,
     status: str,
-    expires_at: str | None,
+    link_ends_at: str | None,
+    valid_until: dict | None,
     owner_name: str,
     updated_at: object,
     contents: list[dict],
@@ -2708,6 +2731,7 @@ def guest_reader_page(
     markdown_url: str,
     copy_url: str,
     xlsx_url: str | None = None,
+    passage_url: str | None = None,
     theme: str = "blue",
     look_next: bool = False,
     theme_head: str = "",
@@ -2715,6 +2739,7 @@ def guest_reader_page(
     embeds: bool = False,
     guest: GuestIdentity | None = None,
     signed_in_comments_url: str | None = None,
+    tail: str = "",
 ) -> str:
     shown = f"{title} › {page_title}" if page_title else title
     label, tone = _GUEST_STATUS.get(status, (status.replace("_", " ").capitalize(), "draft"))
@@ -2737,10 +2762,16 @@ def guest_reader_page(
             f"You're reading Version {int(version or 0)}.</strong> The latest is Version {int(latest_version or 0)}. "
             f'<a href="{html.escape(latest, quote=True)}">Read the latest</a></span></div>'
         )
-    elif expires_at:
+    if link_ends_at:
         notices.append(
-            f'<div class="gr-notice" role="note">{_guest_icon("warn")}<span><strong>'
-            f"Available until {_guest_date(expires_at)}.</strong> After that this link may stop working.</span></div>"
+            f'<div class="gr-notice gr-notice--info" role="note">{_guest_icon("info")}<span><strong>'
+            f"This link stops working on {_guest_date(link_ends_at)}.</strong></span></div>"
+        )
+    if valid_until:
+        headline = "This may be out of date." if valid_until.get("ended") else "This is due for review soon."
+        notices.append(
+            f'<div class="gr-notice" role="note">{_guest_icon("warn")}<span><strong>{headline}</strong> '
+            f"Valid until {_guest_date(valid_until.get('date'))}. Check with its owner before relying on it.</span></div>"
         )
     show_present = presentable and "present" not in hidden
     show_comments = "comment" not in hidden
@@ -2818,8 +2849,9 @@ def guest_reader_page(
             f"{html.escape(guest.label)}</span>" + guest_sign_out_form(share_id, guest.csrf_token, "gr-btn")
         )
         byline = byline.replace("</span>", " · reads are recorded</span>", 1)
+    passage_attr = f' data-passage-url="{html.escape(passage_url, quote=True)}"' if passage_url else ""
     body = f"""<div class="gr" data-share="{html.escape(share_id, quote=True)}"
- data-copy-url="{html.escape(copy_url, quote=True)}" data-title="{html.escape(page_title or title, quote=True)}">
+ data-copy-url="{html.escape(copy_url, quote=True)}"{passage_attr} data-title="{html.escape(page_title or title, quote=True)}">
 <header class="gr-bar">
 <div class="gr-left">
 {_guest_brand_mark()}
@@ -2842,7 +2874,7 @@ def guest_reader_page(
 <p class="gr-toast" id="gr-toast" role="status" hidden></p>
 </div>
 <script src="/_static/when.js"></script>
-<script src="/_static/guest-reader.js"></script>{_GUEST_EMBED_PLAYER if embeds else ""}"""
+<script src="/_static/guest-reader.js"></script>{_GUEST_EMBED_PLAYER if embeds else ""}{tail}"""
     return (
         _app_head(shown, theme=theme, look_next=look_next, theme_head_html=theme_head, head_prefix=head_prefix)
         + "</head>\n<body>\n"

@@ -8,6 +8,17 @@ export function viaSuffix(
 }
 
 export function reporterName(row: IssueQueueRow): string {
-  const who = row.external_reporter?.name || row.created_by_email || row.created_by || '—'
+  const who =
+    row.external_reporter?.name ||
+    row.created_by_name ||
+    row.created_by_email ||
+    row.created_by ||
+    '—'
   return who + viaSuffix(row.via)
+}
+
+export function reporterEmail(row: IssueQueueRow): string | undefined {
+  return !row.external_reporter?.name && row.created_by_name
+    ? (row.created_by_email ?? undefined)
+    : undefined
 }

@@ -1,6 +1,6 @@
 ---
 name: artifact-publisher
-description: Publish HTML/Markdown documents to Agnes Artifacts — a self-contained document service with a stable reader-host link, versions, Reader/Commenter/Editor roles, sharing with groups or named people, public links, comments, HTML/Markdown Pages with their own reader links, published Spaces with authored or generated index homepages, atomic curation, explicit agent content editing grants and design systems. Use when the user wants to share a document, report, diagram or dashboard as a link, publish a new version, change who can open it, or apply a design system — including when the artifact should contain a chart, dashboard, map, 3D visual, data table, network diagram, or formula.
+description: Publish HTML/Markdown documents to Agnes Artifacts — a self-contained document service with a stable reader-host link, versions, Reader/Commenter/Editor roles, sharing with groups or named people, public links, comments, HTML/Markdown Pages with their own reader links, published Spaces with authored or generated index homepages, atomic curation, explicit agent content editing grants and design systems. Use when the user asks for a dashboard or report (an artifact, not a hosted data app, unless they ask for an app), or wants to share a document, report, diagram or dashboard as a link, publish a new version, change who can open it, or apply a design system — including when the artifact should contain a chart, dashboard, map, 3D visual, data table, network diagram, or formula. Also use to change text, a sentence, a number, a name or a link label in an existing artifact without touching its look.
 ---
 
 # Agnes Artifacts
@@ -15,6 +15,79 @@ Content stays on the instance unless the owner makes a public link.
 The feature is off by default. If every call answers `501
 requires_postgres_backend`, or the tools report Artifacts as unavailable,
 tell the user Artifacts is not turned on for this instance; do not retry.
+
+## Artifact or data app?
+
+A dashboard or a report is an artifact by default, with live data queries
+(skill `artifact-live-data`) when the numbers must stay current. A hosted data
+app runs its own container and costs many times more. Build a data app only
+when the person asks for an app, or the need is something an artifact cannot
+do: its own code or backend, a multi-step workflow, writing its own stored
+records, or input that must be saved. When unsure, build the artifact, and
+mention that an app is possible only if one clearly fits.
+
+## Edit an existing artifact (change words or numbers)
+
+When the person wants a sentence, a number, a name or a link label changed
+in an artifact that already exists, and not its look, use `artifact_edit`
+(CLI `agnes artifact edit`) instead of the update recipe in **Versions**. It
+is available only while the instance has artifact edits turned on (the tool
+is listed).
+
+1. `artifact_outline(id)` (CLI `agnes artifact outline ID`) lists the head
+   version; pass `version=N` for another one, and the answer's `version` is
+   the one listed. Each span has an `id`, its `text`, a `path` (such as
+   `body > div.card > p`), the nearest `heading`, and for repeated text
+   `duplicates`, `occurrence`, `before` and `after`: use them to pick the
+   right one of two identical spans ("the one below the box"). While
+   `has_more` is true, pass `next_cursor` as `cursor` with the same
+   `version`.
+2. `artifact_edit` with the newest version as `base_version` and the
+   version whose page you edit as `from_version` (left out, the newest).
+   Each item of `ops` is exactly one of the operations in the tool's
+   schema; a refusal names the fields that operation takes and gives one
+   valid example:
+
+```python
+artifact_edit(
+    id, base_version=7,
+    ops=[
+        {"op": "replace_text", "span": "s14_3f2a9c0d1b7e", "new": "Q3 revenue: $4.3M"},
+        {"op": "replace_text", "old": "EMEA grew 4%", "new": "EMEA grew 6%"},
+    ],
+    idempotency_key="fix-q3-revenue",
+)
+```
+
+   CLI: `agnes artifact edit ID --base-version N --span ID --span-new TEXT`.
+3. Quote the receipt's `summary` verbatim; do not paraphrase it and claim
+   nothing beyond the receipt. Never say the design was kept or verified.
+   When `pinned_head` is set, readers still see that version; say so.
+4. When `artifact_render` is listed, render the published version
+   (`artifact_render(artifact_id=id, version=<published_version>)`, CLI
+   `agnes render ID --version N`) and look at the screenshots.
+5. Report the render `outcome` and every error it lists, verbatim. When no
+   render ran, say the look was not checked.
+
+- Prefer span ids from the outline; with `old`, the text must match once
+  inside one element's text. On `text_ambiguous` add surrounding words from
+  the listed candidates; on `text_not_found` read its `reason`
+  (`source_form`: send the text decoded, `&` rather than `&amp;`;
+  `crosses_markup`: split it per element; `not_editable_here`: the text is in
+  a script, style, attribute, title or SVG and cannot be changed this way).
+  `span_not_found` means the span id belongs to another version: read the
+  outline of `from_version` again.
+- When the person wants an older version's look with corrected text (for
+  example "take version 30 and change the numbers"), edit it directly:
+  `artifact_edit(id, base_version=<newest>, from_version=30, ops=[...])`
+  publishes a new version built from version 30's page. No restore step.
+- On any refusal (`companion_conflict`, `document_not_editable`,
+  `text_not_found` you cannot resolve, `unsupported_op`) stop and tell the
+  person what was refused. Never fall back to rewriting the whole page with
+  `artifact_update` on your own: that is what changes the design, so it
+  needs the person's explicit agreement.
+
+Composed artifacts take more operations: **Versions**, `references/composed.md`.
 
 ## What to read, and when
 
@@ -215,9 +288,14 @@ Policy blocks every external host:
   upload images, video and audio as artifact assets and use their
   `agnes-asset:` markers instead (`references/knowledge-spaces.md`); the
   CSP allows that artifact's own asset path.
-- Fonts: prefer the bundled families —
-  `<link rel="stylesheet" href="/_static/fonts/fonts.css">` gives Archivo, Crimson Pro, DM Sans, IBM Plex Mono, IBM Plex Sans, Inter, JetBrains Mono, Lato, Lora, Manrope, Merriweather, Montserrat, Nunito, Open Sans, Playfair Display, Poppins, Raleway, Roboto, Source Sans 3, Source Serif 4 and Work Sans. External font stylesheets (Google
-  Fonts) do not load.
+- Fonts are local. `<link rel="stylesheet" href="/_static/fonts/fonts.css">`
+  loads the families Agnes bundles, served from the reader host: Archivo, Crimson Pro, IBM Plex Mono, IBM Plex Sans, Inter, JetBrains Mono, Manrope, Nunito and Source Serif 4 on
+  every instance, plus DM Sans, Lato, Lora, Merriweather, Montserrat, Open Sans, Playfair Display, Poppins, Raleway, Roboto, Source Sans 3 and Work Sans where the instance has the browser editor on.
+  Use them by their family name, for example `font-family: 'Inter', sans-serif`.
+  Any other font goes in as a `data:` URI `@font-face`. External font
+  stylesheets (Google Fonts or any other host) never load: the reader blocks
+  them so a reader's IP address is not sent to a third party, and a design
+  system that lists one is refused.
 - No `fetch()` to other hosts, no storage (`localStorage`, cookies), no
   workers, no forms that submit to a server (a form only calls `Agnes.respond`, see *Feedback form*), no iframes of your own
   (to embed a video, a design or a Google file use the link marker below).
@@ -419,51 +497,8 @@ That exception gives no settings or sharing authority; see
 `references/knowledge-spaces.md`. Otherwise post a document comment (it may
 carry the complete suggested text) — see `artifact-collaboration`.
 
-**Changing only text on an HTML artifact (artifact edit).** When the
-person asks to correct words, numbers or names on an HTML artifact and not
-its look, use `artifact_edit` (CLI `agnes artifact edit`) instead of the
-update recipe below. It is available only while the instance has artifact
-edits turned on (the tool is listed). First list the editable text of the
-version you will edit with `artifact_outline(id, version=N)` (CLI
-`agnes artifact outline ID --version N`): the spans are in `data`, each with
-an `id` and the text exactly as a reader sees it; while `has_more` is true,
-pass `next_cursor` as `cursor` for the next page. Send the newest version as
-`base_version`, and the version whose page you edit as `from_version`
-(left out, the newest):
-
-```python
-artifact_edit(
-    id, base_version=7,
-    ops=[
-        {"op": "replace_text", "span": "s14_3f2a9c0d1b7e", "new": "Q3 revenue: $4.3M"},
-        {"op": "replace_text", "old": "EMEA grew 4%", "new": "EMEA grew 6%"},
-    ],
-    idempotency_key="fix-q3-revenue",
-)
-```
-
-- Prefer span ids from the outline; with `old`, the text must match once
-  inside one element's text. On `text_ambiguous` add surrounding words from
-  the listed candidates; on `text_not_found` read its `reason`
-  (`source_form`: send the text decoded, `&` rather than `&amp;`;
-  `crosses_markup`: split it per element; `not_editable_here`: the text is in
-  a script, style, attribute, title or SVG and cannot be changed this way).
-  `span_not_found` means the span id belongs to another version: read the
-  outline of `from_version` again.
-- When the person wants an older version's look with corrected text (for
-  example "take version 30 and change the numbers"), edit it directly:
-  `artifact_edit(id, base_version=<newest>, from_version=30, ops=[...])`
-  publishes a new version built from version 30's page. No restore step.
-- On any refusal (`companion_conflict`, `document_not_editable`,
-  `text_not_found` you cannot resolve, `unsupported_op`) stop and tell the
-  person what was refused. Never fall back to rewriting the whole page with
-  `artifact_update` on your own: that is what changes the design, so it
-  needs the person's explicit agreement.
-- Report the server's `receipt` and claim nothing beyond it: the version
-  published and the version it was built from, `markup_unchanged`,
-  `text_changes`, and its `notice` (how the page looks was not checked).
-  Never say the design was kept or verified. When `pinned_head` is set,
-  readers still see that version; say so.
+**Changing only text on an HTML artifact (artifact edit):** see **Edit an
+existing artifact** at the top of this file.
 
 **Composed artifacts.** When the instance has artifact edits on, publish a
 new HTML artifact whose words, numbers or look will change later as parts

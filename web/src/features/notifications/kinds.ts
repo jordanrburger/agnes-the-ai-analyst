@@ -54,6 +54,11 @@ const KINDS: Record<string, KindStyle> = {
     tone: 'neutral',
   },
   service_problem: { label: 'Service problem', glyph: 'connection', tone: 'neutral' },
+  telemetry_identities_unowned: {
+    label: 'Telemetry identities',
+    glyph: 'connection',
+    tone: 'neutral',
+  },
   issue_support_reply: { label: 'Your report', glyph: 'flag', tone: 'neutral' },
   issue_participant: { label: 'Participant', glyph: 'flag', tone: 'neutral' },
   issue_awaiting_reply: { label: 'Waiting for your reply', glyph: 'flag', tone: 'neutral' },
@@ -73,6 +78,7 @@ const KINDS: Record<string, KindStyle> = {
   memory_capture: { label: 'What Agnes remembers', glyph: 'memory', tone: 'memory' },
   memory_curator: { label: 'Memory review', glyph: 'memory', tone: 'memory' },
   memory_curator_role: { label: 'Memory review', glyph: 'memory', tone: 'memory' },
+  memory_question_ask: { label: 'Question you may know', glyph: 'memory', tone: 'memory' },
   memory_sensitive_archive: { label: 'What Agnes remembers', glyph: 'memory', tone: 'memory' },
   decision_confirmation_requested: {
     label: 'Decision waiting for your confirmation',

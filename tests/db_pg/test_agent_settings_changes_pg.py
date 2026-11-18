@@ -114,7 +114,13 @@ def test_critical_change_waits_for_the_owner_even_in_their_turn(settings_world):
     proposed = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"action_policy": {"tool-send": {}}}})
     assert proposed.status_code == 201, proposed.text
     assert proposed.json()["status"] == "pending" and proposed.json()["critical"] is True
-    declined = world.client.post(f"{PATH}/{proposed.json()['id']}/decline", headers=_auth(world.owner))
+    from src.repositories import agent_action_policy_repo
+
+    agent_action_policy_repo().replace(world.agent_id, {"tool-send": {}}, "owner1")
+    cleared = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"action_policy": {"tool-send": None}}})
+    assert cleared.status_code == 201, cleared.text
+    assert cleared.json()["status"] == "pending" and cleared.json()["critical"] is True
+    declined = world.client.post(f"{PATH}/{cleared.json()['id']}/decline", headers=_auth(world.owner))
     assert declined.status_code == 200 and declined.json()["status"] == "declined"
 
 
@@ -344,6 +350,21 @@ def test_the_owner_reviews_proposals_from_a_terminal_but_only_a_full_token_confi
     assert world.client.post(f"{PATH}/{second['id']}/decline", headers=stack).json()["status"] == "declined"
     assert world.client.post(f"{PATH}/{first['id']}/confirm", headers=full).json()["status"] == "applied"
     assert _agent(world)["system_prompt"] == "Chase late invoices."
+    from src.repositories import agents_repo
+
+    agents_repo().update(world.agent_id, token_budget_monthly=500_000)
+    raised = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"token_budget_monthly": 900_000}})
+    assert raised.status_code == 201, raised.text
+    raised = raised.json()
+    assert raised["status"] == "pending" and raised["critical"] is True, raised
+    refused = world.client.post(f"{PATH}/{raised['id']}/confirm", headers=full)
+    assert refused.status_code == 403 and refused.json()["detail"]["code"] == "interactive_session_required"
+    assert world.client.post(f"{PATH}/{raised['id']}/confirm", headers=_auth(world.owner)).status_code == 200
+    lowered = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"token_budget_monthly": 100_000}}).json()
+    assert lowered["status"] == "applied"
+    widening_undo = world.client.post(f"{PATH}/{lowered['id']}/undo", headers=full)
+    assert widening_undo.status_code == 403, widening_undo.text
+    assert world.client.post(f"{PATH}/{first['id']}/undo", headers=full).json()["status"] == "undone"
 
 
 def test_without_the_parity_switch_a_personal_token_cannot_confirm(settings_world):
@@ -452,3 +473,130 @@ def test_a_proposed_own_is_stored_as_the_computer_it_ended_on(settings_world, mo
     assigned = computers_repo().assignment(world.agent_id)["computer_id"]
     assert agent_settings_changes_repo().get(proposed["id"])["patch"]["values"]["computer"] == assigned
     assert [(c["before"], c["after"]) for c in confirmed.json()["changes"]] == [("None", "Biller")]
+
+
+SCHEDULE = {"name": "Morning", "schedule_local": "daily 09:00", "prompt": "Check invoices.", "enabled": True}
+
+
+def _at_level(world, level: str):
+    from src.repositories import user_preferences_repo
+
+    world.flags["approval_levels"] = True
+    world.flags["settings_follow_approval_level"] = True
+    user_preferences_repo().set_approval_level("owner1", level)
+
+
+@pytest.mark.parametrize(
+    ("level", "tone", "schedule"),
+    [("ask", "pending", "pending"), ("except_critical", "applied", "pending"), ("everything", "applied", "applied")],
+)
+def test_a_change_in_the_owners_turn_follows_their_approval_level(settings_world, level, tone, schedule):
+    world = settings_world
+    _at_level(world, level)
+    toned = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"tone": "formal"}}).json()
+    routine = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"schedules": [SCHEDULE]}}).json()
+    assert (toned["status"], routine["status"]) == (tone, schedule)
+    assert routine["critical"] is True
+    assert (toned["reason"] is not None) == (tone == "pending")
+
+
+def test_some_changes_always_wait_for_the_owner_even_at_everything(settings_world):
+    world = settings_world
+    _at_level(world, "everything")
+    for patch in (
+        {"lifecycle": "delete"},
+        {"my_approval_level": "everything"},
+        {"unattended_tools": ["agnes:report_issue"]},
+    ):
+        body = _chat(world, _live_turn(world), "post", PATH, json={"patch": patch}).json()
+        assert body.get("status") == "pending", (patch, body)
+        assert body["reason"], patch
+    assert _agent(world)["deleted_at"] is None
+
+
+def test_the_always_ask_list_covers_sharing_with_everyone_and_removing_every_limit():
+    from app.api import agent_settings_level as level
+
+    held = {"action_policy": {"t": {}}, "sharing": ["g1"], "unattended_tools": ["a"], "my_approval_level": "ask"}
+    assert level.always_asks({"sharing": ["g1", "everyone"]}, held)
+    assert level.always_asks({"action_policy": {}}, held)
+    assert not level.always_asks({"action_policy": {}}, {**held, "action_policy": {}})
+    assert not level.always_asks({"sharing": []}, held)
+    assert not level.always_asks({"unattended_tools": []}, held)
+    assert not level.always_asks({"my_approval_level": "ask"}, {**held, "my_approval_level": "everything"})
+    assert level.waits({"triggers": {}}, held, "everything", True) == level.BROWSER_ONLY
+
+
+def test_changing_a_check_that_is_set_waits_for_the_owner(settings_world):
+    world = settings_world
+    _at_level(world, "except_critical")
+    first = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"check_before": "deletes"}}).json()
+    assert first["status"] == "applied"
+    looser = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"check_before": "outside"}}).json()
+    assert looser["status"] == "pending" and looser["critical"] is True
+    assert "deleting" in _agent(world)["system_prompt"]
+
+
+def test_turning_a_routine_off_applies_at_once_and_only_the_browser_confirms_a_new_one(settings_world):
+    world = settings_world
+    _at_level(world, "everything")
+    _chat(world, _live_turn(world), "post", PATH, json={"patch": {"schedules": [SCHEDULE]}})
+    _at_level(world, "except_critical")
+    paused = _chat(
+        world, _live_turn(world), "post", PATH, json={"patch": {"schedules": [{**SCHEDULE, "enabled": False}]}}
+    )
+    assert paused.json()["status"] == "applied", paused.text
+    world.flags["agent_surface_parity"] = True
+    later = {**SCHEDULE, "schedule_local": "daily 10:00"}
+    proposed = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"schedules": [later]}}).json()
+    assert proposed["status"] == "pending"
+    by_token = world.client.post(f"{PATH}/{proposed['id']}/confirm", headers=_person_token(world, "all"))
+    assert by_token.status_code == 403 and by_token.json()["detail"]["code"] == "schedule_needs_browser"
+    confirmed = world.client.post(f"{PATH}/{proposed['id']}/confirm", headers=_auth(world.owner))
+    assert confirmed.status_code == 200 and confirmed.json()["status"] == "applied"
+
+
+def test_an_instant_share_from_chat_needs_the_persons_own_agent(settings_world):
+    from app.chat import share_request
+    from tests.db_pg.test_agent_schedule_proposals_pg import GRANTEE
+
+    world = settings_world
+    world.flags["chat_artifact_sharing"] = True
+    world.flags["settings_follow_approval_level"] = True
+    tool, args = "mcp__agnes__artifact_share", {"artifact_id": "a1", "users": ["pavel@example.com"]}
+    own = _live_turn(world)
+    shared = _live_turn(world, email=GRANTEE, user_id="grantee1")
+    assert share_request.grant(tool, args, OWNER, own.id, world.agent_id) == share_request.GRANT_KEY
+    assert share_request.grant(tool, args, GRANTEE, shared.id, world.agent_id) is None
+    world.flags["settings_follow_approval_level"] = False
+    assert share_request.grant(tool, args, GRANTEE, shared.id, world.agent_id) == share_request.GRANT_KEY
+
+
+def test_a_confirmed_own_setup_change_keeps_the_version_my_settings_undo_restores(settings_world):
+    from src.repositories import agent_settings_versions_repo, agents_repo
+
+    world = settings_world
+    agents_repo().update(world.agent_id, tone="friendly")
+    _at_level(world, "ask")
+    proposed = _chat(world, _live_turn(world), "patch", "/api/v1/own-settings", json={"tone": "formal"})
+    assert proposed.status_code == 202, proposed.text
+    confirmed = world.client.post(f"{PATH}/{proposed.json()['id']}/confirm", headers=_auth(world.owner))
+    assert confirmed.status_code == 200, confirmed.text
+    assert _agent(world)["tone"] == "formal"
+    assert agent_settings_versions_repo().get_latest(world.agent_id)["snapshot"]["tone"] == "friendly"
+
+
+def test_own_setup_keeps_the_check_line_and_a_routine_delete_follows_the_level(settings_world):
+    from src.repositories import agent_schedules_repo
+
+    world = settings_world
+    _at_level(world, "everything")
+    _chat(world, _live_turn(world), "post", PATH, json={"patch": {"check_before": "deletes", "schedules": [SCHEDULE]}})
+    _at_level(world, "except_critical")
+    rewritten = _chat(world, _live_turn(world), "patch", "/api/v1/own-settings", json={"instructions": "Be brief."})
+    assert rewritten.status_code == 200, rewritten.text
+    assert "deleting anything" in _agent(world)["system_prompt"]
+    _at_level(world, "ask")
+    deleting = _chat(world, _live_turn(world), "delete", "/api/v1/own-schedules/Morning")
+    assert deleting.status_code == 202 and deleting.json()["status"] == "pending"
+    assert [row["name"] for row in agent_schedules_repo().list_for_agent(world.agent_id)] == ["Morning"]
