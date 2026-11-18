@@ -3014,6 +3014,8 @@ async def update_mcp_tool(
             raise HTTPException(status_code=404, detail="mcp_source_not_found")
 
     merged = _merge_tool_patch(existing, payload)
+    if "mutating" in payload.model_fields_set:
+        merged["admin_read_only"] = not merged["mutating"]
     if merged["exposed_name"] != existing.get("exposed_name"):
         _refuse_reserved_tool_name(merged["exposed_name"])
     if (

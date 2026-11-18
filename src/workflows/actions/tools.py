@@ -33,11 +33,13 @@ def schema_digest(schema: Any) -> str:
 
 
 def tool_pin(source_id: str, tool: str, row: Mapping[str, Any]) -> dict[str, Any]:
+    from src.workflows.rights import marked_read_only
+
     return {
         "source_id": source_id,
         "tool": tool,
         "schema_digest": schema_digest(row.get("input_schema")),
-        "mutating": bool(row.get("mutating")),
+        "mutating": not marked_read_only(row),
     }
 
 
@@ -53,8 +55,7 @@ def current_tool(source_id: str, tool: str) -> dict[str, Any]:
 
 
 def _check_arguments(arguments: Mapping[str, Any], schema: Any) -> None:
-    from jsonschema import Draft202012Validator
-    from jsonschema.exceptions import SchemaError
+    from src.schema_evaluation import EvaluatorUnavailable, evaluate
 
     size = len(json.dumps(arguments, separators=(",", ":"), default=str).encode("utf-8"))
     if size > MAX_ARGUMENT_BYTES:
@@ -62,14 +63,16 @@ def _check_arguments(arguments: Mapping[str, Any], schema: Any) -> None:
     if not isinstance(schema, Mapping) or not schema:
         return
     try:
-        errors = sorted(Draft202012Validator(dict(schema)).iter_errors(dict(arguments)), key=str)
-    except SchemaError:
-        return
-    if errors:
-        first = errors[0]
-        where = ".".join(str(p) for p in first.absolute_path) or "(arguments)"
+        verdict = evaluate(dict(arguments), dict(schema))
+    except EvaluatorUnavailable as exc:
+        raise ActionBlocked(
+            f"the tool's input could not be checked against its schema now: {exc}", code="schema_check_unavailable"
+        ) from None
+    if verdict.kind == "mismatch":
+        raise ActionRefused(f"the tool's input does not fit its schema: {verdict.message[:300]}", code="invalid_input")
+    if verdict.kind == "unevaluable":
         raise ActionRefused(
-            f"the tool's input does not fit its schema at {where}: {first.message}", code="invalid_input"
+            f"the tool's input schema cannot be checked: {verdict.message[:300]}", code="tool_schema_unevaluable"
         )
 
 
@@ -116,7 +119,7 @@ def _plan(ctx: StepContext) -> tuple[EffectPlan, dict[str, Any], str]:
             code="tool_changed",
         )
     if contract.name == contract_registry.TOOL_READ and pinned.get("mutating"):
-        raise ActionRefused(f"tool {content['tool']} is not marked read-only", code="tool_not_readable")
+        raise ActionRefused(f"tool {content['tool']} is not marked read-only by an admin", code="tool_not_readable")
     arguments = dict(content.get("arguments") or {})
     _check_arguments(arguments, row.get("input_schema"))
     disclosure.enforce(ctx, contract, destinations)
