@@ -462,6 +462,7 @@ SWEEP: dict[str, SweptFlag] = {
     "artifact_reader_version": SweptFlag(("features", "artifact_reader_version")),
     "jobs_retention": SweptFlag(("features", "jobs_retention")),
     "telemetry_identity_hints": SweptFlag(("features", "telemetry_identity_hints")),
+    "telemetry_identity_paging": SweptFlag(("features", "telemetry_identity_paging")),
     "vertex_request_labels": SweptFlag(("features", "vertex_request_labels")),
     "service_accounts_v2": SweptFlag(
         ("features", "service_accounts_v2"),
@@ -508,6 +509,7 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "improvement_review_counts"), inert_while_off=("corporate_memory_v2",)
     ),
     "memory_check_recovery": SweptFlag(("features", "memory_check_recovery"), inert_while_off=("corporate_memory_v2",)),
+    "memory_check_backfill": SweptFlag(("features", "memory_check_backfill"), inert_while_off=("corporate_memory_v2",)),
     "admin_queue_skips_linked_reports": SweptFlag(("features", "admin_queue_skips_linked_reports")),
     "keboola_precision_notice": SweptFlag(("features", "keboola_precision_notice")),
     "native_table_definition_push": SweptFlag(("features", "native_table_definition_push")),
@@ -581,6 +583,9 @@ SWEEP: dict[str, SweptFlag] = {
     "memory_impact_honest_numbers": SweptFlag(
         ("corporate_memory_v2", "impact_honest_numbers"), inert_while_off=("corporate_memory_v2",)
     ),
+    "memory_impact_interactive_only": SweptFlag(
+        ("corporate_memory_v2", "impact_interactive_only"), inert_while_off=("corporate_memory_v2",)
+    ),
     "memory_question_routing": SweptFlag(
         ("corporate_memory_v2", "question_routing"), inert_while_off=("corporate_memory_v2",)
     ),
@@ -645,6 +650,10 @@ SWEEP: dict[str, SweptFlag] = {
     "telemetry_health": SweptFlag(
         ("features", "telemetry_health"),
         (StatusProbe("admin", "/api/admin/telemetry/health", (404,), (200,)),),
+    ),
+    "worker_load_metrics": SweptFlag(
+        ("features", "worker_load_metrics"),
+        (StatusProbe("admin", "/api/admin/telemetry/worker-load", (404,), (200,)),),
     ),
     "report_actions": SweptFlag(("features", "report_actions_enabled")),
     "watch_channel_edit": SweptFlag(("features", "watch_channel_edit")),

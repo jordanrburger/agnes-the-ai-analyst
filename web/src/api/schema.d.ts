@@ -7775,6 +7775,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/telemetry/worker-load": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["worker_load_report_api_admin_telemetry_worker_load_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/ui-previews/{key}/feedback": {
         parameters: {
             query?: never;
@@ -29861,6 +29877,7 @@ export interface components {
             last_seen_at: string;
             reowned_sessions: number;
             sessions: number;
+            unassigned_sessions?: number | null;
             user_email: string | null;
             user_id: string | null;
             value: string;
@@ -31525,6 +31542,8 @@ export interface components {
         };
         ClientIdentityList: {
             identities: components["schemas"]["ClientIdentityRow"][];
+            next_cursor?: string | null;
+            total?: number | null;
         };
         ClientIdentityRow: {
             assigned_at: string | null;
@@ -31537,6 +31556,7 @@ export interface components {
             kind: string;
             last_seen_at: string;
             sessions: number;
+            unassigned_sessions?: number | null;
             user_email: string | null;
             user_id: string | null;
             value: string;
@@ -32688,6 +32708,7 @@ export interface components {
             web_url?: string | null;
         };
         ConversationalAgentRequest: {
+            check_before?: string | null;
             connections?: string[];
             description?: string | null;
             greeting?: string | null;
@@ -36941,6 +36962,7 @@ export interface components {
             corpora: components["schemas"]["CorpusImpactOut"][];
             days: number;
             honest_numbers: boolean;
+            interactive_only: boolean;
             items_delivered: number;
             items_reached: number;
             proposals_applied: number;
@@ -38399,6 +38421,11 @@ export interface components {
                 [key: string]: string;
             };
             window: string;
+        };
+        LoadPeriod: {
+            minutes: number;
+            since: string;
+            until: string;
         };
         LocalMdRequest: {
             content: string;
@@ -43532,6 +43559,18 @@ export interface components {
             estimate: components["schemas"]["RouteCompareEstimate"];
             job_id: string | null;
             started: boolean;
+        };
+        RouteLoad: {
+            cpu_ms_max: number;
+            cpu_ms_mean: number;
+            loop_cpu_ms_sum: number;
+            method: string;
+            requests: number;
+            route: string;
+            thread_cpu_ms_sum: number;
+            wall_ms_max: number;
+            wall_ms_mean: number;
+            wall_ms_sum: number;
         };
         RubricBody: {
             coordinators_group_id?: string | null;
@@ -49372,6 +49411,33 @@ export interface components {
             is_build: boolean;
             sections: components["schemas"]["WhatsNewSectionModel"][];
             version: string;
+        };
+        WorkerLoad: {
+            background_thread_cpu_ms: number;
+            lag_ms_max: number;
+            lag_ms_mean: number;
+            loop_thread_cpu_ms: number;
+            minutes: number;
+            pool_acquires: number;
+            pool_capacity: number;
+            pool_in_use_max: number;
+            pool_timeouts: number;
+            pool_wait_ms_max: number;
+            pool_wait_ms_sum: number;
+            pool_waits: number;
+            process_cpu_ms: number;
+            replica: string;
+            requests: number;
+            route_loop_cpu_ms: number;
+            route_thread_cpu_ms: number;
+            unattributed_cpu_ms: number;
+        };
+        WorkerLoadResponse: {
+            generated_at: string;
+            period: components["schemas"]["LoadPeriod"];
+            routes: components["schemas"]["RouteLoad"][];
+            window: "15m" | "1h" | "6h" | "24h";
+            workers: components["schemas"]["WorkerLoad"][];
         };
         WorkflowActivateBody: {
             acknowledged?: string[];
@@ -75136,7 +75202,9 @@ export interface operations {
         parameters: {
             query?: {
                 unassigned?: boolean;
+                with_unassigned_sessions?: boolean;
                 limit?: number;
+                cursor?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -76041,6 +76109,50 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    worker_load_report_api_admin_telemetry_worker_load_get: {
+        parameters: {
+            query?: {
+                window?: "15m" | "1h" | "6h" | "24h";
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerLoadResponse"];
                 };
             };
             401: {

@@ -2932,7 +2932,7 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Fact extraction",
         "tier": "basic",
-        "help": "Turns on the daily spend cap below. On with no amount set caps nothing.",
+        "help": "Turns on the daily spend cap below. With no amount set the cap is 50 US dollars a day.",
         "control": "toggle",
     },
     "extraction.facts.daily_spend_cap_usd": {
@@ -2941,8 +2941,8 @@ FIELDS: dict[str, _Field] = {
         "group": "Fact extraction",
         "tier": "basic",
         "unit": "USD",
-        "help": "Most fact extraction may spend in one UTC day. At this amount it stops "
-        "until the next day or until you raise it.",
+        "help": "Most fact extraction may spend in one UTC day; 50 when unset, 0 for no cap. At this "
+        "amount it stops until the next day or until you raise it.",
     },
     "extraction.facts.table_parts_enabled": {
         "label": "Read long tables in parts",
@@ -4250,6 +4250,15 @@ FIELDS: dict[str, _Field] = {
         "start where telemetry is off and not required.",
         "control": "toggle",
     },
+    "features.worker_load_metrics": {
+        "label": "Measure API worker load",
+        "area": "server",
+        "group": "Observability",
+        "tier": "advanced",
+        "help": "Records per minute what each route costs every server process in requests, wall time and CPU, "
+        "the event-loop lag and the wait for a database connection, and keeps seven days of it.",
+        "control": "toggle",
+    },
     "features.telemetry_health": {
         "label": "Show session telemetry health",
         "area": "privacy",
@@ -4257,6 +4266,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Adds the Telemetry health page: whether the receiver refused requests, how close it is to "
         "its limit, how far the reports are behind and who is covered. The receiver counts either way.",
+        "control": "toggle",
+    },
+    "features.telemetry_identity_paging": {
+        "label": "Page client identities and count their unassigned sessions",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "The admin list of client identities shows how many of each identity's sessions are unassigned, can "
+        "list only the identities that have some, busiest first, and pages past the first page with a total.",
         "control": "toggle",
     },
     "features.telemetry_identity_hints": {
@@ -4848,6 +4866,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Checks that ran out of the daily check budget run again once there is room, proposals whose "
         "checks never run go to a person, and Loop health shows what waits on a person and what is stuck.",
+        "control": "toggle",
+    },
+    "features.memory_check_backfill": {
+        "label": "Check items applied without a memory check",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Applied items that have no memory check get one drafted, one item per re-check tick within the "
+        "daily check budget, and are then re-checked like any other item.",
         "control": "toggle",
     },
     "memory.rules_budget_tokens": {
@@ -8132,6 +8159,16 @@ FIELDS: dict[str, _Field] = {
         "help": "Make the item and conversation counts agree, show success rates only from 10 conversations on "
         "each side, flag where conversations an item reached do worse, and split automatic approvals from a "
         "reviewer's.",
+        "control": "toggle",
+    },
+    "corporate_memory_v2.impact_interactive_only": {
+        "label": "Compare only conversations people started",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "On Health & impact and the Conversation Taxonomy, count only conversations a person started that "
+        "ran at least one turn, so scheduled, delegated and API runs and notification feeds don't skew the "
+        "comparison of conversations an item reached with those it didn't.",
         "control": "toggle",
     },
     "features.memory_decision_effects": {

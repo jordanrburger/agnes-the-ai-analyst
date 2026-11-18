@@ -26628,6 +26628,17 @@
             "title": "Sessions",
             "type": "integer"
           },
+          "unassigned_sessions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unassigned Sessions"
+          },
           "user_email": {
             "anyOf": [
               {
@@ -37388,6 +37399,28 @@
             },
             "title": "Identities",
             "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
           }
         },
         "required": [
@@ -37476,6 +37509,17 @@
           "sessions": {
             "title": "Sessions",
             "type": "integer"
+          },
+          "unassigned_sessions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unassigned Sessions"
           },
           "user_email": {
             "anyOf": [
@@ -44727,6 +44771,18 @@
       "ConversationalAgentRequest": {
         "additionalProperties": false,
         "properties": {
+          "check_before": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Check Before"
+          },
           "connections": {
             "items": {
               "type": "string"
@@ -73786,6 +73842,12 @@
             "title": "Honest Numbers",
             "type": "boolean"
           },
+          "interactive_only": {
+            "default": false,
+            "description": "The `memory_impact_interactive_only` switch is on: conversation counts, rates, the comparison and every Topic, Category and Theme row count only conversations a person started that ran at least one turn, leaving out scheduled, delegated, workflow and API runs and notification feeds.",
+            "title": "Interactive Only",
+            "type": "boolean"
+          },
           "items_delivered": {
             "title": "Items Delivered",
             "type": "integer"
@@ -82908,6 +82970,31 @@
           "routes"
         ],
         "title": "LlmRoutesResponse",
+        "type": "object"
+      },
+      "LoadPeriod": {
+        "properties": {
+          "minutes": {
+            "title": "Minutes",
+            "type": "integer"
+          },
+          "since": {
+            "format": "date-time",
+            "title": "Since",
+            "type": "string"
+          },
+          "until": {
+            "format": "date-time",
+            "title": "Until",
+            "type": "string"
+          }
+        },
+        "required": [
+          "since",
+          "until",
+          "minutes"
+        ],
+        "title": "LoadPeriod",
         "type": "object"
       },
       "LocalMdRequest": {
@@ -117499,6 +117586,64 @@
           "estimate"
         ],
         "title": "RouteCompareStarted",
+        "type": "object"
+      },
+      "RouteLoad": {
+        "properties": {
+          "cpu_ms_max": {
+            "title": "Cpu Ms Max",
+            "type": "number"
+          },
+          "cpu_ms_mean": {
+            "title": "Cpu Ms Mean",
+            "type": "number"
+          },
+          "loop_cpu_ms_sum": {
+            "title": "Loop Cpu Ms Sum",
+            "type": "number"
+          },
+          "method": {
+            "title": "Method",
+            "type": "string"
+          },
+          "requests": {
+            "title": "Requests",
+            "type": "integer"
+          },
+          "route": {
+            "title": "Route",
+            "type": "string"
+          },
+          "thread_cpu_ms_sum": {
+            "title": "Thread Cpu Ms Sum",
+            "type": "number"
+          },
+          "wall_ms_max": {
+            "title": "Wall Ms Max",
+            "type": "number"
+          },
+          "wall_ms_mean": {
+            "title": "Wall Ms Mean",
+            "type": "number"
+          },
+          "wall_ms_sum": {
+            "title": "Wall Ms Sum",
+            "type": "number"
+          }
+        },
+        "required": [
+          "method",
+          "route",
+          "requests",
+          "wall_ms_sum",
+          "wall_ms_mean",
+          "wall_ms_max",
+          "loop_cpu_ms_sum",
+          "thread_cpu_ms_sum",
+          "cpu_ms_mean",
+          "cpu_ms_max"
+        ],
+        "title": "RouteLoad",
         "type": "object"
       },
       "RubricBody": {
@@ -156549,6 +156694,149 @@
           "sections"
         ],
         "title": "WhatsNewVersionModel",
+        "type": "object"
+      },
+      "WorkerLoad": {
+        "properties": {
+          "background_thread_cpu_ms": {
+            "title": "Background Thread Cpu Ms",
+            "type": "number"
+          },
+          "lag_ms_max": {
+            "title": "Lag Ms Max",
+            "type": "number"
+          },
+          "lag_ms_mean": {
+            "title": "Lag Ms Mean",
+            "type": "number"
+          },
+          "loop_thread_cpu_ms": {
+            "title": "Loop Thread Cpu Ms",
+            "type": "number"
+          },
+          "minutes": {
+            "title": "Minutes",
+            "type": "integer"
+          },
+          "pool_acquires": {
+            "title": "Pool Acquires",
+            "type": "integer"
+          },
+          "pool_capacity": {
+            "title": "Pool Capacity",
+            "type": "integer"
+          },
+          "pool_in_use_max": {
+            "title": "Pool In Use Max",
+            "type": "integer"
+          },
+          "pool_timeouts": {
+            "title": "Pool Timeouts",
+            "type": "integer"
+          },
+          "pool_wait_ms_max": {
+            "title": "Pool Wait Ms Max",
+            "type": "number"
+          },
+          "pool_wait_ms_sum": {
+            "title": "Pool Wait Ms Sum",
+            "type": "number"
+          },
+          "pool_waits": {
+            "title": "Pool Waits",
+            "type": "integer"
+          },
+          "process_cpu_ms": {
+            "title": "Process Cpu Ms",
+            "type": "number"
+          },
+          "replica": {
+            "title": "Replica",
+            "type": "string"
+          },
+          "requests": {
+            "title": "Requests",
+            "type": "integer"
+          },
+          "route_loop_cpu_ms": {
+            "title": "Route Loop Cpu Ms",
+            "type": "number"
+          },
+          "route_thread_cpu_ms": {
+            "title": "Route Thread Cpu Ms",
+            "type": "number"
+          },
+          "unattributed_cpu_ms": {
+            "title": "Unattributed Cpu Ms",
+            "type": "number"
+          }
+        },
+        "required": [
+          "replica",
+          "minutes",
+          "requests",
+          "lag_ms_mean",
+          "lag_ms_max",
+          "process_cpu_ms",
+          "loop_thread_cpu_ms",
+          "route_loop_cpu_ms",
+          "route_thread_cpu_ms",
+          "background_thread_cpu_ms",
+          "unattributed_cpu_ms",
+          "pool_acquires",
+          "pool_waits",
+          "pool_wait_ms_sum",
+          "pool_wait_ms_max",
+          "pool_timeouts",
+          "pool_in_use_max",
+          "pool_capacity"
+        ],
+        "title": "WorkerLoad",
+        "type": "object"
+      },
+      "WorkerLoadResponse": {
+        "properties": {
+          "generated_at": {
+            "format": "date-time",
+            "title": "Generated At",
+            "type": "string"
+          },
+          "period": {
+            "$ref": "#/components/schemas/LoadPeriod"
+          },
+          "routes": {
+            "items": {
+              "$ref": "#/components/schemas/RouteLoad"
+            },
+            "title": "Routes",
+            "type": "array"
+          },
+          "window": {
+            "enum": [
+              "15m",
+              "1h",
+              "6h",
+              "24h"
+            ],
+            "title": "Window",
+            "type": "string"
+          },
+          "workers": {
+            "items": {
+              "$ref": "#/components/schemas/WorkerLoad"
+            },
+            "title": "Workers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "window",
+          "generated_at",
+          "period",
+          "routes",
+          "workers"
+        ],
+        "title": "WorkerLoadResponse",
         "type": "object"
       },
       "WorkflowActivateBody": {
@@ -201017,7 +201305,7 @@
     },
     "/api/admin/telemetry/identities": {
       "get": {
-        "description": "Client identities seen through shared tokens, with the account each is assigned to and, while the telemetry_identity_hints switch is on, the latest `user.email` and `agnes.user` their sessions sent that matched no account (`hint_*`, a hint for assigning, never used to attribute a session).",
+        "description": "Client identities seen through shared tokens, most recently seen first, with the account each is assigned to, its session count and, while the telemetry_identity_hints switch is on, the latest `user.email` and `agnes.user` their sessions sent that matched no account (`hint_*`, a hint for assigning, never used to attribute a session). While the telemetry_identity_paging switch is on, each identity also carries `unassigned_sessions` (its sessions that count toward no account), `total` counts every identity the filters match and `next_cursor` (`null` on the last page) goes back as `cursor` for the next page; under `with_unassigned_sessions` an identity whose count changes during a walk can move across the cursor. Off: `cursor` and `with_unassigned_sessions` answer `404 identity_paging_disabled`, and `total`, `next_cursor` and `unassigned_sessions` are `null`.",
         "operationId": "list_identities_api_admin_telemetry_identities_get",
         "parameters": [
           {
@@ -201031,6 +201319,18 @@
             }
           },
           {
+            "description": "Only identities with one or more unassigned sessions, most first. Needs the telemetry_identity_paging switch.",
+            "in": "query",
+            "name": "with_unassigned_sessions",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Only identities with one or more unassigned sessions, most first. Needs the telemetry_identity_paging switch.",
+              "title": "With Unassigned Sessions",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "query",
             "name": "limit",
             "required": false,
@@ -201040,6 +201340,24 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "description": "`next_cursor` of the previous page, with the same filters. Needs the telemetry_identity_paging switch.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` of the previous page, with the same filters. Needs the telemetry_identity_paging switch.",
+              "title": "Cursor"
             }
           },
           {
@@ -202766,6 +203084,90 @@
         "summary": "Web Journeys",
         "tags": [
           "admin-telemetry"
+        ]
+      }
+    },
+    "/api/admin/telemetry/worker-load": {
+      "get": {
+        "description": "API worker load for one period. `routes` lists the route templates that used the most CPU, each with its request count, wall time and the CPU time measured while handling it, split into time on the event loop (`loop_cpu_ms_sum`; a response body the framework sends from a task of its own, such as a streamed response, is not included) and time in worker threads (`thread_cpu_ms_sum`). `workers` has one entry per server process: event-loop lag, CPU of the whole process against the CPU attributed to routes and to background work (`unattributed_cpu_ms` is the rest), and the database connection pool (acquisitions, attempts that waited 1 ms or longer including timed-out ones, wait time, timeouts, connections in use against capacity, `-1` when the pool has no limit). Once a process holds 4,000 unwritten minute and route cells (all minutes together, for example while the database is unreachable), further routes are counted under `OTHER __overflow__`. `pool_capacity` is `0` when the period has no acquisition or timeout. A request is counted in the minute it ends. Answers 404 while the worker load metrics switch is off.",
+        "operationId": "worker_load_report_api_admin_telemetry_worker_load_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "window",
+            "required": false,
+            "schema": {
+              "default": "1h",
+              "enum": [
+                "15m",
+                "1h",
+                "6h",
+                "24h"
+              ],
+              "title": "Window",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkerLoadResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Worker Load Report",
+        "tags": [
+          "admin-worker-load"
         ]
       }
     },
@@ -249502,7 +249904,7 @@
     },
     "/api/memory/impact": {
       "get": {
-        "description": "Corporate memory's impact on chat and analyst conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations an item reached with their success rate beside conversations none reached (in the same Conversation Topics when topic clustering has an active run, otherwise all of them), per Topic and rolled up to Category and Theme. That comparison is not a measure of effect: who an item reaches is not random, and reaching a conversation does not mean it was used. A corpus whose usage is not recorded yet is reported as not attributable and left out of the comparison. While the `memory_impact_honest_numbers` switch is on, it also counts the items behind the conversations an item reached, marks which nodes have at least 10 conversations on each side, flags a node whose conversations an item reached succeeded at least 15 points less often (on a Category or Theme, also within its Topics, weighted by the conversations an item reached) with its open Topic Findings and items, and counts the decisions made without a reviewer. Admin only.",
+        "description": "Corporate memory's impact on chat and analyst conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations an item reached with their success rate beside conversations none reached (in the same Conversation Topics when topic clustering has an active run, otherwise all of them), per Topic and rolled up to Category and Theme. That comparison is not a measure of effect: who an item reaches is not random, and reaching a conversation does not mean it was used. A corpus whose usage is not recorded yet is reported as not attributable and left out of the comparison. While the `memory_impact_interactive_only` switch is on, both sides count only conversations a person started that ran at least one turn. While the `memory_impact_honest_numbers` switch is on, it also counts the items behind the conversations an item reached, marks which nodes have at least 10 conversations on each side, flags a node whose conversations an item reached succeeded at least 15 points less often (on a Category or Theme, also within its Topics, weighted by the conversations an item reached) with its open Topic Findings and items, and counts the decisions made without a reviewer. Admin only.",
         "operationId": "memory_impact_api_memory_impact_get",
         "parameters": [
           {
@@ -263071,7 +263473,7 @@
     },
     "/api/users": {
       "get": {
-        "description": "The most recently registered users (``created_at`` DESC), bounded by\n``limit`` and optionally narrowed by ``search`` / ``group_id``. The\n/admin/users page requests a 10-row window and pushes search +\ngroup filtering here instead of loading every account to the client.\n\n``limit`` defaults to 1000 so list-everything callers (the ``agnes admin\nlist-users`` CLI, the setup health check) keep their prior reach; only\nthe ordering changed (recency-first instead of email-sorted).",
+        "description": "The most recently registered users (``created_at`` DESC), bounded by\n``limit`` and optionally narrowed by ``search`` / ``group_id``. The\n/admin/users page requests a 10-row window and pushes search +\ngroup filtering here instead of loading every account to the client.\n\nThere is no offset: a caller that wants every account (``agnes admin\nlist-users``, ``agnes setup verify``) asks for the maximum ``limit`` and\ntreats a full result as possibly cut.",
         "operationId": "list_users_api_users_get",
         "parameters": [
           {
@@ -281603,7 +282005,7 @@
     },
     "/api/v1/conversational-agents": {
       "post": {
-        "description": "Create a ready, selected-scope agent for the original human in their live chat (web, Slack or Teams).\n\nThe server verifies the current human message and refuses unattended, delegated and shared sessions.\n`name` and `instructions` are optional. A request that states the agent's purpose (`instructions`,\n`description` or `role`) without a `name` answers `422 name_from_purpose_required`: the caller names\nthe agent from that purpose. With neither, the agent gets a generated name, the same on retry.\n`key` identifies this creation within that human message; an identical retry returns the same agent\nand main conversation. Changed terms under the same key return `409 idempotency_conflict`.\nRequested resources must be available to both the human and the current agent session.\n`greeting` is the sentence the new agent opens its conversation with. When `instructions` already\nsay what to check before acting (their last line), the conversation opens with the greeting alone and\nasks no setup questions; when only that check is open, the greeting leads the one question.\nNo owner, scope modes, model policy, credentials, approvals or unattended permissions are accepted.",
+        "description": "Create a ready, selected-scope agent for the original human in their live chat (web, Slack or Teams).\n\nThe server verifies the current human message and refuses unattended, delegated and shared sessions.\n`name` and `instructions` are optional. A request that states the agent's purpose (`instructions`,\n`description` or `role`) without a `name` answers `422 name_from_purpose_required`: the caller names\nthe agent from that purpose. With neither, the agent gets a generated name, the same on retry.\n`key` identifies this creation within that human message; an identical retry returns the same agent\nand main conversation. Changed terms under the same key return `409 idempotency_conflict`.\nRequested resources must be available to both the human and the current agent session.\n`greeting` is the sentence the new agent opens its conversation with. When `instructions` already\nsay what to check before acting (their last line), the conversation opens with the greeting alone and\nasks no setup questions; when only that check is open, the greeting leads the one question.\n`check_before` (`writes`, `outside`, `deletes`, `every_step`) sets that check: it replaces any check\nline in `instructions`; any other value answers `422 invalid_check_before`.\nNo owner, scope modes, model policy, credentials, approvals or unattended permissions are accepted.",
         "operationId": "create_from_conversation_api_v1_conversational_agents_post",
         "parameters": [
           {

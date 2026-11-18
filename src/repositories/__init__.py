@@ -289,6 +289,7 @@ __all__ = [
     # Admin-triggered process restarts (spec 2026-09-29) — Postgres-only
     "process_restart_requests_repo",
     "telemetry_health_repo",
+    "worker_load_repo",
     # Export-sink watermarks (design 2026-09-08 §3.12, Task 11) — Postgres-only
     "export_watermarks_repo",
     # Per-user Google Workspace group sync clock — Postgres-only
@@ -1056,6 +1057,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "telemetry_health": {
         PG: ("src.repositories.telemetry_health_pg", "TelemetryHealthPgRepository"),
+    },
+    "worker_load": {
+        PG: ("src.repositories.worker_load_pg", "WorkerLoadPgRepository"),
     },
     # Corporate-memory detection run logs (issue #1971 Part 3) — POSTGRES-ONLY,
     # A3 ratchet: no DuckDB backend. Resolving this key on a DuckDB-backed
@@ -2422,6 +2426,10 @@ def process_restart_requests_repo() -> Any:
 
 def telemetry_health_repo() -> Any:
     return _build("telemetry_health")
+
+
+def worker_load_repo() -> Any:
+    return _build("worker_load")
 
 
 # Export-sink watermarks (design 2026-09-08 §3.12, Task 11) — POSTGRES-ONLY,

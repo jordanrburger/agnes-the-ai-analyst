@@ -1283,6 +1283,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "admin_telemetry_required",
     "admin_telemetry_quiet",
     "admin_telemetry_health",
+    "admin_telemetry_worker_load",
     "telemetry_status",
     "admin_telemetry_identity_assign",
     "admin_telemetry_identity_unassign",
@@ -2857,6 +2858,14 @@ def feature_hidden_tool_names() -> frozenset[str]:
         health_on = False
     if not health_on:
         hidden.add("admin_telemetry_health")
+    try:
+        from src.observability.worker_load import enabled as worker_load_enabled
+
+        worker_load_on = worker_load_enabled()
+    except Exception:  # noqa: BLE001
+        worker_load_on = False
+    if not worker_load_on:
+        hidden.add("admin_telemetry_worker_load")
     try:
         from src.issue_triage import triage_on
 
@@ -5402,6 +5411,7 @@ def register_foundation_tools(
         tone: str = "",
         template_entity_id: str = "",
         greeting: str = "",
+        check_before: str = "",
     ) -> dict:
         """Create a lasting Agnes agent for the person: it appears in their Agents list, keeps its own
         conversation and stays after this chat ends. Call it whenever the person asks in this live chat
@@ -5414,10 +5424,15 @@ def register_foundation_tools(
         (two or three words, such as "Invoice Summariser" or "Pipeline Watch"). Leave it empty only when
         they said neither: the agent then gets a generated name they can rename. `instructions`: the
         agent's continuing responsibility, from the person's words; empty when they gave none. Choose a
-        short stable `key` for this creation and reuse it on retry. `greeting`: one sentence the agent
-        opens its conversation with, in the person's language. When the person already said what the
-        agent should check with them before acting, end `instructions` with that check line: the new
-        agent then opens with its greeting and asks no setup questions.
+        short stable `key` for this creation and reuse it on retry. `greeting`: one sentence in which the
+        agent introduces itself to its owner, in the person's language; never a reply to anyone and never
+        the agent's job output. `check_before`: when the person said what the agent should check with them
+        before acting, the closest of `writes` (before any write, send or delete), `outside` (before
+        anything that leaves Agnes: sending, sharing or posting), `deletes` (before deleting anything or
+        spending money) or `every_step` (before every step: show the plan first); the strictest that still
+        lets the job run, `writes` when in doubt. Leave it empty when they said nothing about it: the new
+        agent asks them. With `instructions` and `check_before` set, the agent opens with its greeting and
+        asks no setup questions.
 
         Resolve named knowledge with `library_list(tab="knowledge", query=...)` and confirm its kind and
         id with `library_show(kind=..., item_id=...)`; pass only confirmed ids. Pass specific knowledge,
@@ -5446,6 +5461,7 @@ def register_foundation_tools(
             ("tone", tone),
             ("template_entity_id", template_entity_id),
             ("greeting", greeting),
+            ("check_before", check_before),
         ):
             if value.strip():
                 payload[field] = value
@@ -9729,6 +9745,22 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
+    @tool(read_only=True, title="Read API Worker Load")
+    async def admin_telemetry_worker_load(window: str = "1h", limit: int = 50) -> dict:
+        """API worker load (admin only): the routes that used the most CPU, with request count, wall time and CPU on the event loop and in worker threads, and per server process the event-loop lag, the CPU not attributed to a route and the database connection pool waits. `window` is 15m, 1h, 6h or 24h; `limit` caps the routes listed.
+
+        Mirrors ``GET /api/admin/telemetry/worker-load`` and ``agnes admin telemetry worker-load``.
+        """
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/telemetry/worker-load",
+                headers=headers_fn(),
+                params={"window": window, "limit": limit},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return {**r.json(), "origin": "server"}
+
     @tool(read_only=True, title="Read My Telemetry Status")
     async def telemetry_status() -> dict:
         """When your Claude Code or Codex session telemetry last reached Agnes and whether it went quiet while you kept using Agnes.
@@ -9741,16 +9773,26 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True, title="List Client Identities")
-    async def admin_telemetry_identities(unassigned: bool = False, limit: int = 100) -> dict:
+    async def admin_telemetry_identities(
+        unassigned: bool = False, with_unassigned_sessions: bool = False, limit: int = 100, cursor: str | None = None
+    ) -> dict:
         """Client identities seen through shared telemetry tokens and the account each is assigned to (admin only).
 
+        While the server's identity paging switch is on, each identity carries ``unassigned_sessions``,
+        ``with_unassigned_sessions`` keeps only identities with one or more, most first, and the response's
+        ``next_cursor`` goes back as ``cursor`` for the next page, with ``total`` counting every match.
         Mirrors ``GET /api/admin/telemetry/identities`` and ``agnes admin telemetry identities``.
         """
+        params: dict[str, Any] = {"unassigned": unassigned, "limit": limit}
+        if with_unassigned_sessions:
+            params["with_unassigned_sessions"] = True
+        if cursor:
+            params["cursor"] = cursor
         async with _self_call_client() as c:
             r = await c.get(
                 f"{base_url}/api/admin/telemetry/identities",
                 headers=headers_fn(),
-                params={"unassigned": unassigned, "limit": limit},
+                params=params,
                 timeout=30,
             )
             _raise_for_status_with_detail(r)

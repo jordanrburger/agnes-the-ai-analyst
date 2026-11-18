@@ -356,3 +356,108 @@ def test_claims_decode_the_identitys_latest_stored_batches(admin_client, hints_o
             sa.text("select resource from audit_log where action = 'telemetry.identity.claims_read'")
         ).scalars()
         assert set(audited) == {f"telemetry_identity:{identity['id']}"}
+
+
+@pytest.fixture
+def paging_on(monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: name == "telemetry_identity_paging" or real(name))
+
+
+def _seed_identities(seen: dict[str, datetime], sessions: dict[str, list[str | None]]) -> None:
+    with client_sessions_repo().engine.begin() as conn:
+        for identity_id, at in seen.items():
+            conn.execute(
+                sa.text(
+                    "insert into client_identities (id, kind, value, first_seen_at, last_seen_at) "
+                    "values (:id, 'install', :id, :at, :at)"
+                ),
+                {"id": identity_id, "at": at},
+            )
+        for identity_id, owners in sessions.items():
+            for n, owner in enumerate(owners):
+                conn.execute(
+                    sa.text(
+                        "insert into client_sessions (id, client, client_session_id, part, owner_user_id, "
+                        "identity_id, first_received_at, last_received_at) "
+                        "values (:id, 'codex', :id, current_date, :owner, :identity, now(), now())"
+                    ),
+                    {"id": f"{identity_id}-{n}", "owner": owner, "identity": identity_id},
+                )
+
+
+def _walk(client, **params):
+    pages, cursor = [], None
+    while True:
+        body = client.get("/api/admin/telemetry/identities", params={**params, "cursor": cursor} if cursor else params)
+        assert body.status_code == 200, body.text
+        pages.append(body.json())
+        cursor = pages[-1]["next_cursor"]
+        if not cursor:
+            return pages
+
+
+def test_identities_page_with_a_cursor_that_holds_on_equal_last_seen(admin_client, paging_on):
+    tie = datetime(2026, 11, 1, tzinfo=UTC)
+    _seed_identities(
+        {"e": tie - timedelta(days=1), "a": tie, "c": tie, "b": tie, "d": tie + timedelta(days=1)},
+        {"a": ["analyst1"]},
+    )
+    first = admin_client.get("/api/admin/telemetry/identities", params={"limit": 500}).json()
+    assert [r["id"] for r in first["identities"]] == ["d", "a", "b", "c", "e"] and first["next_cursor"] is None
+    pages = _walk(admin_client, limit=2)
+    assert [[r["id"] for r in p["identities"]] for p in pages] == [["d", "a"], ["b", "c"], ["e"]]
+    assert {p["total"] for p in pages} == {5}
+    admin_client.put("/api/admin/telemetry/identities/c", json={"user": "analyst1"})
+    unassigned = _walk(admin_client, limit=2, unassigned=True)
+    assert [r["id"] for p in unassigned for r in p["identities"]] == ["d", "a", "b", "e"]
+    assert {p["total"] for p in unassigned} == {4}
+
+
+def test_identities_count_unassigned_sessions_and_list_the_busiest(admin_client, paging_on):
+    at = datetime(2026, 11, 1, tzinfo=UTC)
+    _seed_identities(
+        {"few": at + timedelta(days=2), "many": at, "none": at + timedelta(days=3), "tied": at + timedelta(days=1)},
+        {"few": [None, "analyst1"], "many": [None, None, None, "analyst1"], "none": ["analyst1"], "tied": [None]},
+    )
+    rows = _identities(admin_client)
+    assert {i: (r["sessions"], r["unassigned_sessions"]) for i, r in rows.items()} == {
+        "few": (2, 1),
+        "many": (4, 3),
+        "none": (1, 0),
+        "tied": (1, 1),
+    }
+    pages = _walk(admin_client, with_unassigned_sessions=True, limit=1)
+    assert [(r["id"], r["unassigned_sessions"]) for p in pages for r in p["identities"]] == [
+        ("many", 3),
+        ("few", 1),
+        ("tied", 1),
+    ]
+    assert {p["total"] for p in pages} == {3}
+
+
+def test_a_cursor_from_another_listing_or_junk_is_refused(admin_client, paging_on):
+    at = datetime(2026, 11, 1, tzinfo=UTC)
+    _seed_identities({"a": at, "b": at}, {"a": [None], "b": [None]})
+    cursor = admin_client.get("/api/admin/telemetry/identities", params={"limit": 1}).json()["next_cursor"]
+    url = "/api/admin/telemetry/identities"
+    for params in (
+        {"cursor": cursor, "with_unassigned_sessions": True},
+        {"cursor": cursor, "unassigned": True},
+        {"cursor": "junk"},
+    ):
+        r = admin_client.get(url, params=params)
+        assert r.status_code == 400 and r.json()["detail"]["error"] == "invalid_cursor"
+
+
+def test_identities_page_as_before_while_paging_is_off(admin_client):
+    at = datetime(2026, 11, 1, tzinfo=UTC)
+    _seed_identities({"a": at, "b": at}, {"a": [None]})
+    body = admin_client.get("/api/admin/telemetry/identities", params={"limit": 1}).json()
+    assert [r["id"] for r in body["identities"]] == ["a"]
+    assert (body["total"], body["next_cursor"], body["identities"][0]["unassigned_sessions"]) == (None, None, None)
+    for params in ({"cursor": "junk"}, {"with_unassigned_sessions": True}):
+        r = admin_client.get("/api/admin/telemetry/identities", params=params)
+        assert r.status_code == 404 and r.json()["detail"]["code"] == "identity_paging_disabled"

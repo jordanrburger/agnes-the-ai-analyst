@@ -2999,6 +2999,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/telemetry/required": "telemetry.required.read",
     "GET /api/admin/telemetry/quiet": "telemetry.quiet.read",
     "GET /api/admin/telemetry/health": "telemetry.health.read",
+    "GET /api/admin/telemetry/worker-load": "telemetry.worker_load.read",
     "GET /api/me/telemetry": "exempt:self",
     "GET /{full_path:path}": "exempt:ui_support",
 }
@@ -3063,6 +3064,7 @@ READ_SELF_AUDITING: frozenset[str] = frozenset(
         "GET /api/admin/telemetry/required",
         "GET /api/admin/telemetry/quiet",
         "GET /api/admin/telemetry/health",
+        "GET /api/admin/telemetry/worker-load",
         "GET /api/admin/telemetry/summary",
         "GET /api/admin/users/{user_id}/activity",
         "GET /api/admin/knowledge-repositories",
@@ -3613,6 +3615,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "store_delete": "store.entity.archive",
     "admin_telemetry_ingest_status": "telemetry.ingest_status.read",
     "admin_telemetry_health": "telemetry.health.read",
+    "admin_telemetry_worker_load": "telemetry.worker_load.read",
     "admin_telemetry_identities": "telemetry.identities.read",
     "admin_telemetry_required": "telemetry.required.read",
     "admin_telemetry_quiet": "telemetry.quiet.read",
