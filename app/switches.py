@@ -6507,6 +6507,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="graph_typed_values",
+        purpose="rollout",
+        issue=6500,
+        introduced="2026-11-18",
+        config_keys=("graph", "typed_values"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Typed graph values: attributes the ontology declares `number`, `integer`, `date` or `datetime` are also "
+            "stored parsed when a fact is written, and `list: true` attributes written as JSON arrays are stored as "
+            "items. `graph_search` and `graph_aggregate` (REST, CLI, MCP) then take `before`/`after` for dates and "
+            "`contains` for list items, and compare declared numbers by their parsed value. Values in different "
+            "units are never added together. Off: nothing is parsed, exact answers refuse the new ops, and search reads "
+            "such a value as a plain equality, as before. Facts written "
+            "before it was turned on need `scripts/graph/rebuild_typed_values.py` once. Read on every graph read."
+        ),
+    ),
+    Switch(
         name="graph_document_status",
         purpose="rollout",
         issue=6500,

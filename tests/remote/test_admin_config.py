@@ -699,6 +699,7 @@ SWEEP: dict[str, SweptFlag] = {
     "artifact_comment_flow": SweptFlag(("features", "artifact_comment_flow")),
     "graph_exact_answers": SweptFlag(("graph", "exact_answers")),
     "graph_document_status": SweptFlag(("graph", "document_status")),
+    "graph_typed_values": SweptFlag(("graph", "typed_values")),
     "graph_type_first_edges": SweptFlag(("graph", "type_first_edges")),
     "graph_source_anchors_document_mode": SweptFlag(("graph", "source_anchors_document_mode")),
     "graph_record_skills_memory": SweptFlag(("graph", "record_skills_memory")),

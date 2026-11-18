@@ -8927,7 +8927,7 @@ now takes `?limit=` (default 25, max 200), returns claims newest first and a
 **Exact answers** (`graph_exact_answers`, off by default) — `POST /api/graph/aggregate`
 `{metric: "count"|"sum"|"avg"|"median"|"min"|"max", type? | edge_type?, src_type?,
 dst_type?, src_id?, dst_id?, of?: "node"|"edge"|"src"|"dst", attribute?, divided_by?,
-period?: {attribute, value}, filters?: [{attribute, on?, op: "eq"|"gt"|"gte"|"lt"|"lte",
+period?: {attribute, value}, filters?: [{attribute, on?, op: "eq"|"gt"|"gte"|"lt"|"lte"|"before"|"after"|"contains",
 value, period?}], group_by?: {attribute, on?, period?} | {node: "src"|"dst"|"far"},
 via?: {edge_type, from?: "src"|"dst", far_type?, far_id?}, row_attributes?: [≤5],
 limit≤1000, rows_after?, groups_after?, include_provisional?}` returns an exact number over what the caller
@@ -8946,7 +8946,21 @@ draft, proposed or superseded document by default) is left out and counted as
 `provisional`, a value from a Claim that isn't provisional always wins over one that is,
 and `include_provisional: true` counts them; the response then carries `provisional`,
 `provisional_included`, `provisional` on each group and `provisional: true` on each such
-row. Rows and groups
+row. With `graph_typed_values` on, an attribute the ontology declares `number` or `integer`
+is read from its typed value (separators and currency symbols stripped, the symbol or code
+kept as its unit), and `op` also takes `before`/`after` for an attribute declared `date` or
+`datetime` (strict; a date compares as a date, a datetime in UTC, and a date bound on a
+datetime covers that whole UTC day) and `contains` for one declared `list: true` (one item
+of a JSON array, case and spacing ignored; any other value, and a list over 1,000 items or with
+an item over 500 characters, is `unparsed`, and a subject whose
+readable claims give different lists is `conflicted`, not counted). An op on an
+attribute not declared for it is a `422` naming the fix. A measure in more than one unit
+returns `value: null` with `units: [{unit, counted, value}]` (no stated unit is its own
+unit), a group in more than one gets `mixed_units: true` and no value, and each row carries
+its `unit`. `POST /api/graph/search` takes the same typed filters as a filter value
+(`{"start_date": {"after": "2024-11-18"}}`, `{"standards": {"contains": "ASC 606"}}`,
+`{"revenue": {"gte": 1000}}`), and several ops in one value all apply
+(`{"start_date": {"after": "2024-01-01", "before": "2025-01-01"}}`). Rows and groups
 page with stable cursors, and every page recomputes the number. `via` follows one more
 relationship type from the first hop's `from` end (`dst` by default) and joins it the way
 `edges` with `extend_edge_type` does; the far end must pass the same node rule as the
