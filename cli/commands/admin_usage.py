@@ -1196,6 +1196,12 @@ def _identity_error(resp, context: str) -> None:
         if code == "identity_hints_disabled":
             typer.echo("[err] identity hints are not switched on on this server", err=True)
             raise typer.Exit(1)
+        if code == "identity_paging_disabled":
+            typer.echo(
+                "[err] identity paging is not switched on on this server (features.telemetry_identity_paging)",
+                err=True,
+            )
+            raise typer.Exit(1)
         if code == "identity_not_found":
             typer.echo(
                 "[err] identity not found — list ids with `agnes admin telemetry identities`",
@@ -1387,7 +1393,7 @@ def _health_lines(data: dict) -> list[str]:
         f"  {senders['sent']} people sent telemetry in the period, {senders['new_senders']} for the first time",
         (
             f"  {nobody['sessions_in_period']:,} session(s) in the period belong to no account "
-            f"({nobody['sessions_total']:,} in all); assign them with `agnes admin telemetry identities --without-account`"
+            f"({nobody['sessions_total']:,} in all); assign them with `agnes admin telemetry identities --unassigned`"
         ),
     ]
     rejected = coverage["rejected"]
@@ -1505,18 +1511,23 @@ def worker_load(
 @app.command("identities", rich_help_panel=_SECTION_SESSIONS)
 def identities(
     unassigned: bool = typer.Option(False, "--unassigned", help="Only identities without an account."),
-    without_account: bool = typer.Option(
+    with_unassigned_sessions: bool = typer.Option(
         False,
-        "--without-account",
-        help="Only identities with sessions that belong to no account, most such sessions first.",
+        "--with-unassigned-sessions",
+        help="Only identities with unassigned sessions, most first (needs identity paging on the server).",
     ),
     limit: int = typer.Option(100, "--limit", min=1, max=500, help="Rows per page."),
     cursor: str | None = typer.Option(None, "--cursor", help="Continue from the cursor a previous page printed."),
     follow: bool = typer.Option(False, "--all", help="Follow the cursor to the last page."),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON instead of a list."),
 ):
-    """List client identities seen through shared tokens."""
-    params: dict = {"unassigned": unassigned, "without_account": without_account, "limit": limit}
+    """List client identities seen through shared tokens.
+
+    Runs on the server: identities are never pulled locally, so there is no --scope.
+    """
+    params: dict = {"unassigned": unassigned, "limit": limit}
+    if with_unassigned_sessions:
+        params["with_unassigned_sessions"] = True
     if cursor:
         params["cursor"] = cursor
     rows: list[dict] = []
@@ -1530,22 +1541,23 @@ def identities(
         params["cursor"] = body["next_cursor"]
     if as_json:
         typer.echo(json.dumps(rows, indent=2, default=str))
-        return
-    for r in rows:
-        typer.echo(
-            f"{r['id']}  {r['kind']:8s} {r['value']}  -> {r.get('user_email') or 'unassigned'}  "
-            f"({r.get('sessions', 0)} sessions, {r.get('sessions_without_account', 0)} without an account)"
-        )
-        hint = "  ".join(
-            f"{label} {r[field]}"
-            for label, field in (("user.email", "hint_user_email"), ("agnes.user", "hint_agnes_user"))
-            if r.get(field)
-        )
-        if hint:
-            typer.echo(f"    hint: {hint}")
-    if "total" in body:
-        more = f"; next page: --cursor {body['next_cursor']}" if body["next_cursor"] else ""
-        typer.echo(f"{len(rows)} of {body['total']}{more}")
+    else:
+        for r in rows:
+            unassigned_count = r.get("unassigned_sessions")
+            counts = f"{r.get('sessions', 0)} sessions" + (
+                f", {unassigned_count} unassigned" if unassigned_count is not None else ""
+            )
+            typer.echo(f"{r['id']}  {r['kind']:8s} {r['value']}  -> {r.get('user_email') or 'unassigned'}  ({counts})")
+            hint = "  ".join(
+                f"{label} {r[field]}"
+                for label, field in (("user.email", "hint_user_email"), ("agnes.user", "hint_agnes_user"))
+                if r.get(field)
+            )
+            if hint:
+                typer.echo(f"    hint: {hint}")
+    if body.get("total") is not None:
+        more = f"; next page: --cursor {body['next_cursor']}" if body.get("next_cursor") else ""
+        typer.echo(f"{len(rows)} shown, {body['total']} match{more}", err=as_json)
 
 
 @app.command("claims", rich_help_panel=_SECTION_SESSIONS)

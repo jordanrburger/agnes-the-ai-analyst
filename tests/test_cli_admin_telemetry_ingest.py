@@ -75,11 +75,11 @@ def test_identities_passes_filters(monkeypatch):
     monkeypatch.setattr(mod, "api_get", fake)
     r = runner.invoke(
         app,
-        ["admin", "telemetry", "identities", "--unassigned", "--without-account", "--limit", "5", "--cursor", "c1"],
+        ["admin", "telemetry", "identities", "--unassigned", "--with-unassigned-sessions", "--limit", "5", "--cursor", "c1"],
     )
     assert r.exit_code == 0 and seen == {
         "path": "/api/admin/telemetry/identities",
-        "params": {"unassigned": True, "without_account": True, "limit": 5, "cursor": "c1"},
+        "params": {"unassigned": True, "limit": 5, "with_unassigned_sessions": True, "cursor": "c1"},
     }
 
 
@@ -87,14 +87,14 @@ def test_identities_text(monkeypatch):
     import cli.commands.admin_usage as mod
 
     rows = [
-        {"id": "i1", "kind": "email", "value": "a@b.c", "user_email": None, "sessions": 2, "sessions_without_account": 1},
+        {"id": "i1", "kind": "email", "value": "a@b.c", "user_email": None, "sessions": 2, "unassigned_sessions": 1},
         {"id": "i2", "kind": "host", "value": "h", "user_email": "anna@example.com", "sessions": 0},
     ]
     body = {"identities": rows, "total": 7, "next_cursor": "c2"}
     monkeypatch.setattr(mod, "api_get", lambda path, **kw: _Resp(200, body))
     out = _plain(runner.invoke(app, ["admin", "telemetry", "identities"]).output)
-    assert "unassigned" in out and "anna@example.com" in out and "(2 sessions, 1 without an account)" in out
-    assert "2 of 7; next page: --cursor c2" in out
+    assert "unassigned" in out and "anna@example.com" in out and "(2 sessions, 1 unassigned)" in out
+    assert "(0 sessions)" in out and "2 shown, 7 match; next page: --cursor c2" in out
 
 
 def test_identities_all_follows_the_cursor(monkeypatch):
@@ -113,7 +113,7 @@ def test_identities_all_follows_the_cursor(monkeypatch):
     monkeypatch.setattr(mod, "api_get", fake)
     r = runner.invoke(app, ["admin", "telemetry", "identities", "--all", "--json"])
     assert r.exit_code == 0 and seen == [None, "c1"]
-    assert [row["id"] for row in json.loads(r.output)] == ["i1", "i2"]
+    assert [row["id"] for row in json.loads(r.stdout)] == ["i1", "i2"] and "2 shown, 2 match" in r.stderr
 
 
 def test_assign_and_unassign(monkeypatch):

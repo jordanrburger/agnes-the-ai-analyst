@@ -7011,6 +7011,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="telemetry_identity_paging",
+        purpose="rollout",
+        issue=1,
+        introduced="2026-11-18",
+        config_keys=("features", "telemetry_identity_paging"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Identity paging: `agnes admin telemetry identities`, its API and MCP tool show how many of each "
+            "client identity's sessions are unassigned, list only the identities with unassigned sessions, most "
+            "first (`--with-unassigned-sessions`), and page past one page with a total (`--cursor`, `--all`). "
+            "Off: the list is one page of the most recently seen identities, as before. Postgres only. Read on "
+            "every request."
+        ),
+    ),
+    Switch(
         name="vertex_request_labels",
         purpose="rollout",
         issue=7621,

@@ -358,6 +358,14 @@ def test_claims_decode_the_identitys_latest_stored_batches(admin_client, hints_o
         assert set(audited) == {f"telemetry_identity:{identity['id']}"}
 
 
+@pytest.fixture
+def paging_on(monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: name == "telemetry_identity_paging" or real(name))
+
+
 def _seed_identities(seen: dict[str, datetime], sessions: dict[str, list[str | None]]) -> None:
     with client_sessions_repo().engine.begin() as conn:
         for identity_id, at in seen.items():
@@ -391,7 +399,7 @@ def _walk(client, **params):
             return pages
 
 
-def test_identities_page_with_a_cursor_that_holds_on_equal_last_seen(admin_client):
+def test_identities_page_with_a_cursor_that_holds_on_equal_last_seen(admin_client, paging_on):
     tie = datetime(2026, 11, 1, tzinfo=UTC)
     _seed_identities(
         {"e": tie - timedelta(days=1), "a": tie, "c": tie, "b": tie, "d": tie + timedelta(days=1)},
@@ -408,21 +416,21 @@ def test_identities_page_with_a_cursor_that_holds_on_equal_last_seen(admin_clien
     assert {p["total"] for p in unassigned} == {4}
 
 
-def test_identities_count_sessions_without_account_and_list_the_busiest(admin_client):
+def test_identities_count_unassigned_sessions_and_list_the_busiest(admin_client, paging_on):
     at = datetime(2026, 11, 1, tzinfo=UTC)
     _seed_identities(
         {"few": at + timedelta(days=2), "many": at, "none": at + timedelta(days=3), "tied": at + timedelta(days=1)},
         {"few": [None, "analyst1"], "many": [None, None, None, "analyst1"], "none": ["analyst1"], "tied": [None]},
     )
     rows = {r["id"]: r for r in admin_client.get("/api/admin/telemetry/identities").json()["identities"]}
-    assert {i: (r["sessions"], r["sessions_without_account"]) for i, r in rows.items()} == {
+    assert {i: (r["sessions"], r["unassigned_sessions"]) for i, r in rows.items()} == {
         "few": (2, 1),
         "many": (4, 3),
         "none": (1, 0),
         "tied": (1, 1),
     }
-    pages = _walk(admin_client, without_account=True, limit=1)
-    assert [(r["id"], r["sessions_without_account"]) for p in pages for r in p["identities"]] == [
+    pages = _walk(admin_client, with_unassigned_sessions=True, limit=1)
+    assert [(r["id"], r["unassigned_sessions"]) for p in pages for r in p["identities"]] == [
         ("many", 3),
         ("few", 1),
         ("tied", 1),
@@ -430,11 +438,22 @@ def test_identities_count_sessions_without_account_and_list_the_busiest(admin_cl
     assert {p["total"] for p in pages} == {3}
 
 
-def test_a_cursor_from_another_listing_or_junk_is_refused(admin_client):
+def test_a_cursor_from_another_listing_or_junk_is_refused(admin_client, paging_on):
     at = datetime(2026, 11, 1, tzinfo=UTC)
     _seed_identities({"a": at, "b": at}, {"a": [None], "b": [None]})
     cursor = admin_client.get("/api/admin/telemetry/identities", params={"limit": 1}).json()["next_cursor"]
     url = "/api/admin/telemetry/identities"
-    for params in ({"cursor": cursor, "without_account": True}, {"cursor": "junk"}):
+    for params in ({"cursor": cursor, "with_unassigned_sessions": True}, {"cursor": cursor, "unassigned": True}, {"cursor": "junk"}):
         r = admin_client.get(url, params=params)
         assert r.status_code == 400 and r.json()["detail"]["error"] == "invalid_cursor"
+
+
+def test_identities_page_as_before_while_paging_is_off(admin_client):
+    at = datetime(2026, 11, 1, tzinfo=UTC)
+    _seed_identities({"a": at, "b": at}, {"a": [None]})
+    body = admin_client.get("/api/admin/telemetry/identities", params={"limit": 1}).json()
+    assert [r["id"] for r in body["identities"]] == ["a"]
+    assert (body["total"], body["next_cursor"], body["identities"][0]["unassigned_sessions"]) == (None, None, None)
+    for params in ({"cursor": "junk"}, {"with_unassigned_sessions": True}):
+        r = admin_client.get("/api/admin/telemetry/identities", params=params)
+        assert r.status_code == 404 and r.json()["detail"]["code"] == "identity_paging_disabled"

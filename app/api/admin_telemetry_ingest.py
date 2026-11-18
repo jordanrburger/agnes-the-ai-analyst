@@ -73,7 +73,7 @@ class ClientIdentityRow(BaseModel):
     first_seen_at: datetime
     last_seen_at: datetime
     sessions: int
-    sessions_without_account: int
+    unassigned_sessions: int | None = None
     hint_user_email: str | None = None
     hint_agnes_user: str | None = None
     hint_seen_at: datetime | None = None
@@ -81,7 +81,7 @@ class ClientIdentityRow(BaseModel):
 
 class ClientIdentityList(BaseModel):
     identities: list[ClientIdentityRow]
-    total: int
+    total: int | None = None
     next_cursor: str | None = None
 
 
@@ -240,18 +240,36 @@ def quiet_telemetry(admin: dict = Depends(require_admin)) -> dict:
     return {"quiet_after_hours": result.quiet_after_hours, "token_holders": len(result.rows), "members": members}
 
 
+def paging_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("telemetry_identity_paging"))
+
+
+def _unpaged(row: dict) -> dict:
+    row.pop("unassigned_sessions", None)
+    return row
+
+
+def _identity_listing(unassigned: bool, busiest: bool) -> str:
+    return f"{'unassigned' if unassigned else 'all'}/{'busiest' if busiest else 'recent'}"
+
+
 def _identity_cursor(listing: str, row: dict) -> str:
-    key = [str(row["sessions_without_account"])] if listing == "without_account" else []
+    key = [str(row["unassigned_sessions"])] if listing.endswith("busiest") else []
     return encode_key_cursor([listing, *key, row["last_seen_at"].isoformat(), row["id"]])
 
 
 def _identity_after(listing: str, cursor: str) -> tuple:
     try:
-        key = decode_key_cursor(cursor, parts=4 if listing == "without_account" else 3)
+        key = decode_key_cursor(cursor, parts=4 if listing.endswith("busiest") else 3)
         if key is None or key[0] != listing:
             raise ValueError("cursor from another listing")
         *count, seen, identity_id = key[1:]
-        return (*(int(n) for n in count), datetime.fromisoformat(seen), identity_id)
+        counts = [int(n) for n in count]
+        if not identity_id or "\x00" in identity_id or any(not 0 <= n < 2**63 for n in counts):
+            raise ValueError("malformed cursor")
+        return (*counts, datetime.fromisoformat(seen), identity_id)
     except ValueError:
         raise_invalid_cursor()
 
@@ -259,22 +277,30 @@ def _identity_after(listing: str, cursor: str) -> tuple:
 @router.get("/identities", response_model=ClientIdentityList)
 def list_identities(
     unassigned: bool = Query(False),
-    without_account: bool = Query(
+    with_unassigned_sessions: bool = Query(
         False,
-        description="Only identities with at least one session that belongs to no account, most such sessions first.",
+        description="Only identities with one or more unassigned sessions, most first. Needs the "
+        "telemetry_identity_paging switch.",
     ),
     limit: int = Query(100, ge=1, le=500),
-    cursor: str | None = Query(None, description="`next_cursor` of the previous page, with the same filters."),
+    cursor: str | None = Query(
+        None,
+        description="`next_cursor` of the previous page, with the same filters. Needs the telemetry_identity_paging "
+        "switch.",
+    ),
     admin: dict = Depends(require_admin),
 ) -> dict:
-    """Client identities seen through shared tokens, most recently seen first, with the account each is assigned to, its session count, how many of those sessions belong to no account (`sessions_without_account`) and, while the telemetry_identity_hints switch is on, the latest `user.email` and `agnes.user` their sessions sent that matched no account (`hint_*`, a hint for assigning, never used to attribute a session). `total` counts every identity the filters match; pass `next_cursor` back as `cursor` for the next page (`null` on the last). Under `without_account` an identity whose count changes during a walk can move across the cursor."""
-    listing = "without_account" if without_account else "recent"
+    """Client identities seen through shared tokens, most recently seen first, with the account each is assigned to, its session count and, while the telemetry_identity_hints switch is on, the latest `user.email` and `agnes.user` their sessions sent that matched no account (`hint_*`, a hint for assigning, never used to attribute a session). While the telemetry_identity_paging switch is on, each identity also carries `unassigned_sessions` (its sessions that count toward no account), `total` counts every identity the filters match and `next_cursor` (`null` on the last page) goes back as `cursor` for the next page; under `with_unassigned_sessions` an identity whose count changes during a walk can move across the cursor. Off: `cursor` and `with_unassigned_sessions` answer `404 identity_paging_disabled`, and `total`, `next_cursor` and `unassigned_sessions` are `null`."""
+    paging = paging_enabled()
+    if not paging and (cursor or with_unassigned_sessions):
+        raise HTTPException(status_code=404, detail={"code": "identity_paging_disabled"})
+    listing = _identity_listing(unassigned, with_unassigned_sessions)
     after = _identity_after(listing, cursor) if cursor else None
     rows, total = client_sessions_repo().list_identities(
-        unassigned_only=unassigned, without_account_only=without_account, limit=limit + 1, after=after
+        unassigned_only=unassigned, unassigned_sessions_only=with_unassigned_sessions, limit=limit + 1, after=after
     )
-    next_cursor = _identity_cursor(listing, rows[limit - 1]) if len(rows) > limit else None
-    rows = rows[:limit]
+    next_cursor = _identity_cursor(listing, rows[limit - 1]) if paging and len(rows) > limit else None
+    rows = rows[:limit] if paging else [_unpaged(r) for r in rows[:limit]]
     mask_hints(rows)
     emails = users_repo().get_by_ids([r["user_id"] for r in rows if r["user_id"]])
     for r in rows:
@@ -283,9 +309,9 @@ def list_identities(
         user_id=admin["id"],
         action="telemetry.identities.read",
         resource="telemetry:identities",
-        params={"unassigned": unassigned, "without_account": without_account},
+        params={"unassigned": unassigned, "with_unassigned_sessions": with_unassigned_sessions},
     )
-    return {"identities": rows, "total": total, "next_cursor": next_cursor}
+    return {"identities": rows, "total": total if paging else None, "next_cursor": next_cursor}
 
 
 def _assignable_user(ref: str) -> dict:
@@ -324,6 +350,8 @@ def assign_identity(
     if row is None:
         raise HTTPException(status_code=404, detail={"code": "identity_not_found"})
     mask_hints([row])
+    if not paging_enabled():
+        _unpaged(row)
     return {**row, "user_email": user["email"], "reowned_sessions": reowned}
 
 

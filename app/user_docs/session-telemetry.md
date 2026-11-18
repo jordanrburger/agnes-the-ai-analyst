@@ -210,7 +210,7 @@ days), and every section covers the same minutes:
 - **Who is covered?** People who sent in the period, new senders, people
   required to send (`session_telemetry.required_for_groups`) who never sent,
   sessions that count toward nobody because they came through a shared token
-  (assign them with `agnes admin telemetry identities --without-account` and
+  (assign them with `agnes admin telemetry identities --unassigned` and
   `agnes admin telemetry assign`), and requests refused as unauthorized, with
   the owner where the token is known, so you can tell who needs a new one.
   Each refusal names its reason (no `Authorization` header, a header that is

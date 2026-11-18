@@ -9767,15 +9767,18 @@ def register_foundation_tools(
 
     @tool(read_only=True, title="List Client Identities")
     async def admin_telemetry_identities(
-        unassigned: bool = False, without_account: bool = False, limit: int = 100, cursor: str | None = None
+        unassigned: bool = False, with_unassigned_sessions: bool = False, limit: int = 100, cursor: str | None = None
     ) -> dict:
         """Client identities seen through shared telemetry tokens and the account each is assigned to (admin only).
 
-        ``without_account`` keeps only identities with sessions that belong to no account, most such sessions
-        first. Pass the response's ``next_cursor`` as ``cursor`` for the next page; ``total`` counts every match.
+        While the server's identity paging switch is on, each identity carries ``unassigned_sessions``,
+        ``with_unassigned_sessions`` keeps only identities with one or more, most first, and the response's
+        ``next_cursor`` goes back as ``cursor`` for the next page, with ``total`` counting every match.
         Mirrors ``GET /api/admin/telemetry/identities`` and ``agnes admin telemetry identities``.
         """
-        params: dict[str, Any] = {"unassigned": unassigned, "without_account": without_account, "limit": limit}
+        params: dict[str, Any] = {"unassigned": unassigned, "limit": limit}
+        if with_unassigned_sessions:
+            params["with_unassigned_sessions"] = True
         if cursor:
             params["cursor"] = cursor
         async with _self_call_client() as c:
