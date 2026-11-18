@@ -145,7 +145,7 @@ def _norm(value: Any) -> str:
     return str(value).strip().casefold()
 
 
-def _elements(value: Any) -> List[Any]:
+def attribute_elements(value: Any) -> List[Any]:
     if isinstance(value, list):
         return [v for v in value if _is_scalar(v)]
     if isinstance(value, str) and value.strip().startswith("["):
@@ -166,7 +166,7 @@ def off_vocabulary_values(type_name: str, attrs: Any, vocabularies: Mapping[Tupl
         allowed = vocabularies.get((str(type_name), str(attr_name)))
         if allowed is None:
             continue
-        for element in _elements(value):
+        for element in attribute_elements(value):
             if str(element).strip() and _norm(element) not in allowed:
                 off.append(f"{type_name}.{attr_name}")
     return off

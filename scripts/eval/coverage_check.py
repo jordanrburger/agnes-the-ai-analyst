@@ -55,7 +55,9 @@ def ontology_models(ontology_text: str) -> list[dict[str, Any]]:
     from scripts.ontology.import_ontology import translate_ontology
     from src.semantic.document_validation import validate_document
 
-    ontology = yaml.safe_load(ontology_text)
+    from src.facts.ontology_attrs import resolve_vocabulary_refs
+
+    ontology, _, _ = resolve_vocabulary_refs(yaml.safe_load(ontology_text))
     draft = {
         "name": ontology.get("name") or "ontology",
         "node_types": jsonb_order(ontology.get("node_types") or {}),
