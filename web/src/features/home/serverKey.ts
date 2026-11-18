@@ -1,4 +1,5 @@
 const FALLBACK = 'agnes'
+const MAX_LENGTH = 20
 
 export function serverKey(brand: string): string {
   const slug = brand
@@ -7,12 +8,10 @@ export function serverKey(brand: string): string {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
-  return slug || FALLBACK
+  return slug.slice(0, MAX_LENGTH).replace(/-+$/g, '') || FALLBACK
 }
 
-export function codexServerKey(brand: string): string {
-  return `${serverKey(brand).replace(/-/g, '_')}_server`
-}
+export const CODEX_SERVER_KEY = 'agnes_server'
 
 export function verifyQuestion(brand: string): string {
   return `Using ${brand}, what can you see for me?`

@@ -1,9 +1,9 @@
 import { Button, ButtonInline, Collapsible } from '@keboola/design'
 import type { ReactNode } from 'react'
-import { CodeBlock, CopyValue } from '../../patterns'
+import { CopyValue } from '../../patterns'
 import { AppLink } from '../../patterns/AppLink'
 import { Callout, Code } from './parts'
-import { codexServerKey, serverKey, verifyQuestion } from './serverKey'
+import { CODEX_SERVER_KEY, serverKey, verifyQuestion } from './serverKey'
 
 interface GuideStep {
   title: string
@@ -84,18 +84,18 @@ function Verify({ brand, where }: { brand: string; where: string }) {
   return (
     <>
       <p className="tw:m-0">{where}</p>
-      <CopyValue label="Question" value={verifyQuestion(brand)} />
+      <CopyValue label="Ask this" value={verifyQuestion(brand)} />
       <p className="tw:m-0 tw:text-muted-foreground">
-        If you receive data back from {brand}, your connection is working.
+        If {brand} answers with the data and documents you can reach, you're set.
       </p>
     </>
   )
 }
 
-function guideSteps(id: string, brand: string, url: string): GuideStep[] {
-  const verifyTitle = 'Verify the connection'
-  const key = serverKey(brand)
-  const codexKey = codexServerKey(brand)
+function guideSteps(id: string, brand: string, url: string, brandShort?: string): GuideStep[] {
+  const verifyTitle = 'Check it works'
+  const key = serverKey(brandShort || brand)
+  const codexKey = CODEX_SERVER_KEY
   switch (id) {
     case 'claude':
       return [
@@ -115,8 +115,8 @@ function guideSteps(id: string, brand: string, url: string): GuideStep[] {
               </div>
               <div className="tw:flex tw:flex-col tw:gap-3 tw:rounded-lg tw:bg-muted tw:p-4">
                 <p className="tw:m-0">
-                  <strong>Not in the list?</strong> Add it yourself. Claude opens with {brand}{' '}
-                  already filled in, so you only click <strong>Add</strong> and then{' '}
+                  <strong>Don't see {brand} there?</strong> Add it yourself. Claude opens with{' '}
+                  {brand} already filled in, so you only click <strong>Add</strong> and then{' '}
                   <strong>Connect</strong>.
                 </p>
                 <div>
@@ -150,7 +150,7 @@ function guideSteps(id: string, brand: string, url: string): GuideStep[] {
           body: (
             <>
               <p className="tw:m-0">In a new chat with {brand} turned on, ask:</p>
-              <CopyValue label="Question" value={verifyQuestion(brand)} />
+              <CopyValue label="Ask this" value={verifyQuestion(brand)} />
               <p className="tw:m-0 tw:text-muted-foreground">
                 If {brand} answers with the data and documents you can reach, you're set.
               </p>
@@ -164,10 +164,7 @@ function guideSteps(id: string, brand: string, url: string): GuideStep[] {
           title: 'Add the server',
           body: (
             <>
-              <p className="tw:m-0">
-                Requires the Claude Code CLI, signed in to your Claude account. Run this once in a
-                terminal — <Code>--scope user</Code> makes it available in every folder.
-              </p>
+              <p className="tw:m-0">Needs Claude Code installed. Run this once in a terminal:</p>
               <CopyValue
                 label="Command"
                 value={`claude mcp add --scope user --transport http ${key} ${url}`}
@@ -175,13 +172,13 @@ function guideSteps(id: string, brand: string, url: string): GuideStep[] {
               <p className="tw:m-0 tw:text-muted-foreground">
                 The server appears in a new Claude Code session, not in the one you run the command
                 in. Already connected Claude on the web with the same account? Then {brand} is
-                already available in Claude Code.
+                already available in Claude Code — no need to run the command.
               </p>
             </>
           ),
         },
         {
-          title: 'Authenticate',
+          title: 'Sign in',
           body: (
             <ol className="tw:m-0 tw:pl-5">
               <li>Start a new Claude Code session.</li>
@@ -216,7 +213,7 @@ function guideSteps(id: string, brand: string, url: string): GuideStep[] {
           ),
         },
         {
-          title: 'Authenticate',
+          title: 'Sign in',
           body: (
             <>
               <p className="tw:m-0">
@@ -259,13 +256,12 @@ function guideSteps(id: string, brand: string, url: string): GuideStep[] {
                 <Code>.cursor/mcp.json</Code> (per project) or <Code>~/.cursor/mcp.json</Code>{' '}
                 (global):
               </p>
-              <CodeBlock label=".cursor/mcp.json" code={json} />
-              <CopyValue label="Copy" value={json} />
+              <CopyValue label=".cursor/mcp.json" value={json} />
             </>
           ),
         },
         {
-          title: 'Authenticate',
+          title: 'Sign in',
           body: (
             <ol className="tw:m-0 tw:pl-5">
               <li>
@@ -296,18 +292,17 @@ function guideSteps(id: string, brand: string, url: string): GuideStep[] {
                 <strong>HTTP</strong>, paste the connector URL and name it <strong>{key}</strong>;
                 or commit this to the workspace:
               </p>
-              <CodeBlock label=".vscode/mcp.json" code={json} />
-              <CopyValue label="Copy" value={json} />
-              <p className="tw:m-0">
-                Sign in to {brand} in the browser and click <strong>Allow</strong>.
-              </p>
+              <CopyValue label=".vscode/mcp.json" value={json} />
             </>
           ),
         },
         {
-          title: 'Use it in Copilot',
+          title: 'Sign in',
           body: (
             <ol className="tw:m-0 tw:pl-5">
+              <li>
+                Sign in to {brand} in the browser and click <strong>Allow</strong>.
+              </li>
               <li>
                 Open <strong>Copilot Chat</strong> and switch the mode selector to{' '}
                 <strong>Agent</strong>.
@@ -333,7 +328,7 @@ function guideSteps(id: string, brand: string, url: string): GuideStep[] {
               <ol className="tw:m-0 tw:pl-5">
                 <li>
                   Open <strong>Settings → Connectors</strong>. Already there? Click {brand} and skip
-                  to Authenticate.
+                  to Sign in.
                 </li>
                 <li>
                   Not listed? Click <strong>Add custom connector</strong>, name it{' '}
@@ -346,7 +341,7 @@ function guideSteps(id: string, brand: string, url: string): GuideStep[] {
           ),
         },
         {
-          title: 'Authenticate',
+          title: 'Sign in',
           body: (
             <ol className="tw:m-0 tw:pl-5">
               <li>Claude opens a browser window.</li>
@@ -371,7 +366,7 @@ function guideSteps(id: string, brand: string, url: string): GuideStep[] {
               <ol className="tw:m-0 tw:pl-5">
                 <li>
                   Go to <strong>Settings → Connectors</strong>. Already there? Click {brand} and
-                  skip to Authenticate.
+                  skip to Sign in.
                 </li>
                 <li>
                   Not listed? Choose <strong>Add custom connector</strong>, name it{' '}
@@ -383,7 +378,7 @@ function guideSteps(id: string, brand: string, url: string): GuideStep[] {
           ),
         },
         {
-          title: 'Authenticate',
+          title: 'Sign in',
           body: (
             <ol className="tw:m-0 tw:pl-5">
               <li>Complete the browser sign-in and approve the consent screen.</li>
@@ -401,17 +396,20 @@ function guideSteps(id: string, brand: string, url: string): GuideStep[] {
         {
           title: 'Add the connector',
           body: (
-            <ol className="tw:m-0 tw:pl-5">
-              <li>
-                Open the connector settings and add a <strong>remote MCP server</strong> (needs a
-                plan that supports custom connectors).
-              </li>
-              <li>Paste the connector URL.</li>
-            </ol>
+            <>
+              <ol className="tw:m-0 tw:pl-5">
+                <li>
+                  Open the connector settings and add a <strong>custom connector</strong> (needs a
+                  plan that supports custom connectors).
+                </li>
+                <li>Paste the connector URL.</li>
+              </ol>
+              <CopyValue label="Connector URL" value={url} />
+            </>
           ),
         },
         {
-          title: 'Authenticate',
+          title: 'Sign in',
           body: (
             <ol className="tw:m-0 tw:pl-5">
               <li>ChatGPT opens the browser for sign-in.</li>
@@ -433,12 +431,14 @@ export function ConnectGuide({
   agentId,
   brand,
   url,
+  brandShort,
 }: {
   agentId: string
   brand: string
   url: string
+  brandShort?: string
 }) {
-  const steps = guideSteps(agentId, brand, url)
+  const steps = guideSteps(agentId, brand, url, brandShort)
   return (
     <ol className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:p-0">
       {steps.map((step, index) => (

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { connectTarget } from './redirect'
+import { connectGate, connectTarget } from './redirect'
 
 describe('connectTarget', () => {
   it('sends the connect hash to /connect', () => {
@@ -19,5 +19,16 @@ describe('connectTarget', () => {
   it('leaves the rest of /home alone', () => {
     expect(connectTarget('', undefined)).toBeNull()
     expect(connectTarget('news', undefined)).toBeNull()
+  })
+})
+
+describe('connectGate', () => {
+  it('sends /connect back to /home while the switch is off', () => {
+    expect(connectGate(undefined)).toBe('/home#connect')
+    expect(connectGate({ connect_page: false })).toBe('/home#connect')
+  })
+
+  it('lets /connect open once the switch is on', () => {
+    expect(connectGate({ connect_page: true })).toBeNull()
   })
 })

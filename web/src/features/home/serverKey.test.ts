@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { codexServerKey, serverKey, verifyQuestion } from './serverKey'
+import { CODEX_SERVER_KEY, serverKey, verifyQuestion } from './serverKey'
 
 describe('serverKey', () => {
   it('slugs the brand', () => {
@@ -16,9 +16,13 @@ describe('serverKey', () => {
     expect(serverKey('!!!')).toBe('agnes')
   })
 
-  it('names the Codex server with underscores', () => {
-    expect(codexServerKey('Cuesta IQ')).toBe('cuesta_iq_server')
-    expect(codexServerKey('Agnes')).toBe('agnes_server')
+  it('caps the key at 20 characters without a trailing hyphen', () => {
+    expect(serverKey('Cuesta Insights Platform Plus')).toBe('cuesta-insights-plat')
+    expect(serverKey('Cuesta Insights Pla Zeta')).toBe('cuesta-insights-pla')
+  })
+
+  it('keeps the Codex server name fixed', () => {
+    expect(CODEX_SERVER_KEY).toBe('agnes_server')
   })
 })
 

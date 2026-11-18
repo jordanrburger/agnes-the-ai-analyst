@@ -1101,7 +1101,8 @@ function _buildPopover(step, index, total) {
     // of the tour; everywhere else the same route is labelled "Take {brand} to
     // your tools". Same phrase, same direction — only the pronoun follows the
     // voice of the surface it sits on.
-    connectBtn.textContent = `Take ${brandShort()} to your tools`;
+    const connectPage = window._agConnectPage === true;
+    connectBtn.textContent = connectPage ? `Use ${brandShort()} in your AI tool` : `Take ${brandShort()} to your tools`;
     connectBtn.addEventListener('click', () => {
       markSeen(_active ? _active.id : 'welcome');
       // Navigating to the connect section is exactly what the journey panel's
@@ -1110,7 +1111,7 @@ function _buildPopover(step, index, total) {
       // Fire-and-forget: the navigation below must not wait on it.
       markUseAnywhereDone();
       _endTour(true);
-      window.location.href = '/home#connect';
+      window.location.href = connectPage ? '/connect' : '/home#connect';
     });
 
     actions.appendChild(backBtn);

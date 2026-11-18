@@ -7,12 +7,13 @@ import { ConnectGuide } from './ConnectGuide'
 
 export interface McpConnectProps {
   brand: string
+  brandShort?: string
   agents: HomeAgent[]
   initialTool: string | null
   onPick: () => void
 }
 
-export function McpConnect({ brand, agents, initialTool, onPick }: McpConnectProps) {
+export function McpConnect({ brand, brandShort, agents, initialTool, onPick }: McpConnectProps) {
   const url = `${window.location.origin}/api/mcp/http`
   const guided = agents.filter((agent) => agent.connect_guide)
   const guidedTool = (id: string | null) => guided.find((agent) => agent.id === id)?.id
@@ -88,7 +89,7 @@ export function McpConnect({ brand, agents, initialTool, onPick }: McpConnectPro
                 </>
               )}
             </p>
-            <ConnectGuide agentId={tool.id} brand={brand} url={url} />
+            <ConnectGuide agentId={tool.id} brand={brand} brandShort={brandShort} url={url} />
           </>
         ) : null}
       </div>

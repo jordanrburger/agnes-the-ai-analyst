@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { KindTile } from '../../patterns'
+import { AppLink } from '../../patterns/AppLink'
 import { Segmented } from '../../patterns/Segmented'
 import type { HomeAgent, HomeApi, HomePage } from '../home/api'
 import { CliSetup } from '../home/CliSetup'
@@ -42,14 +43,9 @@ export function ConnectTools({ client, data, brand, brandShort, tool }: ConnectT
   const others = otherTools(data.agents)
   const pickedOther = others.find((agent) => agent.id === other) ?? others[0]
 
-  useEffect(() => {
-    markSeen()
-  })
-
   const pick = (next: string) => {
     if (!next) return
     setChoice(next as ToolChoice)
-    markSeen()
   }
 
   const markOnboarded = async () => {
@@ -58,7 +54,12 @@ export function ConnectTools({ client, data, brand, brandShort, tool }: ConnectT
   }
 
   return (
-    <div className="tw:flex tw:max-w-prose tw:flex-col tw:gap-6">
+    <div
+      className="tw:flex tw:max-w-prose tw:flex-col tw:gap-6"
+      onClickCapture={(event) => {
+        if (event.target instanceof Element && event.target.closest('a, button')) markSeen()
+      }}
+    >
       {data.mcp_connector_ui ? (
         <div className="tw:w-fit tw:max-w-full tw:overflow-x-auto">
           <Segmented
@@ -67,26 +68,27 @@ export function ConnectTools({ client, data, brand, brandShort, tool }: ConnectT
             value={choice}
             onValueChange={pick}
           >
-            <Segmented.Item value="claude">Claude · Recommended</Segmented.Item>
+            <Segmented.Item value="claude">Claude</Segmented.Item>
             <Segmented.Item value="claude-code">Claude Code</Segmented.Item>
             {others.length > 0 ? <Segmented.Item value="other">Other tools</Segmented.Item> : null}
-            <Segmented.Item value="terminal">Terminal</Segmented.Item>
+            <Segmented.Item value="terminal">Terminal (advanced)</Segmented.Item>
           </Segmented>
         </div>
       ) : null}
       {choice === 'claude' ? (
         <div className="tw:flex tw:flex-col tw:gap-6">
           <p className="tw:m-0 tw:max-w-prose tw:text-sm tw:text-muted-foreground">
-            For claude.ai and the Claude desktop app. Connect once and it works in both.
+            Recommended. Works in claude.ai and the Claude desktop app; connect once and it's in
+            both.
           </p>
-          <ConnectGuide agentId="claude" brand={brand} url={url} />
-          <Troubleshooting brand={brand} url={url} topics={['greyed', 'permission', 'signin']} />
+          <ConnectGuide agentId="claude" brand={brand} url={url} brandShort={brandShort} />
+          <Troubleshooting brand={brand} topics={['permission', 'signin']} />
         </div>
       ) : null}
       {choice === 'claude-code' ? (
         <div className="tw:flex tw:flex-col tw:gap-6">
-          <ConnectGuide agentId="claude-code" brand={brand} url={url} />
-          <Troubleshooting brand={brand} url={url} topics={['signin']} />
+          <ConnectGuide agentId="claude-code" brand={brand} url={url} brandShort={brandShort} />
+          <Troubleshooting brand={brand} topics={['signin']} />
         </div>
       ) : null}
       {choice === 'other' && pickedOther ? (
@@ -99,7 +101,6 @@ export function ConnectTools({ client, data, brand, brandShort, tool }: ConnectT
             onValueChange={(value: string) => {
               if (!value) return
               setOther(value)
-              markSeen()
             }}
           >
             {others.map((agent) => (
@@ -111,12 +112,21 @@ export function ConnectTools({ client, data, brand, brandShort, tool }: ConnectT
               </Segmented.Item>
             ))}
           </Segmented>
-          <ConnectGuide key={pickedOther.id} agentId={pickedOther.id} brand={brand} url={url} />
-          <Troubleshooting brand={brand} url={url} topics={['signin']} />
+          <ConnectGuide
+            key={pickedOther.id}
+            agentId={pickedOther.id}
+            brand={brand}
+            url={url}
+            brandShort={brandShort}
+          />
+          <Troubleshooting brand={brand} topics={['signin']} />
         </div>
       ) : null}
       {choice === 'terminal' ? (
         <div className="tw:flex tw:flex-col tw:gap-8">
+          <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+            For people who work with data from a terminal. Most people don't need this.
+          </p>
           <CliSetup
             client={client}
             brandShort={brandShort}
@@ -136,6 +146,9 @@ export function ConnectTools({ client, data, brand, brandShort, tool }: ConnectT
           ) : null}
         </div>
       ) : null}
+      <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+        Prefer the browser? <AppLink href="/dashboard">Go to Home</AppLink>
+      </p>
     </div>
   )
 }

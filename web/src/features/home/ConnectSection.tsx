@@ -69,6 +69,7 @@ export function ConnectSection({
         <McpConnect
           key={initialTool ?? ''}
           brand={brand}
+          brandShort={brandShort}
           agents={data.agents}
           initialTool={initialTool}
           onPick={markSeen}

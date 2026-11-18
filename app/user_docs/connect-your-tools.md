@@ -36,7 +36,7 @@ connection works.
 |---|---|---|
 | Claude Desktop | Settings → Connectors → **Add custom connector**, name it **{{ brand }}**, paste the URL | A browser window opens; sign in and click **Allow** |
 | Claude.ai | Settings → Connectors → **Add custom connector**, name it **{{ brand }}**, paste the URL | Browser sign-in, then turn the connector on in a chat |
-| Claude Code | Run one `claude mcp add` command (copy it from the guide) | Restart Claude Code, run `/mcp`, choose **agnes** → **Authenticate** |
+| Claude Code | Run one `claude mcp add` command (copy it from the guide) | Start a new Claude Code session, run `/mcp`, choose your workspace's short name → **Authenticate** |
 | Cursor | Add the URL to `.cursor/mcp.json` or `~/.cursor/mcp.json` | Settings → MCP, then the sign-in action next to the server |
 | VS Code (Copilot) | **MCP: Add Server** from the Command Palette, or `.vscode/mcp.json` | Browser sign-in; then enable the tools in Copilot Agent mode |
 | ChatGPT | Add a remote MCP server in the connector settings | Browser sign-in and consent |
@@ -180,7 +180,8 @@ Google account, connect yours once. See
   Code. Servers you add only appear in new sessions.
 - **"MCP endpoint not found."** Your instance may be running an older release.
   Remove the connector and add it again using the SSE address:
-  `claude mcp add --transport sse agnes {{ server_url }}/api/mcp/sse`.
+  `claude mcp add --transport sse <short-name> {{ server_url }}/api/mcp/sse`,
+  where `<short-name>` is your workspace's short name.
 - **VS Code sign-in gets stuck.** Run **MCP: Clear Saved Authorizations**
   from the Command Palette, remove the server, add it again and restart
   VS Code.

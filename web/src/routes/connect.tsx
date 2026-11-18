@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, redirect } from '@tanstack/react-router'
 import { useEffect, useMemo } from 'react'
+import { connectGate } from '../features/connect/redirect'
 import { ConnectTools } from '../features/connect/ConnectTools'
 import { homeApi } from '../features/home/api'
 import { DetailPage, StateView } from '../patterns'
@@ -13,6 +14,10 @@ export const Route = createFileRoute('/connect')({
   validateSearch: (raw: Record<string, unknown>): ConnectSearch => ({
     ...(typeof raw.tool === 'string' ? { tool: raw.tool } : {}),
   }),
+  beforeLoad: ({ context }) => {
+    const target = connectGate(context.bootstrap.switches)
+    if (target) throw redirect({ href: target, replace: true })
+  },
   component: ConnectRoute,
 })
 
