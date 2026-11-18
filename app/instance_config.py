@@ -4514,7 +4514,8 @@ def get_session_sensitivity_config() -> SensitivityConfig | None:
                 continue
             base = SENSITIVITY_DEFAULT_CATEGORIES.get(name.strip())
             definition = entry.get("definition")
-            action = _SENSITIVITY_LEGACY_ACTIONS.get(entry.get("action"), entry.get("action"))
+            action = entry.get("action")
+            action = _SENSITIVITY_LEGACY_ACTIONS.get(action, action) if isinstance(action, str) else None
             threshold = _clamped_float(entry.get("threshold"), default=base.threshold if base else 0.7, lo=0.0, hi=1.0)
             categories[name.strip()] = Category(
                 definition=definition.strip()

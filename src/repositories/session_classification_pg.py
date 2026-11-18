@@ -71,8 +71,8 @@ class SessionClassificationPgRepository:
             values.update(attempts=0, error_mark=False, error=None)
         with self._engine.begin() as conn:
             where = (_TABLE.c.source == source, _TABLE.c.thread_id == thread_id)
-            previous = conn.execute(sa.select(_TABLE).where(*where)).mappings().first()
-            if previous is not None:
+            previous = conn.execute(sa.select(_TABLE).where(*where).with_for_update()).mappings().first()
+            if previous is not None and previous["rated_at"] is not None:
                 conn.execute(
                     sa.insert(_HISTORY).values(
                         source=source,
@@ -308,6 +308,7 @@ class SessionClassificationPgRepository:
             _TABLE.c.purged_at.is_(None),
             _TABLE.c.override_decision.is_(None),
             _TABLE.c.thresholds_version != 0,
+            _TABLE.c.provider == "builtin",
             _TABLE.c.categories != sa.text("'{}'::jsonb"),
         ]
         if after is not None:

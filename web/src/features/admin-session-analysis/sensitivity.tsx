@@ -24,7 +24,7 @@ const DECISION_LABELS: Record<string, string> = {
   normal: 'Normal',
   restrict: 'Restricted',
   erase: 'Not saved',
-  pending: 'Not rated yet',
+  pending: 'Not checked yet',
 }
 
 type ChoiceValue = SensitivityDecision | 'score'

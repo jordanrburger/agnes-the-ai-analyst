@@ -4,12 +4,12 @@ from src.repositories import session_taxonomy_pg
 from src.repositories.session_classification_pg import SessionClassificationPgRepository
 
 
-def _rate(repo, thread_id, decision, user_id="owner", categories=None, chunks=()):
+def _rate(repo, thread_id, decision, user_id="owner", categories=None, chunks=(), provider="builtin"):
     repo.save_rating(
         "analyst",
         thread_id,
         user_id=user_id,
-        provider="p",
+        provider=provider,
         status="ok",
         error=None,
         categories=categories or {},
@@ -155,7 +155,7 @@ def test_purge_skips_unowned_rows_and_reaches_rows_behind_failing_ones(pg_engine
     assert repo.get("analyst", "c-erasable")["purged_at"] is not None
 
 
-def test_a_not_saved_override_starts_its_own_hold_period(pg_engine_at_head):
+def test_an_erase_override_starts_its_own_hold_period(pg_engine_at_head):
     from datetime import UTC, datetime, timedelta
 
     repo = SessionClassificationPgRepository(pg_engine_at_head)
@@ -259,3 +259,22 @@ def test_record_error_sets_the_mark_at_the_limit(pg_engine_at_head):
 def test_enabled_since_is_set_once(pg_engine_at_head):
     repo = SessionClassificationPgRepository(pg_engine_at_head)
     assert repo.enabled_since() == repo.enabled_since()
+
+
+def test_redecide_leaves_other_providers_rows_alone(pg_engine_at_head, monkeypatch):
+    from app import instance_config
+    from src import session_purge, session_sensitivity_purge
+    from src.session_analysis.sensitivity import DEFAULT_CATEGORIES, SensitivityConfig
+
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    rating = {"mnpi": {"score": 95, "decision": "no"}}
+    _rate(repo, "builtin-row", "normal", categories={"mnpi": {"score": 0.9, "decision": "no"}})
+    _rate(repo, "http-row", "normal", categories=rating, provider="http")
+    monkeypatch.setattr(
+        instance_config, "get_session_sensitivity_config", lambda: SensitivityConfig(2, DEFAULT_CATEGORIES)
+    )
+    monkeypatch.setattr("src.repositories.session_classification_repo", lambda: repo)
+    monkeypatch.setattr(session_purge, "withdraw_held_signals", lambda ids: None)
+    session_sensitivity_purge.redecide_stored()
+    assert repo.get("analyst", "builtin-row")["decision"] == "restrict"
+    assert repo.get("analyst", "http-row")["decision"] == "normal"

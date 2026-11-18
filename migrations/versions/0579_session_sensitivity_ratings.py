@@ -60,13 +60,6 @@ def upgrade() -> None:
     op.add_column("session_classification", sa.Column("rated_at", sa.DateTime(timezone=True), nullable=True))
     op.add_column("session_classification", sa.Column("last_event_at", sa.DateTime(timezone=True), nullable=True))
     op.add_column("session_classification", sa.Column("erase_due_at", sa.DateTime(timezone=True), nullable=True))
-    op.execute(
-        "update session_classification set status = 'ok', rated_at = classified_at, "
-        "categories = coalesce((select jsonb_object_agg(s.key, "
-        "jsonb_build_object('score', s.value, 'decision', 'no')) "
-        "from jsonb_each(session_classification.scores) s), '{}'::jsonb) "
-        "where scores <> '{}'::jsonb"
-    )
     op.drop_column("session_classification", "scores")
     op.drop_column("session_classification", "reasons")
     op.drop_column("session_classification", "prompt_version")
@@ -141,10 +134,6 @@ def downgrade() -> None:
         sa.Column("reasons", postgresql.JSONB(), nullable=False, server_default=_EMPTY_OBJECT),
     )
     op.add_column("session_classification", sa.Column("prompt_version", sa.Integer(), nullable=True))
-    op.execute(
-        "update session_classification set scores = coalesce((select jsonb_object_agg(c.key, c.value -> 'score') "
-        "from jsonb_each(session_classification.categories) c), '{}'::jsonb)"
-    )
     op.execute(
         "update session_classification set "
         "decision = case decision when 'restrict' then 'restricted' when 'erase' then 'not_saved' "
