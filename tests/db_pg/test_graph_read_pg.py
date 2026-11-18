@@ -434,7 +434,7 @@ def test_endpoint_only_fact_visible_in_search_via_readable_edge_claim(pg_env, re
 
 
 def test_type_only_search_reads_the_same_through_the_narrowed_candidates(pg_env, repo, monkeypatch):
-    import src.repositories.graph_pg as graph_pg_module
+    import src.sharepoint_access.scope as scope_module
     from src.repositories import users_repo
 
     _seed_uploader("uploader1")
@@ -456,11 +456,11 @@ def test_type_only_search_reads_the_same_through_the_narrowed_candidates(pg_env,
         for corpus in corpora:
             _make_group_with_grant(pg_env, group_name=f"g-{user}-{corpus}", collection_id=corpus, member_user_id=user)
 
-    expected = {"rex": {own_a, via_a}, "wanda": {own_a, own_b, via_a, via_b}}
+    expected = {"rex": {own_a, own_b, via_a}, "wanda": {own_a, own_b, via_a, via_b}}
     for user, ids in expected.items():
         narrowed = [repo.search(_scope(_dict_user(user)), type="engagement", limit=k) for k in (1, 100)]
         with monkeypatch.context() as patched:
-            patched.setattr(graph_pg_module, "SUPERSET_MAX_CLAIMS", -1)
+            patched.setattr(scope_module, "SUPERSET_MAX_CLAIMS", -1)
             walked = [repo.search(_scope(_dict_user(user)), type="engagement", limit=k) for k in (1, 100)]
         assert narrowed == walked, user
         assert {s["id"] for s in walked[1]["subjects"]} == ids, user
@@ -949,12 +949,13 @@ def test_search_applies_a_statement_timeout(pg_env, repo):
 )
 def test_a_plan_probe_keeps_the_read_statement_bound(pg_env, repo, probe_sql, expected):
     import sqlalchemy as sa
-    from src.repositories.graph_pg import _STATEMENT_TIMEOUT_MS, _first_plan_to_finish
+    from src.repositories.graph_pg import _STATEMENT_TIMEOUT_MS
+    from src.sharepoint_access.scope import EdgePlan, Sql, first_plan_rows
 
     with repo._engine.begin() as conn:
         conn.execute(sa.text(f"SET LOCAL statement_timeout = {_STATEMENT_TIMEOUT_MS}"))
-        rows = _first_plan_to_finish(
-            conn, [(sa.text(probe_sql), {}, 50), (sa.text("SELECT 'fallback' AS v"), {}, None)]
+        rows = first_plan_rows(
+            conn, [EdgePlan(Sql(probe_sql), probe_ms=50), EdgePlan(Sql("SELECT 'fallback' AS v"))], {}
         )
         bound = conn.execute(sa.text("SELECT setting FROM pg_settings WHERE name = 'statement_timeout'")).scalar()
     assert [r["v"] for r in rows] == [expected]

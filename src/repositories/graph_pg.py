@@ -64,10 +64,9 @@ from src.ingest.member_identity import is_reserved_member_stable_id
 from src.repositories import graph_resolution_pg as graph_resolution
 from src.sharepoint_access import acl_facets, attr_projection, fact_counts, graph_aggregate, name_search
 from src.sharepoint_access.scope import (
-    SUPERSET_MAX_CLAIMS,
     ReadScope,
     Sql,
-    edge_plans,
+    edge_page_rows,
     edges_at_nodes,
     merge_params,
     prepares_source_anchors,
@@ -379,35 +378,6 @@ def _typed_statement_timeout(budget: _ReadBudget) -> Iterator[None]:
         if exceeded_statement_bound(exc):
             raise GraphQueryTimeout(budget.message, reason=budget.reason) from exc
         raise
-
-
-def _first_plan_to_finish(conn: Connection, plans: List[Tuple[Any, Dict[str, Any], Optional[int]]]) -> List[Any]:
-    started = time.monotonic()
-    for statement, params, probe_ms in plans[:-1]:
-        if not probe_ms:
-            continue
-        savepoint = conn.begin_nested()
-        try:
-            conn.execute(sa.text(f"SET LOCAL statement_timeout = {probe_ms}"))
-            rows = list(conn.execute(statement, params).mappings().all())
-        except sa.exc.DBAPIError as exc:
-            savepoint.rollback()
-            if exceeded_statement_bound(exc):
-                logger.debug("graph read: first plan exceeded its %s ms probe, trying the next", probe_ms)
-                continue
-            raise
-        savepoint.rollback()
-        logger.debug("graph read: first plan finished within its %s ms probe", probe_ms)
-        return rows
-    statement, params, _ = plans[-1]
-    if len(plans) == 1:
-        return list(conn.execute(statement, params).mappings().all())
-    logger.debug("graph read: running the fallback plan")
-    remaining_ms = _STATEMENT_TIMEOUT_MS - int((time.monotonic() - started) * 1000)
-    conn.execute(sa.text(f"SET LOCAL statement_timeout = {max(remaining_ms, 1)}"))
-    rows = list(conn.execute(statement, params).mappings().all())
-    conn.execute(sa.text(f"SET LOCAL statement_timeout = {_STATEMENT_TIMEOUT_MS}"))
-    return rows
 
 
 class IngestBatchTooLarge(RuntimeError):
@@ -2246,9 +2216,7 @@ class GraphPgRepository:
         vis = scope.claim_visible("c")
         best_variant = scope.best_variant("c")
         vis_ec = scope.claim_visible("ec")
-        unbounded = bool(filters) and not (q or "").strip()
-        any_evidence = scope.any_evidence_sql(vis_ec, unbounded=unbounded)
-        endpoint_needed_sql = "" if not unbounded or all_evidence else "AND FALSE"
+        any_evidence = scope.any_evidence_sql(vis_ec, unbounded=bool(filters) and not (q or "").strip())
         vis_c3 = scope.claim_visible("c3")
         is_revealed_sql = "cand.subject_id IN (SELECT subject_id FROM revealed_ids)"
         revealed_or = scope.revealed_or(is_revealed_sql, "c")
@@ -2275,20 +2243,12 @@ class GraphPgRepository:
             "limit_plus_one": limit + 1,
             **merge_params(vis, best_variant, alias_readable, projection_alias_readable),
         }
-        attr_narrowing = []
         for i, (fkey, fval) in enumerate(filters.items()):
             params[f"fkey{i}"] = str(fkey)
             params[f"fval{i}"] = json.dumps(fval)
             filter_clauses.append(
                 f"EXISTS (SELECT 1 FROM attr_proj ap WHERE ap.subject_id = v.subject_id "
                 f"AND ap.key = :fkey{i} AND ap.n_distinct = 1 AND ap.single_value = CAST(:fval{i} AS JSONB))"
-            )
-            readable_value = scope.claim_visible(f"fc{i}")
-            params.update(readable_value.params)
-            attr_narrowing.append(
-                f"EXISTS (SELECT 1 FROM claims fc{i} WHERE fc{i}.fact_id = f.id "
-                f"AND fc{i}.attrs -> :fkey{i} = CAST(:fval{i} AS JSONB) "
-                f"AND (f.id IN (SELECT subject_id FROM revealed_ids) OR {readable_value}))"
             )
         filter_sql = ("AND " + " AND ".join(filter_clauses)) if filter_clauses else ""
 
@@ -2299,7 +2259,6 @@ class GraphPgRepository:
                       AND co.verdict IN ('wrong', 'restricted')
                   )"""
         candidate_cap = max(limit * 4, SEARCH_CANDIDATE_CAP)
-        narrowed_candidates_sql: Optional[str] = None
         if name is not None:
             params["candidate_cap_plus_one"] = candidate_cap + 1
             params.update(name.params)
@@ -2333,36 +2292,24 @@ class GraphPgRepository:
                 LIMIT :candidate_cap_plus_one
             )"""
         else:
-            candidate_visibility = scope.node_visible("f.id") if not filters else Sql(withheld_sql)
-            params.update(candidate_visibility.params)
+            source, candidate_visibility = scope.search_candidates(len(filters), withheld_sql, type_sql)
+            params.update(merge_params(source, candidate_visibility))
             page_sql = "" if filters else "ORDER BY f.id LIMIT :limit_plus_one"
-            narrowing_sql = "".join(f"AND {clause} " for clause in attr_narrowing)
-            superset = None if filters else scope.readable_subject_superset()
-
-            def candidates_text(source: str) -> str:
-                return f"""
+            candidates_sql = f"""
             candidates AS MATERIALIZED (
                 SELECT f.id AS subject_id, f.type AS subject_type,
                        CAST(NULL AS INTEGER) AS match_tier, CAST(NULL AS INTEGER) AS alias_len
                 FROM {source} f
                 WHERE {type_sql}
                   AND {candidate_visibility}
-                  {narrowing_sql}
                 {page_sql}
             )"""
-
-            candidates_sql = candidates_text("nodes")
-            if superset is not None:
-                params.update(superset.params)
-                narrowed_candidates_sql = candidates_text(
-                    f"(SELECT n.id, n.type FROM nodes n WHERE n.id IN ({superset}) AND {type_sql.replace('f.type', 'n.type')} OFFSET 0)"
-                )
 
         status = graph_document_status.provisional_sql("c")
         with_status = graph_document_status.enabled()
         status_select = f", {status} AS provisional" if with_status else ""
         params.update(status.params)
-        sql_text = (
+        sql = sa.text(
             f"""
             WITH revealed_ids AS (
                 SELECT subject_id FROM corrections WHERE subject_kind = 'fact' AND verdict = 'revealed'
@@ -2392,7 +2339,7 @@ class GraphPgRepository:
                     SELECT 1 FROM corrections co
                     WHERE co.subject_kind = 'edge' AND co.subject_id = e.id
                       AND co.verdict IN ('wrong', 'restricted')
-                ) {endpoint_needed_sql}
+                ) {any_evidence.endpoint_filter}
             ),
             {any_evidence.cte}visible AS (
                 SELECT cand.subject_id, cand.subject_type, cand.match_tier, cand.alias_len,
@@ -2457,17 +2404,7 @@ class GraphPgRepository:
         try:
             with self._engine.begin() as conn:
                 conn.execute(sa.text(f"SET LOCAL statement_timeout = {timeout_ms}"))
-                statement = sql_text
-                if narrowed_candidates_sql:
-                    readable_claims = scope.readable_claims_estimate(conn)
-                    if readable_claims is not None and readable_claims <= SUPERSET_MAX_CLAIMS:
-                        statement = sql_text.replace(candidates_sql, narrowed_candidates_sql, 1)
-                    logger.debug(
-                        "graph search: %s candidates, readable claims estimate %s",
-                        "narrowed" if statement is not sql_text else "walked",
-                        readable_claims,
-                    )
-                raw_rows = conn.execute(sa.text(statement), params).mappings().all()
+                raw_rows = conn.execute(sql, params).mappings().all()
 
                 n_candidates = int(raw_rows[0]["n_candidates"]) if raw_rows else 0
                 rows = [r for r in raw_rows if r["subject_id"] is not None]
@@ -3178,7 +3115,7 @@ class GraphPgRepository:
         hop follows a relationship in whichever direction it is stored.
         Returns ``(rows, truncated)`` with ``limit + 1`` fetched so the
         truncation flag is the caller's own shortfall (S6)."""
-        plans = edge_plans(
+        rows = edge_page_rows(
             scope,
             edge_type,
             edges_at_nodes(edge_type, src_ids, dst_ids, anchor_ids),
@@ -3187,13 +3124,7 @@ class GraphPgRepository:
             src_type,
             dst_type,
             conn,
-        )
-        rows = _first_plan_to_finish(
-            conn,
-            [
-                (sa.text(plan.sql.text), {**plan.sql.params, "limit_plus_one": limit + 1}, plan.probe_ms)
-                for plan in plans
-            ],
+            limit + 1,
         )
         return rows[:limit], len(rows) > limit
 

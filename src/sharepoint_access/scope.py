@@ -3,6 +3,8 @@ from __future__ import annotations
 import dataclasses
 import functools
 import inspect
+import logging
+import time
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
 from functools import cached_property
@@ -11,10 +13,12 @@ from typing import Any, ClassVar
 import sqlalchemy as sa
 
 from app.auth.human_caller import HumanCaller, resolve_human_caller
+from src.db_pg import exceeded_statement_bound
 from src.sharepoint_access import read_model
 from src.sharepoint_access.predicate import (
     NO_SETS,
     ReadableSets,
+    bound_file_count_sql,
     bound_file_exists_sql,
     bound_file_ids_sql,
     collection_has_bound_file_sql,
@@ -29,6 +33,8 @@ from src.source_anchors import (
     not_anchor_sql,
     without_anchor_collections,
 )
+
+logger = logging.getLogger(__name__)
 
 MAX_FILE_ID_ARRAY = 100_000
 EDGE_WALK_PROBE_MS = 2_000
@@ -61,10 +67,8 @@ _CLAIMS_PER_FILE = sa.text(
     "SELECT CAST(SUM(claims_count) AS FLOAT) / NULLIF(SUM(documents_with_claims), 0)"
     " FROM graph_collection_stats WHERE corpus_id = ANY(:rs_readable)"
 )
-_READABLE_FILE_COUNT = sa.text(
-    "SELECT (SELECT COUNT(*) FROM corpus_files f WHERE f.corpus_id = ANY(:rs_readable) AND f.sp_origin <> 'sharepoint')"
-    " + (SELECT COUNT(*) FROM sp_file_bindings b WHERE b.binding_state = 'verified'"
-    " AND b.acl_set_id = ANY(:rs_sp_sets) AND b.corpus_id = ANY(:rs_readable))"
+_UNBOUND_FILE_COUNT = sa.text(
+    "SELECT COUNT(*) FROM corpus_files f WHERE f.corpus_id = ANY(:rs_readable) AND f.sp_origin <> 'sharepoint'"
 )
 
 
@@ -190,7 +194,54 @@ class EdgePlan:
     probe_ms: int | None = None
 
 
-def edge_plans(
+_STATEMENT_TIMEOUT_SETTING = sa.text("SELECT setting FROM pg_settings WHERE name = 'statement_timeout'")
+
+
+def edge_page_rows(
+    scope: ReadScope,
+    edge_type: str,
+    node_pin: Sql | None,
+    gate: Callable[[Sql | None], Sql],
+    endpoint_visible: Callable[[str], Sql],
+    src_type: str | None,
+    dst_type: str | None,
+    conn: Any,
+    limit_plus_one: int,
+) -> list[Any]:
+    plans = _edge_plans(scope, edge_type, node_pin, gate, endpoint_visible, src_type, dst_type, conn)
+    return first_plan_rows(conn, plans, {"limit_plus_one": limit_plus_one})
+
+
+def first_plan_rows(conn: Any, plans: list[EdgePlan], extra: dict[str, Any]) -> list[Any]:
+    bound_ms = int(conn.execute(_STATEMENT_TIMEOUT_SETTING).scalar())
+    started = time.monotonic()
+    for plan in plans[:-1]:
+        if not plan.probe_ms:
+            continue
+        savepoint = conn.begin_nested()
+        try:
+            conn.execute(sa.text(f"SET LOCAL statement_timeout = {plan.probe_ms}"))
+            rows = list(conn.execute(sa.text(plan.sql.text), {**plan.sql.params, **extra}).mappings().all())
+        except sa.exc.DBAPIError as exc:
+            savepoint.rollback()
+            if exceeded_statement_bound(exc):
+                logger.debug("graph read: first plan exceeded its %s ms probe, running the next", plan.probe_ms)
+                continue
+            raise
+        savepoint.rollback()
+        logger.debug("graph read: first plan finished within its %s ms probe", plan.probe_ms)
+        return rows
+    last = plans[-1]
+    if len(plans) == 1 or not bound_ms:
+        return list(conn.execute(sa.text(last.sql.text), {**last.sql.params, **extra}).mappings().all())
+    remaining_ms = max(bound_ms - int((time.monotonic() - started) * 1000), 1)
+    conn.execute(sa.text(f"SET LOCAL statement_timeout = {remaining_ms}"))
+    rows = list(conn.execute(sa.text(last.sql.text), {**last.sql.params, **extra}).mappings().all())
+    conn.execute(sa.text(f"SET LOCAL statement_timeout = {bound_ms}"))
+    return rows
+
+
+def _edge_plans(
     scope: ReadScope,
     edge_type: str,
     node_pin: Sql | None,
@@ -336,6 +387,7 @@ class AnyEvidenceSql:
     test: str
     cte: str = ""
     join: str = ""
+    endpoint_filter: str = ""
 
 
 @dataclass(frozen=True)
@@ -1041,6 +1093,7 @@ class ReadScope:
             f"SELECT ec.subject_id FROM endpoint_claims ec WHERE {vis_ec}),\n            ",
             join=" LEFT JOIN any_evidence ae ON ae.subject_id = cand.subject_id",
             test="ae.subject_id IS NOT NULL",
+            endpoint_filter="AND FALSE" if unbounded else "",
         )
 
     def source_record_urls(self, conn: Any, rows: Iterable[Any]) -> dict[str, str]:
@@ -1129,23 +1182,56 @@ class ReadScope:
         share = conn.execute(_READABLE_EDGE_SHARE, {"rs_readable": sorted(readable)}).scalar()
         return None if share is None else float(share)
 
-    def readable_claims_estimate(self, conn: Any) -> float | None:
+    def readable_claims_estimate(self) -> float | None:
         readable = self.accessible_collection_ids
         if readable is None:
             return None
-        claims = conn.execute(_READABLE_CLAIMS, {"rs_readable": sorted(readable)}).scalar()
-        if claims is None:
-            return None
-        if not self.sp_active:
-            return float(claims)
-        per_file = conn.execute(_CLAIMS_PER_FILE, {"rs_readable": sorted(readable)}).scalar()
+        params: dict[str, Any] = {"rs_readable": sorted(readable)}
+        claims = self._execute(_READABLE_CLAIMS, params)[0][0]
+        if claims is None or not self.sp_active:
+            return None if claims is None else float(claims)
+        per_file = self._execute(_CLAIMS_PER_FILE, params)[0][0]
         if per_file is None:
             return 0.0
-        files = conn.execute(
-            _READABLE_FILE_COUNT,
-            {"rs_readable": sorted(readable), "rs_sp_sets": list(self.readable_sets.set_ids)},
-        ).scalar()
-        return float(files or 0) * float(per_file)
+        files = self._execute(_UNBOUND_FILE_COUNT, params)[0][0]
+        if self.readable_sets.set_ids:
+            bound, bound_params = bound_file_count_sql(self.readable_sets, "rs_readable")
+            files += self._execute(sa.text(bound), {**params, **bound_params})[0][0]
+        return float(files) * float(per_file)
+
+    def search_candidates(self, filter_count: int, withheld_sql: str, type_sql: str) -> tuple[Sql, Sql]:
+        if filter_count:
+            return Sql("nodes"), self._filter_value_narrowing(withheld_sql, filter_count)
+        return self._search_node_source(type_sql), self.node_visible("f.id")
+
+    def _filter_value_narrowing(self, withheld_sql: str, filter_count: int) -> Sql:
+        clauses = [withheld_sql]
+        params: dict[str, Any] = {}
+        for i in range(filter_count):
+            readable_value = self.claim_visible(f"fc{i}")
+            params.update(readable_value.params)
+            clauses.append(
+                f"EXISTS (SELECT 1 FROM claims fc{i} WHERE fc{i}.fact_id = f.id "
+                f"AND fc{i}.attrs -> :fkey{i} = CAST(:fval{i} AS JSONB) "
+                f"AND (f.id IN (SELECT subject_id FROM revealed_ids) OR {readable_value}))"
+            )
+        return Sql(" AND ".join(clauses), params)
+
+    def _search_node_source(self, type_sql: str) -> Sql:
+        superset = self.readable_subject_superset()
+        readable_claims = None if superset is None else self.readable_claims_estimate()
+        narrowed = superset is not None and readable_claims is not None and readable_claims <= SUPERSET_MAX_CLAIMS
+        logger.debug(
+            "graph search: %s candidates, readable claims estimate %s",
+            "narrowed" if narrowed else "walked",
+            readable_claims,
+        )
+        if not narrowed or superset is None:
+            return Sql("nodes")
+        node_type = type_sql.replace("f.type", "n.type")
+        return Sql(
+            f"(SELECT n.id, n.type FROM nodes n WHERE n.id IN ({superset}) AND {node_type} OFFSET 0)", superset.params
+        )
 
     def readable_subject_superset(self) -> Sql | None:
         readable = self.accessible_collection_ids
