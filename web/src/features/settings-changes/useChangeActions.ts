@@ -1,6 +1,6 @@
 import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect } from 'react'
-import { SCHEDULES_CHANGED_MESSAGE, tellParent } from '../agent-conversation/model'
+import { AGENT_DELETED_MESSAGE, SCHEDULES_CHANGED_MESSAGE, tellParent } from '../agent-conversation/model'
 import { refreshAbout } from '../agent-panel-compact/useSettingsSave'
 import { reloadRail } from '../chat/railBridge'
 import { toast } from '../../patterns/toast'
@@ -13,6 +13,10 @@ const DONE: Record<Action, string> = {
   confirm: 'Change applied.',
   decline: 'Change declined. Nothing was changed.',
 }
+
+const deletesAgent = (row: SettingsChange) =>
+  row.status === 'applied' &&
+  row.changes.some((change) => change.field === 'lifecycle' && change.after === 'delete')
 
 const refreshAgent = (queryClient: QueryClient, agentId: string) => {
   void queryClient.invalidateQueries({ queryKey: ['agents-index'] })
@@ -40,6 +44,7 @@ export function useSettingsChange(client: SettingsChangesClient, id: string) {
   const act = useMutation({
     mutationFn: (action: Action) => client[action](id),
     onSuccess: (row: SettingsChange, action) => {
+      if (deletesAgent(row)) tellParent({ type: AGENT_DELETED_MESSAGE, agentId: row.agent_id })
       queryClient.setQueryData(['settings-changes', id], row)
       toast.success(DONE[action])
     },

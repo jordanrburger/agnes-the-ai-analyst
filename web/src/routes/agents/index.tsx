@@ -1415,6 +1415,10 @@ function AgentsRoute() {
         agentAliases={[search.open, openAgent.slug].filter((v): v is string => Boolean(v))}
         sessionId={search.session}
         onAgentCreated={() => void queryClient.invalidateQueries({ queryKey: QUERY_KEY })}
+        onAgentDeleted={(agentId) => {
+          deletedIds.current.add(agentId)
+          void queryClient.invalidateQueries({ queryKey: QUERY_KEY })
+        }}
         context={{
           agent: openAgent,
           schedules: schedulesByAgent.get(openAgent.id) ?? [],
