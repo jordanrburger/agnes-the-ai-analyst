@@ -203,20 +203,21 @@ async def _up(incus: Incus, name: str, spec: ComputerSpec) -> dict:
     shares = [_translate_share(share) for share in spec.shares]
     rendered = render(spec.model_copy(update={"shares": shares}), name)
     volume = home_volume(name)
-    if not await incus.volume_exists(POOL, volume):
-        await incus.volume_create(POOL, volume, spec.disk_gb)
-    meta = await incus.get(name)
-    launched = meta is None
-    try:
-        if launched:
-            await incus.ensure_profile(PROFILE)
-            await incus.launch(name, spec.image, rendered["config"], rendered["devices"], spec.kind == "vm")
-        elif meta.get("status") != "Running":
-            await incus.start(name)
-    except IncusError:
-        current = await incus.get(name)
-        if current is None or current.get("status") != "Running":
-            raise
+    async with UP_LOCKS.setdefault(name, asyncio.Lock()):
+        if not await incus.volume_exists(POOL, volume):
+            await incus.volume_create(POOL, volume, spec.disk_gb)
+        meta = await incus.get(name)
+        launched = meta is None
+        try:
+            if launched:
+                await incus.ensure_profile(PROFILE)
+                await incus.launch(name, spec.image, rendered["config"], rendered["devices"], spec.kind == "vm")
+            elif meta.get("status") != "Running":
+                await incus.start(name)
+        except IncusError:
+            current = await incus.get(name)
+            if current is None or current.get("status") != "Running":
+                raise
     deadline = time.monotonic() + IPV4_WAIT_SECONDS
     while True:
         meta = await incus.get(name)
@@ -255,8 +256,7 @@ async def list_computers(instance: str = "") -> list[dict]:
 
 @app.post("/computers/{name}/up", dependencies=[Depends(_check_token)])
 async def up(spec: ComputerSpec, name: str = Depends(_name)) -> dict:
-    async with UP_LOCKS.setdefault(name, asyncio.Lock()):
-        return await _up(_incus(), name, spec)
+    return await _up(_incus(), name, spec)
 
 
 @app.get("/computers/{name}/status", dependencies=[Depends(_check_token)])
