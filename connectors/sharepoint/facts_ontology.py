@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from src.facts.ontology_attrs import (
+    LIST_KEY,
     VOCAB_REF_KEY,
     agnes_extension,
     attribute_vocabularies,
@@ -15,19 +16,35 @@ from src.facts.ontology_attrs import (
 NODE_TYPE_SOURCE = "ontology_node_type:"
 
 
+def _attribute_line(name: Any, type_label: Any, spec: Dict[str, Any], description: Any, inlined: Set[str]) -> str:
+    allowed = spec.get("enum")
+    if isinstance(allowed, list) and allowed and spec.get(VOCAB_REF_KEY):
+        inlined.add(str(spec[VOCAB_REF_KEY]))
+    return "        - " + format_attribute(name, type_label, allowed, description, is_list=spec.get(LIST_KEY) is True)
+
+
 def _attribute_lines(fields: Sequence[Any], inlined: Set[str]) -> List[str]:
     lines: List[str] = []
     for field in fields:
         if not isinstance(field, dict) or not field.get("name"):
             continue
         extension = agnes_extension(field)
-        allowed = extension.get("enum")
-        if isinstance(allowed, list) and allowed and extension.get(VOCAB_REF_KEY):
-            inlined.add(str(extension[VOCAB_REF_KEY]))
         lines.append(
-            "        - "
-            + format_attribute(field["name"], field_type_label(field, extension), allowed, field.get("description"))
+            _attribute_line(
+                field["name"], field_type_label(field, extension), extension, field.get("description"), inlined
+            )
         )
+    return lines
+
+
+def _edge_attribute_lines(rel: Dict[str, Any], inlined: Set[str]) -> List[str]:
+    edge_attrs = agnes_extension(rel).get("edge_attrs")
+    if not isinstance(edge_attrs, dict):
+        return []
+    lines: List[str] = []
+    for name, spec in edge_attrs.items():
+        spec = spec if isinstance(spec, dict) else {}
+        lines.append(_attribute_line(name, spec.get("type"), spec, spec.get("description"), inlined))
     return lines
 
 
@@ -77,6 +94,11 @@ def render_ontology(models: Sequence[Dict[str, Any]], *, attribute_detail: bool 
                 if note:
                     line += f" — {note}"
                 lines.append(line)
+                if attribute_detail:
+                    attr_lines = _edge_attribute_lines(rel, inlined)
+                    if attr_lines:
+                        lines.append("      attrs:")
+                        lines.extend(attr_lines)
         instructions = ((model.get("ai_context") or {}) if isinstance(model.get("ai_context"), dict) else {}).get(
             "instructions"
         )

@@ -338,7 +338,10 @@ def _dry_run_attribute_lines(attrs: Any) -> List[str]:
     for attr_name in sorted(attrs):
         spec = attrs.get(attr_name) if isinstance(attrs.get(attr_name), dict) else {}
         lines.append(
-            "    - " + format_attribute(attr_name, spec.get("type"), spec.get("enum"), spec.get("description"))
+            "    - "
+            + format_attribute(
+                attr_name, spec.get("type"), spec.get("enum"), spec.get("description"), is_list=spec.get("list") is True
+            )
         )
     return lines
 
@@ -380,6 +383,8 @@ def _dry_run_system_prompt(
         if desc:
             line += f" -- {desc}"
         lines.append(line)
+        if attribute_detail:
+            lines.extend(_dry_run_attribute_lines(spec.get("attrs")))
     return "\n".join(lines)
 
 

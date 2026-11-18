@@ -27,7 +27,16 @@ SYNTHETIC = {
         },
         "agent": {"attrs": {"name": {"type": "string"}}},
     },
-    "edge_types": {"assigned_to": {"src": "ticket", "dst": "agent"}},
+    "edge_types": {
+        "assigned_to": {
+            "src": "ticket",
+            "dst": "agent",
+            "attrs": {
+                "role": {"type": "string", "enum": ["owner", "watcher"]},
+                "tags": {"type": "string", "list": True},
+            },
+        }
+    },
 }
 
 
@@ -68,6 +77,10 @@ def test_switch_on_renders_type_values_and_description_per_attribute():
     assert "        - resolution (string; one of: fixed | duplicate)" in rendered
     assert "controlled_vocabularies.ticket_priority" not in rendered
     assert "  controlled_vocabularies.unused_list: a" in rendered
+    assert (
+        "  - assigned_to: ticket -> agent\n      attrs:\n        - role (string; one of: owner | watcher)\n" in rendered
+    )
+    assert "        - tags (list of string, as a JSON array)" in rendered
 
 
 def test_dry_run_prompt_switch_off_is_unchanged_and_on_shows_attribute_detail():
@@ -76,6 +89,10 @@ def test_dry_run_prompt_switch_off_is_unchanged_and_on_shows_attribute_detail():
     on = _dry_run_system_prompt(SYNTHETIC["node_types"], SYNTHETIC["edge_types"], attribute_detail=True)
     assert "- ticket: A support request\n    - opened_on (date)\n" in on
     assert "    - resolution (string; one of: fixed | duplicate)" in on
+    assert (
+        "- assigned_to: ticket -> agent\n    - role (string; one of: owner | watcher)\n    - tags (list of string, as a JSON array)"
+        in on
+    )
 
 
 def test_an_off_list_value_is_kept_and_counted_per_attribute(monkeypatch):

@@ -63,10 +63,18 @@ def resolve_vocabulary_refs(ontology: Mapping[str, Any]) -> Tuple[Dict[str, Any]
     return out, resolved_notes, unresolved_notes
 
 
-def format_attribute(name: Any, type_label: Any = None, allowed: Any = None, description: Any = None) -> str:
+LIST_KEY = "list"
+
+
+def format_attribute(
+    name: Any, type_label: Any = None, allowed: Any = None, description: Any = None, *, is_list: bool = False
+) -> str:
     details: List[str] = []
-    if type_label and str(type_label).strip():
-        details.append(str(type_label).strip())
+    label = str(type_label).strip() if type_label else ""
+    if is_list:
+        details.append((f"list of {label}" if label else "list") + ", as a JSON array")
+    elif label:
+        details.append(label)
     if isinstance(allowed, list) and allowed:
         details.append("one of: " + " | ".join(str(v).strip() for v in allowed))
     line = str(name)
