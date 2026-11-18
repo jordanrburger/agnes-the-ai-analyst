@@ -9,7 +9,7 @@ from urllib.parse import parse_qsl
 
 Response = tuple[int, dict[str, str], bytes]
 
-VENDORS = ("entra", "okta", "google", "workday", "personio")
+VENDORS = ("entra", "okta", "google")
 DEFAULT_PAGE_SIZE = 100
 
 

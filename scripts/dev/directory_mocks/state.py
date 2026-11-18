@@ -8,15 +8,14 @@ from datetime import datetime, timezone
 from typing import Any
 
 from scripts.dev.directory_mocks import scenarios
-from scripts.dev.directory_mocks.personio_webhooks import Webhooks
 from scripts.dev.directory_mocks.common import VENDORS, Response, json_response
 from scripts.dev.directory_mocks.world import World, iso
 
 
 def _vendor_module(vendor: str):
-    from scripts.dev.directory_mocks.vendors import entra, google, okta, personio, workday
+    from scripts.dev.directory_mocks.vendors import entra, google, okta
 
-    return {"entra": entra, "okta": okta, "google": google, "workday": workday, "personio": personio}[vendor]
+    return {"entra": entra, "okta": okta, "google": google}[vendor]
 
 
 class Mock:
@@ -29,21 +28,11 @@ class Mock:
         self.flags: dict[str, dict[str, Any]] = {vendor: {} for vendor in VENDORS}
         self.tokens: dict[str, set[str]] = {vendor: set() for vendor in VENDORS}
         self.served: dict[str, Any] = {}
-        self.webhooks = Webhooks(self)
-        self.world.listeners.append(self.webhooks.on_change)
         self.scim_sender: Any = None
 
     def reset(self) -> None:
         with self._lock:
-            previous = self.webhooks
             self.world = World(self._clock)
-            self.webhooks = Webhooks(self)
-            self.webhooks.sender = previous.sender
-            self.webhooks.sleep = previous.sleep
-            self.webhooks.retry_delays = previous.retry_delays
-            self.webhooks.resign_retries = previous.resign_retries
-            self.webhooks.background = previous.background
-            self.world.listeners.append(self.webhooks.on_change)
             self.flags = {vendor: {} for vendor in VENDORS}
             self.tokens = {vendor: set() for vendor in VENDORS}
             self.served = {}

@@ -5292,7 +5292,7 @@ key sent as `null` is a column with an empty cell and clears the field; a key le
 new import goes last in the source order, and an import never overwrites another source's data or an
 admin edit. `GET /sources` lists the sources (generated and imported times, `rank` and `version`, `stale` and `stale_after_hours`,
 the saved `columns` map, and how many people each holds and how many of them have an account, counted at read time), imports first
-in source order. `PATCH /sources/{source}` (for a Workday, Personio or SCIM source it needs the People section on, `409 people_disabled`) takes `rank` (moves an imported source to position N, 1 first, the others close up),
+in source order. `PATCH /sources/{source}` (for a SCIM source it takes only `rank` and needs the People section on, `409 people_disabled`) takes `rank` (moves an imported source to position N, 1 first, the others close up),
 `columns`, `stale_after_hours` (1 to 2160) and `mass_removal_threshold` (a percent, 1 to 100); `404 directory_source_not_found`,
 `422 directory_source_reserved`, `422 import_columns_invalid`, audited as `directory.source_rank` for a move and as `directory.source_settings` (with the changed fields) for settings, both rows when a request does both. `PATCH /people/{person}` sets admin edits for one person (`unit` with
 `unit_path`, `manager_email`, `title`, `name`, `hidden`, `reason` up to 500 characters; only the fields
@@ -5302,9 +5302,9 @@ present are set and a present `null` says the field is empty); `{person}` is an 
 (`404 directory_edit_not_found`), audited as `directory.edit_release`. Both answer the person's derived
 `record` and their `edits`. `GET /people/{person}` reads the same person without changing anything, with their `aliases` and `linked` provider records (`404 directory_person_not_found`), audited as `directory.person_record_read`. `GET /differences?limit=&cursor=` lists the admin edits whose value differs
 from what the sources alone would give, with `admin_value`, `source_value` and `source` (`data`,
-`has_more`, `next_cursor`), audited as `directory.differences_read`. `GET /unmatched?limit=&cursor=` lists the identity-provider
+`has_more`, `next_cursor`), audited as `directory.differences_read`. `GET /unmatched?limit=&cursor=` lists the identity-provider and SCIM
 records directory sync could not pair with exactly one person (`id`, `provider`, `external_id`, `email`, `reason`: `duplicate_email`,
-`ambiguous`, `email_taken`, `no_email` or `duplicate_employee_id` (an HR or SCIM record whose employee number another record of the same source already holds), the reported `title`, `unit_path`, `manager_email`, `aliases` and `account_status`, and the
+`ambiguous`, `email_taken`, `no_email` or `duplicate_employee_id` (a SCIM record whose employee number another record of the same source already holds), the reported `title`, `unit_path`, `manager_email`, `aliases` and `account_status`, and the
 `candidates` it might be), audited as `directory.unmatched_read`. `POST /people/{person}/link` takes `user_id` (an account id or its email) and/or
 `unmatched_id` and links the account or the provider record to the person (`404 directory_user_not_found`, `404 directory_unmatched_not_found`,
 `409 directory_user_already_linked`, `409 directory_identity_taken`, `422 directory_link_nothing_to_set`), audited as `directory.link`;
@@ -5421,35 +5421,19 @@ sync run [--provider entra|okta|google] [--limit N] [--email ADDRESS]`; MCP `adm
 - /api/admin/directory/sync
 - /api/admin/directory/sync/run
 
-### `/api/admin/directory/sources` — HR and SCIM sources
+### `/api/admin/directory/sources` — SCIM sources
 
-`POST /api/admin/directory/sources` adds Workday (`hris:workday`), Personio (`hris:personio`) or a SCIM endpoint
-(`scim`) as a directory source; its settings live under `directory.sources.<name>` in the instance configuration
-and its secrets in the vault, never returned. `PUT /sources/{source}/secret` sets or replaces a secret,
-`POST /sources/{source}/test` reads five people without storing anything and `POST /sources/{source}/sweep` reads
-the whole source now. `POST /sources/{source}/scim-token` issues the bearer token a SCIM client pushes users with, shown once.
-For Personio, `POST /sources/{source}/webhook` registers Agnes's receiver
-(`POST /api/directory/sources/{name}/webhook`, HMAC-signed; a repeated delivery is absorbed as a duplicate),
-`DELETE` removes it, `/rotate` replaces the signing secret, `/ping` asks Personio to ping the receiver and
-`/redeliver` asks it to resend the events since `since`; a daily check reads the source either way. While the directory is switched off on the
-instance every admin route answers `409 directory_disabled`. Admin only, except the receiver, which is admitted
-by the signature alone and answers `401` alike for a bad signature and an unknown source. Audited as `directory.source_add`, `directory.source_secret`, `directory.source_test`,
-`directory.sweep`, `directory.scim_token_issue`, `directory.webhook_register`, `directory.webhook_remove`,
-`directory.webhook_rotate`, `directory.webhook_ping`, `directory.webhook_redeliver` and
-`directory.source_event`. CLI: `agnes admin directory source add|show|update|secret|test|sweep|token` and
-`agnes admin directory source webhook register|remove|rotate|ping|redeliver`; MCP
-`admin_directory_source_test`, `admin_directory_source_sweep`, `admin_directory_source_webhook_ping` and
-`admin_directory_source_webhook_redeliver`.
+`POST /api/admin/directory/sources` adds a SCIM endpoint (`scim`) as a directory source: an identity provider, or a
+service of an HR system, pushes people to it over SCIM 2.0. Its settings live under `directory.sources.<name>` in the
+instance configuration. `GET /sources/{source}` answers its place in the source order, the endpoint to give the pusher,
+how many users were pushed (`scim_users`), `last_event_at` (the last push) and how many records wait under Review > Unmatched.
+`POST /sources/{source}/scim-token` issues the bearer token a SCIM client pushes users with, shown once.
+`PATCH /sources/{source}` moves it (`rank`) and `DELETE /sources/{source}` removes it for good. While the directory is
+switched off on the instance every admin route answers `409 directory_disabled`, and while the People section is off
+`409 people_disabled`. Admin only. Audited as `directory.source_add` and `directory.scim_token_issue`; the pushes are
+audited as `directory.scim_write`. CLI: `agnes admin directory source add|show|update|token`.
 
-- /api/admin/directory/sources/{source}/secret
-- /api/admin/directory/sources/{source}/test
-- /api/admin/directory/sources/{source}/sweep
 - /api/admin/directory/sources/{source}/scim-token
-- /api/admin/directory/sources/{source}/webhook
-- /api/admin/directory/sources/{source}/webhook/rotate
-- /api/admin/directory/sources/{source}/webhook/ping
-- /api/admin/directory/sources/{source}/webhook/redeliver
-- /api/directory/sources/{name}/webhook
 
 ### `/api/directory` — Where people sit
 

@@ -2239,118 +2239,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/admin/directory/sources/{source}/secret": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put: operations["set_directory_source_secret_api_admin_directory_sources__source__secret_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/directory/sources/{source}/sweep": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["sweep_directory_source_api_admin_directory_sources__source__sweep_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/directory/sources/{source}/test": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["test_directory_source_api_admin_directory_sources__source__test_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/directory/sources/{source}/webhook": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["register_directory_webhook_api_admin_directory_sources__source__webhook_post"];
-        delete: operations["remove_directory_webhook_api_admin_directory_sources__source__webhook_delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/directory/sources/{source}/webhook/ping": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["ping_directory_webhook_api_admin_directory_sources__source__webhook_ping_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/directory/sources/{source}/webhook/redeliver": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["redeliver_directory_webhook_api_admin_directory_sources__source__webhook_redeliver_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/directory/sources/{source}/webhook/rotate": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["rotate_directory_webhook_api_admin_directory_sources__source__webhook_rotate_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/admin/directory/sync": {
         parameters: {
             query?: never;
@@ -13577,22 +13465,6 @@ export interface paths {
         get: operations["get_reporting_lines_api_directory_reporting_lines_get"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/directory/sources/{name}/webhook": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["receive_directory_webhook_api_directory_sources__name__webhook_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -35287,71 +35159,27 @@ export interface components {
             version: number;
         };
         DirectorySourceConfig: {
-            base_url?: string | null;
-            client_id?: string | null;
-            company_id?: string | null;
-            daily_check_at?: string | null;
-            delivery?: string | null;
-            events_24h?: {
-                [key: string]: number;
-            };
-            interval_minutes?: number | null;
             kind: string;
-            last_check_at?: string | null;
-            last_error?: string | null;
-            last_error_message?: string | null;
             last_event_at?: string | null;
-            last_ping_at?: string | null;
-            last_sweep_at?: string | null;
-            missing_scope?: string | null;
             name: string;
             rank?: number | null;
-            request_budget?: number | null;
             row_count: number;
-            scim_endpoint?: string | null;
-            scim_users?: number | null;
-            secret_set: boolean;
-            show_future_hires: boolean;
-            tenant?: string | null;
+            scim_endpoint: string;
+            scim_users: number;
             unmatched: number;
-            username?: string | null;
-            webhook_id?: string | null;
-            webhook_registered_at?: string | null;
-            webhook_secret_set: boolean;
         };
         DirectorySourceCreate: {
-            base_url?: string | null;
-            client_id?: string | null;
-            company_id?: string | null;
-            daily_check_at?: string | null;
-            delivery?: ("webhook" | "daily") | null;
-            interval_minutes?: number | null;
-            kind: "hris:workday" | "hris:personio" | "scim";
+            kind: "scim";
             name: string;
             rank?: number | null;
-            request_budget?: number | null;
-            secret?: string | null;
-            show_future_hires?: boolean | null;
-            tenant?: string | null;
-            username?: string | null;
         };
         DirectorySourcePatch: {
-            base_url?: string | null;
-            client_id?: string | null;
             columns?: {
                 [key: string]: string | null;
             } | null;
-            company_id?: string | null;
-            daily_check_at?: string | null;
-            delivery?: ("webhook" | "daily") | null;
-            interval_minutes?: number | null;
             mass_removal_threshold?: number | null;
             rank?: number | null;
-            request_budget?: number | null;
-            show_future_hires?: boolean | null;
             stale_after_hours?: number | null;
-            tenant?: string | null;
-            username?: string | null;
         };
         DirectorySourceRemoved: {
             plan_id?: string | null;
@@ -35359,40 +35187,6 @@ export interface components {
             removed_emails: string[];
             removed_truncated: boolean;
             source: string;
-        };
-        DirectorySourceSecret: {
-            secret: string;
-        };
-        DirectorySourceSecretSet: {
-            name: string;
-            secret_set: boolean;
-        };
-        DirectorySourceSweep: {
-            blocked: number;
-            created: number;
-            departed: number;
-            failed: number;
-            full: boolean;
-            gone: number;
-            kind: string;
-            message?: string | null;
-            missing_scope?: string | null;
-            name: string;
-            read: number;
-            timed_out: boolean;
-            unchanged: number;
-            unmatched: number;
-            updated: number;
-        };
-        DirectorySourceTest: {
-            error?: components["schemas"]["TestError"] | null;
-            kind: string;
-            name: string;
-            ok: boolean;
-            people?: components["schemas"]["TestedPerson"][];
-            requests: number;
-            scim_endpoint?: string | null;
-            scim_users?: number | null;
         };
         DirectorySources: {
             removed?: components["schemas"]["RemovedDirectorySource"][];
@@ -35464,34 +35258,6 @@ export interface components {
             data: components["schemas"]["UnmatchedRecord"][];
             has_more: boolean;
             next_cursor?: string | null;
-        };
-        DirectoryWebhookPing: {
-            is_delivered: boolean;
-            name: string;
-            status_code?: number | null;
-            webhook_id?: string | null;
-        };
-        DirectoryWebhookRedeliverIn: {
-            since: string;
-        };
-        DirectoryWebhookRedelivered: {
-            name: string;
-            redelivery_id?: string | null;
-            total?: number | null;
-            webhook_id: string;
-        };
-        DirectoryWebhookRegistered: {
-            is_delivered?: boolean | null;
-            message?: string | null;
-            name: string;
-            status_code?: number | null;
-            url: string;
-            webhook_id: string;
-        };
-        DirectoryWebhookRotated: {
-            name: string;
-            rotated: boolean;
-            webhook_id: string;
         };
         DisablePluginRequest: {
             revoke_grants: boolean;
@@ -48884,11 +48650,6 @@ export interface components {
         TemplatePutRequest: {
             content: string;
         };
-        TestError: {
-            code: string;
-            message?: string | null;
-            missing_scope?: string | null;
-        };
         TestResult: {
             message: string;
             ok: boolean;
@@ -48903,16 +48664,6 @@ export interface components {
             } | null;
             replay_run_id?: string | null;
             seed_run_id?: string | null;
-        };
-        TestedPerson: {
-            email?: string | null;
-            end_date?: string | null;
-            key: string;
-            name?: string | null;
-            start_date?: string | null;
-            status: string;
-            title?: string | null;
-            unit?: string[] | null;
         };
         ThemeRow: {
             cost: number;
@@ -49610,11 +49361,11 @@ export interface components {
             external_id: string;
             first_seen_at: string;
             id: string;
-            kind: "sync" | "idp:entra" | "idp:okta" | "idp:google" | "hris:workday" | "hris:personio" | "scim";
+            kind: "sync" | "idp:entra" | "idp:okta" | "idp:google" | "scim";
             last_seen_at: string;
             manager_email?: string | null;
             name?: string | null;
-            provider: "entra" | "okta" | "google" | "workday" | "personio" | "scim";
+            provider: "entra" | "okta" | "google" | "scim";
             reason: "duplicate_email" | "ambiguous" | "email_taken" | "no_email" | "duplicate_employee_id";
             source: string;
             title?: string | null;
@@ -58152,356 +57903,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ScimTokenOut"];
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    set_directory_source_secret_api_admin_directory_sources__source__secret_put: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                source: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DirectorySourceSecret"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DirectorySourceSecretSet"];
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    sweep_directory_source_api_admin_directory_sources__source__sweep_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                source: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DirectorySourceSweep"];
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    test_directory_source_api_admin_directory_sources__source__test_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                source: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DirectorySourceTest"];
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    register_directory_webhook_api_admin_directory_sources__source__webhook_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                source: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DirectoryWebhookRegistered"];
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    remove_directory_webhook_api_admin_directory_sources__source__webhook_delete: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                source: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    ping_directory_webhook_api_admin_directory_sources__source__webhook_ping_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                source: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DirectoryWebhookPing"];
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    redeliver_directory_webhook_api_admin_directory_sources__source__webhook_redeliver_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                source: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DirectoryWebhookRedeliverIn"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DirectoryWebhookRedelivered"];
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    rotate_directory_webhook_api_admin_directory_sources__source__webhook_rotate_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                source: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DirectoryWebhookRotated"];
                 };
             };
             401: {
@@ -97732,35 +97133,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    receive_directory_webhook_api_directory_sources__name__webhook_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                name: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
             };
             422: {
                 headers: {

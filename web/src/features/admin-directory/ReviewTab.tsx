@@ -291,7 +291,7 @@ export function UnmatchedSection({ shown = true }: { shown?: boolean }) {
     <IndexSection
       anchorId="unmatched"
       title="Unmatched"
-      meta="Records from your identity providers, HR systems and SCIM pushes that could not be tied to exactly one person. Link one yourself; nothing is merged for you."
+      meta="Records from your identity providers and SCIM pushes that could not be tied to exactly one person. Link one yourself; nothing is merged for you."
       query={query}
       toolbarLabel="Search unmatched records"
       search={{
