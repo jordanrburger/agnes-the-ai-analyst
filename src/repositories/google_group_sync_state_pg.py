@@ -167,7 +167,8 @@ class GoogleGroupSyncStatePgRepository:
                 conn.execute(
                     sa.text(
                         "SELECT attempted_at, last_outcome FROM google_group_sync_state "
-                        "WHERE last_outcome = 'soft_failed' AND attempted_at IS NOT NULL "
+                        "WHERE (last_outcome = 'soft_failed' OR last_outcome LIKE 'unavailable:%') "
+                        "AND attempted_at IS NOT NULL "
                         "ORDER BY attempted_at DESC LIMIT 1"
                     )
                 )

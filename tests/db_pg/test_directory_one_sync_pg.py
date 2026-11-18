@@ -138,11 +138,8 @@ def one_sync(tmp_path, monkeypatch, pg_engine):
     google = FakeGoogle()
     monkeypatch.setattr(google_people, "_build_client", lambda subject, key, base_url, credentials=None: google)
     monkeypatch.setattr(group_sync, "directory_credentials", lambda subject, sa, key, scope: FakeCredentials("t"))
-    monkeypatch.setattr(
-        group_sync,
-        "_fetch_real_outcome",
-        lambda email, *, detect_gone: group_sync.FetchOutcome(["agnes-team@example.com"]),
-    )
+    monkeypatch.setattr(group_sync, "build_directory_service", lambda subject, sa, key: object())
+    monkeypatch.setattr(group_sync, "list_directory_groups", lambda service, email: ["agnes-team@example.com"])
     for user in (alice, bob, carol):
         users_repo().create(id=user["id"], email=user["email"], name=user["email"].split("@")[0].title())
         google_group_sync_state_repo().mark_google_sign_in(user["id"])
@@ -702,3 +699,34 @@ def test_a_refused_google_signing_is_a_missing_permission_in_the_report_and_the_
         granted.where_to_grant,
     )
     assert GOOGLE_SA in granted.where_to_grant and GOOGLE_SA in people["provider_message"]
+
+
+def test_a_google_people_error_names_the_user_read_scope_not_the_group_scope(one_sync):
+    from app.auth.directory_sync import sweep
+    from src.directory.sync import ListingError
+
+    sweep._record_error("google", ListingError("delegation_denied", None, "unauthorized_client"))
+    people = _sync_row(one_sync, "google")["people"]
+    assert people["state"] == "error"
+    assert MISSING_SCOPE["google"] in people["summary"]
+    assert "group" not in people["summary"].lower()
+
+
+def test_a_google_group_refresh_refused_for_signing_shows_groups_missing_the_signing_permission(one_sync, monkeypatch):
+    from app.auth import group_sync
+    from src.directory.sync import signing_permission
+    from src.repositories import google_group_sync_state_repo
+
+    def refused(service, email):
+        raise TransportError(IAM_REFUSAL)
+
+    monkeypatch.setattr(group_sync, "list_directory_groups", refused)
+    assert _refresh(alice, "google_sync") == "soft_failed"
+    assert google_group_sync_state_repo().get(alice["id"])["last_outcome"] == "unavailable:signing_not_granted"
+    groups = _sync_row(one_sync, "google")["groups"]
+    granted = signing_permission(GOOGLE_SA)
+    assert (groups["state"], groups["missing_permission"], groups["where_to_grant"]) == (
+        "missing_permission",
+        granted.name,
+        granted.where_to_grant,
+    )

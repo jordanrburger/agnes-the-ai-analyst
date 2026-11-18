@@ -56,6 +56,22 @@ def _http_code(status: int | None) -> str:
     return "bad_response"
 
 
+def failure_code(exc: Exception, sa_email: str | None, *, building: bool = False) -> str:
+    from google.auth.exceptions import DefaultCredentialsError, RefreshError, TransportError
+    from googleapiclient.errors import HttpError
+
+    if building:
+        if isinstance(exc, ValueError):
+            return "bad_key"
+        return "not_configured" if isinstance(exc, DefaultCredentialsError) else "network"
+    if isinstance(exc, HttpError):
+        return _http_code(getattr(exc.resp, "status", None))
+    if isinstance(exc, RefreshError | TransportError):
+        code = keyless_failure(exc, sa_email).code
+        return _PROBE_CODES.get(code, code)
+    return "network" if isinstance(exc, OSError) else "bad_response"
+
+
 def effective_for_test(
     saved: GoogleConfig, env: GoogleConfig, *, taken_over: bool, admin_group_saved: bool
 ) -> GoogleConfig:

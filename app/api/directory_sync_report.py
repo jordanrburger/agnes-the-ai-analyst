@@ -26,6 +26,30 @@ SYNC_REPORT_DESCRIPTION = (
     "Groups and people read from this provider, each in words: what works, what does not and, "
     "for a missing permission, which one to grant and where."
 )
+GOOGLE_NO_ANSWER = "Google answered with no groups, or the refresh could not be saved; people keep the groups they had"
+_GROUP_ONLY_CODES = frozenset(
+    {
+        "too_many_groups",
+        "group_forbidden",
+        "group_listing_forbidden",
+        "no_groups_found",
+        "bad_prefix",
+        "group_not_found",
+        "too_many_members",
+        "admin_group_not_read",
+        "admin_group_skipped",
+    }
+)
+_PEOPLE_REFUSALS = {
+    "entra": {"permission_missing": "Microsoft Graph refused the read of people."},
+    "google": {
+        "delegation_denied": "Google refused to let the service account read people as the admin address.",
+        "permission_missing": "The admin address may not read people; use a Workspace admin and check that the "
+        "Admin SDK API is enabled for the project.",
+        "forbidden": "Google refused the read of people; use a Workspace admin and check that the Admin SDK API "
+        "is enabled for the project.",
+    },
+}
 
 
 class SyncPart(BaseModel):
@@ -82,6 +106,16 @@ def blocking_permission(provider: str, code: str | None = None) -> Permission:
     if code == SIGNING_NOT_GRANTED:
         return signing_permission(service_account)
     return people_permission(provider, service_account=service_account, client_id=client_id)
+
+
+def _people_hint(provider: str, code: str) -> str | None:
+    refusal = _PEOPLE_REFUSALS.get(provider, {}).get(code)
+    if refusal:
+        permission = blocking_permission(provider)
+        return f"{refusal} Grant {permission.name}: {permission.where_to_grant}."
+    if code in _GROUP_ONLY_CODES:
+        return None
+    return _hint(provider, code)
 
 
 def _missing(state: SyncState, summary: str, permission: Permission, message: str | None = None) -> SyncPart:
@@ -155,12 +189,12 @@ def people_part(provider: str, header: dict[str, Any] | None) -> SyncPart:
     if person_error == SIGNING_NOT_GRANTED:
         return _signing(provider, person_message)
     if pass_failed and last_error:
-        failed = _sentence(_hint(provider, last_error) or last_error)
+        failed = _sentence(_people_hint(provider, last_error) or last_error)
         return SyncPart(
             state="error", summary=f"The last company-wide read failed: {failed}.", provider_message=pass_message
         )
     if person_error:
-        failed = _sentence(_hint(provider, person_error) or person_error)
+        failed = _sentence(_people_hint(provider, person_error) or person_error)
         return SyncPart(
             state="error",
             summary=f"The last profile read with a group refresh failed: {failed}.",
@@ -214,7 +248,8 @@ def groups_part(provider: str) -> SyncPart:
     if code in GROUP_PERMISSION_CODES.get(provider, frozenset()):
         permission = GROUP_PERMISSIONS["okta_groups" if provider == "okta" and _okta_group_mode() else provider]
         return _missing("missing_permission", f"{label} refused the group read. {permission.without_it}.", permission)
-    failed = _sentence(_hint(provider, code) or code)
+    words = GOOGLE_NO_ANSWER if provider == "google" and code == "soft_failed" else _hint(provider, code)
+    failed = _sentence(words or code)
     return SyncPart(state="error", summary=f"The last group refresh failed: {failed}.")
 
 
