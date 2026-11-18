@@ -1920,8 +1920,9 @@ def _crm_workflow(world, *, lent: bool = False, agent_read: bool = False) -> str
     mcp_sources_repo().upsert(id="src-crm", name="CRM", transport="http", url="https://src-crm.example.com/mcp")
     _sql(
         world,
-        "INSERT INTO tool_registry (tool_id, source_id, original_name, exposed_name, mode, mutating, input_schema) "
-        "VALUES ('t-accounts', 'src-crm', 'list_accounts', 'list_accounts', 'passthrough', FALSE, CAST(:s AS jsonb))",
+        "INSERT INTO tool_registry (tool_id, source_id, original_name, exposed_name, mode, mutating, admin_read_only, "
+        "input_schema) VALUES ('t-accounts', 'src-crm', 'list_accounts', 'list_accounts', 'passthrough', FALSE, TRUE, "
+        "CAST(:s AS jsonb))",
         s=json.dumps(CRM_SCHEMA),
     )
     raw: dict = {
