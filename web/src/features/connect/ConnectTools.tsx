@@ -87,7 +87,7 @@ export function ConnectChoice({
       >
         <Segmented.Item value="claude">
           <Mark
-            src={logo(agents, ['claude-desktop', 'claude-ai'])}
+            src={logo(agents, ['claude-desktop', 'claude-ai', 'claude-code'])}
             fallback={<SparklesIcon size={18} />}
           />
           Claude
