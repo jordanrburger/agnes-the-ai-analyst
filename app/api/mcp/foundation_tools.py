@@ -9019,7 +9019,7 @@ def register_foundation_tools(
         as Markdown or CSV text under ``text``.
 
         Reads ``GET /api/admin/session-analysis/history`` and
-        ``/snapshots[/{id}|/compare|/{id}/export]``; mirrors ``agnes admin
+        ``/snapshots[/{id}|/compare|/{id}/download]``; mirrors ``agnes admin
         session-analysis history`` and ``snapshots list|show|compare|export``.
         Taking a snapshot is CLI and REST only. Snapshots need the
         ``session_analysis_snapshots`` switch; everything needs an admin PAT
@@ -9038,7 +9038,7 @@ def register_foundation_tools(
                 result: dict = r.json()
             elif snapshot_id and export:
                 r = await c.get(
-                    f"{root}/snapshots/{_path_segment(snapshot_id)}/export",
+                    f"{root}/snapshots/{_path_segment(snapshot_id)}/download",
                     params={"format": export},
                     headers=headers_fn(),
                     timeout=30,

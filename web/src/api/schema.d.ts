@@ -5647,14 +5647,14 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/admin/session-analysis/snapshots/{snapshot_id}/export": {
+    "/api/admin/session-analysis/snapshots/{snapshot_id}/download": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        get: operations["export_snapshot_api_admin_session_analysis_snapshots__snapshot_id__export_get"];
+        get: operations["export_snapshot_api_admin_session_analysis_snapshots__snapshot_id__download_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -69554,7 +69554,7 @@ export interface operations {
             };
         };
     };
-    export_snapshot_api_admin_session_analysis_snapshots__snapshot_id__export_get: {
+    export_snapshot_api_admin_session_analysis_snapshots__snapshot_id__download_get: {
         parameters: {
             query?: {
                 format?: "markdown" | "csv";

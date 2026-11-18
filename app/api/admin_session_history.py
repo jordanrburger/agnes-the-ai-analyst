@@ -7,6 +7,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field, field_validator
 
+from app.auth.access import require_admin
 from app.auth.super_admin import require_transcript_access
 from app.instance_config import get_value
 from src.audit_helpers import log_safe
@@ -220,7 +221,7 @@ def _as_of_refused(message: str) -> HTTPException:
 @router.post("/snapshots", response_model=SessionAnalysisSnapshot, status_code=201)
 def create_snapshot(
     body: SessionAnalysisSnapshotCreate = Body(default_factory=SessionAnalysisSnapshotCreate),
-    user: dict = Depends(require_transcript_access),
+    user: dict = Depends(require_admin),
     _gate: None = Depends(require_snapshots),
 ) -> dict:
     """Save a dated snapshot of adoption and success by Conversation Theme.
@@ -294,7 +295,7 @@ def get_snapshot(snapshot_id: str) -> dict:
 
 
 @router.get(
-    "/snapshots/{snapshot_id}/export",
+    "/snapshots/{snapshot_id}/download",
     response_class=PlainTextResponse,
     dependencies=[Depends(require_snapshots)],
     responses={200: {"content": {"text/markdown": {}, "text/csv": {}}}},

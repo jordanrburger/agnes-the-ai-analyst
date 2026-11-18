@@ -1796,7 +1796,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/session-analysis/snapshots": "exempt:ui_support",
     "GET /api/admin/session-analysis/snapshots/compare": "exempt:ui_support",
     "GET /api/admin/session-analysis/snapshots/{snapshot_id}": "exempt:ui_support",
-    "GET /api/admin/session-analysis/snapshots/{snapshot_id}/export": "session_analysis.snapshot.export",
+    "GET /api/admin/session-analysis/snapshots/{snapshot_id}/download": "session_analysis.snapshot.export",
     # -- app.api.admin_sessions --
     "GET /api/admin/sessions/facets": "admin.sessions_facets",
     "GET /api/admin/sessions/kpis": "admin.sessions_kpis",
@@ -3637,6 +3637,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "admin_store_lint_findings": "exempt:ui_support",
     "admin_session_taxonomy": "exempt:ui_support",
     "admin_session_analysis_status": "exempt:ui_support",
+    "admin_session_analysis_history": "exempt:ui_support",
     "admin_store_lint_audit": "run_store_lint_audit",
     "admin_store_lint_dismiss": "dismiss_store_lint_finding",
     "documentation_api": "exempt:static",  # reads a bundled markdown file, no self-call

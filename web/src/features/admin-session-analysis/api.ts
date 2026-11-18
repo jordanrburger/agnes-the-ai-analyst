@@ -62,7 +62,7 @@ export type TrendRange = (typeof TREND_RANGES)[number]
 export type ExportFormat = 'markdown' | 'csv'
 
 export function snapshotExportHref(id: string, format: ExportFormat): string {
-  return `/api/admin/session-analysis/snapshots/${encodeURIComponent(id)}/export?format=${format}`
+  return `/api/admin/session-analysis/snapshots/${encodeURIComponent(id)}/download?format=${format}`
 }
 
 export const WINDOWS = ['7', '30', '90'] as const

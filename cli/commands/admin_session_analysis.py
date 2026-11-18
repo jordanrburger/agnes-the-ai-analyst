@@ -769,7 +769,7 @@ def snapshots_export(
     if fmt not in ("markdown", "csv"):
         typer.echo("--format must be markdown or csv.", err=True)
         raise typer.Exit(2)
-    resp = api_get(f"{_SA_ROOT}/snapshots/{_resolve_snapshot(snapshot)}/export", params={"format": fmt})
+    resp = api_get(f"{_SA_ROOT}/snapshots/{_resolve_snapshot(snapshot)}/download", params={"format": fmt})
     if resp.status_code != 200:
         _snapshot_fail(resp, "export the snapshot")
     if output:

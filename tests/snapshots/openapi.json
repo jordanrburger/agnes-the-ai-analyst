@@ -191800,10 +191800,10 @@
         ]
       }
     },
-    "/api/admin/session-analysis/snapshots/{snapshot_id}/export": {
+    "/api/admin/session-analysis/snapshots/{snapshot_id}/download": {
       "get": {
         "description": "One snapshot as a Markdown report or a CSV table, rendered from the same counts.",
-        "operationId": "export_snapshot_api_admin_session_analysis_snapshots__snapshot_id__export_get",
+        "operationId": "export_snapshot_api_admin_session_analysis_snapshots__snapshot_id__download_get",
         "parameters": [
           {
             "in": "path",

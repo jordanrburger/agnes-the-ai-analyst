@@ -6351,9 +6351,9 @@ class TestSessionAnalysisSmoke:
         )
         assert compared.status_code == 200, compared.text
         assert compared.json()["adoption"]["conversations_change"] == 0
-        csv = c.get(f"/api/admin/session-analysis/snapshots/{snap['id']}/export?format=csv", headers=h)
+        csv = c.get(f"/api/admin/session-analysis/snapshots/{snap['id']}/download?format=csv", headers=h)
         assert csv.status_code == 200 and csv.text.startswith("theme_id,theme,")
-        md = c.get(f"/api/admin/session-analysis/snapshots/{snap['id']}/export", headers=h)
+        md = c.get(f"/api/admin/session-analysis/snapshots/{snap['id']}/download", headers=h)
         assert md.status_code == 200 and md.text.startswith("# At launch")
 
     def test_facets_serves_on_pg_and_fails_clean_on_duckdb(self, seeded_app_both):

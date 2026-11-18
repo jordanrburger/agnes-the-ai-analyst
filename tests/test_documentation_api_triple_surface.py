@@ -815,7 +815,7 @@ _COHORT: dict[str, tuple[str, str]] = {
         "admin session-analysis snapshots show",
         "admin_session_analysis_history",
     ),
-    "/api/admin/session-analysis/snapshots/{snapshot_id}/export": (
+    "/api/admin/session-analysis/snapshots/{snapshot_id}/download": (
         "admin session-analysis snapshots export",
         "admin_session_analysis_history",
     ),

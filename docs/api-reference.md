@@ -2536,12 +2536,13 @@ snapshot (`201`): adoption (`conversations`, `people`, `succeeded`,
 Conversation Theme. Counts only: no user ids, conversations or summaries.
 An `as_of` before today makes it `backdated`: it counts old conversations
 under the Themes that exist when it is taken. A future `as_of`, or one before
-the launch date, answers `422` with a validation error on `as_of`. Audited as `session_analysis.snapshot.create`.
+the launch date, answers `422` with a validation error on `as_of`. Taking one needs an admin as
+well as Transcript access; it is audited as `session_analysis.snapshot.create`.
 `GET snapshots` lists them newest `as_of` first, `GET snapshots/{id}`
 returns one with its `payload`, and `GET
 snapshots/compare?before=&after=` returns the adoption change and each Theme
 as `new`, `gone` or in `both`, matched by id only. `GET
-snapshots/{id}/export?format=markdown|csv` returns the snapshot as a file,
+snapshots/{id}/download?format=markdown|csv` returns the snapshot as a file,
 audited as `session_analysis.snapshot.export`. CLI: `agnes admin
 session-analysis snapshots list|take|show|compare|export`. MCP:
 `admin_session_analysis_history` reads them; taking one is CLI and REST only.
@@ -2552,7 +2553,7 @@ session-analysis snapshots list|take|show|compare|export`. MCP:
 - /api/admin/session-analysis/snapshots
 - /api/admin/session-analysis/snapshots/compare
 - /api/admin/session-analysis/snapshots/{snapshot_id}
-- /api/admin/session-analysis/snapshots/{snapshot_id}/export
+- /api/admin/session-analysis/snapshots/{snapshot_id}/download
 - /api/admin/session-analysis/status
 - /api/admin/session-analysis/audit
 - /api/admin/session-analysis/tools
