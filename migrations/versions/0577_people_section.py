@@ -1,8 +1,5 @@
 """The People section: job descriptions, help records, directory corrections and agent placement.
 
-Revision ID: 0577_people_section
-Revises: 0576_sharepoint_facts_docs
-
 The downgrade stashes every row it drops (job descriptions, help records, directory corrections) and every
 value it drops from the ``agents`` placement columns and from ``agent_contacts.is_backup`` into
 ``directory_downgrade_stash``, and the upgrade restores them with their ids. A row whose user or agent was deleted

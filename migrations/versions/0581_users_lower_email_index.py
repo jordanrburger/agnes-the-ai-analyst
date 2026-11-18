@@ -1,8 +1,4 @@
-"""An index on users by lower(email), for the directory's case-blind matches.
-
-Revision ID: 0581_users_lower_email_index
-Revises: 0580_agent_contact_backup_only
-"""
+"""An index on users by lower(email), for the directory's case-blind matches."""
 
 from __future__ import annotations
 
