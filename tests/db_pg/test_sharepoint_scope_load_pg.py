@@ -5,6 +5,8 @@ import json
 import pytest
 import sqlalchemy as sa
 
+from app.switches import switch_value
+
 NEW_DRIVE = "b!new"
 WALKED_DRIVE = "b!walked"
 LIBRARY_DRIVE = "b!library"
@@ -29,6 +31,11 @@ def env(state_backend, seeded_app_both, monkeypatch):
         pytest.skip("PG-only")
     monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "true")
     monkeypatch.setattr("src.sharepoint_access.read_model.current", lambda: "document")
+    original_switch_value = switch_value
+    monkeypatch.setattr(
+        "app.switches.switch_value",
+        lambda name: True if name == "sharepoint_scope_load" else original_switch_value(name),
+    )
     from app.coordination.factory import reset_coordination_for_tests
     from src.db_pg import get_engine
     from src.repositories import sharepoint_acl_repo, source_connections_repo
@@ -95,6 +102,9 @@ def test_a_scope_load_is_refused_for_an_unknown_scope_a_site_scope_no_drive_a_pl
 ):
     from connectors.sharepoint.access import jobs
 
+    monkeypatch.setattr("app.switches.switch_value", lambda name: False)
+    assert _refusal(env, "folder-new") == (404, "scope_load_disabled")
+    monkeypatch.setattr("app.switches.switch_value", lambda name: name == "sharepoint_scope_load")
     assert _refusal(env, "nope") == (404, "scope_not_found")
     assert _refusal(env, SCOPES[2]["source_scope_id"]) == (422, "site_scope")
     assert _refusal(env, "folder-nodrive") == (422, "no_drive")

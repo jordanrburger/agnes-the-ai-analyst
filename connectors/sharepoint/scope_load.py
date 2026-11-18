@@ -29,8 +29,11 @@ def scope_drive(connection: dict[str, Any], scope_id: str) -> str:
 
 
 def request_scope_load(connection: dict[str, Any], scope_id: str) -> dict[str, Any]:
+    from app.switches import switch_value
     from src.sharepoint_access import read_model
 
+    if not switch_value("sharepoint_scope_load"):
+        raise ScopeLoadRefused("scope_load_disabled", 404)
     if read_model.current() != "document":
         raise ScopeLoadRefused("not_document_mode", 409)
     connection_id = str(connection["id"])
