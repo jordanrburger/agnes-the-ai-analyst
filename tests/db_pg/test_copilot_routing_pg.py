@@ -2633,6 +2633,85 @@ def test_body_dispatch_holds_immutable_runner_reference_only_until_bytes_are_con
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("writer", ["auto_title", "event_loop"])
+def test_session_write_during_body_dispatch_cannot_stall_the_routed_call(routing_app, monkeypatch, writer):
+    import time
+
+    from app.chat import auto_title, copilot_routing
+
+    app, session, _, engine = routing_app
+    monkeypatch.setattr(copilot_routing, "BODY_DISPATCH_SECONDS", 0.5)
+
+    async def titled(*_args, **_kwargs):
+        return "Greeting"
+
+    async def announced(_chat_id):
+        return True
+
+    monkeypatch.setattr(auto_title, "generate_title", titled)
+    manager = ChatManager.__new__(ChatManager)
+    manager._repo = SimpleNamespace(
+        get_first_user_message=lambda _chat_id: "ahoj", set_title_if_unset=chat_session_repo().set_title_if_unset
+    )
+    manager._config = SimpleNamespace(llm_auth=None)
+    manager.announce_title = announced
+    live = LiveSession(session.id, session.user_email, SessionState.ACTIVE, None, datetime.now(UTC), datetime.now(UTC))
+    titling = []
+
+    def title_waits_on_claim():
+        with engine.connect() as conn:
+            return conn.execute(
+                sa.text(
+                    "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' "
+                    "AND query LIKE 'UPDATE chat_sessions SET title%'"
+                )
+            ).scalar_one()
+
+    class WriterTransport(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request):
+            async for _chunk in request.stream:
+                if writer == "auto_title":
+                    titling.append(asyncio.create_task(manager._run_auto_title(live)))
+                    async with asyncio.timeout(3):
+                        while not await asyncio.to_thread(title_waits_on_claim):
+                            pass
+                else:
+                    chat_session_repo().set_pinned(session.id, True)
+            return httpx.Response(
+                200, json={"model": "claude-opus-5-5", "usage": {"input_tokens": 8, "output_tokens": 2}}
+            )
+
+    async def run():
+        await _ready(session)
+        ticket = ticket_repo().mint(session.id, "main")
+        async with httpx.AsyncClient(transport=WriterTransport()) as upstream:
+            monkeypatch.setattr(broker, "_upstream_client", lambda: upstream)
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
+                started = time.monotonic()
+                response = await client.post(
+                    "/api/broker/anthropic/v1/messages",
+                    json=_body(),
+                    headers={
+                        "authorization": "Bearer " + ticket,
+                        "X-Agnes-Copilot-Tier": "heavy",
+                        "X-Agnes-Copilot-Reason": "verification",
+                    },
+                )
+                elapsed = time.monotonic() - started
+                await asyncio.gather(*titling)
+        return response, elapsed
+
+    response, elapsed = asyncio.run(run())
+    assert elapsed < 5
+    assert response.status_code == 200, response.text
+    if writer == "auto_title":
+        assert chat_session_repo().get_session(session.id).title == "Greeting"
+    with engine.begin() as conn:
+        conn.execute(sa.text("SET LOCAL lock_timeout = 500"))
+        changed = conn.execute(sa.text("UPDATE chat_sessions SET runner_pid = 99 WHERE id = :id"), {"id": session.id})
+        assert changed.rowcount == 1
+
+
 def test_http2_flow_control_cannot_hold_routing_authority_past_body_deadline(routing_app, monkeypatch):
     from h2.config import H2Configuration
     from h2.connection import H2Connection

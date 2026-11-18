@@ -14516,7 +14516,7 @@ class ChatManager:
         from app.chat.auto_title import attachment_only_title, fallback_title, generate_title
 
         try:
-            first_user = self._repo.get_first_user_message(live.chat_id)
+            first_user = await asyncio.to_thread(self._repo.get_first_user_message, live.chat_id)
             if first_user:
                 # A companion's first row starts with the server-composed
                 # selection block (Ask Agnes): the title comes from the
@@ -14570,7 +14570,7 @@ class ChatManager:
                 return
             # Conditional write: the user may have renamed the chat while we
             # were awaiting the model, and their name wins.
-            if not self._repo.set_title_if_unset(live.chat_id, title):
+            if not await asyncio.to_thread(self._repo.set_title_if_unset, live.chat_id, title):
                 logger.debug("auto-title: %s was titled meanwhile (user rename); keeping it", live.chat_id)
             # Either way, announce whatever is persisted NOW — ours, or the
             # user's — through the same ordered path the rename endpoint uses,
