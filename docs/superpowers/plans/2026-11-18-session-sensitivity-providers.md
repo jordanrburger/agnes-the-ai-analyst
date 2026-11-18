@@ -239,6 +239,33 @@ def cut_turns(turns: list[dict], vis: Visibility, keys_of: Callable[[dict], list
 - [ ] Step 3: Live check with `verify-agnes-app` (real auth; personas owner, admin with transcript access, super admin): built-in provider on seeded sessions (short and one > 20,000 chars with MNPI only in a tool result); a local stub HTTP provider (`ws5` verify folder, not shipped) for `ok`, partial coverage, error, and bad-schema answers; a session resumed after an erase was scheduled. Evidence under the run dir.
 - [ ] Step 4: Commit `Document session sensitivity providers`; push; `full-ci` label; fix until green; `gh pr ready` after Matyáš confirms.
 
+### Task 11a: Rate chat sessions (web, Slack, Teams, API, agent runs)
+
+**Files:**
+- Modify: `src/session_sensitivity/events.py` (`chat_events(chat_id) -> tuple[list[SessionEvent], list[str]]`), `app/worker/kinds_session_sensitivity.py` (second source `chat`), `src/repositories/session_classification_pg.py` (chat candidates, `latest_activity` per source, report counts per source)
+- Test: `tests/db_pg/test_session_sensitivity_rating_job.py`, `tests/session_sensitivity/test_events.py`
+
+**Interfaces:**
+- Source value `"chat"`; thread id = `chat_sessions.id`; owner = the user of `chat_sessions.user_email`.
+- `chat_events(chat_id)`: from `chat_messages` in `(created_at, id)` order (`app/chat/session_export.py` `_list_all_chat_messages`), one event per part: user text `user`, assistant text `assistant`, tool call `tool_call` (`"<name> <json input>"`), tool result `tool_result`, reasoning/thinking `thinking`; key `c:<message_id>:<part index>`; same masking and injected-tag stripping as `session_events`; `raw_lines` = `[]`.
+- Candidates: `chat_sessions` rows with `last_message_at >= floor` (or in the backfill window by `last_message_at`), not a channel seat (`channel_thread_id is null`), owner resolvable; `latest_activity("chat", id)` = `last_message_at`. Same triggers, backoff, lock and budget as the analyst source (one job, both sources).
+- Out of scope (stated in the PR): collaborative channel threads (`chat_channel_*`), Telegram (stores no conversations).
+
+- [ ] Tests: a web chat with a tool result is rated and its checked part stored; a resumed chat is due again; a channel seat is never a candidate; an edited message (rewritten parts) shrinks the checked part. Commit `Rate chat sessions through the same provider`.
+
+### Task 11b: Chat readers and chat erase
+
+**Files:**
+- Modify: `app/auth/session_sensitivity.py` (participants rule for `chat`), `app/api/admin_sessions.py` (chat jsonl files judged as `("chat", chat_id)`), `app/api/admin_chat.py` (tail ticket and websocket), `app/api/agent_runtime.py` + `app/agent_run_access.py` (run transcript for non-participants), `app/api/agent_conversations.py`, `app/api/conversations_export.py`, `app/api/admin_session_analysis.py` (extraction for chat), `src/repositories/session_taxonomy_pg.py` (`not_held_sql` for chat), `src/session_sensitivity_purge.py` + `src/session_purge.py` (chat erase)
+- Test: `tests/test_session_sensitivity_routes.py`, `tests/db_pg/test_session_classification_pg.py`
+
+**Rules:**
+- Participants (owner, `chat_session_participants`, message `sender_email`s, the agent run's owner and starter) read the chat as today. Everyone else follows the same visibility table as analyst sessions, with the rated-only projection built from `chat_events`.
+- The admin live tail of someone else's chat is refused while the switch is on (403 `transcript_pending`): live content is never rated yet.
+- Chat erase keeps metadata: message rows stay with roles, timestamps and token usage, `parts`/text are replaced by the placeholder; `chat_turn_outputs` and uploads owned by the chat are deleted; the `chat-<id>.jsonl` export and its sidecar are deleted; facets, signals and proposal evidence for `("chat", id)` are purged; `chat_sessions` row, `agent_runs` metadata and `llm_usage` stay. Runs only after the chat has been quiet for `quiet_minutes` and the hold has passed (same re-check as Task 8).
+
+- [ ] Tests: a plain admin gets only rated text of someone else's chat; a participant gets everything; the admin tail is refused with the switch on; the chat erase keeps usage and removes message text and the export. Commit `Apply sensitivity to chat readers and erase chat content`.
+
 ## Self-review notes
 
 - Spec coverage: providers (4, 5), contract (4), triggers (6), checked part and rewrites (6, 7), visibility table (7), erase rules (8), backfill (9), ratings view (9), docs/audit (10), scoring out of the facet call (1), storage and history (2). Chat, Slack, Telegram, agent runs: part 2.
