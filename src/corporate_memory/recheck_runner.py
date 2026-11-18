@@ -515,7 +515,7 @@ def _store_backfill(item: Mapping, drafted: Sequence, config: Mapping) -> int:
                 origin="authored",
                 conn=conn,
             )
-    items.request_recheck([item["id"]])
+        items.request_recheck([item["id"]], conn=conn)
     return len(drafted)
 
 

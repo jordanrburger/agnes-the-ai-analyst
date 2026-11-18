@@ -564,13 +564,13 @@ class MemoryItemsPgRepository:
         with self._engine.connect() as conn:
             return {item_id: int(count) for item_id, count in conn.execute(stmt)}
 
-    def request_recheck(self, item_ids: Sequence[str]) -> int:
+    def request_recheck(self, item_ids: Sequence[str], *, conn: Connection | None = None) -> int:
         wanted = list(dict.fromkeys(item_ids))
         if not wanted:
             return 0
         items = self._items
-        with self._engine.begin() as conn:
-            return conn.execute(
+        with self._conn(conn) as c:
+            return c.execute(
                 sa.update(items)
                 .where(items.c.id.in_(wanted), items.c.status == ITEM_ACTIVE)
                 .values(recheck_requested_at=sa.func.now())
