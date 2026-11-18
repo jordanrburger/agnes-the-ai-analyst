@@ -172,6 +172,8 @@ the streams. Emit the `NODES` header even when you have no nodes, and the
 
 TABLE_RELATIONSHIPS_SWITCH = "extraction_facts_table_relationships"
 
+ATTRIBUTE_DETAIL_SWITCH = "extraction_facts_attribute_detail"
+
 TABLE_ROW_RELATIONSHIPS_RULE = """\
 **Relationships stated by table rows.** A markdown table states facts row by
 row: its header row names what each column holds, and each row below it is
@@ -209,6 +211,12 @@ def table_relationships_enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value(TABLE_RELATIONSHIPS_SWITCH))
+
+
+def attribute_detail_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value(ATTRIBUTE_DETAIL_SWITCH))
 
 
 def build_system_prompt(prompt_text: str, ontology_text: str, *, table_relationships: bool = False) -> str:

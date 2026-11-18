@@ -143,8 +143,19 @@ from connectors.sharepoint.facts_model import model as _model
 from connectors.sharepoint.facts_transport import default_transport, pass_resolves_to_batch
 from connectors.sharepoint import facts_coverage as coverage, facts_second_pass as second_pass
 from connectors.sharepoint import facts_empty_reply as empty_reply, facts_table_parts as table_parts
-from connectors.sharepoint.facts_ontology import drop_off_ontology, ontology_vocabulary, render_ontology, vocabulary_for
-from connectors.sharepoint.facts_prompt import build_system_prompt, table_relationships_enabled
+from connectors.sharepoint.facts_ontology import (
+    count_off_vocabulary_in,
+    drop_off_ontology,
+    off_vocabulary_for,
+    ontology_vocabulary,
+    render_ontology,
+    vocabulary_for,
+)
+from connectors.sharepoint.facts_prompt import (
+    attribute_detail_enabled,
+    build_system_prompt,
+    table_relationships_enabled,
+)
 from connectors.sharepoint.facts_quotes import node_key as _node_key
 from connectors.sharepoint.facts_retry import failed_identities as _failed_identities
 from connectors.sharepoint.facts_retry import merge_retry_facts
@@ -2933,8 +2944,15 @@ class _Report:
     facts is counted under exactly one reason — the same "nothing goes
     un-indexed invisibly" rule the crawl report follows."""
 
-    def __init__(self, ontology_models: Optional[List[Dict[str, Any]]] = None, *, connection_id: str = "") -> None:
+    def __init__(
+        self,
+        ontology_models: Optional[List[Dict[str, Any]]] = None,
+        *,
+        connection_id: str = "",
+        attribute_detail: bool = False,
+    ) -> None:
         self.connection_id = connection_id
+        self.facts_off_vocabulary: Optional[Dict[str, int]] = {} if attribute_detail else None
         self.started = time.monotonic()
         self.started_at = _now_iso()
         self.docs_seen = 0
@@ -3167,6 +3185,7 @@ class _Report:
             "facts_failed_reasons": dict(self.facts_failed_reasons),
             "facts_quotes_dropped": self.facts_quotes_dropped,
             "facts_dropped_off_ontology": self.facts_dropped_off_ontology,
+            **({} if self.facts_off_vocabulary is None else {"facts_off_vocabulary": dict(self.facts_off_vocabulary)}),
             "facts_quotes_repaired": self.facts_quotes_repaired,
             "facts_retries": self.facts_retries,
             "facts_cache_hits": self.facts_cache_hits,
@@ -3539,6 +3558,9 @@ def _fold_accepted_result(
     # from reintroducing it.
     report.facts_evidence_doc_id_rewritten += _normalize_evidence_doc_ids(result.nodes, result.edges, work.doc_id)
     report.facts_dropped_off_ontology += drop_off_ontology(result, vocabulary_for(report, _ontology_models))
+    if report.facts_off_vocabulary is not None:
+        for key, count in count_off_vocabulary_in(result, off_vocabulary_for(report, _ontology_models)).items():
+            report.facts_off_vocabulary[key] = report.facts_off_vocabulary.get(key, 0) + count
     fold_quote_lengths([*result.nodes, *result.edges], report.facts_quote_chars)
     # Folded HERE, not at `_plan_documents`, for the same reason the
     # citation above is: a batch left in flight when a pass's deadline
@@ -4764,7 +4786,8 @@ def run_facts_extraction(
             "(or import one with scripts/ontology/import_ontology.py) before running the "
             "extraction pass. Extracting against no schema produces facts nothing can read."
         )
-    ontology_text = render_ontology(ontology_models)
+    attribute_detail = attribute_detail_enabled()
+    ontology_text = render_ontology(ontology_models, attribute_detail=attribute_detail)
     if not doc_ids and not reread:
         clear_pass_skipped(connection)
 
@@ -4834,6 +4857,7 @@ def run_facts_extraction(
             fingerprint=fingerprint,
             prompt_origin=prompt_origin,
             ontology_models=ontology_models,
+            attribute_detail=attribute_detail,
             doc_ids=doc_ids,
             deadline=deadline,
             max_doc_chars=resolved_max_doc_chars,
@@ -4882,7 +4906,7 @@ def run_facts_extraction(
 
     llm_cache = _resolve_llm_cache()
 
-    report = _Report(ontology_models, connection_id=connection_id)
+    report = _Report(ontology_models, connection_id=connection_id, attribute_detail=attribute_detail)
     state, docs_state = _load_facts_state_for_partition(connection_id, partition)
     gate = PassGate(resolve_document_limit(max_documents))
     report.document_limit = gate.document_limit
@@ -5192,6 +5216,7 @@ def _run_batch_pass(
     reread: bool = False,
     max_documents: Optional[int] = None,
     table_part_limits: Optional[Tuple[int, int]] = None,
+    attribute_detail: bool = False,
 ) -> Dict[str, Any]:
     """The Batches-API transport's own pass — dispatched from
     :func:`run_facts_extraction` when ``extraction.facts.transport`` (or
@@ -5219,7 +5244,7 @@ def _run_batch_pass(
     """
     from src.repositories import corpus_file_sources_repo, corpus_files_repo
 
-    report = _Report(ontology_models, connection_id=connection_id)
+    report = _Report(ontology_models, connection_id=connection_id, attribute_detail=attribute_detail)
     state = load_state(connection_id)
     gate = PassGate(resolve_document_limit(max_documents))
     report.document_limit = gate.document_limit

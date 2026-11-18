@@ -2962,6 +2962,15 @@ FIELDS: dict[str, _Field] = {
         "ontology relationship yields that relationship, quoting the row.",
         "control": "toggle",
     },
+    "extraction.facts.attribute_detail_enabled": {
+        "label": "Attribute types and allowed values",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "help": "Shows the model each attribute's type, allowed values and description, "
+        "and counts values outside the allowed ones in the run report.",
+        "control": "toggle",
+    },
     "extraction.facts.coverage_manifest_enabled": {
         "label": "Coverage manifest",
         "area": "knowledge",

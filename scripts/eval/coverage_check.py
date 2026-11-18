@@ -873,13 +873,15 @@ def replay_setup(reader: Any, args: argparse.Namespace) -> ReplaySetup:
         else:
             models = reader.ontology_models()
         prompt, relationships = facts_prompt.DEFAULT_EXTRACTION_PROMPT, bool(args.table_relationships)
+        attribute_detail = False
         if args.dsn == "app":
             enabled = getattr(facts_prompt, "table_relationships_enabled", None)
             prompt, relationships = (
                 facts_prompt.resolve_extraction_prompt()[0],
                 relationships or bool(enabled and enabled()),
             )
-        ontology = render_ontology(models)
+            attribute_detail = facts_prompt.attribute_detail_enabled()
+        ontology = render_ontology(models, attribute_detail=attribute_detail)
         system = (
             build_system_prompt(prompt, ontology, table_relationships=True)
             if relationships

@@ -10288,6 +10288,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "extraction_facts_table_relationships switch). Off: no relationship from a row."
                     ),
                 },
+                "attribute_detail_enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("extraction", "facts", "attribute_detail_enabled"), False),
+                    "hint": (
+                        "Shows the model each attribute's type, allowed values and description, and counts "
+                        "values outside the allowed ones as facts_off_vocabulary in the run report (the "
+                        "extraction_facts_attribute_detail switch). Off: attributes by name only."
+                    ),
+                },
                 "coverage_manifest_enabled": {
                     "kind": "bool",
                     "default": _flag_default_path(("extraction", "facts", "coverage_manifest_enabled"), False),
