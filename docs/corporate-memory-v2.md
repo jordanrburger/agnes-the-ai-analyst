@@ -1594,9 +1594,11 @@ its panel and the people who asked are told. Code:
   reviewer or by policy), which finds evidence with source `open_question`,
   takes the answered group by its id and tells its askers, leaving out the
   approver and the person who wrote the answer. It announces only when the
-  group's current answer signal was consumed into this proposal
-  (`memory_signals_pg.consumed_by_proposal`), so an older answer's proposal
-  never speaks for a newer answer, and the notice key carries the proposal id.
+  evidence carries the group's current answer (its statement matches the
+  current answer signal's, `memory_signals_pg.statement_of`), which holds for
+  a policy approval inside the improvement run and for a proposal the answer
+  was merged into, while an older answer's proposal never speaks for a newer
+  answer; the notice key carries the proposal id.
   Only an item scoped `all` is announced, and only to askers its domains reach
   and its SharePoint sources allow (`delivery.sharepoint_readable`). A rejection announces
   nothing. One person gets one notice per question: the requester and voters

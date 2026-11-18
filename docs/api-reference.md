@@ -965,9 +965,7 @@ project/billing pair → `USER_PROJECT_DENIED` on every BigQuery call.
 | 6 | OpenAPI spec lives at `/openapi.json`, NOT `/api/openapi.json` | The latter returns 404 |
 | 7 | **Package IDs are per-instance** (server-generated `pkg_*`). The same slug may have different IDs on dev vs prod. | Always look up the destination package by **slug**, never reuse a source-instance ID. Table IDs ARE stable across instances. |
 | 8 | `POST /api/admin/data-packages` create response may omit fields that were persisted (`icon`, `color`, `cover_image_url` returned as `null` even though saved). | Don't trust the POST echo — `GET /api/admin/data-packages/{pkg_id}` to verify. |
-| 9 | `slug` is immutable after create — sending it on PUT is at best a no-op, at worst rejected, and only when the proposal is the one the group's current answer
-became; askers the item's memory domains or its SharePoint sources do not
-reach are left out. | Drop `slug` from PUT payloads. Only include it on POST create. |
+| 9 | `slug` is immutable after create — sending it on PUT is at best a no-op, at worst rejected. | Drop `slug` from PUT payloads. Only include it on POST create. |
 | 10 | **Registry GET exposes more fields than PUT accepts.** `grain`, `things_to_know`, `gotchas`, `pairs_well_with`, `sample_questions`, `platforms`, `partition_col`, `history` come back in `GET /api/admin/registry` but are NOT in `UpdateTableRequest` — a `PUT` carrying them silently drops them. | Write extended docs via `PATCH /api/admin/registry/{id}/docs` (§3.5); write per-column docs via `POST /api/admin/metadata/{id}` (§3.6). |
 | 11 | **`register-table` derives the registry `id` from `name`** (lower-cased) — a passed `id` is ignored. This derivation fires at register (POST) ONLY. A later `PUT {"name":…}` renames the display name **in place without re-keying the id**. | Set `name` to the identifier you want as the id (e.g. `name: "Sales_Orders"` → id `sales_orders`). To fix casing afterward, `PUT` a lowercase `name` — id stays put. |
 | 12 | **`name` must be a DuckDB-safe identifier** `^[a-zA-Z_][a-zA-Z0-9_]{0,63}$`. Hyphens or special characters → **HTTP 422** (generic check, fires first). For BigQuery remote tables, a space in `name` is not coerced — the BQ raw-name check rejects it with **HTTP 400**. BigQuery remote tables also require `bucket` (the dataset) — omitting it → HTTP 422. | Use an underscore identifier for `name`; pass `bucket` = BQ dataset on register. |
@@ -11503,8 +11501,9 @@ see the result (inside the group's domain, and able to see the decision) gets
 an `open_question_resolved` notification titled with their own wording now;
 `notified` counts them. For `memory` `notified` is 0: the askers are told when
 the proposal is applied, by a reviewer or by policy, and never if it is
-rejected. A
-decision request that closes a group tells its askers the same way, whether
+rejected; only for a proposal that carries the group's current answer, and
+never to askers the item's memory domains or its SharePoint sources do not
+reach. A decision request that closes a group tells its askers the same way, whether
 the decision is recorded or linked on the request or confirmed later, leaving
 out the requester and voters, who already hear from the request. `409
 question_decided` for a closed group or one being decided at that moment.
