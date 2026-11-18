@@ -2085,8 +2085,7 @@ def is_valid_instance_slug(value: object) -> bool:
 
 
 def get_instance_slug() -> str | None:
-    raw = get_value("instance", "slug", default="")
-    value = raw.strip() if isinstance(raw, str) else ""
+    value = get_value("instance", "slug", default="")
     return value if is_valid_instance_slug(value) else None
 
 
