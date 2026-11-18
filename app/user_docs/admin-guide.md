@@ -809,7 +809,8 @@ call. To remove a mapping, send `null` for it through the API.
 
 With the **vertex_request_labels** switch on, Vertex calls carry billing
 labels: `agnes_instance` (the instance's name: **Instance slug** under
-**AI → AI provider**, else the host of the public URL), `agnes_hostname` (the
+**AI → AI provider**, else the product events name, else the host of the
+public URL), `agnes_hostname` (the
 host of the public URL), when the call has one `agnes_workload` (chat,
 extraction, OCR and so on) and, on Google Cloud, `gcp_project_id` and
 `gcp_project_number` (the project the instance runs in), which Google copies

@@ -160,7 +160,14 @@ def test_gcp_project_is_read_once_from_the_metadata_server(monkeypatch):
         assert vertex_labels.gcp_project() == ("acme-prod", "123456789012")
         assert vertex_labels.gcp_project() == ("acme-prod", "123456789012")
         assert requests == ["/project/project-id", "/project/numeric-project-id"]
+        answers["/project/project-id"] = "<html>not a project</html>"
+        monkeypatch.setattr(vertex_labels, "_gcp_project", None)
+        vertex_labels._fetch_gcp_project()
+        assert vertex_labels._gcp_project == (None, None)
     finally:
+        for thread in threading.enumerate():
+            if thread.name == vertex_labels.METADATA_THREAD_NAME:
+                thread.join(timeout=10)
         server.shutdown()
         server.server_close()
 

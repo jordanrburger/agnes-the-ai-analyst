@@ -1057,7 +1057,7 @@ split per instance:
 
 | Label | Value |
 |---|---|
-| `agnes_instance` | `ai.vertex.request_labels.agnes_instance` when set, else `instance.slug`, else `product_events.instance_slug`, else the host of `server.public_url` (`get_public_url()`) unless it is a loopback host; left out when none of them gives a name |
+| `agnes_instance` | `ai.vertex.request_labels.agnes_instance` when set (set to an empty value it removes the label), else a valid `instance.slug`, else `product_events.instance_slug`, else the host of `server.public_url` (`get_public_url()`) unless it is a loopback host; left out when none of them gives a name |
 | `agnes_workload` | the workload of the bound `LlmCallContext` (`chat`, `extraction`, `ocr`, ...); left out when none is bound |
 | `agnes_hostname` | the host of `server.public_url` unless it is a loopback host; left out otherwise |
 | `gcp_project_id` | the project id from the GCE metadata server (`project/project-id`); left out off Google Cloud |
@@ -1068,9 +1068,11 @@ The five labels above the last row come first and are never cut by the
 32-label limit; the static labels fill what is left, in key order. The
 metadata server is asked once per process, in the background at startup when
 the switch is on or on the first labelled call otherwise, with a one-second
-timeout and no proxy, and the answer is kept for the life of the process,
+timeout and no proxy. An answer without the `Metadata-Flavor: Google` header,
+longer than 256 bytes, or not shaped like a project id or a project number is
+treated as no answer. The result is kept for the life of the process,
 including "no metadata server": an on-prem or local instance sends no `gcp_*`
-labels and logs nothing about it, and every other label is unchanged. Calls
+labels and logs no warning about it, and every other label is unchanged. Calls
 made before that first answer arrives carry no `gcp_*` labels.
 
 `src/llm_vertex_labels.py` builds the labels and holds every key and value to

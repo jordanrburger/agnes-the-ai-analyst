@@ -23,12 +23,15 @@ FIXED_LABELS = (INSTANCE_LABEL, WORKLOAD_LABEL, HOSTNAME_LABEL, GCP_PROJECT_ID_L
 RESERVED_LABELS = frozenset(FIXED_LABELS) - {INSTANCE_LABEL}
 METADATA_PROJECT_URL = "http://metadata.google.internal/computeMetadata/v1/project/"
 METADATA_TIMEOUT_S = 1.0
+METADATA_THREAD_NAME = "vertex-labels-gcp-metadata"
 MAX_LABELS = 32
 MAX_LENGTH = 63
 
 _KEY = re.compile(r"[a-z][a-z0-9_-]{0,62}")
 _INVALID_CHARS = re.compile(r"[^a-z0-9_-]+")
 _METADATA_MAX_BYTES = 256
+_GCP_PROJECT_ID = re.compile(r"(?:[a-z][a-z0-9.-]{0,62}:)?[a-z][a-z0-9-]{4,28}[a-z0-9]")
+_GCP_PROJECT_NUMBER = re.compile(r"[0-9]{1,20}")
 
 _gcp_project: tuple[str | None, str | None] | None = None
 _gcp_fetching = False
@@ -139,26 +142,32 @@ def _is_loopback(host: str) -> bool:
         return False
 
 
-def _read_project_metadata(name: str) -> str | None:
+def _read_project_metadata(name: str, pattern: re.Pattern[str]) -> str | None:
     request = urllib.request.Request(f"{METADATA_PROJECT_URL}{name}", headers={"Metadata-Flavor": "Google"})
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
         with opener.open(request, timeout=METADATA_TIMEOUT_S) as response:
             if response.headers.get("Metadata-Flavor") != "Google":
                 return None
-            value = response.read(_METADATA_MAX_BYTES).decode("ascii", "replace").strip()
+            body = response.read(_METADATA_MAX_BYTES + 1)
     except (OSError, ValueError):
         return None
-    return value or None
+    if len(body) > _METADATA_MAX_BYTES:
+        return None
+    try:
+        value = body.decode("ascii").strip()
+    except UnicodeDecodeError:
+        return None
+    return value if pattern.fullmatch(value) else None
 
 
 def _fetch_gcp_project() -> None:
     global _gcp_project
     project: tuple[str | None, str | None] = (None, None)
     try:
-        project_id = _read_project_metadata("project-id")
+        project_id = _read_project_metadata("project-id", _GCP_PROJECT_ID)
         if project_id is not None:
-            project = (project_id, _read_project_metadata("numeric-project-id"))
+            project = (project_id, _read_project_metadata("numeric-project-id", _GCP_PROJECT_NUMBER))
     except Exception:
         logger.debug("gcp project metadata could not be read", exc_info=True)
     finally:
@@ -166,12 +175,15 @@ def _fetch_gcp_project() -> None:
 
 
 def prefetch_gcp_project() -> None:
-    global _gcp_fetching
+    global _gcp_fetching, _gcp_project
     with _gcp_lock:
         if _gcp_project is not None or _gcp_fetching:
             return
         _gcp_fetching = True
-    threading.Thread(target=_fetch_gcp_project, name="vertex-labels-gcp-metadata", daemon=True).start()
+    try:
+        threading.Thread(target=_fetch_gcp_project, name=METADATA_THREAD_NAME, daemon=True).start()
+    except RuntimeError:
+        _gcp_project = (None, None)
 
 
 def gcp_project() -> tuple[str | None, str | None]:
