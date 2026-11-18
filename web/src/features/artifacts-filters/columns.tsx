@@ -1064,6 +1064,20 @@ function cardParts(row: ArtifactRowData, ctx: RowContext): { key: string; node: 
           },
         ]
       : []),
+    ...(row.is_space && seen(ctx, 'spaces')
+      ? [
+          {
+            key: 'count',
+            node: (
+              <span>
+                {(row.space_member_count ?? 0) === 0
+                  ? 'No artifacts yet'
+                  : artifactCount(row.space_member_count ?? 0, row.space_locked_count ?? 0)}
+              </span>
+            ),
+          },
+        ]
+      : []),
   ]
 }
 
@@ -1158,18 +1172,6 @@ function SearchSnippet({ row }: { row: ArtifactRowData }) {
 }
 
 function WhereLine({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
-  if (row.is_space) {
-    if (!seen(ctx, 'spaces')) return null
-    const count = row.space_member_count ?? 0
-    return (
-      <span className="artifact-card__where">
-        <FilesIcon aria-hidden size={13} className="artifact-card__where-icon" />
-        <span className="artifact-card__where-text">
-          {count === 0 ? 'No artifacts yet' : artifactCount(count, row.space_locked_count ?? 0)}
-        </span>
-      </span>
-    )
-  }
   if (!seen(ctx, 'spaces')) return null
   const spaces = (row.spaces ?? []).filter((space) => space.id !== ctx.currentSpace)
   if (spaces.length === 0) return null
@@ -1295,7 +1297,6 @@ function SpaceCard({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
         seed={row.id}
         titles={titles}
         cover={coverImageUrl(row)}
-        label={<WhereLine row={row} ctx={ctx} />}
         badges={seen(ctx, 'marks') ? <CardBadges row={row} ctx={ctx} /> : null}
         select={<SelectCell row={row} ctx={ctx} />}
         actions={<WatchButton row={row} ctx={ctx} />}
