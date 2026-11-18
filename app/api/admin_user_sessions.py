@@ -297,10 +297,12 @@ def _visible_bytes(data: bytes, actor: dict, owner_id: str, name: str) -> tuple[
         via="admin_user_sessions",
         name=name,
     )
-    if vis.kind != "partial":
-        return vis.kind, data if vis.kind == "full" else b"", None, vis.reason
+    if vis.kind == "none":
+        return "none", b"", None, vis.reason
+    if vis.kind == "full" and vis.raw:
+        return "full", data, None, vis.reason
     payload = "".join(json.dumps(t, ensure_ascii=False) + "\n" for t in turns).encode("utf-8")
-    return "partial", payload, vis.through_key, vis.reason
+    return "partial", payload, vis.through_key if vis.kind == "partial" else None, vis.reason
 
 
 _PENDING_DETAIL = {
@@ -478,7 +480,7 @@ def download_session(
             headers={
                 "Content-Disposition": f'attachment; filename="{safe_name}"',
                 "Content-Length": str(len(payload)),
-                "X-Content-Hidden-After": hidden_after or "",
+                **({"X-Content-Hidden-After": hidden_after} if hidden_after else {}),
             },
         )
 

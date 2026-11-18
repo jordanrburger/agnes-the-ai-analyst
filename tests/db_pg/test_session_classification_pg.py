@@ -442,3 +442,18 @@ def test_a_newer_rating_wins_over_redecide(pg_engine_at_head, monkeypatch):
     _redecide(repo, monkeypatch, _stricter_mnpi())
     row = repo.get("analyst", "t1")
     assert (row["decision"], row["categories"], row["versions"]) == ("normal", newer, {"thresholds": "new"})
+
+
+def test_content_changed_at_reads_the_latest_upload(pg_engine_at_head):
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    with pg_engine_at_head.begin() as conn:
+        for name, hour in (("a.jsonl", 8), ("b.jsonl", 10)):
+            conn.execute(
+                sa.text(
+                    "insert into usage_session_summary "
+                    "(session_file, session_id, uploaded_at, extracted_at, processor_version) "
+                    "values (:f, 'changed', :at, :at, 2)"
+                ),
+                {"f": f"dir/{name}", "at": datetime(2026, 11, 18, hour, tzinfo=UTC)},
+            )
+    assert repo.content_changed_at(["changed", "absent"]) == {"changed": datetime(2026, 11, 18, 10, tzinfo=UTC)}

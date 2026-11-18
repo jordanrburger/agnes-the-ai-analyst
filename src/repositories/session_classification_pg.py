@@ -400,6 +400,23 @@ class SessionClassificationPgRepository:
             rows = conn.execute(sa.select(_TABLE).where(_TABLE.c.source == source, _TABLE.c.thread_id.in_(ids)))
             return {row["thread_id"]: dict(row) for row in rows.mappings()}
 
+    def content_changed_at(self, thread_ids: Sequence[str]) -> dict[str, datetime]:
+        ids = list(dict.fromkeys(thread_ids))
+        if not ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "select thread_id, max(changed) as changed from ("
+                    "select client_session_id as thread_id, last_received_at as changed from client_sessions "
+                    "where client = any(:clients) and client_session_id = any(:ids) "
+                    "union all select session_id, greatest(ended_at, uploaded_at, extracted_at) "
+                    "from usage_session_summary where session_id = any(:ids)) c group by thread_id"
+                ),
+                {"ids": ids, "clients": list(STORE_CLIENTS)},
+            )
+            return {row.thread_id: row.changed for row in rows if row.changed is not None}
+
     def effective_decisions(self, source: str, thread_ids: Sequence[str]) -> dict[str, str]:
         ids = list(dict.fromkeys(thread_ids))
         if not ids:

@@ -1041,7 +1041,9 @@ def search_sessions(
 
     limits = SearchLimits()
     started = time.monotonic()
-    report = scan_transcripts(to_scan, q)
+    from app.auth.session_sensitivity import sensitivity_on
+
+    report = scan_transcripts(to_scan, q, **({"rated_only": True} if sensitivity_on() else {}))
     for key, hit in report.hits.items():
         d = by_key[key]
         d["match"] = "transcript"
@@ -1953,7 +1955,7 @@ def _restricted_files(rows: list[dict]) -> set[str]:
 def _visible_upload(
     session_dir: str, turns: list[dict], user: dict, name: str, *, stored: bool = False
 ) -> tuple[Any, list[dict]]:
-    from app.auth.session_sensitivity import FULL, sensitivity_on, visibility, visible_turns
+    from app.auth.session_sensitivity import FULL, sensitivity_on, shown_to, visibility, visible_turns
 
     if not sensitivity_on():
         return FULL, turns
@@ -1966,6 +1968,7 @@ def _visible_upload(
         visible = turns
         if vis.kind == "partial":
             visible = _stored_session_turns(session_dir, name, vis.through_key) or []
+        vis, visible = shown_to(vis, visible)
     else:
         vis, visible = visible_turns(user, turns, owner_id=owner, via="admin_sessions", name=name)
     if vis.kind == "none":
@@ -2447,7 +2450,7 @@ def download(
     if _private_upload(session_dir, download_turns):
         raise HTTPException(status_code=403, detail=_TRANSCRIPT_PRIVATE)
     vis, download_turns = _visible_upload(session_dir, download_turns, user, session_file)
-    if vis.kind == "partial":
+    if vis.kind == "partial" or not vis.raw:
         payload = _ndjson(download_turns)
         log_safe(
             user_id=user.get("id"),

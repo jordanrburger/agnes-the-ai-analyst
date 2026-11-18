@@ -54,7 +54,9 @@ def test_categories_are_blanked_for_an_admin_who_cannot_read_restricted_sessions
         assert bool(held.categories) is reaches
 
 
-def _world(seeded_app, tmp_path, monkeypatch, *, row, reaches=False, config=True, store_lines=None):
+def _world(
+    seeded_app, tmp_path, monkeypatch, *, row, reaches=False, config=True, store_lines=None, changed=None, image=False
+):
     import json
     from datetime import UTC, datetime
 
@@ -79,6 +81,8 @@ def _world(seeded_app, tmp_path, monkeypatch, *, row, reaches=False, config=True
         }
         for index in range(1, 6)
     ]
+    if image:
+        lines[1]["message"]["content"].append({"type": "image", "source": {"type": "base64", "data": "SECRETIMG"}})
     path.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
     if store_lines is None:
         events = ev._file_events([path])
@@ -104,6 +108,9 @@ def _world(seeded_app, tmp_path, monkeypatch, *, row, reaches=False, config=True
 
         def rows_for_threads(self, source, thread_ids):
             return {"t1": row} if row is not None and "t1" in thread_ids else {}
+
+        def content_changed_at(self, thread_ids):
+            return {"t1": changed} if changed is not None else {}
 
     monkeypatch.setattr(gate, "session_classification_repo", lambda: Repo())
     monkeypatch.setattr(gate, "session_events", lambda thread_id, owner: (events, []))
@@ -177,3 +184,46 @@ def test_search_reads_a_partly_checked_session_only_in_its_checked_part(seeded_a
     assert [row["match"] for row in found["rows"]] == ["transcript"]
     assert found["search"]["scanned_bytes"] >= path.stat().st_size
     assert search("word5")["rows"] == []
+
+
+def test_search_reads_a_file_appended_after_its_rating_only_in_the_checked_part(seeded_app, tmp_path, monkeypatch):
+    from datetime import UTC, datetime
+
+    from src.db import get_system_db
+    from tests.test_admin_sessions_cost_and_source import _seed_session
+
+    seen = datetime(2026, 11, 18, 9, tzinfo=UTC)
+    _world(
+        seeded_app,
+        tmp_path,
+        monkeypatch,
+        row={"decision": "normal", "checked_count": 4, "content_seen_at": seen},
+        changed=datetime(2026, 11, 18, 10, tzinfo=UTC),
+    )
+    _seed_session(get_system_db(), "analyst1/s.jsonl", session_id="t1")
+
+    def rows(q):
+        resp = seeded_app["client"].get(
+            "/api/admin/sessions/search",
+            headers=_auth(seeded_app["admin_token"]),
+            params={"q": q, "since_minutes": 60},
+        )
+        assert resp.status_code == 200, resp.text
+        return resp.json()["rows"]
+
+    assert [row["match"] for row in rows("word4")] == ["transcript"]
+    assert rows("word5") == []
+
+
+def test_blocks_that_are_never_rated_reach_only_the_owner(seeded_app, tmp_path, monkeypatch):
+    from app.auth import session_sensitivity as gate
+
+    _world(seeded_app, tmp_path, monkeypatch, row={"decision": "normal", "checked_count": 5}, image=True)
+    headers = _auth(seeded_app["admin_token"])
+    base = "/api/admin/sessions/analyst1/s.jsonl"
+    events = seeded_app["client"].get(f"{base}/transcript", headers=headers).json()["events"]
+    assert gate.UNRATED_PLACEHOLDER in [event.get("text") for event in events]
+    download = seeded_app["client"].get(f"{base}/download", headers=headers)
+    assert download.status_code == 200
+    assert "SECRETIMG" not in download.text
+    assert gate.UNRATED_PLACEHOLDER in download.text

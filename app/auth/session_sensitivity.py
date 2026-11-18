@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Literal
 
 from app.auth.super_admin import SUPER_ADMIN_REQUIRED, is_super_admin_session
@@ -26,9 +26,29 @@ class Visibility:
     reason: str = "ok"
     checked: frozenset[tuple[str, str]] = frozenset()
     store_backed: bool = False
+    owner: bool = False
+    raw: bool = True
 
 
 FULL = Visibility("full")
+OWNER = Visibility("full", owner=True)
+UNRATED_PLACEHOLDER = "[not shown: this part is never checked for sensitive content]"
+_LINE_KEYS = (
+    "type",
+    "uuid",
+    "parentUuid",
+    "sessionId",
+    "timestamp",
+    "isSidechain",
+    "cwd",
+    "gitBranch",
+    "version",
+    "requestId",
+    "promptId",
+    "agent",
+    "client",
+)
+_MESSAGE_KEYS = ("id", "role", "model", "usage", "stop_reason")
 
 
 def actor_reaches_restricted(actor: Any, conn: Any = None) -> bool:
@@ -96,16 +116,23 @@ def _read_held(actor: Any, source: str, thread_id: str, reason: str, via: str | 
     return Visibility("full", None, reason)
 
 
-def _known_fully_checked(row: Mapping[str, Any]) -> bool:
-    return row.get("content_seen_at") is not None and row.get("status") == "ok" and bool(row.get("checked"))
+def _known_fully_checked(row: Mapping[str, Any], changed: Any) -> bool:
+    seen = row.get("content_seen_at")
+    return (
+        seen is not None
+        and changed is not None
+        and changed <= seen
+        and row.get("status") == "ok"
+        and bool(row.get("checked"))
+    )
 
 
-def _normal(thread_id: str, owner: str | None, row: Mapping[str, Any], verify: bool) -> Visibility:
+def _normal(thread_id: str, owner: str | None, row: Mapping[str, Any], verify: bool, changed: Any = None) -> Visibility:
     if not verify:
         checked = row.get("checked") if isinstance(row.get("checked"), list) else []
         if not checked:
             return Visibility("none", None, "unchecked_tail")
-        if _known_fully_checked(row):
+        if _known_fully_checked(row, changed):
             return FULL
         return Visibility("partial", str(checked[-1][0]), "unchecked_tail")
     events, _ = session_events(thread_id, owner)
@@ -131,6 +158,7 @@ def _decide(
     config: Any,
     via: str | None,
     verify: bool,
+    changed: Any = None,
 ) -> Visibility:
     owner = str((row or {}).get("user_id") or owner_id or "") or None
     decision = effective_decision(row)
@@ -139,7 +167,7 @@ def _decide(
         return FULL
     if owner and owner == str(actor.get("id") or ""):
         if not (rated and decision in HELD and not config.owner_reads_restricted):
-            return FULL
+            return OWNER
     if row is not None and row.get("error_mark"):
         return _read_held(actor, source, thread_id, "error", via)
     if source != ANALYST:
@@ -148,7 +176,7 @@ def _decide(
         return Visibility("none", None, "pending")
     if decision in HELD:
         return _read_held(actor, source, thread_id, _held_reason(decision), via)
-    return _normal(thread_id, owner, row, verify)
+    return _normal(thread_id, owner, row, verify, changed)
 
 
 def _row(source: str, thread_id: str) -> dict[str, Any] | None:
@@ -165,7 +193,9 @@ def visibility(
     if config is None:
         return FULL
     if not thread_id:
-        if source != ANALYST or (owner_id and str(owner_id) == str(actor.get("id") or "")):
+        if owner_id and str(owner_id) == str(actor.get("id") or ""):
+            return OWNER
+        if source != ANALYST:
             return FULL
         return Visibility("none", None, "pending")
     return _decide(actor, source, thread_id, _row(source, thread_id), owner_id, config, via, True)
@@ -191,13 +221,15 @@ def listing_visibilities(
     if config is None or not owners:
         return {}
     try:
-        rows = session_classification_repo().rows_for_threads(source, list(owners))
+        repo = session_classification_repo()
+        rows = repo.rows_for_threads(source, list(owners))
+        changed = repo.content_changed_at(list(owners)) if source == ANALYST else {}
     except RequiresPostgresBackend:
-        rows = {}
+        rows, changed = {}, {}
     return {
         thread_id: (
             sensitivity_label(rows.get(thread_id)),
-            _decide(actor, source, thread_id, rows.get(thread_id), owner, config, None, False),
+            _decide(actor, source, thread_id, rows.get(thread_id), owner, config, None, False, changed.get(thread_id)),
         )
         for thread_id, owner in owners.items()
     }
@@ -216,6 +248,67 @@ def cut_turns(turns: list[dict], vis: Visibility, keys_of: Callable[[dict], Sequ
     return out
 
 
+def _placeholder() -> dict:
+    return {"type": "text", "text": UNRATED_PLACEHOLDER}
+
+
+def _rated_block(block: Any) -> Any:
+    if isinstance(block, str):
+        return block
+    if not isinstance(block, dict):
+        return _placeholder()
+    kind = block.get("type")
+    if kind == "text" and isinstance(block.get("text"), str):
+        return {"type": "text", "text": block["text"]}
+    if kind == "thinking" and isinstance(block.get("thinking"), str):
+        return {"type": "thinking", "thinking": block["thinking"]}
+    if kind == "tool_use":
+        return {key: block[key] for key in ("type", "id", "name", "input") if key in block}
+    if kind == "tool_result":
+        out = {key: block[key] for key in ("type", "tool_use_id", "is_error") if key in block}
+        content = block.get("content")
+        if isinstance(content, list):
+            out["content"] = [
+                {"type": "text", "text": item["text"]}
+                if isinstance(item, dict) and item.get("type") == "text" and isinstance(item.get("text"), str)
+                else _placeholder()
+                for item in content
+            ]
+        elif content is None or isinstance(content, str):
+            out["content"] = content
+        else:
+            out["content"] = UNRATED_PLACEHOLDER
+        return out
+    return _placeholder()
+
+
+def rated_only(turns: Sequence[Any]) -> list[dict]:
+    out: list[dict] = []
+    for turn in turns:
+        if not isinstance(turn, dict) or turn.get("type") not in ("user", "assistant"):
+            continue
+        line = {key: turn[key] for key in _LINE_KEYS if key in turn}
+        message = turn.get("message")
+        if isinstance(message, dict):
+            kept = {key: message[key] for key in _MESSAGE_KEYS if key in message}
+            content = message.get("content")
+            if isinstance(content, list):
+                kept["content"] = [_rated_block(block) for block in content]
+            elif isinstance(content, str):
+                kept["content"] = content
+            line["message"] = kept
+        elif isinstance(turn.get("content"), str):
+            line["content"] = turn["content"]
+        out.append(line)
+    return out
+
+
+def shown_to(vis: Visibility, turns: list[dict]) -> tuple[Visibility, list[dict]]:
+    if vis.owner or vis.kind == "none" or not sensitivity_on():
+        return vis, turns
+    return replace(vis, raw=False), rated_only(turns)
+
+
 def visible_turns(
     actor: dict, turns: list[dict], *, owner_id: str | None = None, via: str | None = None, name: str = ""
 ) -> tuple[Visibility, list[dict]]:
@@ -227,7 +320,7 @@ def visible_turns(
     if vis.kind == "none":
         return vis, []
     if not vis.checked:
-        return vis, turns
+        return shown_to(vis, turns)
     served = served_events(turns, store_backed=vis.store_backed, name=name)
     hidden = Visibility("none", None, "unchecked_tail")
     if not served:
@@ -242,10 +335,12 @@ def visible_turns(
         return hidden, []
     kind = "full" if len(shown) == len(turns) else "partial"
     reason = "ok" if kind == "full" else "unchecked_tail"
-    return Visibility(kind, shown_events[-1].key, reason, vis.checked, vis.store_backed), shown
+    return shown_to(Visibility(kind, shown_events[-1].key, reason, vis.checked, vis.store_backed), shown)
 
 
 __all__ = [
+    "rated_only",
+    "shown_to",
     "analysis_readiness",
     "SENSITIVITY_RESTRICTED",
     "SUPER_ADMIN_REQUIRED",
