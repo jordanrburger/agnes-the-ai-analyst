@@ -52,7 +52,7 @@ which replaced the curated list ruled on 9 Nov.
 |---|---|---|
 | First record claim on an instance with document claims and unbuilt stats | **Failed, fixed** | On a local synthetic graph, one record claim zeroed every document read (facets, type counts, per-collection counts, collection summary, `graph edges`) for a non-admin, an admin and an unrestricted reader. The readers switch to stats when any stats row exists, and the claim wrote one. A scoped rebuild after a merge, consolidation or file reassign did the same. Now neither writes stats while they are unbuilt, so only the full rebuild turns them on. A regression test covers both paths and the rebuilt case. Internal has no document claims, so it was never exposed. |
 | Questions 1 to 3 of ticket 07 | **1 and 3 pass; 2 passes once `graph_record_unknown_sources` is on** | Rerun read-only on internal, identical to 9 Nov (ticket 07). |
-| Source parity for a real non-admin | **Instrument ready, not yet run** | `scripts/leak_matrix_source_parity.py` writes the declaration and `leak_matrix.py --redact` prints labels, statuses and counts only. Jordan runs both with his own non-admin login's token. |
+| Source parity for a real non-admin | **Deferred by Jordan (18 Nov), still open before any customer** | The instrument is built: `scripts/leak_matrix_source_parity.py` writes the declaration and `leak_matrix.py --redact` prints labels, statuses and counts only. The run needs Jordan's own non-admin login's token, and he chose to skip it for now. |
 | Type-only search inside 20 s on a large record type | Not part of this check | TEAG-2225. |
 | The customer question with the entity list | Not part of this check | Organisations are off on internal. |
 
