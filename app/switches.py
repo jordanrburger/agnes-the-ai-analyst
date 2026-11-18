@@ -2275,6 +2275,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="memory_group_checks",
+        purpose="rollout",
+        issue=7596,
+        introduced="2026-11-16",
+        config_keys=("features", "memory_group_checks"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Memory checks run for a proposal or an applied item shared with one group, whichever group switches "
+            "are on: the check reads what that group's members receive (items for everyone plus that group's), "
+            "and nothing from other groups or anyone's personal notes. A group that was deleted or has no active "
+            "members is never checked as everyone: the check ends with `audience_group_unavailable` and the "
+            "proposal waits for a person (`group_unavailable`). Off: a group item is checked only while "
+            "`memory_group_scoped_knowledge` or `memory_team_hint_scope` is on, as before. Read on every check "
+            "and recheck."
+        ),
+    ),
+    Switch(
         name="memory_keep_quoted_evidence",
         purpose="rollout",
         issue=7601,

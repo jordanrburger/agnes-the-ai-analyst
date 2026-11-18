@@ -11719,6 +11719,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "word. OFF by default. Takes effect on the next run of the improvement agent."
             ),
         },
+        "memory_group_checks": {
+            "kind": "bool",
+            "default": _flag_default("features", "memory_group_checks", False),
+            "hint": (
+                "Memory checks run for knowledge kept for one group, as that group's members see it, whichever "
+                "group settings are on. A group that was deleted or has no members is never checked as everyone; "
+                "its proposals wait for a person. OFF by default. Takes effect on the next check run."
+            ),
+        },
         "memory_keep_quoted_evidence": {
             "kind": "bool",
             "default": _flag_default("features", "memory_keep_quoted_evidence", False),

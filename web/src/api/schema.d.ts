@@ -37641,6 +37641,7 @@ export interface components {
         KnowledgeMemoryItemOut: {
             applies_to: string;
             can_retire: boolean;
+            check_blocked?: "group_unavailable" | null;
             checked_at: string | null;
             conflicts_with: components["schemas"]["KnowledgeMemoryConflictSide"][];
             dismissed: boolean;
@@ -39339,7 +39340,7 @@ export interface components {
             id: string;
             merged_from?: string[];
             merged_into?: string | null;
-            needs_person?: ("budget_too_small" | "checks_never_ran" | "revise_statement" | "recheck_failed" | "checks_out_of_tries") | null;
+            needs_person?: ("budget_too_small" | "checks_never_ran" | "revise_statement" | "recheck_failed" | "checks_out_of_tries" | "group_unavailable") | null;
             original_statement?: string | null;
             policy_decision: string | null;
             promoted_from_source_gap: boolean;
@@ -39399,7 +39400,7 @@ export interface components {
             id: string;
             merged_from?: string[];
             merged_into?: string | null;
-            needs_person?: ("budget_too_small" | "checks_never_ran" | "revise_statement" | "recheck_failed" | "checks_out_of_tries") | null;
+            needs_person?: ("budget_too_small" | "checks_never_ran" | "revise_statement" | "recheck_failed" | "checks_out_of_tries" | "group_unavailable") | null;
             original_statement?: string | null;
             policy_decision: string | null;
             promoted_from_source_gap: boolean;
