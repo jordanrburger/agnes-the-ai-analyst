@@ -67,11 +67,11 @@ def _provider_only(conn: sa.Connection, *, after_purge: bool, listed_now: bool) 
         sa.text(query),
         {"value_fields": list(SYNC_FIELDS), "included": INCLUDED_FIELD, "grace": departure_grace_days()},
     ).all()
-    names = _names(conn, [r[0] for r in rows])
+    names = names_of(conn, [r[0] for r in rows])
     return [{"person_id": r[0], "email": r[1], "name": names.get(r[0]), "edited": bool(r[2])} for r in rows]
 
 
-def _names(conn: sa.Connection, person_ids: Iterable[str]) -> dict[str, str | None]:
+def names_of(conn: sa.Connection, person_ids: Iterable[str]) -> dict[str, str | None]:
     wanted = sorted(set(person_ids))
     if not wanted:
         return {}
@@ -101,7 +101,7 @@ def _people(conn: sa.Connection, person_ids: Iterable[str]) -> dict[str, dict[st
             sa.text("SELECT id, lower(primary_email) FROM directory_people WHERE id = ANY(:ids)"), {"ids": wanted}
         ).all()
     }
-    names = _names(conn, emails)
+    names = names_of(conn, emails)
     return {p: {"person_id": p, "email": e, "name": names.get(p)} for p, e in emails.items()}
 
 

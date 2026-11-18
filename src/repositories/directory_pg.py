@@ -26,6 +26,7 @@ from src.directory.departure import (
     ADMIN_HOLD,
     SYNC_KIND,
     current_main,
+    deciding_holder,
     holding_order,
     load_holdings,
     purge_expired_removals,
@@ -961,6 +962,9 @@ class DirectoryPgRepository:
             ).first()
             if held is None:
                 return "not_admin_held"
+            decider = deciding_holder(load_holdings(conn, [person_id]).get(person_id, []))
+            if decider is None or decider.kind != ADMIN_HOLD:
+                return "held_by_main_source"
             stamp = datetime.now(UTC).isoformat() if left else None
             self._write_review_edit(conn, person_id, HELD_FIELD, {"left_at": stamp}, set_by=set_by)
         return "marked"

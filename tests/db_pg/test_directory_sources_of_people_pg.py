@@ -315,3 +315,23 @@ def test_a_plain_field_edit_does_not_keep_a_provider_only_person_listed_and_the_
     repo.set_main_source("hr", plan_id=plan["plan_id"])
     assert repo.get("bob@x.com") is None
     assert sorted(i["email"] for i in repo.only_in_provider(10)[0]) == ["bob@x.com", "cy@x.com"]
+
+
+def test_mark_left_is_refused_while_a_higher_source_also_holds_the_person(repo):
+    _import(repo, "hr", [{"email": "ada@x.com"}])
+    _listed(repo, "sync:okta", ListedUser(external_id="o2", email="bob@x.com"))
+    _set_main(repo, "hr")
+    bob = _person(repo, "bob@x.com")
+    repo.include_person(bob, set_by="adm1")
+    _import(repo, "hr", [{"email": "ada@x.com"}, {"email": "bob@x.com"}])
+    assert repo.mark_left(bob, left=True, set_by="adm1") == "held_by_main_source"
+    assert (
+        scalar(
+            "SELECT value ->> 'left_at' FROM directory_admin_edits WHERE person_id = :p AND field = 'included'", p=bob
+        )
+        is None
+    )
+    assert status("bob@x.com") == "active"
+    _import(repo, "hr", [{"email": "ada@x.com"}])
+    assert repo.mark_left(bob, left=True, set_by="adm1") == "marked"
+    assert status("bob@x.com") == "departed"

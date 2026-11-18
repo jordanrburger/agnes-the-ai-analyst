@@ -9,7 +9,7 @@ import sqlalchemy as sa
 
 from src.directory.departure import ADMIN_HOLD, current_main, deciding_holder, load_holdings
 from src.directory.derive import IGNORED_FIELD, row_of, sync_precedence
-from src.directory.main_source import _names, provider_only_people
+from src.directory.main_source import names_of, provider_only_people
 from src.directory.sync import is_departure
 
 _FINGERPRINT_FIELDS = (
@@ -173,7 +173,7 @@ def provider_notices(
             }
         )
     page, more = _page(items, limit, after)
-    names = _names(conn, [i["person_id"] for i in page])
+    names = names_of(conn, [i["person_id"] for i in page])
     users = _user_ids(conn, [i["person_id"] for i in page])
     return [
         {
