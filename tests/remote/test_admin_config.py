@@ -279,6 +279,7 @@ SWEEP: dict[str, SweptFlag] = {
     "extraction_facts_table_parts": SweptFlag(("extraction", "facts", "table_parts_enabled")),
     "chat_vertex_background_default": SweptFlag(("chat", "vertex_background_default")),
     "extraction_facts_batch_default": SweptFlag(("extraction", "facts", "batch_by_default")),
+    "extraction_facts_ledger_rows": SweptFlag(("extraction", "facts", "ledger_rows_enabled")),
     "extraction_facts_empty_reply_guard": SweptFlag(("extraction", "facts", "empty_reply_guard_enabled")),
     "extraction_facts_table_relationships": SweptFlag(("extraction", "facts", "table_relationships_enabled")),
     "mcp_query_param_token": SweptFlag(

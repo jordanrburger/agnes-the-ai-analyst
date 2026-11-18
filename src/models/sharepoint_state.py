@@ -109,3 +109,14 @@ class SharepointCrawlItem(Base):
     updated_at: Mapped[datetime] = mapped_column(
         sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False
     )
+
+
+class SharepointFactsDoc(Base):
+    __tablename__ = "sharepoint_facts_docs"
+
+    connection_id: Mapped[str] = mapped_column(sa.String, primary_key=True)
+    doc_key: Mapped[str] = mapped_column(sa.String, primary_key=True)
+    entry: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False
+    )

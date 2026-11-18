@@ -42,6 +42,7 @@ import logging
 import os
 import re
 import threading
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple
 
@@ -144,6 +145,45 @@ def _pg_repo() -> Any:
     return sharepoint_state_repo()
 
 
+def _facts_docs_repo() -> Any:
+    from src.repositories import sharepoint_facts_docs_repo
+
+    return sharepoint_facts_docs_repo()
+
+
+_LEDGER_CACHE_CONNECTIONS = 4
+_ledger_digests: "OrderedDict[str, Dict[str, int]]" = OrderedDict()
+_ledger_digests_guard = threading.Lock()
+
+
+def _entry_digest(entry: Any) -> int:
+    return hash(json.dumps(entry, sort_keys=True))
+
+
+def _remember_ledger(connection_id: str, digests: Dict[str, int]) -> None:
+    with _ledger_digests_guard:
+        _ledger_digests[connection_id] = digests
+        _ledger_digests.move_to_end(connection_id)
+        while len(_ledger_digests) > _LEDGER_CACHE_CONNECTIONS:
+            _ledger_digests.popitem(last=False)
+
+
+def _known_ledger(connection_id: str) -> Optional[Dict[str, int]]:
+    with _ledger_digests_guard:
+        return _ledger_digests.get(connection_id)
+
+
+def _forget_ledger(connection_id: str) -> None:
+    with _ledger_digests_guard:
+        _ledger_digests.pop(connection_id, None)
+
+
+def _ledger_rows_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("extraction_facts_ledger_rows"))
+
+
 def get(kind: str, connection_id: str) -> Optional[Dict[str, Any]]:
     """This connection's raw stored payload for ``kind`` (``"crawl"`` /
     ``"facts"`` / ``"crawl:<state_key>"`` — a per-delta-unit shard row,
@@ -157,6 +197,13 @@ def get(kind: str, connection_id: str) -> Optional[Dict[str, Any]]:
         return _read_file(kind, connection_id)
 
     repo = _pg_repo()
+    if kind == "facts" and _facts_docs_repo().ensure_row_mode(connection_id, convert=_ledger_rows_enabled()):
+        docs = _facts_docs_repo().get_all(connection_id)
+        blob = repo.get(connection_id, kind) or {}
+        blob.pop("docs_in_rows", None)
+        blob["docs"] = docs
+        _remember_ledger(connection_id, {key: _entry_digest(entry) for key, entry in docs.items()})
+        return blob
     existing = repo.get(connection_id, kind)
     if existing is not None:
         return existing
@@ -209,6 +256,10 @@ def get_doc_entry(kind: str, connection_id: str, doc_key: str) -> Optional[Dict[
 
     if not use_pg():
         return _from_file()
+    if kind == "facts":
+        row_entry = _facts_docs_repo().get_one(connection_id, doc_key)
+        if row_entry is not None:
+            return row_entry
     repo = _pg_repo()
     entry = repo.doc_entry(connection_id, kind, doc_key)
     if entry is None and kind in _SUBDIR_BY_KIND and not repo.has_row(connection_id, kind):
@@ -234,7 +285,29 @@ def put(kind: str, connection_id: str, payload: Dict[str, Any]) -> None:
     if not use_pg():
         _write_file(kind, connection_id, payload)
         return
+    if kind == "facts" and (_ledger_rows_enabled() or _facts_docs_repo().is_row_mode(connection_id)):
+        _put_facts_rows(connection_id, payload)
+        return
     _pg_repo().put(connection_id, kind, payload)
+
+
+def _put_facts_rows(connection_id: str, payload: Dict[str, Any]) -> None:
+    blob = {key: value for key, value in payload.items() if key != "docs"}
+    blob.setdefault("version", 1)
+    docs = payload.get("docs") or {}
+    digests = {key: _entry_digest(entry) for key, entry in docs.items()}
+    known = _known_ledger(connection_id)
+    if known is None:
+        _facts_docs_repo().put_split(connection_id, blob, set_entries=docs, removed=(), replace_all=True)
+    else:
+        _facts_docs_repo().put_split(
+            connection_id,
+            blob,
+            set_entries={key: docs[key] for key, digest in digests.items() if known.get(key) != digest},
+            removed=[key for key in known if key not in docs],
+            replace_all=False,
+        )
+    _remember_ledger(connection_id, digests)
 
 
 def _crawl_items_repo() -> Any:
@@ -344,6 +417,8 @@ def delete(kind: str, connection_id: str) -> None:
     if not use_pg():
         file_state_path(kind, connection_id).unlink(missing_ok=True)
         return
+    if kind == "facts":
+        _forget_ledger(connection_id)
     _pg_repo().delete(connection_id, kind)
 
 
@@ -507,5 +582,9 @@ def merge_docs(kind: str, connection_id: str, *, set_entries: Dict[str, Any], re
             docs.pop(key, None)
         current.setdefault("version", 1)
         _write_file(kind, connection_id, current)
+        return
+    if kind == "facts" and _facts_docs_repo().merge(
+        connection_id, set_entries=set_entries, removed=removed_list, convert=_ledger_rows_enabled()
+    ):
         return
     _pg_repo().merge_docs(connection_id, kind, set_entries=set_entries, removed=removed_list)

@@ -189,6 +189,10 @@ class SharepointStatePgRepository:
 
     def delete(self, connection_id: str, kind: str) -> None:
         with self._engine.begin() as conn:
+            if kind == "facts":
+                conn.execute(
+                    sa.text("DELETE FROM sharepoint_facts_docs WHERE connection_id = :cid"), {"cid": connection_id}
+                )
             conn.execute(
                 sa.text("DELETE FROM sharepoint_connection_state WHERE connection_id = :cid AND kind = :kind"),
                 {"cid": connection_id, "kind": kind},
@@ -196,6 +200,9 @@ class SharepointStatePgRepository:
 
     def delete_connection(self, connection_id: str) -> None:
         with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("DELETE FROM sharepoint_facts_docs WHERE connection_id = :cid"), {"cid": connection_id}
+            )
             conn.execute(
                 sa.text("DELETE FROM sharepoint_connection_state WHERE connection_id = :cid"), {"cid": connection_id}
             )
