@@ -102,10 +102,9 @@ structure (a type, a guard in CI) before it becomes another rule —
     name — review · [`agnes-domain-language`](.claude/skills/agnes-domain-language/SKILL.md).
 18. **AI attribution** is the `Co-Authored-By` trailer and the Claude Code PR
     footer, nothing else — review · [`CONTRIBUTING.md`](CONTRIBUTING.md#commits-and-attribution).
-19. **A verified feature ships enabled unless it needs a switch.** Staged enablement uses a
-    rollout switch, which starts off and records its issue and introduction date; a rapid
-    shutdown independent of a deployment uses a default-on kill switch. One switch covers the
-    capability's surfaces, so a control exists only where an operator will use it —
+19. **A verified feature ships enabled unless it needs a switch:** a rollout switch for staged
+    enablement, which starts off with its issue and introduction date, or a default-on kill
+    switch for rapid shutdown. One switch covers the capability's surfaces —
     `tests/test_switches.py` (registry fields), review (operational reason and coverage) ·
     [rollout decisions](CONTRIBUTING.md#when-a-feature-needs-a-rollout-switch),
     [switch lifecycle](docs/feature-flags.md#lifecycle-of-a-feature-switch).
@@ -197,8 +196,8 @@ Running the app locally: [`docs/local-development.md`](docs/local-development.md
 
 Deliver one task in one PR per repository. Combine parallel work before verifying
 the requested scenario through its real entry point. Use a local run when it
-faithfully exercises the behavior and a test deployment its operator agreed to for
-evidence that depends on that environment. Fix failures in the same PR. Split delivery
+faithfully exercises the behavior and an authorized test deployment for evidence
+that depends on that environment. Fix failures in the same PR. Split delivery
 only when the next step requires deploying and verifying the prior one, and name
 that dependency. See the [development workflow](CONTRIBUTING.md#dev-workflow).
 
