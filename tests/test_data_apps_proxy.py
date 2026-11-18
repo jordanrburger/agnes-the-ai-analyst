@@ -2165,15 +2165,32 @@ def test_holding_page_mints_nothing(monkeypatch, client_granted, fake_runner, sl
     assert r.status_code == 503  # the waking holding page
 
 
+def test_ws_handshake_carries_viewer_headers(client_granted, fake_runner, running_app, ws_upstream):
+    """The WS bridge forwards no CALLER headers, but it does add the proxy's
+    own viewer headers to the upstream handshake — same identity contract as
+    the HTTP path, so a Streamlit/Dash app learns its viewer too."""
+    from app.auth.data_app_viewer import VIEWER_HEADER
+
+    row = _set_service_token("s")
+    seen = ws_upstream()
+    with client_granted.websocket_connect(
+        "/apps/s/ws", headers={"x-agnes-viewer": "forged", "cookie": "a=b", "authorization": "Bearer x"}
+    ) as ws:
+        ws.send_text("ping")
+        assert ws.receive_text() == "ping"
+    assert seen["url"] == "ws://agnes-dataapp-s:8888/ws"
+    assert set(seen["additional_headers"]) == {VIEWER_HEADER}
+    sent = seen["headers"]
+    assert _decode_assertion(sent[VIEWER_HEADER], "s", row["service_token_id"])["sub"] == "owner1"
+    assert "cookie" not in sent and "authorization" not in sent
+
+
 def _speaks_streamlit(conn, offered):
     return "streamlit" if "streamlit" in offered else None
 
 
 @pytest.fixture
 def ws_upstream(monkeypatch):
-    """A real WebSocket server standing in for the app container: the bridge's
-    `websockets.connect` is pointed at it, so the subprotocol negotiation is the
-    library's own, and each test reads the handshake the app actually received."""
     import threading
 
     import websockets
@@ -2196,6 +2213,7 @@ def ws_upstream(monkeypatch):
 
         def connect(url, **kw):
             seen["url"] = url
+            seen["additional_headers"] = kw["additional_headers"]
             return real_connect(url.replace("agnes-dataapp-s:8888", f"127.0.0.1:{port}"), **kw)
 
         monkeypatch.setattr(websockets, "connect", connect)
@@ -2206,31 +2224,11 @@ def ws_upstream(monkeypatch):
         server.shutdown()
 
 
-def test_ws_handshake_carries_viewer_headers(client_granted, fake_runner, running_app, ws_upstream):
-    """The WS bridge forwards no CALLER headers, but it does add the proxy's
-    own viewer headers to the upstream handshake — same identity contract as
-    the HTTP path, so a Streamlit/Dash app learns its viewer too."""
-    from app.auth.data_app_viewer import VIEWER_HEADER, VIEWER_HEADER_PREFIX
-
-    row = _set_service_token("s")
-    seen = ws_upstream()
-    with client_granted.websocket_connect(
-        "/apps/s/ws", headers={"x-agnes-viewer": "forged", "cookie": "a=b", "authorization": "Bearer x"}
-    ) as ws:
-        ws.send_text("ping")
-        assert ws.receive_text() == "ping"
-    assert seen["url"] == "ws://agnes-dataapp-s:8888/ws"
-    sent = seen["headers"]
-    assert [k.lower() for k in sent if k.lower().startswith(VIEWER_HEADER_PREFIX)] == [VIEWER_HEADER.lower()]
-    assert _decode_assertion(sent[VIEWER_HEADER], "s", row["service_token_id"])["sub"] == "owner1"
-    assert "cookie" not in sent and "authorization" not in sent
-
-
 @pytest.mark.parametrize(
     ("offered", "select", "upstream_sees", "browser_gets"),
     [
         (["streamlit"], _speaks_streamlit, "streamlit", "streamlit"),
-        ([], _speaks_streamlit, None, None),
+        (None, _speaks_streamlit, None, None),
         (["streamlit"], lambda conn, offered: None, "streamlit", None),
     ],
     ids=["streamlit", "none-offered", "upstream-refuses-all"],
@@ -2238,16 +2236,12 @@ def test_ws_handshake_carries_viewer_headers(client_granted, fake_runner, runnin
 def test_ws_bridge_negotiates_the_subprotocol_with_the_app(
     client_granted, fake_runner, running_app, ws_upstream, offered, select, upstream_sees, browser_gets
 ):
-    """Streamlit's frontend always asks for `streamlit`; a browser closes the
-    socket (1006) when the answer does not carry it. The bridge offers the app
-    exactly what the browser offered and answers with the app's choice, never
-    one of its own; a message past the library's 1 MiB default (a Streamlit
-    dataframe) crosses the bridge both ways."""
     seen = ws_upstream(select_subprotocol=select)
     with client_granted.websocket_connect("/apps/s/_stcore/stream", subprotocols=offered) as ws:
         assert ws.accepted_subprotocol == browser_gets
-        ws.send_bytes(b"x" * (2 * 1024 * 1024))
-        assert len(ws.receive_bytes()) == 2 * 1024 * 1024
+        big = b"x" * (2 * 1024 * 1024)
+        ws.send_bytes(big)
+        assert ws.receive_bytes() == big
     assert seen["headers"].get("Sec-WebSocket-Protocol") == upstream_sees
 
 

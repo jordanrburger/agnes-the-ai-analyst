@@ -57,7 +57,6 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket
 from fastapi.responses import JSONResponse, RedirectResponse, Response, StreamingResponse
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
-from websockets.typing import Subprotocol
 
 from app.api.data_apps import (
     _PREVIEW_COOKIE_NAME,
@@ -1192,15 +1191,6 @@ def _ws_resolve_caller(websocket: WebSocket, slug: str) -> tuple[dict | None, bo
 _WS_MAX_MESSAGE_BYTES = 200 * 1024 * 1024
 
 
-def _offered_subprotocols(websocket: WebSocket) -> list[Subprotocol]:
-    return [
-        Subprotocol(name.strip())
-        for entry in websocket.scope.get("subprotocols") or []
-        for name in entry.split(",")
-        if name.strip()
-    ]
-
-
 @router.websocket("/apps/{slug}/{path:path}")
 async def proxy_ws(websocket: WebSocket, slug: str, path: str):
     from app.instance_config import feature_enabled
@@ -1261,18 +1251,13 @@ async def proxy_ws(websocket: WebSocket, slug: str, path: str):
 
     import websockets
 
-    # No CALLER headers (incl. `Authorization`/`Cookie`) are forwarded to the
-    # upstream handshake at all — same credential-hygiene guarantee as the
-    # HTTP proxy's `_CREDENTIAL_HEADERS` strip, trivially satisfied here since
-    # this bridge never builds a header dict from `websocket.headers`. The
-    # ONLY headers added are the proxy's own viewer identity headers
-    # (`app/auth/data_app_viewer.py`), exactly as on the HTTP path.
     try:
         async with websockets.connect(
             upstream_url,
             additional_headers=viewer_headers,
-            subprotocols=_offered_subprotocols(websocket) or None,
+            subprotocols=list(websocket.scope.get("subprotocols") or []) or None,
             max_size=_WS_MAX_MESSAGE_BYTES,
+            max_queue=1,
         ) as upstream:
             await websocket.accept(subprotocol=upstream.subprotocol)
 
