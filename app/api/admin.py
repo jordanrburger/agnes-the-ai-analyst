@@ -10577,7 +10577,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "API worker load metrics: every server process records per minute the request count, wall time "
                 "and CPU time of each route, its event-loop lag and the wait for a database connection, and "
-                "keeps seven days. OFF measures and stores nothing, closes the route, makes the command say so "
+                "keeps seven days. OFF measures nothing new (earlier minutes are still written), closes the route, makes the command say so "
                 "and hides the MCP tool. Needs a Postgres-backed instance."
             ),
         },

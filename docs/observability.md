@@ -1667,7 +1667,7 @@ are counted under `OTHER __overflow__` so no request is lost from the totals):
 | `pool_acquires` | connections taken from the app-state pool |
 | `pool_waits`, `pool_wait_ms_sum`, `pool_wait_ms_max` | acquisitions that took 1 ms or longer (timed-out attempts included), and the time from asking to holding a connection, which includes opening a new one when the pool grows |
 | `pool_timeouts` | acquisitions that gave up |
-| `pool_in_use_max`, `pool_capacity` | most connections checked out at once, against pool size plus overflow (`-1` when the overflow is unlimited, `0` when no connection was taken in the minute) |
+| `pool_in_use_max`, `pool_capacity` | most connections checked out at once, against pool size plus overflow (`-1` when the overflow is unlimited, `0` when the minute has no acquisition or timeout) |
 
 ### What CPU per route means
 

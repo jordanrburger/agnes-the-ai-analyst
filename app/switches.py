@@ -5592,7 +5592,7 @@ SWITCHES: tuple[Switch, ...] = (
             "and CPU time of each route, its event-loop lag and how long requests waited for a database "
             "connection, and keeps seven days of it. `GET /api/admin/telemetry/worker-load`, `agnes admin "
             "telemetry worker-load` and the MCP tool `admin_telemetry_worker_load` show the routes that use "
-            "the most CPU and the state of each process. Off: nothing is measured or stored, the route "
+            "the most CPU and the state of each process. Off: nothing new is measured (minutes collected before are still written), the route "
             "answers 404, the command says the switch is off and the MCP tool is hidden. Each process rereads "
             "the switch every ten seconds, also while it is still writing earlier minutes. Rows are pruned "
             "after seven days whether the switch is on or off. Postgres only."

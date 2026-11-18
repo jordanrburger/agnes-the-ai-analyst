@@ -5,4 +5,4 @@
   its event-loop lag and how long requests waited for a database connection,
   and keeps seven days. Read it with `agnes admin telemetry worker-load`,
   `GET /api/admin/telemetry/worker-load` or the `admin_telemetry_worker_load`
-  tool. Off, nothing is measured or stored. Postgres only.
+  tool. Off, nothing is measured. Postgres only.

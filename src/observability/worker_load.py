@@ -126,8 +126,10 @@ def current() -> Request | None:
     return _request.get()
 
 
-def _charge_thread(request: Request | None, seconds: float) -> None:
+def _charge_thread(request: Request | None, seconds: float, generation: int) -> None:
     with _lock:
+        if generation != _generation:
+            return
         if request is not None and not request.done:
             request.thread_cpu += seconds
         elif _active:
@@ -178,7 +180,7 @@ def _metered_in_thread(func: Callable[..., Any], generation: int) -> Callable[..
         try:
             return func(*args, **kwargs)
         finally:
-            _charge_thread(request, time.thread_time() - started)
+            _charge_thread(request, time.thread_time() - started, generation)
 
     return run
 
@@ -434,6 +436,8 @@ async def _drain(tasks: list[asyncio.Task[None]]) -> None:
 
 
 async def _control(interval: float) -> None:
+    if _active:
+        _deactivate()
     loop = asyncio.get_running_loop()
     sampler: asyncio.Task[None] | None = None
     flushing: asyncio.Task[None] | None = None
@@ -463,7 +467,9 @@ async def _control(interval: float) -> None:
             sampler.cancel()
         running = [task for task in (flushing, pruning) if task is not None and not task.done()]
         await _drain(running)
-        if not any(not task.done() for task in running) and _has_pending():
+        from app.api.health_probes import drain_budget_s
+
+        if not any(not task.done() for task in running) and _has_pending() and drain_budget_s() > 0:
             await _drain([asyncio.ensure_future(_flush_now())])
         reset()
         raise
