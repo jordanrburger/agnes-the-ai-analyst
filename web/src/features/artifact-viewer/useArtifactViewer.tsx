@@ -1,5 +1,5 @@
 import { Button, ButtonInline } from '@keboola/design'
-import { MessageSquare } from '@keboola/design/icons'
+import { Maximize2, MessageSquare } from '@keboola/design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -16,6 +16,7 @@ import {
   type ViewerPageProps,
   type ViewerPanel,
 } from '../../patterns'
+import { IconButton } from '../../patterns/IconButton'
 import { toast } from '../../patterns/toast'
 import { embedSrc } from './embed'
 import { GuestsDialog } from './GuestsDialog'
@@ -210,10 +211,17 @@ export function useArtifactViewer(
     queryKey: VIEWER_KEYS.artifact(id),
     queryFn: client.artifact,
     enabled,
+    refetchInterval: (query) =>
+      query.state.data !== undefined && unreachable(query.state.error) ? OUTAGE_POLL_MS : false,
   })
   const data = artifact.data
   const viewer = data?.viewer ?? null
   const trashed = data?.status === 'trashed'
+  const [openedFullPage, setOpenedFullPage] = useState<boolean | null>(null)
+  const fullPage = openedFullPage ?? (data ? data.open_as === 'full_page' : null)
+  useEffect(() => {
+    if (openedFullPage === null && data) setOpenedFullPage(data.open_as === 'full_page')
+  }, [openedFullPage, data])
   const spaceContext = useQuery({
     queryKey: DETAIL_KEYS.context(id),
     queryFn: () => artifactDetailApi(api).context(id),
@@ -254,11 +262,20 @@ export function useArtifactViewer(
     }
   })
   const [phoneContents, setPhoneContents] = useState(false)
-  const contentsOpen = narrow ? phoneContents : (contentsChoice ?? hasContents)
+  const [fullPageContents, setFullPageContents] = useState(false)
+  const contentsOpen = narrow
+    ? phoneContents
+    : fullPage
+      ? fullPageContents
+      : (contentsChoice ?? hasContents)
   const setContentsOpen = (open: boolean) => {
     if (narrow) {
       setPhoneContents(open)
       if (open) setPanel(null)
+      return
+    }
+    if (fullPage) {
+      setFullPageContents(open)
       return
     }
     setContentsChoice(open)
@@ -753,7 +770,6 @@ export function useArtifactViewer(
     !presenting &&
     !comparing &&
     !hides.has('copy_link') &&
-    !(spaceContext.data?.is_space && !onPage) &&
     !!data?.url &&
     (!onPage || !!shownPage)
       ? { url: data?.url ?? null, version: onPage ? pageVersion : showing, page: shownPage }
@@ -1150,7 +1166,32 @@ export function useArtifactViewer(
       return `${pageUrl(a, viewedPage.id)}${search.page_version && pageVersion ? `/v/${pageVersion}` : ''}`
     return showing !== null && head !== null && showing !== head ? `${base}/v/${showing}` : base
   }
+  const newTabHref = () => {
+    const params = new URLSearchParams(window.location.search)
+    params.delete('edit')
+    if (!onPage && showing !== null && showing !== data?.head_version)
+      params.set('version', String(showing))
+    params.set('standalone', '1')
+    return `/artifacts/${encodeURIComponent(id)}?${params.toString()}`
+  }
+  const opensFullPage = fullPage === true && !standalone() && !bootstrap.framed && !editAsked
+  const fullPageTarget = opensFullPage ? newTabHref() + window.location.hash : null
+  useEffect(() => {
+    if (fullPageTarget) window.location.replace(fullPageTarget)
+  }, [fullPageTarget])
   const offerDecision = useOfferDecision(api, id)
+  const outage = data !== undefined ? unreachable(artifact.error) : null
+  const restartItems: NoteItem[] = outage
+    ? [
+        {
+          id: 'restarting',
+          tone: 'neutral',
+          title:
+            outage === 'restarting' ? `${brand} is restarting.` : `Can’t reach ${brand} right now.`,
+          detail: 'You can keep typing. Wait to send until this goes away.',
+        },
+      ]
+    : []
   const stopItems: NoteItem[] = stopStuck
     ? [
         {
@@ -1235,7 +1276,7 @@ export function useArtifactViewer(
   ]
 
   const page: ArtifactViewerState['page'] = {
-    query: artifact,
+    query: outage ? { ...artifact, isError: false } : artifact,
     panel,
     onPanelChange: (next: string | null) => {
       if (narrow && next) setPhoneContents(false)
@@ -1347,17 +1388,33 @@ export function useArtifactViewer(
             label={`Ask ${brand}`}
           />
         ) : undefined,
-      tools:
-        trashed || !a.viewer?.edit ? undefined : (
-          <EditTool
-            edit={a.viewer?.edit}
-            artifactId={id}
-            brand={brand}
-            busy={openEditor.isPending}
-            onEdit={startEdit}
-            onReopen={reopenToEdit}
-          />
-        ),
+      tools: trashed ? undefined : (
+        <>
+          {a.viewer?.edit && (
+            <EditTool
+              edit={a.viewer.edit}
+              artifactId={id}
+              brand={brand}
+              busy={openEditor.isPending}
+              onEdit={startEdit}
+              onReopen={reopenToEdit}
+            />
+          )}
+          {a.url && !standalone() && (
+            <IconButton
+              label="Open in new tab"
+              tooltip="Open full screen in a new tab"
+              variant="invisible"
+              size="icon-sm"
+              asChild
+            >
+              <AppLink href={newTabHref()} external externalMark={false}>
+                <Maximize2 aria-hidden size={16} />
+              </AppLink>
+            </IconButton>
+          )}
+        </>
+      ),
       panelEntry: {
         tab: 'comments',
         text: 'Comments',
@@ -1401,6 +1458,7 @@ export function useArtifactViewer(
               }
           : undefined,
         shownUrl: shownUrl(a),
+        newTabHref: standalone() ? undefined : newTabHref(),
         presentUrl: onPage && viewedPage ? pageUrl(a, viewedPage.id) : a.url,
         printUrl: a.url ? `${shownUrl(a)}?reader=once` : null,
         chatHref:
@@ -1494,8 +1552,11 @@ export function useArtifactViewer(
           ]}
         />
       ),
+    status: () => (restartItems.length ? <NoticeSlot items={restartItems} /> : null),
     canvas: (a) =>
-      navigating ? (
+      opensFullPage ? (
+        <StateView size="page" state="loading" message="Opening full page…" />
+      ) : navigating ? (
         <StateView size="page" state="loading" message="Opening the link…" />
       ) : onPage && !trashed ? (
         viewedPage && pageVersion && a.url ? (
@@ -1828,6 +1889,14 @@ export function useArtifactViewer(
   ) : null
 
   return { page, overlays }
+}
+
+const OUTAGE_POLL_MS = 5_000
+
+function unreachable(error: unknown): 'restarting' | 'offline' | null {
+  if (error instanceof TypeError && /fetch|network|load failed/i.test(error.message))
+    return 'offline'
+  return error instanceof ApiError && [502, 503, 504].includes(error.status) ? 'restarting' : null
 }
 
 export function ViewerUnavailable({ back = true }: { back?: boolean }) {

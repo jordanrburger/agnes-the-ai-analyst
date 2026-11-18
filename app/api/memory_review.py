@@ -423,7 +423,14 @@ class MemoryProposalSummaryOut(BaseModel):
     evaluation: MemoryEvaluationSummaryOut | None = None
     check_wait: MemoryCheckWaitOut | None = None
     needs_person: (
-        Literal["budget_too_small", "checks_never_ran", "revise_statement", "recheck_failed", "checks_out_of_tries"]
+        Literal[
+            "budget_too_small",
+            "checks_never_ran",
+            "revise_statement",
+            "recheck_failed",
+            "checks_out_of_tries",
+            "group_unavailable",
+        ]
         | None
     ) = Field(
         None,
@@ -432,7 +439,7 @@ class MemoryProposalSummaryOut(BaseModel):
         "after its checks had already run three times, checks_never_ran when it was queued again and still got no "
         "checks, revise_statement when it proposes the item's current statement unchanged, "
         "recheck_failed when an applied item's own check stopped passing and this proposal asks a person to "
-        "revise or retire it. Null while the memory_check_recovery switch is off.",
+        "revise or retire it, group_unavailable when it is shared with a group that was deleted or has no active members, so it cannot be checked as that group. Null while the memory_check_recovery switch is off.",
     )
     failing_check: MemoryFailingCheckOut | None = Field(
         None, description="For recheck_failed: the item's check that stopped passing and its last result."

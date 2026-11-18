@@ -2097,6 +2097,33 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An admin removed a SharePoint site previously added by URL.",
     ),
+    "sharepoint_connection.site_registration_set": AuditEvent(
+        "sharepoint_connection.site_registration_set",
+        "mutation",
+        "An admin named the service accounts that may register a SharePoint connection's sites, and the groups "
+        "granted each new site's collection.",
+    ),
+    "sharepoint_site.register": AuditEvent(
+        "sharepoint_site.register",
+        "mutation",
+        "A site registrar (a named service account, or an admin) added a granted SharePoint site to a connection.",
+    ),
+    "sharepoint_site.remove": AuditEvent(
+        "sharepoint_site.remove",
+        "mutation",
+        "A site registrar removed a registered SharePoint site and purged its documents, facts and collection.",
+    ),
+    "sharepoint_site.revoked_purge": AuditEvent(
+        "sharepoint_site.revoked_purge",
+        "mutation",
+        "A crawl confirmed the app's grant on a registered SharePoint site is gone and purged the site's documents, "
+        "facts and collection.",
+    ),
+    "sharepoint_site.revoked_purge_held": AuditEvent(
+        "sharepoint_site.revoked_purge_held",
+        "mutation",
+        "A crawl found every registered site on a connection refused at once and held their purges for an admin.",
+    ),
     "sharepoint_connection.scope_bulk_add": AuditEvent(
         "sharepoint_connection.scope_bulk_add",
         "mutation",
@@ -3401,6 +3428,9 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "sharepoint_connection.scopes_read": AuditEvent(
         "sharepoint_connection.scopes_read", "read", "An admin read a SharePoint connection's configured scopes."
+    ),
+    "sharepoint_site.list": AuditEvent(
+        "sharepoint_site.list", "read", "A site registrar listed the sites registered on a SharePoint connection."
     ),
     "sharepoint_connection.tree_browse": AuditEvent(
         "sharepoint_connection.tree_browse",
@@ -5418,6 +5448,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "The operator's provisioning call configured the ops export destination and Storage token.",
     ),
+    "llm.provisioned": AuditEvent(
+        "llm.provisioned",
+        "mutation",
+        "The operator's provisioning call pointed chat and the main AI provider at a Vertex project.",
+    ),
     "ops_export.status.read": AuditEvent(
         "ops_export.status.read",
         "read",
@@ -5604,6 +5639,12 @@ CATALOG: dict[str, AuditEvent] = {
         "user.lookup",
         "read",
         "A service account with the Find users right looked up user ids by id, email or linked identity.",
+    ),
+    "chat.tool_denied": AuditEvent(
+        "chat.tool_denied",
+        "system",
+        "A Copilot conversation's pre-tool policy refused a tool call before it ran; the tool name and a "
+        "reason class, never the arguments.",
     ),
 }
 

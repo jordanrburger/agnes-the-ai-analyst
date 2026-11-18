@@ -1,7 +1,8 @@
 {
   "apply": [
     "0573_evidence_kept_reason",
-    "0574_resolve_stale_review_holds"
+    "0574_resolve_stale_review_holds",
+    "0575_artifact_open_as"
   ],
-  "stamp": "0575_workflow_test_snapshots"
+  "stamp": "0576_workflow_test_snapshots"
 }

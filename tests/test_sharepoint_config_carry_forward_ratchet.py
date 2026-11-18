@@ -94,6 +94,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 ADMIN_SHAREPOINT_PATH = REPO_ROOT / "app" / "api" / "admin_sharepoint.py"
+SITE_REGISTRATION_PATH = REPO_ROOT / "app" / "api" / "sharepoint_sites.py"
 
 
 def config_writer_keys(tree: ast.Module) -> set[str]:
@@ -124,6 +125,17 @@ def config_writer_keys(tree: ast.Module) -> set[str]:
                 for k in patch_dict.keys:
                     if isinstance(k, ast.Constant) and isinstance(k.value, str):
                         keys.add(k.value)
+
+        for node in ast.walk(func):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "config_transform_key"
+            ):
+                key_args = node.args[1:2] + [kw.value for kw in node.keywords if kw.arg == "key"]
+                for key in key_args:
+                    if isinstance(key, ast.Constant) and isinstance(key.value, str):
+                        keys.add(key.value)
 
         # ....merge_extraction(id, {...}) — the method's own contract IS
         # "merge these keys into config.extraction", so any call to it is
@@ -179,7 +191,7 @@ def test_admin_sharepoint_config_writes_match_the_declared_ratchet():
     from app.api.admin_sharepoint import SHAREPOINT_SERVER_WRITTEN_CONFIG_KEYS
 
     tree = ast.parse(ADMIN_SHAREPOINT_PATH.read_text())
-    found = config_writer_keys(tree)
+    found = config_writer_keys(tree) | config_writer_keys(ast.parse(SITE_REGISTRATION_PATH.read_text()))
     declared = set(SHAREPOINT_SERVER_WRITTEN_CONFIG_KEYS)
 
     missing = sorted(found - declared)
