@@ -32,11 +32,6 @@ pytestmark = pytest.mark.pg_only
 PAYLOAD = {"contract": CONTRACT, "input": {"channel": "#alerts", "text": "hello"}}
 
 
-@pytest.fixture(autouse=True)
-def _rework_on(monkeypatch):
-    monkeypatch.setattr("src.workflows.rework.rework_enabled", lambda: True)
-
-
 def _spec(escalate: bool = True) -> ApprovalSpec:
     return ApprovalSpec("agent", "reviewer", escalate_person=escalate, escalate_binding="checker" if escalate else None)
 
@@ -136,16 +131,6 @@ def test_not_sure_with_nobody_to_ask_is_a_typed_denial_and_never_a_repeat(runnin
     assert "escalation_allowed" not in seen[0]
     assert state.status == "denied" and state.detail["code"] == "escalated_without_person"
     assert [r["policy"] for r in _rows(invocation)] == ["agent"]
-
-
-def test_the_switch_off_holds_an_or_person_stage(running, switch_on, monkeypatch):
-    _agent()
-    invocation = _invocation(running, 1, PAYLOAD)
-    monkeypatch.setattr("src.workflows.rework.rework_enabled", lambda: False)
-    called: list[int] = []
-    gate = A.WorkflowApprovalGate(runner=lambda action, agent: called.append(1) or A.Verdict(True, "ok"))
-    state = gate.evaluate(_ctx(running, bindings=_bindings()), invocation, _plan(PAYLOAD, (_spec(),)))
-    assert state.status == "pending" and not called and _rows(invocation) == []
 
 
 def _step_invocation(run: dict, branch: str) -> dict:
@@ -305,25 +290,6 @@ def test_a_changed_approver_blocks_the_gate_and_voids_what_it_stored_but_nobody_
     assert blocked.status == "pending" and "changed since the workflow was activated" in blocked.detail["reason"]
     assert [r["state"] for r in _rows(invocation)] == ["cancelled"]
     assert len(calls) == 1
-
-
-def test_a_switch_turned_off_while_the_approver_answers_holds_the_stage(running, switch_on, monkeypatch):
-    _agent()
-    invocation = _invocation(running, 1, PAYLOAD)
-
-    def allow_and_flip(action, agent):
-        monkeypatch.setattr("src.workflows.rework.rework_enabled", lambda: False)
-        return A.Verdict(True, "fine")
-
-    state = A.WorkflowApprovalGate(runner=allow_and_flip).evaluate(
-        _ctx(running, bindings=_bindings()), invocation, _plan(PAYLOAD, (_spec(),))
-    )
-    assert state.status == "pending" and "switched off" in state.detail["reason"]
-    monkeypatch.setattr("src.workflows.rework.rework_enabled", lambda: True)
-    ready = A.WorkflowApprovalGate(runner=allow_and_flip).evaluate(
-        _ctx(running, bindings=_bindings()), invocation, _plan(PAYLOAD, (_spec(),))
-    )
-    assert ready.status == "ready"
 
 
 def test_the_pin_names_the_agent_and_a_different_agent_in_its_slot_is_drift(running, switch_on):

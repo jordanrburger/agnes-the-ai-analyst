@@ -102,7 +102,7 @@ export function DeputiesSection({
     <SectionCard
       id="workflow-deputies"
       title="Deputies"
-      description="A deputy can look at runs, pause and resume, run a failed run again, settle an unknown outcome and answer approvals sent to the owner. A deputy never activates, changes consents or acts with their own accounts."
+      description="A deputy can look at runs, pause and resume, settle an unknown outcome and answer approvals sent to the owner. A deputy never activates, cancels or starts runs, changes consents or acts with their own accounts."
       actions={
         isOwner ? (
           <Button type="button" variant="secondary" size="small" onClick={() => setAdding(true)}>

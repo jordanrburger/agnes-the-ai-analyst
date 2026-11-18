@@ -4944,6 +4944,12 @@ CATALOG: dict[str, AuditEvent] = {
         "A person agreed to lend their own connection to a workflow for named operations; the workflow's "
         "authority epoch moved and the owner was told.",
     ),
+    "workflow.consent.ask": AuditEvent(
+        "workflow.consent.ask",
+        "mutation",
+        "A workflow's owner asked the people whose consent or lent agent a version still misses to lend it; "
+        "each got one notification per missing consent and authority epoch.",
+    ),
     "workflow.consent.revoke": AuditEvent(
         "workflow.consent.revoke",
         "mutation",
@@ -4970,6 +4976,12 @@ CATALOG: dict[str, AuditEvent] = {
         "workflow.event_webhook.reenable",
         "mutation",
         "A workflow's owner turned run-event deliveries back on after repeated failures had stopped them.",
+    ),
+    "workflow.recipients.preview": AuditEvent(
+        "workflow.recipients.preview",
+        "read",
+        "A workflow's owner previewed who a recipients step would contact now; its query ran read-only with the "
+        "owner's data access and nothing was sent. Only the step and the count are recorded.",
     ),
     "workflow.event_webhook.read": AuditEvent(
         "workflow.event_webhook.read",
@@ -5018,8 +5030,9 @@ CATALOG: dict[str, AuditEvent] = {
     "workflow.handover": AuditEvent(
         "workflow.handover",
         "mutation",
-        "A workflow's owner handed it to another person: it was paused, the authority epoch moved, pending "
-        "approvals were voided and consents that do not allow succession lapsed.",
+        "A workflow changed owner, by its owner's handover or an admin's transfer: it was paused, the authority "
+        "epoch moved, pending approvals were voided and consents that do not allow succession lapsed; params "
+        "say who did it (by) and how many approvals, tasks, consents and deputies it ended.",
     ),
     "workflow.job_grant": AuditEvent(
         "workflow.job_grant",

@@ -1140,6 +1140,7 @@ from app.api.welcome import router as welcome_router
 from app.api.whats_new import router as whats_new_router
 from app.api.workflow_approvals import router as workflow_approvals_router
 from app.api.workflow_event_webhooks import router as workflow_event_webhooks_router
+from app.api.workflow_recipients import router as workflow_recipients_router
 from app.api.workflow_forms import router as workflow_forms_router
 from app.api.workflow_runs import router as workflow_runs_router
 from app.api.workflow_tasks import router as workflow_tasks_router
@@ -4387,6 +4388,7 @@ def create_app() -> FastAPI:
     app.include_router(workflow_runs_router)
     app.include_router(workflow_forms_router)
     app.include_router(workflow_event_webhooks_router)
+    app.include_router(workflow_recipients_router)
     app.include_router(workflow_triggers_router)
     app.include_router(workflow_triggers_public_router)
     app.include_router(workflows_authority_router)

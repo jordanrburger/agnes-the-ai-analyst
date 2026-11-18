@@ -42,8 +42,11 @@ import {
   stepMark,
   stepState,
   stepName,
-  stepPathText,
   startedBy,
+  inReworkRound,
+  runProblem,
+  SENT_BACK,
+  sentBackSteps,
 } from './runs'
 import type {
   RunInvocation,
@@ -159,12 +162,14 @@ function PlannedInTest({ planned }: { planned: PlannedTestAction }) {
 
 function StepDetail({
   step,
+  sentBack,
   invocations,
   rerun,
   owner,
   onSettle,
 }: {
   step: RunStep
+  sentBack: boolean
   invocations: RunInvocation[]
   owner: string
   rerun?: { busy: boolean; start: () => void }
@@ -178,7 +183,12 @@ function StepDetail({
   const stopped = stepState(step) === 'cancelled'
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">
-      {error && (
+      {sentBack && (
+        <Note tone="neutral" heading="This round was sent back for rework">
+          {error ?? 'An approval in this round was refused, so the next round replaced it.'}
+        </Note>
+      )}
+      {error && !sentBack && (
         <Note
           tone={stopped ? 'neutral' : 'danger'}
           heading={stopped ? 'This step was stopped' : 'This step failed'}
@@ -498,6 +508,7 @@ export function RunDetail({
   const steps = detail.steps as unknown as RunStep[]
   const invocations = detail.invocations as unknown as RunInvocation[]
   const paths = detail.paths as unknown as RunPaths
+  const deputyOnly = show.viewer_is_deputy === true && show.can_manage !== true
   const ownerCanRerun = isOwner && show.active_version != null && isSettled(run)
   const sameActivation = show.active_activation_id === run.activation_id
   const canRerun = ownerCanRerun && sameActivation
@@ -516,24 +527,31 @@ export function RunDetail({
       }`
     : undefined
   const blockedChecks = detail.console?.blocked_checks ?? []
+  const versionTest = detail.console?.version_test === true
+  const notAcknowledged = detail.console?.disclosure_not_acknowledged ?? []
+  const runIssue = runProblem(run)
+  const sentBack = sentBackSteps(steps)
   const items: CollapsibleListItem[] = steps.map((step) => {
-    const mark = stepMark(step)
+    const wasSentBack = sentBack.has(step.id)
+    const mark = stepMark(wasSentBack ? { state: SENT_BACK } : step)
     return {
       id: step.id,
       summary: (
         <>
-          <span title={stepPathText(step)}>{stepName(step)}</span> <StatusMark {...mark} quiet />
+          {stepName(step)} <StatusMark {...mark} quiet />
+          {wasSentBack && ' · sent back for rework'}
           {step.attempts > 0 && ` · Attempt ${step.attempts} of ${step.max_attempts}`}
         </>
       ),
       detail: (
         <StepDetail
           step={step}
+          sentBack={wasSentBack}
           invocations={invocations}
           owner={ownerName}
           onSettle={onSettle}
           rerun={
-            canRerun && step.run_id === run.id
+            canRerun && step.run_id === run.id && !wasSentBack && !inReworkRound(step)
               ? {
                   busy: rerun.isPending,
                   start: () => rerun.mutate(step.step_path),
@@ -542,20 +560,17 @@ export function RunDetail({
           }
         />
       ),
-      defaultOpen: stepState(step) === 'failed' || step.state === 'blocked',
+      defaultOpen: (stepState(step) === 'failed' && !wasSentBack) || step.state === 'blocked',
     }
   })
 
   return (
     <div className="tw:flex tw:flex-col tw:gap-4">
       {back}
-      {run.error && (
-        <Note
-          tone="danger"
-          heading={isOpen(run) ? 'This run needs attention' : 'This run did not finish'}
-        >
+      {runIssue && (
+        <Note tone={run.state === 'cancelled' ? 'neutral' : 'danger'} heading={runIssue.heading}>
           <div className="tw:flex tw:flex-col tw:gap-2">
-            <span>{run.error}</span>
+            <span>{runIssue.text}</span>
             {blockedChecks.map((check) => (
               <CheckFix
                 key={`${check.code}:${check.subject ?? ''}`}
@@ -594,12 +609,14 @@ export function RunDetail({
                 {replay.isPending ? 'Starting…' : 'Replay as test run'}
               </Button>
             )}
-            <AppLink
-              href={`/workflows/${encodeURIComponent(id)}?tab=diagram&run=${encodeURIComponent(run.id)}`}
-            >
-              Show on diagram
-            </AppLink>
-            {canCancel(run) && (
+            {!show.deputy_view && (
+              <AppLink
+                href={`/workflows/${encodeURIComponent(id)}?tab=diagram&run=${encodeURIComponent(run.id)}`}
+              >
+                Show on diagram
+              </AppLink>
+            )}
+            {canCancel(run) && !deputyOnly && (
               <Button
                 type="button"
                 variant="danger"
@@ -619,6 +636,19 @@ export function RunDetail({
         />
       </SectionCard>
       {detail.console && <RunConsoleView data={detail.console} run={run} />}
+      {versionTest && notAcknowledged.length > 0 && (
+        <SectionCard
+          id="workflow-run-disclosure"
+          title="Where data would go"
+          description={`${usedVersion != null ? `Version ${usedVersion}` : 'This version'} was not active, so nobody confirmed these yet. This test only simulated the writes; activating the version asks the owner to confirm each one.`}
+        >
+          <ul className="tw:m-0 tw:pl-5 tw:text-sm">
+            {notAcknowledged.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </SectionCard>
+      )}
       {run.mode === 'test' && (
         <SectionCard
           id="workflow-run-paths"
@@ -631,14 +661,15 @@ export function RunDetail({
       <SectionCard id="workflow-run-steps" title="Steps">
         {ownerCanRerun && !sameActivation && (
           <Note tone="neutral" heading="Running from a step is not offered here">
-            This run was made before the workflow was activated again. Open a newer run to start
-            from one of its steps.
+            {versionTest
+              ? 'This test ran a version that was not active. Start a new test of that version to run it again.'
+              : 'This run was made before the workflow was activated again. Open a newer run to start from one of its steps.'}
           </Note>
         )}
         {items.length === 0 ? (
           <StateView state="empty" message="No step has started yet." />
         ) : (
-          <CollapsibleList label="Steps of this run" items={items} initialCount={50} />
+          <CollapsibleList label="Steps of this run" items={items} initialCount={50} wrap />
         )}
       </SectionCard>
       {settleDialog}

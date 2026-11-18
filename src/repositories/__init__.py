@@ -373,6 +373,7 @@ __all__ = [
     "workflow_triggers_repo",
     "workflow_retention_repo",
     "workflow_job_grants_repo",
+    "service_problem_posts_repo",
     "workflow_job_links_repo",
     "workflow_watch_repo",
     "report_action_runs_repo",
@@ -1412,6 +1413,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "workflow_job_grants": {
         PG: ("src.repositories.workflow_job_grants_pg", "WorkflowJobGrantsPgRepository"),
+    },
+    "service_problem_posts": {
+        PG: ("src.repositories.service_problem_posts_pg", "ServiceProblemPostsPgRepository"),
     },
     "workflow_job_links": {
         PG: ("src.repositories.workflow_job_links_pg", "WorkflowJobLinksPgRepository"),
@@ -2690,7 +2694,6 @@ def artifact_decisions_repo() -> Any:
 
 
 def artifact_access_ends_repo() -> Any:
-    """End dates of an artifact's access targets (PG-only)."""
     return _build("artifact_access_ends")
 
 
@@ -2760,6 +2763,10 @@ def workflow_retention_repo() -> Any:
 
 def workflow_job_grants_repo() -> Any:
     return _build("workflow_job_grants")
+
+
+def service_problem_posts_repo() -> Any:
+    return _build("service_problem_posts")
 
 
 def workflow_job_links_repo() -> Any:
