@@ -53,7 +53,7 @@ matches a bigger or smaller `machine_type`. Re-derived on EVERY boot
 | `app_mem_limit` | `clamp(RAM / 8, 4 GiB, 32 GiB)` |
 | `scheduler_mem_limit` | fixed `2 GiB` |
 | `extraction_worker_mem_limit` | `RAM × 0.6`, capped so app + worker + an 8 GiB headroom (Postgres + host) never exceeds the VM's actual RAM, floored at 4 GiB |
-| Postgres `shared_buffers` | `25% of RAM`, capped at `32 GiB` |
+| Postgres `shared_buffers` | `25% of RAM` (or of `postgres_mem_limit` when lower), capped at `32 GiB` |
 | Postgres `effective_cache_size` | `60% of RAM` |
 | Postgres `work_mem` | `clamp(RAM / 512, 16 MiB, 256 MiB)` |
 | Postgres `maintenance_work_mem` | `min(RAM / 16, 4 GiB)` |
@@ -90,8 +90,14 @@ these overlays ignores both fields and the startup script logs a warning.
 Before rolling a VM that already runs with them back to such an image without
 replacing it, remove both overlays from `COMPOSE_FILE` in `/opt/agnes/.env`:
 the older resolver keeps them as unknown entries, and after a later move off
-`side_car` the Postgres one would leave a service with no image. Keep the
-Postgres limit above `shared_buffers` plus `shm_size` from the table above.
+`side_car` the Postgres one would leave a service with no image. When
+`postgres_mem_limit` is set, `shared_buffers`, `maintenance_work_mem` and
+`shm_size` are sized from `min(RAM, postgres_mem_limit)` instead of total RAM
+(`effective_cache_size` and `work_mem` stay on total RAM), so the fixed
+allocations fit inside the limit. `work_mem` is per sort or hash operation, so
+many concurrent heavy queries can still go past a tight limit; leave headroom
+above `shared_buffers` + `shm_size` for them. With `""` the sizing is
+unchanged.
 
 The derivation is startup-script logic — see `agnes_auto_app_mem_limit_gb` /
 `agnes_pg_shared_buffers_mb` / etc. in `infra/modules/customer-instance/
@@ -193,6 +199,14 @@ module creates and owns the data directories of the `postgres`,
 them, and Postgres does not start on a data directory from another major
 version. An existing VM picks the value up on its next recreate. On a Compose self-host, set the same two
 keys in `.env`, also by digest.
+
+The extraction lane's Redis (`extraction_worker_enabled = true`) runs
+`redis:7-alpine` unless `redis_image` names a digest-pinned reference, same
+grammar and digest rule as above, for example
+`<registry>/redis:7.4.12-alpine@sha256:<digest>`. The module writes it into
+the `docker-compose.extraction.yml` it renders, so an existing VM picks it up
+on its next recreate. The image must run `redis-server` and `redis-cli` like
+the official Alpine image at major version 7.
 
 ### Host monitoring with Datadog
 
@@ -2166,6 +2180,10 @@ the chat surfaces to gateway-role upstreams:
   `/api/v1/agents/*/delegate` — and `/api/v1/agents/*/conversation`;
 - `/api/artifacts/*/action-runs/*/approval`, which resumes a paused action
   run in its session;
+- `/api/artifacts/*/presence` and `/api/me/artifact-live-cursors`, the
+  artifact viewer's "Reading now" roster and its Show/Hide cursor choice: both
+  read or update the live-cursor rooms, which live in memory in the gateway
+  process that also serves the reader host's `/p/*/presence/*`;
 - the LLM broker the chat sandboxes and the kai-agent engine call through
   the public host, `/api/broker/anthropic` and `/api/broker/anthropic/*`
   (it resolves the ticket's session through the `ChatManager`); the other

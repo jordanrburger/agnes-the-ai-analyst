@@ -60,7 +60,7 @@ from uuid import uuid4
 
 from sqlalchemy.engine import Connection
 
-from src.artifacts import access_ends, asset_refs, covers, ids, original_dates, usage_telemetry
+from src.artifacts import access_ends, asset_refs, comment_images, covers, ids, original_dates, usage_telemetry
 from src.artifacts import auth_header as auth_header_module
 from src.artifacts.access_requests import ARTIFACT_BINNED, ARTIFACT_DELETED
 from src.artifacts.asset_refs import MediaLookup
@@ -68,6 +68,7 @@ from src.artifacts.builder import (
     BuildError,
     BuiltDocument,
     build_from_html,
+    build_from_sheet,
     design_header_of,
     page_settings_of,
     slides_mode,
@@ -89,7 +90,10 @@ from src.artifacts.errors import (
     InsufficientLevel,
     InvalidContent,
     InvalidState,
+    KindMismatch,
+    NoSource,
     NotFound,
+    NoWorkbook,
     PasswordRequiresPublicLink,
     QueriesUnavailable,
     QuotaExceeded,
@@ -97,12 +101,14 @@ from src.artifacts.errors import (
     StorageFailed,
     TooLarge,
     UnknownAsset,
+    UnsupportedKind,
     WritingStyleInvalid,
     WritingStyleUnavailable,
 )
 from src.artifacts.embeds import built_embed_flags
 from src.artifacts.export_markdown import head_source
 from src.artifacts.follows import follow_acting_user, follow_participants
+from src.artifacts.guests import guest_labels, guest_may_comment, guest_of, require_live_in
 from src.artifacts.ids import prefixed
 from src.artifacts.import_context import ImportAborted, ImportContext, ImportedVersion, ImportMismatch
 from src.artifacts.links import enqueue_index, enqueue_page_index
@@ -134,6 +140,7 @@ from src.artifacts.summaries import normalize_keywords, normalize_summary
 from src.audit_helpers import log_safe
 from src.models.artifacts import (
     ARTIFACT_AUDIENCES,
+    ARTIFACT_CONTENT_KINDS,
     ARTIFACT_VISIBILITIES,
     COMMENT_STATUSES,
     HEAD_MODES,
@@ -253,6 +260,7 @@ _SETTINGS_FIELDS = frozenset(
         "readership_enabled",
         "expires_at",
         "presentation",
+        "open_as",
         # Expiry-reminder settings (migration 0168, spec §1 Settings).
         "expiry_reminder_days",
         "expiry_remind_editors",
@@ -343,6 +351,8 @@ _MIN_REMINDER_DAYS, _MAX_REMINDER_DAYS = 0, 365
 #: default -- today's behaviour. ``start`` -- the reader head opens straight
 #: into presentation mode.
 _PRESENTATION_MODES = ("off", "available", "start")
+
+OPEN_AS_MODES = ("viewer", "full_page")
 
 #: ``status`` values a settings patch may set. ``trashed`` is reachable only
 #: through :meth:`ArtifactsService.trash`, which also stamps
@@ -624,6 +634,9 @@ class ArtifactsService:
         """
         kind = cls._content_kind(content)
         try:
+            if kind == "sheet":
+                sheet = content["sheet"]
+                return build_from_sheet(sheet["html"], sheet["workbook"], title), None, None
             if kind == "html":
                 document = build_from_html(content["html"], title)
                 source = content.get("markdown_source")
@@ -727,6 +740,15 @@ class ArtifactsService:
         the dry run share: exactly one of the two, a non-empty string."""
         if not isinstance(content, dict):
             raise InvalidContent("content must be an object with either 'html' or 'markdown'")
+        if "sheet" in content:
+            sheet = content["sheet"]
+            if len(content) != 1 or not isinstance(sheet, dict) or set(sheet) != {"workbook", "html"}:
+                raise InvalidContent("a Sheet version carries exactly its workbook and its rendered html")
+            if not isinstance(sheet["workbook"], bytes) or not sheet["workbook"]:
+                raise InvalidContent("the workbook of a Sheet version must be non-empty bytes")
+            if not isinstance(sheet["html"], str) or not sheet["html"].strip():
+                raise InvalidContent("the html of a Sheet version must be a non-empty string")
+            return "sheet"
         has_html, has_markdown = "html" in content, "markdown" in content
         if has_html == has_markdown:
             raise InvalidContent("send exactly one of html or markdown")
@@ -873,11 +895,39 @@ class ArtifactsService:
         return html_bytes
 
     def _upload_version_blobs(
-        self, *, html_key: str, html_bytes: bytes, source_key: str | None, source_bytes: bytes | None
+        self,
+        *,
+        html_key: str,
+        html_bytes: bytes,
+        source_key: str | None,
+        source_bytes: bytes | None,
+        workbook_key: str | None = None,
+        workbook: bytes | None = None,
     ) -> None:
         self.store.put_bytes(html_key, html_bytes, _md5(html_bytes))
         if source_key and source_bytes is not None:
             self.store.put_bytes(source_key, source_bytes, _md5(source_bytes))
+        if workbook_key and workbook is not None:
+            self.store.put_bytes(workbook_key, workbook, _md5(workbook))
+
+    def _require_content_kind(self, artifact_id: str, document: BuiltDocument, page_id: str | None) -> None:
+        with self.repo.engine.connect() as conn:
+            artifact = self.repo.get_in(conn, artifact_id, include_import=True)
+        if artifact is None:
+            return
+        sheet = artifact.get("content_kind") == "sheet"
+        if sheet and page_id is not None:
+            raise KindMismatch("a Sheet has no pages", hint="publish the Sheet itself from the Sheet editor")
+        if sheet and document.source_type != "sheet":
+            raise KindMismatch(
+                "this artifact is a Sheet; HTML or Markdown cannot be published to it",
+                hint="edit and publish the Sheet from the Sheet editor",
+            )
+        if not sheet and document.source_type == "sheet":
+            raise KindMismatch(
+                "this artifact is a document; a Sheet version cannot be published to it",
+                hint="create a new Sheet instead",
+            )
 
     def _write_version(
         self,
@@ -911,6 +961,7 @@ class ArtifactsService:
         summary_source: str | None = None,
         section_hint: Any = None,
         properties: dict[str, Any] | None = None,
+        look: tuple[str, str] | None = None,
     ) -> dict:
         """The two-phase publish, used by both :meth:`create` and
         :meth:`submit_version`. See the module docstring for the ordering.
@@ -932,6 +983,7 @@ class ArtifactsService:
         on the row in transaction B. That is what makes a version's data
         contract immutable with its content — a reader can never reach a
         version whose queries are half-recorded."""
+        self._require_content_kind(artifact_id, built[0], page_id)
         if page_id is not None:
             from src.artifacts.pages import ArtifactPagesService
 
@@ -976,8 +1028,9 @@ class ArtifactsService:
             )
         document, source_bytes, source_name = built
         html_bytes = self.check_built_sizes(document, source_bytes)
+        workbook = document.workbook if document.source_type == "sheet" else None
         revision_links = prepare_links(source_bytes)
-        revision_assets = asset_refs.prepare(artifact_id, document.html)
+        revision_assets = asset_refs.prepare(artifact_id, "" if workbook is not None else document.html)
         revision_outline = prepare_outline(
             source_bytes,
             document.source_type,
@@ -991,6 +1044,9 @@ class ArtifactsService:
 
         actor_key = self._actor_key(actor)
         with self.repo.engine.begin() as conn:  # transaction A
+            from src.artifacts.composed_publish import enforce_look
+
+            enforce_look(conn, artifact_id, look)
             used = self.repo.bump_counter(conn, "versions", f"{artifact_id}:{actor_key}", _utc_day())
             if used > self.limits["max_versions_per_day"]:
                 # Raising rolls the bump back, so the counter rests AT the cap
@@ -1010,6 +1066,7 @@ class ArtifactsService:
             html_key = f"artifacts/{artifact_id}/v{number}/index.html"
             source_key = f"artifacts/{artifact_id}/v{number}/{source_name}" if source_name else None
             queries_key = f"artifacts/{artifact_id}/v{number}/queries.json" if queries else None
+            workbook_key = f"artifacts/{artifact_id}/v{number}/workbook.xlsx" if workbook is not None else None
             self.repo.reserve_version(
                 conn,
                 artifact_id,
@@ -1022,6 +1079,7 @@ class ArtifactsService:
                 source_type=document.source_type,
                 html_key=html_key,
                 source_key=source_key,
+                workbook_key=workbook_key,
                 design_system_ref=design_system_ref,
                 design_system_ref_state=design_system_ref_state,
                 content_system_ref=content_system[0],
@@ -1037,13 +1095,18 @@ class ArtifactsService:
 
         try:  # upload
             self._upload_version_blobs(
-                html_key=html_key, html_bytes=html_bytes, source_key=source_key, source_bytes=source_bytes
+                html_key=html_key,
+                html_bytes=html_bytes,
+                source_key=source_key,
+                source_bytes=source_bytes,
+                workbook_key=workbook_key,
+                workbook=workbook,
             )
             if queries_key and queries is not None:
                 queries_bytes = queries.to_json()
                 self.store.put_bytes(queries_key, queries_bytes, _md5(queries_bytes))
         except Exception as exc:
-            self._abort_reserved(artifact_id, number, html_key, source_key, queries_key)
+            self._abort_reserved(artifact_id, number, html_key, source_key, queries_key, workbook_key=workbook_key)
             raise StorageFailed(
                 "could not store the document; nothing was published",
                 hint="the object store rejected the upload — retry, and check artifacts.object_store",
@@ -1053,11 +1116,15 @@ class ArtifactsService:
 
         with (
             self._aborting_on_unavailable_design_system(
-                artifact_id, number, html_key, source_key, queries_key, cover_key
+                artifact_id, number, html_key, source_key, queries_key, cover_key, workbook_key
             ),
             self.repo.engine.begin() as conn,
         ):
             locked = self.repo.get_in(conn, artifact_id, for_update=True)
+            if locked is not None:
+                from src.artifacts.composed_publish import enforce_look
+
+                enforce_look(conn, artifact_id, look)
             if queries is not None and queries.fetches and locked is not None:
                 from src.artifacts.mcp_fetch_admission import require_viewer_mode
 
@@ -1081,6 +1148,7 @@ class ArtifactsService:
                     state=state,
                     html_bytes=len(html_bytes),
                     source_bytes=len(source_bytes or b""),
+                    workbook_bytes=len(workbook or b""),
                     html_sha256=hashlib.sha256(html_bytes).hexdigest(),
                     inherit_keywords=inherit_keywords,
                     **({"cover_key": cover_key, "cover_sha256": cover_sha256} if cover_key else {}),
@@ -1165,8 +1233,12 @@ class ArtifactsService:
         ctx.take_version()
         with self.repo.engine.begin() as conn:
             ctx.fence(conn)
-            number = self.repo.allocate_version_number(conn, artifact_id)
-            prefix = f"artifacts/{artifact_id}/v{number}"
+            number = (
+                self.repo.claim_version_number(conn, artifact_id, int(imported.original_number))
+                if imported.keep_number
+                else self.repo.allocate_version_number(conn, artifact_id)
+            )
+            prefix = f"artifacts/{artifact_id}/v{number}/{uuid4().hex}"
             html_key = f"{prefix}/index.html"
             source_key = f"{prefix}/{source_name}" if source_name else None
             queries_key = f"{prefix}/queries.json" if queries else None
@@ -1226,7 +1298,7 @@ class ArtifactsService:
         if imported.cover is not None:
             cover_sha256 = imported.cover.sha256
         else:
-            cover_key, cover_sha256 = self._store_version_cover(artifact_id, number, document.html)
+            cover_key, cover_sha256 = self._store_version_cover(artifact_id, number, document.html, prefix=prefix)
         try:
             with self.repo.engine.begin() as conn:
                 ctx.fence(conn)
@@ -1337,7 +1409,7 @@ class ArtifactsService:
                 kind="comment",
                 audience="followers",
                 actor=actor,
-                detail={"comment_action": action, **detail},
+                detail={"comment_action": action, **detail, **ArtifactsService._guest_detail(actor)},
             )
         ]
         if mention_ids:
@@ -1377,7 +1449,13 @@ class ArtifactsService:
             log.warning("artifacts: could not enqueue the first certified query check", exc_info=True)
 
     def _store_version_cover(
-        self, artifact_id: str, number: int, html: str, snapshot: covers.NormalizedCover | None = None
+        self,
+        artifact_id: str,
+        number: int,
+        html: str,
+        snapshot: covers.NormalizedCover | None = None,
+        *,
+        prefix: str | None = None,
     ) -> tuple[str | None, str | None]:
         cover = None
         try:
@@ -1387,7 +1465,7 @@ class ArtifactsService:
         cover = cover or snapshot
         if cover is None:
             return None, None
-        key = f"artifacts/{artifact_id}/v{number}/cover.{cover.ext}"
+        key = f"{prefix or f'artifacts/{artifact_id}/v{number}'}/cover.{cover.ext}"
         try:
             self.store.put_bytes(key, cover.data, _md5(cover.data))
         except Exception:
@@ -1405,6 +1483,7 @@ class ArtifactsService:
         source_key: str | None,
         queries_key: str | None,
         cover_key: str | None = None,
+        workbook_key: str | None = None,
     ) -> Iterator[None]:
         try:
             yield
@@ -1418,7 +1497,7 @@ class ArtifactsService:
             UnknownAsset,
             FetchNeedsViewerMode,
         ):
-            self._abort_reserved(artifact_id, number, html_key, source_key, queries_key, cover_key)
+            self._abort_reserved(artifact_id, number, html_key, source_key, queries_key, cover_key, workbook_key)
             raise
         except Exception:
             if cover_key:
@@ -1478,11 +1557,12 @@ class ArtifactsService:
         source_key: str | None,
         queries_key: str | None = None,
         cover_key: str | None = None,
+        workbook_key: str | None = None,
     ) -> None:
         """Best-effort undo of transaction A. Every failure here is LOGGED
         and swallowed: the caller is already raising, and the worker's
         reserved-expiry and reconcile jobs are the durable backstop."""
-        for key in (html_key, source_key, queries_key, cover_key):
+        for key in (html_key, source_key, queries_key, cover_key, workbook_key):
             if not key:
                 continue
             try:
@@ -1546,8 +1626,11 @@ class ArtifactsService:
         in_version_txn: Callable[[Connection, str, int], None] | None = None,
         properties: Any = None,
         data_settings: dict[str, Any] | None = None,
+        content_kind: str = "document",
+        artifact_id: str | None = None,
     ) -> dict:
         """Create an artifact and its first, ``live`` version."""
+        _one_of("content_kind", content_kind, ARTIFACT_CONTENT_KINDS)
         self._check_visibility(visibility)
         normalized_cover = covers.normalize_image(cover) if cover else None
         _one_of("instance_audience", instance_audience, ARTIFACT_AUDIENCES)
@@ -1573,13 +1656,19 @@ class ArtifactsService:
             refuse_when_off()
         hidden = normalize_reader_menu_hidden(reader_menu_hidden)
         built = self._build(content, title, design_repo, self.store, media=None)
+        if (content_kind == "sheet") != (built[0].source_type == "sheet"):
+            raise KindMismatch(
+                f"the content does not match the requested {content_kind} kind",
+                hint="create a Sheet with Sheet content, and a document with HTML or Markdown",
+            )
         # Validated BEFORE the artifact row exists: a bundle whose queries
         # do not validate must not leave a titled, empty artifact behind.
         data_patch = self._create_data_patch(data_settings)
         manifest = self._validate_queries(queries, remote_allowed=bool(data_patch.get("remote_allowed")))
         sealed_actions = self._sealed_actions(self._normalize_actions(actions), manifest, actor)
 
-        artifact_id = ids.new_id()
+        supplied_id = artifact_id is not None
+        artifact_id = artifact_id or ids.new_id()
         if data_patch:
             self._check_data_settings_gates(
                 actor=actor,
@@ -1619,12 +1708,13 @@ class ArtifactsService:
                 actions=sealed_actions,
                 summary=summary,
                 keywords=keywords,
-                preassign_id=cover_key is not None,
+                preassign_id=supplied_id or cover_key is not None,
                 publish_token=publish_token,
                 snapshot_cover=snapshot_cover,
                 in_version_txn=in_version_txn,
                 properties=checked_properties,
                 data_patch=data_patch,
+                content_kind=content_kind,
             )
         except Exception:
             if cover_key is not None:
@@ -1679,6 +1769,7 @@ class ArtifactsService:
         in_version_txn: Callable[[Connection, str, int], None] | None = None,
         properties: dict[str, Any] | None = None,
         data_patch: dict[str, Any] | None = None,
+        content_kind: str = "document",
     ) -> dict:
         preassigned = {"artifact_id": artifact_id} if preassign_id else {}
         artifact = self.repo.create(
@@ -1697,6 +1788,7 @@ class ArtifactsService:
             design_system_ref=design_system_ref,
             content_system_ref=content_system[0],
             writing_style_ref=writing_style[0],
+            content_kind=content_kind,
         )
         if password is not None:
             self.repo.update_settings(artifact["id"], password_hash=self._password_hash(password))
@@ -1759,6 +1851,7 @@ class ArtifactsService:
         revision_title: str | None = None,
         properties: Any = None,
         inherit_design: bool = False,
+        look: tuple[str, str] | None = None,
     ) -> dict:
         """Publish a new ``live`` version — Editors only (the owner, the
         ``manage`` level, an admin). Everyone else contributes a comment.
@@ -1900,6 +1993,7 @@ class ArtifactsService:
             in_version_txn=in_version_txn,
             section_hint=section_hint,
             properties=checked["properties"],
+            look=look,
         )
         self.notify_changed(artifact_id, "version")
         usage_telemetry.emit(
@@ -2012,6 +2106,9 @@ class ArtifactsService:
                     hint="mark the comments on that version addressed or dismissed first",
                 )
             self._delete_version_rows(artifact_id, number, recompute_head=True, guard_comments=True)
+        from src.artifacts.code_review import resolve_version_holds
+
+        resolve_version_holds(artifact_id, number, "Version deleted")
         self.notify_changed(artifact_id, "version")
         usage_telemetry.emit(
             usage_telemetry.EVENT_VERSION,
@@ -2042,6 +2139,9 @@ class ArtifactsService:
                     conn, artifact_id, head_mode=mode, head_version=number if mode == "pinned" else None
                 )
                 new_head = self.repo.recompute_head(conn, artifact_id)
+                from src.artifacts.composed_publish import enforce_head_look
+
+                enforce_head_look(conn, artifact_id, new_head)
                 self._record_head_event(conn, artifact_id, actor, current.get("head_version"), new_head)
         self._events_committed()
         self.notify_changed(artifact_id, "version")
@@ -2114,6 +2214,15 @@ class ArtifactsService:
                         f"presentation must be one of {', '.join(_PRESENTATION_MODES)}, got {value!r}",
                     )
                 patch["presentation"] = str(value)
+            elif name == "open_as":
+                self._require_viewer_switch()
+                if value not in OPEN_AS_MODES:
+                    raise ArtifactError(
+                        "invalid_open_as",
+                        422,
+                        f"open_as must be one of {', '.join(OPEN_AS_MODES)}, got {value!r}",
+                    )
+                patch["open_as"] = str(value)
             elif name == "expires_at":
                 # ``null`` clears; the validation that it may only be set on
                 # a ``final`` artifact happens row-locked in
@@ -2673,6 +2782,7 @@ class ArtifactsService:
             artifact = self._require(artifact_id)
             self._reauthorize(actor, artifact, "manage")
             self._refuse_if_trashed(artifact)
+            self._refuse_live_data_with_guests(artifact_id, patch)
             self._check_data_settings_gates(
                 actor=actor,
                 artifact=artifact,
@@ -2683,6 +2793,17 @@ class ArtifactsService:
             guard = self._fetch_free_head_guard(artifact_id) if patch.get("data_mode") == "shared" else None
             self.repo.set_data_settings(artifact_id, guard=guard, **patch)
         return artifact
+
+    def _refuse_live_data_with_guests(self, artifact_id: str, patch: dict[str, Any]) -> None:
+        if (patch.get("data_mode") or "none") == "none":
+            return
+        if self.repo.live_guest_count(artifact_id) > 0:
+            raise ArtifactError(
+                "artifact_has_guests",
+                409,
+                "this artifact has guests, and guests can only read artifacts without live data",
+                hint="remove its guests first, then turn on live data",
+            )
 
     def _check_interval(self, value: Any) -> int:
         floor = int(self.limits.get("min_refresh_interval_s", 60) or 60)
@@ -3087,7 +3208,7 @@ class ArtifactsService:
 
         offer_ids = ownership_offers.pending_ids(artifact_id)
         derived = self._derived_cover_keys(artifact_id)
-        listed_assets = self._listed_asset_keys(artifact_id)
+        listed_assets = [*self._listed_asset_keys(artifact_id), *self._listed_part_keys(artifact_id)]
         with self.repo.engine.begin() as conn:
             if self._locked(conn, artifact_id)["status"] != "trashed":
                 raise InvalidState("only a trashed artifact can be purged", hint="trash it first, then purge")
@@ -3111,6 +3232,15 @@ class ArtifactsService:
             return list(self.store.list_keys(asset_prefix(artifact_id)))
         except Exception:
             log.exception("artifacts: could not list asset blobs of %s; their rows still queue them", artifact_id)
+            return []
+
+    def _listed_part_keys(self, artifact_id: str) -> list[str]:
+        from src.artifacts.composed_publish import parts_prefix
+
+        try:
+            return list(self.store.list_keys(parts_prefix(artifact_id)))
+        except Exception:
+            log.exception("artifacts: could not list composed parts of %s; the parts sweep collects them", artifact_id)
             return []
 
     def _derived_cover_keys(self, artifact_id: str) -> list[str]:
@@ -3268,11 +3398,18 @@ class ArtifactsService:
         artifact = self._require(artifact_id)
         self._refuse_if_trashed(artifact)
         self._require_comment_authority(actor, artifact)
+        guest = guest_of(actor)
         user_id = self._user_id(actor, required=False)
-        if not user_id:
+        if not user_id and guest is None:
             raise InsufficientLevel("commenting needs a signed-in reader")
         page = self._comment_page(artifact, page_id)
-        mention_ids = validate_mentions(mentions, artifact=artifact, sender_id=user_id, thread_author_id=user_id)
+        if guest is not None:
+            self._refuse_guest_mentions(mentions)
+            mention_ids: list[str] = []
+        else:
+            mention_ids = validate_mentions(
+                mentions, artifact=artifact, sender_id=str(user_id), thread_author_id=user_id
+            )
         checked = self.validate_comment_input(body=body, selector=selector, version_number=version_number, title=title)
         if selector is not None:
             assert version_number is not None  # the dry run refused it otherwise
@@ -3304,7 +3441,11 @@ class ArtifactsService:
             mention_user_ids=mention_ids,
             origin=origin,
             events=self._comment_events(artifact_id, actor, "created", mention_ids),
-            in_transaction=self._follow_participants_hook(artifact_id, actor, user_id, mention_ids, "comment"),
+            in_transaction=None
+            if guest is not None
+            else self._follow_participants_hook(artifact_id, actor, str(user_id), mention_ids, "comment"),
+            link_assets=comment_images.link_hook(artifact_id, user_id, body, comment_images.THREAD),
+            **self._guest_author(actor),
         )
         self._events_committed()
         self._enqueue_mentions(thread.get("mentions") or [])
@@ -3317,7 +3458,7 @@ class ArtifactsService:
         )
         product_events.record(
             "artifact.commented",
-            actor=actor,
+            **self._product_actor(actor),
             object_id=artifact_id,
             source_ref=("artifact_comment", str(thread["id"])),
             attrs={"comment_action": "create"},
@@ -3363,8 +3504,13 @@ class ArtifactsService:
         elif scope_page in hidden and not at_least(level, "manage"):
             raise NotFound("Page not found")
         user_id = self._user_id(actor, required=False)
+        guest = guest_of(actor)
         own_id = self._comment_author_id(actor)
-        open_for_you = bool(user_id) and may_comment(level, artifact) and artifact.get("status") != "trashed"
+        own_guest = guest.guest_id if guest is not None else None
+        if guest is not None:
+            open_for_you = guest_may_comment(guest, artifact)
+        else:
+            open_for_you = bool(user_id) and may_comment(level, artifact) and artifact.get("status") != "trashed"
         if may_see_all_comments(level, artifact):
             rows = self.comments.list_threads(
                 artifact_id,
@@ -3392,6 +3538,21 @@ class ArtifactsService:
                 artifact_id, author_user_id=own_id, page_id=scope_page, exclude_page_ids=excluded
             )
             scope = "own"
+        elif own_guest:
+            rows = self.comments.list_threads(
+                artifact_id,
+                version_number=version_number,
+                status=status,
+                kind=kind,
+                author_guest_id=own_guest,
+                origin=origin,
+                page_id=scope_page,
+                exclude_page_ids=excluded,
+            )
+            counts = self.comments.counts(
+                artifact_id, author_guest_id=own_guest, page_id=scope_page, exclude_page_ids=excluded
+            )
+            scope = "own"
         else:
             rows, counts, scope = [], dict.fromkeys(COMMENT_STATUSES, 0), "own"
         return {
@@ -3402,6 +3563,23 @@ class ArtifactsService:
             # An Editor moves any thread (addressed / dismissed / reopen).
             "may_moderate": bool(user_id) and at_least(level, "manage"),
         }
+
+    def comment_image_uploader(self, *, actor: Any, artifact: dict) -> str:
+        self._refuse_if_trashed(artifact)
+        self._require_comment_authority(actor, artifact)
+        user_id = self._user_id(actor, required=False)
+        if not user_id:
+            raise InsufficientLevel("commenting needs a signed-in reader")
+        return user_id
+
+    def charge_comment_image(self, *, actor: Any, artifact_id: str) -> None:
+        limit = self.limits["max_comments_per_hour"]
+        with self.repo.engine.begin() as conn:
+            used = self.repo.bump_counter(
+                conn, "comment_images", f"{artifact_id}:{self._actor_key(actor)}", _utc_hour()
+            )
+            if used > limit:
+                raise QuotaExceeded(f"hourly comment image limit ({limit}) reached for this artifact")
 
     def get_comment(self, *, actor: Any, artifact_id: str, thread_id: str) -> dict:
         """One thread, when the caller may see it — else ``404`` (someone
@@ -3418,15 +3596,20 @@ class ArtifactsService:
         artifact = self._require(artifact_id)
         self._refuse_if_trashed(artifact)
         self._require_comment_authority(actor, artifact)
+        guest = guest_of(actor)
         user_id = self._user_id(actor, required=False)
-        if not user_id:
+        if not user_id and guest is None:
             raise InsufficientLevel("commenting needs a signed-in reader")
         thread = self._require_thread(artifact_id, thread_id)
         self._require_thread_visible(actor, artifact, thread)
         self.validate_reply_input(body=body)
-        mention_ids = validate_mentions(
-            mentions, artifact=artifact, sender_id=user_id, thread_author_id=thread.get("author_user_id")
-        )
+        if guest is not None:
+            self._refuse_guest_mentions(mentions)
+            mention_ids: list[str] = []
+        else:
+            mention_ids = validate_mentions(
+                mentions, artifact=artifact, sender_id=str(user_id), thread_author_id=thread.get("author_user_id")
+            )
         if len(thread.get("replies") or []) >= MAX_REPLIES_PER_THREAD:
             raise QuotaExceeded(f"this thread already has {MAX_REPLIES_PER_THREAD} replies")
         if self.comments.thread_bytes(thread_id) + len(body.encode("utf-8")) > MAX_THREAD_BYTES:
@@ -3438,7 +3621,11 @@ class ArtifactsService:
             author_user_id=user_id,
             mention_user_ids=mention_ids,
             events=self._comment_events(artifact_id, actor, "replied", mention_ids),
-            in_transaction=self._follow_participants_hook(artifact_id, actor, user_id, mention_ids, "reply"),
+            in_transaction=None
+            if guest is not None
+            else self._follow_participants_hook(artifact_id, actor, str(user_id), mention_ids, "reply"),
+            link_assets=comment_images.link_hook(artifact_id, user_id, body, comment_images.REPLY),
+            **self._guest_author(actor, guard=True),
         )
         self._events_committed()
         self._enqueue_mentions(added.get("mentions") or [])
@@ -3449,7 +3636,7 @@ class ArtifactsService:
         )
         product_events.record(
             "artifact.commented",
-            actor=actor,
+            **self._product_actor(actor),
             object_id=artifact_id,
             source_ref=("artifact_comment", str(added["id"])),
             attrs={"comment_action": "reply"},
@@ -3458,7 +3645,7 @@ class ArtifactsService:
         labelled["page_id"] = thread.get("page_id")
         return labelled
 
-    def _enqueue_reply_emails(self, thread: dict, reply: dict, author_id: str) -> None:
+    def _enqueue_reply_emails(self, thread: dict, reply: dict, author_id: str | None) -> None:
         from app.worker.kinds_artifact_replies import emails_enabled, enqueue_reply_jobs, reply_recipients
 
         try:
@@ -3484,6 +3671,8 @@ class ArtifactsService:
     def mentionable_people(
         self, *, actor: Any, artifact_id: str, query: str, thread_id: str | None = None, limit: int = 8
     ) -> list[dict]:
+        if guest_of(actor) is not None:
+            raise InsufficientLevel("a guest cannot mention people on this artifact")
         artifact = self._require(artifact_id)
         self._require_comment_authority(actor, artifact)
         user_id = self._user_id(actor, required=False)
@@ -3531,9 +3720,9 @@ class ArtifactsService:
         thread = self._require_thread(artifact_id, thread_id)
         self._require_thread_visible(actor, artifact, thread)
         user_id = self._user_id(actor, required=False)
-        editor = at_least(self._level(actor, artifact), "manage")
-        own_id = self._comment_author_id(actor)
-        author = bool(own_id) and thread.get("author_user_id") == own_id
+        self._require_guest_commenter(actor, artifact)
+        editor = guest_of(actor) is None and at_least(self._level(actor, artifact), "manage")
+        author = self._owns(actor, thread)
         expected: str | None = None
         if not editor:
             if not author or status != "dismissed":
@@ -3557,7 +3746,9 @@ class ArtifactsService:
             number = int(version["number"])
         updated = self.comments.set_status(
             thread_id,
-            before_update=self._status_guard(artifact_id, thread, status, number),
+            before_update=self._then_guest_live(
+                self._status_guard(artifact_id, thread, status, number), actor, need_comment=True
+            ),
             status=status,
             addressed_in_version=number,
             status_note=note if status != "open" else None,
@@ -3585,13 +3776,17 @@ class ArtifactsService:
         artifact = self._require(artifact_id)
         thread = self._require_thread(artifact_id, thread_id)
         self._require_thread_visible(actor, artifact, thread)
-        own_id = self._comment_author_id(actor)
-        if not (
-            at_least(self._level(actor, artifact), "manage")
-            or (bool(own_id) and thread.get("author_user_id") == own_id)
-        ):
+        self._require_guest_commenter(actor, artifact)
+        editor = guest_of(actor) is None and at_least(self._level(actor, artifact), "manage")
+        if not (editor or self._owns(actor, thread)):
             raise InsufficientLevel("only the comment's author or an Editor may delete it")
-        self.comments.delete_thread(thread_id, events=self._comment_events(artifact_id, actor, "deleted"))
+        self.comments.delete_thread(
+            thread_id,
+            events=self._comment_events(artifact_id, actor, "deleted"),
+            before_delete=self._then_guest_live(
+                comment_images.release_hook(artifact_id, thread_id), actor, need_comment=True, guest_first=True
+            ),
+        )
         self._events_committed()
         self.notify_changed(artifact_id, "comment", comment_author=thread.get("author_user_id"))
 
@@ -3603,6 +3798,15 @@ class ArtifactsService:
         and a lookup failure labels the row "a reader" rather than failing
         the list."""
         cache: dict[str, str] = {}
+        guest_names = guest_labels(
+            row.get("author_guest_id") for thread in threads for row in [thread, *(thread.get("replies") or [])]
+        )
+
+        def author(row: dict) -> str:
+            guest_id = row.get("author_guest_id")
+            if not row.get("author_user_id") and guest_id:
+                return guest_names.get(str(guest_id), "a guest")
+            return name(row.get("author_user_id"))
 
         def name(user_id: str | None) -> str:
             if not user_id:
@@ -3623,7 +3827,7 @@ class ArtifactsService:
 
         for thread in threads:
             if "id" in thread:
-                thread["author_name"] = name(thread.get("author_user_id"))
+                thread["author_name"] = author(thread)
                 labelled(thread)
                 stored = thread.get("page_id")
                 if stored and "page_canonical_id" not in thread:
@@ -3631,7 +3835,7 @@ class ArtifactsService:
                     thread["page_canonical_id"] = stored
                     thread["page_id"] = "home" if stored == own_home else stored
             for reply in thread.get("replies") or []:
-                reply["author_name"] = name(reply.get("author_user_id"))
+                reply["author_name"] = author(reply)
                 labelled(reply)
         return threads
 
@@ -3715,8 +3919,7 @@ class ArtifactsService:
 
         if may_see_all_comments(self._level(actor, artifact), artifact):
             return
-        own_id = self._comment_author_id(actor)
-        if not own_id or thread.get("author_user_id") != own_id:
+        if not self._owns(actor, thread):
             raise NotFound("no such comment thread")
 
     @staticmethod
@@ -3793,6 +3996,11 @@ class ArtifactsService:
         back, as ``text/html``.
         """
         version = self._require_version(artifact_id, number, servable=True)
+        if version["source_type"] == "sheet":
+            raise NoSource(
+                f"v{version['number']} is a Sheet version, which has no source",
+                hint="read the default representation, or download the workbook",
+            )
         if version.get("source_key"):
             data = self.store.get_bytes(version["source_key"])
             if data is not None:
@@ -3801,11 +4009,37 @@ class ArtifactsService:
             return "text/html; charset=utf-8", self.read_html_text(artifact_id, version["number"])
         return None
 
+    def latest_live_version_number(self, artifact_id: str) -> int | None:
+        with self.repo.engine.connect() as conn:
+            return self.repo.newest_version_number(conn, artifact_id, states=("live",))
+
+    def read_workbook(self, artifact_id: str, version_number: int | None = None) -> bytes:
+        number = version_number if version_number is not None else self.latest_live_version_number(artifact_id)
+        if number is None:
+            raise NotFound("this artifact has no live version")
+        version = self._require_version(artifact_id, number, servable=True)
+        if version["source_type"] != "sheet" or not version.get("workbook_key"):
+            raise NoWorkbook(f"v{version['number']} is not a Sheet version")
+        data = self.store.get_bytes(version["workbook_key"])
+        if data is None:
+            raise NotFound("the stored workbook is missing from the object store")
+        return data
+
+    def stream_workbook(self, artifact_id: str, version_number: int) -> Iterator[bytes]:
+        version = self._require_version(artifact_id, version_number, servable=True)
+        if version["source_type"] != "sheet" or not version.get("workbook_key"):
+            raise NoWorkbook(f"v{version['number']} is not a Sheet version")
+        return self.store.iter_bytes(version["workbook_key"], STREAM_CHUNK_BYTES)
+
     def presign_download(self, artifact_id: str, number: int | None = None, *, kind: str = "raw") -> str:
         """A short-lived attachment URL. Never used for inline HTML (spec §6)."""
-        if kind not in ("raw", "source"):
-            raise InvalidContent("kind must be raw or source")
+        if kind not in ("raw", "source", "workbook"):
+            raise InvalidContent("kind must be raw, source or workbook")
         version = self._require_version(artifact_id, number, servable=True)
+        if kind == "workbook":
+            if version["source_type"] != "sheet" or not version.get("workbook_key"):
+                raise NoWorkbook(f"v{version['number']} is not a Sheet version")
+            return self.store.presign_get(version["workbook_key"], PRESIGN_TTL_SECONDS)
         key = version["html_key"] if kind == "raw" else version.get("source_key")
         if not key:
             raise NotFound("this version has no retained source")
@@ -3886,7 +4120,10 @@ class ArtifactsService:
         hourly ZIP budget (all artifacts together), charged before any blob is read."""
         from src.artifacts import transfer_export
 
-        self._require(artifact_id)
+        if self._require(artifact_id).get("content_kind") == "sheet":
+            raise UnsupportedKind(
+                "a Sheet cannot be exported as an artifact archive", hint="download the workbook instead"
+            )
         self.charge_transfer(client_key)
         return transfer_export.build_export(
             repo=self.repo,
@@ -3929,6 +4166,7 @@ class ArtifactsService:
         user_id: str | None = None,
         anonymous: bool = False,
         source: str = "page",
+        guest_id: str | None = None,
     ) -> bool:
         artifact = self.repo.get(artifact_id)
         if artifact is None:
@@ -3937,11 +4175,13 @@ class ArtifactsService:
         if not named and not self._open_counts_on():
             return False
         try:
+            reader: dict[str, Any] = {"user_id": user_id, "anonymous": anonymous}
+            if guest_id:
+                reader = {"user_id": None, "anonymous": False, "guest_id": guest_id}
             recorded = self.reads.record(
                 artifact_id=artifact_id,
                 version_number=version_number,
-                user_id=user_id,
-                anonymous=anonymous,
+                **reader,
                 source=source,
                 window_s=READ_WINDOW_SECONDS,
                 named=named,
@@ -4005,11 +4245,19 @@ class ArtifactsService:
 
         users = users_repo()
         user_cache: dict[str, dict | None] = {}
+        guest_rows = self._guest_rows(row.get("guest_id") for row in rows)
         named = []
         for row in rows:
             entry = dict(row)
             if row.get("anonymous"):
                 entry.update(kind="anonymous", name="Anonymous", email=None)
+            elif row.get("guest_id"):
+                guest = guest_rows.get(str(row["guest_id"])) or {}
+                entry.update(
+                    kind="guest",
+                    name=f"{guest.get('display_name') or 'A guest'} (guest)",
+                    email=guest.get("email_canonical"),
+                )
             else:
                 uid = str(row.get("user_id") or "")
                 if uid not in user_cache:
@@ -4018,6 +4266,20 @@ class ArtifactsService:
                 entry.update(kind="user", name=user.get("name") or user.get("email") or uid, email=user.get("email"))
             named.append(entry)
         return named
+
+    @staticmethod
+    def _guest_rows(guest_ids: Any) -> dict[str, dict]:
+        wanted = {str(g) for g in guest_ids if g}
+        if not wanted:
+            return {}
+        from src.repositories import artifact_guests_repo
+
+        try:
+            repo = artifact_guests_repo()
+            return {guest_id: repo.get(guest_id) or {} for guest_id in wanted}
+        except Exception:
+            log.warning("artifacts: could not look up guest readers", exc_info=True)
+            return {}
 
     # ------------------------------------------------------------------
     # change webhooks (wave 2 Task 5, spec §3)
@@ -4499,6 +4761,9 @@ class ArtifactsService:
             self._require_comment_authority(actor, locked)
             if not page_targets.revision_available(conn, artifact_id, page, number, require_published=True):
                 raise NotFound(f"v{number} is no longer available" if page.is_home else "Page not found")
+            guest = guest_of(actor)
+            if guest is not None:
+                require_live_in(conn, guest, need_comment=True)
 
         return guard
 
@@ -4525,12 +4790,18 @@ class ArtifactsService:
                     row.get("queries_key"),
                     row.get("cover_key"),
                     row.get("imported_queries_key"),
+                    row.get("workbook_key"),
                 )
                 if k
             ]
             self.repo.enqueue_blob_deletions(conn, artifact_id, keys)
             if recompute_head:
-                self.repo.recompute_head(conn, artifact_id)
+                before = (self.repo.get_in(conn, artifact_id, for_update=True) or {}).get("head_version")
+                after = self.repo.recompute_head(conn, artifact_id)
+                if after != before:
+                    from src.artifacts.composed_publish import enforce_head_look
+
+                    enforce_head_look(conn, artifact_id, after)
 
     def _version_text(self, artifact_id: str, number: int) -> VersionText:
         version = self._require_version(artifact_id, number, servable=True)
@@ -4597,6 +4868,14 @@ class ArtifactsService:
     def _require_comment_authority(self, actor: Any, artifact: dict) -> None:
         from app.artifacts.access import may_comment
 
+        guest = guest_of(actor)
+        if guest is not None:
+            if not guest_may_comment(guest, artifact):
+                raise InsufficientLevel(
+                    "a guest Reader can read this artifact but not comment on it",
+                    hint="ask the person who invited you to make you a Commenter",
+                )
+            return
         if not may_comment(self._level(actor, artifact), artifact):
             raise InsufficientLevel(
                 "commenting is not open to you on this artifact",
@@ -4683,7 +4962,78 @@ class ArtifactsService:
 
     def _actor_key(self, actor: Any) -> str:
         """The counter key half that identifies WHO is spending the quota."""
+        guest = guest_of(actor)
+        if guest is not None:
+            return guest.quota_key
         return self._user_id(actor, required=False) or self._agent_id(actor) or "anonymous"
+
+    def _owns(self, actor: Any, row: dict) -> bool:
+        guest = guest_of(actor)
+        if guest is not None:
+            return not row.get("author_user_id") and str(row.get("author_guest_id") or "") == guest.guest_id
+        own_id = self._comment_author_id(actor)
+        return bool(own_id) and row.get("author_user_id") == own_id
+
+    def _guest_author(self, actor: Any, *, guard: bool = False) -> dict[str, Any]:
+        guest = guest_of(actor)
+        if guest is None:
+            return {}
+        extra: dict[str, Any] = {"author_guest_id": guest.guest_id}
+        if guard:
+            extra["before_insert"] = self._guest_write_guard(actor, need_comment=True)
+        return extra
+
+    @staticmethod
+    def _require_guest_commenter(actor: Any, artifact: dict) -> None:
+        guest = guest_of(actor)
+        if guest is not None and not guest_may_comment(guest, artifact):
+            raise InsufficientLevel("a guest Reader can read this artifact but not change its comments")
+
+    @staticmethod
+    def _refuse_guest_mentions(mentions: Any) -> None:
+        if mentions:
+            raise InsufficientLevel("a guest cannot mention people on this artifact")
+
+    @staticmethod
+    def _guest_write_guard(actor: Any, *, need_comment: bool) -> Callable[[Connection], None] | None:
+        guest = guest_of(actor)
+        if guest is None:
+            return None
+
+        def guard(conn: Connection) -> None:
+            require_live_in(conn, guest, need_comment=need_comment)
+
+        return guard
+
+    def _then_guest_live(
+        self,
+        first: Callable[[Connection], None] | None,
+        actor: Any,
+        *,
+        need_comment: bool,
+        guest_first: bool = False,
+    ) -> Callable[[Connection], None] | None:
+        guest_guard = self._guest_write_guard(actor, need_comment=need_comment)
+        if guest_guard is None:
+            return first
+        steps = [step for step in ((guest_guard, first) if guest_first else (first, guest_guard)) if step is not None]
+
+        def guard(conn: Connection) -> None:
+            for step in steps:
+                step(conn)
+
+        return guard
+
+    @staticmethod
+    def _guest_detail(actor: Any) -> dict[str, str]:
+        guest = guest_of(actor)
+        return {"author_guest_id": guest.guest_id} if guest is not None else {}
+
+    @staticmethod
+    def _product_actor(actor: Any) -> dict[str, Any]:
+        if guest_of(actor) is not None:
+            return {"actor": None, "actor_kind": "guest"}
+        return {"actor": actor}
 
     def _decorated(self, artifact: dict) -> dict:
         return {**self._public(artifact), **self.reader_urls(artifact)}
@@ -4792,6 +5142,18 @@ class ArtifactsService:
                 hint="list the owner's agents with `agnes agent list`; a shared agent is named by its id",
             )
         return str(agent["id"])
+
+    @staticmethod
+    def _require_viewer_switch() -> None:
+        from app.instance_config import get_artifact_viewer_enabled
+
+        if not get_artifact_viewer_enabled():
+            raise ArtifactError(
+                "artifact_viewer_disabled",
+                409,
+                "the artifact viewer is off for this instance, so Opens in has no effect",
+                hint="an admin turns it on with features.artifact_viewer in /admin/server-config",
+            )
 
     @staticmethod
     def _require_live_cursors_switch() -> None:

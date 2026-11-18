@@ -5,6 +5,7 @@ import type { ApiClient } from '../../../api/client'
 import { ApiError, unwrap } from '../../../api/errors'
 import type { ConnectionTone } from '../../../patterns/ConnectionCard'
 import { AppLink, settingAnchor } from '../../../patterns/settingsParts'
+import { Timestamp } from '../../../patterns/Timestamp'
 import { copyText } from '../../../patterns/useCopy'
 import {
   fingerprint,
@@ -27,6 +28,9 @@ interface ServiceState {
   settings?: { name: string; source: string }[]
   manifests?: { http: string; socket: string }
   endpoint?: string
+  facts?: { label: string; value: ReactNode }[]
+  optional?: string[]
+  problem?: string
 }
 
 interface SecretSpec {
@@ -144,10 +148,32 @@ function ServiceCards({ service }: { service: ServiceSpec }) {
         onRetry={() => void state.refetch()}
       />
     )
-  const { secrets, minLength, settings, manifests, endpoint } = state.data
+  const { secrets, minLength, settings, manifests, endpoint, facts, optional, problem } = state.data
+  const specs = service.secrets.map((s) =>
+    optional?.includes(s.name) ? { ...s, required: false } : s,
+  )
   const fields = service.settingFields
   const settingLabel = (name: string) =>
     fields?.labels[name] ?? `${service.title} ${name.replace(/_/g, ' ')}`
+  const allFacts = [
+    ...(facts ?? []),
+    ...(fields && settings
+      ? settings.map((s) => ({
+          label: settingLabel(s.name),
+          value: (
+            <>
+              {SOURCE_WORDS[s.source] ?? s.source} ·{' '}
+              <AppLink
+                href={`/admin/server-config/integrations#${settingAnchor(`${fields.section}.${s.name}`)}`}
+                aria-label={`Change ${settingLabel(s.name)}`}
+              >
+                Change
+              </AppLink>
+            </>
+          ),
+        }))
+      : []),
+  ]
   const refresh = () => queryClient.invalidateQueries({ queryKey })
   const rowOf = (spec: SecretSpec): SecretRow =>
     secrets.find((r) => r.name === spec.name) ?? {
@@ -179,30 +205,13 @@ function ServiceCards({ service }: { service: ServiceSpec }) {
       ready={false}
       title={service.title}
       about={service.about}
-      status={serviceStatus(secrets, service.secrets, minLength)}
+      status={problem ? { tone: 'warn', text: problem } : serviceStatus(secrets, specs, minLength)}
       statusNote="can't be tested from here"
       note={notes.map((n, i) => (
         <p key={i}>{n}</p>
       ))}
-      facts={
-        fields && settings?.length
-          ? settings.map((s) => ({
-              label: settingLabel(s.name),
-              value: (
-                <>
-                  {SOURCE_WORDS[s.source] ?? s.source} ·{' '}
-                  <AppLink
-                    href={`/admin/server-config/integrations#${settingAnchor(`${fields.section}.${s.name}`)}`}
-                    aria-label={`Change ${settingLabel(s.name)}`}
-                  >
-                    Change
-                  </AppLink>
-                </>
-              ),
-            }))
-          : undefined
-      }
-      keyFields={service.secrets.map((spec) => {
+      facts={allFacts.length ? allFacts : undefined}
+      keyFields={specs.map((spec) => {
         const row = rowOf(spec)
         const locked = service.envLocks && row.source === 'env'
         return {
@@ -507,7 +516,21 @@ function supportService(api: ApiClient): ServiceSpec {
     ],
     load: async () => {
       const r = await unwrap(api.GET('/api/admin/support-secrets'))
-      return { secrets: r.secrets, minLength: r.min_length }
+      const { mode, last_success_at, last_error, last_error_at } = r.inbound
+      const base = { secrets: r.secrets, minLength: r.min_length }
+      if (mode !== 'pull') return base
+      return {
+        ...base,
+        optional: ['AGNES_SUPPORT_PUSH_SECRET'],
+        problem: last_error ?? undefined,
+        facts: [
+          { label: 'Tracker changes', value: 'Pulled by this instance' },
+          { label: 'Last pulled', value: <Timestamp value={last_success_at} empty="Not yet" /> },
+          ...(last_error
+            ? [{ label: 'Last failed pull', value: <Timestamp value={last_error_at} /> }]
+            : []),
+        ],
+      }
     },
     put: async (name, value) => {
       const r = await unwrap(

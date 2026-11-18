@@ -92,6 +92,7 @@ _FEATURE_GATED_SKILLS = {
     "artifact-collaboration": ("artifacts", "enabled", "AGNES_ARTIFACTS_ENABLED", False),
     "artifact-live-data": ("artifacts", "enabled", "AGNES_ARTIFACTS_ENABLED", False),
     "artifact-content-systems": ("artifacts", "enabled", "AGNES_ARTIFACTS_ENABLED", False),
+    "artifact-outreach": ("artifacts", "enabled", "AGNES_ARTIFACTS_ENABLED", False),
     "artifact-publisher": ("artifacts", "enabled", "AGNES_ARTIFACTS_ENABLED", False),
     "agent-wallet": ("wallet", "enabled", "", False),
     "workflow-designer": ("features", "agent_workflows", "", False),
@@ -928,6 +929,12 @@ class WorkdirManager:
             return session.user_email
         owner = users_repo().get_by_email(session.user_email)
         return content_principal(session, owner)
+
+    def session_marketplace_user(self, session):
+        from src.repositories import users_repo
+
+        identity = self._session_marketplace_identity(session)
+        return users_repo().get_by_email(identity) if isinstance(identity, str) else identity
 
     def refresh_session_marketplace(self, session, session_dir: Path) -> str | None:
         import tempfile

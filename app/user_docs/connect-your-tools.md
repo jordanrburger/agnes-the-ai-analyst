@@ -102,8 +102,9 @@ tools show up as extra tools, but only if you've been granted access. If an outs
 
 A cloud agent that your admin connects through an identity-aware edge proxy
 (for example Cloudflare Access) works as you, but with a smaller toolset: only
-the read-only tools your admin allows for that connection, and none of the
-outside services' tools. For Grok Bot, see
+the read-only tools your admin allows for that connection. An outside
+service's tool is among them only when your admin allowed it there and you
+have access to it. For Grok Bot, see
 [Connect Grok Bot with your company sign-in](/documentation/grok-bot-company-sign-in).
 
 To see exactly what your account can reach, ask your assistant to list its
@@ -172,7 +173,10 @@ Google account, connect yours once. See
   callback to `mcp.oauth_redirect_uri_allowlist` in
   [Instance settings](/admin/server-config). This setting replaces the built-in
   list, so the admin should keep every callback the instance still needs.
-  Loopback callbacks are always allowed.
+  Loopback callbacks are always allowed. A Microsoft 365 Copilot connector
+  signs in through `https://teams.microsoft.com/api/platform/v1.0/oAuthRedirect`.
+  The server log names the refused callback in a `MCP OAuth /register refused`
+  line.
 - **The first question fails right after you sign in.** Wait a few seconds
   and ask again. The connection sometimes needs a moment to settle.
 - **Claude Code doesn't show the server.** Fully quit and restart Claude

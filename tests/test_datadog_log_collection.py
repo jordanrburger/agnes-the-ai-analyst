@@ -12,6 +12,7 @@ is the worse of the two because nothing ever reports it.
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
 import subprocess
@@ -352,3 +353,28 @@ def test_no_compose_file_sets_an_autodiscovery_log_label():
     assert not offenders, (
         f"{offenders} set com.datadoghq.ad.logs, which drops the global redaction rules for those containers"
     )
+
+
+def _openmetrics_instances(service: dict) -> list[dict]:
+    raw = (service.get("labels") or {}).get("com.datadoghq.ad.checks")
+    assert raw, "no com.datadoghq.ad.checks label"
+    instances = json.loads(raw)["openmetrics"]["instances"]
+    assert isinstance(instances, list) and instances, "the check has no instance"
+    return instances
+
+
+_COMPOSE_SERVICES = yaml.safe_load((REPO / "docker-compose.yml").read_text())["services"]
+
+
+@pytest.mark.parametrize(
+    "name", sorted(n for n, s in _COMPOSE_SERVICES.items() if "app.main" in str(s.get("command", "")))
+)
+def test_every_service_serving_metrics_is_scraped_with_an_allowlist(name: str):
+    for instance in _openmetrics_instances(_COMPOSE_SERVICES[name]):
+        assert instance["openmetrics_endpoint"] == "http://%%host_agnes_default%%:8000/metrics"
+        assert instance["namespace"] == "agnes"
+        assert instance["rename_labels"] == {"role": "process_role"}
+        metrics = instance["metrics"]
+        assert metrics and all(isinstance(m, dict) and len(m) == 1 for m in metrics), metrics
+        names = [name for m in metrics for name in m]
+        assert all(re.fullmatch(r"agnes_[a-z0-9_]+", n) for n in names), names

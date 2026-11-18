@@ -1,4 +1,5 @@
 spaShell -> apiWeb "Bootstrap JSON (user, CSRF token, routes) and the hashed bundle" "HTML + JSON"
+spaPersonal -> apiMonitoring "Home's followed indicators, saved assessments and finding actions" "HTTPS"
 spaShell -> caddy "Same-origin JSON REST with the session cookie and X-CSRF-Token" "HTTPS"
 
 spaWallet -> apiWalletApi "/api/v1/wallet and /api/v1/wallet/finance" "HTTPS"
@@ -40,7 +41,7 @@ spaCatalog -> apiInstanceAdmin "Advanced setup guide" "HTTPS"
 
 spaArtifacts -> apiArtifacts "Artifacts, design systems and content systems" "HTTPS"
 spaArtifacts -> apiArtifactKnowledgeSpaces "Page reading, editing and history, plus independently shared Space membership" "HTTPS"
-spaArtifacts -> gwChatApi "Deck island reads a session's deck file" "HTTPS"
+spaArtifacts -> gwChatApi "Deck preview pane reads a session's deck file" "HTTPS"
 spaArtifacts -> spaPatterns "Page patterns" "in-process"
 spaArtifacts -> apiStackApi "Sharing" "HTTPS"
 

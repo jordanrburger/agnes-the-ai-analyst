@@ -84,6 +84,8 @@ _VERB_PATH_ALLOWLIST = frozenset(
         "/api/admin/product-events/export",
         "/api/v1/agent-exchanges/send",
         "/api/v1/computers/{computer_id}/reset",
+        "/api/artifacts/{artifact_id}/sheet/import",
+        "/api/artifacts/{artifact_id}/sheet/reset",
         # Command-bus triggers — fire-and-forget, no idiomatic REST resource
         "/api/sync/trigger",
         "/api/scripts/run",
@@ -257,6 +259,7 @@ _DELETE_200_WITH_BODY_ALLOWLIST = frozenset(
         # call retries. An admin has to see WHICH, and a bodyless 204 cannot
         # say. response_model=SubscriptionTeardownResult.
         "/api/admin/sharepoint/connections/{connection_id}/subscriptions",
+        "/api/sharepoint/connections/{connection_id}/sites",
         # Library membership remove returns the row's authoritative,
         # post-removal `access` block (spec §5.2: "never the request's own
         # optimistic guess") — the same reason `agnes library remove` prints
@@ -307,6 +310,7 @@ _CREATOR_POST_ALLOWLIST = frozenset(
         # resource id a client would GET back) since before this rule
         # existed. GET on the same path lists the caller's own uploads.
         "/api/chat/uploads",
+        "/api/chat/{chat_id}/question-offer",
         "/api/admin/semantic-coverage/drafter-access",
         # Config upserts — update existing config, not create a new resource
         "/api/admin/server-config",

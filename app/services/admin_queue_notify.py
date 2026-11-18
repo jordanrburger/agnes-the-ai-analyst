@@ -102,7 +102,12 @@ def _open_questions() -> int | None:
     if not memory_enabled():
         return None
     from src.corporate_memory.open_questions import count_open_questions
+    from src.corporate_memory.question_routing import asks_on
 
+    if asks_on():
+        from src.corporate_memory.question_inbox import unasked_open_question_count
+
+        return unasked_open_question_count()
     return count_open_questions()
 
 
@@ -240,7 +245,9 @@ def _verification_card(row: dict) -> dict:
 
 
 def _share_card(row: dict) -> dict:
-    name = row.get("group_name")
+    from app.auth.group_sources import group_labels
+
+    name = group_labels.group_label(row.get("group_name"))
     group = "a group" if not name else name if name == "Everyone" else f"“{name}”"
     template = row.get("resource_type") == "store_entity"
     return {
@@ -357,6 +364,7 @@ _OUTCOMES: dict[str, dict[str, Callable[[str | None], str]]] = {
     "issue_reports": {
         "resolved": lambda actor: _by("Resolved", actor),
         "linked": lambda actor: "Sent to the support tracker",
+        "held": lambda actor: "Waiting for an automated answer",
     },
     "semantic_findings": {
         "applied": lambda actor: _by("Approved", actor),

@@ -30,8 +30,9 @@ reader menu asks:
   document you are reading, can make you visible.
 - **Hide my cursor**: you keep seeing others, and nobody sees you.
 
-You can change it any time from the reader menu with **Show my cursor** or
-**Hide my cursor**. The choice is yours alone and applies to every artifact.
+You can change it any time with **Show my cursor** or **Hide my cursor**, in
+the reader menu or, in the artifact viewer, in the menu next to the artifact's
+title. The choice is yours alone and applies to every artifact.
 
 ## Who never takes part
 

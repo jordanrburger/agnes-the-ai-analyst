@@ -293,6 +293,26 @@ def _splat_routes(monkeypatch: pytest.MonkeyPatch, seen: list) -> None:
     monkeypatch.setattr(spa, "SPA_ROUTES", [route])
 
 
+@pytest.mark.parametrize(
+    ("path", "template", "params"),
+    [
+        ("/metric-catalog/", "/metric-catalog", {}),
+        ("/knowledge/definitions/", "/knowledge/definitions", {}),
+        ("/decisions/", "/decisions", {}),
+        ("/certified-queries/", "/certified-queries", {}),
+        ("/semantic-layer/acme/", "/semantic-layer/{slug}", {"slug": "acme"}),
+        ("/metric-catalog/revenue/mrr", "/metric-catalog/$", {"_splat": "revenue/mrr"}),
+        ("/artifacts/content-systems/", None, None),
+    ],
+)
+def test_a_trailing_slash_opens_the_list_beside_a_catch_all_like_the_browser_does(
+    path: str, template: str | None, params: dict[str, str] | None
+) -> None:
+    matched = spa.match_spa_route(path)
+    found = (matched[0].path, matched[1]) if matched else (None, None)
+    assert found == (template, params)
+
+
 def test_splat_lookup_receives_the_rest_of_the_path_and_query(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list = []
     _splat_routes(monkeypatch, seen)
@@ -690,6 +710,7 @@ def test_bootstrap_json_escapes_script_close() -> None:
 
 
 def test_build_bootstrap_shape(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "0")
     monkeypatch.setattr(spa, "get_instance_name", lambda: "Acme Analyst")
     monkeypatch.setattr(spa, "get_instance_brand", lambda: "Agnes")
     monkeypatch.setattr(spa, "get_instance_brand_short", lambda: "Agnes")
@@ -746,6 +767,7 @@ def test_build_bootstrap_shape(monkeypatch: pytest.MonkeyPatch) -> None:
             },
         ],
         "flags": {"guards": {}},
+        "version": spa.APP_VERSION,
     }
 
 
@@ -884,6 +906,8 @@ def test_artifacts_page_data_reads_the_instance_settings(
         "confluence_import_enabled": False,
         "web_editor": False,
         "editor_assistant": {"enabled": False, "configured": False},
+        "sheets": False,
+        "sheet_engine_version": "",
         "edit_prompt": EDIT_PROMPT_TEMPLATE,
         "static_previews": True,
         "public_links": False,
@@ -891,6 +915,7 @@ def test_artifacts_page_data_reads_the_instance_settings(
         "host": "hub.example.com",
         "origin": "https://hub.example.com",
         "apps": False,
+        "viewer": False,
         "metric_governance": False,
     }
     response = TestClient(shared_app).get("/api/page-data/artifacts")
@@ -937,7 +962,12 @@ def test_home_page_data_tells_home_which_features_it_can_show(monkeypatch: pytes
     monkeypatch.setattr(spa, "_artifacts_available", lambda: False)
     monkeypatch.setattr(spa, "get_agent_profiles_enabled", lambda: True)
     monkeypatch.setattr(spa, "_home_guided_add_enabled", lambda: False)
-    assert page_data.home_page_data(PLAIN_USER) == {"artifacts": False, "agents": True, "guided_add": False}
+    assert page_data.home_page_data(PLAIN_USER) == {
+        "artifacts": False,
+        "agents": True,
+        "guided_add": False,
+        "monitored_indicators": False,
+    }
     monkeypatch.setattr(spa, "_artifacts_available", lambda: (_ for _ in ()).throw(RuntimeError("down")))
     assert page_data.home_page_data(PLAIN_USER)["artifacts"] is False
 
@@ -1412,26 +1442,6 @@ def test_a_route_cannot_go_react_before_the_image_can_serve_it() -> None:
         "a shell whose script 404s. Add the node:22-alpine build stage that copies the bundle "
         "into the runtime image in this same change."
     )
-
-
-def test_the_image_builds_the_bundle_the_islands_load() -> None:
-    """A widget island (``spa.ISLAND_ENTRIES``) is mounted by a live Jinja page
-    today, not after a flip, so the image must carry the bundle now. Without
-    it the island's script never loads and the page silently falls back to
-    its pre-island behaviour on every deployed instance. The bundle has to
-    land in the LAST stage, which is what a plain ``docker build .`` ships."""
-    repo_root = Path(__file__).resolve().parents[1]
-    assert spa.ISLAND_ENTRIES, "no islands left — drop this test with the last one"
-    for dockerfile in ("Dockerfile", "tests/e2e/Dockerfile.e2e"):
-        text = (repo_root / dockerfile).read_text()
-        assert re.search(r"^FROM node:22-alpine(@sha256:[0-9a-f]{64})? AS web$", text, re.MULTILINE), (
-            f"{dockerfile} has no web build stage"
-        )
-        last_stage = text.rsplit("\nFROM ", 1)[-1]
-        assert "COPY --from=web /src/app/web/static/spa /app/app/web/static/spa" in last_stage, (
-            f"{dockerfile}: the final stage does not copy the built bundle, so the image "
-            "serves pages whose island script 404s"
-        )
 
 
 def _forced_mcp_tool_grants_route() -> SpaRoute:

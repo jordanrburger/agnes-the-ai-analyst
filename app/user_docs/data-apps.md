@@ -51,12 +51,18 @@ authoring access. Admins give it to a group in [Access](/admin/access) under
 The easiest way is to ask for it in [chat](/chat). {{ brand }} writes the
 code, starts the app and shows you a live preview inside the conversation.
 
-1. **Describe what you want.** Be specific about the data, the audience and
-   the interactions:
+1. **Ask for an app and describe what you want.** Be specific about the
+   data, the audience and the interactions:
 
-   > Build a dashboard of weekly active customers by region from our
+   > Build an app that shows weekly active customers by region from our
    > customer activity data, with a date-range filter and a table of the
    > top 20 accounts underneath.
+
+   Say "app": a request for a dashboard or a report gets an
+   [artifact](/documentation/artifacts) by default, which costs far less to
+   run. {{ brand }} builds an app without being asked only when the need is
+   something an artifact cannot do, such as its own backend, a multi-step
+   workflow or records it stores.
 
 2. **Look at the preview.** {{ brand }} works on a draft copy and opens it
    in a preview pane in the conversation. The first start can take a little while as the app
@@ -265,16 +271,16 @@ owns, collaborates on or was given access to.
 
 Where your admin has turned it on, **Move to trash…** in the ⋯ menu of an app's page
 offers two choices, with what each does written in the dialog before you click.
-**Move to trash** stops the app and keeps its source code and its slug, so nobody
-else can create an app with that slug. People the app was shared with cannot open
+**Move to trash** stops a hosted app and keeps its source code and its slug, so nobody
+else can create an app with that slug; a linked app is only hidden, and the app it points to is not touched. People the app was shared with cannot open
 it until you restore it, and its drafts are deleted. **Delete permanently** removes
 the app as described under Collecting data below.
 
 Only the owner and admins see an app in trash, in the Trash view of Artifacts (admins also
 see it in Admin → Apps, marked "In trash"). **Restore from trash** on the app, or
 **Restore** in the list's ⋯ menu, brings it back as it was, with its code, settings, collaborators and
-sharing. An app that was running comes back stopped; deploy it to start it again, and an
-app that was never deployed is still not published. The tables the app collected stay in the
+sharing. A hosted app that was running comes back stopped; deploy it to start it again, and a
+hosted app that was never deployed is still not published. A linked app is simply listed again. The tables the app collected stay in the
 catalog and stay readable while it is in trash, but it cannot add rows. An app
 left in trash is deleted permanently after 30 days unless your admin changed
 that in the server settings (`data_apps.trash_retention_days`, 0 keeps apps in
@@ -349,7 +355,7 @@ name) is reported when you deploy, and the app then has no jobs until a deploy
 fixes it; the deploy itself still goes ahead. An app with jobs still needs its
 web page, which is also a good place to show what its jobs did.
 
-Each run starts its own container from the app's deployed code, with the
+Each run starts its own container at the commit recorded for its deployed job, with the
 app's secrets and tokens made for that run only, under the same limits as the
 app. The tokens stop working at the run's time limit plus 10 minutes, and
 {{ brand }} deletes them as soon as the run ends. A job of an app an admin
@@ -387,6 +393,14 @@ notification in their inbox, one per job. It closes when the job next runs
 well, when the job is removed from the file, when the app is moved off the
 account, or when the app is deleted. Jobs of other apps do not notify admins;
 check their runs on the app's page.
+
+When an instance workflow starts the job, the workflow reports its failure
+once instead of sending another App job notification. Its first successful
+run closes the workflow's notification, and the workflow still sends its
+separate freshness escalation if success is overdue. Independent problems
+reported by the job, such as a group it could not fill, keep their own
+notifications. This recorded origin stays with the job run when old workflow
+history is cleaned up, so that cleanup does not reopen an App job problem.
 
 If your admin turns **App jobs** off again, no new run starts, but a run that
 is already running finishes or is stopped at its time limit as usual.
@@ -585,7 +599,11 @@ On BigQuery, each of the app's jobs also carries a `data_app` label with the app
 
 An app that nobody has used for a while goes to sleep to free up resources.
 The next visit wakes it: you see a short "starting" page, and the app loads
-by itself once it is ready, running the version you last published. Keep
+by itself once it is ready, running the version you last published. A program
+that calls the app instead of a browser, such as an MCP client or a script,
+wakes it the same way. While the app starts, its requests get the answer 503
+with `{"status": "waking"}`, and once the app is ready the next request
+reaches it. Keep
 anything that must last — such as submitted answers or uploaded pictures — in
 app-owned tables or files (above), not inside the app itself.
 

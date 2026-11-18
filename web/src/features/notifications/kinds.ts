@@ -58,6 +58,8 @@ const KINDS: Record<string, KindStyle> = {
   issue_participant: { label: 'Participant', glyph: 'flag', tone: 'neutral' },
   issue_awaiting_reply: { label: 'Waiting for your reply', glyph: 'flag', tone: 'neutral' },
   issue_responder: { label: 'Assigned to your team', glyph: 'flag', tone: 'neutral' },
+  issue_responder_reply: { label: 'New reply', glyph: 'flag', tone: 'neutral' },
+  issue_connector_paused: { label: 'Issue Connector', glyph: 'flag', tone: 'neutral' },
   data_request_resolved: { label: 'Your data request', glyph: 'flag', tone: 'neutral' },
   agent_share_decision: { label: 'Agent sharing', glyph: 'agent', tone: 'agent' },
   agent_share_declined: { label: 'Agent sharing', glyph: 'agent', tone: 'agent' },
@@ -71,6 +73,7 @@ const KINDS: Record<string, KindStyle> = {
   memory_capture: { label: 'What Agnes remembers', glyph: 'memory', tone: 'memory' },
   memory_curator: { label: 'Memory review', glyph: 'memory', tone: 'memory' },
   memory_curator_role: { label: 'Memory review', glyph: 'memory', tone: 'memory' },
+  memory_question_ask: { label: 'Question you may know', glyph: 'memory', tone: 'memory' },
   memory_sensitive_archive: { label: 'What Agnes remembers', glyph: 'memory', tone: 'memory' },
   decision_confirmation_requested: {
     label: 'Decision waiting for your confirmation',

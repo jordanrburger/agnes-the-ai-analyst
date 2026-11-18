@@ -74,6 +74,14 @@ class SharePointDriveSyncPgRepository:
         with self._engine.connect() as conn:
             return conn.execute(stmt).first() is not None
 
+    def sync_ages(self) -> list[dict[str, Any]]:
+        d = self._drives
+        stmt = sa.select(
+            d.c.connection_id, d.c.drive_id, d.c.delta_synced_at, d.c.content_synced_at, d.c.acl_read_at
+        ).where(self._managed())
+        with self._engine.connect() as conn:
+            return [dict(r) for r in conn.execute(stmt).mappings()]
+
     def drive_sync(self, connection_id: str, drive_id: str) -> dict[str, Any] | None:
         d = self._drives
         with self._engine.connect() as conn:
@@ -116,6 +124,24 @@ class SharePointDriveSyncPgRepository:
             sa.update(d)
             .where(d.c.connection_id == connection_id, d.c.drive_id == drive_id)
             .values(content_read_at=None)
+        )
+        with self._engine.begin() as conn:
+            conn.execute(stmt)
+
+    def prepare_first_listing(self, connection_id: str, drive_id: str, cursor: str) -> None:
+        d = self._drives
+        stmt = (
+            sa.update(d)
+            .where(
+                d.c.connection_id == connection_id,
+                d.c.drive_id == drive_id,
+                d.c.delta_synced_at.is_(None),
+                sa.or_(d.c.content_cursor.is_(None), d.c.content_read_at.is_(None)),
+            )
+            .values(
+                content_cursor=sa.func.coalesce(d.c.content_cursor, cursor),
+                content_read_at=sa.func.coalesce(d.c.content_read_at, _now()),
+            )
         )
         with self._engine.begin() as conn:
             conn.execute(stmt)

@@ -43,6 +43,7 @@ export function AgentPanel({
   runsTab = true,
   onManageSchedules,
   handoffs,
+  connectionMarks = false,
 }: {
   agent: AgentIndexRow
   brand: string
@@ -67,6 +68,7 @@ export function AgentPanel({
   runsTab?: boolean
   onManageSchedules?: () => void
   handoffs?: HandoffsApi
+  connectionMarks?: boolean
 }) {
   const recipient = isRecipient(agent)
   const chains = useAgentChains(handoffs, agent.id)
@@ -169,6 +171,7 @@ export function AgentPanel({
             client={client}
             schedules={schedules}
             onManageSchedules={runsTab ? () => setTab('runs') : onManageSchedules}
+            connectionMarks={connectionMarks}
           />
         ) : null}
       </div>

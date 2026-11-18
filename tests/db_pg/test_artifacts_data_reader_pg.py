@@ -276,6 +276,39 @@ def test_a_data_read_loads_the_registry_and_the_manifest_once(client, stack, mon
     assert reads.count(queries_key) == 1
 
 
+def test_a_data_read_without_rows_reads_no_snapshot_object_and_is_refused_alike(client, stack, monkeypatch):
+    from app.auth.jwt import create_access_token
+    from src.repositories import users_repo
+
+    artifact = stack["artifact"]
+    stack["live"].refresh_shared(artifact, actor_user_id=READER)
+    monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: stack["live"])
+    object_key = stack["data_repo"].get(artifact["id"], "revenue")["object_key"]
+    api = TestClient(client.app)
+    headers = {"Authorization": f"Bearer {create_access_token(OWNER, 'o@example.com')}"}
+    full = api.get(f"/api/artifacts/{artifact['id']}/data", headers=headers).json()
+    reads: list[str] = []
+    real_get_bytes = stack["store"].get_bytes
+    monkeypatch.setattr(stack["store"], "get_bytes", lambda key: reads.append(key) or real_get_bytes(key))
+
+    response = api.get(f"/api/artifacts/{artifact['id']}/data?rows=false", headers=headers)
+
+    assert response.status_code == 200, response.text
+    assert object_key not in reads
+    body = response.json()
+    rowless, snapshot = body["snapshots"]["revenue"], full["snapshots"]["revenue"]
+    assert "rows" not in rowless and snapshot["rows"] == [[1]]
+    for key in ("columns", "row_count", "refreshed_at", "generation", "last_error"):
+        assert rowless[key] == snapshot[key]
+    assert rowless["verification"]["status"] == snapshot["verification"]["status"]
+
+    users_repo().set_artifact_audience(SERVICE, [SHARE_GROUP])
+    for path in ("data", "data?rows=false"):
+        refused = api.get(f"/api/artifacts/{artifact['id']}/{path}", headers=headers)
+        assert refused.status_code == 409
+        assert refused.json()["detail"]["error"] == "audience_exceeded"
+
+
 def test_a_stored_snapshot_the_manifest_does_not_name_is_a_404(client, stack):
     """A row for a query the head no longer publishes is not reachable with a
     valid token -- the route answers ``no_such_query``, not the old rows."""
@@ -614,3 +647,146 @@ def test_a_reader_gets_the_reader_versions_page_and_source_and_the_split_in_the_
     assert source.status_code == 200 and "SELECT 2" not in source.text
     history = client.get(f"/p/{share}/versions").json()
     assert (history["head_version"], history["reader_version"]) == (2, 1)
+
+
+@pytest.fixture
+def viewer_frames(monkeypatch):
+    import app.switches
+
+    real = app.switches.switch_value
+    monkeypatch.setattr("app.switches.switch_value", lambda name: True if name == "artifact_viewer" else real(name))
+
+
+def _view_frame(client, stack, number: int):
+    import json
+    import time
+    import uuid
+
+    from app.coordination.factory import coordination
+    from src.artifacts.secrets import embed_code_key
+
+    now = time.time()
+    code = uuid.uuid4().hex
+    ticket = {
+        "artifact_id": stack["artifact"]["id"],
+        "share_id": stack["artifact"]["share_id"],
+        "number": number,
+        "user_id": READER,
+        "host": HOST,
+        "read_only": True,
+        "purpose": "view",
+        "binding": {
+            "origin": {"k": "session", "iat": int(now) - 5, "exp": int(now) + 3600},
+            "issued_ms": int(now * 1000) - 1,
+            "admin": READER,
+        },
+    }
+    coordination().kv_set(embed_code_key(code), json.dumps(ticket), ttl_s=60)
+    frame = client.get(
+        f"/p/{stack['artifact']['share_id']}/v/{number}/embed?c={code}&view=1", headers={"Accept": "text/html"}
+    )
+    assert frame.status_code == 200, frame.text
+    return frame
+
+
+def _frame_auth(frame) -> dict | None:
+    found = re.search(r'data-token="([^"]+)"', frame.text)
+    return {"Authorization": f"Bearer {found.group(1)}"} if found else None
+
+
+def _rows_reaching(client, share: str, frame) -> list:
+    auth = _frame_auth(frame)
+    if auth is None:
+        return []
+    rows: list = []
+    refreshed = client.post(f"/p/{share}/data/refresh", headers=auth)
+    if refreshed.status_code == 200:
+        rows += refreshed.json()["results"]["revenue"]["rows"]
+    served = client.get(f"/p/{share}/data/revenue", headers=auth)
+    if served.status_code == 200:
+        rows += served.json()["rows"]
+    return rows
+
+
+@pytest.mark.parametrize("state", ["pending", "flagged"])
+def test_a_view_frame_of_a_version_whose_check_has_not_passed_gets_no_rows(
+    client, stack, monkeypatch, viewer_frames, state
+):
+    share = stack["artifact"]["share_id"]
+    _viewer_with_approved_v1(stack, monkeypatch)
+    number = _publish(stack, NEW_QUERIES)
+    if state == "flagged":
+        with stack["data_repo"].engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE artifact_versions SET code_review_state = 'flagged' WHERE artifact_id = :id AND number = :n"
+                ),
+                {"id": stack["artifact"]["id"], "n": number},
+            )
+
+    assert _rows_reaching(client, share, _view_frame(client, stack, number)) == []
+    assert stack["runner"].calls == []
+
+
+def test_a_view_frame_of_an_older_approved_version_reads_the_readers_rows(client, stack, monkeypatch, viewer_frames):
+    from src.artifacts.code_review import reader_version
+
+    share = stack["artifact"]["share_id"]
+    _viewer_with_approved_v1(stack, monkeypatch)
+    _publish(stack, NEW_QUERIES, author=EDITOR)
+    _decide(stack, 2, "approve")
+    assert reader_version(stack["repo"].get(stack["artifact"]["id"])) == 2
+
+    assert _rows_reaching(client, share, _view_frame(client, stack, 1)) == [[1], [1]]
+    assert [call["user"]["id"] for call in stack["runner"].calls] == [READER]
+
+
+@pytest.mark.parametrize("revoke", ["approval", "author"])
+def test_revoking_the_shown_versions_approval_or_author_stops_a_view_frame_already_open(
+    client, stack, monkeypatch, viewer_frames, revoke
+):
+    share = stack["artifact"]["share_id"]
+    _viewer_with_approved_v1(stack, monkeypatch)
+    auth = _frame_auth(_view_frame(client, stack, 1))
+    assert auth is not None
+    assert client.post(f"/p/{share}/data/refresh", headers=auth).status_code == 200
+    calls = len(stack["runner"].calls)
+
+    if revoke == "approval":
+        _decide(stack, 1, "revoke")
+    else:
+        monkeypatch.setattr("src.artifacts.viewer_authors.is_approved_author", lambda uid: False)
+
+    assert client.post(f"/p/{share}/data/refresh", headers=auth).status_code in (403, 409)
+    assert client.get(f"/p/{share}/data/revenue", headers=auth).status_code in (403, 409)
+    assert len(stack["runner"].calls) == calls
+
+
+def test_a_view_frame_token_stops_when_the_reader_versions_queries_change(client, stack, monkeypatch, viewer_frames):
+    share = stack["artifact"]["share_id"]
+    _viewer_with_approved_v1(stack, monkeypatch)
+    _publish(stack, NEW_QUERIES)
+    auth = _frame_auth(_view_frame(client, stack, 1))
+    assert auth is not None
+    assert client.get(f"/p/{share}/data", headers=auth).status_code == 200
+
+    _decide(stack, 2, "approve")
+    refused = client.get(f"/p/{share}/data", headers=auth)
+    assert refused.status_code == 403 and refused.json()["error"] == "invalid_data_token"
+    assert client.post(f"/p/{share}/data/refresh", headers=auth).status_code == 403
+    assert stack["runner"].calls == []
+
+
+def test_a_view_frame_of_a_held_version_keeps_its_form_responses(client, stack, monkeypatch, viewer_frames):
+    share = stack["artifact"]["share_id"]
+    _viewer_with_approved_v1(stack, monkeypatch)
+    with stack["data_repo"].engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifacts SET form_responses = true WHERE id = :id"), {"id": stack["artifact"]["id"]}
+        )
+    number = _publish(stack, NEW_QUERIES)
+
+    frame = _view_frame(client, stack, number)
+    assert 'data-form-responses="1"' in frame.text
+    assert _rows_reaching(client, share, frame) == []
+    assert stack["runner"].calls == []

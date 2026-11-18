@@ -10,7 +10,7 @@ interface PageLoader {
   load: (api: ApiClient) => Promise<Record<string, unknown>>
 }
 
-const ARTIFACT_GUARDS = new Set(['artifacts', 'artifact_web_editor'])
+const ARTIFACT_GUARDS = new Set(['artifacts', 'artifact_web_editor', 'artifact_sheets'])
 const CHAT_SESSION = /^[A-Za-z0-9_-]{1,128}$/
 
 async function data<T>(answer: Promise<{ data?: T; response: Response }>): Promise<T | undefined> {
@@ -48,6 +48,8 @@ export const PAGE_LOADERS: Record<string, PageLoader> = {
       'chat_stream_block_sealing',
       'chat_merge_follow_ups',
       'chat_quick_choices',
+      'chat_approval_ask_again',
+      'chat_question_offers',
     ],
     applies: (_b, _pathname, entry) => entry?.guard === 'chat',
     load: async (api) => {
@@ -64,6 +66,8 @@ export const PAGE_LOADERS: Record<string, PageLoader> = {
         chat_stream_block_sealing: chat.stream_block_sealing,
         chat_merge_follow_ups: chat.merge_follow_ups,
         chat_quick_choices: chat.quick_choices,
+        chat_approval_ask_again: chat.approval_ask_again,
+        chat_question_offers: chat.question_offers,
       }
     },
   },

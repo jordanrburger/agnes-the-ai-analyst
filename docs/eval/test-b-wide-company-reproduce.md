@@ -77,6 +77,48 @@ Score a build's extraction, which is free:
 .venv/bin/python -m scripts.eval.run_eval score-build --lock tests/fixtures/eval/outfitters_wide/protocol.stage1r.lock --out <results>/stage1r-score
 ```
 
+The score includes case completeness, by tier and per case. A case is complete when the build yields every fact its
+answer needs, and unsplit when none of those facts' entities appears under more than one id. Stranded facts are needed
+facts that don't sit on the node holding most of their entity's needed facts, so a case complete on one node can be
+answered from one node per entity. On the 30 medium and wide cases the real build has 16 complete, 3 complete on one
+node and 0 unsplit; the perfect build has all 30 on every count.
+
+To score a graph after it's loaded, for example after entity resolution merged nodes, name a variable holding the
+stack's Postgres DSN. The graph is read only, and the score adds a `graph` section counted over its live nodes, with
+the resolver's merges and any node that holds the names of two different known entities:
+
+```bash
+GRAPH_DSN=postgresql+psycopg://postgres@127.0.0.1:5455/agnes_bench .venv/bin/python -m scripts.eval.run_eval score-build --lock tests/fixtures/eval/outfitters_wide/protocol.stage1r.lock --graph-dsn-env GRAPH_DSN --out <results>/stage1r-graph-score
+```
+
+`load-build` checks the loaded graph against the build. When the resolver merged nodes during the load
+(`graph_auto_reconcile`), it reads the merge log, so `graph_merge_tools` must be on. Each type must then hold exactly
+the build's count less the nodes merged away, and no asker may see more than the build.
+
+### The next round: stage2 and a held-out company
+
+- **Stage2** (`protocol.stage2.lock`) is `protocol.lock` plus a pinned ontology, `ontology.stage2.yaml`. That's stage 1's
+  ontology with store sales and rating added, each with its fiscal year. A lock that pins an ontology builds with it
+  and makes no ontology call. Stage2 also pins `extraction_table_relationships: true`, so its build extracts with the
+  table-row relationships rule. The harness passes that to the product's `build_system_prompt`, because a build
+  doesn't read the server's switches. On a checkout without the rule the build refuses, and `--plan-only` prints
+  `table_relationships=on` and the rules' fingerprint. With the rule it estimates $10.61. Stage 1r stays as it is,
+  so its numbers stay comparable.
+- **The held-out company** (`tests/fixtures/eval/outfitters_wide_heldout/`) is the same generator and settings with
+  seed 20261114, version `outfitters-wide-2-seed20261114`. Like the first company, its documents are git-ignored, so
+  generate them before using its lock:
+
+```bash
+.venv/bin/python -m scripts.eval.wide_company generate --out tests/fixtures/eval/outfitters_wide_heldout --seed 20261114
+```
+
+Seeds 20261112 and 20261113 stop with "no case fits shape 8 in tier medium": the generator found no medium
+intersection case for them. 20261114 is the first seed after them that fits every case.
+
+Its `protocol.stage2.lock` pins the same ontology (a copy, `ontology.stage2.yaml`) and table-row relationships, so
+the two stage2 builds differ only in the company. Run each build on its own stack from its own worktree, because
+`load-build` adds to a graph and a stub stack's files live in the worktree.
+
 ## 2. The paid stack for arms A, B and C
 
 Load the key into a temporary file with `envtool copy`, start the stack, and delete the file once `up` returns:
@@ -92,6 +134,11 @@ env -u ANTHROPIC_BASE_URL bash scripts/bench_memory/stack.sh up --key-from <key 
 Loading takes a while and is free. It adds to whatever graph the stack already holds and never replaces it. So load a
 build only onto a stack whose database is fresh, and never use `stack.sh reset`, which drops a database other runs may
 share.
+
+A verified load writes `graph_load.json` into the stack's instance folder: the build it loaded, the resolver's merges,
+the names joined as written and the graph's counts. A graph arm accepts a graph with fewer nodes than the build only
+when that report is for the same build and the counts still match it, so load a resolved graph through `load-build`
+and leave it unchanged.
 
 **`stack.sh up` turns the graph off** every time it runs, while the loaded graph stays in Postgres. `answer` refuses a
 graph arm until the graph matches the pinned build again. Set `graph.enabled: true` through the admin config, as
@@ -164,9 +211,46 @@ scores only the new answers:
 
 - **Right values.** A hedged answer with the right value counts as honest-incomplete, not correct. The arms hedge at
   different rates, so the archive's notes also count right values whatever the hedge.
-- **Coverage.** The archive's `scripts/case_coverage.py` lists, for each case, how many of its required facts the
-  build holds and how many of its entities have split ids. That's how the cases split into the 19 the graph can answer
-  and the 11 it can't. Run it from the repository root with a scored `graded.jsonl` as its argument.
+- **Coverage.** `score-build`'s case completeness gives, for each case, how many of its required facts the build is
+  missing and how many of its entities have split ids. The 10 Nov notes split the cases into 19 and 11 by at most one
+  missing fact; 16 have none missing. The archive's `scripts/case_coverage.py` gives the same counts next to each arm's
+  result, with a scored `graded.jsonl` as its argument.
+
+## 6. False merges: the adversarial variant
+
+The default company holds no two different entities whose names collide under any resolution rule, so "0 false
+merges" on it proves nothing. The adversarial variant adds 24 pairs of different entities, three of each kind, with
+their documents. The kinds are:
+
+- two people with one initial and surname, both written in full;
+- the same, but one of the two is only ever written by initial;
+- two materials whose names are permutations of each other;
+- two products whose SKUs share their digits under different prefixes;
+- a supplier and a store with one core name;
+- a supplier's former name reused by a different supplier;
+- two suppliers whose names differ only by legal form;
+- two products that share an acronym, each in its own spec sheet.
+
+The truth tables keep each pair as two entities and list the pairs in `generated/truth/collisions.jsonl`. The default
+seed's files stay byte-identical. Generating the variant is free, and `outfitters_wide_adversarial/protocol.lock` pins
+it:
+
+```bash
+.venv/bin/python -m scripts.eval.wide_company generate --adversarial --out tests/fixtures/eval/outfitters_wide_adversarial
+```
+
+Building it is paid, so to measure a rule set for free, `false-merges` lays each rule's keys over every written form in
+the truth tables. With `--build`, it also replays the nodes and attributes of a saved build. It reports each rule's
+false merges, split into the planted pairs by kind and the other, unplanted pairs. A written form that two entities
+share, such as the acronyms, is left out and counted, since the node id itself merges those and no rule can split them.
+
+```bash
+.venv/bin/python -m scripts.eval.wide_company false-merges --lock tests/fixtures/eval/outfitters_wide_adversarial/protocol.lock --build tests/fixtures/eval/outfitters_wide/builds/stage1r
+```
+
+The strict-name, qualifier-order, initials and Identifying Attribute keys follow the definitions of entity resolution
+in [pull request 7212](https://github.com/keboola/agnes-the-ai-analyst/pull/7212). `initials` is the guarded rule, which joins an initial to a full name only when one full name holds it, and
+runs with the name-order keys it ships with. `initials_unguarded` joins every pair that shares an initial and surname.
 
 ## When things go wrong
 

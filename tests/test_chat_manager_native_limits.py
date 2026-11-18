@@ -76,7 +76,7 @@ def native_session(manager, monkeypatch):  # noqa: F811
         s = await manager.create_session(user_email="u@x", surface=Surface.WEB, agent_id="agent-1")
         ws = FakeWS()
         attach_task = asyncio.create_task(manager.attach(s.id, ws))
-        await _wait_until(lambda: s.id in manager._live)
+        await _wait_until(lambda: s.id in manager._live and manager._live[s.id].current_pump is not None)
         return s, attach_task
 
     s, attach_task = asyncio.run(_setup())

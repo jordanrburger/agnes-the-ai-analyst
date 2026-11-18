@@ -1988,7 +1988,7 @@ def _facts_pass_skipped(connection_id: str, pending: int) -> Optional[Dict[str, 
 def _facts_spend_cap() -> Dict[str, Any]:
     from connectors.sharepoint.facts_pass_limits import facts_spend_cap_state
 
-    return facts_spend_cap_state()
+    return facts_spend_cap_state(cached=True)
 
 
 def _facts_jobs_in_flight(connection_id: str) -> List[Dict[str, Any]]:
@@ -3378,12 +3378,13 @@ def _facts_transport_row(connection: Optional[Dict[str, Any]]) -> Dict[str, Any]
     field for what a given pass actually used.
     """
     from connectors.sharepoint.facts_extraction import resolve_transport
+    from connectors.sharepoint.facts_transport import default_transport
 
     transport, source = resolve_transport(connection)
     return _config_row(
         "Facts transport",
         ("extraction", "facts", "transport"),
-        default="sync",
+        default=default_transport(),
         value=transport,
         note=(
             f"resolved via {source} — the Anthropic Batches API has no Vertex equivalent, so a pass "

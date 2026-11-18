@@ -421,3 +421,31 @@ def test_judgement_counts_decisions_made_without_a_reviewer_apart(w):
             "rejected_auto": 1,
         }
     ]
+
+
+def test_interactive_only_leaves_scheduled_runs_and_notification_feeds_out_of_both_sides(w):
+    from src.corporate_memory.impact import compute_impact, node_impact
+
+    _seed_reporting(w)
+    w.conversation("s1", topic=1, succeeded=True, used_item=False)
+    w._exec(
+        "INSERT INTO agent_runs (id, agent_id, owner_user_id, trigger_kind, prompt, session_id, status, started_at) "
+        "VALUES ('run-s1', 'agent-1', 'owner-1', 'schedule', 'p', 's1', 'succeeded', :t)",
+        t=NOW - timedelta(days=2),
+    )
+    w.conversation("f1", topic=1, succeeded=True, used_item=True)
+    w._exec("UPDATE session_facets SET turn_count = 0 WHERE thread_id = 'f1'")
+
+    everything = compute_impact(days=14, now=NOW)
+    assert _by_node(everything["topics"])["bench questions"] == (2, 2, 3, 2)
+    assert everything["interactive_only"] is False
+
+    interactive = compute_impact(days=14, now=NOW, interactive_only=True)
+    assert _by_node(interactive["topics"]) == {"bench questions": (1, 1, 2, 1), "returns": (1, 0, 1, 0)}
+    assert interactive["comparison"]["unattributed_conversations"] == 3
+    assert interactive["interactive_only"] is True
+    chat = {c["corpus"]: c for c in interactive["corpora"]}["chat"]
+    assert chat["conversations_attributed"] == interactive["conversations_attributed"]
+    assert chat["attributed_success_rate"] == interactive["attributed_success_rate"]
+    nodes = node_impact(since=NOW - timedelta(days=14), until=NOW, interactive_only=True)
+    assert (nodes["bench questions"]["attributed"], nodes["bench questions"]["unattributed"]) == (1, 2)

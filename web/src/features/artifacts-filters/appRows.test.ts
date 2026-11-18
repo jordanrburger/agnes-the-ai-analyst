@@ -44,6 +44,7 @@ function app(over: Partial<DataAppRow> = {}): DataAppRow {
 const page = (id: string, updated: string, title = id): ArtifactRowData => ({
   id,
   title,
+  content_kind: 'document',
   updated_at: updated,
   created_at: updated,
 })
@@ -129,7 +130,7 @@ describe('visibleAsAdmin', () => {
 })
 
 describe('appInPlace', () => {
-  it('puts an app in My work for its owner and collaborators, and in Sent to me only when shared to you', () => {
+  it('puts an app in Mine for its owner and collaborators, and in Shared with me only when shared to you', () => {
     expect(appInPlace('mine', app(), 'dana')).toBe(true)
     expect(appInPlace('mine', app({ my_role: 'collaborator' }), 'olga')).toBe(true)
     expect(appInPlace('mine', app(), 'olga')).toBe(false)

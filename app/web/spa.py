@@ -54,7 +54,6 @@ from app.auth.provider_registry import provider_allowed
 from app.auth.super_admin import require_audit_log_access, require_super_admin, require_transcript_access
 from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
 from app.instance_config import (
-    feature_enabled_with_legacy,
     get_admin_apps_status_marks_enabled,
     get_agent_first_prompts_enabled,
     get_agent_profiles_enabled,
@@ -88,9 +87,11 @@ from app.instance_config import (
     get_studio_enabled,
     get_unsaved_changes_guard_enabled,
     get_watch_channel_edit_enabled,
+    graph_enabled,
 )
 from app.library_page import data_apps_nav_enabled
 from app.observability.metrics import PAGE_TEMPLATE_SCOPE_KEY
+from app.version import APP_VERSION
 from app.web.admin_nav import resolve_section_tabs
 from app.web.chrome_state import agent_panel_nav_enabled, computers_nav_enabled
 from app.web.csrf import get_or_mint_web_csrf, set_web_csrf_cookie
@@ -221,6 +222,12 @@ def _artifact_web_editor_available() -> bool:
     return _artifacts_available() and bool(switch_value("artifact_web_editor"))
 
 
+def _artifact_sheets_available() -> bool:
+    from app.switches import switch_value
+
+    return _artifacts_available() and bool(switch_value("artifact_sheets"))
+
+
 def _chat_channels_available() -> bool:
     from src.chat_channels.config import channels_enabled
     from src.repositories import use_pg
@@ -234,6 +241,15 @@ def _personal_agent_available(_request: Request, user: dict[str, Any] | None) ->
     if not isinstance(user, dict) or not _artifacts_available():
         return False
     return personal_agent_eligible(str(user["id"]))
+
+
+def _knowledge_repository_available(_request: Request, user: dict[str, Any] | None) -> bool:
+    from src.knowledge_repository import service, settings
+
+    if not isinstance(user, dict) or not settings.feature_enabled():
+        return False
+    user_id = str(user["id"])
+    return settings.in_rollout_audience(user_id) or service.own(user_id) is not None
 
 
 def _chat_page_available(request: Request, user: dict[str, Any] | None) -> bool:
@@ -317,6 +333,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "computers": computers_nav_enabled,
     "artifacts": _artifacts_available,
     "artifact_web_editor": _artifact_web_editor_available,
+    "artifact_sheets": _artifact_sheets_available,
     "store_moderation": get_store_moderation_enabled,
     "chat_user_memory": _chat_user_memory_available,
     "contribute_skill": get_contribute_skill_enabled,
@@ -348,6 +365,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
 }
 REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
     "chat": _chat_page_available,
+    "knowledge_repository": _knowledge_repository_available,
     "personal_artifact_agent": _personal_agent_available,
     "agent_workflows": lambda _request, user: workflows_available(user),
 }
@@ -358,6 +376,7 @@ NOT_FOUND_GUARDS: Final = frozenset(
         "knowledge_decisions",
         "agnes_features",
         "artifact_web_editor",
+        "artifact_sheets",
         "metric_governance",
         "company_decisions",
         "password_login",
@@ -821,6 +840,7 @@ class SpaRoute:
     public: bool = False
     session_only: bool = False
     redirect: str | None = None
+    switch: str | None = None
 
 
 _ROUTE_KEYS: Final = frozenset(
@@ -844,6 +864,7 @@ _ROUTE_KEYS: Final = frozenset(
         "public",
         "session_only",
         "redirect",
+        "switch",
     }
 )
 
@@ -1624,6 +1645,9 @@ def parse_spa_routes(data: dict[str, Any]) -> list[SpaRoute]:
         redirect = raw.get("redirect")
         if redirect is not None and type(redirect) is not str:
             raise ValueError(f"web/pages: {where}: redirect must be str or null")
+        switch = raw.get("switch")
+        if switch is not None and type(switch) is not str:
+            raise ValueError(f"web/pages: {where}: switch must be str or null")
         detail_back = raw.get("detail_back")
         if detail_back is not None and type(detail_back) is not str:
             raise ValueError(f"web/pages: {where}: detail_back must be str or null")
@@ -1651,6 +1675,7 @@ def parse_spa_routes(data: dict[str, Any]) -> list[SpaRoute]:
             public=_typed(raw, "public", bool, False, where),
             session_only=_typed(raw, "session_only", bool, False, where),
             redirect=redirect,
+            switch=switch,
         )
         if not route.path.startswith("/"):
             raise ValueError(f"web/pages: path must start with '/': {route.path!r}")
@@ -1662,6 +1687,11 @@ def parse_spa_routes(data: dict[str, Any]) -> list[SpaRoute]:
             raise ValueError(f"web/pages: unknown access {route.access!r} for {route.path}")
         if route.redirect is not None and route.redirect not in REDIRECTS:
             raise ValueError(f"web/pages: unknown redirect {route.redirect!r} for {route.path}")
+        if route.switch is not None and (_rollout_switch(route.switch) is None or (route.spa and not route.app_screen)):
+            raise ValueError(
+                f"web/pages: {where}: 'switch' names a rollout switch that turns a server page into this React "
+                f"page, so the route keeps 'spa': false, or that makes a React app screen full-screen: {route.path!r}"
+            )
         if route.requires not in REQUIRES:
             raise ValueError(f"web/pages: unknown requires {route.requires!r} for {route.path}")
         if route.requires != "admin" and not route.admin:
@@ -1763,27 +1793,6 @@ def _dev_server_base(dev_server: str) -> str | None:
 
 
 def _collect_css(manifest: Mapping[str, Any], key: str) -> list[str] | None:
-    """CSS hrefs for one manifest entry AND everything it (transitively) imports.
-
-    Vite only lists a stylesheet under the ``css`` key of the chunk it was
-    extracted from — a stylesheet several entries share (the design system's
-    compiled Tailwind bundle, imported by both ``main.tsx`` and the
-    ``deck-preview`` island) is hoisted onto its own shared chunk instead and
-    is reachable only by walking that chunk's own ``imports``. Reading only
-    the requested entry's own ``css`` silently drops every such shared
-    stylesheet: ``main.tsx`` has no ``css`` of its own (its static
-    ``import './styles.css'`` lands on the shared ``styles`` chunk instead,
-    since ``deck-preview`` imports the same file), so no SPA page or island
-    ever linked it — every ``@keboola/design`` component rendered with its
-    own layout classes (flex, items-center, sizing, spacing, its own
-    border/background) entirely missing from the page.
-
-    The walk is iterative with a visited set: a hand-edited or corrupted
-    manifest may hold a cyclic ``imports`` graph, or an acyclic chain deep
-    enough to exhaust the recursion limit, and either must take the fail-soft
-    path rather than raise on every request. Order is depth-first, imports
-    before the importing chunk's own sheets.
-    """
     collected: list[str] = []
     seen = {key}
     # (chunk key, index of the next import to visit)
@@ -1878,69 +1887,6 @@ def asset_tags(manifest: dict[str, Any] | None, dev_server: str | None = None) -
     return tags
 
 
-# Widget islands (ADR-FE-7): React widgets mounted into pages that are still
-# Jinja. An entry not listed here cannot be emitted — the list is the
-# registry, and `tests/test_spa_islands.py` holds it to the Vite inputs.
-ISLAND_ENTRIES: Final = frozenset(
-    {
-        "src/islands/deck-preview/main.tsx",
-        "src/islands/share-request-review/main.tsx",
-        "src/islands/share-dialog/main.tsx",
-        "src/islands/agent-avatar/main.ts",
-        "src/islands/thinking-orb/main.tsx",
-        "src/islands/ask-anywhere/main.ts",
-        "src/islands/decision-panel/main.tsx",
-        "src/islands/transcript-items/main.tsx",
-        "src/islands/run-cards/main.tsx",
-        "src/islands/space-map/main.tsx",
-        "src/islands/page-map/main.tsx",
-    }
-)
-
-
-def island_tags(entry: str) -> Markup:
-    """Tags that load one island's bundle into a Jinja page — or nothing.
-
-    Unlike ``asset_tags`` a missing build is silent on the page: the host
-    page owns its fallback (ADR-FE-7 rule 4), and a missing-build banner in
-    the middle of a working legacy page would be the bigger regression.
-    """
-    if entry not in ISLAND_ENTRIES:
-        raise ValueError(f"not a registered island entry: {entry!r}")
-    tokens = brand_tokens_css()
-    style = Markup(f"<style data-agnes-island-tokens>{tokens}</style>") if tokens else Markup("")
-    dev_server = dev_server_from_env()
-    if dev_server:
-        base = _dev_server_base(dev_server)
-        if base is not None:
-            # A page may carry the shell's preamble already; injecting the
-            # refresh runtime twice is harmless, loading @vite/client twice is not.
-            return style + Markup(
-                '<script type="module">'
-                "if(!window.__vite_plugin_react_preamble_installed__){"
-                f"const m=await import('{base}@react-refresh');"
-                "m.default.injectIntoGlobalHook(window);"
-                "window.$RefreshReg$=()=>{};window.$RefreshSig$=()=>(t)=>t;"
-                "window.__vite_plugin_react_preamble_installed__=true;}"
-                "</script>"
-                f'<script type="module" src="{base}@vite/client"></script>'
-                f'<script type="module" src="{base}{escape(entry)}"></script>'
-            )
-    tags = _entry_tags(read_manifest() or {}, entry)
-    if tags is None:
-        log.warning("SPA island bundle missing: no usable %s in %s", entry, MANIFEST_PATH)
-        return Markup("")
-    return style + tags
-
-
-# Registered here, not in app.web.router: this module already imports
-# `templates` from there (see the module docstring/import above), so router.py
-# importing `island_tags` back would cycle — app.web.spa would be mid-import
-# the moment router.py reached that line. Registering on the same `templates`
-# object from this side keeps the dependency one-directional.
-templates.env.globals["spa_island_tags"] = island_tags
-
-
 def literal_siblings(app_routes: Iterable[Any], template: str, listed: Iterable[str] = ()) -> list[str]:
     """Literal GET paths the server answers that `template` would also match.
 
@@ -1958,6 +1904,27 @@ def literal_siblings(app_routes: Iterable[Any], template: str, listed: Iterable[
     return sorted(path for path in served.union(listed) if regex.fullmatch(path))
 
 
+def _rollout_switch(name: str) -> str | None:
+    from app.switches import get_switch
+
+    try:
+        return name if get_switch(name).purpose == "rollout" else None
+    except KeyError:
+        return None
+
+
+def switched_on(route: SpaRoute) -> bool:
+    if route.switch is None:
+        return False
+    from app.switches import switch_value
+
+    return bool(switch_value(route.switch))
+
+
+def app_screen(route: SpaRoute) -> bool:
+    return route.app_screen and (route.switch is None or switched_on(route))
+
+
 def literal_siblings_map(app: Any, routes: Iterable[SpaRoute]) -> dict[str, list[str]]:
     app_routes = app.router.routes
     param_paths = tuple(r.path for r in routes if "{" in r.path)
@@ -1971,7 +1938,7 @@ def literal_siblings_map(app: Any, routes: Iterable[SpaRoute]) -> dict[str, list
 
 
 def _route_entry(route: SpaRoute, siblings: Mapping[str, list[str]]) -> dict[str, Any]:
-    entry: dict[str, Any] = {"path": route.path, "spa": route.spa, "chrome": route.chrome}
+    entry: dict[str, Any] = {"path": route.path, "spa": route.spa or switched_on(route), "chrome": route.chrome}
     if route.title:
         entry["title"] = route.title
     if route.sheet:
@@ -1989,7 +1956,7 @@ def _route_entry(route: SpaRoute, siblings: Mapping[str, list[str]]) -> dict[str
         entry["detail_back"] = detail_back(route.detail_back, "/library", "Library")
     if route.spa and route.stylesheets:
         entry["stylesheets"] = [static_url(sheet) for sheet in route.stylesheets]
-    if route.app_screen:
+    if app_screen(route):
         entry["app_screen"] = True
     for key in ("guard", "access", "entity", "redirect"):
         if getattr(route, key):
@@ -2157,12 +2124,14 @@ def build_bootstrap(
         "route": route.path,
         "routes": [_route_entry(r, siblings or {}) for r in listed_routes(routes, route, raw_user, request)],
         "flags": client_flags(request, raw_user),
+        "version": APP_VERSION,
     }
     from app.chat.config import foundation_mcp_enabled
     from app.chat.copilot_background_runs import enabled as background_runs_enabled
     from app.chat.copilot_policy import copilot_enabled
     from app.chat.early_admission import enabled as early_admission_enabled
     from app.switches import switch_value
+    from src.agent_chat_setup.switch import available as agent_chat_setup_available
     from src.repositories import use_pg
 
     chat_config = getattr(request.app.state, "chat_config", None) if request is not None else None
@@ -2188,6 +2157,7 @@ def build_bootstrap(
         "agent_first_prompts": get_agent_first_prompts_enabled(),
         "simple_agents_list": get_simple_agents_list_enabled(),
         "compact_agent_panel": get_compact_agent_panel_enabled(),
+        "agent_chat_setup": agent_chat_setup_available(),
         "mcp_display_names": bool(switch_value("mcp_display_names")),
         "sharepoint_parent_scope_proposal": bool(switch_value("sharepoint_parent_scope_proposal")),
         "quick_search": bool(switch_value("quick_search")),
@@ -2197,6 +2167,8 @@ def build_bootstrap(
         "data_app_service_identity": bool(switch_value("data_app_service_identity")),
         "claude_enterprise_analytics": bool(switch_value("claude_enterprise_analytics")),
         "owned_groups": bool(switch_value("owned_groups")),
+        "synced_row_rules": bool(switch_value("synced_row_rules")),
+        "sharepoint_site_registration": bool(switch_value("sharepoint_site_registration")),
     }
     if any(switches.values()):
         bootstrap["switches"] = switches
@@ -2208,7 +2180,7 @@ def build_bootstrap(
         bootstrap["not_found"] = True
     if get_news_enabled():
         bootstrap["news"] = True
-    if _graph_enabled():
+    if graph_enabled():
         bootstrap["graph"] = True
     if _quiet_telemetry_enabled():
         bootstrap["quiet_telemetry"] = True
@@ -2240,6 +2212,7 @@ def _home_features() -> dict[str, bool]:
         "artifacts": safe(_artifacts_available),
         "agents": safe(get_agent_profiles_enabled),
         "guided_add": safe(_home_guided_add_enabled),
+        "monitored_indicators": safe(_home_monitoring_enabled),
     }
 
 
@@ -2247,6 +2220,12 @@ def _home_guided_add_enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("home_numbers_guided_add"))
+
+
+def _home_monitoring_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("monitored_indicators"))
 
 
 def _memory_review_roles(user: dict[str, Any]) -> dict[str, Any]:
@@ -2284,10 +2263,6 @@ def _memory_review_roles(user: dict[str, Any]) -> dict[str, Any]:
         if switch_value("session_analysis_skill_apply"):
             roles["skill_apply"] = True
     return roles
-
-
-def _graph_enabled() -> bool:
-    return feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False)
 
 
 def _quiet_telemetry_enabled() -> bool:
@@ -2356,8 +2331,18 @@ def _editor_assistant_settings() -> dict[str, bool]:
     return {"enabled": True, "configured": llm_configured(), "max_document_chars": MAX_DOCUMENT_CHARS}
 
 
+def _sheet_engine_version() -> str:
+    from app.switches import switch_value
+
+    if not bool(switch_value("artifact_sheets")):
+        return ""
+    from src.artifacts.sheets.engine import ENGINE_VERSION
+
+    return ENGINE_VERSION
+
+
 def _artifact_settings() -> dict[str, Any]:
-    from app.instance_config import artifacts_config, artifacts_origin
+    from app.instance_config import artifacts_config, artifacts_origin, get_artifact_viewer_enabled
     from app.switches import switch_value
     from src.artifacts.spaces import reader_enabled
 
@@ -2367,6 +2352,8 @@ def _artifact_settings() -> dict[str, Any]:
         "confluence_import_enabled": bool(switch_value("confluence_import")),
         "web_editor": bool(switch_value("artifact_web_editor")),
         "editor_assistant": _editor_assistant_settings(),
+        "sheets": bool(switch_value("artifact_sheets")),
+        "sheet_engine_version": _sheet_engine_version(),
         "edit_prompt": EDIT_PROMPT_TEMPLATE,
         "static_previews": bool(switch_value("artifact_static_previews")),
         "public_links": cfg.get("external_access") != "deny",
@@ -2374,6 +2361,7 @@ def _artifact_settings() -> dict[str, Any]:
         "host": cfg.get("host") or None,
         "origin": artifacts_origin(str(cfg.get("host") or "")) or None,
         "apps": get_artifacts_apps_merged_enabled() and data_apps_nav_enabled(),
+        "viewer": get_artifact_viewer_enabled(),
         "metric_governance": get_metric_governance_enabled(),
     }
 
@@ -2442,7 +2430,7 @@ def render_shell(
             spa_stylesheets=list(route.stylesheets),
             spa_sheet=route.sheet,
             spa_full_width=route.full_width or chrome != route.chrome or full_width_under_knowledge(route.path),
-            spa_app_screen=route.app_screen,
+            spa_app_screen=app_screen(route),
             spa_bootstrap_json=bootstrap_json(
                 build_bootstrap(
                     user,
@@ -2547,7 +2535,14 @@ def match_spa_route(path: str) -> tuple[SpaRoute, dict[str, str]] | None:
         regex, convertors = _compiled_path(route.path)
         match = regex.match(path)
         if match:
-            return route, {k: convertors[k].convert(v) for k, v in match.groupdict().items()}
+            params = {k: convertors[k].convert(v) for k, v in match.groupdict().items()}
+            if is_splat(route.path) and not params[_SPLAT_PARAM]:
+                parent = route.path[: -len(_SPLAT)]
+                index = next((r for r in candidates if r.path == parent), None)
+                if index is None:
+                    continue
+                return index, {k: v for k, v in params.items() if k != _SPLAT_PARAM}
+            return route, params
     return None
 
 
@@ -2615,6 +2610,9 @@ async def spa_catch_all(
     matched = match_spa_route(path)
     if matched is not None:
         route, path_params = matched
+        if path != "/" and path.endswith("/") and not is_splat(route.path):
+            query = request.url.query
+            return RedirectResponse(path.rstrip("/") + (f"?{query}" if query else ""), status_code=308)
         request.scope[PAGE_TEMPLATE_SCOPE_KEY] = route.path
         request.scope["path_params"] = path_params
         if user is None and not (route.public or route.session_only):

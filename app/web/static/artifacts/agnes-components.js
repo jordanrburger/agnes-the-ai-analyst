@@ -277,6 +277,31 @@
     };
   }
 
+  function datasetResult(name) {
+    var value;
+    try {
+      value = window.Agnes && typeof window.Agnes.dataset === "function" ? window.Agnes.dataset(name) : undefined;
+    } catch (err) {
+      value = undefined;
+    }
+    if (!Array.isArray(value)) {
+      return { ok: false, columns: [], rows: [], truncated: false, verification: null, refreshedAt: null, reason: "Dataset " + name + " is not available" };
+    }
+    var columns = [];
+    value.forEach(function (row) {
+      if (row && typeof row === "object" && !Array.isArray(row)) {
+        Object.keys(row).forEach(function (key) { if (columns.indexOf(key) < 0) { columns.push(key); } });
+      }
+    });
+    var rows = value.map(function (row) {
+      return columns.map(function (column) {
+        var cell = row && typeof row === "object" ? row[column] : undefined;
+        return cell === undefined ? null : cell;
+      });
+    });
+    return { ok: true, columns: columns, rows: rows, truncated: false, verification: null, refreshedAt: null, reason: null };
+  }
+
   function titleCase(dim) {
     var text = String(dim).replace(/[_-]+/g, " ").trim();
     return text.charAt(0).toUpperCase() + text.slice(1);
@@ -532,6 +557,18 @@
         var self = this;
         var ticket = (this._ticket || 0) + 1;
         this._ticket = ticket;
+        var dataset = attr(this, "data").slice(0, 64);
+        if (dataset) {
+          var staticResults = [datasetResult(dataset)];
+          this._rendered = true;
+          this._results = staticResults;
+          this._waitingKey = null;
+          this._shownKey = "";
+          this._shownSelection = null;
+          this.removeAttribute("aria-busy");
+          draw(this, staticResults);
+          return;
+        }
         var boundQuery = attr(this, "query").slice(0, 64);
         if (boundQuery) { this.setAttribute("data-agnes-query", boundQuery); }
         var raw = this._selection

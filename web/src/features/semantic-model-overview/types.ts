@@ -41,3 +41,10 @@ export interface OverviewRow {
 }
 
 export type PendingAction = 'detach' | 'reattach' | null
+
+export type DatasetTable = NonNullable<SemanticModelOverview['datasets'][number]['table']>
+
+export interface DatasetLinkActions {
+  link: (dataset: string) => void
+  unlink: (dataset: string) => void
+}

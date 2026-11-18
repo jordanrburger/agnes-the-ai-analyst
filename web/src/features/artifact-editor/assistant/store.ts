@@ -209,6 +209,7 @@ export interface AssistantState {
   failure: AssistantFailure | null
   comment: SentComment | null
   viaComment: boolean
+  commentId: string | null
   slides: SlidesProposal | null
   appliedSlides: boolean
   appliedSummary: boolean
@@ -243,6 +244,7 @@ const IDLE: AssistantState = {
   failure: null,
   comment: null,
   viaComment: false,
+  commentId: null,
   slides: null,
   appliedSlides: false,
   appliedSummary: false,
@@ -286,6 +288,7 @@ export interface AssistantStore {
   sendDiagram: (ctx: EditorSlotContext, input: { message?: string }) => void
   askDiagramAgain: (ctx: EditorSlotContext) => void
   askAgain: (ctx: EditorSlotContext) => void
+  canRetry: () => boolean
   sendRouted: (ctx: EditorSlotContext, input: { message: string; onRefused?: () => void }) => void
   insertBelow: (ctx: EditorSlotContext) => void
   transacted: (transaction: Transaction) => void
@@ -594,7 +597,13 @@ function create(): AssistantStore {
     controller = null
   }
 
-  const fail = (failure: AssistantFailure) => set({ ...IDLE, phase: 'failed', failure })
+  const fail = (failure: AssistantFailure) =>
+    set({
+      ...IDLE,
+      phase: 'failed',
+      failure,
+      commentId: state.phase === 'pending' ? state.commentId : null,
+    })
 
   interface EditContext {
     outline: Outline
@@ -652,6 +661,7 @@ function create(): AssistantStore {
   let pendingDiagram: PendingDiagram | null = null
   let lastDiagram: { instruction: string; selection: string } | null = null
   let lastRouted: string | null = null
+  let retryKind: 'routed' | 'diagram' | null = null
   let restoreOnCancel: { id: string; restore: () => void } | null = null
   let heldDiagram: PendingDiagram | null = null
   let holdsDiagram = false
@@ -1198,7 +1208,7 @@ function create(): AssistantStore {
     clearEdit(editor)
     editor.view.focus()
     report(ctx, state.turnId, 'accepted')
-    set({ ...IDLE, phase: 'applied', appliedEdit: true })
+    set({ ...IDLE, phase: 'applied', appliedEdit: true, commentId: state.commentId })
     toast.success('Changes applied. Undo reverts all of them at once.')
   }
 
@@ -1217,7 +1227,7 @@ function create(): AssistantStore {
     }
     editor.view.focus()
     report(ctx, state.turnId, 'accepted')
-    set({ ...IDLE, phase: 'applied', appliedInsert: true })
+    set({ ...IDLE, phase: 'applied', appliedInsert: true, commentId: state.commentId })
     toast.success('Added. Undo removes it.')
   }
 
@@ -1234,6 +1244,7 @@ function create(): AssistantStore {
     holdPrevious(keep)
     pendingDiagram = data
     lastDiagram = { instruction, selection }
+    retryKind = 'diagram'
     abort()
     controller = new AbortController()
     const mine = controller
@@ -1353,6 +1364,7 @@ function create(): AssistantStore {
     input: { message: string; onRefused?: () => void },
   ) => {
     if (state.phase === 'pending') return
+    retryKind = null
     const message = input.message.trim()
     if (!message) return
     if (Array.from(message).length > MAX_INSTRUCTION_CHARS) {
@@ -1388,6 +1400,7 @@ function create(): AssistantStore {
     }
     lastRouted = message
     lastDiagram = null
+    retryKind = 'routed'
     const routed: Routed = {
       snapshot,
       edit: outline
@@ -1693,6 +1706,7 @@ function create(): AssistantStore {
       failure: null,
       answer: null,
       viaComment: t.commentId !== null,
+      commentId: t.commentId,
     })
     const history = follow || seed ? fitHistory(t.turns) : []
     const request = comment
@@ -1803,6 +1817,7 @@ function create(): AssistantStore {
             reply: turn.reply,
             comment: sentComment ?? null,
             viaComment: Boolean(comment),
+            commentId: t.commentId,
           })
           return
         }
@@ -1826,6 +1841,7 @@ function create(): AssistantStore {
           reply: turn.reply,
           comment: sentComment ?? null,
           viaComment: t.commentId !== null,
+          commentId: t.commentId,
           proposal: markdown,
           canApply: fits,
           canInsertBelow: !fits,
@@ -1894,7 +1910,7 @@ function create(): AssistantStore {
     thread = null
     clearTarget(editor)
     editor.view.focus()
-    set({ ...IDLE, phase: 'applied', appliedInsert: true })
+    set({ ...IDLE, phase: 'applied', appliedInsert: true, commentId: state.commentId })
     toast.success(
       mode === 'below'
         ? 'Added below the selection. Undo removes it.'
@@ -1908,6 +1924,7 @@ function create(): AssistantStore {
     const previous = lastRewrite
     if (state.phase === 'pending' || !previous || !target || rewriteStatus(editor) !== 'edited')
       return
+    retryKind = null
     if (ctx.getReadiness() !== 'ready') {
       set({ ...state, failure: { message: WAIT_SAVING, tone: 'warn' } })
       return
@@ -1938,8 +1955,17 @@ function create(): AssistantStore {
         listeners.delete(listener)
       }
     },
-    send: (ctx, input) => ask(ctx, input, false),
-    followUp: (ctx, input) => ask(ctx, input, true),
+    send: (ctx, input) => {
+      if (state.phase === 'pending') return
+      retryKind = null
+      ask(ctx, input, false)
+    },
+    followUp: (ctx, input) => {
+      if (state.phase === 'pending') return
+      retryKind = null
+      ask(ctx, input, true)
+    },
+    canRetry: () => state.phase === 'failed' && retryKind !== null,
     canFollowUp,
     observeSelection: (editor, reading) => {
       if (!thread) return
@@ -1958,6 +1984,7 @@ function create(): AssistantStore {
     },
     afterPublish: (ctx) => {
       abort()
+      retryKind = null
       restoreOnCancel = null
       clearAll(ctx.editor)
       log = []
@@ -1969,6 +1996,7 @@ function create(): AssistantStore {
       void startLoad(ctx, true).catch(() => undefined)
     },
     newConversation: async (ctx) => {
+      retryKind = null
       let cleared: number
       try {
         cleared = (await ctx.api.clearAssistChat(ctx.workingCopyId)).generation
@@ -2023,6 +2051,7 @@ function create(): AssistantStore {
     },
     sendSlides: (ctx) => {
       if (state.phase === 'pending') return
+      retryKind = null
       lastAsked = 'Split into slides'
       if (ctx.getReadiness() !== 'ready') {
         fail({
@@ -2125,6 +2154,7 @@ function create(): AssistantStore {
     },
     sendSummary: (ctx) => {
       if (state.phase === 'pending') return
+      retryKind = null
       lastAsked = SUMMARY_LABEL
       if (ctx.getReadiness() !== 'ready') {
         fail({
@@ -2151,6 +2181,8 @@ function create(): AssistantStore {
       runSummary(ctx, data, null, null)
     },
     followUpSummary: (ctx, input) => {
+      if (state.phase === 'pending') return
+      retryKind = null
       const message = input.message?.trim()
       const data = pendingSummary
       if (!message || !data || state.phase !== 'summary' || !state.canApply) return
@@ -2177,6 +2209,7 @@ function create(): AssistantStore {
     },
     sendDiagram: (ctx, input) => {
       if (state.phase === 'pending') return
+      retryKind = null
       if (ctx.getReadiness() !== 'ready') {
         fail({
           message: 'Wait until the document has finished saving, then ask again.',
@@ -2289,8 +2322,9 @@ function create(): AssistantStore {
         }
         report(ctx, state.turnId, 'accepted')
         const viaComment = state.viaComment
+        const commentId = state.commentId
         thread = null
-        set({ ...IDLE, phase: 'applied', viaComment })
+        set({ ...IDLE, phase: 'applied', viaComment, commentId })
         toast.success('Applied. Undo brings the original text back.')
         return
       }
@@ -2320,6 +2354,7 @@ function create(): AssistantStore {
       set({ ...IDLE, phase: 'dropped', failure: { message, tone: 'warn' } })
     },
     reset: (editor) => {
+      retryKind = null
       log = []
       chatGen = null
       bumpEpoch()

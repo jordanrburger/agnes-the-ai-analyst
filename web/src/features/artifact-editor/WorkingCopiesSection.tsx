@@ -1,8 +1,9 @@
-import { Button } from '@keboola/design'
+import { Button, Popover } from '@keboola/design'
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
-import { ListRow, ListSearch } from '../../patterns'
+import { ListRow, ListSearch, StatusMark } from '../../patterns'
+import { formatNumber } from '../../patterns/numberFormat'
 import { relativeAgo } from '../../patterns/moment'
 import { ConfirmAction } from '../../patterns/ConfirmAction'
 import { matchesAllTerms, QUICK_FILTER_THRESHOLD } from '../../patterns/quickFilter'
@@ -80,11 +81,18 @@ export function unpublishedArtifactIds(
   return ids
 }
 
-export function WorkingCopiesSection({ client }: { client: ApiClient }) {
+export function WorkingCopiesSection({
+  client,
+  compact = false,
+}: {
+  client: ApiClient
+  compact?: boolean
+}) {
   const api = useMemo(() => editorApi(client), [client])
   const queryClient = useQueryClient()
   const [asking, setAsking] = useState<WorkingCopySummary | null>(null)
   const [showAll, setShowAll] = useState(false)
+  const [expanded, setExpanded] = useState(false)
   const [term, setTerm] = useState('')
   const list = useMyWorkingCopies(client)
   const remove = useMutation({
@@ -104,22 +112,8 @@ export function WorkingCopiesSection({ client }: { client: ApiClient }) {
     ? all.filter((row) => matchesAllTerms(row.title || 'Untitled document', term))
     : all
   const shown = showAll || filtering ? rows : rows.slice(0, VISIBLE)
-  return (
-    <section
-      aria-labelledby="working-copies-heading"
-      style={{
-        margin: '0 0 16px',
-        padding: '12px 16px',
-        borderRadius: 'var(--ds-radius-md)',
-        background: 'var(--ds-surface-sunken)',
-      }}
-    >
-      <h2 id="working-copies-heading" style={{ margin: 0, fontSize: 15, fontWeight: 600 }}>
-        Open in the editor, not published
-      </h2>
-      <p style={{ margin: '2px 0 8px', fontSize: 13, color: 'var(--ds-text-muted)' }}>
-        Changes you made in the editor. Nobody else sees them until you publish.
-      </p>
+  const listBody = (
+    <div id="working-copies-list" hidden={!expanded && !compact} style={{ padding: '4px 0 6px' }}>
       {(all.length > QUICK_FILTER_THRESHOLD || list.hasNextPage) && (
         <div style={{ margin: '0 0 8px' }}>
           <ListSearch
@@ -196,17 +190,90 @@ export function WorkingCopiesSection({ client }: { client: ApiClient }) {
           {showAll ? 'Show fewer' : `Show all ${rows.length}`}
         </Button>
       )}
-      <ConfirmAction
-        open={asking !== null}
-        title="Discard this working copy?"
-        body={discardBody(asking?.pending_pages ?? 0)}
-        confirmLabel="Discard"
-        busyLabel="Discarding…"
-        busy={remove.isPending}
-        error={remove.isError ? readableError(remove.error, 'Could not discard it') : undefined}
-        onCancel={() => setAsking(null)}
-        onConfirm={() => asking && remove.mutate(asking.id)}
-      />
+    </div>
+  )
+  const confirmDiscard = (
+    <ConfirmAction
+      open={asking !== null}
+      title="Discard your unpublished changes?"
+      body={discardBody(asking?.pending_pages ?? 0)}
+      confirmLabel="Discard"
+      busyLabel="Discarding…"
+      busy={remove.isPending}
+      error={remove.isError ? readableError(remove.error, 'Could not discard it') : undefined}
+      onCancel={() => setAsking(null)}
+      onConfirm={() => asking && remove.mutate(asking.id)}
+    />
+  )
+  if (compact)
+    return (
+      <>
+        <Popover>
+          <Popover.Trigger asChild>
+            <Button type="button" variant="secondary" size="small">
+              <StatusMark
+                tone="unpublished"
+                label={`${formatNumber(all.length)}${list.hasNextPage ? '+' : ''} unpublished`}
+              />
+            </Button>
+          </Popover.Trigger>
+          <Popover.Content align="end" collisionPadding={16} className="tw:w-96">
+            <h2 id="working-copies-heading" style={{ margin: 0, fontSize: 14, fontWeight: 600 }}>
+              Unpublished changes
+            </h2>
+            <p style={{ margin: '2px 0 8px', fontSize: 13, color: 'var(--ds-text-muted)' }}>
+              Made in the editor. Only you see them until you publish.
+            </p>
+            {listBody}
+          </Popover.Content>
+        </Popover>
+        {confirmDiscard}
+      </>
+    )
+  return (
+    <section
+      aria-labelledby="working-copies-heading"
+      style={{
+        margin: '0 0 16px',
+        padding: '6px 8px 6px 16px',
+        borderRadius: 'var(--ds-radius-md)',
+        background: 'var(--ds-surface-sunken)',
+      }}
+    >
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+        <h2
+          id="working-copies-heading"
+          style={{ margin: 0, fontSize: 14, fontWeight: 600, whiteSpace: 'nowrap' }}
+        >
+          Unpublished changes
+        </h2>
+        <span
+          style={{
+            flex: '1 1 auto',
+            minWidth: 0,
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+            fontSize: 13,
+            color: 'var(--ds-text-muted)',
+          }}
+        >
+          {`${expanded ? 'Made in the editor. Only you see them until you publish.' : `${all.length}${list.hasNextPage ? '+' : ''} in the editor: ${all.map((row) => (row.access_lost ? 'an artifact you can no longer open' : row.title || 'Untitled document')).join(', ')}`}`}
+        </span>
+        <Button
+          type="button"
+          variant="invisible"
+          size="small"
+          aria-expanded={expanded}
+          aria-controls="working-copies-list"
+          aria-label={expanded ? 'Hide unpublished changes' : 'Show unpublished changes'}
+          onClick={() => setExpanded((v) => !v)}
+        >
+          {expanded ? 'Hide' : 'Show'}
+        </Button>
+      </div>
+      {listBody}
+      {confirmDiscard}
     </section>
   )
 }

@@ -569,6 +569,7 @@ auth:
 #   trust_upstream_approval: false  # apply a Keboola Kai note the project already approved, no person
 #   settle_unproven: false        # under auto: close already-known items, redraft checks that fail both arms once
 #   check_fair_scoring: false     # flag give-away checks; reliable neighbours fail a proposal only by the margin
+#   keep_unchanged_capture: false   # keep captured lessons when an unchanged conversation is read again
 
 # company_decisions:
 #   enabled: false
@@ -1772,6 +1773,7 @@ extraction:
   # 429 budget stops a run the same way, as `"throttled"`.) The job's own
   # lease is derived from this value plus a margin.
   timeout_s: 3600
+  folder_reindex_timeout_s: 900
   # Built-in crawler tuning.
   crawler:
     # Per-file size cap in MB; larger files are skipped AND counted in the
@@ -1972,8 +1974,9 @@ extraction:
     max_documents_per_pass: 1000
     # Daily spend cap across every connection, in US dollars per UTC day. Used
     # only while `spend_cap_enabled` is on (the extraction_facts_spend_cap
-    # switch); on with no amount caps nothing.
-    # spend_cap_enabled: false
+    # switch), on by default; with no amount the cap is 50 US dollars, 0 caps
+    # nothing.
+    # spend_cap_enabled: true
     # daily_spend_cap_usd: 50
 
     # Let fact extraction run WHILE a crawl is still going, without an
@@ -2115,19 +2118,6 @@ extraction:
     # extraction/facts-config or `agnes admin sharepoint facts-config
     # --vertex-region`.
     vertex_region: ""
-    # Which API carries each document's extraction call. `sync` (default)
-    # is the synchronous Messages API, bound by the model account's
-    # tokens-per-minute limit — measured on a live instance at ~13k input +
-    # ~4.3k output tokens/document, a 285 documents/min pace needs ~1.2M
-    # output tokens/min, above what most accounts allow. `batch` uses the
-    # Anthropic Batches API instead: no per-minute ceiling and 50% the
-    # price, at the cost of latency (usually under an hour, up to 24h per
-    # batch) — the right trade for a bulk pass over an existing corpus, the
-    # wrong one for "extract this one document now". A batch-mode pass is
-    # resumable: a batch still in flight when the run's deadline expires
-    # stays recorded in the per-connection state file, and the NEXT pass
-    # collects it before submitting anything new.
-    transport: sync
     # Documents per Batches-API submission. Hard-capped at the API's own
     # per-batch ceilings (100,000 requests, 256 MB payload) regardless of
     # this value.
@@ -2689,6 +2679,19 @@ studio:
 #     max_link_rewrite_bytes: 2097152
 #     max_concurrent_imports: 4
 #     max_pages_per_new_document: 30
+#     # Sheets (docs/artifacts.md -> limits). Every calculation runs in its own
+#     # child process held to sheet_calc_seconds and sheet_calc_memory_mb;
+#     # sheet_calc_concurrency x sheet_calc_memory_mb per server process must
+#     # fit the container next to Agnes.
+#     max_sheet_cells: 100000
+#     max_sheet_tabs: 50
+#     max_sheet_import_bytes: 10485760
+#     max_sheet_unpacked_bytes: 52428800
+#     max_sheet_workbook_bytes: 8388608
+#     max_sheet_diff_bytes: 262144
+#     sheet_calc_seconds: 5
+#     sheet_calc_memory_mb: 512
+#     sheet_calc_concurrency: 2
 #   design_systems:
 #     max_bundle_bytes: 2097152
 #     max_per_owner: 20
@@ -2702,8 +2705,6 @@ studio:
 #     max_guidance_bytes: 262144
 #     max_palette: 12
 #     max_description_chars: 500
-#     max_font_links: 4
-#     font_hosts: [fonts.googleapis.com]
 
 
 # --- SharePoint Graph change-notification SUBSCRIPTIONS ---------------------

@@ -16,6 +16,7 @@ from scripts.eval.checks import judge_prompt_sha256
 from scripts.eval.corpus_helpers.vocab import slugify
 from scripts.eval.lock import Lock, write_lock
 from scripts.eval.wide_company.cases import TIERS, select_cases
+from scripts.eval.wide_company.collisions import plant_collisions, write_collisions
 from scripts.eval.wide_company.documents import Rendered, entity_terms, render_documents, value_forms
 from scripts.eval.wide_company.shapes import LIST_CAP, SHAPES
 from scripts.eval.wide_company.world import SEED, Fact, World, build_world, write_truth
@@ -24,6 +25,7 @@ GENERATED = "generated"
 DOCUMENTS_DIR = f"{GENERATED}/documents"
 LOCK_NAME = "protocol.lock"
 VERSION = "outfitters-wide-2"
+ADVERSARIAL_VERSION = f"{VERSION}-adversarial"
 EXTRACTION_TABLE_PARTS = {"max_rows": 50, "max_chars": 10000}
 ANSWER_TIME_LIMIT_S = 900
 TEST_B_THRESHOLDS = {"yes_gap": 0.15, "no_below": 0.20, "room_check": 0.70, "narrow_guard": 0.10}
@@ -118,11 +120,11 @@ def _shapes_rows() -> list[dict[str, Any]]:
     return [{"shape": s.number, "name": s.name, "question_shape": s.description} for s in SHAPES.values()]
 
 
-def _lock_settings() -> dict[str, Any]:
+def _lock_settings(version: str) -> dict[str, Any]:
     thresholds = {k: v for k, v in LOCK_SETTINGS["thresholds"].items() if k != "test_bars"}
     return {
         **LOCK_SETTINGS,
-        "version": VERSION,
+        "version": version,
         "answer_time_limit_s": ANSWER_TIME_LIMIT_S,
         "thresholds": {**thresholds, "test_b": TEST_B_THRESHOLDS},
         "estimate": {**LOCK_SETTINGS["estimate"], **SCORE_ESTIMATE},
@@ -130,13 +132,18 @@ def _lock_settings() -> dict[str, Any]:
     }
 
 
-def write_fixture(out: Path, seed: int = SEED) -> Lock:
+def write_fixture(out: Path, seed: int = SEED, *, adversarial: bool = False) -> Lock:
     world = build_world(seed)
+    collisions = plant_collisions(world, seed) if adversarial else []
     documents = render_documents(world)
     cases, evidence = select_cases(world, documents, seed)
     out.mkdir(parents=True, exist_ok=True)
     _write_documents(out, documents)
+    if (out / LOCK_FILES["truth"]).exists():
+        shutil.rmtree(out / LOCK_FILES["truth"])
     write_truth(world, out / LOCK_FILES["truth"])
+    if adversarial:
+        write_collisions(collisions, out / LOCK_FILES["truth"])
     facts = _fact_rows(world, documents)
     _write_jsonl(out / LOCK_FILES["facts"], facts)
     (out / LOCK_FILES["split"]).write_text(
@@ -150,7 +157,9 @@ def write_fixture(out: Path, seed: int = SEED) -> Lock:
         yaml.safe_dump(_shapes_rows(), sort_keys=False, width=120), encoding="utf-8"
     )
     spec: dict[str, Any] = {"protocol": "company-brain-change-check", "seed": seed, "repo_commit": None}
-    spec |= _lock_settings() | {"judge_prompt_sha256": judge_prompt_sha256()}
+    base = ADVERSARIAL_VERSION if adversarial else VERSION
+    version = base if seed == SEED else f"{base}-seed{seed}"
+    spec |= _lock_settings(version) | {"judge_prompt_sha256": judge_prompt_sha256()}
     spec["tiers"] = {name: list(bounds) for name, bounds in TIERS.items()}
     spec["list_cap"] = LIST_CAP
     spec["files"] = {name: {"path": path} for name, path in LOCK_FILES.items()}

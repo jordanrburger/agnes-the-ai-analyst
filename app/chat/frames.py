@@ -154,6 +154,7 @@ class ToolCallFrame(_TurnStamped):
     args: dict[str, JsonValue]
     emitted_at: float | None = None
     approval: ApprovalResolution | None = None
+    approval_action: str | None = None
 
 
 class ToolResultFrame(_TurnStamped):
@@ -181,6 +182,7 @@ class ToolPart(_Open):
     result: JsonValue = None
     is_error: bool | None = None
     approval: str | None = None
+    approval_action: str | None = None
 
 
 MessagePart = Annotated[TextPart | ToolPart, Field(discriminator="type")]
@@ -281,6 +283,13 @@ class TurnMergedFrame(_TurnStamped):
     """The answer in progress was stopped so a message sent meanwhile is answered with it; drop its text."""
 
     type: Literal["turn_merged"]
+
+
+class FollowUpTakenFrame(_TurnStamped):
+    """The agent took these waiting messages into the answer it is writing; an unfinished answer restarts."""
+
+    type: Literal["follow_up_taken"]
+    turn_ids: list[str]
 
 
 class CancelResultFrame(_Frame):
@@ -419,6 +428,7 @@ ServerFrame = Annotated[
     | DoneFrame
     | CancelledFrame
     | TurnMergedFrame
+    | FollowUpTakenFrame
     | CancelResultFrame
     | ConfirmationRequiredFrame
     | ApprovalRequestFrame

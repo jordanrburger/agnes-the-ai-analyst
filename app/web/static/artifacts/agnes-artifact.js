@@ -732,7 +732,7 @@
           cache = {};
           announce();
         }, function () { /* a transient failure keeps the last state on screen */ });
-      }, pollSeconds * 1000);
+      }, Math.min(pollSeconds, 86400) * 1000);
     },
 
     /* The one query entry, for a document that wants a description or a row
@@ -784,6 +784,12 @@
     share: share
   };
 
+  if (window.Agnes && window.Agnes.composed === true && typeof window.Agnes.data !== "function") {
+    Agnes.dataset = window.Agnes.dataset;
+    Agnes.datasets = window.Agnes.datasets;
+    Agnes.composed = true;
+    window.Agnes = Agnes;
+  }
   window.Agnes = window.Agnes || Agnes;
   if (typeof document.addEventListener === "function") {
     document.addEventListener("visibilitychange", function () {
@@ -871,10 +877,50 @@
   if (hasData) {
     scheduleRenewal(script.getAttribute("data-token-ttl"));
 
+    var syncing = null;
+    if (typeof document.addEventListener === "function") {
+      document.addEventListener("agnes:data-sync", function () {
+        if (disconnected || syncing) { return; }
+        cache = {};
+        syncing = loadManifest().then(announce, function () { return null; });
+        syncing.then(function () { syncing = null; });
+      });
+    }
+
+    var screenTimer = null;
+    var screenTick = function () {
+      screenTimer = null;
+      if (disconnected) { return; }
+      if (document.hidden) { screenSoon(); return; }
+      loadManifest().then(function () {
+        cache = {};
+        announce();
+        autoRefresh();
+        screenSoon();
+      }, screenSoon);
+    };
+    var screenSoon = function () {
+      if (screenTimer || disconnected) { return; }
+      screenTimer = window.setTimeout(screenTick, Math.min(manifest ? minInterval() : 60, 86400) * 1000);
+    };
+    var manifestSettled = false;
+    var screenWhenLoaded = function () {
+      if (manifest || manifestSettled) { screenSoon(); } else { screenAsked = true; }
+    };
+    if (typeof document.addEventListener === "function") {
+      document.addEventListener("agnes:data-screen", screenWhenLoaded);
+    }
+    var screenAsked = script.getAttribute("data-screen") === "1";
+
     loadManifest().then(function () {
+      manifestSettled = true;
       announce();
       document.dispatchEvent(new CustomEvent("agnes:data", { detail: Agnes.freshness() }));
       autoRefresh();
-    }, function () { /* no data is not a reason to break the document */ });
+      if (screenAsked) { screenSoon(); }
+    }, function () {
+      manifestSettled = true;
+      if (screenAsked) { screenSoon(); }
+    });
   }
 })();

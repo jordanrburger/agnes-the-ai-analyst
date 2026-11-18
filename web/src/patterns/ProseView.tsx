@@ -93,6 +93,7 @@ export type ProseViewProps<T> = ProseBody<T> & {
   loading: ReactNode
   failed?: ReactNode
   notFound: ReactNode
+  title?: string
 }
 
 function isNotFound(error: unknown): boolean {
@@ -419,11 +420,21 @@ export function ProseView<T>({
   loading,
   failed,
   notFound,
+  title,
 }: ProseViewProps<T>) {
-  if (query.isPending) return <PageSkeleton kind="prose" label={loading} />
+  if (query.isPending) return <PageSkeleton kind="prose" nav={nav !== undefined} label={loading} />
   if (query.isError) {
-    if (isNotFound(query.error)) return <>{notFound}</>
-    return failed !== undefined ? <>{failed}</> : null
+    const state = isNotFound(query.error) ? notFound : failed
+    if (state === undefined) return null
+    if (!title) return <>{state}</>
+    return (
+      <div className="prose-view">
+        <article className="prose-view__article">
+          <PageHeader title={title} />
+          {state}
+        </article>
+      </div>
+    )
   }
   const entity = query.data as T
   const sibling = nav?.(entity)

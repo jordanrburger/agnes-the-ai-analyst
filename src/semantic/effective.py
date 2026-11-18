@@ -4,7 +4,7 @@ import copy
 import hashlib
 import json
 import logging
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Sequence
 from typing import Any
 
 import yaml
@@ -47,6 +47,14 @@ def _agnes_data(ext: Any) -> dict | None:
     except (TypeError, ValueError):
         return None
     return data if isinstance(data, dict) else None
+
+
+def resolved_table_of(dataset: dict) -> dict | None:
+    for ext in dataset.get("custom_extensions") or []:
+        data = _agnes_data(ext)
+        if data is not None and isinstance(data.get("resolved_table"), dict):
+            return data["resolved_table"]
+    return None
 
 
 def _unmarked(ext: Any) -> Any | None:
@@ -205,12 +213,26 @@ def _effective(row: dict, annotations: list[dict]) -> dict:
     return out
 
 
-def effective_rows(rows: Sequence[dict]) -> list[dict]:
+def effective_rows(
+    rows: Sequence[dict], *, with_links: bool = False, can_read_table: Callable[[str], bool] | None = None
+) -> list[dict]:
     rows = list(rows)
     if not rows or not annotations_enabled():
+        served = [_effective(r, []) for r in rows]
+    else:
+        by_model = active_annotations_by_model([str(r.get("id")) for r in rows if r.get("id")])
+        served = effective_rows_with(rows, by_model)
+    if not with_links:
+        return served
+    from src.semantic.dataset_links import with_resolved_tables
+
+    return with_resolved_tables(served, can_read_table)
+
+
+def effective_rows_with(rows: Sequence[dict], annotations_by_model: dict[str, list[dict]]) -> list[dict]:
+    if not annotations_enabled():
         return [_effective(r, []) for r in rows]
-    by_model = active_annotations_by_model([str(r.get("id")) for r in rows if r.get("id")])
-    return [_effective(r, by_model.get(str(r.get("id")), [])) for r in rows]
+    return [_effective(r, annotations_by_model.get(str(r.get("id")), [])) for r in rows]
 
 
 def effective_row(row: dict) -> dict:

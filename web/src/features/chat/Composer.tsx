@@ -1,5 +1,5 @@
 import { chatColumn, useLookNext } from '../../patterns'
-import { Badge, Button, ModeChip, PromptInput } from '@keboola/design'
+import { Badge, Button, ModeChip, PROMPT_INPUT_CONTAINER, PromptInput } from '@keboola/design'
 import { useState, type ReactNode, type RefObject } from 'react'
 import type { ApiClient } from '../../api/client'
 import { composerShellClass } from '../../patterns/Composer'
@@ -50,7 +50,10 @@ export interface ComposerProps {
   slash: ReturnType<typeof useSlashCommands>
   mediaUpload: MediaUpload | undefined
   canArtifacts: boolean
+  canConnect?: boolean
   canMentionPeople: boolean
+  canMentionAgents?: boolean
+  selfAgentId?: string | null
   dragActive: boolean
   idlePlaceholder?: string | null
   call?: ReactNode
@@ -103,7 +106,10 @@ export const Composer = ({
   slash,
   mediaUpload,
   canArtifacts,
+  canConnect = false,
   canMentionPeople,
+  canMentionAgents = false,
+  selfAgentId = null,
   dragActive,
   idlePlaceholder,
   call,
@@ -115,7 +121,14 @@ export const Composer = ({
 }: ComposerProps) => {
   const next = useLookNext()
   const [focused, setFocused] = useState(false)
-  const mentions = useMentions(api, canMentionPeople, value, textareaRef)
+  const mentions = useMentions(
+    api,
+    canMentionPeople,
+    canMentionAgents,
+    value,
+    textareaRef,
+    selfAgentId,
+  )
   const overCap = overCapLabel(attachments.artifacts.length) !== ''
   const hasContext = context.selection !== null || context.run !== null
   const hint = memory.inPlay ? memoryHint(memory.off, memoryNotes) : ''
@@ -123,7 +136,7 @@ export const Composer = ({
   return (
     <div
       style={chatColumn}
-      className={`chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-4${dragActive ? ' tw:rounded-xl tw:ring-2 tw:ring-primary' : ''}`}
+      className={`chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-4 ${PROMPT_INPUT_CONTAINER}${dragActive ? ' tw:rounded-xl tw:ring-2 tw:ring-primary' : ''}`}
       onFocus={() => {
         slash.want()
         mentions.want()
@@ -176,10 +189,16 @@ export const Composer = ({
               <PlusMenu
                 brand={brand}
                 artifacts={canArtifacts}
+                connection={canConnect}
                 disabled={locked || sendHeld}
                 mediaHint={mediaUpload?.hint}
                 onChoose={(action) => {
-                  if (action !== 'artifact' && attachments.refuseIfCoDrive()) return
+                  if (
+                    action !== 'artifact' &&
+                    action !== 'connection' &&
+                    attachments.refuseIfCoDrive()
+                  )
+                    return
                   onDialogChange(action)
                 }}
               />

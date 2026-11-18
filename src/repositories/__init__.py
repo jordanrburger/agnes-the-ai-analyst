@@ -111,6 +111,7 @@ __all__ = [
     "notifications_script_repo",
     "notifications_inbox_repo",
     "admin_queue_notification_state_repo",
+    "support_pull_state_repo",
     "admin_queue_items_repo",
     # Telemetry
     "session_processor_state_repo",
@@ -208,6 +209,7 @@ __all__ = [
     "knowledge_repositories_repo",
     "knowledge_repository_index_repo",
     "knowledge_repository_leases_repo",
+    "knowledge_repository_share_stops_repo",
     # Agent runs (0121_agent_runs) — Postgres-only
     "agent_runs_repo",
     "agent_job_protocol_repo",
@@ -236,6 +238,7 @@ __all__ = [
     "memory_detection_runs_repo",
     "memory_signals_repo",
     "semantic_annotations_repo",
+    "semantic_dataset_links_repo",
     "memory_items_repo",
     "memory_notes_repo",
     "memory_item_links_repo",
@@ -243,6 +246,7 @@ __all__ = [
     "memory_item_usage_repo",
     "memory_checks_repo",
     "memory_open_questions_repo",
+    "memory_question_asks_repo",
     "company_decisions_repo",
     "company_decision_usage_repo",
     "decision_requests_repo",
@@ -260,6 +264,7 @@ __all__ = [
     "sharepoint_state_repo",
     # SharePoint crawl per-file state (ctag/failed_items/empty_items) — Postgres-only
     "sharepoint_crawl_items_repo",
+    "sharepoint_facts_docs_repo",
     # Node-extraction LLM response cache (cost-levers spec 2026-09-02, lever B) — Postgres-only
     "facts_llm_cache_repo",
     # SharePoint collection consolidation — Postgres-only
@@ -269,6 +274,7 @@ __all__ = [
     # Issue reporting, step 1 (report a problem from every surface) — Postgres-only
     "issue_reports_repo",
     "issue_triage_repo",
+    "issue_connectors_repo",
     # LLM observability ledger + chat feedback (design 2026-09-08) — Postgres-only
     "llm_calls_repo",
     "chat_message_feedback_repo",
@@ -281,6 +287,7 @@ __all__ = [
     # Admin-triggered process restarts (spec 2026-09-29) — Postgres-only
     "process_restart_requests_repo",
     "telemetry_health_repo",
+    "worker_load_repo",
     # Export-sink watermarks (design 2026-09-08 §3.12, Task 11) — Postgres-only
     "export_watermarks_repo",
     # Per-user Google Workspace group sync clock — Postgres-only
@@ -297,6 +304,7 @@ __all__ = [
     # Postgres-only
     "data_app_deployments_repo",
     "data_app_jobs_repo",
+    "access_policy_writers_repo",
     "data_app_usage_repo",
     "data_app_collaborators_repo",
     "data_app_files_repo",
@@ -308,6 +316,8 @@ __all__ = [
     "artifact_assets_repo",
     "artifact_revision_outlines_repo",
     "artifact_media_conversions_repo",
+    "artifact_text_edits_repo",
+    "artifact_parts_repo",
     "artifact_search_sections_repo",
     "artifact_agent_content_grants_repo",
     "artifact_spaces_repo",
@@ -331,6 +341,7 @@ __all__ = [
     "artifact_events_repo",
     "artifact_follows_repo",
     "artifact_recent_opens_repo",
+    "artifact_sheet_drafts_repo",
     "artifact_working_copies_repo",
     "artifact_editor_assist_spend_repo",
     "personal_agent_settings_repo",
@@ -344,6 +355,7 @@ __all__ = [
     "personal_agent_notices_repo",
     "artifact_decisions_repo",
     "artifact_access_ends_repo",
+    "artifact_guests_repo",
     "workflows_repo",
     "workflow_activations_repo",
     "workflow_borrowed_copies_repo",
@@ -379,6 +391,7 @@ __all__ = [
     # Per-agent execution profiles (0151_agent_execution_profiles) — Postgres-only
     "agent_execution_profiles_repo",
     "computers_repo",
+    "render_jobs_repo",
     "computer_logins_repo",
     "computer_recordings_repo",
     "agent_pauses_repo",
@@ -414,6 +427,7 @@ __all__ = [
     "google_chat_bindings_repo",
     "home_layouts_repo",
     "home_pins_repo",
+    "monitoring_repo",
     "agent_voice_extensions_repo",
     "user_phone_pins_repo",
     "voice_dtmf_failures_repo",
@@ -913,6 +927,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "knowledge_repository_leases": {
         PG: ("src.repositories.knowledge_repository_leases_pg", "KnowledgeRepositoryLeasesPgRepository"),
     },
+    "knowledge_repository_share_stops": {
+        PG: ("src.repositories.knowledge_repository_share_stops_pg", "KnowledgeRepositoryShareStopsPgRepository"),
+    },
     # Agent runs (0121_agent_runs) — POSTGRES-ONLY under the A3 ratchet. No
     # DUCKDB key by design: a brand-new app-state table gets no DuckDB
     # sibling, so resolving this on a DuckDB instance raises
@@ -1033,6 +1050,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "telemetry_health": {
         PG: ("src.repositories.telemetry_health_pg", "TelemetryHealthPgRepository"),
     },
+    "worker_load": {
+        PG: ("src.repositories.worker_load_pg", "WorkerLoadPgRepository"),
+    },
     # Corporate-memory detection run logs (issue #1971 Part 3) — POSTGRES-ONLY,
     # A3 ratchet: no DuckDB backend. Resolving this key on a DuckDB-backed
     # instance raises RequiresPostgresBackend (translated to a typed 501 by
@@ -1047,6 +1067,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "semantic_annotations": {
         PG: ("src.repositories.semantic_annotations_pg", "SemanticAnnotationsPgRepository"),
+    },
+    "semantic_dataset_links": {
+        PG: ("src.repositories.semantic_dataset_links_pg", "SemanticDatasetLinksPgRepository"),
     },
     "memory_items": {
         PG: ("src.repositories.memory_items_pg", "MemoryItemsPgRepository"),
@@ -1068,6 +1091,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "memory_open_questions": {
         PG: ("src.repositories.memory_open_questions_pg", "MemoryOpenQuestionsPgRepository"),
+    },
+    "memory_question_asks": {
+        PG: ("src.repositories.memory_question_asks_pg", "MemoryQuestionAsksPgRepository"),
     },
     "company_decisions": {
         PG: ("src.repositories.company_decisions_pg", "CompanyDecisionsPgRepository"),
@@ -1127,6 +1153,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "sharepoint_crawl_items": {
         PG: ("src.repositories.sharepoint_crawl_items_pg", "SharepointCrawlItemsPgRepository"),
     },
+    "sharepoint_facts_docs": {
+        PG: ("src.repositories.sharepoint_facts_docs_pg", "SharepointFactsDocsPgRepository"),
+    },
     "facts_llm_cache": {
         PG: ("src.repositories.facts_llm_cache_pg", "FactsLlmCachePgRepository"),
     },
@@ -1158,6 +1187,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "issue_triage": {
         PG: ("src.repositories.issue_triage_pg", "IssueTriagePgRepository"),
+    },
+    "issue_connectors": {
+        PG: ("src.repositories.issue_connectors_pg", "IssueConnectorsPgRepository"),
     },
     # Export-sink watermarks (design 2026-09-08 §3.12, Task 11) —
     # POSTGRES-ONLY, A3 ratchet: no DuckDB backend. The ``conversation-export``
@@ -1210,6 +1242,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "data_app_deployments": {
         PG: ("src.repositories.data_app_deployments_pg", "DataAppDeploymentsPgRepository"),
     },
+    "access_policy_writers": {
+        PG: ("src.repositories.access_policy_writers_pg", "AccessPolicyWritersPgRepository"),
+    },
     "data_app_jobs": {
         PG: ("src.repositories.data_app_jobs_pg", "DataAppJobsPgRepository"),
     },
@@ -1237,6 +1272,8 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "artifact_media_conversions": {
         PG: ("src.repositories.artifact_media_conversions_pg", "ArtifactMediaConversionsPgRepository")
     },
+    "artifact_text_edits": {PG: ("src.repositories.artifact_text_edits_pg", "ArtifactTextEditsPgRepository")},
+    "artifact_parts": {PG: ("src.repositories.artifact_parts_pg", "ArtifactPartsPgRepository")},
     "artifact_search_sections": {
         PG: ("src.repositories.artifact_search_sections_pg", "ArtifactSearchSectionsPgRepository")
     },
@@ -1264,6 +1301,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "admin_queue_notification_state": {
         PG: ("src.repositories.admin_queue_notification_state_pg", "AdminQueueNotificationStatePgRepository"),
+    },
+    "support_pull_state": {
+        PG: ("src.repositories.support_pull_state_pg", "SupportPullStatePgRepository"),
     },
     "admin_queue_items": {
         PG: ("src.repositories.admin_queue_items_pg", "AdminQueueItemsPgRepository"),
@@ -1316,6 +1356,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "artifact_access_ends": {
         PG: ("src.repositories.artifact_access_ends_pg", "ArtifactAccessEndsPgRepository"),
+    },
+    "artifact_guests": {
+        PG: ("src.repositories.artifact_guests_pg", "ArtifactGuestsPgRepository"),
     },
     "workflows": {
         PG: ("src.repositories.workflows_pg", "WorkflowsPgRepository"),
@@ -1376,6 +1419,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "artifact_recent_opens": {
         PG: ("src.repositories.artifact_recent_opens_pg", "ArtifactRecentOpensPgRepository"),
+    },
+    "artifact_sheet_drafts": {
+        PG: ("src.repositories.artifact_sheet_drafts_pg", "ArtifactSheetDraftsPgRepository"),
     },
     "artifact_working_copies": {
         PG: ("src.repositories.artifact_working_copies_pg", "ArtifactWorkingCopiesPgRepository"),
@@ -1458,6 +1504,7 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
         PG: ("src.repositories.agent_execution_profiles_pg", "AgentExecutionProfilesPgRepository"),
     },
     "computers": {PG: ("src.repositories.computers_pg", "ComputersPgRepository")},
+    "render_jobs": {PG: ("src.repositories.render_jobs_pg", "RenderJobsPgRepository")},
     "computer_logins": {PG: ("src.repositories.computer_logins_pg", "ComputerLoginsPgRepository")},
     "computer_recordings": {PG: ("src.repositories.computer_recordings_pg", "ComputerRecordingsPgRepository")},
     # Credentials an agent holds in its own right (0148_agent_credentials) —
@@ -1561,6 +1608,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "home_pins": {
         PG: ("src.repositories.home_pins_pg", "HomePinsPgRepository"),
+    },
+    "monitoring": {
+        PG: ("src.repositories.monitoring_pg", "MonitoringPgRepository"),
     },
     "user_preferences": {
         PG: ("src.repositories.user_preferences_pg", "UserPreferencesPgRepository"),
@@ -2095,6 +2145,10 @@ def knowledge_repository_leases_repo() -> Any:
     return _build("knowledge_repository_leases")
 
 
+def knowledge_repository_share_stops_repo() -> Any:
+    return _build("knowledge_repository_share_stops")
+
+
 # Agent runs (0121_agent_runs) — POSTGRES-ONLY. Raises
 # RequiresPostgresBackend on a DuckDB-backed instance; read paths let it
 # propagate to the 501 handler, write paths swallow it.
@@ -2171,6 +2225,10 @@ def semantic_annotations_repo() -> Any:
     return _build("semantic_annotations")
 
 
+def semantic_dataset_links_repo() -> Any:
+    return _build("semantic_dataset_links")
+
+
 def memory_items_repo() -> Any:
     return _build("memory_items")
 
@@ -2197,6 +2255,10 @@ def memory_checks_repo() -> Any:
 
 def memory_open_questions_repo() -> Any:
     return _build("memory_open_questions")
+
+
+def memory_question_asks_repo() -> Any:
+    return _build("memory_question_asks")
 
 
 def company_decisions_repo() -> Any:
@@ -2268,6 +2330,10 @@ def sharepoint_crawl_items_repo() -> Any:
     return _build("sharepoint_crawl_items")
 
 
+def sharepoint_facts_docs_repo() -> Any:
+    return _build("sharepoint_facts_docs")
+
+
 # Node-extraction LLM response cache (cost-levers spec 2026-09-02, lever B)
 # — POSTGRES-ONLY. Raises RequiresPostgresBackend on a DuckDB-backed
 # instance; the sole caller, connectors.sharepoint.facts_extraction
@@ -2298,6 +2364,10 @@ def issue_reports_repo() -> Any:
 
 def issue_triage_repo() -> Any:
     return _build("issue_triage")
+
+
+def issue_connectors_repo() -> Any:
+    return _build("issue_connectors")
 
 
 # LLM observability ledger (design 2026-09-08) — POSTGRES-ONLY. Raises
@@ -2340,6 +2410,10 @@ def process_restart_requests_repo() -> Any:
 
 def telemetry_health_repo() -> Any:
     return _build("telemetry_health")
+
+
+def worker_load_repo() -> Any:
+    return _build("worker_load")
 
 
 # Export-sink watermarks (design 2026-09-08 §3.12, Task 11) — POSTGRES-ONLY,
@@ -2454,6 +2528,11 @@ def admin_queue_notification_state_repo() -> Any:
     return _build("admin_queue_notification_state")
 
 
+def support_pull_state_repo() -> Any:
+    """The support mirror's pull cursor and pending results (PG-only)."""
+    return _build("support_pull_state")
+
+
 def admin_queue_items_repo() -> Any:
     """Read-only view of the items waiting in each admin decision queue (PG-only)."""
     return _build("admin_queue_items")
@@ -2535,6 +2614,10 @@ def artifact_recent_opens_repo() -> Any:
     return _build("artifact_recent_opens")
 
 
+def artifact_sheet_drafts_repo() -> Any:
+    return _build("artifact_sheet_drafts")
+
+
 def artifact_working_copies_repo() -> Any:
     return _build("artifact_working_copies")
 
@@ -2593,6 +2676,10 @@ def artifact_decisions_repo() -> Any:
 def artifact_access_ends_repo() -> Any:
     """End dates of an artifact's access targets (PG-only)."""
     return _build("artifact_access_ends")
+
+
+def artifact_guests_repo() -> Any:
+    return _build("artifact_guests")
 
 
 def workflows_repo() -> Any:
@@ -2725,6 +2812,10 @@ def agent_execution_profiles_repo() -> Any:
 
 def computers_repo() -> Any:
     return _build("computers")
+
+
+def render_jobs_repo() -> Any:
+    return _build("render_jobs")
 
 
 def computer_logins_repo() -> Any:
@@ -2865,6 +2956,10 @@ def home_pins_repo() -> Any:
     return _build("home_pins")
 
 
+def monitoring_repo() -> Any:
+    return _build("monitoring")
+
+
 def user_preferences_repo() -> Any:
     return _build("user_preferences")
 
@@ -2913,6 +3008,14 @@ def artifact_media_conversions_repo() -> Any:
     return _build("artifact_media_conversions")
 
 
+def artifact_text_edits_repo() -> Any:
+    return _build("artifact_text_edits")
+
+
+def artifact_parts_repo() -> Any:
+    return _build("artifact_parts")
+
+
 def artifact_search_sections_repo() -> Any:
     return _build("artifact_search_sections")
 
@@ -2923,3 +3026,7 @@ def artifact_spaces_repo() -> Any:
 
 def artifact_agent_content_grants_repo() -> Any:
     return _build("artifact_agent_content_grants")
+
+
+def access_policy_writers_repo() -> Any:
+    return _build("access_policy_writers")

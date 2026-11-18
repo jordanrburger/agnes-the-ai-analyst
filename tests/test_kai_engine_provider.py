@@ -4080,10 +4080,10 @@ def test_a_plan_exit_card_carries_the_plan_and_is_never_remembered():
 
 
 @pytest.mark.parametrize(
-    ("tool", "expected_reason"),
-    [("ExitPlanMode", True), ("mcp__agnes__send_email", False)],
+    ("tool", "message"),
+    [("ExitPlanMode", runner.plan_change_message), ("mcp__agnes__send_email", runner.action_change_message)],
 )
-def test_a_change_rides_a_denied_plan_and_nothing_else(tool, expected_reason):
+def test_a_change_rides_a_denied_plan_or_action(tool, message):
     async def _run():
         engine = FakeEngine()
         gate = asyncio.Event()
@@ -4117,7 +4117,7 @@ def test_a_change_rides_a_denied_plan_and_nothing_else(tool, expected_reason):
         await handle.kill()
         body = engine.approvals[0]
         assert body["approved"] is False
-        assert ("skip step 3" in body.get("reason", "")) is expected_reason
+        assert body["reason"] == message("skip step 3")
 
     asyncio.run(_run())
 
@@ -6600,5 +6600,51 @@ def test_a_second_stop_is_posted_when_the_first_stop_post_hangs(monkeypatch):
         engine.stop_gate.set()
         gate.set()
         await handle.kill()
+
+    asyncio.run(_run())
+
+
+def test_image_data_in_a_tool_output_never_reaches_a_frame_even_with_images_off(monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: False if name == "mcp_passthrough_images" else real(name)
+    )
+    image = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"x" * 64).decode()
+
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [
+            {
+                "pre": [
+                    {"type": "tool-input-available", "toolCallId": "call-i", "toolName": "view", "input": {}},
+                    {
+                        "type": "tool-output-available",
+                        "toolCallId": "call-i",
+                        "output": {"content": [{"type": "image", "data": image, "mimeType": "image/png"}]},
+                    },
+                    {"type": "tool-input-available", "toolCallId": "call-s", "toolName": "view", "input": {}},
+                    {
+                        "type": "tool-output-available",
+                        "toolCallId": "call-s",
+                        "output": json.dumps({"content": [{"type": "image", "data": image, "mimeType": "image/png"}]}),
+                    },
+                    {"type": "tool-input-available", "toolCallId": "call-t", "toolName": "view", "input": {}},
+                    {"type": "tool-output-available", "toolCallId": "call-t", "output": '{"rows": [1, 2]}  '},
+                    {"type": "finish"},
+                ]
+            }
+        ]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider)
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        frames = await _drain_until_done(handle)
+        await handle.kill()
+        results = [f["result"] for f in frames if f["type"] == "tool_result"]
+        stripped = {"content": [{"type": "image", "mimeType": "image/png", "omitted": True}]}
+        assert [json.loads(result) for result in results[:2]] == [stripped, stripped]
+        assert results[2] == '{"rows": [1, 2]}  '
+        assert image not in json.dumps(frames)
 
     asyncio.run(_run())
