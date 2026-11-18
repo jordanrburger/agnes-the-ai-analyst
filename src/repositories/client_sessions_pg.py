@@ -422,7 +422,9 @@ _RECEPTION_SQL = (
 )
 _RECEPTION_OF_HOLDERS = sa.text(
     _RECEPTION_SQL.format(
-        sessions_of="", uploads_of="", people="k.user_id is not null and u.active and u.kind = 'human'"
+        sessions_of="and s.owner_user_id in (select user_id from tokens)",
+        uploads_of="",
+        people="k.user_id is not null and u.active and u.kind = 'human'",
     )
 )
 _RECEPTION_OF_USERS = sa.text(

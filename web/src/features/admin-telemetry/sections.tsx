@@ -629,9 +629,12 @@ function EventsActions({
   setTerm: (term: string) => void
   setFilters: (patch: Partial<TelemetrySearch>) => void
 }) {
-  const totals = useQuery(kpisQuery(api, { window: filters.window, q: '' }))
+  const totals = useQuery({
+    ...kpisQuery(api, { window: filters.window, q: '' }),
+    placeholderData: undefined,
+  })
   const total = totals.data?.events_total
-  if (total === 0 && !filtered(filters)) return null
+  if (!filtered(filters) && (totals.isPending || total === 0)) return null
   return (
     <EventsToolbar
       api={api}

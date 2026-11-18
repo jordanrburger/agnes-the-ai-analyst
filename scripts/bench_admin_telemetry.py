@@ -7,9 +7,9 @@ list and the ingest status.
     python scripts/bench_admin_telemetry.py measure --pgdata DIR [--explain]
 
 ``seed`` creates an embedded Postgres in ``DIR`` (keep it outside the repo),
-migrates it to head and fills it: 922 people, 906 telemetry token holders,
-842,505 usage events in the last day and 5,032,835 in the last seven, older
-events at the same daily rate back to ``--history-days``, 508,609 client
+migrates it to head and fills it: 900 people, 880 telemetry token holders,
+840,000 usage events in the last day and 5,000,000 in the last seven, older
+events at the same daily rate back to ``--history-days``, 500,000 client
 sessions, the audit rows the quiet list reads and session summaries with
 their turns. ``measure`` reuses that database, times each read alone, then
 the KPI cards and the quiet list together, and with ``--explain`` prints
@@ -35,12 +35,12 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 SCALE = {
-    "users": 922,
-    "holders": 906,
-    "tools": 6_223,
-    "events_1d": 842_505,
-    "events_7d": 5_032_835,
-    "client_sessions": 508_609,
+    "users": 900,
+    "holders": 880,
+    "tools": 6_000,
+    "events_1d": 840_000,
+    "events_7d": 5_000_000,
+    "client_sessions": 500_000,
     "summaries": 150_000,
     "max_turns": 104,
     "audit_per_day": 300_000,
@@ -205,6 +205,7 @@ def _explain(engine: sa.Engine) -> None:
     from src.repositories import usage_repo
     from src.repositories.client_sessions_pg import _DUPLICATE_SUMMARIES_SQL, _RECEPTION_OF_HOLDERS
     from src.repositories.usage import _TOKEN_GROUPS
+    from src.repositories.usage_pg import TELEMETRY_KPIS_SQL
 
     now = datetime.now(UTC)
     since = now - timedelta(days=7)
@@ -212,8 +213,7 @@ def _explain(engine: sa.Engine) -> None:
     ctes, cost_params = usage_repo()._active_session_days(since.replace(hour=0, minute=0, second=0, microsecond=0))
     statements = {
         "kpis counts 7d": (
-            "SELECT GROUPING(username), username, tool_name, COUNT(*), SUM(CASE WHEN is_error THEN 1 ELSE 0 END) "
-            f"FROM usage_events WHERE {where_sql} GROUP BY GROUPING SETS ((username), (tool_name))",
+            TELEMETRY_KPIS_SQL.format(where=where_sql),
             params,
         ),
         "kpis cost 7d": (f"WITH {ctes} {_TOKEN_GROUPS}", cost_params),
