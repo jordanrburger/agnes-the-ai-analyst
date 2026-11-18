@@ -264,12 +264,13 @@ def pool_timed_out(waited_seconds: float, in_use: int, capacity: int) -> None:
         cell.pool_capacity = _combined_capacity(cell.pool_capacity, capacity)
 
 
-def _sample(lag: float, process_cpu: float, loop_thread_cpu: float) -> None:
+def _sample(lag: float | None, process_cpu: float, loop_thread_cpu: float) -> None:
     with _lock:
         cell = _worker_cell(_minute(time.time()))
-        cell.lag_samples += 1
-        cell.lag_s_sum += lag
-        cell.lag_s_max = max(cell.lag_s_max, lag)
+        if lag is not None:
+            cell.lag_samples += 1
+            cell.lag_s_sum += lag
+            cell.lag_s_max = max(cell.lag_s_max, lag)
         cell.process_cpu_s += process_cpu
         cell.loop_thread_cpu_s += loop_thread_cpu
 
@@ -424,7 +425,11 @@ async def _sample_forever(loop: asyncio.AbstractEventLoop) -> None:
     loop_thread_cpu = time.thread_time()
     while True:
         expected = loop.time() + LAG_SAMPLE_SECONDS
-        await asyncio.sleep(LAG_SAMPLE_SECONDS)
+        try:
+            await asyncio.sleep(LAG_SAMPLE_SECONDS)
+        except asyncio.CancelledError:
+            _sample(None, time.process_time() - process_cpu, time.thread_time() - loop_thread_cpu)
+            raise
         lag = max(0.0, loop.time() - expected)
         now_process, now_thread = time.process_time(), time.thread_time()
         _sample(lag, now_process - process_cpu, now_thread - loop_thread_cpu)
@@ -473,6 +478,7 @@ async def _control(interval: float) -> None:
                 _deactivate()
                 if sampler is not None:
                     sampler.cancel()
+                    await asyncio.gather(sampler, return_exceptions=True)
                     sampler = None
             if _idle(flushing) and (_active or _has_pending()):
                 flushing = asyncio.create_task(_flush_now(), name="worker-load-flush")
@@ -485,6 +491,7 @@ async def _control(interval: float) -> None:
         _deactivate()
         if sampler is not None:
             sampler.cancel()
+            await asyncio.gather(sampler, return_exceptions=True)
         running = [task for task in (flushing, pruning) if task is not None and not task.done()]
         await _drain(running)
         from app.api.health_probes import drain_budget_s

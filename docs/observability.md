@@ -1697,6 +1697,9 @@ returned as `unattributed_cpu_ms`. It holds:
   event-loop thread that is;
 - tasks a handler starts itself (`asyncio.gather`, a background task) and the
   server's own background loops on the event loop;
+- the body of a streamed response (`StreamingResponse`, server-sent events),
+  which the framework produces in a task of its own, so a streaming route's
+  loop CPU covers only the work before its first byte;
 - native threads a library starts on its own (a DuckDB query runs mostly
   there), so a query route's CPU is understated by that amount;
 - threads started any other way (`loop.run_in_executor` directly, a library's
@@ -1708,8 +1711,10 @@ a later minute than the process CPU it belongs to; compare over several
 minutes. A request that is still running when the switch changes stops being
 timed and is not booked at all, so no CPU from a switched-off interval is
 counted. Writes and prunes run with a 5-second bound on each SQL statement and on the
-wait for a free connection; opening a new connection is bounded only by the
-driver's own timeouts. One write runs at a time per process. A WebSocket is not measured; a streamed response counts until its
+wait for one of the connections kept for work off the event loop; the pool's
+own queue behind it waits up to `pool_timeout` (30 seconds by default), and
+opening a new connection is bounded only by the driver's own timeouts. One
+write runs at a time per process. A WebSocket is not measured; a streamed response counts until its
 last byte.
 
 ## OpenTelemetry export — opt-in, one span per LLM completion
