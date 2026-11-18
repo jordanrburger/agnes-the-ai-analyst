@@ -3013,6 +3013,15 @@ FIELDS: dict[str, _Field] = {
         "with up to 24 hours before a document reaches the graph.",
         "control": "toggle",
     },
+    "extraction.facts.ledger_rows_enabled": {
+        "label": "Extraction ledger in rows",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "help": "Keeps the extraction ledger as one row per document, so a checkpoint writes only the "
+        "documents that changed. A connection stays on rows once it has moved.",
+        "control": "toggle",
+    },
     "extraction.facts.empty_reply_guard_enabled": {
         "label": "Retry empty replies",
         "area": "knowledge",

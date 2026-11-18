@@ -10242,6 +10242,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "call per document."
                     ),
                 },
+                "ledger_rows_enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("extraction", "facts", "ledger_rows_enabled"), False),
+                    "hint": (
+                        "Keep the extraction ledger as one database row per document instead of one large "
+                        "JSON value per connection, so a checkpoint writes only what changed. A connection "
+                        "moves to rows the first time it is read or written while this is on, and stays on "
+                        "rows if it is turned off again. Postgres only."
+                    ),
+                },
                 "empty_reply_guard_enabled": {
                     "kind": "bool",
                     "default": _flag_default_path(("extraction", "facts", "empty_reply_guard_enabled"), False),
