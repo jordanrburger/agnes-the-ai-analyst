@@ -1057,9 +1057,23 @@ split per instance:
 
 | Label | Value |
 |---|---|
-| `agnes_instance` | `product_events.instance_slug`, else the host of `server.public_url` (`get_public_url()`) unless it is a loopback host; `ai.vertex.request_labels.agnes_instance` replaces it; left out when none of them gives a name |
+| `agnes_instance` | `ai.vertex.request_labels.agnes_instance` when set (set to an empty value it removes the label), else a valid `instance.slug`, else `product_events.instance_slug`, else the host of `server.public_url` (`get_public_url()`) unless it is a loopback host; left out when none of them gives a name |
 | `agnes_workload` | the workload of the bound `LlmCallContext` (`chat`, `extraction`, `ocr`, ...); left out when none is bound |
-| anything in `ai.vertex.request_labels` | the static value set there |
+| `agnes_hostname` | the host of `server.public_url` unless it is a loopback host; left out otherwise |
+| `gcp_project_id` | the project id from the GCE metadata server (`project/project-id`); left out off Google Cloud |
+| `gcp_project_number` | the numeric project id from the GCE metadata server (`project/numeric-project-id`); left out off Google Cloud |
+| anything in `ai.vertex.request_labels` | the static value set there; `agnes_workload`, `agnes_hostname`, `gcp_project_id` and `gcp_project_number` cannot be set there |
+
+The five labels above the last row come first and are never cut by the
+32-label limit; the static labels fill what is left, in key order. The
+metadata server is asked once per process, in the background at startup when
+the switch is on or on the first labelled call otherwise, with a one-second
+timeout and no proxy. An answer without the `Metadata-Flavor: Google` header,
+longer than 256 bytes, or not shaped like a project id or a project number is
+treated as no answer. The result is kept for the life of the process,
+including "no metadata server": an on-prem or local instance sends no `gcp_*`
+labels and logs no warning about it, and every other label is unchanged. Calls
+made before that first answer arrives carry no `gcp_*` labels.
 
 `src/llm_vertex_labels.py` builds the labels and holds every key and value to
 Vertex's rules (lowercase ASCII letters, digits, `_` and `-`, at most 63
@@ -1074,7 +1088,7 @@ that name sent by a sandbox whether or not the switch is on, so a label always
 comes from the instance.
 
 Before several instances share one Vertex project, give each an explicit
-`product_events.instance_slug` (or `ai.vertex.request_labels.agnes_instance`):
+`instance.slug` (or `ai.vertex.request_labels.agnes_instance`):
 the host fallback is sanitised, so two hosts that differ only in `.` versus
 `-` would share one label.
 

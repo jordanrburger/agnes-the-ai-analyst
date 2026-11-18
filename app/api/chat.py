@@ -87,6 +87,7 @@ from app.chat.frame_seq import stamp_frame
 from app.chat.history_list import answered, curate_history, default_agent_ids, read_heads
 from app.chat.manager import (
     APPROVAL_DECISIONS,
+    DELIVERY_FAILED_AFTER_PERSIST_MESSAGE,
     SENDER_LIMIT_REASONS,
     ChatManager,
     ChatShuttingDown,
@@ -178,7 +179,6 @@ router = APIRouter(prefix="/api/chat", tags=["chat"])
 # the exception text, per the security playbook's "no internals to the
 # client" rule; the traceback goes to the server log instead.
 _DELIVERY_FAILED_MESSAGE = "Your message could not be delivered. Please try again."
-_DELIVERY_FAILED_AFTER_PERSIST_MESSAGE = "Your message was saved, but the agent did not receive it. Send it again."
 
 
 def chat_is_available(app: Any) -> bool:
@@ -4474,7 +4474,7 @@ async def _answer_delivery_failed(
         # submit that never got that far goes back into the composer for a
         # retry (a retry of a persisted one would land a second row).
         "persisted": persisted,
-        "message": _DELIVERY_FAILED_AFTER_PERSIST_MESSAGE if persisted else _DELIVERY_FAILED_MESSAGE,
+        "message": DELIVERY_FAILED_AFTER_PERSIST_MESSAGE if persisted else _DELIVERY_FAILED_MESSAGE,
     }
     if client_msg_id:
         frame["client_msg_id"] = client_msg_id

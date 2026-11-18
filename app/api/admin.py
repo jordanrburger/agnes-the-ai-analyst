@@ -46,6 +46,7 @@ from app.coordination import CoordinationUnavailable
 from app.cursor import MAX_INT4, MAX_OFFSET
 from app.instance_overlay import load_raw_overlay as _load_raw_overlay
 from app.instance_overlay import overlay_write_lock as _overlay_write_lock
+from app.instance_overlay import replace_overlay_file as _replace_overlay_file
 from app.instance_overlay import write_overlay_sections as _write_overlay_sections
 from app.marketplace_server.git_backend import GIT_CACHE_DEFAULT_MAX_MB
 from app.services.admin_queue_notify import refreshes_admin_queue
@@ -282,6 +283,20 @@ def _changed_patch_value(before: dict, sections: dict[str, dict[str, Any]], sect
     if value is None or value == "" or value == stored:
         return None
     return value
+
+
+def _validate_instance_slug_in_patch(before: dict, sections: dict[str, dict[str, Any]]) -> None:
+    from app.instance_config import is_valid_instance_slug
+
+    value = _changed_patch_value(before, sections, "instance", "slug")
+    if value is not None and not is_valid_instance_slug(value):
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "instance.slug must be 1-63 lower-case letters, digits and hyphens, starting with a letter "
+                f"and not ending with a hyphen, got {value!r}"
+            ),
+        )
 
 
 def _validate_logo_mark_in_patch(before: dict, sections: dict[str, dict[str, Any]]) -> None:
@@ -5387,6 +5402,7 @@ _KEY_EFFECT: dict[tuple[str, ...], str] = {
     ("chat", "concurrency_per_user"): "live",
     ("chat", "max_message_chars"): "live",
     ("chat", "vertex_background_model"): "live",
+    ("chat", "vertex_background_default"): "live",
     ("chat", "copilot"): "live",
     ("chat", "slack_recheck_seconds"): "live",
     ("chat", "companion_copy_stale_after_seconds"): "live",
@@ -5768,14 +5784,25 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
             },
         },
+        "vertex_background_default": {
+            "kind": "bool",
+            "default": _flag_default("chat", "vertex_background_default", True),
+            "hint": (
+                "Chat on Vertex AI only: when chat.vertex_background_model is blank, the chat CLI's "
+                "background work runs on the latest Haiku instead of its own default, "
+                "an older Sonnet, which answers 404 in a project that has not enabled it. Haiku "
+                "must be enabled in the project. A saved chat.vertex_background_model still wins. Read when a "
+                "chat session starts."
+            ),
+        },
         "vertex_background_model": {
             "kind": "string",
             "default": "",
             "hint": (
                 "Chat on Vertex AI only: the Vertex model id the chat CLI uses for its background work "
-                "(reading a web page it fetched and the like), for example claude-haiku-5-5. Blank keeps the "
-                "CLI's own default, which is claude-sonnet-4-5@20250929 and answers 404 in a project "
-                "that has not enabled it. The model must be enabled in the project; an agent with a "
+                "(reading a web page it fetched and the like), for example claude-haiku-5-5. Blank uses the "
+                "latest Haiku while chat.vertex_background_default is on; with it off, the CLI's own default, "
+                "an older Sonnet, answers 404 in a project that has not enabled it. The model must be enabled in the project; an agent with a "
                 "pinned model must also list it in chat.agent_api_utility_models. Read when a chat "
                 "session starts, so a save applies to the next session without a restart."
             ),
@@ -10358,7 +10385,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
                 "batch_by_default": {
                     "kind": "bool",
-                    "default": True,
+                    "default": _flag_default_path(("extraction", "facts", "batch_by_default"), True),
                     "hint": (
                         "Use the Anthropic Batches API for extraction when no transport is saved: half the "
                         "price per document, with up to 24 hours of latency per batch. A saved transport on "
@@ -11509,6 +11536,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "OFF by default. Takes effect immediately."
             ),
         },
+        "sharepoint_site_registration": {
+            "kind": "bool",
+            "default": _flag_default("features", "sharepoint_site_registration", False),
+            "hint": (
+                "Lets a service account named on a SharePoint connection add, remove and list that connection's "
+                "sites by URL with a token Agnes mints for it. A removed site, or one whose grant Graph confirms is "
+                "revoked, is purged. OFF by default. Takes effect immediately."
+            ),
+        },
         "google_group_source": {
             "kind": "bool",
             "default": _flag_default("features", "google_group_source", False),
@@ -11651,6 +11687,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "New knowledge hinted as one team's reaches only the author's group; an author in several groups "
                 "waits for a person. Review shows the hint and flags knowledge reaching everyone on one person's "
                 "word. OFF by default. Takes effect on the next run of the improvement agent."
+            ),
+        },
+        "memory_group_checks": {
+            "kind": "bool",
+            "default": _flag_default("features", "memory_group_checks", False),
+            "hint": (
+                "Memory checks run for knowledge kept for one group, as that group's members see it, whichever "
+                "group settings are on. A group that was deleted or has no members is never checked as everyone; "
+                "its proposals wait for a person. OFF by default. Takes effect on the next check run."
             ),
         },
         "memory_keep_quoted_evidence": {
@@ -12486,6 +12531,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "verifying the login page before trusting it treats an unset name "
                 "as unattributed and may refuse to proceed. Distinct from `brand` "
                 "below (the product name) — this is the deploying organization."
+            ),
+        },
+        "slug": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "Short machine name of this instance: lower-case letters, digits and hyphens, starting with a "
+                "letter. Labels this instance's Vertex AI calls as agnes_instance. Empty = the product events "
+                "name, else the host of the public URL."
             ),
         },
         # Product-name brand string (distinct from `name` above — the
@@ -14832,7 +14886,7 @@ def update_server_config(
     request: ServerConfigUpdateRequest,
     background: BackgroundTasks,
     user: dict = Depends(require_super_admin),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+    conn: duckdb.DuckDBPyConnection | None = Depends(_get_db),
 ):
     """Patch instance.yaml from the /admin/server-config editor.
 
@@ -15012,6 +15066,7 @@ def update_server_config(
         overlay_before = _read_overlay_leniently(config_path)
 
         _validate_logo_mark_in_patch(before, request.sections)
+        _validate_instance_slug_in_patch(before, request.sections)
 
         # Field-level danger gate, INSIDE the lock and before any write, on the
         # SAME snapshot the merge below and the audit diff are computed from — a
@@ -23249,11 +23304,7 @@ def configure_instance(
         # Atomic write to writable data volume — same tmp + os.replace pattern
         # as the server-config editor so a concurrent save can't tear the file.
         config_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp_path = config_path.with_suffix(config_path.suffix + ".tmp")
-        tmp_path.write_text(yaml.dump(overlay, default_flow_style=False, sort_keys=False))
-        # 0600 before the rename — see the server-config editor above.
-        os.chmod(tmp_path, 0o600)
-        os.replace(tmp_path, config_path)
+        _replace_overlay_file(config_path, yaml.dump(overlay, default_flow_style=False, sort_keys=False))
         logger.info("Wrote instance config to %s", config_path)
 
     # Persist secrets to .env_overlay (in data volume, never in git)
