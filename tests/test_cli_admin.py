@@ -6,6 +6,7 @@ from unittest.mock import patch, MagicMock
 
 from tests._cli import CliRunner
 from cli.main import app
+from src.user_list import USER_LIST_MAX
 
 runner = CliRunner()
 
@@ -46,6 +47,23 @@ class TestListUsers:
         assert result.exit_code == 0
         data = json.loads(result.output)
         assert data[0]["email"] == "alice@x.com"
+
+    def test_list_users_requests_the_server_maximum_and_ends_with_the_count(self):
+        users = [{"email": f"u{i}@x.com", "id": f"id{i:06d}"} for i in range(3)]
+        with patch("cli.commands.admin.api_get", return_value=_resp(200, users)) as get:
+            result = runner.invoke(app, ["admin", "list-users"])
+        assert result.exit_code == 0
+        assert get.call_args.kwargs["params"] == {"limit": USER_LIST_MAX}
+        assert result.stdout.rstrip().splitlines()[-1] == "3 users"
+        assert result.stderr == ""
+
+    def test_list_users_warns_on_stderr_when_the_server_maximum_is_reached(self, monkeypatch):
+        monkeypatch.setattr("cli.commands.admin.USER_LIST_MAX", 2)
+        users = [{"email": f"u{i}@x.com", "id": f"id{i:06d}"} for i in range(2)]
+        with patch("cli.commands.admin.api_get", return_value=_resp(200, users)):
+            result = runner.invoke(app, ["admin", "list-users", "--json"])
+        assert result.exit_code == 0
+        assert result.stderr.startswith("Warning:")
 
     def test_list_users_api_error(self):
         with patch("cli.commands.admin.api_get", return_value=_resp(500, {"detail": "Server error"}, "Server error")):
