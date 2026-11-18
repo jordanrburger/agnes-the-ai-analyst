@@ -11342,6 +11342,7 @@ answered meanwhile.
 - /api/memory/question-asks/{ask_id}/answer
 - /api/memory/question-asks/{ask_id}/not-me
 - /api/memory/question-asks/{ask_id}/dismissal
+- /api/memory/question-asks/{ask_id}/decision-owners
 - /api/memory/source-gaps
 - /api/memory/source-gaps/domain-confirmations
 - /api/memory/source-gaps/merge
@@ -11353,6 +11354,17 @@ answered meanwhile.
 - /api/memory/pipeline
 - /api/memory/proposals
 - /api/memory/proposals/{proposal_id}
+- /api/memory/proposals/{proposal_id}/decision-owners
+  `POST {reason}`: a curator who may decide a waiting memory proposal asks the
+  Decision Owners of its domains to decide it. The proposal then carries
+  `passed_to_owners` (`{by, at, reason}`), a Decision Owner of every one of its
+  domains may approve or reject it (`PATCH /api/memory/proposals/{id}`, audited
+  as `memory.proposal_decide` with `as: decision_owner`), their Review list
+  holds the proposals passed to them, and it is never approved automatically
+  while it waits. `403 not_a_curator`, `409 already_passed`,
+  `409 proposal_decided`; `404 not_found` while
+  `memory_business_owner_routing` is off. Audited as
+  `memory.proposal_passed_to_owners`.
 - /api/memory/proposals/{proposal_id}/cosign
   `PUT {domain_id}`: a curator of one domain of a proposal that no one
   curator may decide records that it looks right for that domain; it shows in
@@ -11538,6 +11550,22 @@ the person asked can read or settle an ask (`404 ask_not_found`); a settled one
 answers `409 ask_settled`. Every route is `404 not_found` while
 `memory_question_routing` is off. Audited as `memory.question_ask_answered`,
 `memory.question_ask_passed` and `memory.question_ask_dismissed`.
+
+While business-owner routing is on (`memory_business_owner_routing`), the ask
+order is metric owner, the domain's curators, people who taught on the topic,
+the domain's Decision Owners (`reason: decision_owner`), then admins.
+`GET .../{ask_id}` adds `can_ask_decision_owners`, and
+`POST .../decision-owners` (`{"reason"}`, at most 280 characters) lets a
+curator of the question's domain ask its Decision Owners to decide it: it files
+a Decision Request (origin `open_question`, the reason as `context`, with
+`passed_by` and `passed_at` set, or joins the one already open) that lists
+first in the Decision Owners' routed requests, settles the ask as `escalated`
+and returns `decision_request_id`; nobody else is asked the question while
+that request is open. `403 not_a_curator`; `404 not_found` while business-owner
+routing or company decisions are off. Audited as
+`memory.question_ask_passed_to_owners`. The same switch sends each owner an
+Owner digest notification (`memory_owner_digest`) every
+`corporate_memory_v2.owner_digest_days` days (default 7).
 
 `GET /api/memory/source-gaps` (`status`: `open`, the default, `resolved` or
 `dismissed`) lists the source gaps found in conversations, admin only (with

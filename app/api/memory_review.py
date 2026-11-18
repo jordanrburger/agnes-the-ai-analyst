@@ -2555,17 +2555,20 @@ def get_memory_item_usage(
 def preview_memory_reach(
     scope: str = Query("all", max_length=200),
     domain_id: list[str] | None = Query(None, max_length=50),
-    reviewer: _Reviewer = Depends(_reviewer),
+    reviewer: _Reviewer = Depends(_proposal_reviewer),
 ) -> MemoryReachPreviewOut:
     """Who an item with this scope and these domains would reach, as `shared_with` says it on proposals and items.
 
-    Admins, or a curator of every domain asked about (`403 not_a_curator` otherwise). Used by the Approve dialog before a decision while memory decision effects are on;
+    Admins, or a curator of every domain asked about, or, while business-owner routing is on, a Decision Owner of
+    every one (`403 not_a_curator` otherwise). Used by the Approve dialog before a decision while memory decision effects are on;
     `404` while they are off. `reaches_almost_no_one` is true when the scope names a group that cannot read the
     domains.
     """
     if not decision_effects_on():
         raise HTTPException(status_code=404, detail={"error": "memory_decision_effects_disabled"})
-    if reviewer.curated is not None and not set(domain_id or []) <= reviewer.curated:
+    if reviewer.curated is not None and (
+        not (reviewer.curated or reviewer.decided) or not set(domain_id or []) <= reviewer.curated | reviewer.decided
+    ):
         raise _forbidden()
     shared = DomainSharing.load().describe(scope, domain_id or [])
     return MemoryReachPreviewOut(

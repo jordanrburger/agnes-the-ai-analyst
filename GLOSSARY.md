@@ -1053,7 +1053,7 @@ A question the organization has not decided, routed to the Decision Owners who m
 _Avoid_: Escalation, ticket, approval request, open question (alone; an Open Knowledge Question is where many of them start)
 
 **Decision Owner**:
-A person granted Decision Rights on a Memory Domain, through a group that holds them, who may record, supersede and retire Company Decisions and answer Decision Requests for it. Admins may do the same in every domain but are not Decision Owners unless they hold Decision Rights, so an admin's own statement never settles a Disputed Memory Item by itself. Curating a domain's knowledge does not make someone its Decision Owner.
+A person granted Decision Rights on a Memory Domain, through a group that holds them, who may record, supersede and retire Company Decisions and answer Decision Requests for it, and, while business-owner routing is on, approve or reject an Improvement Proposal a Memory Curator passed to them when they hold Decision Rights on every one of its domains. Admins may do the same in every domain but are not Decision Owners unless they hold Decision Rights, so an admin's own statement never settles a Disputed Memory Item by itself. Curating a domain's knowledge does not make someone its Decision Owner.
 _Avoid_: Approver, steward, decider, Memory Curator (curates knowledge, does not decide)
 
 **Decision Rights**:
@@ -1468,6 +1468,10 @@ _Avoid_: Google Chat bot, Google Chat integration, Google Chat webhook (the issu
 **Google Chat binding**:
 The pairing of one Agnes account with one Google Workspace user and the direct message the Google Chat app has with them, made by matching the Agnes email to the Workspace user. If the same email later belongs to a different Workspace user, Agnes stops sending until an admin forgets the binding.
 _Avoid_: Google Chat link, Google Chat account link (a person never links it themselves), mapping
+
+**Owner digest**:
+The one Notification a Memory Curator, a Decision Owner or a person asked an open question gets once per period (weekly by default) while something waits on them: each open question asked of them, each Improvement Proposal they may decide and each open Decision Request for their domains, with how many people asked, since when and a link, the ones a curator passed to the Decision Owners first. It is a summary; each item keeps its own notification. Not the Personal agent's Digest.
+_Avoid_: Weekly report, reminder, owner alert
 
 **Metric owner notification**:
 The one Notification a Metric Owner has per metric they own while something about it waits on them: proposed corrections to decide and reports of a wrong answer to resolve. It says how many, counts that many on the bell, comes back as unread only when the number grows, and becomes a Handled notification once nothing is left or the person no longer owns the metric.

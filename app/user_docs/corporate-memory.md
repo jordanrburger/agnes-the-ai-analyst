@@ -127,6 +127,17 @@ The question arrives in your Inbox under **Needs you**. Open it to see the quest
 
 When two questions are worded alike, you are asked only one of them and see the other underneath it, so a repeat never costs you an extra ask. A question you leave for a week closes on its own and may go to someone else later. `agnes memory asks list`, `show`, `answer <id> --answer "…" [--merge <question id>]`, `not-me` and `dismiss` do the same from the CLI.
 
+### Business owners decide for their area
+
+When your organization has turned on **Route to business owners**, each memory domain is looked after by business people instead of IT. The domain's curators settle most of what comes up, such as what a term means. Its Decision Owners, the people with decision rights on the domain, decide what needs someone senior.
+
+- **Who is asked first.** An open question goes to the owner of a metric it names, then to the curators of its domain, then to someone who taught {{ brand }} on the same topic, then to the domain's Decision Owners, and only then to an admin.
+- **Ask the Decision Owners.** A curator who is asked a question, or who may decide a waiting proposal, can pass it to the domain's Decision Owners with a short reason. In the Inbox, open the question and choose **Ask the Decision Owners**. On a proposal, choose **Ask the Decision Owners…** from the ⋯ menu. A question becomes a decision request that the Decision Owners see first in [Decision requests](/decisions/requests), with your reason, and nobody else is asked it while they decide. A proposal stays in Review, where a Decision Owner of every one of its domains may approve or reject it. It is never approved automatically while it waits, and the Decision Owner sees a summary of its evidence rather than other people's conversations.
+- **What waits on you.** Every curator, Decision Owner and person asked a question gets one Inbox item every week that lists what waits on them: each question, proposal and decision request, how many people asked, since when, and a link. Items passed to the Decision Owners come first. An admin can change how often it arrives in [Server config](/admin/server-config) (**Owner digest every (days)**, 1 to 30). Nothing is sent while the setting is off.
+- **Questions on Improvement.** Decision Owners also see the open questions of their domains, read-only, on the **Open questions** tab, limited to the questions that reach them. Admins still see every question.
+
+`agnes memory asks ask-owners <id> --reason "…"` and `agnes admin memory proposals ask-owners <id> --reason "…"` do the same from the CLI.
+
 ## When a new statement contradicts memory
 
 Sometimes a conversation says that an item in corporate memory is wrong: not that something changed, but that it was never true. The improvement agent then proposes resolving the contradiction with the newer statement.
