@@ -43,7 +43,8 @@ _PROVIDER_ONLY = """SELECT p.id, lower(p.primary_email),
      AND NOT EXISTS (SELECT 1 FROM directory_source_rows r WHERE r.person_id = p.id{rows})
      AND NOT EXISTS (SELECT 1 FROM directory_admin_edits e
                      WHERE e.person_id = p.id AND e.field IN (:included, 'hidden')){people}
-   ORDER BY lower(p.primary_email) COLLATE "C", p.id COLLATE "C"{limit}"""
+   ORDER BY lower(p.primary_email) COLLATE "C", p.id COLLATE "C"
+   {limit}"""
 _AFTER = (
     '(lower(p.primary_email) COLLATE "C" > :after_email '
     'OR (lower(p.primary_email) = :after_email AND p.id COLLATE "C" > :after_id))'
