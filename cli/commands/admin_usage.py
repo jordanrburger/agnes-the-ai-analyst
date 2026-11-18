@@ -1439,6 +1439,69 @@ def health(
         typer.echo(line)
 
 
+_WORKER_LOAD_WINDOWS = ("15m", "1h", "6h", "24h")
+
+
+def _worker_load_lines(data: dict) -> list[str]:
+    period = data["period"]
+    lines = [f"API worker load, last {data['window']} ({period['since']} to {period['until']}, UTC)", ""]
+    lines.append("Routes by CPU time (requests, CPU ms on the event loop + in threads, mean and max wall ms):")
+    for route in data["routes"]:
+        lines.append(
+            f"  {route['method']} {route['route']}: {route['requests']} requests, "
+            f"{route['loop_cpu_ms_sum']:.0f} + {route['thread_cpu_ms_sum']:.0f} ms CPU, "
+            f"wall mean {route['wall_ms_mean']:.1f} ms, max {route['wall_ms_max']:.0f} ms"
+        )
+    if not data["routes"]:
+        lines.append("  no requests were measured in this period")
+    lines.append("")
+    lines.append("Server processes:")
+    for worker in data["workers"]:
+        lines.append(
+            f"  {worker['replica']}: loop lag mean {worker['lag_ms_mean']:.1f} ms, max {worker['lag_ms_max']:.0f} ms; "
+            f"CPU {worker['process_cpu_ms']:.0f} ms, not attributed {worker['unattributed_cpu_ms']:.0f} ms; "
+            f"database pool {worker['pool_waits']} of "
+            f"{worker['pool_acquires'] + worker['pool_timeouts']} attempts waited, "
+            f"longest {worker['pool_wait_ms_max']:.0f} ms, {worker['pool_timeouts']} timed out, "
+            f"up to {worker['pool_in_use_max']} of "
+            f"{'unlimited' if worker['pool_capacity'] < 0 else worker['pool_capacity']} connections in use"
+        )
+    if not data["workers"]:
+        lines.append("  no server process reported in this period")
+    lines.append("")
+    lines.append("source: server")
+    return lines
+
+
+@app.command("worker-load", rich_help_panel=_SECTION_SESSIONS)
+def worker_load(
+    window: str = typer.Option("1h", "--window", help="Period to cover: 15m, 1h, 6h or 24h."),
+    limit: int = typer.Option(50, "--limit", min=1, max=500, help="Maximum routes."),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON instead of a summary."),
+):
+    """Show which routes use the server's CPU and how loaded each process is.
+
+    Per route: requests, wall time and CPU time. Per server process: event-loop lag, CPU not attributed to a route, and waits for a database connection.
+    Server-only: the server's own processes record these numbers and they are never pulled locally.
+    """
+    if window not in _WORKER_LOAD_WINDOWS:
+        typer.echo(f"[err] --window must be one of {', '.join(_WORKER_LOAD_WINDOWS)}", err=True)
+        raise typer.Exit(2)
+    resp = api_get("/api/admin/telemetry/worker-load", params={"window": window, "limit": limit})
+    if resp.status_code == 404:
+        typer.echo(
+            "[err] worker load metrics are not switched on on this server (features.worker_load_metrics)", err=True
+        )
+        raise typer.Exit(1)
+    _handle_llm_error(resp, "worker load")
+    data = {**resp.json(), "origin": "server"}
+    if as_json:
+        typer.echo(json.dumps(data, indent=2, default=str))
+        return
+    for line in _worker_load_lines(data):
+        typer.echo(line)
+
+
 @app.command("identities", rich_help_panel=_SECTION_SESSIONS)
 def identities(
     unassigned: bool = typer.Option(False, "--unassigned", help="Only identities without an account."),

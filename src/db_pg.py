@@ -44,6 +44,7 @@ import sqlalchemy as sa
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from src.audit_context import auto_correlation_id
+from src.observability import worker_load
 
 
 class Base(DeclarativeBase):
@@ -396,10 +397,14 @@ class LoopReservedQueuePool(sa.pool.QueuePool):
         except sa.exc.TimeoutError:
             holds.end(hold)
             holds.report_exhaustion(capacity=self.size() + max(self._max_overflow, 0))
+            if worker_load.active():
+                worker_load.pool_timed_out(hold.since, self.checkedout(), self._load_capacity())
             raise
         except BaseException:
             holds.end(hold)
             raise
+        if worker_load.active():
+            worker_load.pool_acquired(hold.since, self.checkedout(), self._load_capacity())
         record_info = connection.record_info
         if record_info is None:
             holds.end(hold)
@@ -407,6 +412,9 @@ class LoopReservedQueuePool(sa.pool.QueuePool):
             hold.phase = _HOLD_HELD
             record_info[_CONNECTION_HOLD] = functools.partial(holds.end, hold)
         return connection
+
+    def _load_capacity(self) -> int:
+        return self.size() + self._max_overflow if self._max_overflow >= 0 else -1
 
     def _connect_under_hold(self, hold: _ConnectionHold) -> sa.pool.PoolProxiedConnection:
         slots = self._thread_slots
@@ -1112,9 +1120,7 @@ def _names_in_upgrade_code(source: str) -> set[str]:
     tree = ast.parse(source)
     tree.body = [node for node in tree.body if getattr(node, "name", None) != "downgrade"]
     docstrings = {
-        id(node.value)
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)
+        id(node.value) for node in ast.walk(tree) if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)
     }
     names: set[str] = set()
     for node in ast.walk(tree):
