@@ -15,6 +15,7 @@ import { pluralize } from '../../patterns/pluralize'
 import { agentKey, peopleApi, personKey, unitKey } from './api'
 import { AgentPanel } from './AgentPanel'
 import { CorrectionDialog } from './CorrectionDialog'
+import { GroupChips } from './GroupChips'
 import {
   askHref,
   firstName,
@@ -142,6 +143,11 @@ function Facts({
             />
           ))}
           <ShowMoreRow {...known} singular="more Capability" plural="more Capabilities" />
+        </SidePanelSection>
+      )}
+      {(person.groups ?? []).length > 0 && (
+        <SidePanelSection title="Groups">
+          <GroupChips groups={person.groups ?? []} />
         </SidePanelSection>
       )}
       <SidePanelSection title="Team" description={teamLine(person)}>

@@ -1,20 +1,26 @@
 import { AgentAvatar } from '../../patterns/AgentAvatar'
-import { Badge, HoverCard } from '@keboola/design'
+import { Badge, Button, HoverCard } from '@keboola/design'
+import { useQuery } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { LogoOrMonogram } from '../../patterns/LogoOrMonogram'
 import {
   AppLink,
   FactList,
   ResourceName,
+  StateView,
   StatusMark,
   TagChip,
   type Column,
   type Fact,
 } from '../../patterns'
+import { humanError } from '../../api/errorMessages'
 import { formatNumber } from '../../patterns/numberFormat'
 import { pluralize } from '../../patterns/pluralize'
+import { peopleApi, personKey } from './api'
+import { GroupChips } from './GroupChips'
 import {
   needsWord,
+  personHref,
   matchedCapability,
   personName,
   personStatusLabel,
@@ -81,7 +87,33 @@ function AnswersFor({ row }: { row: PeopleSearchRow }) {
   )
 }
 
-function PersonCardPreview({ row }: { row: PeopleSearchRow }) {
+function CardGroups({ email }: { email: string }) {
+  const query = useQuery({ queryKey: personKey(email), queryFn: () => peopleApi.person(email) })
+  if (query.isPending) return <StateView state="loading" message="Loading groups" />
+  if (query.isError)
+    return (
+      <StateView
+        state="failed"
+        message={`Groups could not be loaded. ${humanError(query.error)}`}
+        action={<Button onClick={() => void query.refetch()}>Try again</Button>}
+      />
+    )
+  const groups = query.data.groups ?? []
+  if (groups.length === 0) return null
+  return (
+    <FactList
+      facts={[
+        {
+          label: 'Groups',
+          value: <GroupChips groups={groups} max={3} moreHref={personHref(email)} />,
+        },
+      ]}
+      label={`Groups of ${personName(query.data)}`}
+    />
+  )
+}
+
+export function PersonCardPreview({ row }: { row: PeopleSearchRow }) {
   const facts: Fact[] = []
   if (row.title) facts.push({ label: 'Title', value: row.title })
   const unit = unitLabel(row.unit_path) || row.unit
@@ -92,7 +124,12 @@ function PersonCardPreview({ row }: { row: PeopleSearchRow }) {
     facts.push({ label: answersLabel(chips), value: chips.map((chip) => chip.text).join(', ') })
   if (row.agent_count > 0)
     facts.push({ label: 'Agents', value: pluralize(row.agent_count, 'agent') })
-  return <FactList facts={facts} label={`About ${rowName(row)}`} />
+  return (
+    <>
+      <FactList facts={facts} label={`About ${rowName(row)}`} />
+      {row.kind === 'person' && row.email && <CardGroups email={row.email} />}
+    </>
+  )
 }
 
 function PersonPreview({ row }: { row: PeopleSearchRow }) {

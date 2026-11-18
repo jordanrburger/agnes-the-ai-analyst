@@ -42,6 +42,49 @@ vi.mock('../../api/sessionExpiry', () => ({
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } },
       )
+    if (path.includes('grp%40') || path.includes('nogrp%40'))
+      return new Response(
+        JSON.stringify({
+          ...card('grp@x.test', 'Gia Grouped'),
+          manager: null,
+          reports: [],
+          job_description: null,
+          job_description_updated_at: null,
+          responsibilities: [],
+          agents: [],
+          private_agent_count: null,
+          helped_count: null,
+          backup: null,
+          escalation: [],
+          also_owns: [],
+          ask_agent: null,
+          is_self: false,
+          capabilities: [
+            {
+              id: 'cap1',
+              name: 'Dashboards',
+              description: null,
+              state: 'confirmed',
+              holder: { kind: 'person', person: null, agent: null, accountable: {} },
+              topic: null,
+              confirmations: 2,
+              kinds: [],
+              last_evidence_at: null,
+              holder_agreed_at: null,
+              mine: false,
+            },
+          ],
+          ...(path.includes('nogrp%40')
+            ? {}
+            : {
+                groups: [
+                  { id: 'g1', label: 'Data team', origin: 'okta', unlisted: false },
+                  { id: 'g2', label: 'Finance', origin: 'google', unlisted: true },
+                ],
+              }),
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )
     if (path.includes('out%40'))
       return new Response(
         JSON.stringify({
@@ -187,6 +230,27 @@ describe('the person panel', () => {
     mount(vi.fn(), 'out@x.test')
     expect(await screen.findByRole('link', { name: 'Open profile' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Start chart here' })).toBeNull()
+  })
+
+  it('lists the groups after Capabilities', async () => {
+    fail = false
+    mount(vi.fn(), 'grp@x.test')
+    const heading = await screen.findByText('Groups')
+    const capabilities = screen.getByText('Capabilities')
+    expect(
+      capabilities.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Data team' }).getAttribute('href')).toBe(
+      '/people/groups/g1',
+    )
+    expect(screen.getByRole('link', { name: 'Finance' })).toBeTruthy()
+  })
+
+  it('shows no Groups heading for a person without groups', async () => {
+    fail = false
+    mount(vi.fn(), 'nogrp@x.test')
+    expect(await screen.findByText('Capabilities')).toBeTruthy()
+    expect(screen.queryByText('Groups')).toBeNull()
   })
 
   it('says it could not load and offers Try again', async () => {
