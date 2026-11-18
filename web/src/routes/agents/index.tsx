@@ -1,4 +1,5 @@
 import { handoffsApi } from '../../features/agent-handoffs/api'
+import { handoffPermissionsApi } from '../../features/agent-handoffs/permissionsApi'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { runReadingOn } from '../../patterns/runReading'
 import { createFileRoute, useRouter } from '@tanstack/react-router'
@@ -236,6 +237,11 @@ function AgentsRoute() {
   const client = useMemo(() => agentsListApi(api), [api])
   const handoffsOn = bootstrap.flags?.guards.agent_handoff_chains === true
   const handoffs = useMemo(() => (handoffsOn ? handoffsApi(api) : undefined), [api, handoffsOn])
+  const handoffPermissionsOn = bootstrap.flags?.guards.agent_handoffs === true
+  const handoffPermissions = useMemo(
+    () => (handoffPermissionsOn ? handoffPermissionsApi(api) : undefined),
+    [api, handoffPermissionsOn],
+  )
   const queryClient = useQueryClient()
   const connectionMarks = bootstrap.switches?.agent_chat_setup === true
   const brand = bootstrap.instance.brand_short || bootstrap.instance.brand || 'Agnes'
@@ -1512,6 +1518,7 @@ function AgentsRoute() {
         client={client}
         panelApi={panelApi}
         handoffs={handoffs}
+        handoffPermissions={handoffPermissions}
         sessionId={panelSession}
         conversation={panelConversation}
         open={agentPanel.open}
@@ -1533,6 +1540,7 @@ function AgentsRoute() {
         runStopping={runStopping}
         scheduleClient={scheduleClient}
         handoffs={handoffs}
+        handoffPermissions={handoffPermissions}
         connectionMarks={connectionMarks}
         onSchedulesChanged={() => {
           badgeTouched.current = true
