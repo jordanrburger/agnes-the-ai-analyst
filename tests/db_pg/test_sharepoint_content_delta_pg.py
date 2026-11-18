@@ -347,6 +347,21 @@ def test_first_activation_seeds_the_latest_cursor_and_asks_for_the_catch_up_once
     assert _rows(pg_env, "SELECT content_read_at IS NOT NULL FROM sp_drives") == [(True,)]
 
 
+def test_a_drive_prepared_for_its_first_listing_is_listed_from_its_start_without_a_catch_up(env, pg_env):  # noqa: F811
+    with pg_env.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE sp_drives SET content_cursor = :c, content_completed_gen = 0"),
+            {"c": content_delta.first_listing_cursor(DRIVE)},
+        )
+    env.page = [_file("item-old", "folder-a")]
+    seen = []
+    result = content_delta.run_content_delta("conn1", DRIVE, on_activation=lambda: seen.append(1))
+    assert result["status"] == "done" and result["new"] == 1
+    assert seen == [] and env.downloads == ["item-old"]
+    assert len(env.delta_urls) == 1 and "token=" not in env.delta_urls[0]
+    assert _rows(pg_env, "SELECT content_cursor FROM sp_drives") == [(f"{DELTA}?token=c1",)]
+
+
 def test_a_connection_never_deletes_a_file_another_connection_of_the_collection_tracks(env, pg_env):  # noqa: F811
     from src.repositories import sharepoint_acl_repo
 

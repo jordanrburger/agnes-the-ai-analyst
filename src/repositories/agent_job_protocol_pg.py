@@ -394,6 +394,7 @@ class AgentJobProtocolPgRepository:
         owner_gateway: str,
         *,
         expected_generation: int | None = None,
+        idle_timeout_ms: int = 60000,
     ) -> AgentJobRoutingClaim | None:
         from src.repositories.agent_pauses_pg import is_paused_on, lock_agent_shared_on
 
@@ -404,7 +405,7 @@ class AgentJobProtocolPgRepository:
             transaction = conn.begin()
             conn.execute(sa.text("SET LOCAL lock_timeout = 2000"))
             conn.execute(sa.text("SET LOCAL statement_timeout = 2000"))
-            conn.execute(sa.text("SET LOCAL idle_in_transaction_session_timeout = 60000"))
+            conn.execute(sa.text(f"SET LOCAL idle_in_transaction_session_timeout = {int(idle_timeout_ms)}"))
             _lock_chat(conn, chat_id)
             job_id = conn.execute(
                 sa.text("SELECT job_id FROM agent_job_bindings WHERE chat_id = :chat AND turn_id = :turn"),
