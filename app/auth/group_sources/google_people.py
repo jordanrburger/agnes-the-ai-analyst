@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import threading
 import time
 from collections.abc import Callable
@@ -216,6 +217,24 @@ def read_person(email: str) -> ListedUser | ProfileGone:
     except GoogleUnavailable as exc:
         raise _listing_error(exc) from exc
     return listed_from(raw)
+
+
+def read_for_group_sync(email: str) -> ListedUser | None:
+    from app.auth.group_sources.google_config import MOCK_ENV
+
+    if os.environ.get(MOCK_ENV) is not None:
+        return None
+    client = _client()
+    try:
+        raw = client.get_user(email)
+    except GoogleNotFound:
+        return None
+    except GoogleUnavailable as exc:
+        raise _listing_error(exc) from exc
+    try:
+        return listed_from(raw)
+    except (KeyError, TypeError) as exc:
+        raise ListingError("bad_response") from exc
 
 
 def read_photo(external_id: str, email: str):

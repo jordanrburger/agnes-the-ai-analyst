@@ -13,6 +13,7 @@ from google.auth.exceptions import DefaultCredentialsError, RefreshError, Transp
 from scripts.dev.directory_mocks.state import Mock
 from scripts.dev.directory_mocks.transport import mock_client
 from src.directory.sync import MISSING_SCOPE
+from tests._fake_graph import CLIENT_ID, TENANT_ID, FakeGraph
 from tests._fake_okta import FakeOkta
 
 from ._parity_sweep_util import build_seeded_client
@@ -23,6 +24,8 @@ OKTA_HOST = "lumen.okta.example"
 OKTA_CLIENT_ID = "0oaLumen"
 GOOGLE_SA = "agnes@lumen-labs.iam.gserviceaccount.example"
 alice = {"id": "u-alice", "email": "alice@example.com"}
+bob = {"id": "u-bob", "email": "bob@example.com"}
+carol = {"id": "u-carol", "email": "carol@example.com"}
 
 
 IAM_REFUSAL = "Error calling the IAM signBlob API: {}".format(
@@ -43,6 +46,29 @@ class FakeCredentials:
             raise self.refusal
 
 
+class FakeGoogle:
+    def __init__(self) -> None:
+        self.users = {
+            user["email"]: {"id": f"g-{user['id']}", "primaryEmail": user["email"]} for user in (alice, bob, carol)
+        }
+        self.get_user_calls: list[str] = []
+        self.fail_with: Exception | None = None
+        self.closed = False
+
+    def get_user(self, user_key: str, projection: str = "full", timeout: float | None = None) -> dict:
+        from app.auth.group_sources.google_client import GoogleNotFound
+
+        self.get_user_calls.append(user_key)
+        if self.fail_with is not None:
+            raise self.fail_with
+        if user_key not in self.users:
+            raise GoogleNotFound(user_key)
+        return self.users[user_key]
+
+    def close(self) -> None:
+        self.closed = True
+
+
 def _settings(tmp_path, *, sync=True, okta_mode="user", sources=None) -> None:
     from app import instance_config
 
@@ -55,7 +81,7 @@ def _settings(tmp_path, *, sync=True, okta_mode="user", sources=None) -> None:
                 "features": {"people": True, "google_group_source": True},
                 "directory": directory,
                 "group_sources": {
-                    "entra": {"enabled": True, "tenant_id": "t", "client_id": "c"},
+                    "entra": {"enabled": True, "tenant_id": TENANT_ID, "client_id": CLIENT_ID},
                     "okta": {
                         "enabled": True,
                         "domain": OKTA_HOST,
@@ -86,25 +112,43 @@ def _fake_okta(public_jwk: dict) -> FakeOkta:
 @pytest.fixture
 def one_sync(tmp_path, monkeypatch, pg_engine):
     monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
-    from app.auth import group_resync
+    monkeypatch.delenv("GOOGLE_ADMIN_SDK_MOCK_GROUPS", raising=False)
+    from app.auth import group_resync, group_sync
     from app.auth.directory_sync import person
-    from app.auth.group_sources import google_people, okta, okta_config, okta_keys
+    from app.auth.group_sources import entra, entra_config, google_people, okta, okta_config, okta_keys
+    from app.auth.group_sources.entra_client import GraphClient
     from app.auth.group_sources.okta_client import OktaClient
     from src.repositories import google_group_sync_state_repo, system_secrets_repo, users_repo
 
     group_resync._reset_for_tests()
     person._reset_for_tests()
+    google_people.reset_clients()
     build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
     _settings(tmp_path)
     pem = okta_keys.generate_signing_key()
     system_secrets_repo().upsert(okta_config.VAULT_KEY, pem)
     fake = _fake_okta(okta_keys.public_jwk(pem))
     okta.set_client_factory(lambda domain, client_id, key: OktaClient(domain, client_id, key, http=fake.client()))
-    users_repo().create(id=alice["id"], email=alice["email"], name="Alice")
-    google_group_sync_state_repo().mark_google_sign_in(alice["id"])
-    yield SimpleNamespace(engine=pg_engine, tmp_path=tmp_path, okta=fake)
+    graph = FakeGraph()
+    graph.add_user("oid-alice", alice["email"])
+    graph.set_groups("oid-alice", [("g-finance", "finance@example.com", "Finance")])
+    system_secrets_repo().upsert(entra_config.VAULT_KEY, graph.client_secret)
+    entra.set_client_factory(lambda tenant, client, secret: GraphClient(tenant, client, secret, http=graph.client()))
+    google = FakeGoogle()
+    monkeypatch.setattr(google_people, "_build_client", lambda subject, key, base_url, credentials=None: google)
+    monkeypatch.setattr(group_sync, "directory_credentials", lambda subject, sa, key, scope: FakeCredentials("t"))
+    monkeypatch.setattr(
+        group_sync,
+        "_fetch_real_outcome",
+        lambda email, *, detect_gone: group_sync.FetchOutcome(["agnes-team@example.com"]),
+    )
+    for user in (alice, bob, carol):
+        users_repo().create(id=user["id"], email=user["email"], name=user["email"].split("@")[0].title())
+        google_group_sync_state_repo().mark_google_sign_in(user["id"])
+    yield SimpleNamespace(engine=pg_engine, tmp_path=tmp_path, okta=fake, graph=graph, google=google)
     person._reset_for_tests()
     okta.set_client_factory(None)
+    entra.set_client_factory(None)
     google_people.reset_clients()
     group_resync._reset_for_tests()
 
@@ -139,6 +183,14 @@ def _visible(email: str) -> dict:
         row = conn.execute(query, {"e": email}).mappings().first()
     assert row is not None
     return dict(row)
+
+
+def _person_status(email: str) -> str:
+    from src.db_pg import get_engine
+
+    query = sa.text("SELECT status FROM directory_people WHERE lower(primary_email) = :e")
+    with get_engine().connect() as conn:
+        return conn.execute(query, {"e": email}).scalar_one()
 
 
 def _groups(user_id: str, source: str) -> set[str]:
@@ -442,3 +494,86 @@ def test_a_full_queue_drops_the_profile_and_never_holds_up_groups(one_sync, monk
     assert _refresh(alice, "okta_sync") == "applied"
     assert "okta:00g1" in _groups(alice["id"], "okta_sync")
     assert person.flush() and _sync_emails("sync:okta") == set()
+
+
+def test_entra_reads_the_profile_on_the_same_call_only_while_sync_is_on(one_sync):
+    from app.auth.directory_sync import person
+
+    _settings(one_sync.tmp_path, sync=False)
+    _refresh(alice, "microsoft_sync")
+    one_sync.graph.queries.clear()
+    _refresh(alice, "microsoft_sync")
+    user_reads = [q for p, q in one_sync.graph.queries if p == "/v1.0/users/oid-alice"]
+    assert user_reads and all(
+        q.get("$select") == "id,userPrincipalName,mail,accountEnabled" and "$expand" not in q for q in user_reads
+    )
+    one_sync.graph.queries.clear()
+    _settings(one_sync.tmp_path, sync=True)
+    _refresh(alice, "microsoft_sync")
+    wide = [q for p, q in one_sync.graph.queries if p == "/v1.0/users/oid-alice"]
+    assert len(wide) == len(user_reads) and all("$expand" in q for q in wide)
+    assert person.flush() and "alice@example.com" in _sync_emails("sync:entra")
+
+
+def test_entra_groups_apply_when_the_wider_read_is_refused(one_sync):
+    from app.auth.directory_sync import person
+    from src.repositories import directory_repo
+
+    one_sync.graph.refuse_expand = True
+    assert _refresh(alice, "microsoft_sync") == "applied"
+    assert _groups(alice["id"], "microsoft_sync")
+    assert person.flush()
+    header = directory_repo().sync_header("sync:entra")
+    assert (header["person_error"], header["missing_scope"]) == ("permission_missing", None)
+
+
+def test_google_reads_the_profile_with_one_users_get_and_never_with_sync_off(one_sync):
+    from app.auth.directory_sync import person
+
+    _settings(one_sync.tmp_path, sync=False)
+    _refresh(alice, "google_sync")
+    assert person.flush() and one_sync.google.get_user_calls == []
+    _settings(one_sync.tmp_path, sync=True)
+    _refresh(alice, "google_sync")
+    assert person.flush() and one_sync.google.get_user_calls == ["alice@example.com"]
+
+
+def test_a_refused_google_profile_read_leaves_groups_applied_and_is_recorded_once(one_sync, caplog):
+    from app.auth.directory_sync import person
+    from app.auth.group_sources.google_client import GoogleUnavailable
+    from src.repositories import directory_repo
+
+    one_sync.google.fail_with = GoogleUnavailable("scope_not_granted")
+    for user in (alice, bob, carol):
+        assert _refresh(user, "google_sync") == "applied"
+    assert person.flush()
+    assert directory_repo().sync_header("sync:google")["missing_scope"] == MISSING_SCOPE["google"]
+    assert _audit_actions(one_sync.engine)["directory.permission_missing"] == 1
+    assert (
+        len([r for r in caplog.records if r.name == "app.auth.directory_sync.permission" and r.levelname == "WARNING"])
+        == 1
+    )
+
+
+def test_a_suspended_google_user_read_with_group_sync_is_not_a_departure(one_sync):
+    from app.auth.directory_sync import person
+
+    one_sync.google.users["alice@example.com"]["suspended"] = True
+    _refresh(alice, "google_sync")
+    assert person.flush()
+    assert "alice@example.com" in _sync_emails("sync:google")
+    assert _person_status("alice@example.com") == "active"
+
+
+def test_a_failed_directory_write_is_recorded_and_groups_still_apply(one_sync, monkeypatch):
+    from app.auth.directory_sync import person, sweep
+    from src.repositories import directory_repo
+
+    def refused(provider, listed):
+        raise RuntimeError("directory write refused")
+
+    monkeypatch.setattr(sweep, "write_one", refused)
+    assert _refresh(alice, "google_sync") == "applied"
+    assert _groups(alice["id"], "google_sync")
+    assert person.flush()
+    assert directory_repo().sync_header("sync:google")["person_error"] == "error"

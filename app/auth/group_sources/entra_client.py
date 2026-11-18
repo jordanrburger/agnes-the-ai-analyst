@@ -246,7 +246,7 @@ class GraphClient:
         return response
 
     @staticmethod
-    def _user(raw: dict) -> EntraUser:
+    def user_from(raw: dict) -> EntraUser:
         return EntraUser(
             id=str(raw["id"]),
             user_principal_name=str(raw.get("userPrincipalName") or ""),
@@ -257,7 +257,7 @@ class GraphClient:
     def get_user(self, object_id: str) -> EntraUser:
         response = self._get(f"{self._graph}/users/{quote(object_id, safe='')}", {"$select": _USER_FIELDS})
         try:
-            return self._user(_record(response.json()))
+            return self.user_from(_record(response.json()))
         except (ValueError, KeyError, TypeError) as exc:
             raise GraphUnavailable("bad_response") from exc
 
@@ -317,7 +317,7 @@ class GraphClient:
             },
         )
         try:
-            users = [self._user(raw) for raw in _records(response.json())]
+            users = [self.user_from(raw) for raw in _records(response.json())]
         except (ValueError, KeyError, TypeError) as exc:
             raise GraphUnavailable("bad_response") from exc
         wanted = address.lower()

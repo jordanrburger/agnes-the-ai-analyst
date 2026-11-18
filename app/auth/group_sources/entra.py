@@ -5,14 +5,16 @@ import logging
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 
 from app.auth.group_sources import entra_config
 from app.auth.group_sources.apply import admin_report_from_member_groups
-from app.auth.group_sources.entra_client import EntraGroup, GraphClient, GraphNotFound, GraphUnavailable
+from app.auth.group_sources.entra_client import EntraGroup, EntraUser, GraphClient, GraphNotFound, GraphUnavailable
 from app.auth.group_sources.entra_config import EntraConfig
 from app.auth.group_sources.group_labels import entra_description
 from app.auth.group_sources.types import AdminGroupReport, ExternalGroup, FetchResult, Groups, Unavailable, UserGone
 from app.auth.microsoft_group_sync import MICROSOFT_SYNC_SENTINEL
+from src.directory.sync import ListedUser, ListingError, people_wanted
 from src.entra_identity import entra_group_name
 
 logger = logging.getLogger(__name__)
@@ -173,6 +175,40 @@ def note_sign_in(user_id: str, claims: dict, email: str) -> None:
         logger.warning("entra group source: could not record the Entra identity of user %s", user_id, exc_info=True)
 
 
+def _person_from(record: dict) -> tuple[ListedUser | None, ListingError | None]:
+    from app.auth.group_sources import entra_people
+
+    try:
+        return entra_people.listed_from(record, full=True), None
+    except (KeyError, TypeError):
+        return None, ListingError("bad_response")
+
+
+def _read_person(client: GraphClient, object_id: str) -> tuple[ListedUser | None, ListingError | None]:
+    try:
+        return _person_from(client.get_listing_record(object_id))
+    except GraphUnavailable as exc:
+        return None, ListingError(exc.code, None, exc.detail)
+    except GraphNotFound:
+        return None, None
+
+
+def _read_user(
+    client: GraphClient, object_id: str, wanted: bool
+) -> tuple[EntraUser, ListedUser | None, ListingError | None]:
+    if not wanted:
+        return client.get_user(object_id), None, None
+    try:
+        record = client.get_listing_record(object_id)
+    except GraphUnavailable as exc:
+        return client.get_user(object_id), None, ListingError(exc.code, None, exc.detail)
+    try:
+        entra_user = GraphClient.user_from(record)
+    except (KeyError, TypeError) as exc:
+        raise GraphUnavailable("bad_response") from exc
+    return (entra_user, *_person_from(record))
+
+
 def fetch(user_id: str, email: str) -> FetchResult:
     from src.repositories import group_sync_state_repo
     from src.repositories.group_sync_state_pg import BindingConflictError
@@ -184,6 +220,9 @@ def fetch(user_id: str, email: str) -> FetchResult:
     repo = group_sync_state_repo()
     state = repo.get(user_id, SOURCE) or {}
     bound_id = state.get("external_id") if state.get("external_tenant") == cfg.tenant_id else None
+    wanted = people_wanted("entra")
+    person: ListedUser | None = None
+    person_error: ListingError | None = None
     try:
         client = _client(cfg, secret)
         if bound_id is None:
@@ -197,7 +236,7 @@ def fetch(user_id: str, email: str) -> FetchResult:
                 entra_user = hits[0]
             else:
                 try:
-                    entra_user = client.get_user(known_id)
+                    entra_user, person, person_error = _read_user(client, known_id, wanted)
                 except GraphNotFound:
                     return UserGone()
             try:
@@ -210,9 +249,11 @@ def fetch(user_id: str, email: str) -> FetchResult:
                 )
             except BindingConflictError:
                 return Unavailable("binding_conflict")
+            if wanted and known_id is None:
+                person, person_error = _read_person(client, entra_user.id)
         else:
             try:
-                entra_user = client.get_user(bound_id)
+                entra_user, person, person_error = _read_user(client, bound_id, wanted)
             except GraphNotFound:
                 return UserGone(conflict=bool(client.find_by_login(email)))
         if not entra_user.account_enabled:
@@ -223,7 +264,9 @@ def fetch(user_id: str, email: str) -> FetchResult:
             return UserGone()
     except GraphUnavailable as exc:
         return Unavailable(exc.code)
-    return Groups(tuple(_external_group(g) for g in groups if _mirrored(cfg, g)))
+    return Groups(
+        tuple(_external_group(g) for g in groups if _mirrored(cfg, g)), person=person, person_error=person_error
+    )
 
 
 def _ensure_group(group: ExternalGroup) -> dict | None:
@@ -253,6 +296,7 @@ def sign_in_admin_group(user_id: str) -> str | None:
 
 
 def _apply(user_id: str, email: str) -> str:
+    from app.auth.directory_sync import person
     from app.auth.group_sources.apply import apply_fetch
     from src.repositories import group_sync_state_repo
 
@@ -263,9 +307,15 @@ def _apply(user_id: str, email: str) -> str:
         return "other_tenant"
     started = repo.db_now()
     admin_key = entra_group_name(cfg.admin_group) if cfg.admin_group else None
-    return apply_fetch(
-        SOURCE, ADDED_BY, user_id, fetch(user_id, email), started, ensure=_ensure_group, admin_key=admin_key
-    )
+    result = fetch(user_id, email)
+    outcome = apply_fetch(SOURCE, ADDED_BY, user_id, result, started, ensure=_ensure_group, admin_key=admin_key)
+    if (
+        outcome == "applied"
+        and isinstance(result, Groups)
+        and (result.person is not None or result.person_error is not None)
+    ):
+        person.hand_over("entra", partial(person.known, result), proves_permission=True)
+    return outcome
 
 
 def _held_rows(user_id: str) -> list[dict]:

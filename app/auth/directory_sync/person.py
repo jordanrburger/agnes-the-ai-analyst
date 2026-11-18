@@ -74,7 +74,12 @@ def _write(provider: str, read: Callable[[], ListedUser | None], proves_permissi
         return
     if listed is None or not people_wanted(provider):
         return
-    sweep.write_one(provider, dataclasses.replace(listed, present=listed.present - {"status"}))
+    try:
+        sweep.write_one(provider, dataclasses.replace(listed, present=listed.present - {"status"}))
+    except Exception:
+        logger.debug("%s: writing one profile to the directory failed", provider, exc_info=True)
+        permission.note_person_error(provider, "error")
+        return
     permission.note_person_read_ok(provider, proves_permission=proves_permission)
 
 
