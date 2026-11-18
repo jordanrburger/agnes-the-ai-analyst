@@ -1707,20 +1707,24 @@ An item applied without memory checks is never due, because only items with
 an active check are. With the switch on, a tick that has fewer than three
 items due, did not stop on the budget, and still has room in today's check
 budget drafts checks for one such item: active, shared with everyone or a
-group, no active check, changed longest ago. Items the runner cannot read as
-their audience are skipped at selection, so a group item comes back once
-group checks can read it. Drafting uses the proposal path's drafter with the
+group, no active check, changed longest ago. That includes an item whose
+checks were all retired, which is the same gap. Items the runner cannot read
+as their audience are skipped when the item is picked, so a group item comes
+back once group checks can read it. The tick reads candidates 20 at a time,
+at most 200, until it finds one it can read. Drafting uses the proposal path's drafter with the
 item's statement as the claim and the item as the expected source, at most
 two checks. They are stored with origin `authored` and `created_by`
 `memory-check-backfill`, and the item's re-check is requested, so the next
 tick runs them through the table above: a failing check files the usual
 `update` proposal for a person. When drafting returns no check, the item gets
 one `unverified` evaluation with reason `checks_not_drafted` at its revision
-and is not tried again until it is revised. What it spends: one drafting
+and is not tried again until it is revised. A format error or a refusal is
+an answer and counts the same; a timeout, rate limit or other model error
+records nothing, and a later tick tries the item again. What it spends: one drafting
 call (`memory_check_draft`) per item, counted in `check_daily_budget_usd`,
 then the re-check's own attempts. At most 24 items a day, with one per
-hourly tick. The tick's stats report `checks_backfilled` and
-`checks_not_drafted`.
+hourly tick. The tick's stats report `checks_backfilled`,
+`checks_not_drafted` and `check_draft_errors`.
 
 **Staleness.** Each tick also proposes retiring active items that nobody
 received or retrieved, and no re-check verified, for `stale_after_days`

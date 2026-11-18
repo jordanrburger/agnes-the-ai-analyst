@@ -342,3 +342,31 @@ def test_backfill_takes_one_item_a_tick_and_does_not_retry_an_undrafted_one(worl
     assert (_latest_reason(newer), extractor.calls) == ("checks_not_drafted", 2)
     assert _backfill_run(monkeypatch, extractor)["checks_not_drafted"] == 0
     assert extractor.calls == 2
+
+
+class _TimingOutExtractor:
+    calls = 0
+
+    def extract_json(self, **kwargs):
+        from connectors.llm.exceptions import LLMTimeoutError
+
+        self.calls += 1
+        raise LLMTimeoutError("slow")
+
+
+def test_a_drafting_error_records_nothing_and_a_later_tick_tries_again(world, monkeypatch):
+    item_id = _item(world, checks=0)
+    failing = _TimingOutExtractor()
+    assert _backfill_run(monkeypatch, failing)["check_draft_errors"] == 1
+    assert _latest_reason(item_id) is None
+    assert _backfill_run(monkeypatch, DraftingExtractor())["checks_backfilled"] == 1
+
+
+def test_backfill_pages_past_items_it_cannot_check(world, monkeypatch):
+    from src.corporate_memory import recheck_runner
+
+    monkeypatch.setattr(recheck_runner, "MAX_BACKFILL_PAGE", 1)
+    group_item = _item(world, audience=f"group:{world.add_group('Finance', [], [])}", checks=0, updated_days_ago=3)
+    item_id = _item(world, "Bench is the bench flag.", checks=0)
+    assert _backfill_run(monkeypatch, DraftingExtractor())["checks_backfilled"] == 1
+    assert (len(_item_checks(item_id)), _item_checks(group_item), _latest_reason(group_item)) == (1, [], None)

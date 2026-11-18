@@ -9,6 +9,8 @@ from datetime import UTC, datetime
 
 from sqlalchemy.exc import IntegrityError
 
+from connectors.llm.exceptions import LLMError
+
 from app.instance_config import get_memory_config
 from src.corporate_memory.candidates import candidate_item_id
 from src.corporate_memory.check_budget import CheckBudget
@@ -75,7 +77,8 @@ BACKFILL_ACTOR = "memory-check-backfill"
 BACKFILL_SWITCH = "memory_check_backfill"
 CHECKS_NOT_DRAFTED = "checks_not_drafted"
 MAX_BACKFILL_PER_TICK = 1
-MAX_BACKFILL_CANDIDATES = 10
+MAX_BACKFILL_PAGE = 20
+MAX_BACKFILL_SCAN = 200
 RECHECK_SOURCE = "memory_check"
 UPDATE_REASON = "its memory check stopped passing: {question}"
 STALE_REASON = "not used and not re-verified in {days} days"
@@ -101,6 +104,7 @@ def _new_stats() -> dict:
         "update_proposals": 0,
         "checks_backfilled": 0,
         CHECKS_NOT_DRAFTED: 0,
+        "check_draft_errors": 0,
     }
 
 
@@ -441,16 +445,27 @@ def backfill_on() -> bool:
 
 def _backfill_candidate(domain_ids: frozenset[str]) -> dict | None:
     items = memory_items_repo()
-    for row in items.without_checks(
-        not_drafted_reason=CHECKS_NOT_DRAFTED, limit=MAX_BACKFILL_CANDIDATES, reader=MemoryReader.organisation()
-    ):
-        item = items.get(row["id"], reader=MemoryReader.organisation())
-        if (
-            item is not None
-            and item["status"] == ITEM_ACTIVE
-            and recheck_audience(item, domain_ids=domain_ids) is not None
-        ):
-            return item
+    after: tuple[datetime, str] | None = None
+    scanned = 0
+    while scanned < MAX_BACKFILL_SCAN:
+        rows = items.without_checks(
+            not_drafted_reason=CHECKS_NOT_DRAFTED,
+            limit=min(MAX_BACKFILL_PAGE, MAX_BACKFILL_SCAN - scanned),
+            after=after,
+            reader=MemoryReader.organisation(),
+        )
+        for row in rows:
+            item = items.get(row["id"], reader=MemoryReader.organisation())
+            if (
+                item is not None
+                and item["status"] == ITEM_ACTIVE
+                and recheck_audience(item, domain_ids=domain_ids) is not None
+            ):
+                return item
+        if len(rows) < MAX_BACKFILL_PAGE:
+            return None
+        scanned += len(rows)
+        after = (rows[-1]["updated_at"], rows[-1]["id"])
     return None
 
 
@@ -513,7 +528,12 @@ def _backfill(config: Mapping, *, extractor, catalog: Catalog | None, deadline: 
         item = _backfill_candidate(runner_domain_ids())
         if item is None:
             return
-        drafted = _backfill_draft(item, config, extractor, catalog, deadline)
+        try:
+            drafted = _backfill_draft(item, config, extractor, catalog, deadline)
+        except LLMError:
+            logger.warning("memory re-checks: drafting checks for %s failed; a later tick tries again", item["id"], exc_info=True)
+            stats["check_draft_errors"] += 1
+            return
         if not drafted:
             memory_checks_repo().record_recheck(
                 item_id=item["id"], item_revision=item["revision"], status=STATUS_UNVERIFIED, reason=CHECKS_NOT_DRAFTED
