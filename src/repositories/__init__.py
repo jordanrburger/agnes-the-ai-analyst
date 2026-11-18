@@ -341,6 +341,7 @@ __all__ = [
     "artifact_events_repo",
     "artifact_follows_repo",
     "artifact_recent_opens_repo",
+    "artifact_reader_drafts_repo",
     "artifact_sheet_drafts_repo",
     "artifact_working_copies_repo",
     "artifact_editor_assist_spend_repo",
@@ -1426,6 +1427,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "artifact_sheet_drafts": {
         PG: ("src.repositories.artifact_sheet_drafts_pg", "ArtifactSheetDraftsPgRepository"),
+    },
+    "artifact_reader_drafts": {
+        PG: ("src.repositories.artifact_reader_drafts_pg", "ArtifactReaderDraftsPgRepository"),
     },
     "artifact_working_copies": {
         PG: ("src.repositories.artifact_working_copies_pg", "ArtifactWorkingCopiesPgRepository"),
@@ -2620,6 +2624,10 @@ def artifact_recent_opens_repo() -> Any:
 
 def artifact_sheet_drafts_repo() -> Any:
     return _build("artifact_sheet_drafts")
+
+
+def artifact_reader_drafts_repo() -> Any:
+    return _build("artifact_reader_drafts")
 
 
 def artifact_working_copies_repo() -> Any:

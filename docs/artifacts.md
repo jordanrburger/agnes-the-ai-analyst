@@ -4143,11 +4143,69 @@ Anonymous readers keep nothing. The store is `guest-drafts.js`
   handler marks nothing, because the helper cannot tell which fields it
   carried. The answers themselves stay until the reader edits or clears
   them, since the document never learns whether Save was pressed.
+- *On the server.* The chrome also keeps the answers for the reader's account
+  in `artifact_reader_drafts` (Postgres only), one row per artifact, version,
+  page and reader (`g` + guest id or `u` + user id), `fields` holding the same
+  `{v, rev, at, deleted}` per field. Every 15 seconds, only while the tab is
+  visible and some field changed since the server last confirmed it, the
+  chrome sends those fields with `PUT /p/{share_id}/drafts/{version}?page=`,
+  each with `base`, the revision the server last confirmed to this browser
+  (`acked`). The server merges under `SELECT … FOR UPDATE` on the row: a field
+  equal to the stored one is confirmed again (a resent request changes
+  nothing), a field whose stored revision is above `base` was changed on
+  another device and comes back in `conflicts` unchanged, a field with
+  `base` above zero that the server no longer has (discarded or expired)
+  comes back as `null`, anything else is stored when it is newer by the shared
+  order. The chrome takes a returned field when it is newer or a tombstone,
+  otherwise keeps its own and sends it again on the next round; a `null`
+  becomes a local tombstone, so a stale tab cannot bring discarded answers
+  back. On `pagehide` it sends the unconfirmed fields once with
+  `fetch(…, {keepalive: true})`, skipped above 60 KB. On load it reads
+  `GET /p/{share_id}/drafts/{version}?page=` and merges it into the local copy
+  before it restores the form (waiting at most four seconds), so the answers
+  come back on another device. The bar then says "Answers kept on this device
+  and for your account" once nothing is waiting for the server. Server limits
+  are the chrome's (200 fields, 32 KB per value, 256 KB per page, keys up to
+  256 characters, UTF-8 bytes, 200 tombstones, a 2 MiB request), refused with
+  `413 draft_too_large` before anything is stored, plus 60 requests a minute per
+  reader and artifact (`429`). Any `401` or `403` from these routes removes
+  every local copy of that reader in the browser, as a sign-out does.
+- *Returning to the version.* On load the chrome reads `GET
+  /p/{share_id}/drafts` and, when this reader has unsent answers on another
+  live version of the same page, shows "You have unsent answers on Version N"
+  with **Open Version N** and **Discard them** (`DELETE
+  /p/{share_id}/drafts/{version}?page=`). Values from one version are never
+  put into another. Opening `/p/{share_id}` without a version, when the
+  reader's only unsent answers are on one older live version, serves that
+  version's chrome and frame with the notice "You're reading Version N, where
+  your unsent answers are" and a link to the latest version.
+- *Routes.* All four are on the reader host, gated like `POST
+  /p/{share_id}/responses`: the guest switches and `form_responses` on, a
+  signed-in reader who may comment (a guest Commenter, or a member with a
+  browser session: a token is refused with `403 browser_session_required`),
+  not during view-as, and the host's own `Origin` on a write. The reader is
+  always the signed-in one, never a parameter. The version must be live (or,
+  with `page`, a live revision of that page), else `409 version_unavailable`.
+  `GET /p/{share_id}/drafts` answers `{"data": [{"version", "page",
+  "fields", "updated_at"}], "has_more", "next_cursor"}` with counts only; `GET
+  /p/{share_id}/drafts/{version}` answers `{"version", "page", "fields",
+  "updated_at"}`; `PUT` answers `{"acked": {key: rev}, "conflicts": {...}}`;
+  `DELETE` answers `204`. A write re-checks in its transaction that the guest
+  is still live (or the user still active) and the artifact still takes
+  answers, so a revocation during a request stores nothing. The audit records
+  `artifact.reader_draft.save` (counts) and `artifact.reader_draft.discard`,
+  never the text. Nobody but that reader can read a row: no admin, owner,
+  export, CLI, MCP, webhook or search access.
+- *Retention.* A row goes when the reader discards it, when the guest is
+  revoked (in the same transaction), when the user is deactivated, when the
+  artifact is purged, and otherwise
+  `artifacts.limits.draft_retention_days` (default 30) after its last change,
+  in the daily `artifacts-reserved-expire` job.
 
 Limits: copies stay in a browser after the guest's access ends until that
-guest signs out there; only the same reader on the same device can read them.
-A tab that is already open keeps answers locally after an admin turns form
-responses or guests off; the next load stops it.
+guest signs out there or the server refuses that browser; only the same
+reader can read them. A tab that is already open keeps answers locally after
+an admin turns form responses or guests off; the next load stops it.
 
 ### Mentions and comment links
 
@@ -4965,7 +5023,8 @@ carry `detail.author_guest_name` ("<name> (guest)"). Archive exports name
 guest authors of comments and replies as "<name> (guest)", never with their
 address or guest id. A guest's form helper (`agnes-artifact.js` with
 `data-form-responses`) is served only to a guest Commenter, never with a data
-token, and the guest chrome keeps what the guest types there on the device
+token, and the guest chrome keeps what the guest types there on the device and
+for the guest on the server, deleted when the guest is revoked
 (*Form responses* → *Answers kept in the guest chrome*); the guest chrome's comments link opens the review page of the page and
 version being read. The audit
 records `artifact.view` once per guest per window and every comment action
@@ -9222,6 +9281,7 @@ the table below except the form response cap, are set in
 | assets per artifact (`max_assets_per_artifact`) | 5000 |
 | asset uploads at once per process (`max_concurrent_asset_uploads`) | 8 |
 | days an unused asset is kept (`asset_delete_grace_days`) | 7 |
+| days a reader's unsent form answers are kept on the server (`draft_retention_days`) | 30 |
 | sections outlined per Markdown revision (`max_sections_per_revision`) | 2000 |
 | inline media replaced by one conversion (`max_media_conversions_per_call`) | 200 |
 | inline media conversions at once per process (`max_concurrent_media_conversions`) | 2 |

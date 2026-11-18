@@ -1576,6 +1576,14 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How many days an asset that no page uses is kept before it is deleted, 1 to 365.",
     },
+    "artifacts.limits.draft_retention_days": {
+        "label": "Unsent form answer retention",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many days a reader's unsent form answers are kept on the server after their last change, "
+        "1 to 365.",
+    },
     "artifacts.limits.max_sections_per_revision": {
         "label": "Sections per page revision",
         "area": "server",

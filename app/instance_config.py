@@ -3733,6 +3733,7 @@ _ARTIFACTS_LIMIT_DEFAULTS: dict[str, int] = {
     "max_comment_image_bytes": 10485760,
     "max_concurrent_asset_uploads": 8,
     "asset_delete_grace_days": 7,
+    "draft_retention_days": 30,
     "max_sections_per_revision": 2000,
     "max_media_conversions_per_call": 200,
     "max_concurrent_media_conversions": 2,

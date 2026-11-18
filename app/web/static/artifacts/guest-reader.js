@@ -39,8 +39,12 @@
     full: "Answers not kept on this device: too much text",
     refused: "Answers not kept on this device: a field cannot be kept",
     quota: "Answers not kept on this device: the browser has no room left",
-    blocked: "Answers not kept on this device: this browser does not allow it"
+    blocked: "Answers not kept on this device: this browser does not allow it",
+    account: "Answers kept on this device and for your account"
   };
+  var SYNC_MS = 15000;
+  var LOAD_WAIT_MS = 4000;
+  var KEEPALIVE_BYTES = 60000;
   var draftApi = window.AgnesDrafts || null;
   var draftReader = root.getAttribute("data-draft-reader") || "";
   var draftVersion = root.getAttribute("data-draft-version") || "";
@@ -53,6 +57,16 @@
   var draftState = "";
   var leaving = false;
   var warning = false;
+  var draftsUrl = drafts && typeof window.fetch === "function" ? "/p/" + encodeURIComponent(share) + "/drafts" : "";
+  var rowUrl = draftsUrl && draftVersion ? draftRowUrl(draftVersion) : "";
+  var serverState = rowUrl ? "loading" : "off";
+  var syncing = false;
+  var synced = false;
+  var restoreWaiting = false;
+
+  function draftRowUrl(version) {
+    return draftsUrl + "/" + encodeURIComponent(version) + "?page=" + encodeURIComponent(draftPage);
+  }
 
   function warnOnLeave(event) {
     if (drafts) { drafts.flush(); }
@@ -75,6 +89,7 @@
     var state = drafts.gone() ? "" : drafts.status();
     if (state === "pending") { state = draftState; }
     var text = DRAFT_WORDS[state] || "";
+    if (state === "kept" && synced && !Object.keys(drafts.pending()).length) { text = DRAFT_WORDS.account; }
     if (draftStatus && draftStatus.textContent !== text) {
       draftStatus.textContent = text;
       draftStatus.className = "gr-draft" + (text && state !== "kept" ? " gr-draft--warn" : "");
@@ -97,7 +112,7 @@
     if (data.type === "draft-hello") {
       if (!sameDocument(data)) { return; }
       boundNonce = draftNonce;
-      toFrame({ type: "draft-restore", nonce: draftNonce, fields: drafts.values() });
+      if (serverState === "loading") { restoreWaiting = true; } else { restore(); }
       draftState = "";
     } else if (boundNonce !== draftNonce) {
       return;
@@ -130,8 +145,148 @@
 
   window.AgnesGuestDrafts = { mayLeave: mayLeave };
 
+  function restore() {
+    restoreWaiting = false;
+    if (drafts && !drafts.gone() && boundNonce === draftNonce) {
+      toFrame({ type: "draft-restore", nonce: draftNonce, fields: drafts.values() });
+    }
+  }
+
+  function serverRefused() {
+    serverState = "off";
+    restoreWaiting = false;
+    var elsewhere = document.getElementById("gr-elsewhere");
+    if (elsewhere) { elsewhere.hidden = true; }
+    if (drafts) { drafts.wipe(); }
+    if (draftApi) { draftApi.wipe(draftReader); }
+  }
+
+  function serverCall(method, url, body) {
+    var init = { method: method, credentials: "same-origin", headers: { accept: "application/json" } };
+    if (body !== undefined) {
+      init.headers["content-type"] = "application/json";
+      init.body = body;
+    }
+    return window.fetch(url, init).then(function (response) {
+      if (response.status === 401 || response.status === 403) {
+        serverRefused();
+        throw new Error("refused");
+      }
+      if (!response.ok) {
+        var failure = new Error("failed");
+        failure.status = response.status;
+        throw failure;
+      }
+      return response.status === 204 ? null : response.json();
+    });
+  }
+
+  function serverReady() {
+    if (serverState !== "loading") { return; }
+    serverState = "ready";
+    if (restoreWaiting) { restore(); }
+  }
+
+  function loadServer() {
+    window.setTimeout(serverReady, LOAD_WAIT_MS);
+    serverCall("GET", rowUrl).then(function (body) {
+      if (body && body.fields && typeof body.fields === "object" && !drafts.gone()) {
+        drafts.absorb(body.fields, true);
+        synced = true;
+      }
+      serverReady();
+      showDraft();
+    }, serverReady);
+  }
+
+  function sync() {
+    if (serverState !== "ready" || syncing || leaving || drafts.gone()) { return; }
+    if (document.visibilityState && document.visibilityState !== "visible") { return; }
+    var changes = drafts.pending();
+    if (!Object.keys(changes).length) { return; }
+    syncing = true;
+    serverCall("PUT", rowUrl, JSON.stringify({ fields: changes })).then(function (body) {
+      syncing = false;
+      if (!body || drafts.gone()) { return; }
+      drafts.ack(body.acked || {});
+      drafts.absorb(body.conflicts || {}, false);
+      synced = true;
+      showDraft();
+    }, function (failure) {
+      syncing = false;
+      if (failure && failure.status && failure.status !== 429 && failure.status < 500) { serverState = "off"; }
+    });
+  }
+
+  function sendOnLeave() {
+    if (serverState !== "ready" || drafts.gone()) { return; }
+    var changes = drafts.pending();
+    if (!Object.keys(changes).length) { return; }
+    var body = JSON.stringify({ fields: changes });
+    if (draftApi.byteLength(body) > KEEPALIVE_BYTES) { return; }
+    try {
+      window.fetch(rowUrl, {
+        method: "PUT", keepalive: true, credentials: "same-origin",
+        headers: { "content-type": "application/json" }, body: body
+      }).catch(function () {});
+    } catch (e) { return; }
+  }
+
+  function otherVersionUrl(version) {
+    var path = "/p/" + encodeURIComponent(share);
+    if (draftPage) { path += "/pages/" + encodeURIComponent(draftPage); }
+    return path + "/v/" + encodeURIComponent(version);
+  }
+
+  function showElsewhere(version) {
+    var box = document.getElementById("gr-elsewhere");
+    var text = document.getElementById("gr-elsewhere-text");
+    var open = document.getElementById("gr-elsewhere-open");
+    var discard = document.getElementById("gr-elsewhere-discard");
+    if (!box || !text || !open || !discard) { return; }
+    text.textContent = "You have unsent answers on Version " + version + ".";
+    open.textContent = "Open Version " + version;
+    open.setAttribute("href", otherVersionUrl(version));
+    open.addEventListener("click", function (event) {
+      if (!mayLeave()) { event.preventDefault(); }
+    });
+    discard.addEventListener("click", function () {
+      if (!window.confirm("Discard your unsent answers on Version " + version + "? They are removed from this device and from your account.")) {
+        return;
+      }
+      serverCall("DELETE", draftRowUrl(String(version))).then(function () {
+        box.hidden = true;
+        var place = null;
+        try { place = window.localStorage; } catch (e) { place = null; }
+        try {
+          if (place) { place.removeItem(draftApi.PREFIX + share + ":" + version + ":" + draftPage + ":" + draftReader); }
+        } catch (e) { place = null; }
+      }, function () { toast("Your answers on Version " + version + " were not discarded. Try again."); });
+    });
+    box.hidden = false;
+  }
+
+  function loadElsewhere() {
+    serverCall("GET", draftsUrl).then(function (body) {
+      var items = body && Array.isArray(body.data) ? body.data : [];
+      var other = items.filter(function (item) {
+        return item && typeof item.version === "number" && (item.page || "") === draftPage &&
+          String(item.version) !== draftVersion && item.fields > 0;
+      })[0];
+      if (other && !drafts.gone()) { showElsewhere(other.version); }
+    }, function () {});
+  }
+
   if (drafts) {
-    window.addEventListener("pagehide", function () { drafts.flush(); });
+    window.addEventListener("pagehide", function () {
+      drafts.flush();
+      sendOnLeave();
+    });
+    if (rowUrl) {
+      loadServer();
+      loadElsewhere();
+      if (typeof window.setInterval === "function") { window.setInterval(sync, SYNC_MS); }
+    }
     showDraft();
   }
 

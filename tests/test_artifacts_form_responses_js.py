@@ -477,11 +477,14 @@ const stranger = {};
 const frameListeners = {};
 const frame = {contentWindow: frameWindow, addEventListener: (t, fn) => { frameListeners[t] = fn; }, getAttribute: () => '/p/s1/guest/frame', setAttribute: () => {}};
 const status = {textContent: ''};
+const stub = () => ({hidden: true, textContent: '', attrs: {}, listeners: {},
+  setAttribute(k, v) { this.attrs[k] = v; }, addEventListener(t, fn) { this.listeners[t] = fn; }});
+const elsewhere = {'gr-elsewhere': stub(), 'gr-elsewhere-text': stub(), 'gr-elsewhere-open': stub(), 'gr-elsewhere-discard': stub()};
 const root = {getAttribute: k => rootAttrs[k] ?? null, querySelector: () => null, querySelectorAll: () => [], classList: {contains: () => false},
   addEventListener: (t, fn) => { (rootListeners[t] = rootListeners[t] || []).push(fn); }};
 const document = {
   title: '', querySelector: s => (s === '.gr' ? root : null),
-  getElementById: id => (id === 'gr-frame' ? frame : id === 'gr-draft' ? status : null),
+  getElementById: id => (id === 'gr-frame' ? frame : id === 'gr-draft' ? status : elsewhere[id] || null),
   addEventListener: () => {},
 };
 const window = {
@@ -492,8 +495,28 @@ const window = {
   addEventListener: (t, fn) => { (winListeners[t] = winListeners[t] || []).push(fn); },
   removeEventListener: (t, fn) => { winListeners[t] = (winListeners[t] || []).filter(f => f !== fn); },
 };
+const intervals = [];
+const fetches = [];
+const server = {status: {}, put: {acked: {}, conflicts: {}}, row: {fields: {}}, list: {data: [], has_more: false, next_cursor: null}};
+if (SCENARIO === 'server_sync_merges_and_sends_only_unacked_on_leave') {
+  server.row = {fields: {f: {v: 'from another device', rev: 3, at: 1, deleted: false}}};
+  server.list = {data: [{version: 1, page: '', fields: 2, updated_at: null}, {version: 2, page: '', fields: 1, updated_at: null}],
+    has_more: false, next_cursor: null};
+}
+if (SCENARIO.startsWith('server_')) {
+  window.setInterval = fn => { intervals.push(fn); return intervals.length; };
+  window.fetch = (url, init) => {
+    const method = (init && init.method) || 'GET';
+    fetches.push({url, method, keepalive: !!(init && init.keepalive), body: init && init.body ? JSON.parse(init.body) : null});
+    const code = server.status[method] || 200;
+    const body = method === 'PUT' ? server.put : method === 'DELETE' ? null : url.indexOf('?') === -1 ? server.list : server.row;
+    return Promise.resolve({status: code, ok: code >= 200 && code < 300, json: () => Promise.resolve(body)});
+  };
+}
 vm.runInNewContext(SOURCE, {window, document, navigator: {}, URL, TextEncoder, Date});
 const D = window.AgnesDrafts;
+const settle = async () => { for (let i = 0; i < 10; i++) { await new Promise(resolve => setImmediate(resolve)); } };
+const pagehide = () => (winListeners.pagehide || []).forEach(fn => fn({}));
 const fromFrame = (data, source) => (winListeners.message || []).forEach(fn => fn({source: source || frameWindow, data}));
 const hello = (nonce, extra) => fromFrame(Object.assign({type: 'draft-hello', nonce, share: 's1', version: '2', page: ''}, extra || {}));
 const nonce = () => toFrame.filter(m => m.type === 'guest-config').slice(-1)[0].nonce;
@@ -695,6 +718,51 @@ const scenarios = {
     const other = D.store('agnes.draft.v1:s1:2::g:other', 'g:other');
     return {gone: listening.gone(), refused, missedGone: missed.gone(), chromeGone: status.textContent,
       keys: Array.from(store.keys()).sort(), otherAlive: !other.gone()};
+  },
+  async server_sync_merges_and_sends_only_unacked_on_leave() {
+    await settle();
+    fromFrame({type: 'guest-ready'});
+    const n = nonce();
+    hello(n);
+    const restored = toFrame.filter(m => m.type === 'draft-restore').map(m => m.fields);
+    fromFrame({type: 'draft-set', nonce: n, key: 'g', value: 'typed here'});
+    runTimers();
+    server.put = {acked: {g: 1}, conflicts: {f: {v: 'newer elsewhere', rev: 7, at: 2, deleted: false}}};
+    intervals[0]();
+    await settle();
+    const sent = fetches.filter(f => f.method === 'PUT').map(f => Object.keys(f.body.fields).map(k => [k, f.body.fields[k].base]));
+    const shown = status.textContent;
+    intervals[0]();
+    await settle();
+    fromFrame({type: 'draft-set', nonce: n, key: 'k', value: 'short'});
+    pagehide();
+    fromFrame({type: 'draft-set', nonce: n, key: 'h1', value: 'x'.repeat(30000)});
+    fromFrame({type: 'draft-set', nonce: n, key: 'h2', value: 'y'.repeat(30000)});
+    pagehide();
+    const puts = fetches.filter(f => f.method === 'PUT');
+    const box = elsewhere['gr-elsewhere'];
+    return {restored, sent, shown, values: D.store('agnes.draft.v1:s1:2::g:me', 'g:me').values(),
+      puts: puts.length, keepalive: puts.filter(f => f.keepalive).map(f => Object.keys(f.body.fields)),
+      gets: fetches.filter(f => f.method === 'GET').map(f => f.url),
+      elsewhere: {hidden: box.hidden, text: elsewhere['gr-elsewhere-text'].textContent, href: elsewhere['gr-elsewhere-open'].attrs.href}};
+  },
+  async server_a_refused_draft_call_wipes_this_readers_answers() {
+    await settle();
+    fromFrame({type: 'guest-ready'});
+    const n = nonce();
+    hello(n);
+    fromFrame({type: 'draft-set', nonce: n, key: 'f', value: 'typed'});
+    runTimers();
+    const before = Object.keys(saved().fields);
+    server.status.PUT = 403;
+    intervals[0]();
+    await settle();
+    fromFrame({type: 'draft-set', nonce: n, key: 'f', value: 'after'});
+    runTimers();
+    intervals[0]();
+    await settle();
+    return {before, keys: Array.from(store.keys()).sort(), shown: status.textContent, warned: warned(),
+      puts: fetches.filter(f => f.method === 'PUT').length};
   },
   async leaving_warns_only_while_text_is_unsent_and_sign_out_wipes_this_reader() {
     fromFrame({type: 'guest-ready'});
@@ -927,3 +995,34 @@ def test_the_leave_warning_follows_unsent_text_and_sign_out_wipes_only_this_read
     assert result["handed"] == 0
     assert result["prevented"] is False
     assert result["keys"] == ["agnes.draft.v1:s1:2::g:other", "agnes.draft.signout.v1:g:me"]
+
+
+def test_the_chrome_keeps_answers_for_the_account_merges_conflicts_and_sends_only_small_unsent_ones_on_leave():
+    result = _chrome("server_sync_merges_and_sends_only_unacked_on_leave")
+    assert result["restored"] == [{"f": "from another device"}]
+    assert result["sent"] == [[["g", 0]]]
+    assert result["shown"] == "Answers kept on this device and for your account"
+    assert result["values"] == {
+        "f": "newer elsewhere",
+        "g": "typed here",
+        "k": "short",
+        "h1": "x" * 30000,
+        "h2": "y" * 30000,
+    }
+    assert result["puts"] == 2
+    assert result["keepalive"] == [["k"]]
+    assert result["gets"] == ["/p/s1/drafts/2?page=", "/p/s1/drafts"]
+    assert result["elsewhere"] == {
+        "hidden": False,
+        "text": "You have unsent answers on Version 1.",
+        "href": "/p/s1/v/1",
+    }
+
+
+def test_a_refused_draft_call_wipes_this_readers_answers_from_the_browser():
+    result = _chrome("server_a_refused_draft_call_wipes_this_readers_answers")
+    assert result["before"] == ["f"]
+    assert result["keys"] == ["agnes.draft.signout.v1:g:me", "agnes.draft.v1:s1:2::g:other"]
+    assert result["shown"] == ""
+    assert result["warned"] == 0
+    assert result["puts"] == 1

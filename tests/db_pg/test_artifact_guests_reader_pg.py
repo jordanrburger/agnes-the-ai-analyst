@@ -996,3 +996,235 @@ def test_only_a_guest_commenter_chrome_keeps_drafts_and_only_with_form_responses
     doc["svc"].update_settings(actor=doc["owner"], artifact_id=artifact_id, form_responses=True)
     doc["on"] = False
     assert "data-draft-reader" not in client.get(f"/p/{share}", headers=NAVIGATE).text
+
+
+@pytest.fixture
+def drafts(doc, pg_engine_at_head, monkeypatch):
+    from src.repositories.artifact_reader_drafts_pg import ArtifactReaderDraftsPgRepository
+
+    repo = ArtifactReaderDraftsPgRepository(pg_engine_at_head)
+    monkeypatch.setattr("src.repositories.artifact_reader_drafts_repo", lambda: repo)
+    doc["drafts"] = repo
+    return doc
+
+
+def _field_entry(value: str, rev: int, *, base: int = 0, at: int = 1000, deleted: bool = False) -> dict:
+    return {"v": value, "rev": rev, "at": at, "deleted": deleted, "base": base}
+
+
+def _put(client, share: str, fields: dict, version: int = 1, **query):
+    path = f"/p/{share}/drafts/{version}"
+    return client.put(path, params=query or None, json={"fields": fields}, headers=ORIGIN)
+
+
+def _draft_rows(world) -> list[dict]:
+    with world["engine"].connect() as conn:
+        return [
+            dict(row)
+            for row in conn.execute(
+                sa.text("SELECT version_number, page_key, reader_kind, reader_id, fields FROM artifact_reader_drafts")
+            ).mappings()
+        ]
+
+
+def test_a_guest_commenter_keeps_answers_for_their_account_and_a_resent_put_is_idempotent(client, drafts):
+    share = str(drafts["doc"]["share_id"])
+    guest = _signed_in_guest(client, drafts, "ada@example.org", level="contribute")
+    fields = {"f:i:notes": _field_entry("my plan", 1), "f:i:empty": _field_entry("", 1)}
+    first = _put(client, share, fields)
+    assert first.status_code == 200, first.text
+    assert first.json() == {"acked": {"f:i:notes": 1, "f:i:empty": 1}, "conflicts": {}}
+    again = _put(client, share, fields)
+    assert again.json() == first.json()
+    stored = client.get(f"/p/{share}/drafts/1").json()
+    assert stored["fields"]["f:i:notes"] == {"v": "my plan", "rev": 1, "at": 1000, "deleted": False}
+    assert stored["fields"]["f:i:empty"]["v"] == ""
+    listed = client.get(f"/p/{share}/drafts").json()
+    assert listed == {
+        "data": [{"version": 1, "page": "", "fields": 1, "updated_at": listed["data"][0]["updated_at"]}],
+        "has_more": False,
+        "next_cursor": None,
+    }
+    saves = [row for row in drafts["audit"] if row.get("action") == "artifact.reader_draft.save"]
+    assert any(row["params"].get("guest_id") == guest["id"] and row["params"].get("kept") == 2 for row in saves)
+    assert "my plan" not in repr(drafts["audit"])
+
+
+def test_a_change_from_another_device_is_kept_and_returned_while_other_fields_merge(client, drafts):
+    share = str(drafts["doc"]["share_id"])
+    _signed_in_guest(client, drafts, "ada@example.org", level="contribute")
+    assert _put(client, share, {"q": _field_entry("laptop", 2, base=1)}).status_code == 200
+    phone = _put(client, share, {"q": _field_entry("phone", 1), "other": _field_entry("phone only", 1)})
+    assert phone.json() == {
+        "acked": {"other": 1},
+        "conflicts": {"q": {"v": "laptop", "rev": 2, "at": 1000, "deleted": False}},
+    }
+    rebased = _put(client, share, {"q": _field_entry("phone", 3, base=2)})
+    assert rebased.json()["acked"] == {"q": 3}
+    stale = _put(client, share, {"q": _field_entry("old replay", 2, base=1, at=5)})
+    assert stale.json()["conflicts"]["q"]["v"] == "phone"
+    values = {k: v["v"] for k, v in client.get(f"/p/{share}/drafts/1").json()["fields"].items()}
+    assert values == {"q": "phone", "other": "phone only"}
+
+
+def test_a_stale_put_after_discard_does_not_bring_the_answers_back(client, drafts):
+    share = str(drafts["doc"]["share_id"])
+    _signed_in_guest(client, drafts, "ada@example.org", level="contribute")
+    assert _put(client, share, {"q": _field_entry("draft", 1)}).status_code == 200
+    gone = client.delete(f"/p/{share}/drafts/1", headers=ORIGIN)
+    assert gone.status_code == 204
+    assert _draft_rows(drafts) == []
+    stale = _put(client, share, {"q": _field_entry("draft again", 2, base=1)})
+    assert stale.json() == {"acked": {}, "conflicts": {"q": None}}
+    assert _draft_rows(drafts) == []
+    assert client.get(f"/p/{share}/drafts").json()["data"] == []
+    discards = [row for row in drafts["audit"] if row.get("action") == "artifact.reader_draft.discard"]
+    assert any(row["params"].get("removed") is True for row in discards)
+
+
+def test_concurrent_puts_on_one_row_lose_no_field(client, drafts):
+    import threading
+
+    from src.artifacts import reader_drafts
+
+    guest = _signed_in_guest(client, drafts, "ada@example.org", level="contribute")
+    artifact_id = str(drafts["doc"]["id"])
+    reader = reader_drafts.Reader(kind="g", id=str(guest["id"]))
+    principal = _principal(guest)
+    repo = drafts["drafts"]
+    results: list = []
+    with drafts["engine"].begin() as held:
+        repo.lock_in(held, artifact_id, 1, "", "g", reader.id)
+        other = threading.Thread(
+            target=lambda: results.append(
+                reader_drafts.save(
+                    artifact_id,
+                    1,
+                    "",
+                    reader,
+                    {"b": (reader_drafts.Entry(v="second", rev=1, at=1.0, deleted=False), 0)},
+                    guest=principal,
+                )
+            )
+        )
+        other.start()
+        other.join(0.5)
+        assert other.is_alive()
+        repo.write_in(
+            held, artifact_id, 1, "", "g", reader.id, {"a": {"v": "first", "rev": 1, "at": 1, "deleted": False}}
+        )
+    other.join(10)
+    assert results and results[0]["acked"] == {"b": 1}
+    stored = repo.get(artifact_id, 1, "", "g", reader.id)["fields"]
+    assert {key: entry["v"] for key, entry in stored.items()} == {"a": "first", "b": "second"}
+
+
+def test_a_guest_revoked_mid_request_writes_nothing_and_revocation_removes_their_drafts(client, drafts, monkeypatch):
+    from src.artifacts import reader_drafts
+
+    share = str(drafts["doc"]["share_id"])
+    guest = _signed_in_guest(client, drafts, "ada@example.org", level="contribute")
+    assert _put(client, share, {"kept": _field_entry("kept", 1)}).status_code == 200
+    real = reader_drafts._require_live
+
+    def revoke_first(conn, *args, **kwargs):
+        with drafts["engine"].begin() as other:
+            other.execute(
+                sa.text("UPDATE artifact_guests SET revoked_at = now(), generation = generation + 1 WHERE id = :g"),
+                {"g": guest["id"]},
+            )
+        return real(conn, *args, **kwargs)
+
+    monkeypatch.setattr(reader_drafts, "_require_live", revoke_first)
+    refused = _put(client, share, {"late": _field_entry("late", 1)})
+    assert refused.status_code == 403, refused.text
+    assert [set(row["fields"]) for row in _draft_rows(drafts)] == [{"kept"}]
+    monkeypatch.setattr(reader_drafts, "_require_live", real)
+    guests.revoke_guest(str(guest["id"]), actor_user_id="owner-r")
+    assert _draft_rows(drafts) == []
+
+
+def test_drafts_are_refused_with_guests_off_form_responses_off_or_for_a_guest_reader(client, drafts):
+    share = str(drafts["doc"]["share_id"])
+    artifact_id = str(drafts["doc"]["id"])
+    _signed_in_guest(client, drafts, "reader@example.org", level="read")
+    assert _put(client, share, {"q": _field_entry("x", 1)}).status_code == 403
+    _signed_in_guest(client, drafts, "ada@example.org", level="contribute")
+    drafts["svc"].update_settings(actor=drafts["owner"], artifact_id=artifact_id, form_responses=False)
+    off = _put(client, share, {"q": _field_entry("x", 1)})
+    assert off.status_code == 409 and off.json()["error"] == "form_responses_disabled"
+    assert client.get(f"/p/{share}/drafts").status_code == 409
+    drafts["svc"].update_settings(actor=drafts["owner"], artifact_id=artifact_id, form_responses=True)
+    drafts["on"] = False
+    assert _put(client, share, {"q": _field_entry("x", 1)}).status_code in (401, 403, 404)
+    assert client.get(f"/p/{share}/drafts/1").status_code in (401, 403, 404)
+    drafts["on"] = True
+    assert _draft_rows(drafts) == []
+
+
+def test_the_reader_is_only_the_signed_in_one_and_never_sees_another_readers_answers(client, drafts):
+    share = str(drafts["doc"]["share_id"])
+    ada = _signed_in_guest(client, drafts, "ada@example.org", level="contribute")
+    written = client.put(
+        f"/p/{share}/drafts/1",
+        params={"reader": "u:owner-r", "reader_id": "someone"},
+        json={"fields": {"q": _field_entry("ada's", 1)}, "reader": "g:other", "reader_kind": "u"},
+        headers=ORIGIN,
+    )
+    assert written.status_code == 200, written.text
+    assert [(row["reader_kind"], row["reader_id"]) for row in _draft_rows(drafts)] == [("g", str(ada["id"]))]
+    _signed_in_guest(client, drafts, "bob@example.org", level="contribute", name="Bob")
+    assert client.get(f"/p/{share}/drafts/1").json()["fields"] == {}
+    assert client.get(f"/p/{share}/drafts").json()["data"] == []
+    assert client.get(f"/p/{share}/drafts/1", params={"reader": f"g:{ada['id']}"}).json()["fields"] == {}
+
+
+def test_oversized_or_too_many_fields_and_unavailable_versions_are_refused_before_saving(client, drafts):
+    share = str(drafts["doc"]["share_id"])
+    _signed_in_guest(client, drafts, "ada@example.org", level="contribute")
+    big = _put(client, share, {"q": _field_entry("€" * 11000, 1)})
+    assert big.status_code == 413 and big.json()["error"] == "draft_too_large"
+    many = _put(client, share, {f"k{i}": _field_entry("v", 1) for i in range(201)})
+    assert many.status_code == 413
+    total = _put(client, share, {f"k{i}": _field_entry("x" * 30000, 1) for i in range(9)})
+    assert total.status_code == 413
+    assert _put(client, share, {"q": {"v": 3, "rev": 1}}).status_code == 422
+    assert _put(client, share, {"q": _field_entry("a\x00b", 1)}).status_code == 422
+    assert _put(client, share, {"q": _field_entry("x", 1)}, version=99).json()["error"] == "version_unavailable"
+    assert _draft_rows(drafts) == []
+
+
+def test_old_drafts_are_removed_after_the_retention_days(client, drafts):
+    from src.artifacts import reader_drafts
+
+    share = str(drafts["doc"]["share_id"])
+    _signed_in_guest(client, drafts, "ada@example.org", level="contribute")
+    assert _put(client, share, {"q": _field_entry("old", 1)}).status_code == 200
+    with drafts["engine"].begin() as conn:
+        conn.execute(sa.text("UPDATE artifact_reader_drafts SET updated_at = now() - interval '31 days'"))
+    _signed_in_guest(client, drafts, "bob@example.org", level="contribute", name="Bob")
+    assert _put(client, share, {"q": _field_entry("fresh", 1)}).status_code == 200
+    assert reader_drafts.prune(30) == {"reader_drafts_pruned": 1}
+    assert [row["fields"]["q"]["v"] for row in _draft_rows(drafts)] == ["fresh"]
+
+
+def test_opening_the_artifact_returns_to_the_older_version_with_unsent_answers(client, drafts):
+    share = str(drafts["doc"]["share_id"])
+    _signed_in_guest(client, drafts, "ada@example.org", level="contribute")
+    assert _put(client, share, {"q": _field_entry("on version one", 1)}).status_code == 200
+    drafts["svc"].submit_version(
+        actor=drafts["owner"],
+        artifact_id=str(drafts["doc"]["id"]),
+        content={"markdown": "# Plan\n\nRevised.\n"},
+        note=None,
+        base_version=1,
+        title=None,
+        design_system_ref=None,
+    )
+    page = client.get(f"/p/{share}", headers=NAVIGATE)
+    assert page.status_code == 200, page.text[:300]
+    assert 'data-draft-version="1"' in page.text
+    assert "where your unsent answers are" in page.text
+    assert f'href="/p/{share}/v/2"' in page.text
+    latest = client.get(f"/p/{share}/v/2", headers=NAVIGATE)
+    assert 'data-draft-version="2"' in latest.text and 'id="gr-elsewhere"' in latest.text

@@ -1507,6 +1507,8 @@ POSTURE: dict[str, str] = {
     # handler wrote nothing.
     "POST /_pub/p/{share_id}/comments": "artifact.comment.create",
     "POST /_pub/p/{share_id}/responses": "artifact.comment.create",
+    "PUT /_pub/p/{share_id}/drafts/{version}": "artifact.reader_draft.save",
+    "DELETE /_pub/p/{share_id}/drafts/{version}": "artifact.reader_draft.discard",
     "POST /_pub/p/{share_id}/comments/{thread_id}/replies": "artifact.comment.reply",
     "POST /_pub/p/{share_id}/comments/{thread_id}/status": "artifact.comment.status",
     "DELETE /_pub/p/{share_id}/comments/{thread_id}": "artifact.comment.delete",
@@ -2905,6 +2907,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /_pub/p/{share_id}/comments/{thread_id}/images/{sha256}": "exempt:noise",
     "GET /_pub/p/{share_id}/review": "exempt:noise",
     "GET /_pub/p/{share_id}/respond": "exempt:noise",
+    "GET /_pub/p/{share_id}/drafts": "exempt:self",
+    "GET /_pub/p/{share_id}/drafts/{version}": "exempt:self",
     "GET /_pub/p/{share_id}/review/frame": "exempt:noise",
     "GET /_pub/p/{share_id}/guest/frame": "exempt:noise",
     "GET /_pub/p/{share_id}/guest": "exempt:ui_support",

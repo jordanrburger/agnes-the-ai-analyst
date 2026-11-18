@@ -279,6 +279,55 @@
         });
         return out;
       },
+      pending: function () {
+        var out = {};
+        Object.keys(record.fields).forEach(function (key) {
+          var base = record.acked[key] || 0;
+          if (record.fields[key].rev > base) {
+            out[key] = copy(record.fields[key]);
+            out[key].base = base;
+          }
+        });
+        return out;
+      },
+      absorb: function (incoming, whole) {
+        if (gone || !incoming || typeof incoming !== "object") { return; }
+        var keys = Object.keys(incoming);
+        if (whole) {
+          Object.keys(record.fields).forEach(function (key) {
+            if (!Object.prototype.hasOwnProperty.call(incoming, key) && (record.acked[key] || 0) > 0) { keys.push(key); }
+          });
+        }
+        keys.forEach(function (key) {
+          if (key.length > KEY_CHARS) { return; }
+          var raw = incoming[key];
+          var theirs = raw && typeof raw.v === "string" && typeof raw.rev === "number" && isFinite(raw.rev) ?
+            { v: raw.deleted === true ? "" : raw.v, rev: raw.rev, at: Number(raw.at) || 0, deleted: raw.deleted === true } : null;
+          var mine = record.fields[key];
+          var base = record.acked[key] || 0;
+          if (!theirs) {
+            if (mine && base > 0 && !mine.deleted) {
+              record.fields[key] = { v: "", rev: mine.rev + 1, at: Date.now(), deleted: true };
+              record.acked[key] = mine.rev + 1;
+            }
+            return;
+          }
+          if (mine && theirs.rev <= base) { return; }
+          if (!mine || theirs.deleted || !newer(mine, theirs)) {
+            theirs.rev = mine ? Math.max(theirs.rev, mine.rev + 1) : theirs.rev;
+            record.fields[key] = theirs;
+            record.acked[key] = theirs.rev;
+          } else {
+            record.fields[key] = { v: mine.v, rev: Math.max(mine.rev, theirs.rev + 1), at: mine.at, deleted: mine.deleted };
+            record.acked[key] = theirs.rev;
+          }
+        });
+        sizes = {};
+        prune(record);
+        dirty = true;
+        schedule();
+        changed();
+      },
       ack: function (revs) {
         Object.keys(revs || {}).forEach(function (key) {
           if (record.fields[key] && typeof revs[key] === "number" && revs[key] > (record.acked[key] || 0)) { record.acked[key] = revs[key]; }

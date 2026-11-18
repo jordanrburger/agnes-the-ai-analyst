@@ -111,8 +111,22 @@ opens; with some forms the question keeps coming until the guest leaves
 anyway. Sending works as before: the form opens a confirmation window and
 nothing is saved until the guest presses **Save** there. **Sign out** removes
 the kept answers from the device, also in the guest's other open tabs, and
-asks first when some of them were not sent yet. A guest who opens the
-artifact on another device or another browser starts with an empty form.
+asks first when some of them were not sent yet.
+
+The answers are also kept for the guest's account on {{ brand }}, so they
+come back when the guest opens the artifact on another device or browser and
+signs in there. Once they are kept for the account, the bar says **Answers
+kept on this device and for your account**. When the same answer was changed
+on two devices, the newer change wins. Kept answers are removed when the guest
+is no longer invited, and after 30 days without a change (your admin can set
+another number of days).
+
+Answers belong to the version they were typed on. When a guest has unsent
+answers on another version of the artifact, the bar says **You have unsent
+answers on Version 9**, with **Open Version 9** to go back and finish them
+and **Discard them** to remove them. When all of a guest's unsent answers are
+on one older version, opening the artifact's link brings them back to that
+version, and the bar says that a newer version exists.
 
 ## What a guest cannot do
 

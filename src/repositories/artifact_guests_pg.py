@@ -320,6 +320,10 @@ class ArtifactGuestsPgRepository:
             )
             if row is not None:
                 self._close_challenges(conn, guest_id)
+                conn.execute(
+                    sa.text("DELETE FROM artifact_reader_drafts WHERE reader_kind = 'g' AND reader_id = :g"),
+                    {"g": guest_id},
+                )
             return row
 
     def create_challenge(
