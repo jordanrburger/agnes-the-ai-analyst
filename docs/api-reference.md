@@ -8128,7 +8128,7 @@ typed `501 requires_postgres_backend`.
 - `POST /api/admin/data-requests/{request_id}/start` (admin) marks an open request in progress: it
   stays open, records `in_progress_at` and `in_progress_by`, and its reporters see `in_progress` on
   their own reports with no notification. Starting one already in progress changes nothing; `409
-  data_request_closed` when it was resolved; `404 data_request_source_hints_disabled` while the
+  data_request_closed` when it was resolved; `409 data_request_source_hints_disabled` while the
   `data_request_source_hints` switch is off.
 - `POST /api/admin/data-requests/{request_id}/resolve` (admin) takes
   `resolution`: `added` with optional registered `table_ids` (`422 table_not_registered`), `duplicate`

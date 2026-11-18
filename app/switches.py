@@ -6176,7 +6176,7 @@ SWITCHES: tuple[Switch, ...] = (
             "(`POST /api/admin/data-requests/{id}/start`, `agnes admin data-request start`, MCP "
             "`data_request_start`), which the people who reported it see on their own reports. Needs "
             "`cant_answer_reports`. Off: a `source_hint` is ignored, stored hints are not shown, `/start` "
-            "answers 404 and the MCP tool is hidden. Postgres only. Read on every request."
+            "answers 409 and the MCP tool is hidden. Postgres only. Read on every request."
         ),
     ),
     Switch(

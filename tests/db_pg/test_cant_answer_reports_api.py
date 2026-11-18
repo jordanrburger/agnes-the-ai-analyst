@@ -254,7 +254,7 @@ def test_a_source_hint_reaches_the_admin_and_in_progress_reaches_the_reporter(en
     start = f"{QUEUE}/{request['id']}/start"
     assert client.get(f"{QUEUE}/{request['id']}", headers=_h(admin_token)).json()["source_hints"] == []
     off = client.post(start, headers=_h(admin_token))
-    assert off.status_code == 404 and off.json()["detail"]["code"] == "data_request_source_hints_disabled"
+    assert off.status_code == 409 and off.json()["detail"]["code"] == "data_request_source_hints_disabled"
 
     real = switches.switch_value
     monkeypatch.setattr(switches, "switch_value", lambda name: name == "data_request_source_hints" or real(name))

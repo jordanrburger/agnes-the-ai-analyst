@@ -169765,7 +169765,7 @@
     },
     "/api/admin/data-requests/{request_id}/start": {
       "post": {
-        "description": "Mark an open Data Request in progress: someone is bringing the data in (admin only).\n\nThe request stays open and records who started on it and when; the people who reported it see `in_progress`\non their own reports and get no notification. Starting a request already in progress changes nothing.\n`409 data_request_closed` when it was resolved already; `404 data_request_source_hints_disabled` while the\n`data_request_source_hints` switch is off.",
+        "description": "Mark an open Data Request in progress: someone is bringing the data in (admin only).\n\nThe request stays open and records who started on it and when; the people who reported it see `in_progress`\non their own reports and get no notification. Starting a request already in progress changes nothing.\n`409 data_request_closed` when it was resolved already; `409 data_request_source_hints_disabled` while the\n`data_request_source_hints` switch is off.",
         "operationId": "start_data_request_api_admin_data_requests__request_id__start_post",
         "parameters": [
           {

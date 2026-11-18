@@ -511,11 +511,11 @@ def start_data_request(
 
     The request stays open and records who started on it and when; the people who reported it see `in_progress`
     on their own reports and get no notification. Starting a request already in progress changes nothing.
-    `409 data_request_closed` when it was resolved already; `404 data_request_source_hints_disabled` while the
+    `409 data_request_closed` when it was resolved already; `409 data_request_source_hints_disabled` while the
     `data_request_source_hints` switch is off.
     """
     if not hints_enabled():
-        raise _refuse(404, "data_request_source_hints_disabled", "Tracking data requests in progress is turned off.")
+        raise _refuse(409, "data_request_source_hints_disabled", "Tracking data requests in progress is turned off.")
     _require_person(admin)
     try:
         row = repo.mark_in_progress(request_id, actor=str(admin["id"]))
