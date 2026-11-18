@@ -261,6 +261,21 @@ def _mask_comments_bigquery(body: str) -> str:
         ) from None
 
 
+def _mask_identifiers_bigquery(body: str) -> str:
+    from src.sql_masking import UnterminatedSqlLiteralError as _EngineUnterminatedSqlLiteralError
+    from src.sql_masking import mask_engine_sql
+
+    try:
+        return mask_engine_sql(
+            body, dialect="bigquery", mask_comments=False, mask_literals=False, mask_identifiers=True
+        )
+    except _EngineUnterminatedSqlLiteralError as exc:
+        raise RemoteQueryError(
+            f"Malformed SQL: {exc}",
+            error_type="query_error",
+        ) from None
+
+
 _SQL_STRING_FUNCTION_CALL = re.compile(
     r"""["`\[]?\b(?P<name>bigquery_query|bigquery_scan|bigquery_execute|bigquery_jobs|query_table|query)\b["`\]]?\s*\("""
 )
@@ -383,7 +398,7 @@ def _validate_bq_sql(sql: str) -> None:
     # the raw text can live inside a trailing comment (`select 1; # note;`),
     # and removing that one instead would leave the real terminator in place.
     body = _strip_bq_trailing_terminator(sql_lower)
-    blocked_word = find_sql_keyword(body, _BQ_BLOCKED_KEYWORDS)
+    blocked_word = find_sql_keyword(_mask_identifiers_bigquery(body), _BQ_BLOCKED_KEYWORDS)
     if blocked_word:
         raise RemoteQueryError(
             f"Blocked BQ SQL keyword: {blocked_word}",
