@@ -1,8 +1,5 @@
 """An Agent Contact made only by naming a backup.
 
-Revision ID: 0580_agent_contact_backup_only
-Revises: 0579_directory_sync
-
 The downgrade stashes the contacts that were made only by naming a backup into ``directory_downgrade_stash``, and
 the upgrade restores the flag. A contact that was removed while the database was rolled back is skipped.
 """

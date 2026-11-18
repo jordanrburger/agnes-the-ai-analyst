@@ -1,8 +1,5 @@
 """Agent units, Capabilities and Capability evidence, and the Capability on a help record.
 
-Revision ID: 0578_agent_units_capabilities
-Revises: 0577_people_section
-
 The downgrade stashes every agent unit, Capability, Capability evidence row and help-record Capability link into
 ``directory_downgrade_stash``, and the upgrade restores them with their ids. A row whose user, agent or holder was
 deleted while the database was rolled back is skipped, and a link to a deleted topic or Capability is left empty.
