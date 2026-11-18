@@ -286,3 +286,59 @@ def test_a_verdict_never_lands_on_a_revision_approved_mid_run(world):
 
     _run(_executor(on_call=approve_an_edit))
     assert _get(item_id)["verification"] != "verified"
+
+
+def _backfill_run(monkeypatch, extractor, *, on=True):
+    from src.corporate_memory import recheck_runner
+    from src.corporate_memory.check_runner import Catalog
+
+    monkeypatch.setattr(recheck_runner, "backfill_on", lambda: on)
+    return recheck_runner.run_rechecks(
+        executor=_executor(),
+        deadline=time.monotonic() + 3600,
+        extractor=extractor,
+        catalog=Catalog(tables=frozenset(), metrics=frozenset()),
+    )
+
+
+def _item_checks(item_id):
+    from src.repositories import memory_checks_repo
+
+    return memory_checks_repo().list_checks(item_id=item_id, reader=MemoryReader.organisation())
+
+
+def test_an_item_without_checks_gets_checks_and_is_requested_for_a_recheck(world, monkeypatch):
+    item_id = _item(world, checks=0)
+    stats = _backfill_run(monkeypatch, DraftingExtractor())
+    assert stats["checks_backfilled"] == 1
+    [check] = _item_checks(item_id)
+    assert (check["origin"], check["created_by"], check["proposal_id"]) == ("authored", "memory-check-backfill", None)
+    assert check["expectations"]["expected_source"] == {"memory_item": item_id}
+    assert _due() == [item_id]
+
+
+def test_backfill_drafts_nothing_while_its_switch_is_off(world, monkeypatch):
+    item_id = _item(world, checks=0)
+    extractor = DraftingExtractor()
+    stats = _backfill_run(monkeypatch, extractor, on=False)
+    assert (stats["checks_backfilled"], extractor.calls) == (0, 0)
+    assert _item_checks(item_id) == []
+
+
+def _latest_reason(item_id):
+    from src.repositories import memory_checks_repo
+
+    latest = memory_checks_repo().latest_recheck(item_id, reader=MemoryReader.organisation())
+    return latest["reason"] if latest else None
+
+
+def test_backfill_takes_one_item_a_tick_and_does_not_retry_an_undrafted_one(world, monkeypatch):
+    older = _item(world, checks=0, updated_days_ago=2)
+    newer = _item(world, "Bench is the bench flag.", checks=0)
+    extractor = DraftingExtractor(checks=[])
+    assert _backfill_run(monkeypatch, extractor)["checks_not_drafted"] == 1
+    assert (_latest_reason(older), _latest_reason(newer), extractor.calls) == ("checks_not_drafted", None, 1)
+    _backfill_run(monkeypatch, extractor)
+    assert (_latest_reason(newer), extractor.calls) == ("checks_not_drafted", 2)
+    assert _backfill_run(monkeypatch, extractor)["checks_not_drafted"] == 0
+    assert extractor.calls == 2

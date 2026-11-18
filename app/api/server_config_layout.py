@@ -4821,6 +4821,15 @@ FIELDS: dict[str, _Field] = {
         "checks never run go to a person, and Loop health shows what waits on a person and what is stuck.",
         "control": "toggle",
     },
+    "features.memory_check_backfill": {
+        "label": "Check items applied without a memory check",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Applied items that have no memory check get one drafted, one item per re-check tick within the "
+        "daily check budget, and are then re-checked like any other item.",
+        "control": "toggle",
+    },
     "memory.rules_budget_tokens": {
         "label": "Memory budget per conversation",
         "area": "knowledge",

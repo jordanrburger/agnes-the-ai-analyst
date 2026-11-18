@@ -12034,6 +12034,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Takes effect on the next check run."
             ),
         },
+        "memory_check_backfill": {
+            "kind": "bool",
+            "default": _flag_default("features", "memory_check_backfill", False),
+            "hint": (
+                "Draft memory checks for applied items that have none, one item per re-check tick within the "
+                "daily check budget, so the scheduled re-check covers them. Takes effect on the next re-check tick."
+            ),
+        },
         "admin_pause_covers_reads": {
             "kind": "bool",
             "default": _flag_default("features", "admin_pause_covers_reads", False),

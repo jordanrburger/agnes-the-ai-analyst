@@ -52,6 +52,14 @@ _STALE_CANDIDATES = sa.text(
     "ORDER BY i.updated_at, i.id LIMIT :limit"
 )
 _STILL_STALE = sa.text(f"SELECT 1 FROM memory_items i WHERE i.id = :item_id AND {_STALE_WHERE}")
+_WITHOUT_CHECKS = sa.text(
+    "SELECT i.id, i.current_revision AS revision FROM memory_items i "
+    "WHERE i.status = 'active' AND i.scope_kind IN ('all', 'group') "
+    "AND NOT EXISTS (SELECT 1 FROM memory_checks c WHERE c.item_id = i.id AND c.status = 'active') "
+    "AND NOT EXISTS (SELECT 1 FROM memory_check_evaluations e WHERE e.item_id = i.id AND e.trigger = 'recheck' "
+    "AND e.item_revision = i.current_revision AND e.reason = :not_drafted) "
+    "ORDER BY i.updated_at, i.id LIMIT :limit"
+)
 
 
 @dataclass(frozen=True)
@@ -596,6 +604,12 @@ class MemoryItemsPgRepository:
         reader.require_organisation()
         cutoff = now - timedelta(days=stale_after_days)
         return conn.execute(_STILL_STALE, {"item_id": item_id, "cutoff": cutoff}).first() is not None
+
+    def without_checks(self, *, not_drafted_reason: str, limit: int, reader: MemoryReader) -> list[dict]:
+        reader.require_organisation()
+        with self._engine.connect() as conn:
+            rows = conn.execute(_WITHOUT_CHECKS, {"not_drafted": not_drafted_reason, "limit": limit})
+            return [dict(r._mapping) for r in rows]
 
     def stale_candidates(self, *, stale_after_days: int, limit: int, now: datetime, reader: MemoryReader) -> list[dict]:
         reader.require_organisation()
