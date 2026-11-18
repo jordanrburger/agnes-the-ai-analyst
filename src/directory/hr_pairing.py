@@ -36,7 +36,6 @@ def hr_row_to_json(row: HrRow) -> dict[str, Any]:
         "manager_ids": dict(row.manager_ids),
         "employee_id": row.employee_id,
         "status": row.status,
-        "start_date": row.start_date.isoformat() if row.start_date else None,
         "end_date": row.end_date.isoformat() if row.end_date else None,
         "external_ids": dict(row.external_ids),
         "present": sorted(row.present),
@@ -58,7 +57,6 @@ def hr_row_from_profile(external_id: str, profile: dict[str, Any]) -> HrRow:
             manager_ids=dict(held.get("manager_ids") or {}),
             employee_id=held.get("employee_id"),
             status=held.get("status") or "active",
-            start_date=date.fromisoformat(held["start_date"]) if held.get("start_date") else None,
             end_date=date.fromisoformat(held["end_date"]) if held.get("end_date") else None,
             external_ids=dict(held.get("external_ids") or {}),
             present=frozenset(held.get("present") or ()),
@@ -195,14 +193,14 @@ def write_source_row(conn: sa.Connection, source: str, person_id: str, row: HrRo
         sa.text(
             """INSERT INTO directory_source_rows
                  (source, person_id, email, fields, present_fields, generated_at, imported_at, external_ids,
-                  employment_status, start_date, end_date)
+                  employment_status, end_date)
                VALUES (:source, :person, :email, CAST(:fields AS jsonb), CAST(:present AS text[]), now(), now(),
-                       CAST(:ids AS jsonb), :status, :start, :end)
+                       CAST(:ids AS jsonb), :status, :end)
                ON CONFLICT (source, person_id) DO UPDATE SET
                  email = EXCLUDED.email, fields = EXCLUDED.fields, present_fields = EXCLUDED.present_fields,
                  generated_at = EXCLUDED.generated_at, imported_at = EXCLUDED.imported_at,
                  external_ids = EXCLUDED.external_ids, employment_status = EXCLUDED.employment_status,
-                 start_date = EXCLUDED.start_date, end_date = EXCLUDED.end_date"""
+                 end_date = EXCLUDED.end_date"""
         ),
         {
             "source": source,
@@ -212,7 +210,6 @@ def write_source_row(conn: sa.Connection, source: str, person_id: str, row: HrRo
             "present": "{" + ",".join(sorted(present)) + "}",
             "ids": json.dumps(ids),
             "status": row.status,
-            "start": row.start_date,
             "end": row.end_date,
         },
     )

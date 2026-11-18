@@ -11,14 +11,14 @@ NO_EMAIL = "no_email"
 DUPLICATE_EMPLOYEE_ID = "duplicate_employee_id"
 
 Reason = Literal["duplicate_email", "ambiguous", "email_taken", "no_email", "duplicate_employee_id"]
-Provider = Literal["entra", "okta", "google", "workday", "personio", "scim"]
-Kind = Literal["sync", "idp:entra", "idp:okta", "idp:google", "hris:workday", "hris:personio", "scim"]
+Provider = Literal["entra", "okta", "google", "scim"]
+Kind = Literal["sync", "idp:entra", "idp:okta", "idp:google", "scim"]
 
 REASONS: tuple[str, ...] = get_args(Reason)
 PROVIDERS: tuple[str, ...] = get_args(Provider)
 KINDS: tuple[str, ...] = get_args(Kind)
 
-HR_PROVIDER_OF_KIND: dict[str, str] = {"hris:workday": "workday", "hris:personio": "personio", "scim": "scim"}
+HR_PROVIDER_OF_KIND: dict[str, str] = {"scim": "scim"}
 
 
 def words(values: tuple[str, ...]) -> str:
