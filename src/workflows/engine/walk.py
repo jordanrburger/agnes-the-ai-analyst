@@ -48,6 +48,7 @@ from src.workflows.engine.executors import (
 )
 from src.workflows.engine.status import Status
 from src.workflows.errors import (
+    AUTHORITY_UNAVAILABLE,
     FEATURE_DISABLED,
     NOT_AUTHORIZED,
     WORKFLOW_PAUSED,
@@ -212,7 +213,9 @@ class Walk:
 
     def verdict(self, call: Any, *args: Any) -> Any:
         unavailable = S.blocked(
-            "authority_unavailable: the executor gave no authority decision", self.co.after(S.BLOCKED_RECHECK_SECONDS)
+            "authority_unavailable: the executor gave no authority decision",
+            self.co.after(S.BLOCKED_RECHECK_SECONDS),
+            AUTHORITY_UNAVAILABLE,
         )
         if call is None:
             return unavailable
@@ -224,7 +227,11 @@ class Walk:
             if is_action_blocked(exc):
                 return self.blocked_by(exc)
             logger.warning("workflow run %s: the authority check raised", self.run["id"], exc_info=True)
-            return S.blocked(f"authority_unavailable: {type(exc).__name__}", self.co.after(S.BLOCKED_RECHECK_SECONDS))
+            return S.blocked(
+                f"authority_unavailable: {type(exc).__name__}",
+                self.co.after(S.BLOCKED_RECHECK_SECONDS),
+                AUTHORITY_UNAVAILABLE,
+            )
         if decision is None:
             return unavailable
         if not decision.allowed:

@@ -411,6 +411,17 @@ DEFAULT_REMEDIES: dict[str, Rule] = {
         "The operator of this deployment has to run chat sandboxes on the docker provider (chat.provider in the "
         "instance configuration file, or AGNES_CHAT_PROVIDER in the server environment)"
     ),
+    "job_not_granted": _admin("grant the workflow its job with the command agnes workflow grant-job", None, False),
+    "job_not_found": _admin("deploy the app with the granted job, or grant a job the app declares", None, False),
+    "job_has_schedule": _admin(
+        "set the job's schedule to manual in the app's agnes-config/jobs.json and deploy the app", None, False
+    ),
+    "service_account_changed": _admin(
+        "bind the app to its service account again, or grant the job again with the command agnes workflow grant-job",
+        None,
+        False,
+    ),
+    "service_account_inactive": _admin("reactivate the app's service account", "/admin/users", False),
     "sandbox_config_unreadable": _admin("repair the sandbox configuration"),
     "replies_template_invalid": _admin("correct the reply address template"),
     "replies_authserv_missing": _admin("set the trusted authentication server id for replies"),

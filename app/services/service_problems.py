@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -19,6 +20,8 @@ KEY_PATTERN = re.compile(r"[a-z0-9][a-z0-9._:-]{0,99}")
 SOURCE_PATTERN = re.compile(r"[a-z0-9][a-z0-9._-]{0,30}(?::[A-Za-z0-9._-]{1,64}){1,3}")
 NO_LONGER_REPORTED = "No longer reported"
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+WEBHOOK_ATTEMPTS = 3
+WEBHOOK_RETRY_SECONDS = 2.0
 
 
 class InvalidProblems(ValueError):
@@ -113,7 +116,14 @@ def _post_outage(label: str, problems: list[Problem], url: str | None) -> None:
     origin = shareable_origin()
     if origin and url:
         lines.append(f"{origin}{url}")
-    post_webhook(webhook, {"text": "\n".join(lines)})
+    for attempt in range(1, WEBHOOK_ATTEMPTS + 1):
+        if post_webhook(webhook, {"text": "\n".join(lines)}) is not False:
+            return
+        if attempt < WEBHOOK_ATTEMPTS:
+            time.sleep(WEBHOOK_RETRY_SECONDS * attempt)
+    logger.warning(
+        "service problems of %s: the alert webhook did not take them after %d tries", label, WEBHOOK_ATTEMPTS
+    )
 
 
 def report_problems(
@@ -147,8 +157,8 @@ def report_problems(
             inbox.resolve(key, NO_LONGER_REPORTED)
         for key in sorted(before - reported - handled):
             inbox.resolve_except(key, admin_ids, "You are no longer an admin")
-        if new:
-            _post_outage(label, new, url)
+    if new:
+        _post_outage(label, new, url)
     return ProblemReport(
         open=sorted(k.removeprefix(prefix) for k in (reported | before) - handled),
         new=sorted(p.key for p in new),

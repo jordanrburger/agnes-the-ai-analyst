@@ -402,6 +402,7 @@ def _evaluate(
     report.pins["consents"] = consent_pins
     _email_checks(run, report, definition, owner, validated, probe)
     _phone_checks(run, definition, owner)
+    _job_grant_checks(run, definition, owner)
     report.pins["connections"] = {
         rights.norm_connection(name): source["id"] for (_who, name), source in connection_sources.items()
     }
@@ -1453,6 +1454,56 @@ def _phone_checks(run: _Run, definition: dict[str, Any], owner: str) -> None:
             run.red("phone_caller_id_missing", "no number is set to ring from for this agent", subject=name)
         else:
             run.ok("phone_agent_ready", f"agent {target} may call and has a number to ring from", subject=name)
+
+
+def _job_grant_checks(run: _Run, definition: dict[str, Any], owner: str) -> None:
+    from src.repositories import data_app_jobs_repo
+    from src.workflows import exposure, job_grants
+
+    steps = [
+        (name, call_input)
+        for name, contract, call_input in view.call_steps(definition)
+        if contract == contract_registry.APP_JOB_CONTRACT
+    ]
+    if not steps or not exposure.is_instance_owner(owner):
+        return
+    grant = job_grants.job_grant(run.artifact_id)
+    if grant is None:
+        run.red("job_not_granted", "no app job is granted to this workflow", subject=steps[0][0])
+        return
+    granted = f"job {grant['job_name']!r} of app {grant['app_slug']!r}"
+    for name, call_input in steps:
+        app = view.resolve_value(definition, (call_input or {}).get("app"))
+        job = view.resolve_value(definition, (call_input or {}).get("job"))
+        if isinstance(app, str) and isinstance(job, str) and (app, job) != (grant["app_slug"], grant["job_name"]):
+            run.red(
+                "job_not_granted",
+                f"the step starts job {job!r} of app {app!r}, but the workflow is granted {granted}",
+                subject=name,
+            )
+            continue
+        if data_app_jobs_repo().get_job(grant["app_id"], grant["job_name"]) is None:
+            run.red("job_not_found", f"the app no longer declares the granted {granted}", subject=name)
+            continue
+        problem = job_grants.check_job_start(run.artifact_id, grant["app_id"], grant["job_name"])
+        if problem == job_grants.JOB_HAS_SCHEDULE:
+            run.red(
+                "job_has_schedule",
+                f"the granted {granted} still starts on its own schedule, so it would run twice",
+                subject=name,
+            )
+        elif problem == job_grants.SERVICE_ACCOUNT_CHANGED:
+            run.red(
+                "service_account_changed",
+                "the app is no longer bound to the service account the job was granted with",
+                subject=name,
+            )
+        elif problem == job_grants.SERVICE_ACCOUNT_INACTIVE:
+            run.red("service_account_inactive", "the service account the job runs as is not active", subject=name)
+        elif problem is not None:
+            run.red("job_not_granted", f"the {granted} cannot be started by this workflow", subject=name)
+        else:
+            run.ok("job_granted", f"the workflow may start the {granted}", subject=name)
 
 
 def _reply_mailbox_checks(run: _Run, probe: bool) -> None:

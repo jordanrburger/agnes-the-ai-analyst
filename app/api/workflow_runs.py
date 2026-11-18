@@ -502,7 +502,12 @@ def reconcile_invocation(
     person = human_id(user)
     try:
         result = reconcile_rules.reconcile_invocation(
-            user_id=person, run_id=run_id, invocation_id=invocation_id, outcome=body.outcome, note=body.note
+            user_id=person,
+            run_id=run_id,
+            invocation_id=invocation_id,
+            outcome=body.outcome,
+            note=body.note,
+            principal=user,
         )
     except reconcile_rules.ReconcileRefused as exc:
         raise HTTPException(status_code=exc.status, detail={"error": exc.code, "message": exc.message}) from exc

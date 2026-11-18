@@ -2658,7 +2658,6 @@ def artifact_decisions_repo() -> Any:
 
 
 def artifact_access_ends_repo() -> Any:
-    """End dates of an artifact's access targets (PG-only)."""
     return _build("artifact_access_ends")
 
 

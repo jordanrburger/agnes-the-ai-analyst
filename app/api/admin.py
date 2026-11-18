@@ -7764,8 +7764,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "float",
             "default": 0.05,
             "hint": (
-                "The most one approver-agent check of a workflow action may cost, in US dollars. An action whose "
-                "text would cost more to check is denied without asking the approver. Default 0.05. Read on every check."
+                "The most one model's answer to an approver-agent check of a workflow action may cost, in US dollars. "
+                "An action whose text would cost more to check is denied without asking the approver. Default 0.05. "
+                "Read on every check."
             ),
         },
     },
@@ -7839,7 +7840,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "How many days to keep the detail of finished workflow runs before the daily "
                 "retention-prune sweep deletes them. Empty: runs of instance workflows are kept "
                 "30 days and people's workflows forever. A number applies to every workflow; "
-                "0 = keep forever. Open runs and each workflow's newest 50 runs stay, and every "
+                "0 = keep forever, and a number below 7 counts as 7. Open runs, each workflow's newest 50 runs and "
+                "its newest successful run stay, and every "
                 "run leaves a workflow.run.finish audit record, kept for the audit log's own retention. Read fresh by the sweep."
             ),
         },
