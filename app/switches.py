@@ -6930,7 +6930,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="memory_check_backfill",
         purpose="rollout",
-        issue=1,
+        issue=7705,
         introduced="2026-11-17",
         config_keys=("features", "memory_check_backfill"),
         env_var="",
