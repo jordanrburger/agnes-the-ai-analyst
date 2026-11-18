@@ -490,7 +490,9 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   `--no-mutating`, `--enabled` or `--disabled`, `--description` or `--description-file`, and
   `--input-schema`; only the fields you pass change, so the tool's grants and
   its stored schema stay as they are. The change is audited with the names of
-  the fields that changed.
+  the fields that changed. A workflow reads with a tool only once you mark it
+  `--no-mutating` here: the read-only flag a tool gets when it is registered
+  comes from the connected server and does not count.
   A tool that returns a very large result can fill a chat's context. In
   [Instance settings](/admin/server-config), switch on **Shorten oversized MCP
   tool results** and set **Largest MCP tool result** (default 100,000

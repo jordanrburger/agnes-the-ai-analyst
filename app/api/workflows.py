@@ -201,6 +201,11 @@ class WorkflowVersionOut(BaseModel):
         description="With the definition: the form this version starts from, as the JSON Schema a test run's "
         "input is checked against; null when it does not start from a form.",
     )
+    test_refusal: str | None = Field(
+        default=None,
+        description="When the caller may test saved versions but not this one, why: an Editor tests only a version "
+        "the owner saved or one that was activated. Null otherwise.",
+    )
 
 
 class PausedOut(BaseModel):
@@ -415,6 +420,16 @@ def _may_test_versions(user: Any, artifact_id: str) -> bool:
     return engine_runs.may_test_versions(user, workflows_repo().get(artifact_id), human_id(user))
 
 
+def _mark_untestable_versions(user: Any, artifact_id: str, versions: list[dict[str, Any]]) -> None:
+    from src.repositories import workflows_repo
+    from src.workflows.engine import runs as engine_runs
+
+    refusals = engine_runs.version_test_refusals(user, workflows_repo().get(artifact_id), human_id(user), versions)
+    for version in versions:
+        reason = refusals.get(int(version["version_number"]))
+        version["test_refusal"] = f"{reason[:1].upper()}{reason[1:]}." if reason else None
+
+
 @router.get("/{artifact_id}", response_model=WorkflowShow)
 def show_workflow(
     version: int | None = Query(default=None, ge=1, description="A version number; the latest when omitted."),
@@ -463,6 +478,8 @@ def show_workflow(
             and workflow_authority_repo().is_active_deputy(pub["id"], human_id(user), datetime.now(UTC))
         ),
     }
+    if out["can_test_versions"]:
+        _mark_untestable_versions(user, pub["id"], [*out["versions"], *([out["version"]] if out["version"] else [])])
     if exposure.is_instance_workflow(shown):
         from src.workflows.job_grants import job_grant
         from src.workflows.operators import instance_operations_for

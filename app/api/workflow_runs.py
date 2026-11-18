@@ -253,7 +253,7 @@ def start_test_run(
     ctx: Any = Depends(_require_manage),
     _enabled: None = Depends(require_workflows_surface),
 ) -> dict:
-    """Start a test run: reads run live, writes are simulated. With from_step and seed_run_id it starts at that step; with replay_run_id it runs the active version over that run's input; with version it tests that saved version."""
+    """Start a test run: reads run live, writes are simulated. With from_step and seed_run_id it starts at that step; with replay_run_id it runs the active version over that run's input; with version it tests that saved version. A test reads with the owner's access, so an Editor tests only a version the owner saved or one that was activated (`403 owner_must_test` otherwise)."""
     user, pub, _level = ctx
     pub_access.require_person(user)
     request = body or TestRunStart()

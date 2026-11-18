@@ -19815,9 +19815,10 @@ def register_foundation_tools(
             versions_before: Page the version list (50 per page): only versions below this number; the
                          response names the next page in ``versions_next_before``.
 
-        Returns ``{"artifact_id", "title", "owner_user_id", "paused", "active_version", "versions": [...],
-        "version": {"version_number", "digest", "definition", "yaml", "contract_drift"}}``. Mirrors
-        ``GET /api/workflows/{id}`` and ``agnes workflow show``.
+        Returns ``{"artifact_id", "title", "owner_user_id", "paused", "active_version", "can_test_versions",
+        "versions": [...], "version": {"version_number", "digest", "definition", "yaml", "contract_drift",
+        "test_refusal"}}``; ``test_refusal`` says why the caller may not test that version, null when they may.
+        Mirrors ``GET /api/workflows/{id}`` and ``agnes workflow show``.
         """
         artifact_id = await _artifact_id(artifact_id)
         query = {
@@ -19963,7 +19964,10 @@ def register_foundation_tools(
                              activation is another one.
             version:         A saved version to test instead of the active one. Its readiness check must show no
                              problem except the data-sharing acknowledgements (``409 not_ready`` otherwise). Not
-                             combined with ``from_step``, ``seed_run_id`` or ``replay_run_id``.
+                             combined with ``from_step``, ``seed_run_id`` or ``replay_run_id``. A test reads with
+                             the owner's access, so an Editor may test only a version the owner saved or one that
+                             was activated (``403 owner_must_test``; ``workflow_show`` gives each version's
+                             ``test_refusal``).
 
         Returns the run. Mirrors ``POST /api/workflows/{id}/test-runs`` and ``agnes workflow test-run``.
         """
