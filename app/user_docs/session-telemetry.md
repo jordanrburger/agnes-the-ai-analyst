@@ -97,7 +97,10 @@ In the default mode every session is sent, and `agnes telemetry off` in a
 folder keeps the sessions started there out.
 
 `agnes telemetry status` tells you whether sessions started in the folder you
-run it from are sent. A change applies to sessions you start after it.
+run it from are sent. When no settings file sets `AGNES_TELEMETRY`, it also
+reads the variable from the environment you run it in. The value is read
+without regard to case, so `OFF` works like `off`. A change applies to
+sessions you start after it.
 
 Limits:
 

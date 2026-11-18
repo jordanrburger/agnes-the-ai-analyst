@@ -22,6 +22,8 @@ def fetch_server_features() -> set[str] | None:
         raw = resp.headers.get("X-Agnes-Accepts", "")
     except Exception:  # noqa: BLE001
         return None
+    if resp.status_code >= 400:
+        return None
     return {token.strip() for token in raw.split(",") if token.strip()}
 
 

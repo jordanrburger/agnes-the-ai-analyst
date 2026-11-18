@@ -71,4 +71,7 @@ def effective_for(folder: Path) -> tuple[str | None, str]:
         value = state(read_value(path))
         if value is not None:
             return value, str(path)
+    inherited = state(os.environ.get(SWITCH_VARIABLE))
+    if inherited is not None:
+        return inherited, "environment"
     return None, ""

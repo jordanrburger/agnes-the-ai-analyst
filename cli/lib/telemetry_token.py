@@ -37,15 +37,18 @@ def _posix_switch_lines(mode: str | None) -> list[str]:
     if mode in (None, MODE_REQUIRED):
         return []
     on, off = "|".join(SWITCH_ON), "|".join(SWITCH_OFF)
+    normalise = f"s=$(printf '%s' \"${{{SWITCH_VARIABLE}:-}}\" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
     if mode == MODE_OPT_IN:
         return [
-            f"case ${{{SWITCH_VARIABLE}:-}} in",
+            normalise,
+            "case $s in",
             f"  {on}) ;;",
             f"  *) echo {shlex.quote(OPT_IN_REFUSAL)} >&2; exit 1 ;;",
             "esac",
         ]
     return [
-        f"case ${{{SWITCH_VARIABLE}:-}} in",
+        normalise,
+        "case $s in",
         f"  {off}) echo {shlex.quote(SWITCH_OFF_REFUSAL)} >&2; exit 1 ;;",
         "esac",
     ]

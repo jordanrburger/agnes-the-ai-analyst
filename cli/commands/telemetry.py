@@ -231,7 +231,6 @@ def enable_telemetry(
     from cli.lib import telemetry_setup, telemetry_token
     from cli.profile import is_default
 
-    _apply_mode(mode, as_json=as_json)
     server = resolve_server_url()
     if server and _plain_http_off_host(server.rstrip("/")):
         _fail(
@@ -240,6 +239,7 @@ def enable_telemetry(
             as_json=as_json,
             stage="server",
         )
+    _apply_mode(mode, as_json=as_json)
     verified = False
     if server and get_token():
         try:
@@ -326,6 +326,8 @@ def enable_telemetry(
             )
         rows.extend(_install_rows(server))
     elif isinstance(grants.get("claude-code"), dict) and telemetry_token.headers_path().exists():
+        if telemetry_token.helper_path().exists():
+            telemetry_token.write_script()
         withheld = telemetry_setup.publish_claude_header(server)
         if withheld:
             rows.append(
@@ -337,16 +339,16 @@ def enable_telemetry(
                     "grant": None,
                 }
             )
-    if "codex" in targets:
-        if telemetry_token.switch_mode() == telemetry_token.MODE_OPT_IN:
-            if isinstance(grants.get("codex"), dict) and codex_default:
-                removed = telemetry_setup.remove_codex(grants["codex"], record["token"] if record else None)
-                if removed["status"] in DISABLE_DONE:
-                    grants.pop("codex", None)
-                rows.append({**removed, "detail": CODEX_OPT_IN_DETAIL})
-            else:
-                rows.append({"stage": "codex", "status": "skipped", "detail": CODEX_OPT_IN_DETAIL, "grant": None})
-        elif codex_ready:
+    if telemetry_token.switch_mode() == telemetry_token.MODE_OPT_IN:
+        if isinstance(grants.get("codex"), dict) and is_default():
+            removed = telemetry_setup.remove_codex(grants["codex"], record["token"] if record else None)
+            if removed["status"] in DISABLE_DONE:
+                grants.pop("codex", None)
+            rows.append({**removed, "detail": CODEX_OPT_IN_DETAIL})
+        elif "codex" in targets:
+            rows.append({"stage": "codex", "status": "skipped", "detail": CODEX_OPT_IN_DETAIL, "grant": None})
+    elif "codex" in targets:
+        if codex_ready:
             rows.append(
                 telemetry_setup.apply_codex(
                     server, record["token"], force=force, previous=grants.get("codex"), previous_token=previous_token
@@ -589,7 +591,9 @@ def status(as_json: bool = typer.Option(False, "--json", help="Emit a single JSO
     mode = telemetry_token.switch_mode()
     if mode is not None:
         here, source = telemetry_switch.effective_for(Path.cwd())
-        if mode == telemetry_token.MODE_REQUIRED:
+        if not info["enabled"] or record is None:
+            sends_here = False
+        elif mode == telemetry_token.MODE_REQUIRED:
             sends_here = True
         elif mode == telemetry_token.MODE_OPT_IN:
             sends_here = here == "on"
