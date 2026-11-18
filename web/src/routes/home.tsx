@@ -1,5 +1,6 @@
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, redirect } from '@tanstack/react-router'
 import { useEffect, useMemo } from 'react'
+import { connectTarget } from '../features/connect/redirect'
 import { homeApi } from '../features/home/api'
 import { HomePage } from '../features/home/HomePage'
 import { searchFlag } from '../searchParams'
@@ -14,6 +15,11 @@ export const Route = createFileRoute('/home')({
     ...(searchFlag(raw.installed) ? { installed: true } : {}),
     ...(typeof raw.tool === 'string' ? { tool: raw.tool } : {}),
   }),
+  beforeLoad: ({ context, location, search }) => {
+    if (context.bootstrap.switches?.connect_page !== true) return
+    const target = connectTarget(location.hash, search.tool)
+    if (target) throw redirect({ href: target, replace: true })
+  },
   component: HomeRoute,
 })
 
@@ -36,6 +42,7 @@ function HomeRoute() {
       support={bootstrap.instance.support ?? []}
       installed={Boolean(search.installed)}
       tool={search.tool ?? null}
+      connectPage={bootstrap.switches?.connect_page === true}
     />
   )
 }
