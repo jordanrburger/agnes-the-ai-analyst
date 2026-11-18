@@ -292,7 +292,9 @@
       },
       markOpened: function (keys) {
         (Array.isArray(keys) ? keys : []).slice(0, FIELDS).forEach(function (key) {
-          if (typeof key === "string" && record.fields[key]) { record.opened[key] = record.fields[key].rev; }
+          if (typeof key !== "string") { return; }
+          delete failed[key];
+          if (record.fields[key]) { record.opened[key] = record.fields[key].rev; }
         });
         schedule();
       },

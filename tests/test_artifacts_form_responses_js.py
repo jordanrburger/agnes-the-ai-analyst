@@ -780,7 +780,11 @@ const scenarios = {
     const guarded = warned();
     confirmAnswer = false;
     fromFrame({type: 'guest-open', path: '/p/s1/v/1'});
-    return {guarded, unkeptPrompt: prompts.slice(-1)[0] === D.PROMPTS.unkept, stayed: assigned.length, state: view().state};
+    const unkeptPrompt = prompts.slice(-1)[0] === D.PROMPTS.unkept;
+    const state = view().state;
+    n.postMessage({type: 'respond-opened', keys: ['f:i:notes']});
+    runTimers();
+    return {guarded, unkeptPrompt, stayed: assigned.length, state, afterSend: warned()};
   },
   async sign_out_asks_when_another_page_of_this_reader_has_unsent_answers() {
     const older = 'agnes.draft.v1:s1:1::g:me';
@@ -1091,7 +1095,7 @@ def test_leaving_right_after_typing_flushes_first_and_never_promises_unkept_answ
 
 def test_an_answer_refused_on_its_first_paste_still_guards_leaving():
     result = _chrome("an_oversized_first_answer_still_counts_as_unsent")
-    assert result == {"guarded": 1, "unkeptPrompt": True, "stayed": 0, "state": "full"}
+    assert result == {"guarded": 1, "unkeptPrompt": True, "stayed": 0, "state": "full", "afterSend": 0}
 
 
 def test_sign_out_asks_first_when_any_stored_page_of_the_reader_is_unsent():
