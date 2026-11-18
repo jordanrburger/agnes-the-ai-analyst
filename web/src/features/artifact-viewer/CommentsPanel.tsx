@@ -239,7 +239,7 @@ export function useComments(ctx: CommentsContext) {
     if (!draft.trim()) {
       setPassage(next)
       setOffer(null)
-    } else if (!samePassage(next, passage)) setOffer(next)
+    } else setOffer(samePassage(next, passage) ? null : next)
   }
   return {
     passage,
@@ -771,7 +771,7 @@ export function CommentComposer({
           </Button>
         </div>
       )}
-      {passage && state.offer && (
+      {state.offer && (
         <Note
           tone="neutral"
           actions={[
@@ -785,7 +785,9 @@ export function CommentComposer({
           ]}
           onDismiss={() => state.setOffer(null)}
         >
-          You selected other text. Your comment stays on the passage above.
+          {passage
+            ? 'You selected other text. Your comment stays on the passage above.'
+            : 'You selected text. Your comment stays on the whole page.'}
         </Note>
       )}
       {expanded && !passage && (

@@ -1231,6 +1231,12 @@ describe('artifact viewer parity with the reader', () => {
     await user.click(await screen.findByRole('button', { name: 'Move it there' }))
     expect(await screen.findByText('On “LATAM flat”')).toBeInTheDocument()
     expect(screen.getByPlaceholderText('Comment on this passage…')).toHaveValue('Why?')
+    fromFrame(frame, { type: 'pub-select', exact: 'EMEA grew', prefix: '', suffix: '' })
+    await screen.findByRole('button', { name: 'Move it there' })
+    fromFrame(frame, { type: 'pub-select', exact: 'LATAM flat', prefix: '', suffix: '' })
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Move it there' })).not.toBeInTheDocument(),
+    )
   })
 
   it('takes a passage from a frame only for the page it shows', async () => {
