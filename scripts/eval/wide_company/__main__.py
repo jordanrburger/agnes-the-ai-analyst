@@ -11,7 +11,7 @@ DEFAULT_FIXTURE = Path("tests/fixtures/eval/outfitters_wide")
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m scripts.eval.wide_company",
-        description="Generate, check and load the wide company that Test B runs on. None of this calls a model.",
+        description="Generate, check and load the wide company that Tests A and B run on. Only answer, plain and a paid score call a model.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
     generate = sub.add_parser("generate", help="Rebuild the documents, truth tables, cases and lock from the seed.")
@@ -68,6 +68,52 @@ def _parser() -> argparse.ArgumentParser:
         help="The most one answer may spend; set as the test agent's run budget. Required with --stack paid",
     )
     answer.add_argument("--plan-only", action="store_true", help="Print the count and estimate, then stop")
+    plain = sub.add_parser(
+        "plain",
+        help="Test A: ask plain Claude (Claude Code, headless) the cases in a folder of the asker's documents.",
+    )
+    plain.add_argument("--lock", type=Path, default=DEFAULT_FIXTURE / "protocol.lock")
+    plain.add_argument("--tiers", required=True, help="Comma-separated: narrow, medium, wide")
+    plain.add_argument(
+        "--per-tier", type=int, default=None, help="Ask this many cases per tier, picked by --sample-seed"
+    )
+    plain.add_argument("--sample-seed", type=int, default=0)
+    plain.add_argument("--cases", default="", help="Comma-separated case ids, instead of --tiers sampling")
+    plain.add_argument("--runs", type=int, default=1, help="Answers per case")
+    plain.add_argument(
+        "--max-usd", type=float, required=True, help="Stop before an answer, at its full limit, could pass this spend"
+    )
+    plain.add_argument("--answer-budget-usd", type=float, required=True, help="The most one answer may spend")
+    plain.add_argument("--out", type=Path, required=True, help="Keeps checkpoint.jsonl; rerun to resume")
+    plain.add_argument("--settings", type=Path, default=None, help="The plain arm's frozen settings file")
+    plain.add_argument("--api-key-env", default="ANTHROPIC_API_KEY")
+    plain.add_argument("--claude-bin", default="claude")
+    plain.add_argument(
+        "--workspace-root",
+        type=Path,
+        default=None,
+        help="Where the per-asker folders are built; outside the home folder. Defaults to the system temp folder",
+    )
+    plain.add_argument("--estimate-per-answer-usd", type=float, default=None)
+    plain.add_argument("--plan-only", action="store_true", help="Print the cases, count and estimate, then stop")
+    test_a = sub.add_parser("test-a-report", help="Test A's paired reading from scored answers. Calls no model.")
+    test_a.add_argument("--lock", type=Path, default=DEFAULT_FIXTURE / "protocol.lock")
+    test_a.add_argument("--protocol", type=Path, default=Path("tests/fixtures/eval/test_a/protocol.yaml"))
+    test_a.add_argument("--graded", type=Path, required=True, help="graded.jsonl written by score")
+    test_a.add_argument(
+        "--build-usd",
+        type=float,
+        default=None,
+        help="What Agnes's graph build cost, for cost per right value; required unless --pilot",
+    )
+    test_a.add_argument(
+        "--pilot", action="store_true", help="Compare only the cases the plain arm answered; no verdict"
+    )
+    test_a.add_argument("--controls", type=Path, default=None, help="controls.jsonl from judge-controls, scored as J")
+    test_a.add_argument("--out", type=Path, required=True)
+    controls = sub.add_parser("judge-controls", help="Write planted answers whose scores are known, to score as arm J.")
+    controls.add_argument("--lock", type=Path, default=DEFAULT_FIXTURE / "protocol.lock")
+    controls.add_argument("--out", type=Path, required=True, help="The controls.jsonl to write")
     score = sub.add_parser("score", help="Score saved answers and write the report. A paid provider calls a model.")
     score.add_argument("--lock", type=Path, default=DEFAULT_FIXTURE / "protocol.lock")
     score.add_argument(
@@ -138,6 +184,59 @@ def main(argv: list[str] | None = None) -> int:
             except (CheckRefused, LockMismatch, RoundBusy) as exc:
                 print(f"error: {exc}", file=sys.stderr)
                 return 1
+        elif args.command == "plain":
+            from scripts.eval.checks import CheckRefused
+            from scripts.eval.lock import LockMismatch
+            from scripts.eval.spend import RoundBusy
+            from scripts.eval.wide_company.plain import (
+                DEFAULT_ESTIMATE_USD,
+                DEFAULT_SETTINGS,
+                PlainRequest,
+                PlainStopped,
+                run_plain,
+            )
+
+            try:
+                report = run_plain(
+                    PlainRequest(
+                        lock=args.lock,
+                        tiers=tuple(t.strip() for t in args.tiers.split(",") if t.strip()),
+                        max_usd=args.max_usd,
+                        answer_budget_usd=args.answer_budget_usd,
+                        out=args.out,
+                        settings_file=args.settings or DEFAULT_SETTINGS,
+                        runs=args.runs,
+                        per_tier=args.per_tier,
+                        sample_seed=args.sample_seed,
+                        case_ids=tuple(c.strip() for c in args.cases.split(",") if c.strip()),
+                        api_key_env=args.api_key_env,
+                        claude_bin=args.claude_bin,
+                        **({"workspace_root": args.workspace_root} if args.workspace_root else {}),
+                        estimate_per_answer_usd=args.estimate_per_answer_usd or DEFAULT_ESTIMATE_USD,
+                        plan_only=args.plan_only,
+                        command=" ".join(["python -m scripts.eval.wide_company", *sys.argv[1:]]),
+                    )
+                )
+            except PlainStopped as exc:
+                print(str(exc), file=sys.stderr)
+                return 3
+            except (CheckRefused, LockMismatch, RoundBusy) as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return 1
+        elif args.command == "test-a-report":
+            from scripts.eval.wide_company.test_a_run import run_test_a_report
+
+            try:
+                report = run_test_a_report(
+                    args.lock, args.protocol, args.graded, args.out, args.build_usd, args.pilot, args.controls
+                )
+            except CheckRefused as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return 1
+        elif args.command == "judge-controls":
+            from scripts.eval.wide_company.test_a_run import write_controls
+
+            report = write_controls(args.lock, args.out)
         elif args.command == "score":
             from scripts.eval.credentials import CredentialMissing
             from scripts.eval.lock import LockMismatch
