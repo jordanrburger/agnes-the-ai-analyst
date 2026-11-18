@@ -93,7 +93,8 @@ _EXIT_PLAN_DESCRIPTION = (
     "Present your finished plan to the user for approval and leave plan mode. Call it only in plan mode, once "
     "the plan is complete, with the whole plan as markdown in plan. The user approves it, asks for changes or "
     "rejects it on the approval card, so do not ask in text whether the plan is fine. If they ask for changes "
-    "you stay in plan mode: revise the plan and call ExitPlanMode again."
+    "you stay in plan mode: revise the plan and call ExitPlanMode again. If they reject it you leave plan mode "
+    "without carrying the plan out."
 )
 _PLAN_ENTERED = (
     "Entered plan mode. Explore and design without changing anything: read files and data, compare approaches "
@@ -104,6 +105,11 @@ _PLAN_ENTERED = (
 _PLAN_APPROVED = (
     "The user approved your plan and you have left plan mode. Carry it out now; steps that need the user's "
     "approval still ask for it."
+)
+_PLAN_REJECTED = (
+    "The user rejected this plan and you have left plan mode. Do not carry out the plan or any part of it. "
+    "Tell the user briefly that the plan was cancelled and wait for what they want next; you may plan again only "
+    "when they ask for something new."
 )
 _PLAN_MODE_REFUSAL = (
     "You are in plan mode: do not hand work to a background run until the user approves your plan with ExitPlanMode."
@@ -845,6 +851,9 @@ class CopilotBridge:
         result = await self.gate.check({"tool_name": name, "tool_input": args}, tool_id, {})
         verdict = result.get("hookSpecificOutput", {})
         if verdict.get("permissionDecision") == "deny":
+            if name == "ExitPlanMode" and verdict.get("permissionDecisionReason") == runner._PLAN_COPY.denied:
+                self.plan_mode = False
+                return _deny("approval_denied", _PLAN_REJECTED)
             return _deny("approval_denied", verdict.get("permissionDecisionReason", "Denied"))
         if tool_id:
             self.approved_calls.add(tool_id)
