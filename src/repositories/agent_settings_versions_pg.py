@@ -176,12 +176,13 @@ class AgentSettingsVersionsPgRepository:
                         },
                     )
                 return
-            if row is None or any(row[key] != written[key] for key in _restored_terms(written)):
+            terms = _restored_terms(written)
+            if row is None or any(row[key] != written[key] for key in terms):
                 return
             if before is None:
                 delete_on(conn, row["id"])
             else:
-                fields = {key: before[key] for key in _restored_terms(before)}
+                fields = {key: before[key] for key in terms if key in before}
                 moved = any(fields.get(key, row[key]) != row[key] for key in ("schedule", "timezone"))
                 update_on(
                     conn,
