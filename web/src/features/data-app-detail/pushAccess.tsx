@@ -1,9 +1,10 @@
-import { Button, ClipboardButton } from '@keboola/design'
+import { Button } from '@keboola/design'
 import { useMutation } from '@tanstack/react-query'
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
-import { apiErrorCode, humanError } from '../../api/errorMessages'
+import { humanError } from '../../api/errorMessages'
 import { CodeBlock, CopyValue, Note, Timestamp } from '../../patterns'
+import { useCopy } from '../../patterns/useCopy'
 import { dataAppDetailApi } from './api'
 import type { DataAppDetail } from './types'
 
@@ -33,19 +34,15 @@ function firstPush(address: string, folder: string): string {
   ].join('\n')
 }
 
-function pushError(error: unknown): string {
-  if (apiErrorCode(error) === 'owner_cannot_author')
-    return "The app's owner is no longer allowed to build apps, so a push address would not work. Ask an admin to give the owner Build apps access in Access."
-  return humanError(error)
-}
-
 export function PushAccessSection({ api, app }: { api: ApiClient; app: DataAppDetail }) {
   const client = useMemo(() => dataAppDetailApi(api), [api])
+  const [address, setAddress] = useState<string | null>(null)
+  const { copy, copied } = useCopy()
   const mint = useMutation({
     mutationFn: () => client.pushAddress(app.slug),
-    meta: { errorShownInline: true },
+    onSuccess: (minted) => setAddress(minted.git_clone_url),
+    meta: { errorShownInline: true, success: { inPlace: true } },
   })
-  const address = mint.data?.git_clone_url
   const expires = address ? credentialExpiry(address) : null
   return (
     <div id="dda-push-access" className="tw:flex tw:min-w-0 tw:flex-col tw:gap-4">
@@ -56,7 +53,7 @@ export function PushAccessSection({ api, app }: { api: ApiClient; app: DataAppDe
       </p>
       {address ? (
         <>
-          <CopyValue label="Push address" value={address} secret />
+          <CopyValue key={address} label="Push address" value={address} secret />
           <p className="tw:m-0 tw:text-sm">
             {expires ? (
               <>
@@ -76,14 +73,14 @@ export function PushAccessSection({ api, app }: { api: ApiClient; app: DataAppDe
             </p>
             <CodeBlock code={firstPush(PLACEHOLDER, app.slug)} label="Commands for a first push" />
             <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
-              <ClipboardButton
-                text={firstPush(address, app.slug)}
-                tooltip="Copied"
+              <Button
+                type="button"
                 variant="secondary"
                 size="small"
+                onClick={() => void copy(firstPush(address, app.slug))}
               >
-                Copy commands
-              </ClipboardButton>
+                {copied ? 'Copied' : 'Copy commands'}
+              </Button>
               <Button
                 type="button"
                 variant="secondary"
@@ -114,7 +111,7 @@ export function PushAccessSection({ api, app }: { api: ApiClient; app: DataAppDe
       )}
       {mint.isError && (
         <Note tone="neutral" icon="danger" role="alert">
-          {pushError(mint.error)}
+          {humanError(mint.error)}
         </Note>
       )}
       <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
