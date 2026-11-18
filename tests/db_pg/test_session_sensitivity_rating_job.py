@@ -200,3 +200,29 @@ def test_session_without_events_is_not_due(job):
     assert (result["rated"], result["errors"]) == (0, 0)
     assert job.provider.calls == []
     assert job.row("s8") is None
+
+
+def test_partly_covered_ended_session_is_rated_again_without_new_content(job):
+    _append(job.engine, "s9", ["a", "b", "c", "d", "e"], ENDED)
+    job.provider.covered = 2
+    job.run()
+    assert _keys(job.row("s9")) == ["k0", "k1", "k2"]
+    job.provider.covered = None
+    assert job.run()["rated"] == 1
+    assert _keys(job.row("s9")) == ["k0", "k1", "k2", "k3", "k4"]
+    assert job.run()["rated"] == 0
+
+
+def test_held_decision_is_finalized_only_after_the_session_ends(job):
+    _append(job.engine, "s10", ["a", "b"], RUNNING)
+    job.provider.answer = {"mnpi"}
+    job.run(seal_chars=1)
+    _append(job.engine, "s10", ["c"], RUNNING, first=2)
+    job.provider.answer = set()
+    job.run(seal_chars=1)
+    job.run()
+    assert job.row("s10")["decision"] == "restrict"
+    job.run(quiet_minutes=1)
+    row = job.row("s10")
+    assert (row["decision"], row["content_seen_at"] is not None) == ("normal", True)
+    assert len(job.provider.calls) == 2
