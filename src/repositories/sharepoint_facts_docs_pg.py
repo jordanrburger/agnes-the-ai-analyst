@@ -19,6 +19,10 @@ _UPSERT = sa.text(
 )
 _DELETE_KEYS = sa.text("DELETE FROM sharepoint_facts_docs WHERE connection_id = :cid AND doc_key = ANY(:keys)")
 _DELETE_OTHERS = sa.text("DELETE FROM sharepoint_facts_docs WHERE connection_id = :cid AND NOT (doc_key = ANY(:keys))")
+_INSERT_ROW_MODE_BLOB = sa.text(
+    "INSERT INTO sharepoint_connection_state (connection_id, kind, payload, updated_at) "
+    "VALUES (:cid, 'facts', CAST(:payload AS jsonb), now()) ON CONFLICT (connection_id, kind) DO NOTHING"
+)
 _UPSERT_BLOB = sa.text(
     "INSERT INTO sharepoint_connection_state (connection_id, kind, payload, updated_at) "
     "VALUES (:cid, 'facts', CAST(:payload AS jsonb), now()) "
@@ -90,15 +94,20 @@ class SharepointFactsDocsPgRepository:
         replace_all: bool,
     ) -> None:
         with self._engine.begin() as conn:
-            self._mode(conn, connection_id, lock=True)
+            conn.execute(_UPSERT_BLOB, {"cid": connection_id, "payload": json.dumps({**blob, ROW_MODE_MARKER: True})})
             self._write_rows(conn, connection_id, set_entries, removed)
             if replace_all:
                 conn.execute(_DELETE_OTHERS, {"cid": connection_id, "keys": sorted(set_entries)})
-            conn.execute(_UPSERT_BLOB, {"cid": connection_id, "payload": json.dumps({**blob, ROW_MODE_MARKER: True})})
 
     def merge(self, connection_id: str, *, set_entries: Dict[str, Any], removed: Iterable[str], convert: bool) -> bool:
         with self._engine.begin() as conn:
             state = self._mode(conn, connection_id, lock=True)
+            if state == "absent" and convert:
+                conn.execute(
+                    _INSERT_ROW_MODE_BLOB,
+                    {"cid": connection_id, "payload": json.dumps({"version": 1, ROW_MODE_MARKER: True})},
+                )
+                state = self._mode(conn, connection_id, lock=True)
             if state == "legacy" and convert:
                 self._convert(conn, connection_id)
             elif state != "rows":

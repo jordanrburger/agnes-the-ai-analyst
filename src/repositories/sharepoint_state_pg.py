@@ -371,7 +371,7 @@ class SharepointStatePgRepository:
             )
             return partitioned
 
-    def merge_docs(self, connection_id: str, kind: str, *, set_entries: Dict[str, Any], removed: List[str]) -> None:
+    def merge_docs(self, connection_id: str, kind: str, *, set_entries: Dict[str, Any], removed: List[str]) -> bool:
         """Atomic per-document ``jsonb`` merge into ``payload -> 'docs'`` —
         see ``connectors.sharepoint.state_store.merge_docs``'s docstring
         for why this exists instead of :meth:`put`'s whole-payload
@@ -399,7 +399,7 @@ class SharepointStatePgRepository:
         never called for stays absent, never gets an empty placeholder row.
         """
         if not set_entries and not removed:
-            return
+            return True
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
@@ -422,11 +422,12 @@ class SharepointStatePgRepository:
             for i, key in enumerate(removed):
                 docs_expr = f"({docs_expr} - :removed_{i})"
                 params[f"removed_{i}"] = key
-            conn.execute(
+            updated = conn.execute(
                 sa.text(
                     "UPDATE sharepoint_connection_state "
                     f"SET payload = jsonb_set(payload, '{{docs}}', {docs_expr}), updated_at = :now "
-                    "WHERE connection_id = :cid AND kind = :kind"
+                    "WHERE connection_id = :cid AND kind = :kind AND NOT (payload ? 'docs_in_rows')"
                 ),
                 params,
             )
+        return updated.rowcount > 0

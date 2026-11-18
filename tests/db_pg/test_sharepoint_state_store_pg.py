@@ -468,7 +468,6 @@ def test_cold_put_replaces_the_whole_ledger(pg_env, ledger_rows):
     from connectors.sharepoint import state_store
 
     state_store.put("facts", "conn-r", {"docs": {"a": {"n": 1}, "gone": {"n": 1}}})
-    state_store._forget_ledger("conn-r")
     state_store.put("facts", "conn-r", {"docs": {"a": {"n": 2}}})
     assert _row_docs(pg_env, "conn-r") == {"a": {"n": 2}}
 
@@ -504,6 +503,7 @@ def test_a_stale_put_never_reverts_a_document_another_pass_merged(pg_env, ledger
     state_store.put("facts", "conn-r", {"docs": {"a": {"n": 1}, "b": {"n": 1}}})
     stale = state_store.get("facts", "conn-r")
     state_store.merge_docs("facts", "conn-r", set_entries={"a": {"n": 2}}, removed=["b"])
+    state_store.get("facts", "conn-r")
     state_store.put("facts", "conn-r", stale)
     assert _row_docs(pg_env, "conn-r") == {"a": {"n": 2}}
 
@@ -512,7 +512,6 @@ def test_a_blob_rewritten_by_an_older_release_wins_over_earlier_rows(pg_env, led
     from connectors.sharepoint import state_store
 
     state_store.put("facts", "conn-r", {"docs": {"a": {"n": 1}, "gone": {"n": 1}}})
-    state_store._forget_ledger("conn-r")
     state_store._pg_repo().put("conn-r", "facts", {"version": 1, "docs": {"a": {"n": 5}, "new": {"n": 1}}})
     assert state_store.get("facts", "conn-r")["docs"] == {"a": {"n": 5}, "new": {"n": 1}}
     assert _row_docs(pg_env, "conn-r") == {"a": {"n": 5}, "new": {"n": 1}}
@@ -564,3 +563,14 @@ def test_concurrent_put_and_merge_on_one_connection_do_not_deadlock(pg_env, ledg
             future.result()
 
     assert len(_row_docs(pg_env, "conn-r")) == 300
+
+
+def test_a_first_merge_after_another_pass_converted_the_ledger_lands_in_rows(pg_env, ledger_rows):
+    from connectors.sharepoint import state_store
+
+    ledger_rows(True)
+    state_store.merge_docs("facts", "conn-new", set_entries={"a": {"n": 1}}, removed=[])
+    state_store._pg_repo().merge_docs("conn-new", "facts", set_entries={"late": {"n": 2}}, removed=[])
+    state_store.merge_docs("facts", "conn-new", set_entries={"b": {"n": 3}}, removed=[])
+    assert _row_docs(pg_env, "conn-new") == {"a": {"n": 1}, "b": {"n": 3}}
+    assert "docs" not in _blob(pg_env, "conn-new")
