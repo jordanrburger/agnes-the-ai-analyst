@@ -23,7 +23,7 @@ import {
 import { peopleColumns } from './PeopleTable'
 import { PeopleTabs } from './PeopleTabs'
 import { listHelp, viewHint } from './viewHelp'
-import { personHref, unitParam, type PeopleSearchRow } from './model'
+import { GROUPS_PATH, personHref, unitParam, type PeopleSearchRow } from './model'
 import {
   NOT_IN_DIRECTORY_PARAM,
   PEOPLE_GROUPS,
@@ -117,6 +117,7 @@ export function usePeopleListPage({
   return {
     header: {
       title: 'People',
+      menu: [{ label: 'Groups', href: GROUPS_PATH }],
       subtitle: directoryEmpty && !isAdmin && !nobody ? ACCOUNTS_ONLY : PEOPLE_SUBTITLE,
       count: nobody ? undefined : 'auto',
     },

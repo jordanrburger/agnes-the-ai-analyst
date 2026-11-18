@@ -9,7 +9,7 @@ import {
 } from '../../patterns'
 import { peopleApi, unitsKey } from './api'
 import { DEFAULT_LEVELS } from './chartLevels'
-import { personHref, unitParam } from './model'
+import { GROUPS_PATH, personHref, unitParam } from './model'
 import { PEOPLE_VIEWS, peopleFacets } from './PeopleIndex'
 import { PeopleTabs } from './PeopleTabs'
 import { chartHelp, viewHint } from './viewHelp'
@@ -102,6 +102,7 @@ export function usePeopleChartPage({
   return {
     header: {
       title: 'People',
+      menu: [{ label: 'Groups', href: GROUPS_PATH }],
       subtitle:
         'Who reports to whom, from one person down. An agent sits under the person who answers for it and may lead agents and a unit of its own; nobody reports to an agent.',
     },
