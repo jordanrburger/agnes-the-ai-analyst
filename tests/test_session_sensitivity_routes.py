@@ -54,9 +54,7 @@ def test_categories_are_blanked_for_an_admin_who_cannot_read_restricted_sessions
         assert bool(held.categories) is reaches
 
 
-def _world(
-    seeded_app, tmp_path, monkeypatch, *, row, reaches=False, config=True, store_lines=None, changed=None, image=False
-):
+def _world(seeded_app, tmp_path, monkeypatch, *, row, reaches=False, config=True, store_lines=None, unrated=False):
     import json
     from datetime import UTC, datetime
 
@@ -81,8 +79,13 @@ def _world(
         }
         for index in range(1, 6)
     ]
-    if image:
-        lines[1]["message"]["content"].append({"type": "image", "source": {"type": "base64", "data": "SECRETIMG"}})
+    if unrated:
+        lines[1]["message"]["content"] += [
+            {"type": "image", "source": {"type": "base64", "data": "SECRETIMG"}},
+            {"type": "text", "text": "<system-reminder>REMINDER</system-reminder>"},
+        ]
+        meta = {"type": "user", "isMeta": True, "uuid": "m1", "sessionId": "t1", "timestamp": "2026-11-18T08:01:30Z"}
+        lines.insert(1, {**meta, "message": {"role": "user", "content": "Caveat METATEXT"}})
     path.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
     if store_lines is None:
         events = ev._file_events([path])
@@ -108,9 +111,6 @@ def _world(
 
         def rows_for_threads(self, source, thread_ids):
             return {"t1": row} if row is not None and "t1" in thread_ids else {}
-
-        def content_changed_at(self, thread_ids):
-            return {"t1": changed} if changed is not None else {}
 
     monkeypatch.setattr(gate, "session_classification_repo", lambda: Repo())
     monkeypatch.setattr(gate, "session_events", lambda thread_id, owner: (events, []))
@@ -171,59 +171,92 @@ def test_search_reads_a_partly_checked_session_only_in_its_checked_part(seeded_a
     path = _world(seeded_app, tmp_path, monkeypatch, row={"decision": "normal", "checked_count": 3})
     _seed_session(get_system_db(), "analyst1/s.jsonl", session_id="t1")
 
-    def search(q):
-        resp = seeded_app["client"].get(
+    found = (
+        seeded_app["client"]
+        .get(
             "/api/admin/sessions/search",
             headers=_auth(seeded_app["admin_token"]),
-            params={"q": q, "since_minutes": 60},
+            params={"q": "word2", "since_minutes": 60},
         )
-        assert resp.status_code == 200, resp.text
-        return resp.json()
-
-    found = search("word2")
+        .json()
+    )
     assert [row["match"] for row in found["rows"]] == ["transcript"]
-    assert found["search"]["scanned_bytes"] >= path.stat().st_size
-    assert search("word5")["rows"] == []
+    assert found["search"]["scanned_bytes"] > path.stat().st_size
+    assert _search(seeded_app, "word5") == []
 
 
-def test_search_reads_a_file_appended_after_its_rating_only_in_the_checked_part(seeded_app, tmp_path, monkeypatch):
+def _search(seeded_app, q):
+    resp = seeded_app["client"].get(
+        "/api/admin/sessions/search",
+        headers=_auth(seeded_app["admin_token"]),
+        params={"q": q, "since_minutes": 60},
+    )
+    assert resp.status_code == 200, resp.text
+    return resp.json()["rows"]
+
+
+def test_search_never_reads_a_turn_the_checked_store_does_not_hold(seeded_app, tmp_path, monkeypatch):
     from datetime import UTC, datetime
 
     from src.db import get_system_db
     from tests.test_admin_sessions_cost_and_source import _seed_session
 
-    seen = datetime(2026, 11, 18, 9, tzinfo=UTC)
+    seen = datetime(2099, 1, 1, tzinfo=UTC)
     _world(
         seeded_app,
         tmp_path,
         monkeypatch,
         row={"decision": "normal", "checked_count": 4, "content_seen_at": seen},
-        changed=datetime(2026, 11, 18, 10, tzinfo=UTC),
+        store_lines=4,
     )
     _seed_session(get_system_db(), "analyst1/s.jsonl", session_id="t1")
-
-    def rows(q):
-        resp = seeded_app["client"].get(
-            "/api/admin/sessions/search",
-            headers=_auth(seeded_app["admin_token"]),
-            params={"q": q, "since_minutes": 60},
-        )
-        assert resp.status_code == 200, resp.text
-        return resp.json()["rows"]
-
-    assert [row["match"] for row in rows("word4")] == ["transcript"]
-    assert rows("word5") == []
+    assert [row["match"] for row in _search(seeded_app, "word4")] == ["transcript"]
+    assert _search(seeded_app, "word5") == []
 
 
-def test_blocks_that_are_never_rated_reach_only_the_owner(seeded_app, tmp_path, monkeypatch):
-    from app.auth import session_sensitivity as gate
+def test_never_rated_parts_are_placeholders_for_a_plain_admin(seeded_app, tmp_path, monkeypatch):
+    from src.session_sensitivity.projection import PLACEHOLDER
 
-    _world(seeded_app, tmp_path, monkeypatch, row={"decision": "normal", "checked_count": 5}, image=True)
+    _world(seeded_app, tmp_path, monkeypatch, row={"decision": "normal", "checked_count": 5}, unrated=True)
+    headers = _auth(seeded_app["admin_token"])
+    base = "/api/admin/sessions/analyst1/s.jsonl"
+    transcript = seeded_app["client"].get(f"{base}/transcript", headers=headers)
+    assert transcript.status_code == 200, transcript.text
+    texts = [event.get("text") for event in transcript.json()["events"]]
+    assert PLACEHOLDER in texts
+    download = seeded_app["client"].get(f"{base}/download", headers=headers)
+    assert download.status_code == 200
+    for body in (transcript.text, download.text):
+        for unrated in ("SECRETIMG", "REMINDER", "METATEXT"):
+            assert unrated not in body
+    assert PLACEHOLDER in download.text
+    assert '"isMeta": true' in download.text
+
+
+def test_a_super_admin_reads_only_the_rated_text_of_a_restricted_session(seeded_app, tmp_path, monkeypatch):
+    _world(
+        seeded_app, tmp_path, monkeypatch, row={"decision": "restrict", "checked_count": 3}, reaches=True, unrated=True
+    )
     headers = _auth(seeded_app["admin_token"])
     base = "/api/admin/sessions/analyst1/s.jsonl"
     events = seeded_app["client"].get(f"{base}/transcript", headers=headers).json()["events"]
-    assert gate.UNRATED_PLACEHOLDER in [event.get("text") for event in events]
-    download = seeded_app["client"].get(f"{base}/download", headers=headers)
-    assert download.status_code == 200
-    assert "SECRETIMG" not in download.text
-    assert gate.UNRATED_PLACEHOLDER in download.text
+    texts = [event.get("text") for event in events]
+    assert [text for text in texts if text and text.startswith("line")] == [f"line {n} word{n}" for n in (1, 2, 3)]
+    download = seeded_app["client"].get(f"{base}/download", headers=headers).text
+    for unrated in ("SECRETIMG", "REMINDER", "METATEXT", "word4"):
+        assert unrated not in download
+
+
+def test_the_owner_downloads_the_raw_file(seeded_app, tmp_path, monkeypatch):
+    path = _world(
+        seeded_app,
+        tmp_path,
+        monkeypatch,
+        row={"decision": "normal", "checked_count": 2, "user_id": "admin1"},
+        unrated=True,
+    )
+    resp = seeded_app["client"].get(
+        "/api/admin/sessions/analyst1/s.jsonl/download", headers=_auth(seeded_app["admin_token"])
+    )
+    assert resp.status_code == 200
+    assert resp.content == path.read_bytes()

@@ -176,7 +176,7 @@ def _record_events(records: Sequence[Any], name: str) -> list[tuple[int, Session
         if not isinstance(record, dict):
             continue
         kind = record.get("type")
-        if kind not in ("user", "assistant"):
+        if kind not in ("user", "assistant") or record.get("isMeta"):
             continue
         message = record.get("message")
         content = message.get("content") if isinstance(message, dict) else record.get("content")

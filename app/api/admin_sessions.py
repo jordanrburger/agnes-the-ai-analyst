@@ -843,11 +843,11 @@ _STORED_ROLE = {
 }
 
 
-def _stored_session_turns(session_dir: str, session_file: str, through_key: str | None = None) -> list[dict] | None:
+def _stored_session_turns(session_dir: str, session_file: str) -> list[dict] | None:
     session = find_stored_session(f"{session_dir}/{session_file}")
     if session is None:
         return None
-    return stored_session_turns(session, through_key)
+    return stored_session_turns(session)
 
 
 def _search_stored(keys: list[str], q: str) -> dict[str, tuple[str, str | None]] | None:
@@ -1041,9 +1041,7 @@ def search_sessions(
 
     limits = SearchLimits()
     started = time.monotonic()
-    from app.auth.session_sensitivity import sensitivity_on
-
-    report = scan_transcripts(to_scan, q, **({"rated_only": True} if sensitivity_on() else {}))
+    report = scan_transcripts(to_scan, q)
     for key, hit in report.hits.items():
         d = by_key[key]
         d["match"] = "transcript"
@@ -1069,7 +1067,10 @@ def search_sessions(
             partial_stop = "deadline"
         if partial_stop is not None:
             break
-        hit, read = _visible_hit(d, q, user)
+        hit, read, too_big = _visible_hit(d, q, user, limits.max_bytes - report.scanned_bytes)
+        if too_big:
+            partial_stop = "byte_cap"
+            break
         report.scanned_bytes += read
         partial_searched += 1
         if hit is not None:
@@ -1923,13 +1924,15 @@ def _attach_sensitivity(rows: list[dict], user: dict) -> set[str]:
         if vis.kind == "none":
             row["content_hidden"] = True
             row["outcome"] = None
-        elif vis.kind == "partial":
+        elif not vis.owner:
             partial.add(str(row["session_file"]))
     return partial
 
 
-def _visible_hit(row: dict, q: str, user: dict) -> tuple[tuple[str, str | None] | None, int]:
+def _visible_hit(row: dict, q: str, user: dict, budget: int) -> tuple[tuple[str, str | None] | None, int, bool]:
+    from app.auth.session_sensitivity import sensitivity_on
     from services.session_pipeline.lib import parse_jsonl
+    from src.session_sensitivity.projection import PLACEHOLDER
 
     session_dir, _, name = str(row.get("session_file") or "").partition("/")
     if row.get("origin"):
@@ -1937,15 +1940,18 @@ def _visible_hit(row: dict, q: str, user: dict) -> tuple[tuple[str, str | None] 
         read = len(_ndjson(turns or []))
     else:
         path = _search_path(str(row.get("session_file") or ""))
-        turns = parse_jsonl(path) if path is not None and path.is_file() else None
-        read = path.stat().st_size if turns else 0
+        read = path.stat().st_size if path is not None and path.is_file() else 0
+        if read > budget:
+            return None, 0, True
+        turns = parse_jsonl(path) if read else None
     if not turns:
-        return None, read
+        return None, read, False
     try:
-        _, turns = _visible_upload(session_dir, turns, user, name, stored=bool(row.get("origin")))
+        vis, turns = _visible_upload(session_dir, turns, user, name, stored=bool(row.get("origin")))
     except HTTPException:
-        return None, read
-    return search_turns(turns, q), read
+        return None, read, False
+    read += vis.read_bytes if sensitivity_on() else 0
+    return search_turns(turns, q, ignore=(PLACEHOLDER,)), read, False
 
 
 def _restricted_files(rows: list[dict]) -> set[str]:
@@ -1955,20 +1961,21 @@ def _restricted_files(rows: list[dict]) -> set[str]:
 def _visible_upload(
     session_dir: str, turns: list[dict], user: dict, name: str, *, stored: bool = False
 ) -> tuple[Any, list[dict]]:
-    from app.auth.session_sensitivity import FULL, sensitivity_on, shown_to, visibility, visible_turns
+    from app.auth.session_sensitivity import FULL, project, sensitivity_on, visibility, visible_turns
 
     if not sensitivity_on():
         return FULL, turns
     from services.session_pipeline.lib import thread_id_of
     from services.session_pipeline.runner import resolve_user_id
+    from src.session_telemetry.stored import projected_stored_turns
 
     owner = resolve_user_id(session_dir)
     if stored:
         vis = visibility(user, "analyst", thread_id_of(turns), owner_id=owner, via="admin_sessions")
+        session = find_stored_session(f"{session_dir}/{name}")
+        if vis.kind != "none" and not vis.owner:
+            vis, turns = project(vis, projected_stored_turns(session, vis.checked) if session else None)
         visible = turns
-        if vis.kind == "partial":
-            visible = _stored_session_turns(session_dir, name, vis.through_key) or []
-        vis, visible = shown_to(vis, visible)
     else:
         vis, visible = visible_turns(user, turns, owner_id=owner, via="admin_sessions", name=name)
     if vis.kind == "none":

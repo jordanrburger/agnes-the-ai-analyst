@@ -1244,26 +1244,52 @@ def _feeds_memory(thread_id: str) -> bool:
     return session is None or feeds_memory(session)
 
 
-def _store_record(thread_id: str) -> ConversationRecord | None:
+def _store_record(thread_id: str, reader: dict | None = None) -> ConversationRecord | None:
     session = _telemetry_session(thread_id)
     if session is None:
         return None
     from services.session_processors.facets_store import record_from_store
     from src.repositories import client_sessions_repo
 
-    return record_from_store(session, client_sessions_repo().events(session["id"]))
+    rows = client_sessions_repo().events(session["id"])
+    if reader is not None:
+        from app.auth.session_sensitivity import sensitivity_on, visibility
+        from src.session_sensitivity.projection import project_store_rows
+
+        vis = visibility(reader, "analyst", thread_id, owner_id=session.get("owner_user_id"))
+        if sensitivity_on() and not vis.owner:
+            rows, last, _ = project_store_rows(rows, vis.checked)
+            if vis.kind == "none" or last is None:
+                return None
+    return record_from_store(session, rows)
 
 
-def _locate_analyst_record(thread_id: str) -> ConversationRecord | None:
+def _shown_record(source: str, thread_id: str, reader: dict) -> ConversationRecord | None:
+    from app.auth.session_sensitivity import sensitivity_on
+
+    if source == "analyst" and sensitivity_on():
+        return _locate_analyst_record(thread_id, reader)
+    return _locate_record(source, thread_id)
+
+
+def _shown_turns(turns: list[dict], reader: dict | None, owner_id: str | None, name: str) -> list[dict]:
+    if reader is None:
+        return turns
+    from app.auth.session_sensitivity import visible_turns
+
+    return visible_turns(reader, turns, owner_id=owner_id, name=name)[1]
+
+
+def _locate_analyst_record(thread_id: str, reader: dict | None = None) -> ConversationRecord | None:
     from services.session_processors.telemetry_merge import marked_private
 
-    record = _locate_readable_analyst_record(thread_id)
+    record = _locate_readable_analyst_record(thread_id, reader)
     if record is None or marked_private(record.user_id, [record.thread_id]):
         return None
     return record
 
 
-def _locate_readable_analyst_record(thread_id: str) -> ConversationRecord | None:
+def _locate_readable_analyst_record(thread_id: str, reader: dict | None = None) -> ConversationRecord | None:
     """Reassemble the analyst-corpus ``ConversationRecord`` for ``thread_id``
     from the JSONL still on disk, or ``None`` when it cannot be found.
 
@@ -1287,9 +1313,10 @@ def _locate_readable_analyst_record(thread_id: str) -> ConversationRecord | None
             dir_name, path = _resolve_session_target(dir_part, file_part)
         except HTTPException:
             return None
-        turns = parse_jsonl(path)
-        return record_from_turns(turns, thread_id=thread_id, user_id=resolve_user_id(dir_name)) if turns else None
-    stored = _store_record(thread_id)
+        owner_id = resolve_user_id(dir_name)
+        turns = _shown_turns(parse_jsonl(path), reader, owner_id, file_part)
+        return record_from_turns(turns, thread_id=thread_id, user_id=owner_id) if turns else None
+    stored = _store_record(thread_id, reader)
     if stored is not None:
         return stored
     repo = usage_repo()
@@ -1305,10 +1332,11 @@ def _locate_readable_analyst_record(thread_id: str) -> ConversationRecord | None
             dir_name, path = _resolve_session_target(username, basename)
         except HTTPException:
             continue
-        turns = parse_jsonl(path)
+        owner_id = resolve_user_id(dir_name)
+        turns = _shown_turns(parse_jsonl(path), reader, owner_id, basename)
         if not turns:
             continue
-        return record_from_turns(turns, thread_id=thread_id, user_id=resolve_user_id(dir_name))
+        return record_from_turns(turns, thread_id=thread_id, user_id=owner_id)
     return None
 
 
@@ -1413,7 +1441,7 @@ def extraction(
     if row is None:
         raise HTTPException(status_code=404, detail="no facets stored for this conversation")
 
-    record = _locate_record(source, thread_id)
+    record = _shown_record(source, thread_id, user)
     if record is None:
         return {"state": "gone", "row": row}
     knowledge_signals = get_memory_config() is not None

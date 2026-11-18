@@ -1093,7 +1093,7 @@ An uploaded or telemetry session that session analysis scored above a category's
 _Avoid_: Flagged session, classified session
 
 **Checked Part**:
-The part of a Sensitive Session that its last rating covered, from the first event up to the first event that has changed since or was never rated. Anyone but the person who ran the session reads only this part; the rest stays hidden until the next rating covers it. Session analysis uses a session only when its checked part is the whole session.
+The part of an uploaded or telemetry session that its last sensitivity rating covered, whatever the decision: from the first event up to the first event that has changed since or was never rated. While session sensitivity is on, anyone but the person who ran the session reads only this part, as the rated text alone; the rest, and anything that is never rated (such as images), is hidden or shown as a placeholder. Session analysis uses a session only when it is Normal and its checked part is the whole session.
 _Avoid_: Rated prefix, checked extent, visible part
 
 ## Agent Wallet

@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import json
 import time
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -133,7 +133,7 @@ def snippet_for(text: str, term: str) -> str:
     return _snippet(text, found[0], found[1] - found[0])
 
 
-def _texts(obj: Any, rated_only: bool = False) -> Iterable[tuple[str | None, str]]:
+def _texts(obj: Any) -> Iterable[tuple[str | None, str]]:
     """`(role, text)` pairs a human would call the conversation.
 
     Deliberately narrow: message content and tool-result text. Matching the
@@ -189,18 +189,18 @@ def _texts(obj: Any, rated_only: bool = False) -> Iterable[tuple[str | None, str
                         for sub in inner:
                             if isinstance(sub, dict) and isinstance(sub.get("text"), str):
                                 yield role, sub["text"]
-    if rated_only:
-        return
     for key in ("summary", "text"):
         value = obj.get(key)
         if isinstance(value, str):
             yield obj.get("type"), value
 
 
-def search_turns(turns: Iterable[Any], needle: str) -> tuple[str, str | None] | None:
+def search_turns(turns: Iterable[Any], needle: str, ignore: Collection[str] = ()) -> tuple[str, str | None] | None:
     folded = needle.casefold()
     for turn in turns:
         for role, text in _texts(turn):
+            if text in ignore:
+                continue
             span = _locate(text, folded)
             if span is not None:
                 return _snippet(text, span[0], span[1] - span[0]), role
@@ -255,7 +255,6 @@ def scan_file(
     key: str,
     max_bytes: int | None = None,
     deadline_at: float | None = None,
-    rated_only: bool = False,
     clock: Callable[[], float] = time.monotonic,
 ) -> tuple[Hit | None, int, str | None]:
     """Search one transcript. Returns `(hit or None, bytes read, stop reason)`.
@@ -293,7 +292,7 @@ def scan_file(
                 obj = json.loads(line)
             except (ValueError, TypeError):
                 continue
-            for role, text in _texts(obj, rated_only):
+            for role, text in _texts(obj):
                 span = _locate(text, folded)
                 if span is not None:
                     start, end = span
@@ -309,7 +308,6 @@ def scan(
     needle: str,
     limits: SearchLimits | None = None,
     *,
-    rated_only: bool = False,
     clock: Callable[[], float] = time.monotonic,
 ) -> ScanReport:
     """Search `items` in order until a match is found in each, or a limit hits.
@@ -340,7 +338,6 @@ def scan(
                 max_bytes=max(0, limits.max_bytes - report.scanned_bytes),
                 deadline_at=started + limits.deadline_seconds,
                 clock=clock,
-                rated_only=rated_only,
             )
         except OSError:
             # A missing or unreadable file is not "no match" — it is an

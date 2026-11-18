@@ -10,9 +10,9 @@ from src.session_sensitivity.events import (
     SessionEvent,
     checked_prefix,
     has_store_session,
-    served_events,
     session_events,
 )
+from src.session_sensitivity.projection import project_turns
 
 SENSITIVITY_RESTRICTED = "session_restricted"
 ANALYST = "analyst"
@@ -28,27 +28,11 @@ class Visibility:
     store_backed: bool = False
     owner: bool = False
     raw: bool = True
+    read_bytes: int = 0
 
 
 FULL = Visibility("full")
 OWNER = Visibility("full", owner=True)
-UNRATED_PLACEHOLDER = "[not shown: this part is never checked for sensitive content]"
-_LINE_KEYS = (
-    "type",
-    "uuid",
-    "parentUuid",
-    "sessionId",
-    "timestamp",
-    "isSidechain",
-    "cwd",
-    "gitBranch",
-    "version",
-    "requestId",
-    "promptId",
-    "agent",
-    "client",
-)
-_MESSAGE_KEYS = ("id", "role", "model", "usage", "stop_reason")
 
 
 def actor_reaches_restricted(actor: Any, conn: Any = None) -> bool:
@@ -101,7 +85,23 @@ def _held_reason(decision: str) -> str:
     return "erase" if decision == "erase" else "restricted"
 
 
-def _read_held(actor: Any, source: str, thread_id: str, reason: str, via: str | None) -> Visibility:
+def _stored_pairs(row: Mapping[str, Any] | None) -> frozenset[tuple[str, str]]:
+    checked = (row or {}).get("checked")
+    pairs = checked if isinstance(checked, list) else []
+    return frozenset(
+        (str(pair[0]), str(pair[1])) for pair in pairs if isinstance(pair, (list, tuple)) and len(pair) == 2
+    )
+
+
+def _read_held(
+    actor: Any,
+    source: str,
+    thread_id: str,
+    reason: str,
+    via: str | None,
+    row: Mapping[str, Any] | None = None,
+    owner: str | None = None,
+) -> Visibility:
     if not actor_reaches_restricted(actor):
         return Visibility("none", None, reason)
     if via:
@@ -113,29 +113,18 @@ def _read_held(actor: Any, source: str, thread_id: str, reason: str, via: str | 
             resource=f"{source}/{thread_id}",
             params={"via": via},
         )
-    return Visibility("full", None, reason)
+    store_backed = source == ANALYST and has_store_session(thread_id, owner)
+    return Visibility("full", None, reason, _stored_pairs(row), store_backed)
 
 
-def _known_fully_checked(row: Mapping[str, Any], changed: Any) -> bool:
-    seen = row.get("content_seen_at")
-    return (
-        seen is not None
-        and changed is not None
-        and changed <= seen
-        and row.get("status") == "ok"
-        and bool(row.get("checked"))
-    )
-
-
-def _normal(thread_id: str, owner: str | None, row: Mapping[str, Any], verify: bool, changed: Any = None) -> Visibility:
+def _normal(thread_id: str, owner: str | None, row: Mapping[str, Any], verify: bool) -> Visibility:
     if not verify:
         checked = row.get("checked") if isinstance(row.get("checked"), list) else []
         if not checked:
             return Visibility("none", None, "unchecked_tail")
-        if _known_fully_checked(row, changed):
-            return FULL
         return Visibility("partial", str(checked[-1][0]), "unchecked_tail")
-    events, _ = session_events(thread_id, owner)
+    events, raw_lines = session_events(thread_id, owner)
+    read_bytes = sum(len(line.encode()) + 1 for line in raw_lines) or sum(len(event.text.encode()) for event in events)
     matched = checked_prefix(events, row.get("checked"))
     if not events or not matched:
         return Visibility("none", None, "unchecked_tail")
@@ -146,6 +135,7 @@ def _normal(thread_id: str, owner: str | None, row: Mapping[str, Any], verify: b
         "ok" if full else "unchecked_tail",
         frozenset((event.key, event.sha256) for event in events[:matched]),
         has_store_session(thread_id, owner),
+        read_bytes=read_bytes,
     )
 
 
@@ -158,7 +148,6 @@ def _decide(
     config: Any,
     via: str | None,
     verify: bool,
-    changed: Any = None,
 ) -> Visibility:
     owner = str((row or {}).get("user_id") or owner_id or "") or None
     decision = effective_decision(row)
@@ -169,14 +158,14 @@ def _decide(
         if not (rated and decision in HELD and not config.owner_reads_restricted):
             return OWNER
     if row is not None and row.get("error_mark"):
-        return _read_held(actor, source, thread_id, "error", via)
+        return _read_held(actor, source, thread_id, "error", via, row, owner)
     if source != ANALYST:
-        return _read_held(actor, source, thread_id, _held_reason(decision), via)
+        return _read_held(actor, source, thread_id, _held_reason(decision), via, row, owner)
     if not rated or row is None:
         return Visibility("none", None, "pending")
     if decision in HELD:
-        return _read_held(actor, source, thread_id, _held_reason(decision), via)
-    return _normal(thread_id, owner, row, verify, changed)
+        return _read_held(actor, source, thread_id, _held_reason(decision), via, row, owner)
+    return _normal(thread_id, owner, row, verify)
 
 
 def _row(source: str, thread_id: str) -> dict[str, Any] | None:
@@ -221,15 +210,13 @@ def listing_visibilities(
     if config is None or not owners:
         return {}
     try:
-        repo = session_classification_repo()
-        rows = repo.rows_for_threads(source, list(owners))
-        changed = repo.content_changed_at(list(owners)) if source == ANALYST else {}
+        rows = session_classification_repo().rows_for_threads(source, list(owners))
     except RequiresPostgresBackend:
-        rows, changed = {}, {}
+        rows = {}
     return {
         thread_id: (
             sensitivity_label(rows.get(thread_id)),
-            _decide(actor, source, thread_id, rows.get(thread_id), owner, config, None, False, changed.get(thread_id)),
+            _decide(actor, source, thread_id, rows.get(thread_id), owner, config, None, False),
         )
         for thread_id, owner in owners.items()
     }
@@ -248,67 +235,6 @@ def cut_turns(turns: list[dict], vis: Visibility, keys_of: Callable[[dict], Sequ
     return out
 
 
-def _placeholder() -> dict:
-    return {"type": "text", "text": UNRATED_PLACEHOLDER}
-
-
-def _rated_block(block: Any) -> Any:
-    if isinstance(block, str):
-        return block
-    if not isinstance(block, dict):
-        return _placeholder()
-    kind = block.get("type")
-    if kind == "text" and isinstance(block.get("text"), str):
-        return {"type": "text", "text": block["text"]}
-    if kind == "thinking" and isinstance(block.get("thinking"), str):
-        return {"type": "thinking", "thinking": block["thinking"]}
-    if kind == "tool_use":
-        return {key: block[key] for key in ("type", "id", "name", "input") if key in block}
-    if kind == "tool_result":
-        out = {key: block[key] for key in ("type", "tool_use_id", "is_error") if key in block}
-        content = block.get("content")
-        if isinstance(content, list):
-            out["content"] = [
-                {"type": "text", "text": item["text"]}
-                if isinstance(item, dict) and item.get("type") == "text" and isinstance(item.get("text"), str)
-                else _placeholder()
-                for item in content
-            ]
-        elif content is None or isinstance(content, str):
-            out["content"] = content
-        else:
-            out["content"] = UNRATED_PLACEHOLDER
-        return out
-    return _placeholder()
-
-
-def rated_only(turns: Sequence[Any]) -> list[dict]:
-    out: list[dict] = []
-    for turn in turns:
-        if not isinstance(turn, dict) or turn.get("type") not in ("user", "assistant"):
-            continue
-        line = {key: turn[key] for key in _LINE_KEYS if key in turn}
-        message = turn.get("message")
-        if isinstance(message, dict):
-            kept = {key: message[key] for key in _MESSAGE_KEYS if key in message}
-            content = message.get("content")
-            if isinstance(content, list):
-                kept["content"] = [_rated_block(block) for block in content]
-            elif isinstance(content, str):
-                kept["content"] = content
-            line["message"] = kept
-        elif isinstance(turn.get("content"), str):
-            line["content"] = turn["content"]
-        out.append(line)
-    return out
-
-
-def shown_to(vis: Visibility, turns: list[dict]) -> tuple[Visibility, list[dict]]:
-    if vis.owner or vis.kind == "none" or not sensitivity_on():
-        return vis, turns
-    return replace(vis, raw=False), rated_only(turns)
-
-
 def visible_turns(
     actor: dict, turns: list[dict], *, owner_id: str | None = None, via: str | None = None, name: str = ""
 ) -> tuple[Visibility, list[dict]]:
@@ -319,28 +245,23 @@ def visible_turns(
     vis = visibility(actor, ANALYST, thread_id_of(turns), owner_id=owner_id, via=via)
     if vis.kind == "none":
         return vis, []
-    if not vis.checked:
-        return shown_to(vis, turns)
-    served = served_events(turns, store_backed=vis.store_backed, name=name)
+    if vis.owner:
+        return vis, turns
+    return project(vis, project_turns(turns, vis.checked, store_backed=vis.store_backed, name=name))
+
+
+def project(vis: Visibility, projection: tuple[list[dict], str | None, bool] | None) -> tuple[Visibility, list[dict]]:
     hidden = Visibility("none", None, "unchecked_tail")
-    if not served:
+    if not vis.checked or projection is None or projection[1] is None:
         return hidden, []
-    by_turn: dict[int, list[tuple[str, str]]] = {}
-    for index, event in served:
-        by_turn.setdefault(index, []).append((event.key, event.sha256))
-    ids = {id(turn): index for index, turn in enumerate(turns)}
-    shown = cut_turns(turns, vis, lambda turn: by_turn.get(ids[id(turn)], []))
-    shown_events = [event for index, event in served if index < len(shown)]
-    if not shown_events:
-        return hidden, []
-    kind = "full" if len(shown) == len(turns) else "partial"
-    reason = "ok" if kind == "full" else "unchecked_tail"
-    return shown_to(Visibility(kind, shown_events[-1].key, reason, vis.checked, vis.store_backed), shown)
+    lines, last, cut = projection
+    if cut:
+        return replace(vis, kind="partial", through_key=last, reason="unchecked_tail", raw=False), lines
+    return replace(vis, kind="full", through_key=last, raw=False), lines
 
 
 __all__ = [
-    "rated_only",
-    "shown_to",
+    "project",
     "analysis_readiness",
     "SENSITIVITY_RESTRICTED",
     "SUPER_ADMIN_REQUIRED",
