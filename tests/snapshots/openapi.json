@@ -91539,9 +91539,31 @@
             ],
             "title": "Data Requests"
           },
+          "metric_notes": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metric Notes"
+          },
           "metric_owner": {
             "title": "Metric Owner",
             "type": "boolean"
+          },
+          "question_decide": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question Decide"
           },
           "questions": {
             "anyOf": [
@@ -99571,6 +99593,61 @@
         "title": "OpenQuestionAnswerIn",
         "type": "object"
       },
+      "OpenQuestionAskerOut": {
+        "properties": {
+          "first_asked_at": {
+            "title": "First Asked At",
+            "type": "string"
+          },
+          "last_asked_at": {
+            "title": "Last Asked At",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "times": {
+            "title": "Times",
+            "type": "integer"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "name",
+          "times",
+          "first_asked_at",
+          "last_asked_at"
+        ],
+        "title": "OpenQuestionAskerOut",
+        "type": "object"
+      },
+      "OpenQuestionAskersOut": {
+        "properties": {
+          "named": {
+            "items": {
+              "$ref": "#/components/schemas/OpenQuestionAskerOut"
+            },
+            "title": "Named",
+            "type": "array"
+          },
+          "others": {
+            "description": "People who asked but are not named, because a signal of theirs is personal or meant for a team the viewer is not in.",
+            "title": "Others",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "named",
+          "others"
+        ],
+        "title": "OpenQuestionAskersOut",
+        "type": "object"
+      },
       "OpenQuestionConversationOut": {
         "properties": {
           "conversation_end": {
@@ -99632,6 +99709,17 @@
       },
       "OpenQuestionDetailOut": {
         "properties": {
+          "askers": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OpenQuestionAskersOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who asked, while deciding in place (`memory_question_decide`) is on: each person the viewer may see with how many times and when they first and last asked, most times first."
+          },
           "conversations": {
             "items": {
               "$ref": "#/components/schemas/OpenQuestionConversationOut"
@@ -99745,6 +99833,71 @@
           "owners"
         ],
         "title": "OpenQuestionDomainOut",
+        "type": "object"
+      },
+      "OpenQuestionDraftOut": {
+        "properties": {
+          "answer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answer"
+          },
+          "destination": {
+            "anyOf": [
+              {
+                "enum": [
+                  "memory",
+                  "decision",
+                  "metric"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Destination"
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "enum": [
+                  "no_model",
+                  "model_failed",
+                  "nothing_drafted"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "answer",
+          "destination",
+          "reason"
+        ],
+        "title": "OpenQuestionDraftOut",
         "type": "object"
       },
       "OpenQuestionGapOut": {
@@ -100106,6 +100259,107 @@
           "name"
         ],
         "title": "OpenQuestionOwnerOut",
+        "type": "object"
+      },
+      "OpenQuestionResolutionIn": {
+        "additionalProperties": false,
+        "properties": {
+          "metric_address": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metric Address"
+          },
+          "target": {
+            "enum": [
+              "memory",
+              "decision",
+              "metric"
+            ],
+            "title": "Target",
+            "type": "string"
+          },
+          "text": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "target",
+          "text"
+        ],
+        "title": "OpenQuestionResolutionIn",
+        "type": "object"
+      },
+      "OpenQuestionResolutionOut": {
+        "properties": {
+          "decision_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Id"
+          },
+          "notified": {
+            "title": "Notified",
+            "type": "integer"
+          },
+          "proposal_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposal Id"
+          },
+          "question": {
+            "$ref": "#/components/schemas/OpenQuestionOut"
+          },
+          "target": {
+            "enum": [
+              "memory",
+              "decision",
+              "metric"
+            ],
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question",
+          "target",
+          "decision_id",
+          "proposal_id",
+          "notified"
+        ],
+        "title": "OpenQuestionResolutionOut",
         "type": "object"
       },
       "OpenQuestionSampleOut": {
@@ -152388,6 +152642,225 @@
           "prompt"
         ],
         "title": "UseCase",
+        "type": "object"
+      },
+      "UseJudgeBody": {
+        "properties": {
+          "confirm": {
+            "default": false,
+            "description": "True starts a real run, which spends money.",
+            "title": "Confirm",
+            "type": "boolean"
+          },
+          "days": {
+            "default": 30,
+            "description": "Conversations started in the last `days` days.",
+            "maximum": 90.0,
+            "minimum": 1.0,
+            "title": "Days",
+            "type": "integer"
+          },
+          "max_usd": {
+            "description": "The run stops before any call that would take it past this.",
+            "exclusiveMinimum": 0.0,
+            "maximum": 50.0,
+            "title": "Max Usd",
+            "type": "number"
+          }
+        },
+        "required": [
+          "max_usd"
+        ],
+        "title": "UseJudgeBody",
+        "type": "object"
+      },
+      "UseJudgeEstimateOut": {
+        "properties": {
+          "calls": {
+            "title": "Calls",
+            "type": "integer"
+          },
+          "conversations": {
+            "title": "Conversations",
+            "type": "integer"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "estimated_usd_ceiling": {
+            "description": "Every call's first attempt priced at its upper bound: one token per byte sent plus framing, and the full output allowance.",
+            "title": "Estimated Usd Ceiling",
+            "type": "number"
+          },
+          "fits_cap": {
+            "title": "Fits Cap",
+            "type": "boolean"
+          },
+          "max_usd": {
+            "title": "Max Usd",
+            "type": "number"
+          },
+          "model": {
+            "description": "The session analysis model the run would call; empty when it cannot be resolved.",
+            "title": "Model",
+            "type": "string"
+          },
+          "pairs": {
+            "description": "Item and conversation pairs the run would judge.",
+            "title": "Pairs",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "days",
+          "model",
+          "conversations",
+          "calls",
+          "pairs",
+          "estimated_usd_ceiling",
+          "max_usd",
+          "fits_cap"
+        ],
+        "title": "UseJudgeEstimateOut",
+        "type": "object"
+      },
+      "UseJudgeRunOut": {
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "max_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Usd"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Once done: calls planned, made and failed, spent_usd (actual cost, or the ceiling for calls priced by estimate), why it stopped, and per item judged_loaded, applied_when_loaded, used_when_loaded, judged_candidates, confirmed_misses and unanswered.",
+            "title": "Result"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "status",
+          "days",
+          "max_usd",
+          "created_at",
+          "started_at",
+          "finished_at",
+          "error",
+          "result"
+        ],
+        "title": "UseJudgeRunOut",
+        "type": "object"
+      },
+      "UseJudgeStartedOut": {
+        "properties": {
+          "deduped": {
+            "title": "Deduped",
+            "type": "boolean"
+          },
+          "estimate": {
+            "$ref": "#/components/schemas/UseJudgeEstimateOut"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "started": {
+            "title": "Started",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "started",
+          "job_id",
+          "deduped",
+          "estimate"
+        ],
+        "title": "UseJudgeStartedOut",
         "type": "object"
       },
       "UseReportCandidatesOut": {
@@ -252034,6 +252507,146 @@
         ]
       }
     },
+    "/api/memory/open-questions/{question_id}/draft": {
+      "post": {
+        "description": "Ask Agnes to draft an answer to an open knowledge question, with the destination it suggests. Admin only.\n\nOne model call reads only the group's wordings, its Conversation Topics, its domain and how many people asked;\nno conversation text is sent; its cost is recorded under purpose `open_question_draft` for the caller, who\nmay draft 20 times an hour (`429 rate_limited`). `destination` is `decision` for a business call or rule, `metric` for how a\nnumber is defined and `memory` for a fact, with a one-sentence `reason`; the admin still picks. Nothing is\nstored. On no configured model or a failed call `answer` is null and `failure` says why. `409 question_decided`\nfor a closed question. `404 not_found` while deciding in place (`memory_question_decide`) is off.",
+        "operationId": "draft_memory_open_question_answer_api_memory_open_questions__question_id__draft_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "title": "Question Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenQuestionDraftOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Draft Memory Open Question Answer",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/open-questions/{question_id}/resolution": {
+      "post": {
+        "description": "Decide an open knowledge question in one step and tell the people who asked. Admin only.\n\n`target` says where the approved `text` goes. `memory`: the answer path, a memory signal that reaches review as\na proposal with its checks. `decision`: a company decision in the caller's name in the question's domain\n(`title` defaults to the question), which closes the question as decided; it needs decision rights on that\ndomain (`403 decision_rights_required`). `metric`: a note appended to the existing metric at `metric_address`,\nproposed for semantic review (`409 feature_disabled` while annotations are off), and the question closes as\nanswered. For `decision` and `metric`, every person who asked, except the caller, is notified now with their own\nwording when they can see the result; `notified` counts them. For `memory` nobody is notified yet: the askers are\ntold when the proposal is applied, by a reviewer or by policy, and never if it is rejected. `409 question_decided` for a closed question or one being decided at the same\nmoment. `404 not_found` while deciding in place (`memory_question_decide`) is off.",
+        "operationId": "resolve_memory_open_question_api_memory_open_questions__question_id__resolution_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "title": "Question Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpenQuestionResolutionIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenQuestionResolutionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resolve Memory Open Question",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
     "/api/memory/open-questions/{question_id}/split": {
       "delete": {
         "description": "Undo a split: the question may be grouped with its paraphrases again. Admin only.",
@@ -254185,6 +254798,141 @@
           }
         },
         "summary": "Memory Use Report",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/use-report/judge": {
+      "post": {
+        "description": "Price, and with `confirm` start, the memory use judge: one paid run that asks the session analysis model, per chat conversation of the last `days` days, whether each approved item that was loaded but not cited, or that the use report counts as a candidate miss, applied to the task and was used in the final answer.\n\nWithout `confirm` it only counts the calls and prices each first attempt at its upper bound; no model is called. With `confirm: true` it queues one background run and answers 202 with the job id. The run sends the facet task summary, the final answer (capped) and the item statements, never a full transcript or a private conversation, makes one attempt on one model per call (a cascade or fallback model is refused) and stops before any call whose upper-bound cost, added to the actual cost spent so far, would take it past `max_usd`, records its calls in the LLM ledger under purpose `memory_use_judge`, writes nothing to memory and keeps only per-item counts. Super admin only, Postgres only (typed 501 otherwise), `404` while the `memory_use_judge` switch is off, `409 nothing_to_judge` when no conversation qualifies.",
+        "operationId": "start_memory_use_judge_api_memory_use_report_judge_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UseJudgeBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UseJudgeStartedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "202": {
+            "description": "A real run was queued: follow it with GET /use-report/judge/{job_id}."
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Memory Use Judge",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/use-report/judge/{job_id}": {
+      "get": {
+        "description": "The state and, once it is done, the per-item counts of one memory use judge run started by `POST /use-report/judge`. It holds counts and item titles only. Only a read of a finished run is audited. Super admin only, `404` while the `memory_use_judge` switch is off and `404 memory_use_judge_run_not_found` for an id that is not such a run.",
+        "operationId": "get_memory_use_judge_run_api_memory_use_report_judge__job_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "maxLength": 100,
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UseJudgeRunOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Memory Use Judge Run",
         "tags": [
           "memory"
         ]

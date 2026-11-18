@@ -961,7 +961,7 @@ A request, gathered from Can't-Answer Reports, for data that is not in Agnes at 
 _Avoid_: Source Gap (the data is there), data ticket
 
 **Open Knowledge Question**:
-Something people needed the organisation to have decided or written down, and it had not, gathered from every conversation that ran into it, whatever its wording. Its wordings are the different ways people asked it: they are grouped when their conversations share a Conversation Topic and their words overlap, or when an admin merges them, and an admin can split a wording out. An admin answers the question, and the answer goes to review as an improvement proposal like any taught fact, dismisses it, or requests a decision; whichever happens closes every wording. An answered or dismissed question comes back when a conversation the decision did not consider asks it again, so answered is a state, not an end.
+Something people needed the organisation to have decided or written down, and it had not, gathered from every conversation that ran into it, whatever its wording. Its wordings are the different ways people asked it: they are grouped when their conversations share a Conversation Topic and their words overlap, or when an admin merges them, and an admin can split a wording out. An admin answers the question, and the answer goes to review as an improvement proposal like any taught fact, dismisses it, or requests a decision; whichever happens closes every wording. Where deciding in place is on, an admin can also decide it in one step: an answer drafted with Agnes and edited is approved as a Company Decision in their name, as an answer that goes to review, or as a proposed note on an existing metric. The people who asked it are then told it was answered, in their own wording, once the result reaches them: at once for a Company Decision or a metric note, and when the proposal is applied for an answer that went to review. An answered or dismissed question comes back when a conversation the decision did not consider asks it again, so answered is a state, not an end.
 _Avoid_: Knowledge gap (reads as a gap in a written-down source), open question (alone), missing knowledge, variant (for a wording)
 
 **Memory Check**:
@@ -979,6 +979,10 @@ _Avoid_: Usage report (alone), memory analytics, Memory Reach Comparison (the su
 **Candidate Miss**:
 A conversation where an approved Memory Item may have applied but was neither loaded into it nor cited: the conversation is in a Conversation Topic where the item was cited elsewhere, or its summary names what the item is about, and the item could have reached its person. It is unconfirmed until someone, or a model, judges it.
 _Avoid_: Miss (alone), missed memory, false negative
+
+**Memory Use Judge**:
+A paid run, started by a super admin with a spending cap, in which a model reads each conversation's summary and final answer and decides, for every approved Memory Item that was loaded but not cited or is a Candidate Miss, whether it applied and whether the answer used it. It confirms or rejects what the Memory Use Report can only count, keeps counts per item and changes nothing in memory.
+_Avoid_: Memory audit, usage eval, judge (alone)
 
 **Memory Re-check**:
 A memory item's own memory checks run again, on a schedule or when asked, against what agents receive today, to show the item is still true and still changes the answer. Only the item as delivered is tested, never a version without it. A check that stops passing opens an improvement proposal to update the item; a re-check never changes the item by itself, and one that errored is no verdict at all. An item addressed to one group is not re-checked, because the check runner cannot act as the group.

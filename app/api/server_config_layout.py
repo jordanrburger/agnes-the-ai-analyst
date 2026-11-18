@@ -8121,6 +8121,15 @@ FIELDS: dict[str, _Field] = {
         "finished answer with Answer and Not me. Once per conversation, three times a week at most.",
         "control": "toggle",
     },
+    "corporate_memory_v2.question_decide": {
+        "label": "Decide open questions in place",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Show who asked an open question, draft an answer with Agnes, approve it as a memory item, a decision "
+        "or a metric note in one step, and tell the people who asked.",
+        "control": "toggle",
+    },
     "corporate_memory_v2.impact_honest_numbers": {
         "label": "Honest numbers on Health & impact",
         "area": "knowledge",
@@ -8139,6 +8148,16 @@ FIELDS: dict[str, _Field] = {
         "help": "On Health & impact and the Conversation Taxonomy, count only conversations a person started that "
         "ran at least one turn, so scheduled, delegated and API runs and notification feeds don't skew the "
         "comparison of conversations an item reached with those it didn't.",
+        "control": "toggle",
+    },
+    "corporate_memory_v2.use_judge": {
+        "label": "Memory use judge",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Let a super admin price, and then start, one paid run that asks the session analysis model whether "
+        "each loaded or possibly missed item applied to a conversation and was used in its final answer. Each run "
+        "has a USD cap and keeps only per-item counts.",
         "control": "toggle",
     },
     "corporate_memory_v2.use_report": {

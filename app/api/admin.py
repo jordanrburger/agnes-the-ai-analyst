@@ -9426,6 +9426,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Answer or Not me, once per conversation and three times a week at most per person."
             ),
         },
+        "question_decide": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Decide an open question in place: see who asked, draft an answer with Agnes, approve it as a memory "
+                "item, decision or metric note in one step, and notify the people who asked."
+            ),
+        },
         "impact_honest_numbers": {
             "kind": "bool",
             "default": False,
@@ -9440,6 +9448,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Health & impact: compare only conversations a person started, leaving out scheduled, delegated "
                 "and API runs and notification feeds."
+            ),
+        },
+        "use_judge": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Memory use judge: let a super admin run a capped, paid check of whether loaded or missed items "
+                "applied to a conversation and were used in its answer."
             ),
         },
         "use_report": {

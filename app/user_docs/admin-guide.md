@@ -1627,6 +1627,12 @@ is off nothing is measured. It needs a Postgres-backed instance.
   cost, and candidate misses: conversations where it may have applied but was neither loaded nor cited.
   Candidates are a starting point to look at, not a confirmed count. Searched and cited are told apart only
   in chat, and the searched, cited and candidate numbers need transcript access.
+  With **Memory use judge** on, a super admin can check those numbers with a model:
+  `agnes admin memory use-judge --max-usd 2` says how many calls a run would make and what they cost at most,
+  and adding `--confirm` starts it. The run stops before it would pass the cap, reads only each
+  conversation's summary and final answer, never a private conversation, and changes nothing in memory.
+  `agnes admin memory use-judge-result JOB_ID` shows, per item, how often it applied and was used when it
+  was loaded, and how many candidate misses the model confirmed.
   The reviewer table and the Approved number count what a person decided apart from what was approved or
   closed automatically. Memory domains are shared with groups on
   [Access](/admin/access) and created, renamed, deleted and restored with

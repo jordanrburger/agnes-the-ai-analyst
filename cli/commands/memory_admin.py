@@ -662,6 +662,16 @@ def questions_show(question_id: str, as_json: bool = typer.Option(False, "--json
         typer.echo(
             f"  domain: {_plain_excerpt(question['domain']['name'])}  owners: {_plain_excerpt(owners) or 'admins'}"
         )
+    typer.echo(f"  first asked: {question['first_seen_at'] or '-'}  last asked: {question['last_seen_at'] or '-'}")
+    askers = body.get("askers")
+    if askers:
+        for person in askers["named"]:
+            typer.echo(
+                f"  asked by {_plain_excerpt(person['name'])}  times={person['times']}  "
+                f"first={person['first_asked_at']}  last={person['last_asked_at']}"
+            )
+        if askers["others"]:
+            typer.echo(f"  and {askers['others']} more you cannot see")
     for row in body["conversations"]:
         typer.echo(
             f"  {_plain_excerpt(row['source'])}/{_plain_excerpt(row['thread_id'])}  v{row['prompt_version']}  "
@@ -682,6 +692,59 @@ def questions_answer(question_id: str, answer: str = typer.Option(..., "--answer
     if resp.status_code != 200:
         _fail(resp, "answer open knowledge question")
     _echo_question(resp.json())
+
+
+@questions_app.command("draft")
+def questions_draft(question_id: str, as_json: bool = typer.Option(False, "--json")):
+    """Ask Agnes to draft an answer to an open knowledge question.
+
+    Draft an answer with a suggested destination (memory, decision or metric) and why; nothing is stored. Makes
+    one model call. Needs deciding in place (memory_question_decide) on.
+    """
+    resp = api_post(f"/api/memory/open-questions/{question_id}/draft", json={})
+    if resp.status_code != 200:
+        _fail_not_found(resp, "draft an answer", open_question_not_found_hint())
+    body = resp.json()
+    if as_json:
+        _echo_json(body)
+        return
+    if body["answer"] is None:
+        typer.echo(f"no draft: {body['failure']}")
+        return
+    typer.echo(_plain_excerpt(body["answer"]))
+    typer.echo(f"suggested destination: {body['destination'] or 'none'}  {_plain_excerpt(body['reason'] or '')}")
+
+
+@questions_app.command("decide")
+def questions_decide(
+    question_id: str,
+    target: str = typer.Option(..., "--target", help="memory, decision or metric"),
+    text: str = typer.Option(..., "--text", help="The approved answer"),
+    title: Optional[str] = typer.Option(None, "--title", help="Decision title; defaults to the question"),
+    metric: Optional[str] = typer.Option(None, "--metric", help="Metric address, for --target metric"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Decide an open knowledge question in one step and tell the people who asked.
+
+    Send the approved answer to company memory (through review), record it as a company decision in your name
+    that closes the question, or propose it as a note on an existing metric. Needs deciding in place
+    (memory_question_decide) on.
+    """
+    payload: dict = {"target": target, "text": text}
+    if title:
+        payload["title"] = title
+    if metric:
+        payload["metric_address"] = metric
+    resp = api_post(f"/api/memory/open-questions/{question_id}/resolution", json=payload)
+    if resp.status_code != 200:
+        _fail_not_found(resp, "decide open knowledge question", open_question_not_found_hint())
+    body = resp.json()
+    if as_json:
+        _echo_json(body)
+        return
+    _echo_question(body["question"])
+    made = body["decision_id"] or body["proposal_id"]
+    typer.echo(f"  {body['target']}{f' {made}' if made else ''}  people told: {body['notified']}")
 
 
 @questions_app.command("dismiss")
@@ -1061,5 +1124,79 @@ def memory_use_report(
             f"searched {_count(item['searched'])}  cited {_count(item['cited'])}  "
             f"analyst retrieved {item['retrieved_unsplit']}  tokens {item['context_tokens']}  "
             f"succeeded when loaded {_percent(item['success_rate_when_loaded'])}  candidate misses {missed}"
+        )
+    typer.echo("source: server")
+
+
+@memory_admin_app.command("use-judge")
+def memory_use_judge(
+    max_usd: float = typer.Option(..., "--max-usd", min=0.01, max=50, help="Stop before passing this spend"),
+    days: int = typer.Option(30, "--days", min=1, max=90),
+    confirm: bool = typer.Option(False, "--confirm", help="Start the paid run; without it this is a dry run"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Price or start a paid check of whether memory items applied and were used.
+
+    Without --confirm it is a dry run: it counts the model calls and their cost ceiling and calls nothing. With
+    --confirm it queues one run that stops before passing --max-usd; read it with use-judge-result.
+
+    Server-only: the run is a server job over memory usage, conversation analysis and chat answers, which are
+    app-state on the server and never pulled locally, so there is nothing to scope.
+    """
+    resp = api_post("/api/memory/use-report/judge", json={"days": days, "max_usd": max_usd, "confirm": confirm})
+    if resp.status_code not in (200, 202):
+        _fail_not_found(resp, "price the memory use judge", "Turn on the memory_use_judge switch.")
+    body = resp.json()
+    if as_json:
+        _echo_json(body)
+        return
+    estimate = body["estimate"]
+    typer.echo(
+        f"model: {estimate['model'] or 'unresolved'}  conversations: {estimate['conversations']}  "
+        f"calls: {estimate['calls']}  item pairs: {estimate['pairs']}"
+    )
+    typer.echo(
+        f"cost ceiling: ${estimate['estimated_usd_ceiling']:.2f}  cap: ${estimate['max_usd']:.2f}"
+        + ("" if estimate["fits_cap"] else "  (the run would stop at the cap)")
+    )
+    if not body["started"]:
+        typer.echo("dry run: nothing was called. Add --confirm to start the run.")
+    else:
+        typer.echo(f"started: job {body['job_id']}" + ("  (already queued today)" if body["deduped"] else ""))
+    typer.echo("source: server")
+
+
+@memory_admin_app.command("use-judge-result")
+def memory_use_judge_result(
+    job_id: str = typer.Argument(..., help="The job id use-judge printed"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Show the per-item counts of one memory use judge run.
+
+    Server-only: a judge run and its result are a server job's app-state, never pulled locally.
+    """
+    resp = api_get(f"/api/memory/use-report/judge/{job_id}")
+    if resp.status_code != 200:
+        _fail_not_found(resp, "read the memory use judge run", "Check the job id use-judge printed.")
+    body = resp.json()
+    if as_json:
+        _echo_json(body)
+        return
+    typer.echo(f"status: {body['status']}" + (f"  error: {body['error']}" if body.get("error") else ""))
+    result = body.get("result")
+    if not result:
+        typer.echo("source: server")
+        return
+    typer.echo(
+        f"model: {result['model'] or 'unresolved'}  calls: {result['calls_made']} of {result['calls_planned']}  "
+        f"failed: {result['calls_failed']}  spent: ${result['spent_usd']:.2f} of ${result['max_usd']:.2f}"
+        + (f"  priced by estimate: {result['calls_priced_by_estimate']}" if result.get("calls_priced_by_estimate") else "")
+        + (f"  stopped: {result['stopped']}" if result.get("stopped") else "")
+    )
+    for item in result["items"]:
+        typer.echo(
+            f"  {item['item_id']} {_plain_excerpt(item['title'])}: loaded and judged {item['judged_loaded']}, "
+            f"applied {item['applied_when_loaded']}, used {item['used_when_loaded']}; candidates judged "
+            f"{item['judged_candidates']}, confirmed misses {item['confirmed_misses']}; unanswered {item['unanswered']}"
         )
     typer.echo("source: server")

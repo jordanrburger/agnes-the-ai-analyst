@@ -186,6 +186,9 @@ CATALOG: dict[str, AuditEvent] = {
     "usage.route_compare_result": AuditEvent(
         "usage.route_compare_result", "read", "An admin read the result of an LLM route comparison run."
     ),
+    "memory.use_judge_result": AuditEvent(
+        "memory.use_judge_result", "read", "An admin read the per-item counts of a finished memory use judge run."
+    ),
     "usage.next_actions": AuditEvent(
         "usage.next_actions", "read", "An admin read the suggested-actions acceptance telemetry across users."
     ),
@@ -637,6 +640,11 @@ CATALOG: dict[str, AuditEvent] = {
         "usage.route_compare",
         "mutation",
         "An admin priced the comparison of one LLM purpose on another model, or started it as a paid run.",
+    ),
+    "memory.use_judge": AuditEvent(
+        "memory.use_judge",
+        "mutation",
+        "An admin priced the memory use judge over a window of conversations, or started it as a paid run.",
     ),
     "user_display_name_updated": AuditEvent(
         "user_display_name_updated", "mutation", "A user's display name was updated."
@@ -3283,6 +3291,18 @@ CATALOG: dict[str, AuditEvent] = {
         "memory.open_question_answered",
         "mutation",
         "An admin answered an open knowledge question; the answer was recorded as a memory signal for review.",
+    ),
+    "memory.open_question_draft": AuditEvent(
+        "memory.open_question_draft",
+        "mutation",
+        "An admin asked Agnes to draft an answer to an open knowledge question; one model call, nothing stored.",
+    ),
+    "memory.open_question_resolved": AuditEvent(
+        "memory.open_question_resolved",
+        "mutation",
+        "An admin decided an open knowledge question in one step, as a memory signal for review, a company "
+        "decision that closed it, or a note proposed on a metric; params name the destination and how many "
+        "askers were told.",
     ),
     "memory.question_offer_requested": AuditEvent(
         "memory.question_offer_requested",

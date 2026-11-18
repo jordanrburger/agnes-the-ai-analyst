@@ -10839,7 +10839,7 @@ route answers `200` for any signed-in caller, `401` otherwise, and is exempt
 from audit as UI support.
 
 `GET /api/page-data/settings` — `{memory, watches, personal_agent, personal_agent_href, inbox}`: which of the caller's settings areas the settings pages show.
-`GET /api/page-data/memory-review` — `{curator, metric_owner, topic_findings?, curator_tools?, curated_domain_ids?, five_tabs?, review_status?}`: the caller's memory review roles for the Improvement pages.
+`GET /api/page-data/memory-review` — `{curator, metric_owner, curated_domain_ids, topic_findings?, review_status?}`: the caller's memory review roles for the Improvement pages.
 `GET /api/page-data/artifacts` — the instance's Artifact settings (`web_editor`, `editor_assistant`, `edit_prompt`, `static_previews`, `public_links`, `default_visibility`, `host`, `origin`, `apps`, `metric_governance`).
 `GET /api/page-data/chat` — `{artifacts, web_journey_metrics, user_memory, media_upload, pin_to_home, voice}`: what the chat composer offers the caller.
 `GET /api/page-data/personal-agent` — `{agent_conversations, standing_instructions}`.
@@ -11361,11 +11361,15 @@ answered meanwhile.
 - /api/memory/items/{item_id}/retire
 - /api/memory/items/{item_id}/usage
 - /api/memory/use-report
+- /api/memory/use-report/judge
+- /api/memory/use-report/judge/{job_id}
 - /api/memory/open-questions
 - /api/memory/open-questions/merge
 - /api/memory/open-questions/{question_id}
 - /api/memory/open-questions/{question_id}/answer
 - /api/memory/open-questions/{question_id}/dismissal
+- /api/memory/open-questions/{question_id}/draft
+- /api/memory/open-questions/{question_id}/resolution
 - /api/memory/reach
 - /api/memory/open-questions/{question_id}/domain
 - /api/memory/open-questions/{question_id}/split
@@ -11500,6 +11504,44 @@ whole group as `decided` too. Answer and dismissal return the group
 (`OpenQuestionOut`); all three answer `404 question_not_found` for an unknown
 id, and an answer is refused with `422 empty_answer` when blank and `409
 question_decided` when the group is already closed (reopen it first).
+While deciding in place is on (`memory_question_decide`, off by default; every
+route below answers `404 not_found` while it is off), the single question
+also carries `askers`: `{named, others}`, where `named` lists each person the
+viewer may see as `{user_id, name, times, first_asked_at, last_asked_at}`,
+most times first, and `others` counts the people not named because a signal
+of theirs is personal or meant for a team the viewer is not in.
+`POST /api/memory/open-questions/{question_id}/draft` makes one model call on
+the group's wordings, Conversation Topics, domain and counts (no conversation
+text) and returns `{answer, destination, reason, failure}`: `destination` is
+`decision`, `metric` or `memory` with a one-sentence `reason`, and on no model
+or a failed call `answer` is null and `failure` is `no_model`, `model_failed`
+or `nothing_drafted`. The call is priced in `llm_calls` for the caller under
+purpose `open_question_draft`; 20 drafts per person an hour, then `429
+rate_limited`. Nothing is stored; `409 question_decided` for a closed
+group. Audited as `memory.open_question_draft`.
+`POST /api/memory/open-questions/{question_id}/resolution`
+(`{"target", "text", "title"?, "metric_address"?}`, `text` 1-2000 characters)
+decides the group in one step and returns `{question, target, decision_id,
+proposal_id, notified}`. `memory` takes the answer path above. `decision`
+records an active company decision in the caller's name in the group's domain
+(`title` defaults to the question, source ref `open_question`) and closes the
+group as `decided` in the same transaction; `403 decision_rights_required`
+without decision rights on that domain, `409 decisions_unavailable` while the
+company decision log is off. `metric` proposes `text` as a note
+appended to the existing metric at `metric_address` for semantic review
+(`409 feature_disabled` while annotations are off) and closes the group as
+`answered`. For `decision` and `metric`, every asker except the caller who can
+see the result (inside the group's domain, and able to see the decision) gets
+an `open_question_resolved` notification titled with their own wording now;
+`notified` counts them. For `memory` `notified` is 0: the askers are told when
+the proposal is applied, by a reviewer or by policy, and never if it is
+rejected; only for a proposal that carries the group's current answer, and
+never to askers the item's memory domains or its SharePoint sources do not
+reach. A decision request that closes a group tells its askers the same way, whether
+the decision is recorded or linked on the request or confirmed later, leaving
+out the requester and voters, who already hear from the request. `409
+question_decided` for a closed group or one being decided at that moment.
+Audited as `memory.open_question_resolved`.
 `POST /api/memory/open-questions/merge` (`{"question_ids"}`, 2-200 ids) puts
 the groups of those questions into one stored group and returns it (`422
 nothing_to_merge` when the ids name fewer than two groups); a closed group
@@ -11670,6 +11712,29 @@ organisation share of the memory rules budget). `corpora` lists `chat` and
 `analyst` with `kind_separable`. Counts and item titles only. Without
 transcript access `transcript_derived` is false and the searched, cited and
 candidate fields are `null`. Postgres-only.
+
+`POST /api/memory/use-report/judge` (`days` 1-90, default 30; `max_usd` above 0
+and at most 50; `confirm`) prices, and with `confirm: true` starts, the memory
+use judge: one paid run that asks the session analysis model, per chat
+conversation in the window, whether each item that was loaded but not cited,
+or that the report counts as a candidate miss, applied to the task and was
+used in the final answer. Without `confirm` it answers `estimate`
+(`model`, `conversations`, `calls`, `pairs`, `estimated_usd_ceiling` with
+every first attempt priced at its upper bound, `max_usd`, `fits_cap`) and
+calls nothing. With it, it queues one job and answers 202 with `job_id`;
+`409 nothing_to_judge` when no conversation qualifies. Each call is one
+attempt on one model (a cascade or fallback model is refused), and the run
+stops before a call whose ceiling, added to the actual cost spent so far,
+would pass `max_usd`. It records its calls in the LLM ledger under
+purpose `memory_use_judge`, sends only the facet task summary, the final
+answer (capped) and the item statements, and writes nothing to memory.
+`GET /api/memory/use-report/judge/{job_id}` returns the run's state and, once
+done, `result`: calls planned, made and failed, `spent_usd` (actual cost,
+or the ceiling for `calls_priced_by_estimate`),
+`stopped`, and per item `judged_loaded`, `applied_when_loaded`,
+`used_when_loaded`, `judged_candidates`, `confirmed_misses` and `unanswered`.
+Both are super admin only, `404` while the `memory_use_judge` switch is off,
+and Postgres-only. `POST /api/jobs` refuses the `memory-use-judge` kind.
 
 `GET /api/memory/proposals` (`status`, `limit`, `action` — one of `create`,
 `update`, `retire` or `resolve_conflict`), `GET /api/memory/proposals/{proposal_id}`

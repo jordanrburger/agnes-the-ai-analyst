@@ -4711,6 +4711,14 @@ _EXEMPT: dict[str, str] = {
         "admin merges open knowledge questions into one group; CLI only (agnes admin memory questions merge), "
         "never MCP (spec §7)"
     ),
+    "/api/memory/open-questions/{question_id}/draft": (
+        "admin asks Agnes to draft an answer to an open knowledge question; CLI only "
+        "(agnes admin memory questions draft), never MCP: an agent never curates (spec §7)"
+    ),
+    "/api/memory/open-questions/{question_id}/resolution": (
+        "admin decides an open knowledge question in one step and tells the askers; CLI only "
+        "(agnes admin memory questions decide), never MCP: an agent never curates (spec §7)"
+    ),
     "/api/memory/open-questions/{question_id}/split": (
         "admin splits an open knowledge question out of its group or undoes it; CLI only "
         "(agnes admin memory questions split), never MCP (spec §7)"
@@ -4730,6 +4738,13 @@ _EXEMPT: dict[str, str] = {
     "/api/memory/use-report": (
         "admin reads whether approved memory items are loaded, searched and cited; CLI only "
         "(agnes admin memory use-report), never MCP: an agent never curates (spec §7)"
+    ),
+    "/api/memory/use-report/judge": (
+        "a super admin prices or starts the paid memory use judge; CLI only (agnes admin memory use-judge), "
+        "never MCP: an agent never spends on curation (spec §7)"
+    ),
+    "/api/memory/use-report/judge/{job_id}": (
+        "a super admin reads a memory use judge run; CLI only (agnes admin memory use-judge-result), never MCP"
     ),
     "/api/memory/proposals/{proposal_id}/promotion": (
         "an admin promotes a source gap into a memory or semantic-layer proposal; CLI only "
