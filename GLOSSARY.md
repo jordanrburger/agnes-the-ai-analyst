@@ -1590,7 +1590,7 @@ The umbrella term for an on/off control, set per instance by an admin in Instanc
 _Avoid_: Feature flag, toggle
 
 **Rollout switch**:
-A temporary Feature switch that lets operators enable a Feature in stages. It starts off, covers the Feature across its entry points, and is retired after rollout.
+A temporary Feature switch that lets operators enable a Feature in stages. It starts off and covers the Feature across its entry points. It is New while it is off by default, Done once the Feature's owner judges the Feature ready for every instance and the switch turns on by default, and Removed when, within 30 days of that, it is deleted or kept as a Kill switch.
 _Avoid_: Beta switch, release flag
 
 **Kill switch**:
