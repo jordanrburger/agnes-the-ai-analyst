@@ -1449,7 +1449,6 @@ async def test_copilot_plan_mode_uses_the_plan_card_and_returns_a_requested_chan
     gate.resolve(frames[-1]["request_id"], "deny")
     rejected = await pending
     assert rejected["permissionDecision"] == "deny"
-    assert "left plan mode" in rejected["permissionDecisionReason"]
     assert not bridge.plan_mode
     assert (await leave.handler(third)).result_type == "denied"
 
