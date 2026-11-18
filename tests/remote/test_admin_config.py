@@ -66,6 +66,7 @@ EXCLUDED_FROM_SWEEP = {
     "sso_group_sync": "an auth surface, not toggled on a shared instance",
     "google_group_source": "an auth surface, not toggled on a shared instance",
     "data_sync_cancel": "turning it on lets the sweep's admin persona stop a data sync running on the shared instance",
+    "connect_page": "turning it on reroutes the shared instance's first sign-in landing and the Help menu for every persona the sweep drives",
     "sharepoint_scope_load": "its surfaces act on a SharePoint connection, and the shared instance has none",
     "sharepoint_site_registration": "its surfaces act on a SharePoint connection, and the shared instance has none",
     "session_analysis": "turning it on starts a paid LLM backfill over all conversation history",

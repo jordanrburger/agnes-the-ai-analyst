@@ -4931,6 +4931,16 @@ FIELDS: dict[str, _Field] = {
         "The next scheduled sync starts as usual; the Admin guide says what data a cancelled run keeps.",
         "control": "toggle",
     },
+    "features.connect_page": {
+        "label": "Connect your AI tool page",
+        "area": "integrations",
+        "group": "MCP access",
+        "tier": "advanced",
+        "help": "Adds a page that sets up Claude, Claude Code and other tools in three steps, and sends the Help "
+        "menu, the Getting started checklist and a new person's first sign-in there. The welcome tour no longer "
+        "starts by itself.",
+        "control": "toggle",
+    },
     "features.sharepoint_scope_load": {
         "label": "Load one SharePoint scope",
         "area": "server",

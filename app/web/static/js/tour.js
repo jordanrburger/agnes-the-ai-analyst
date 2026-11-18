@@ -478,7 +478,7 @@ export function launchTour(id, index = 0) {
  * the journey for that); this only decides whether the tour has run before.
  */
 export function autoLaunchTour(id) {
-  if (!_onboardingEnabled()) return false;
+  if (!_onboardingEnabled() || window._agConnectPage === true) return false;
   if (!TOURS[id] || isSeen(id) || _active || _pendingResumesHere()) return false;
   launchTour(id, 0);
   return true;

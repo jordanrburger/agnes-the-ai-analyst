@@ -2169,6 +2169,7 @@ def build_bootstrap(
         "owned_groups": bool(switch_value("owned_groups")),
         "synced_row_rules": bool(switch_value("synced_row_rules")),
         "sharepoint_site_registration": bool(switch_value("sharepoint_site_registration")),
+        "connect_page": bool(switch_value("connect_page")),
     }
     if any(switches.values()):
         bootstrap["switches"] = switches
