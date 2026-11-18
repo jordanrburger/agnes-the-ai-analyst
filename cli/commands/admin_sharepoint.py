@@ -135,7 +135,7 @@ from rich.table import Table
 from rich.text import Text
 
 from cli.client import api_delete, api_get, api_patch, api_post, api_put
-from cli.commands.admin_sharepoint_access import access_app, webhook_secret_app
+from cli.commands.admin_sharepoint_access import access_app, scope_load, webhook_secret_app
 from cli.lib.terminal_text import terminal_plain, terminal_row, terminal_text
 from cli.lib.user_input import decode_user_text
 from cli.query_hints import sharepoint_connection_not_found_hint
@@ -151,6 +151,7 @@ connection_app = typer.Typer(help="Manage SharePoint connections.")
 collections_app = typer.Typer(help="Manage a connection's per-scope collections.")
 acl_app = typer.Typer(help="Configure ACL mirroring for SharePoint connections.")
 graph_app = typer.Typer(help="Maintain the Claim Extraction ledger.")
+scope_app.command("load")(scope_load)
 admin_sharepoint_app.add_typer(scope_app, name="scope", rich_help_panel=_SECTION_SETTINGS)
 admin_sharepoint_app.add_typer(connection_app, name="connection", rich_help_panel=_SECTION_SETTINGS)
 admin_sharepoint_app.add_typer(collections_app, name="collections", rich_help_panel=_SECTION_SETTINGS)
@@ -1972,7 +1973,9 @@ def _print_fleet_table(body: Dict[str, Any], *, show_all: bool) -> None:
     rows = body.get("connections") or []
     totals = body.get("totals") or {}
     scope = "all connections" if show_all else "active"
-    table = Table(title=terminal_text(f"SharePoint extraction fleet ({len(rows)} {scope}, as of {body.get('as_of', '')})"))
+    table = Table(
+        title=terminal_text(f"SharePoint extraction fleet ({len(rows)} {scope}, as of {body.get('as_of', '')})")
+    )
     table.add_column("CONNECTION", style="bold")
     table.add_column("PHASE")
     table.add_column("FILES DONE/SEEN", justify="right")

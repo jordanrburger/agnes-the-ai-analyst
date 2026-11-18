@@ -115,6 +115,29 @@ def access_walk(connection_id: str = typer.Argument(..., help="SharePoint source
         typer.echo(f"site {site}: no document library visible (is the site granted to the app?)")
 
 
+def scope_load(
+    connection_id: str = typer.Argument(..., help="SharePoint source_connections id"),
+    scope_id: str = typer.Argument(..., help="source_scope_id of a folder or drive scope"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Load a scope on a never-walked library without crawling the connection.
+
+    Starts a permission walk of the scope's drive alone. When it finishes, the content delta lists that drive
+    once and ingests what the connection's scopes on it cover; other drives keep syncing meanwhile. Watch it with
+    `agnes admin sharepoint access status` and `agnes admin sharepoint runs`. A drive that is already walked is
+    reported and left alone. Needs document mode."""
+    body = _body_or_exit(
+        api_post(f"/api/admin/sharepoint/connections/{connection_id}/scopes/load", json={"scope_id": scope_id})
+    )
+    if as_json:
+        typer.echo(json.dumps(body))
+        return
+    if body["status"] == "drive_already_managed":
+        typer.echo(f"drive {body['drive_id']} is already walked; nothing started")
+        return
+    typer.echo(f"drive {body['drive_id']}: job {body['job_id']}{' (already queued)' if body['deduped'] else ''}")
+
+
 @access_app.command("membership-refresh")
 def access_membership_refresh(
     connection_id: str | None = typer.Argument(None, help="SharePoint source_connections id"),

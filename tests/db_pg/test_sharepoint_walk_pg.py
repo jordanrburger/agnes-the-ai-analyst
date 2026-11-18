@@ -172,9 +172,11 @@ def _rows(engine, sql: str) -> list[tuple]:
         return [tuple(r) for r in conn.execute(sa.text(sql))]
 
 
-def _run_walk(connection_id: str, drive_id: str, *, budget_s: float | None = None) -> dict:
+def _run_walk(connection_id: str, drive_id: str, *, budget_s: float | None = None, first_listing: bool = False) -> dict:
     while True:
-        outcome = asyncio.run(walk.run_walk_slice(connection_id, drive_id, budget_s=budget_s))
+        outcome = asyncio.run(
+            walk.run_walk_slice(connection_id, drive_id, budget_s=budget_s, first_listing=first_listing)
+        )
         if outcome.done:
             return outcome.summary
 
@@ -215,6 +217,30 @@ def test_walk_writes_sets_bindings_and_exclusions(graph, pg_env):  # noqa: F811
     assert _rows(pg_env, "SELECT delta_status, acl_cursor IS NOT NULL, site_id FROM sp_drives") == [
         ("ok", True, SITE_ID)
     ]
+
+
+@pytest.mark.parametrize(
+    ("first_listing", "cursor_is_first_listing", "content_activated"),
+    [(False, False, False), (True, True, True)],
+)
+def test_a_first_listing_walk_leaves_the_content_stream_at_the_start_of_the_drive(
+    graph,  # noqa: F811
+    pg_env,  # noqa: F811
+    first_listing,
+    cursor_is_first_listing,
+    content_activated,
+):
+    from connectors.sharepoint.content_delta import first_listing_cursor
+
+    _run_walk("conn1", DRIVE, first_listing=first_listing)
+    [(cursor, activated, managed)] = _rows(
+        pg_env, "SELECT content_cursor, content_read_at IS NOT NULL, delta_synced_at IS NOT NULL FROM sp_drives"
+    )
+    assert (cursor == first_listing_cursor(DRIVE), activated, managed) == (
+        cursor_is_first_listing,
+        content_activated,
+        True,
+    )
 
 
 def test_walk_without_shared_on_root_fails_and_keeps_earlier_data(graph, pg_env):  # noqa: F811

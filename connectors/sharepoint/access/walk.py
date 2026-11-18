@@ -274,9 +274,16 @@ def _add(counters: dict[str, Any], **values: float) -> None:
         counters[key] = round(counters.get(key, 0) + value, 1)
 
 
-async def _start(http: AccessHttp, repo: Any, connection_id: str, drive_id: str) -> tuple[int, dict[str, Any]]:
+async def _start(
+    http: AccessHttp, repo: Any, connection_id: str, drive_id: str, first_listing: bool = False
+) -> tuple[int, dict[str, Any]]:
     site = await drive_site(http, drive_id)
     repo.ensure_drive(connection_id, drive_id, site.site_id, site.site_url)
+    if first_listing:
+        from connectors.sharepoint.content_delta import first_listing_cursor
+        from src.repositories import sharepoint_drive_sync_repo
+
+        sharepoint_drive_sync_repo().prepare_first_listing(connection_id, drive_id, first_listing_cursor(drive_id))
     epoch = repo.acquire_walk_lease(connection_id, drive_id)
     checkpoint = {
         "phase": "enumerate",
@@ -466,7 +473,9 @@ def _commit(
     return report, stats, site_group_entries
 
 
-async def run_walk_slice(connection_id: str, drive_id: str, *, budget_s: float | None = None) -> SliceOutcome:
+async def run_walk_slice(
+    connection_id: str, drive_id: str, *, budget_s: float | None = None, first_listing: bool = False
+) -> SliceOutcome:
     from src.repositories import sharepoint_acl_repo
 
     slice_started = time.monotonic()
@@ -478,7 +487,7 @@ async def run_walk_slice(connection_id: str, drive_id: str, *, budget_s: float |
     async with access_http(settings) as http:
         state = repo.walk_checkpoint(connection_id, drive_id)
         if state is None or state[1] is None:
-            epoch, checkpoint = await _start(http, repo, connection_id, drive_id)
+            epoch, checkpoint = await _start(http, repo, connection_id, drive_id, first_listing)
         else:
             epoch, checkpoint = state
             if int(checkpoint.get("epoch", -1)) != epoch:
