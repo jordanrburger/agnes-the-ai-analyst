@@ -14376,6 +14376,17 @@
             "title": "Notices",
             "type": "array"
           },
+          "open_as": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Open As"
+          },
           "origin": {
             "anyOf": [
               {
@@ -16250,6 +16261,17 @@
               }
             ],
             "title": "Next Version"
+          },
+          "open_as": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Open As"
           },
           "origin": {
             "anyOf": [
@@ -19794,6 +19816,17 @@
             ],
             "title": "Next Version"
           },
+          "open_as": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Open As"
+          },
           "open_comments": {
             "anyOf": [
               {
@@ -20954,6 +20987,17 @@
               }
             ],
             "title": "Next Version"
+          },
+          "open_as": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Open As"
           },
           "origin": {
             "anyOf": [
@@ -130771,6 +130815,17 @@
               }
             ],
             "title": "Live Cursors"
+          },
+          "open_as": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Open As"
           },
           "presentation": {
             "anyOf": [

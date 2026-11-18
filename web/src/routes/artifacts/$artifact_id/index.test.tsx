@@ -153,6 +153,13 @@ describe('artifact viewer', () => {
     )
   })
 
+  it('keeps a Full page artifact inside the Inbox pane', async () => {
+    mount('read', { open_as: 'full_page' }, `/artifacts/${ID}`, true)
+    await readingFrame()
+    expect(screen.queryByText('Opening full page…')).toBeNull()
+    expect(screen.getByRole('heading', { name: 'Q3 revenue review' })).toBeInTheDocument()
+  })
+
   it('gives a reader no Share, rename or trash', async () => {
     const user = userEvent.setup()
     mount('read')
