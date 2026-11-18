@@ -1437,6 +1437,21 @@ async def test_copilot_plan_mode_uses_the_plan_card_and_returns_a_requested_chan
     assert "approved" in approved.text_result_for_llm
     assert not bridge.plan_mode
 
+    await enter.handler(start("enter-2", "EnterPlanMode", {}))
+    assert bridge.plan_mode
+    third = start("plan-3", "ExitPlanMode", {"plan": revised})
+    frames.clear()
+    pending = asyncio.create_task(
+        bridge.pre_tool({**root, "toolName": "ExitPlanMode", "toolArgs": {"plan": revised}}, {})
+    )
+    while not frames:
+        await asyncio.sleep(0)
+    gate.resolve(frames[-1]["request_id"], "deny")
+    rejected = await pending
+    assert rejected["permissionDecision"] == "deny"
+    assert not bridge.plan_mode
+    assert (await leave.handler(third)).result_type == "denied"
+
 
 @pytest.mark.anyio
 async def test_copilot_mcp_gate_pairs_overlapping_server_names_by_execution(tmp_path):

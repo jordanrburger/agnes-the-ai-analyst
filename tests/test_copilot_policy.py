@@ -9,7 +9,7 @@ def test_background_budget_reads_live_overlay_and_refuses_invalid_limits(monkeyp
 
     settings = {}
     monkeypatch.setattr("app.instance_config.get_value", lambda *args, **kwargs: settings)
-    assert background_run_budget_usd() == 0.25
+    assert background_run_budget_usd() == 1.0
     settings["background_run_budget_usd"] = 0.17
     assert background_run_budget_usd() == 0.17
     settings["background_run_budget_usd"] = invalid
