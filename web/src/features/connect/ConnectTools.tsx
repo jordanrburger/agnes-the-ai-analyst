@@ -71,7 +71,7 @@ export function ConnectTools({ client, data, brand, brandShort, tool }: ConnectT
             <Segmented.Item value="claude">Claude</Segmented.Item>
             <Segmented.Item value="claude-code">Claude Code</Segmented.Item>
             {others.length > 0 ? <Segmented.Item value="other">Other tools</Segmented.Item> : null}
-            <Segmented.Item value="terminal">Terminal (advanced)</Segmented.Item>
+            <Segmented.Item value="terminal">Terminal</Segmented.Item>
           </Segmented>
         </div>
       ) : null}
@@ -125,7 +125,7 @@ export function ConnectTools({ client, data, brand, brandShort, tool }: ConnectT
       {choice === 'terminal' ? (
         <div className="tw:flex tw:flex-col tw:gap-8">
           <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-            For people who work with data from a terminal. Most people don't need this.
+            Advanced. For people who work with data from a terminal; most people don't need this.
           </p>
           <CliSetup
             client={client}
