@@ -11362,6 +11362,8 @@ answered meanwhile.
 - /api/memory/items/{item_id}/retire
 - /api/memory/items/{item_id}/usage
 - /api/memory/use-report
+- /api/memory/use-report/judge
+- /api/memory/use-report/judge/{job_id}
 - /api/memory/open-questions
 - /api/memory/open-questions/merge
 - /api/memory/open-questions/{question_id}
@@ -11672,6 +11674,29 @@ organisation share of the memory rules budget). `corpora` lists `chat` and
 `analyst` with `kind_separable`. Counts and item titles only. Without
 transcript access `transcript_derived` is false and the searched, cited and
 candidate fields are `null`. Postgres-only.
+
+`POST /api/memory/use-report/judge` (`days` 1-90, default 30; `max_usd` above 0
+and at most 50; `confirm`) prices, and with `confirm: true` starts, the memory
+use judge: one paid run that asks the session analysis model, per chat
+conversation in the window, whether each item that was loaded but not cited,
+or that the report counts as a candidate miss, applied to the task and was
+used in the final answer. Without `confirm` it answers `estimate`
+(`model`, `conversations`, `calls`, `pairs`, `estimated_usd_ceiling` with
+every first attempt priced at its upper bound, `max_usd`, `fits_cap`) and
+calls nothing. With it, it queues one job and answers 202 with `job_id`;
+`409 nothing_to_judge` when no conversation qualifies. Each call is one
+attempt on one model (a cascade or fallback model is refused), and the run
+stops before a call whose ceiling, added to the actual cost spent so far,
+would pass `max_usd`. It records its calls in the LLM ledger under
+purpose `memory_use_judge`, sends only the facet task summary, the final
+answer (capped) and the item statements, and writes nothing to memory.
+`GET /api/memory/use-report/judge/{job_id}` returns the run's state and, once
+done, `result`: calls planned, made and failed, `spent_usd` (actual cost,
+or the ceiling for `calls_priced_by_estimate`),
+`stopped`, and per item `judged_loaded`, `applied_when_loaded`,
+`used_when_loaded`, `judged_candidates`, `confirmed_misses` and `unanswered`.
+Both are super admin only, `404` while the `memory_use_judge` switch is off,
+and Postgres-only. `POST /api/jobs` refuses the `memory-use-judge` kind.
 
 `GET /api/memory/proposals` (`status`, `limit`, `action` — one of `create`,
 `update`, `retire` or `resolve_conflict`), `GET /api/memory/proposals/{proposal_id}`

@@ -2612,6 +2612,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="memory_use_judge",
+        purpose="rollout",
+        issue=3258,
+        introduced="2026-11-18",
+        config_keys=("corporate_memory_v2", "use_judge"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Memory use judge: a super admin can price, and with confirm start, one paid run that asks the "
+            "session analysis model, per chat conversation, whether each approved item that was loaded but not "
+            "cited, or that may have been missed, applied to the task and was used in the final answer. It sends "
+            "the facet task summary, the final answer (capped) and the item statements, never a full transcript "
+            "or a private conversation, stops before any call that would pass the run's USD cap, writes nothing "
+            "to memory and keeps only per-item counts in the job result. Needs `corporate_memory_v2` on. Off: "
+            "`POST /api/memory/use-report/judge` answers 404 and a queued run refuses to start. Postgres only."
+        ),
+    ),
+    Switch(
         name="memory_use_report",
         purpose="rollout",
         issue=3258,

@@ -440,6 +440,18 @@ class SessionFacetsPgRepository:
         with self._engine.connect() as conn:
             return {r.thread_id: dict(r._mapping) for r in conn.execute(stmt)}
 
+    def final_answers(self, thread_ids: list[str], *, chars: int) -> dict[str, str]:
+        wanted = list(dict.fromkeys(t for t in thread_ids if t))
+        if not wanted:
+            return {}
+        stmt = sa.text(
+            "SELECT ids.sid, LEFT(m.content, :chars) FROM unnest(CAST(:ids AS text[])) AS ids(sid) "
+            "JOIN LATERAL (SELECT content FROM chat_messages WHERE session_id = ids.sid AND role = 'assistant' "
+            "AND content IS NOT NULL AND TRIM(content) <> '' ORDER BY created_at DESC, id DESC LIMIT 1) m ON TRUE"
+        )
+        with self._engine.connect() as conn:
+            return {sid: text or "" for sid, text in conn.execute(stmt, {"ids": wanted, "chars": int(chars)})}
+
     def get_cache_keys(self, source: str, thread_ids: list[str]) -> dict[str, tuple[datetime | None, int | None]]:
         """``{thread_id: (conversation_end, prompt_version)}`` for the given threads of one corpus.
 

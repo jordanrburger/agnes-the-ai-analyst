@@ -152412,6 +152412,225 @@
         "title": "UseCase",
         "type": "object"
       },
+      "UseJudgeBody": {
+        "properties": {
+          "confirm": {
+            "default": false,
+            "description": "True starts a real run, which spends money.",
+            "title": "Confirm",
+            "type": "boolean"
+          },
+          "days": {
+            "default": 30,
+            "description": "Conversations started in the last `days` days.",
+            "maximum": 90.0,
+            "minimum": 1.0,
+            "title": "Days",
+            "type": "integer"
+          },
+          "max_usd": {
+            "description": "The run stops before any call that would take it past this.",
+            "exclusiveMinimum": 0.0,
+            "maximum": 50.0,
+            "title": "Max Usd",
+            "type": "number"
+          }
+        },
+        "required": [
+          "max_usd"
+        ],
+        "title": "UseJudgeBody",
+        "type": "object"
+      },
+      "UseJudgeEstimateOut": {
+        "properties": {
+          "calls": {
+            "title": "Calls",
+            "type": "integer"
+          },
+          "conversations": {
+            "title": "Conversations",
+            "type": "integer"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "estimated_usd_ceiling": {
+            "description": "Every call's first attempt priced at its upper bound: one token per byte sent plus framing, and the full output allowance.",
+            "title": "Estimated Usd Ceiling",
+            "type": "number"
+          },
+          "fits_cap": {
+            "title": "Fits Cap",
+            "type": "boolean"
+          },
+          "max_usd": {
+            "title": "Max Usd",
+            "type": "number"
+          },
+          "model": {
+            "description": "The session analysis model the run would call; empty when it cannot be resolved.",
+            "title": "Model",
+            "type": "string"
+          },
+          "pairs": {
+            "description": "Item and conversation pairs the run would judge.",
+            "title": "Pairs",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "days",
+          "model",
+          "conversations",
+          "calls",
+          "pairs",
+          "estimated_usd_ceiling",
+          "max_usd",
+          "fits_cap"
+        ],
+        "title": "UseJudgeEstimateOut",
+        "type": "object"
+      },
+      "UseJudgeRunOut": {
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "max_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Usd"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Once done: calls planned, made and failed, spent_usd (actual cost, or the ceiling for calls priced by estimate), why it stopped, and per item judged_loaded, applied_when_loaded, used_when_loaded, judged_candidates, confirmed_misses and unanswered.",
+            "title": "Result"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "status",
+          "days",
+          "max_usd",
+          "created_at",
+          "started_at",
+          "finished_at",
+          "error",
+          "result"
+        ],
+        "title": "UseJudgeRunOut",
+        "type": "object"
+      },
+      "UseJudgeStartedOut": {
+        "properties": {
+          "deduped": {
+            "title": "Deduped",
+            "type": "boolean"
+          },
+          "estimate": {
+            "$ref": "#/components/schemas/UseJudgeEstimateOut"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "started": {
+            "title": "Started",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "started",
+          "job_id",
+          "deduped",
+          "estimate"
+        ],
+        "title": "UseJudgeStartedOut",
+        "type": "object"
+      },
       "UseReportCandidatesOut": {
         "properties": {
           "either": {
@@ -254207,6 +254426,141 @@
           }
         },
         "summary": "Memory Use Report",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/use-report/judge": {
+      "post": {
+        "description": "Price, and with `confirm` start, the memory use judge: one paid run that asks the session analysis model, per chat conversation of the last `days` days, whether each approved item that was loaded but not cited, or that the use report counts as a candidate miss, applied to the task and was used in the final answer.\n\nWithout `confirm` it only counts the calls and prices each first attempt at its upper bound; no model is called. With `confirm: true` it queues one background run and answers 202 with the job id. The run sends the facet task summary, the final answer (capped) and the item statements, never a full transcript or a private conversation, makes one attempt on one model per call (a cascade or fallback model is refused) and stops before any call whose upper-bound cost, added to the actual cost spent so far, would take it past `max_usd`, records its calls in the LLM ledger under purpose `memory_use_judge`, writes nothing to memory and keeps only per-item counts. Super admin only, Postgres only (typed 501 otherwise), `404` while the `memory_use_judge` switch is off, `409 nothing_to_judge` when no conversation qualifies.",
+        "operationId": "start_memory_use_judge_api_memory_use_report_judge_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UseJudgeBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UseJudgeStartedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "202": {
+            "description": "A real run was queued: follow it with GET /use-report/judge/{job_id}."
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Memory Use Judge",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/use-report/judge/{job_id}": {
+      "get": {
+        "description": "The state and, once it is done, the per-item counts of one memory use judge run started by `POST /use-report/judge`. It holds counts and item titles only. Only a read of a finished run is audited. Super admin only, `404` while the `memory_use_judge` switch is off and `404 memory_use_judge_run_not_found` for an id that is not such a run.",
+        "operationId": "get_memory_use_judge_run_api_memory_use_report_judge__job_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "maxLength": 100,
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UseJudgeRunOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Memory Use Judge Run",
         "tags": [
           "memory"
         ]
