@@ -38,8 +38,11 @@ import { useLivePins } from './livePins'
 import { morningBrief } from './morningBrief'
 import { useBriefVisit } from './briefVisit'
 import type { ApiClient } from '../../api/client'
+import { RAIL_SESSIONS_KEY } from '../../chrome/history/RailHistory'
+import { isNewcomer } from './starters'
 import {
   agentResults,
+  isResumableChat,
   newForYou,
   recentArtifacts,
   seesNoData,
@@ -824,6 +827,20 @@ export function HomeColumn({
   const { summary } = home
   const { features } = client
   const noData = useNoData(client, home)
+  const pinned = useQuery({ queryKey: PINS_KEY, queryFn: client.pins })
+  const chats = useQuery({
+    queryKey: RAIL_SESSIONS_KEY,
+    queryFn: client.recentChats,
+    select: (rows) => rows.filter(isResumableChat),
+  })
+  const newcomer =
+    pinned.isSuccess &&
+    chats.isSuccess &&
+    isNewcomer({
+      pins: pinned.data.pins,
+      results: agentResults(summary.schedules),
+      chats: chats.data,
+    })
   if (noData && !isAdmin) return <NoDataYet askHref={askHref} />
   const on = (key: HomeSection) => sectionOn(layout, key) && sectionAvailable(features, key)
   const blocks: Partial<Record<HomeSection, ReactNode>> = {
@@ -873,7 +890,7 @@ export function HomeColumn({
         onRetryMeetings={home.retryMeetings}
         onRetryTasks={home.retryTasks}
       >
-        {!editing && <StartCards />}
+        {!editing && <StartCards newcomer={newcomer} brand={brand} />}
         {items.length > 0 || editing ? (
           <LandingArrange
             label="Home sections"

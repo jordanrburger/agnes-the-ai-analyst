@@ -5655,14 +5655,6 @@ button.resource-chip:active {
   height: 18px;
 }
 
-.page-skeleton__home-brief {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: 8px;
-  width: min(560px, 80%);
-}
-
 .page-skeleton__home-ask {
   height: 64px;
   border: 1px solid var(--ds-border);

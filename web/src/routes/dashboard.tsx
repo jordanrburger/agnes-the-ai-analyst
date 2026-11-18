@@ -1,10 +1,8 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { createPortal } from 'react-dom'
 import { chatPreparation } from '../features/chat/preparedChat'
 import { ALL_FEATURES, homeDashboardApi } from '../features/dashboard/api'
 import { Composer } from '../features/dashboard/HomeAsk'
-import { HomeBrief } from '../features/dashboard/HomeBrief'
 import { CustomizeLink, HomeArrangeBar } from '../features/dashboard/HomeCustomize'
 import {
   DayLead,
@@ -63,7 +61,6 @@ function DashboardRoute() {
     setBefore(layout)
     setArranging(true)
   }
-  const [briefSlot, setBriefSlot] = useState<HTMLDivElement | null>(null)
   const [draft, setDraft] = useState<{ text: string; caret: number; at: number } | null>(null)
   const change = useCallback(
     (next: HomeLayout, message = 'Layout changed') => {
@@ -118,9 +115,7 @@ function DashboardRoute() {
       variant={column ? 'column' : undefined}
       eyebrow={column ? formatTimestamp(now, { mode: 'absolute', dateOnly: true }) : undefined}
       lead={
-        column ? (
-          <div className="landing-hero__brief-slot" ref={setBriefSlot} />
-        ) : (
+        column ? undefined : (
           <DayLead client={client} home={home} layout={layout} userId={bootstrap.user.id ?? ''} />
         )
       }
@@ -160,19 +155,6 @@ function DashboardRoute() {
           })
         }
       >
-        {column &&
-          briefSlot &&
-          createPortal(
-            <HomeBrief
-              client={client}
-              home={home}
-              layout={layout}
-              now={now}
-              isAdmin={!!bootstrap.user.is_admin}
-              brand={brand}
-            />,
-            briefSlot,
-          )}
         {column ? (
           <HomeColumn
             api={api}

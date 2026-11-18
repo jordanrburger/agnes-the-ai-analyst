@@ -915,7 +915,13 @@ function StartCard({ item }: { item: DayItem }) {
   return null
 }
 
-export function StartCards() {
+export function StartCards({
+  newcomer = false,
+  brand = 'Agnes',
+}: {
+  newcomer?: boolean
+  brand?: string
+}) {
   const { pending, asked, needsFailed, showDrawer } = useTriage()
   const cards = asked
     .filter((item) => item.kind === 'inbox' || item.kind === 'agent' || item.kind === 'task')
@@ -938,7 +944,9 @@ export function StartCards() {
         quietPending={pending && remembered === 0}
         quiet={
           !pending && cards.length === 0 && !needsFailed
-            ? 'You’re clear. Nothing needs you right now.'
+            ? newcomer
+              ? `Welcome to ${brand}. Ask your first question above, and what needs you will show up here.`
+              : 'You’re clear. Nothing needs you right now.'
             : undefined
         }
       >
