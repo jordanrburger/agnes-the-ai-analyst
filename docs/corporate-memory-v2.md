@@ -1581,7 +1581,8 @@ its panel and the people who asked are told. Code:
   (`429 rate_limited`). It returns the answer, a destination (`decision`,
   `metric`, `memory`) and a reason; the admin picks.
 - **Resolution.** `resolve` takes `memory` (the existing answer path),
-  `decision` (`prepare_record` in the caller's name, in the group's domain,
+  `decision` (only while the company decision log is on,
+  `409 decisions_unavailable` otherwise; `prepare_record` in the caller's name, in the group's domain,
   source ref `open_question`; `company_decisions_repo().insert(row, then=…)`
   closes the group as `decided` with the decision id in the same transaction,
   under the question's advisory lock) or `metric` (`annotation_review.submit_finding`
@@ -1592,18 +1593,23 @@ its panel and the people who asked are told. Code:
   `review.decide` calls `announce_applied_answer` after an approval (by a
   reviewer or by policy), which finds evidence with source `open_question`,
   takes the answered group by its id and tells its askers, leaving out the
-  approver and the person who wrote the answer; only an item scoped `all` is
-  announced, and only to askers its domains reach. A rejection announces
+  approver and the person who wrote the answer. It announces only when the
+  group's current answer signal was consumed into this proposal
+  (`memory_signals_pg.consumed_by_proposal`), so an older answer's proposal
+  never speaks for a newer answer, and the notice key carries the proposal id.
+  Only an item scoped `all` is announced, and only to askers its domains reach
+  and its SharePoint sources allow (`delivery.sharepoint_readable`). A rejection announces
   nothing. One person gets one notice per question: the requester and voters
   of a decision request get `decision_request_resolved` and never
   `open_question_resolved` for the same decision.
 - **Announcement.** `announce` publishes `open_question_resolved` to each
   asker except the person who decided, titled with the wording that asker last used, when
   the group's domain is in their memory audience and, for a decision, when
-  `can_see_row` lets them open it. `request_links.announce_answered` calls
-  `announce_request_decision` when a decision request with a question key is
-  decided, leaving out the requester and voters that `request_notify.resolved`
-  already told.
+  `can_see_row` lets them open it. `request_links.announce_to_askers` runs
+  after `request_notify.resolved` wherever a decision request with a question
+  key is decided (a decision recorded or linked in `decide_request`, or one
+  confirmed later through `announce_answered`), leaving out the requester and
+  voters that `request_notify.resolved` already told.
 
 Routes (admin only, person credential and transcript access, like the rest of
 open questions; `404 not_found` while off): `POST /api/memory/open-questions/{id}/draft`,

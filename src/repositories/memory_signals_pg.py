@@ -544,6 +544,12 @@ class MemorySignalsPgRepository:
             )
         return result.rowcount > 0
 
+    def consumed_by_proposal(self, signal_id: str, *, reader: MemoryReader) -> str | None:
+        reader.require_organisation()
+        table = self._table
+        with self._engine.connect() as conn:
+            return conn.execute(sa.select(table.c.consumed_by_proposal_id).where(table.c.id == signal_id)).scalar()
+
     def release_direct(self, signal_id: str, *, claimed_until: datetime, refund: bool = False) -> int | None:
         table = self._table
         values: dict[str, Any] = {"claimed_until": None}

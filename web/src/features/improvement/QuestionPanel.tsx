@@ -23,7 +23,6 @@ import type {
   OpenQuestionWording,
 } from './types'
 import { pluralize } from '../../patterns/pluralize'
-import { relativeAgo } from '../../patterns/moment'
 
 const NO_DOMAIN = ''
 
@@ -248,6 +247,8 @@ function DraftWithAgnes({ question, canChat }: { question: OpenQuestion; canChat
   )
 }
 
+const ASKERS_SHOWN = 6
+
 function timesAsked(times: number): string {
   return times === 1 ? 'Asked once' : `Asked ${pluralize(times, 'time')}`
 }
@@ -257,7 +258,7 @@ function WhoAsked({ context }: { context: DecideContext }) {
   return (
     <SidePanelSection
       title="Who asked"
-      description="People you can see asking it, most often first. They are told when it is decided."
+      description="People you can see asking it, the six who asked most often first. They are told when it is decided."
     >
       {askers === 'loading' ? (
         <StateView state="loading" message="Loading who asked" />
@@ -273,18 +274,30 @@ function WhoAsked({ context }: { context: DecideContext }) {
         />
       ) : (
         <>
-          {askers.named.map((asker) => (
+          {askers.named.slice(0, ASKERS_SHOWN).map((asker) => (
             <ListRow
               key={asker.user_id}
               interactive={false}
               title={asker.name}
-              sub={`${timesAsked(asker.times)} · first ${relativeAgo(asker.first_asked_at)} · last ${relativeAgo(asker.last_asked_at)}`}
+              sub={
+                <>
+                  {timesAsked(asker.times)} · first <Timestamp value={asker.first_asked_at} /> ·
+                  last <Timestamp value={asker.last_asked_at} />
+                </>
+              }
             />
           ))}
+          {askers.named.length > ASKERS_SHOWN ? (
+            <ListRow
+              interactive={false}
+              title={pluralize(askers.named.length - ASKERS_SHOWN, 'more person', 'more people')}
+              sub="Asked fewer times than the people above."
+            />
+          ) : null}
           {askers.others > 0 ? (
             <ListRow
               interactive={false}
-              title={`${pluralize(askers.others, 'more person', 'more people')}`}
+              title={pluralize(askers.others, 'more person', 'more people')}
               sub="Asked in a personal conversation or one kept to a team you are not in, so not named here."
             />
           ) : null}

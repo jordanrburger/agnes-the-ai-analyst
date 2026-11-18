@@ -392,14 +392,15 @@ function QuestionsRoute() {
       />
       {deciding ? (
         <DecideDialog
-            question={decidingOn}
-            metricNotes={metricNotesOn(bootstrap)}
-            busy={resolve.isPending}
-            error={resolve.error ? 'Could not decide it: ' + humanError(resolve.error) : undefined}
-            onDraft={(q) => client.draftQuestionAnswer(q.question_id)}
-            onCancel={() => setDecidingOn(null)}
-            onDecide={(body) => decidingOn && resolve.mutate({ id: decidingOn.question_id, body })}
-          />
+          question={decidingOn}
+          metricNotes={metricNotesOn(bootstrap)}
+          decisions={decisionsOn.data === true}
+          busy={resolve.isPending}
+          error={resolve.error ? 'Could not decide it: ' + humanError(resolve.error) : undefined}
+          onDraft={(q) => client.draftQuestionAnswer(q.question_id)}
+          onCancel={() => setDecidingOn(null)}
+          onDecide={(body) => decidingOn && resolve.mutate({ id: decidingOn.question_id, body })}
+        />
       ) : null}
       <ConfirmAction
         open={dismissing !== null}

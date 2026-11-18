@@ -22,6 +22,7 @@ def decide_world(pg_engine_with_schema, monkeypatch, tmp_path):
 
     monkeypatch.setattr(open_questions, "_enqueue", lambda: True)
     monkeypatch.setattr(question_decide, "decide_on", lambda: True)
+    monkeypatch.setattr(question_decide, "decisions_on", lambda: True)
     monkeypatch.setattr(service, "owned_domain_ids", lambda user: None)
     sent: list[tuple[str, dict]] = []
     monkeypatch.setattr("app.notifications.publish_notification", lambda user, payload: sent.append((user, payload)))
