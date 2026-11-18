@@ -75,7 +75,17 @@ def test_identities_passes_filters(monkeypatch):
     monkeypatch.setattr(mod, "api_get", fake)
     r = runner.invoke(
         app,
-        ["admin", "telemetry", "identities", "--unassigned", "--with-unassigned-sessions", "--limit", "5", "--cursor", "c1"],
+        [
+            "admin",
+            "telemetry",
+            "identities",
+            "--unassigned",
+            "--with-unassigned-sessions",
+            "--limit",
+            "5",
+            "--cursor",
+            "c1",
+        ],
     )
     assert r.exit_code == 0 and seen == {
         "path": "/api/admin/telemetry/identities",
@@ -95,6 +105,10 @@ def test_identities_text(monkeypatch):
     out = _plain(runner.invoke(app, ["admin", "telemetry", "identities"]).output)
     assert "unassigned" in out and "anna@example.com" in out and "(2 sessions, 1 unassigned)" in out
     assert "(0 sessions)" in out and "2 shown, 7 match; next page: --cursor c2" in out
+    assert out.rstrip().endswith("source: server")
+    monkeypatch.setattr(mod, "api_get", lambda path, **kw: _Resp(200, {"identities": rows}))
+    r = runner.invoke(app, ["admin", "telemetry", "identities", "--all"])
+    assert r.exit_code == 1 and "identity paging" in _plain(r.output)
 
 
 def test_identities_all_follows_the_cursor(monkeypatch):

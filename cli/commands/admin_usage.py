@@ -1523,7 +1523,8 @@ def identities(
 ):
     """List client identities seen through shared tokens.
 
-    Runs on the server: identities are never pulled locally, so there is no --scope.
+    Client identities are server app-state and are never pulled locally, so
+    there is no --scope.
     """
     params: dict = {"unassigned": unassigned, "limit": limit}
     if with_unassigned_sessions:
@@ -1535,6 +1536,9 @@ def identities(
         resp = api_get(_IDENTITIES_PATH, params=params)
         _identity_error(resp, "telemetry identities")
         body = resp.json()
+        if follow and body.get("total") is None:
+            typer.echo("[err] --all needs identity paging on the server (features.telemetry_identity_paging)", err=True)
+            raise typer.Exit(1)
         rows += body["identities"]
         if not (follow and body.get("next_cursor")):
             break
@@ -1557,6 +1561,8 @@ def identities(
     if body.get("total") is not None:
         more = f"; next page: --cursor {body['next_cursor']}" if body.get("next_cursor") else ""
         typer.echo(f"{len(rows)} shown, {body['total']} match{more}", err=as_json)
+    if not as_json:
+        typer.echo("source: server")
 
 
 @app.command("claims", rich_help_panel=_SECTION_SESSIONS)
