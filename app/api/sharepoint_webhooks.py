@@ -55,6 +55,7 @@ from starlette.background import BackgroundTask
 
 from app.auth.access import require_sharepoint_enabled
 from connectors.sharepoint import change_scope
+from connectors.sharepoint.access.gates import content_managed_drives
 from connectors.sharepoint.access.webhook_route import dispatch_generation, partition_by_management, route_directory
 from connectors.sharepoint.webhook_secret import webhook_secret
 from src.audit_helpers import log_safe
@@ -392,6 +393,10 @@ async def _handle_verified_notifications(connection_id: str, verified: List[Dict
     if not usable:
         return
 
+    if await run_in_threadpool(content_managed_drives, connection_id):
+        await _record_unmanaged_drives(row, connection_id, verified)
+        return
+
     assessments = await _assess_notifications(row, verified)
     decision = change_scope.combine(assessments)
     params: Dict[str, Any] = {
@@ -423,6 +428,29 @@ async def _handle_verified_notifications(connection_id: str, verified: List[Dict
         connection_id,
         decision,
         params["job_id"],
+    )
+
+
+async def _record_unmanaged_drives(row: Dict[str, Any], connection_id: str, verified: List[Dict[str, Any]]) -> None:
+    drive_ids = list(dict.fromkeys(d for d in (change_scope.notification_drive_id(row, n) for n in verified) if d))
+    await run_in_threadpool(
+        log_safe,
+        user_id=None,
+        action="webhook.sharepoint_received",
+        resource=f"source_connection:{connection_id}",
+        params={
+            "notification_count": len(verified),
+            "subscription_ids": _bounded_strings(verified, "subscriptionId"),
+            "resources": _bounded_strings(verified, "resource"),
+            "change_types": _bounded_strings(verified, "changeType"),
+            "decision": "unmanaged_drive",
+            "drive_ids": [d[:_AUDIT_FIELD_MAX_CHARS] for d in drive_ids[:_AUDIT_LIST_MAX_ITEMS]],
+        },
+    )
+    logger.info(
+        "sharepoint webhook: connection %s notification for %d drive(s) without a first load, no crawl queued",
+        connection_id,
+        len(drive_ids),
     )
 
 

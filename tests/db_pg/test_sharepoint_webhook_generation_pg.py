@@ -174,6 +174,23 @@ def test_notification_for_a_legacy_drive_takes_the_old_path(world, monkeypatch):
     assert _requested_gen(world, "drive-legacy") == 0
 
 
+def test_notification_for_a_drive_without_a_first_load_queues_no_crawl_of_the_connection(world):
+    import json
+
+    from src.repositories import audit_repo, jobs_repo
+
+    _mark_managed(world, "drive-managed")
+
+    assert _notify(world, "sub-l").status_code == 202
+
+    assert jobs_repo().list(kind="corpus-extraction") == []
+    rows, _cursor = audit_repo().query(
+        action="webhook.sharepoint_received", resource=f"source_connection:{world['conn_id']}", limit=10
+    )
+    params = [json.loads(r["params"]) if isinstance(r["params"], str) else r["params"] for r in rows]
+    assert [(p["decision"], p["drive_ids"]) for p in params] == [("unmanaged_drive", ["drive-legacy"])]
+
+
 def test_a_managed_drives_legacy_subscription_is_recreated_once_with_security(world):
     from connectors.sharepoint.subscriptions import ensure_subscriptions
     from src.repositories import source_connections_repo
