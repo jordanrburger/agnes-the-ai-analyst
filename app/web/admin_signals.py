@@ -244,10 +244,6 @@ def _waiting_count(queue_key: str) -> int:
     return admin_queue_items_repo().waiting_count(queue_key)
 
 
-def _resolve_semantic_findings() -> Optional[Signal]:
-    return None
-
-
 def _resolve_semantic_reports() -> Optional[Signal]:
     from src.repositories import use_pg
 
@@ -784,13 +780,6 @@ ADMIN_SIGNALS: list[SignalSpec] = [
         zone=ZONE_NEEDS_YOU,
         severity="action",
         resolve=_resolve_issue_reports,
-    ),
-    SignalSpec(
-        key="semantic_findings",
-        title="Semantic findings",
-        zone=ZONE_NEEDS_YOU,
-        severity="action",
-        resolve=_resolve_semantic_findings,
     ),
     SignalSpec(
         key="semantic_reports",
