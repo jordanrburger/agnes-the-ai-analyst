@@ -127,7 +127,6 @@ class TestRegisterAllKinds:
         "artifacts-expiry-reminders",
         "capability-evidence",
         "directory-sweep",
-        "directory-source-event",
         "computers-idle-sweep",
         "render-sweep",
         "artifacts-access-ends",

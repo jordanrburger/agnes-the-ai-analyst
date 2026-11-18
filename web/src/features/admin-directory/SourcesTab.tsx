@@ -65,9 +65,9 @@ export function SourcesTab({
             title="No directory source yet"
             message={
               <>
-                Add Workday, Personio or SCIM, or import a file from your HR system or workspace
-                with <strong>Add a source</strong> or <code>agnes admin directory import</code>; it
-                shows here with how many of its people have an account.
+                Add a SCIM source, or import a file from your HR system or workspace with{' '}
+                <strong>Add a source</strong> or <code>agnes admin directory import</code>; it shows
+                here with how many of its people have an account.
               </>
             }
           />
@@ -82,12 +82,12 @@ export function SourcesTab({
           rowKey: (row) => row.key,
           selectedKey: opened,
           onRowActivate: (row: SourceRow) => {
-            if (row.hr) onOpen(row.key)
+            if (row.scim) onOpen(row.key)
           },
           rowActions: {
             label: (row: SourceRow) => `Actions for ${row.name}`,
             menu: (row: SourceRow) => [
-              ...(row.hr ? [{ label: 'Open', onSelect: () => onOpen(row.key) }] : []),
+              ...(row.scim ? [{ label: 'Open', onSelect: () => onOpen(row.key) }] : []),
               ...(row.history ? [{ label: 'History', onSelect: () => onHistory(row.key) }] : []),
               ...(row.removable
                 ? [{ label: 'Remove source', danger: true, onSelect: () => onRemove(row) }]
