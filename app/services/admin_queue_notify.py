@@ -309,32 +309,11 @@ def _certification_card(row: dict) -> dict:
     }
 
 
-def _hint_place(row: dict) -> str | None:
-    hint = row.get("source_hint")
-    if not isinstance(hint, dict):
-        return None
-    from app.api.cant_answer import hints_enabled
-
-    if not hints_enabled():
-        return None
-    place = " / ".join(str(hint.get(key)) for key in ("system", "location") if hint.get(key))
-    report = str(hint.get("report") or "")
-    if place and report:
-        return f"In {place}, used by {report}"
-    if place:
-        return f"In {place}"
-    return f"Used by {report}" if report else None
-
-
 def _data_request_card(row: dict) -> dict:
     people = int(row.get("people") or 0)
     return {
         "title": _shorten(row.get("what")) or "Data request",
-        "body": _join(
-            "Data isn't in Agnes",
-            f"{people} {'person' if people == 1 else 'people'}" if people else None,
-            _shorten(_hint_place(row), 100) or None,
-        ),
+        "body": _join("Data isn't in Agnes", f"{people} {'person' if people == 1 else 'people'}" if people else None),
         "url": "/admin/improvement/data-requests",
     }
 

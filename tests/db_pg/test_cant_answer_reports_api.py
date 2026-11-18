@@ -264,9 +264,6 @@ def test_a_source_hint_reaches_the_admin_and_in_progress_reaches_the_reporter(en
     assert _report(client, analyst2, source_hint=noisy).status_code == 201
     detail = client.get(f"{QUEUE}/{request['id']}", headers=_h(admin_token)).json()
     assert detail["source_hints"] == [hint] and detail["can_mark_in_progress"] is True
-    _notify(monkeypatch)
-    [item] = _admin_items("admin1")
-    assert "In NetSuite / finance.vendor_bills" in item["body"]
 
     assert client.post(start, headers=_h(analyst)).status_code == 403
     marked = client.post(start, headers=_h(admin_token))

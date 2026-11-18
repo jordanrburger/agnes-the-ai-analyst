@@ -2,6 +2,9 @@ import { Button } from '@keboola/design'
 import {
   FactList,
   ListRow,
+  LongList,
+  matchesAllTerms,
+  QUICK_FILTER_THRESHOLD,
   SidePanelSection,
   StateView,
   Timestamp,
@@ -20,19 +23,27 @@ export const DATA_REQUEST_STATE_WORDS: Record<DataRequest['state'], string> = {
   declined: 'Declined',
 }
 
-export function openDataRequestColumns(openHref: (id: string) => string): Column<DataRequest>[] {
+export function openDataRequestColumns(
+  openHref: (id: string) => string,
+  showState: boolean,
+): Column<DataRequest>[] {
+  const state: Column<DataRequest>[] = showState
+    ? [
+        {
+          id: 'state',
+          header: 'State',
+          compact: 'hide',
+          cell: (row) => (row.state === 'in_progress' ? DATA_REQUEST_STATE_WORDS.in_progress : ''),
+        },
+      ]
+    : []
   return [
     {
       id: 'what',
       header: 'Missing data',
       cell: (row) => <TitleCell href={openHref(row.id)} title={row.what} />,
     },
-    {
-      id: 'state',
-      header: 'State',
-      compact: 'hide',
-      cell: (row) => (row.state === 'in_progress' ? DATA_REQUEST_STATE_WORDS.in_progress : ''),
-    },
+    ...state,
     {
       id: 'people',
       header: 'People',
@@ -112,15 +123,30 @@ function WhereItLives({ detail }: { detail: DataRequestDetail | 'loading' | 'fai
       title="Where it lives"
       description="What the people who asked said about where the data is, in their own words."
     >
-      {detail.source_hints.map((hint) => (
-        <ListRow
-          key={`${hintPlace(hint)}|${hint.quote}`}
-          interactive={false}
-          clamp={20}
-          title={hintPlace(hint)}
-          sub={`“${hint.quote}”`}
-        />
-      ))}
+      <LongList
+        rows={detail.source_hints}
+        noun={{ one: 'place', other: 'places' }}
+        searchFrom={QUICK_FILTER_THRESHOLD}
+        matches={(hint, term) =>
+          matchesAllTerms([hint.system, hint.location, hint.report, hint.quote], term)
+        }
+      >
+        {(visible, state) =>
+          state === 'nothing_found' ? (
+            <StateView state="nothing_found" message="No place matches your search." />
+          ) : (
+            visible.map((hint) => (
+              <ListRow
+                key={`${hintPlace(hint)}|${hint.quote}`}
+                interactive={false}
+                clamp={20}
+                title={hintPlace(hint)}
+                sub={hint.quote ? `“${hint.quote}”` : undefined}
+              />
+            ))
+          )
+        }
+      </LongList>
     </SidePanelSection>
   )
 }

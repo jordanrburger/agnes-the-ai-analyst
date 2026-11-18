@@ -8123,8 +8123,7 @@ typed `501 requires_postgres_backend`.
 - `GET /api/admin/data-requests/{request_id}` (admin) adds `request_reports`: each
   report's reporter, surface, question, detail and tables. With `data_request_source_hints` on, each
   report carries its `source_hint`, `source_hints` lists the distinct ones, and `can_mark_in_progress`
-  says whether the request can be started; the admins' Inbox item names where the first hint says the
-  data lives.
+  says whether the request can be started.
 - `POST /api/admin/data-requests/{request_id}/start` (admin) marks an open request in progress: it
   stays open, records `in_progress_at` and `in_progress_by`, and its reporters see `in_progress` on
   their own reports with no notification. Starting one already in progress changes nothing; `409

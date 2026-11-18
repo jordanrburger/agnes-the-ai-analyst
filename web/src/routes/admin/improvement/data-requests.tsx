@@ -108,11 +108,12 @@ function DataRequestsRoute() {
       toast(`Could not mark it in progress: ${failureMessage(error)}`, 'error'),
   })
 
+  const anyInProgress = (open.data ?? []).some((row) => row.state === 'in_progress')
   const show = (id: string | undefined) =>
     void navigate({ resetScroll: false, search: (prev) => ({ ...prev, open: id }) })
   const openColumns = useMemo(
-    () => openDataRequestColumns((id) => openHref(DATA_REQUESTS_PATH, search, id)),
-    [search],
+    () => openDataRequestColumns((id) => openHref(DATA_REQUESTS_PATH, search, id), anyInProgress),
+    [search, anyInProgress],
   )
   const closedColumns = useMemo(
     () => resolvedDataRequestColumns((id) => openHref(DATA_REQUESTS_PATH, search, id)),
