@@ -61,8 +61,8 @@ const DONE_SECTION = {
 
 const TRIAGE_SECTION = {
   key: 'triage' as const,
-  label: 'What needs you',
-  description: 'Needs you, Coming up and For your information',
+  label: 'Coming up',
+  description: 'Coming up and For your information',
 }
 
 export function columnOrder(layout: HomeLayout): HomeSection[] {

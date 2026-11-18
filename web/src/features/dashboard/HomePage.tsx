@@ -29,7 +29,7 @@ import { toast } from '../../patterns/toast'
 import { movedOrder, movedSentence, urgentSections, useUrgentDay, type MovedUp } from './urgent'
 import { ConnectGroupTile, NeedsYouCard, TasksCard, TodayCard } from './YourDay'
 import { DayPanelProvider } from './DayPanel'
-import { StartCards, Triage, UpNext } from './UpNext'
+import { NeedsYou, Triage, UpNext } from './UpNext'
 import { DoneForYou } from './DoneForYou'
 import { connectionGroup, withFeed, withMentions, type DayGroup } from './dayModel'
 import { useNeedsYou } from './needsYouSource'
@@ -890,7 +890,7 @@ export function HomeColumn({
         onRetryMeetings={home.retryMeetings}
         onRetryTasks={home.retryTasks}
       >
-        {!editing && <StartCards newcomer={newcomer} brand={brand} />}
+        {!editing && <NeedsYou newcomer={newcomer} brand={brand} />}
         {items.length > 0 || editing ? (
           <LandingArrange
             label="Home sections"
