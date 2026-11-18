@@ -1448,9 +1448,27 @@ days. It says what it cannot see and never claims that nothing was lost. See
   in the section above (needs the `quiet_telemetry` switch).
 - `agnes admin telemetry health [--window 1h|24h|7d|30d] [--json]`: the same
   as the Telemetry health page (needs the `telemetry_health` switch).
+- `agnes admin telemetry worker-load [--window 15m|1h|6h|24h] [--limit N]
+  [--json]`: which routes use the server's CPU and how loaded each server
+  process is (needs the `worker_load_metrics` switch; see below).
 
 The same actions are in the admin API under `/api/admin/telemetry/ingest`,
-`/api/admin/telemetry/identities`, `/api/admin/telemetry/quiet` and `/api/admin/telemetry/health`.
+`/api/admin/telemetry/identities`, `/api/admin/telemetry/quiet`,
+`/api/admin/telemetry/health` and `/api/admin/telemetry/worker-load`.
+
+### What is the server busy with?
+
+When the server is slow and you need to know which requests cost it the most,
+turn on the `worker_load_metrics` switch in
+[Instance settings](/admin/server-config). From then on every server process
+records, once a minute, how many requests each route served, how long they
+took and how much processor time they used, how late its event loop ran, and
+how long requests waited for a database connection. It keeps seven days.
+`agnes admin telemetry worker-load` lists the routes by processor time and one
+line per server process; the `admin_telemetry_worker_load` tool returns the
+same. Nothing about who called or what was sent is stored, only route
+templates and numbers. Turn the switch off again when you are done: while it
+is off nothing is measured. It needs a Postgres-backed instance.
 
 ## After setup: keep an eye on things
 

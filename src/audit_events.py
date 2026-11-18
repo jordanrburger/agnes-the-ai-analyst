@@ -5347,6 +5347,11 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "An admin read the session telemetry health: refused requests, headroom, report freshness and coverage.",
     ),
+    "telemetry.worker_load.read": AuditEvent(
+        "telemetry.worker_load.read",
+        "read",
+        "An admin read the API worker load: CPU and wall time per route, event-loop lag and database pool waits.",
+    ),
     "telemetry.identity.assign": AuditEvent(
         "telemetry.identity.assign", "mutation", "An admin assigned a client identity to an account."
     ),
