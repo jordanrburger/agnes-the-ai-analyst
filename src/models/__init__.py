@@ -281,6 +281,7 @@ from src.models.personal_agent import (
 )
 from src.models.ops_export import OpsExportState
 from src.models.otlp_ledger import OtlpLockWaitMinute, OtlpOutcomeMinute, OtlpRejectedTokenMinute
+from src.models.worker_load import WorkerLoadMinute, WorkerRouteMinute
 from src.models.product_events import McpClientName, ProductEvent, ProductEventsState
 from src.models.push import PushDelivery, PushDevice
 from src.models.process_restart import ProcessRestartRequest
@@ -787,6 +788,8 @@ __all__ = [
     "OtlpLockWaitMinute",
     "OtlpOutcomeMinute",
     "OtlpRejectedTokenMinute",
+    "WorkerLoadMinute",
+    "WorkerRouteMinute",
     "ProductEventsState",
     "PushDelivery",
     "PushDevice",

@@ -129,6 +129,25 @@ def test_add_returns_unique_ids(repo):
     assert id1 != id2
 
 
+def test_list_ids_outside_sharepoint_leaves_out_sharepoint_files(repo):
+    plain = repo.add(
+        corpus_id=CORPUS_ID, filename="a.txt", sha256="s1", file_type=None, size_bytes=None, storage_path=None
+    )
+    synced = repo.add(
+        corpus_id=CORPUS_ID,
+        filename="b.txt",
+        sha256="s2",
+        file_type=None,
+        size_bytes=None,
+        storage_path=None,
+        sp_origin="sharepoint",
+    )
+    ids = repo.list_ids_outside_sharepoint(CORPUS_ID)
+    assert plain in ids
+    assert (synced in ids) == (type(repo).__name__ == "CorpusFilesRepository")
+    assert repo.list_ids_outside_sharepoint("col_nonexistent") == []
+
+
 def test_get_returns_none_when_missing(repo):
     assert repo.get("cf_nonexistent") is None
 

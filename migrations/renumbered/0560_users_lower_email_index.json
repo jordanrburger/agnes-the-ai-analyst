@@ -20,7 +20,8 @@
     "0573_evidence_kept_reason",
     "0574_resolve_stale_review_holds",
     "0575_artifact_open_as",
-    "0576_sharepoint_facts_docs"
+    "0576_sharepoint_facts_docs",
+    "0577_worker_load_minutes"
   ],
-  "stamp": "0581_users_lower_email_index"
+  "stamp": "0582_users_lower_email_index"
 }

@@ -1218,10 +1218,14 @@ from forming in the first place:
   match is on the name, a different spelling of the name itself does not block
   the merge: the kept entity keeps its name and the other stays one of its
   names. A different value for any other attribute still turns the merge into a
-  review item. When matching entities cannot all be merged together, because
-  of their collections or a keep-apart, each one joins the first group, in
-  that same order, it can join with every member; the groups that result
-  become review items against each other.
+  review item. Entities with different values of the same Identifying
+  Attribute, such as two SKUs, are never merged, even when their names match.
+  An entity without that attribute that matches more than one of them, such as
+  a bare "Rain Shell" beside "Rain Shell RS-100" and "Rain Shell RS-200", is
+  merged with none of them. Both become review items. When matching entities
+  cannot all be merged together, because of their collections or a keep-apart,
+  each one joins the first group, in that same order, it can join with every
+  member; the groups that result become review items against each other.
 
 Whether a match may join entities from different collections follows **Who can
 see a graph node**:
@@ -1267,9 +1271,10 @@ suggestions are listed in the order they build on each other: each counts only
 what the ones above it leave apart, and an attribute that joins nothing new is
 left out. A person name also says how many of its joins rest on initials alone.
 Each comes with
-a few example pairs it would join and how many of its joins would put together
-entities with different values of another identifier, such as two SKUs: a
-suggestion with any of those is probably wrong. Read the examples before you
+a few example pairs it would join and how many pairs it matches that hold
+different values of an identifier, such as two SKUs. The plan keeps those pairs
+apart, as the settings do, so they are not counted as joins. A suggestion with
+many of them is probably wrong. Read the examples before you
 mark one. Try a
 suggestion with the `--identity type.attribute=role` it prints, and mark it in
 the ontology once the plan looks right. Apply the plan as above, with
@@ -1448,9 +1453,27 @@ days. It says what it cannot see and never claims that nothing was lost. See
   in the section above (needs the `quiet_telemetry` switch).
 - `agnes admin telemetry health [--window 1h|24h|7d|30d] [--json]`: the same
   as the Telemetry health page (needs the `telemetry_health` switch).
+- `agnes admin telemetry worker-load [--window 15m|1h|6h|24h] [--limit N]
+  [--json]`: which routes use the server's CPU and how loaded each server
+  process is (needs the `worker_load_metrics` switch; see below).
 
 The same actions are in the admin API under `/api/admin/telemetry/ingest`,
-`/api/admin/telemetry/identities`, `/api/admin/telemetry/quiet` and `/api/admin/telemetry/health`.
+`/api/admin/telemetry/identities`, `/api/admin/telemetry/quiet`,
+`/api/admin/telemetry/health` and `/api/admin/telemetry/worker-load`.
+
+### What is the server busy with?
+
+When the server is slow and you need to know which requests cost it the most,
+turn on the `worker_load_metrics` switch in
+[Instance settings](/admin/server-config). From then on every server process
+records, once a minute, how many requests each route served, how long they
+took and how much processor time they used, how late its event loop ran, and
+how long requests waited for a database connection. It keeps seven days.
+`agnes admin telemetry worker-load` lists the routes by processor time and one
+line per server process; the `admin_telemetry_worker_load` tool returns the
+same. Nothing about who called or what was sent is stored, only route
+templates and numbers. Turn the switch off again when you are done: while it
+is off nothing is measured. It needs a Postgres-backed instance.
 
 ## After setup: keep an eye on things
 

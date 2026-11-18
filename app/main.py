@@ -849,6 +849,7 @@ from app.api.admin_support_secrets import router as admin_support_secrets_router
 from app.api.admin_google_chat import router as admin_google_chat_router
 from app.api.admin_teams_secrets import router as admin_teams_secrets_router
 from app.api.admin_telemetry_health import router as admin_telemetry_health_router
+from app.api.admin_worker_load import router as admin_worker_load_router
 from app.api.admin_telemetry_ingest import router as admin_telemetry_ingest_router
 from app.api.admin_upgrade_freeze import router as admin_upgrade_freeze_router
 from app.api.admin_usage import router as admin_usage_router
@@ -3110,6 +3111,10 @@ async def lifespan(app):
 
     _otlp_ledger_task = asyncio.create_task(otlp_ledger_flush_loop(), name="otlp-outcome-ledger")
 
+    from src.observability.worker_load import run_loop as worker_load_loop
+
+    _worker_load_task = asyncio.create_task(worker_load_loop(), name="worker-load-metrics")
+
     # Worker runtime loop (wave-2B job queue, spec §3.3) — claims and runs
     # jobs off the `jobs` table (src/repositories/jobs.py) via heavy/light
     # lanes (app/worker/runtime.py). Role-gated like the seeds/rebuild-on-boot
@@ -3169,6 +3174,9 @@ async def lifespan(app):
         _otlp_ledger_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await _otlp_ledger_task
+        _worker_load_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await _worker_load_task
         # Drain cloud-chat sessions (#2480): pause them (on_detach='pause')
         # so they survive the restart with memory + running processes
         # intact, or kill them with a user-facing "server restarting" notice
@@ -3424,6 +3432,9 @@ def create_app() -> FastAPI:
     from app.middleware.head_as_get import HeadAsGetMiddleware
     from app.middleware.sharepoint_turn_marks import SharePointTurnMarksMiddleware
 
+    from app.middleware.worker_load import RouteCpuMiddleware
+
+    app.add_middleware(RouteCpuMiddleware)
     app.add_middleware(SharePointTurnMarksMiddleware)
     app.add_middleware(EnforcementSnapshotMiddleware)
     app.add_middleware(HeadAsGetMiddleware)
@@ -3848,6 +3859,10 @@ def create_app() -> FastAPI:
             duration = _time.monotonic() - start
             observe_http(request.method, path_template_of(request.scope), 500, duration)
             raise
+
+    from app.middleware.worker_load import WorkerLoadMiddleware
+
+    app.add_middleware(WorkerLoadMiddleware)
 
     # Load .env_overlay (persisted by /api/admin/configure)
     from app.secrets import _state_dir, remember_server_env
@@ -4432,6 +4447,7 @@ def create_app() -> FastAPI:
     app.include_router(otlp_router)
     app.include_router(admin_telemetry_ingest_router)
     app.include_router(admin_telemetry_health_router)
+    app.include_router(admin_worker_load_router)
     app.include_router(admin_session_analysis_router)
     app.include_router(admin_session_taxonomy_router)
     app.include_router(admin_session_taxonomy_health_router)
