@@ -8,6 +8,13 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 from connectors.sharepoint.facts_quotes import fact_identity, merged_fact
 from connectors.sharepoint.facts_retry import failed_identities
+from connectors.sharepoint.facts_table_reask import (
+    DEFAULT_MAX_PER_DOCUMENT,
+    DEFAULT_MAX_PER_RUN,
+    ReaskBudget,
+    TableReask,
+    table_shape,
+)
 
 if TYPE_CHECKING:
     from connectors.sharepoint.facts_extraction import _DocResult, _Report, _Work
@@ -38,6 +45,10 @@ class TablePart(NamedTuple):
     other_text: str = ""
     empty: bool = False
     empty_pending: bool = False
+    text: str = ""
+    reask: TableReask | None = None
+    reasked: bool = False
+    reask_capped: bool = False
 
 
 def _positive_setting(key: str, default: int) -> int:
@@ -60,6 +71,20 @@ def resolve_limits() -> tuple[int, int] | None:
     return (
         _positive_setting("table_part_rows", DEFAULT_TABLE_PART_ROWS),
         _positive_setting("table_part_chars", DEFAULT_TABLE_PART_CHARS),
+    )
+
+
+def resolve_reask(models: Sequence[dict]) -> TableReask | None:
+    from app.switches import switch_value
+
+    if not switch_value("extraction_facts_table_reask"):
+        return None
+    return TableReask(
+        shape=table_shape(models),
+        budget=ReaskBudget(
+            max_per_document=_positive_setting("table_reask_max_per_document", DEFAULT_MAX_PER_DOCUMENT),
+            max_per_run=_positive_setting("table_reask_max_per_run", DEFAULT_MAX_PER_RUN),
+        ),
     )
 
 
@@ -133,17 +158,36 @@ def rows_yield_facts(part: TablePart, facts: Sequence[dict]) -> bool:
 
 def is_empty_part(work: _Work, nodes: Sequence[dict], edges: Sequence[dict]) -> bool:
     part = work.part
-    return part is not None and bool(part.rows) and not rows_yield_facts(part, [*nodes, *edges])
+    return part is not None and part.total > 1 and bool(part.rows) and not rows_yield_facts(part, [*nodes, *edges])
+
+
+def reask_of(work: _Work, nodes: Sequence[dict], edges: Sequence[dict]) -> tuple[bool, str] | None:
+    part = work.part
+    if part is None:
+        return None
+    if is_empty_part(work, nodes, edges):
+        return True, EMPTY_PART_NOTE
+    if part.reask is None or not part.rows:
+        return None
+    gap = part.reask.shortfall(part.text, nodes, edges)
+    if gap is None:
+        return None
+    if not part.reask.budget.take(work.file_id):
+        work.part = part._replace(reask_capped=True)
+        return None
+    work.part = part._replace(reasked=True)
+    return False, gap.note()
 
 
 def empty_pending_positions(work: _Work) -> list[int]:
     return [request.part.position for request in work.parts or () if request.part and request.part.empty_pending]
 
 
-def empty_part_retry(work: _Work) -> _Work:
+def empty_part_retry(work: _Work, note: str = EMPTY_PART_NOTE, *, empty: bool = True) -> _Work:
     from connectors.sharepoint.facts_extraction import _Work
 
     assert work.part is not None
+    tag = "empty" if empty else "short"
     return _Work(
         file_id=work.file_id,
         doc_id=work.doc_id,
@@ -153,11 +197,11 @@ def empty_part_retry(work: _Work) -> _Work:
         sha256=work.sha256,
         mapping=work.mapping,
         chunk_texts=work.chunk_texts,
-        user_message=work.user_message + EMPTY_PART_NOTE,
+        user_message=work.user_message + note,
         tabular=work.tabular,
         sent_chars=work.sent_chars,
         part=work.part._replace(
-            custom_id=work.part.custom_id + "_empty", cache_suffix=work.part.cache_suffix + ":empty-retry"
+            custom_id=work.part.custom_id + "_" + tag, cache_suffix=work.part.cache_suffix + f":{tag}-retry"
         ),
     )
 
@@ -200,7 +244,7 @@ def custom_id_of(work: _Work) -> str:
 
 
 def cache_suffix_of(work: _Work, *, retry: bool = False) -> str:
-    if work.part is None:
+    if work.part is None or not work.part.cache_suffix:
         return "retry" if retry else ""
     return work.part.cache_suffix + (":retry" if retry else "")
 
@@ -213,13 +257,63 @@ def messages_of(works: Sequence[_Work]) -> dict[str, str]:
     return {custom_id_of(request): request.user_message for work in works for request in requests_of(work)}
 
 
-def with_table_parts(work: _Work, *, text: str, metadata: dict[str, Any], limits: tuple[int, int] | None) -> _Work:
+def _empty_reply_guarded(work: _Work) -> bool:
+    from connectors.sharepoint import facts_empty_reply
+
+    threshold = facts_empty_reply.min_chars()
+    return threshold is not None and work.sent_chars >= threshold
+
+
+def _one_part(work: _Work, text: str, limits: tuple[int, int], reask: TableReask) -> _Work:
+    from connectors.sharepoint.facts_extraction import _Work
+
+    rows, other = part_rows(text)
+    work.parts = [
+        _Work(
+            file_id=work.file_id,
+            doc_id=work.doc_id,
+            collection_id=work.collection_id,
+            filename=work.filename,
+            path=work.path,
+            sha256=work.sha256,
+            mapping=work.mapping,
+            chunk_texts=work.chunk_texts,
+            user_message=work.user_message,
+            tabular=work.tabular,
+            sent_chars=work.sent_chars,
+            overlap_chars=work.overlap_chars,
+            part=TablePart(
+                position=0,
+                total=1,
+                custom_id=f"{work.file_id}__p0",
+                cache_suffix="",
+                limits=limits,
+                rows=rows,
+                other_text=other,
+                text=text,
+                reask=reask,
+            ),
+        )
+    ]
+    return work
+
+
+def with_table_parts(
+    work: _Work,
+    *,
+    text: str,
+    metadata: dict[str, Any],
+    limits: tuple[int, int] | None,
+    reask: TableReask | None = None,
+) -> _Work:
     from connectors.sharepoint.facts_extraction import _Work, build_user_message
 
     if limits is None:
         return work
     texts = split_table_parts(text, max_rows=limits[0], max_chars=limits[1])
     if len(texts) < 2:
+        if reask is not None and not _empty_reply_guarded(work) and reask.eligible(text):
+            return _one_part(work, text, limits, reask)
         return work
     count = len(texts)
     split = [part_rows(part_text) for part_text in texts]
@@ -244,6 +338,8 @@ def with_table_parts(work: _Work, *, text: str, metadata: dict[str, Any], limits
                 limits=limits,
                 rows=split[index][0],
                 other_text=split[index][1],
+                text=part_text if reask is not None else "",
+                reask=reask,
             ),
         )
         for index, part_text in enumerate(texts)
@@ -278,10 +374,12 @@ def _merged_result(work: _Work, results: Sequence[_DocResult], *, retried: bool 
 
 def _part_result(extract_one: Callable[..., _DocResult], extractor: Any, part: _Work, **kwargs: Any) -> _DocResult:
     result = extract_one(extractor, part, **kwargs)
-    if kwargs.get("retry_mode") == "off" or not is_empty_part(part, result.nodes, result.edges):
+    reask = None if kwargs.get("retry_mode") == "off" else reask_of(part, result.nodes, result.edges)
+    if reask is None:
         return result
-    retry = extract_one(extractor, empty_part_retry(part), **kwargs)
-    if is_empty_part(part, retry.nodes, retry.edges):
+    empty, note = reask
+    retry = extract_one(extractor, empty_part_retry(part, note, empty=empty), **kwargs)
+    if empty and is_empty_part(part, retry.nodes, retry.edges):
         _mark_empty(part)
     return _merged_result(part, [result, retry], retried=True)
 
@@ -292,9 +390,16 @@ def extract_in_parts(extract_one: Callable[..., _DocResult], extractor: Any, wor
 
 def note_done(report: _Report, work: _Work, entry: dict[str, Any]) -> None:
     if work.parts:
-        report.docs_in_parts += 1
-        report.document_parts += len(work.parts)
+        if len(work.parts) > 1:
+            report.docs_in_parts += 1
+            report.document_parts += len(work.parts)
         entry["parts"] = len(work.parts)
+        reasked = [request.part.position for request in work.parts if request.part and request.part.reasked]
+        capped = sum(1 for request in work.parts if request.part and request.part.reask_capped)
+        if reasked:
+            report.table_parts_reasked += len(reasked)
+            entry["reasked_parts"] = reasked
+        report.table_reasks_capped += capped
         empty = empty_positions(work)
         if empty:
             report.table_parts_empty += len(empty)
@@ -578,9 +683,10 @@ class SplitBatchCollector:
         nodes, edges, errors, failures, repaired = outcome
         if self.retry_mode == "off" or _deadline_expired(self.deadline):
             return (part, nodes, edges, errors, failures, repaired, False)
-        if not is_empty_part(part, *_filter_kept(nodes, edges, failures)):
+        reask = reask_of(part, *_filter_kept(nodes, edges, failures))
+        if reask is None:
             return (part, nodes, edges, errors, failures, repaired, False)
-        reply = self.sync_retry(part.user_message + EMPTY_PART_NOTE, subject_id=work.file_id)
+        reply = self.sync_retry(part.user_message + reask[1], subject_id=work.file_id)
         more_nodes, more_edges, more_errors, more_failures, more_repaired = gate_initial_reply(part, reply)
         return (
             part,

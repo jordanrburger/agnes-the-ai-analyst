@@ -89,11 +89,15 @@ def facts_document_counts(connection_id: str, *, doc_ids: Optional[Sequence[str]
         prompt_fingerprint,
         resolve_extraction_prompt,
         table_relationships_enabled,
+        table_row_edges_enabled,
     )
 
     prompt_text, _prompt_origin = resolve_extraction_prompt()
     system_prompt = build_system_prompt(
-        prompt_text, render_ontology(ontology_models), table_relationships=table_relationships_enabled()
+        prompt_text,
+        render_ontology(ontology_models),
+        table_relationships=table_relationships_enabled(),
+        table_row_edges=table_row_edges_enabled(),
     )
     fingerprint = prompt_fingerprint(system_prompt)
     model = _model()

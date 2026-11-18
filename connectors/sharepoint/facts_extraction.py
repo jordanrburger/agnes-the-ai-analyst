@@ -144,7 +144,11 @@ from connectors.sharepoint.facts_transport import default_transport, pass_resolv
 from connectors.sharepoint import facts_coverage as coverage, facts_second_pass as second_pass
 from connectors.sharepoint import facts_empty_reply as empty_reply, facts_table_parts as table_parts
 from connectors.sharepoint.facts_ontology import drop_off_ontology, ontology_vocabulary, render_ontology, vocabulary_for
-from connectors.sharepoint.facts_prompt import build_system_prompt, table_relationships_enabled
+from connectors.sharepoint.facts_prompt import (
+    build_system_prompt,
+    table_relationships_enabled,
+    table_row_edges_enabled,
+)
 from connectors.sharepoint.facts_quotes import node_key as _node_key
 from connectors.sharepoint.facts_retry import failed_identities as _failed_identities
 from connectors.sharepoint.facts_retry import merge_retry_facts
@@ -2966,6 +2970,7 @@ class _Report:
         self.docs_skipped_too_large_tabular = 0
         self.docs_truncated = 0
         self.docs_in_parts = self.document_parts = self.table_parts_empty = 0
+        self.table_parts_reasked = self.table_reasks_capped = 0
         self.empty_replies = self.empty_replies_rescued = self.empty_replies_still_empty = 0
         self.facts_failed = 0
         #: Per-document PERMANENT model-call failures
@@ -3161,6 +3166,8 @@ class _Report:
             "docs_in_parts": self.docs_in_parts,
             "document_parts": self.document_parts,
             "table_parts_empty": self.table_parts_empty,
+            "table_parts_reasked": self.table_parts_reasked,
+            "table_reasks_capped": self.table_reasks_capped,
             **empty_reply.render(self),
             **coverage.render(self),
             "facts_failed": self.facts_failed,
@@ -3720,6 +3727,7 @@ def _plan_documents(
     partition: Optional[Tuple[int, int]] = None,
     compare_version: bool = False,
     table_part_limits: Optional[Tuple[int, int]] = None,
+    table_reask: Optional[table_parts.TableReask] = None,
 ) -> Any:
     """Yield the documents that actually need a model call — the SAME walk
     for BOTH transports (:func:`run_facts_extraction`'s sync loop and
@@ -3861,7 +3869,9 @@ def _plan_documents(
                 sent_chars=len(text),
                 overlap_chars=duplicated_overlap_chars(chunks_within(chunk_texts, len(text))),
             )
-            yield table_parts.with_table_parts(work, text=text, metadata=metadata, limits=table_part_limits)
+            yield table_parts.with_table_parts(
+                work, text=text, metadata=metadata, limits=table_part_limits, reask=table_reask
+            )
 
 
 def extract_one(
@@ -4434,6 +4444,7 @@ def _load_work_for_file(
     system_prompt_tokens: int = 0,
     max_prompt_tokens: int = DEFAULT_MAX_PROMPT_TOKENS,
     table_part_limits: Optional[Tuple[int, int]] = None,
+    table_reask: Optional[table_parts.TableReask] = None,
 ) -> Optional[Tuple["_Work", bool]]:
     """Re-derive one document's ``_Work`` FRESH from the database at
     collection time, rather than caching what :func:`_plan_documents` built
@@ -4488,7 +4499,8 @@ def _load_work_for_file(
         sent_chars=len(text),
         overlap_chars=duplicated_overlap_chars(chunks_within(chunk_texts, len(text))),
     )
-    return table_parts.with_table_parts(work, text=text, metadata=metadata, limits=table_part_limits), truncated
+    work = table_parts.with_table_parts(work, text=text, metadata=metadata, limits=table_part_limits, reask=table_reask)
+    return work, truncated
 
 
 def _requeue_or_fail(
@@ -4771,7 +4783,12 @@ def run_facts_extraction(
     from connectors.sharepoint.facts_prompt import prompt_fingerprint, resolve_extraction_prompt
 
     prompt_text, prompt_origin = resolve_extraction_prompt()
-    system_prompt = build_system_prompt(prompt_text, ontology_text, table_relationships=table_relationships_enabled())
+    system_prompt = build_system_prompt(
+        prompt_text,
+        ontology_text,
+        table_relationships=table_relationships_enabled(),
+        table_row_edges=table_row_edges_enabled(),
+    )
     fingerprint = prompt_fingerprint(system_prompt)
 
     model = _model()
@@ -4822,6 +4839,7 @@ def run_facts_extraction(
         )
         mode = "sync"
     table_part_limits = table_parts.resolve_limits()
+    table_reask = table_parts.resolve_reask(ontology_models)
     if mode == "batch":
         # Same precedence as the sync loop below: an explicit `retry_mode`
         # (the test seam) wins, else the connection's override, else the
@@ -4846,6 +4864,7 @@ def run_facts_extraction(
             reread=reread,
             max_documents=max_documents,
             table_part_limits=table_part_limits,
+            table_reask=table_reask,
         )
 
     # Explicit param (the test seam, same precedence as `concurrency` below)
@@ -5051,6 +5070,7 @@ def run_facts_extraction(
             partition=partition,
             compare_version=bool(reread or wanted_doc_ids),
             table_part_limits=table_part_limits,
+            table_reask=table_reask,
         ):
             # Checked between SUBMISSIONS: everything already in flight is
             # drained below rather than abandoned, because those calls are
@@ -5192,6 +5212,7 @@ def _run_batch_pass(
     reread: bool = False,
     max_documents: Optional[int] = None,
     table_part_limits: Optional[Tuple[int, int]] = None,
+    table_reask: Optional[table_parts.TableReask] = None,
 ) -> Dict[str, Any]:
     """The Batches-API transport's own pass — dispatched from
     :func:`run_facts_extraction` when ``extraction.facts.transport`` (or
@@ -5465,7 +5486,9 @@ def _run_batch_pass(
         requeue=_requeue,
         sync_retry=_sync_retry,
         record_message=_record_message,
-        load_work=lambda file_id, limits: _load_work_for_file(file_id, table_part_limits=limits, **load_kwargs),
+        load_work=lambda file_id, limits: _load_work_for_file(
+            file_id, table_part_limits=limits, table_reask=table_reask, **load_kwargs
+        ),
         limits=table_part_limits,
         pending_retries=pending_retries,
         docs_state=docs_state,
@@ -5644,6 +5667,7 @@ def _run_batch_pass(
             max_prompt_tokens=resolved_max_prompt_tokens,
             compare_version=bool(reread or wanted_doc_ids),
             table_part_limits=table_part_limits,
+            table_reask=table_reask,
         )
         limit = gate.document_limit
         pending_works = list(islice(plan, limit + 1)) if limit is not None else list(plan)
