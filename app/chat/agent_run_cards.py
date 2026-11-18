@@ -24,7 +24,7 @@ _FILE_KINDS = {
 }
 
 AI_SETUP_FIX = "Ask an admin to connect an AI model"
-INSTANCE_RUN_BUDGET_FIX = "Ask an admin to raise the Copilot background run budget in Instance settings"
+INSTANCE_RUN_BUDGET_FIX = "Ask an admin to raise the spending limits for background runs in Instance settings"
 
 _KNOWN_ERRORS: dict[str, tuple[str, str]] = {
     "kai_integration_not_configured": ("The AI service isn't set up on this workspace.", "ai_setup"),
