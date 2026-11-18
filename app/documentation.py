@@ -353,18 +353,6 @@ def _gate_agent_workflows_engine() -> bool:
     return exposure.instance_ops_on() and _gate_artifacts()
 
 
-def _gate_workflow_data_reads() -> bool:
-    from app.switches import switch_value
-
-    return _gate_agent_workflows() and bool(switch_value("workflow_data_reads"))
-
-
-def _gate_workflow_web_reads() -> bool:
-    from app.switches import switch_value
-
-    return _gate_agent_workflows() and bool(switch_value("workflow_web_reads"))
-
-
 def _gate_metric_governance() -> bool:
     from app.instance_config import get_metric_governance_enabled
 
@@ -534,8 +522,6 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "desktop_app_download": _gate_desktop_app_download,
     "agent_workflows": _gate_agent_workflows,
     "agent_workflows_engine": _gate_agent_workflows_engine,
-    "workflow_data_reads": _gate_workflow_data_reads,
-    "workflow_web_reads": _gate_workflow_web_reads,
     "metric_governance": _gate_metric_governance,
     "bigquery_passthrough": _gate_bigquery_passthrough,
     "notifications": _gate_notifications,

@@ -22,8 +22,8 @@ def refuse_delete_of_pinned_version(artifact_id: str, number: int) -> None:
     repo = _repo()
     if repo is not None and repo.version_pinned(artifact_id, number):
         raise InvalidState(
-            f"v{number} is pinned by a workflow activation",
-            hint="activate another version first; a version that was ever activated is kept as evidence",
+            f"v{number} is pinned by a workflow activation or a test run",
+            hint="a version that was ever activated or test-run is kept as evidence of what ran",
         )
 
 
@@ -31,7 +31,7 @@ def refuse_purge_of_activated_workflow(artifact_id: str) -> None:
     repo = _repo()
     if repo is not None and repo.has_activations(artifact_id):
         raise InvalidState(
-            "this workflow was activated; its definition is kept as evidence of what ran",
+            "this workflow was activated or test-run; its definition is kept as evidence of what ran",
             hint="leave it in the bin",
         )
 

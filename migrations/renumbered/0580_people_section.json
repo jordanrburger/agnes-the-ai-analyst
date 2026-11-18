@@ -1,0 +1,9 @@
+{
+  "apply": [
+    "0580_workflow_test_snapshots",
+    "0581_workflow_prune_indexes",
+    "0582_service_problem_posts",
+    "0583_tool_admin_read_only"
+  ],
+  "stamp": "0584_people_section"
+}
