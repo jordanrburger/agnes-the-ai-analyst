@@ -24,16 +24,6 @@
 
   var passageUrl = root.getAttribute("data-passage-url") || "";
 
-  function newNonce() {
-    var bytes = new Uint8Array(16);
-    if (window.crypto && window.crypto.getRandomValues) {
-      window.crypto.getRandomValues(bytes);
-    } else {
-      for (var i = 0; i < bytes.length; i++) { bytes[i] = Math.floor(Math.random() * 256); }
-    }
-    return Array.prototype.map.call(bytes, function (b) { return (b < 16 ? "0" : "") + b.toString(16); }).join("");
-  }
-
   var DRAFT_WORDS = {
     kept: "Answers kept on this device",
     full: "Answers not kept on this device: too much text",
@@ -49,8 +39,7 @@
   var draftStatus = document.getElementById("gr-draft");
   var drafts = draftApi && draftReader && frame && /^[0-9a-f]{32}$/.test(draftLoad) ?
     draftApi.store(draftApi.PREFIX + share + ":" + draftVersion + ":" + draftPage + ":" + draftReader, draftReader, showDraft) : null;
-  var draftNonce = "";
-  var boundNonce = "";
+  var draftPort = null;
   var draftState = "";
   var leaving = false;
   var warning = false;
@@ -67,8 +56,8 @@
     warning = false;
   }
 
-  function toFrame(message) {
-    if (frame && frame.contentWindow) { frame.contentWindow.postMessage(message, "*"); }
+  function toDocument(message) {
+    if (draftPort) { draftPort.postMessage(message); }
   }
 
   function showDraft() {
@@ -81,8 +70,8 @@
       draftStatus.className = "gr-draft" + (text && state !== "kept" ? " gr-draft--warn" : "");
       draftStatus.setAttribute("data-state", text ? state : "");
     }
-    if (state && state !== draftState && boundNonce && boundNonce === draftNonce) {
-      toFrame({ type: "draft-state", nonce: draftNonce, state: state });
+    if (state && state !== draftState && draftPort) {
+      toDocument({ type: "draft-state", state: state });
     }
     draftState = state;
     var unsent = !leaving && !drafts.gone() && drafts.unsent();
@@ -95,16 +84,25 @@
   }
 
   function draftMessage(data) {
-    if (!drafts || leaving || drafts.gone()) { return; }
-    if (data.type === "draft-hello") {
-      if (data.load !== draftLoad || !sameDocument(data)) { return; }
-      if (!draftNonce) { draftNonce = newNonce(); }
-      boundNonce = draftNonce;
-      toFrame({ type: "draft-restore", nonce: draftNonce, fields: drafts.values() });
-      draftState = "";
-    } else if (!draftNonce || typeof data.nonce !== "string" || data.nonce !== draftNonce || boundNonce !== draftNonce) {
-      return;
-    } else if (data.type === "draft-set" && typeof data.key === "string" && typeof data.value === "string") {
+    if (!drafts || leaving || drafts.gone() || data.load !== draftLoad || !sameDocument(data)) { return; }
+    if (typeof MessageChannel !== "function" || !frame.contentWindow) { return; }
+    if (draftPort) {
+      draftPort.onmessage = null;
+      draftPort.close();
+    }
+    var channel = new MessageChannel();
+    draftPort = channel.port1;
+    draftPort.onmessage = portMessage;
+    frame.contentWindow.postMessage({ type: "draft-bind" }, "*", [channel.port2]);
+    draftState = "";
+    toDocument({ type: "draft-restore", fields: drafts.values() });
+    showDraft();
+  }
+
+  function portMessage(event) {
+    var data = event && event.data;
+    if (!drafts || leaving || drafts.gone() || !data || typeof data !== "object") { return; }
+    if (data.type === "draft-set" && typeof data.key === "string" && typeof data.value === "string") {
       drafts.set(data.key, data.value);
     } else if (data.type === "draft-clear" && typeof data.key === "string") {
       drafts.clear(data.key);
@@ -310,8 +308,7 @@
       return;
     }
     if (data.type === "guest-ready") { sendConfig(); return; }
-    if (data.type === "draft-hello" || data.type === "draft-set" || data.type === "draft-clear" ||
-        data.type === "draft-skip" || data.type === "respond-opened") {
+    if (data.type === "draft-hello") {
       draftMessage(data);
       return;
     }

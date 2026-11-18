@@ -4115,17 +4115,19 @@ Anonymous readers keep nothing. The store is `guest-drafts.js`
   frame route puts a valid token on the helper's script tag and drops any
   other value. The document sends `draft-hello` with that token and the
   share id, version and page from its own script tag. The chrome answers
-  only a hello whose token, share, version and page equal what it loaded,
-  with `draft-restore` carrying a random nonce it issues then; every later
-  message (`draft-set`, `draft-clear`, `draft-skip`, `respond-opened`,
-  `draft-state`) carries that nonce. A document the frame navigated to by
-  itself was not served for that URL and has no token, so it gets nothing,
-  whatever the order of `load` and `guest-ready`; `guest-config` carries no
-  nonce. The chrome accepts messages only from `frame.contentWindow` and
-  ignores them all once it navigates away. The reader, version and page in
-  the key come from what the chrome loaded, never from a message. Limit:
-  the artifact's own code could hand its token to a page it opens in the
-  frame; that code already sees everything typed into its form.
+  only a hello whose token, share, version and page equal what it loaded:
+  it opens a `MessageChannel` and transfers one port to the document with
+  `draft-bind`. From then on every draft message in both directions
+  (`draft-restore`, `draft-set`, `draft-clear`, `draft-skip`,
+  `respond-opened`, `draft-state`) travels only over that port; the chrome
+  ignores draft messages posted to its window, and a new matching hello
+  closes the old port. The port dies with the document, so a document the
+  frame navigates to afterwards, or before its first load, has neither the
+  port nor the token and gets nothing, whatever the order of `load` and
+  `guest-ready`. The reader, version and page in the key come from what
+  the chrome loaded, never from a message. Limit: the artifact's own code
+  could hand its token to a page it opens in the frame; that code already
+  sees everything typed into its form.
 - *Storage.* One key per reader, artifact, version and page:
   `agnes.draft.v1:{share}:{version}:{page}:{reader}` (`g:<guest_id>` or
   `u:<user_id>`), each field `{v, rev, at, deleted}`, plus `opened` and

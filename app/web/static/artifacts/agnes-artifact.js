@@ -84,11 +84,11 @@
   var DRAFT_MAX_KEY = 200;
   var DRAFT_MAX_VALUE = 32768;
   var DRAFT_SKIP_TYPES = /^(password|file|hidden|submit|button|reset|image)$/;
-  var DRAFT_NONCE = /^[0-9a-f]{32}$/;
+  var DRAFT_TOKEN = /^[0-9a-f]{32}$/;
   var DRAFT_RESTORE_MS = 5000;
   var DRAFT_RESTORE_WRITES = 5;
   var drafts = {
-    nonce: "", restored: false, restoring: false, touched: {}, latest: {},
+    port: null, restored: false, restoring: false, touched: {}, latest: {},
     custom: {}, customSet: {}, pending: {}, written: {}, writes: {}, observer: null, scheduled: false,
     state: "", submitKeys: null
   };
@@ -865,7 +865,7 @@
     try {
       var novalidate = Element.prototype.hasAttribute.call(form, "novalidate") || submitter.formNoValidate;
       if (!novalidate && !HTMLFormElement.prototype.reportValidity.call(form)) { return; }
-      drafts.submitKeys = drafts.nonce ? formDraftKeys(form) : null;
+      drafts.submitKeys = drafts.port ? formDraftKeys(form) : null;
       EventTarget.prototype.dispatchEvent.call(form, submitEvent(submitter));
     } finally {
       drafts.submitKeys = null;
@@ -912,9 +912,7 @@
   if (formResponses && typeof window.addEventListener === "function") { bridgeFormSubmission(); }
 
   function draftPost(message) {
-    if (!drafts.nonce || !window.parent || window.parent === window) { return; }
-    message.nonce = drafts.nonce;
-    window.parent.postMessage(message, "*");
+    if (drafts.port) { drafts.port.postMessage(message); }
   }
 
   function draftSend(key, value) {
@@ -1200,24 +1198,27 @@
       var data = event.data;
       if (!data || typeof data !== "object") { return; }
       if (data.type === "guest-config") {
-        if (!drafts.nonce) { draftHello(load); }
-        return;
-      }
-      if (data.type === "draft-restore" && !drafts.nonce && DRAFT_NONCE.test(data.nonce)) {
-        drafts.nonce = data.nonce;
+        if (!drafts.port) { draftHello(load); }
+      } else if (data.type === "draft-bind" && !drafts.port && event.ports && event.ports[0]) {
+        drafts.port = event.ports[0];
+        drafts.port.onmessage = draftPortMessage;
         draftReplay();
-      }
-      if (!drafts.nonce || data.nonce !== drafts.nonce) { return; }
-      if (data.type === "draft-restore" && data.fields && typeof data.fields === "object") {
-        draftRestore(data.fields);
-      } else if (data.type === "draft-state" && typeof data.state === "string") {
-        drafts.state = data.state;
       }
     });
   }
 
+  function draftPortMessage(event) {
+    var data = event && event.data;
+    if (!data || typeof data !== "object") { return; }
+    if (data.type === "draft-restore" && data.fields && typeof data.fields === "object") {
+      draftRestore(data.fields);
+    } else if (data.type === "draft-state" && typeof data.state === "string") {
+      drafts.state = data.state;
+    }
+  }
+
   var draftLoad = script.getAttribute("data-draft-load") || "";
-  if (formResponses && DRAFT_NONCE.test(draftLoad) && typeof window.addEventListener === "function" &&
+  if (formResponses && DRAFT_TOKEN.test(draftLoad) && typeof window.addEventListener === "function" &&
       typeof document.addEventListener === "function") {
     captureDrafts(draftLoad);
     draftHello(draftLoad);
