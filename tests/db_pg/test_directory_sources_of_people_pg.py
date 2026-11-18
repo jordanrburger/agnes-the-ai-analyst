@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Any
 
 import pytest
+import sqlalchemy as sa
 
 from src.directory.sync import ListedUser
 from src.repositories.directory_pg import DirectoryPgRepository
@@ -10,11 +12,45 @@ from src.repositories.directory_pg import DirectoryPgRepository
 pytestmark = pytest.mark.pg_only
 
 NOW = datetime(2026, 11, 14, tzinfo=UTC)
+_DB: dict[str, Any] = {}
+
+
+@pytest.fixture(autouse=True)
+def _db(pg_engine_at_head):
+    _DB["engine"] = pg_engine_at_head
+    yield
+    _DB.clear()
 
 
 @pytest.fixture
 def repo(pg_engine_at_head):
     return DirectoryPgRepository(pg_engine_at_head)
+
+
+def scalar(query, **params):
+    with _DB["engine"].connect() as conn:
+        return conn.execute(sa.text(query), params).scalar()
+
+
+def execute(query, **params):
+    with _DB["engine"].begin() as conn:
+        conn.execute(sa.text(query), params)
+
+
+def status(email):
+    return scalar("SELECT status FROM directory_people WHERE lower(primary_email) = :e", e=email)
+
+
+def departed_at(email):
+    return scalar("SELECT departed_at FROM directory_people WHERE lower(primary_email) = :e", e=email)
+
+
+def _identities(person_id):
+    with _DB["engine"].connect() as conn:
+        found = conn.execute(
+            sa.text("SELECT kind, value FROM directory_identities WHERE person_id = :p"), {"p": person_id}
+        ).all()
+    return sorted((r[0], r[1]) for r in found)
 
 
 def _import(repo, source, rows):
@@ -54,3 +90,33 @@ def test_an_empty_value_moves_on_to_the_next_source_unless_that_source_holds_it_
     assert repo.get("alice@x.com")["title"] == "Lead"
     assert [s["held_empty"] for s in repo.list_sources() if s["source"] == "lms"] == [["title"]]
     assert repo.set_source_held_empty("nope", ["title"]) is False
+
+
+def test_an_import_removal_keeps_the_row_departs_the_person_and_a_return_restores_them(repo, pg_engine_at_head):
+    _import(repo, "hr", [{"email": "ada@x.com", "title": "Eng"}, {"email": "bob@x.com"}])
+    _import(repo, "hr", [{"email": "bob@x.com"}])
+    assert scalar("SELECT removed_at IS NOT NULL FROM directory_source_rows WHERE email = 'ada@x.com'") is True
+    assert (status("ada@x.com"), departed_at("ada@x.com") is not None) == ("departed", True)
+    assert repo.get("ada@x.com")["title"] == "Eng"
+    assert repo.source_emails("hr") == ["bob@x.com"]
+    items, _ = repo.departed(10)
+    assert [(i["email"], i["sources"]) for i in items] == [("ada@x.com", [{"source": "hr", "state": "removed"}])]
+    _import(repo, "hr", [{"email": "ada@x.com", "title": "Eng"}, {"email": "bob@x.com"}])
+    assert (status("ada@x.com"), departed_at("ada@x.com")) == ("active", None)
+    _import(repo, "hr", [{"email": "bob@x.com"}])
+    execute("UPDATE directory_source_rows SET removed_at = now() - interval '31 days' WHERE email = 'ada@x.com'")
+    execute("UPDATE directory_people SET departed_at = now() - interval '31 days' WHERE primary_email = 'ada@x.com'")
+    _import(repo, "hr", [{"email": "bob@x.com"}, {"email": "cy@x.com"}])
+    assert scalar("SELECT count(*) FROM directory_source_rows WHERE email = 'ada@x.com'") == 0
+    assert repo.get("ada@x.com") is None
+
+
+def test_with_two_holders_the_person_leaves_only_once_both_drop_them(repo):
+    _import(repo, "hr", [{"email": "ada@x.com"}, {"email": "zed@x.com"}])
+    _import(repo, "contractors", [{"email": "ada@x.com"}, {"email": "zed@x.com"}])
+    _listed(repo, "sync:okta", ListedUser(external_id="o1", email="ada@x.com", account_status="disabled"))
+    assert status("ada@x.com") == "active"
+    _import(repo, "hr", [{"email": "zed@x.com"}])
+    assert status("ada@x.com") == "active"
+    _import(repo, "contractors", [{"email": "zed@x.com"}])
+    assert status("ada@x.com") == "departed"

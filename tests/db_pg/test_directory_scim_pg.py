@@ -289,3 +289,20 @@ def test_a_duplicate_employee_number_is_named_and_every_write_records_when_it_ha
     created = scim.call("GET", "/Users", params={"filter": 'userName eq "dora@x.example"'}).json()["Resources"][0]
     assert scim.call("DELETE", f"/Users/{created['id']}").status_code == 204
     assert scim.admin("GET", "/api/admin/directory/sources/hr-scim").json()["last_event_at"] >= stamped
+
+
+def test_a_scim_delete_keeps_the_row_until_the_grace_period_and_departs_the_person(scim):
+    scim.add_source("entra-scim")
+    driver = scim.driver("entra")
+    assert len(driver.create_all(2)) == 2
+    kept, deleted = driver.people(2)
+    assert driver.delete(deleted) == 204
+    assert (
+        scim.scalar("SELECT count(*) FROM directory_source_rows WHERE source = 'entra-scim' AND removed_at IS NOT NULL")
+        == 1
+    )
+    assert scim.scalar("SELECT status FROM directory_people WHERE lower(primary_email) = :e", e=deleted.email) == (
+        "departed"
+    )
+    assert scim.scalar("SELECT status FROM directory_people WHERE lower(primary_email) = :e", e=kept.email) == "active"
+    assert scim.call("GET", f"/Users/{driver.ids[deleted.key]}").status_code == 404

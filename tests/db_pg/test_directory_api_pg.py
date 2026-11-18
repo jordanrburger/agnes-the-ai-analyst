@@ -84,7 +84,11 @@ class TestDirectoryImport:
 
         r = _import(client, admin_token, [{"email": "admin@test.com", "unit": "Leadership"}])
         assert r.status_code == 200, r.text
-        assert client.get("/api/directory/person", headers=_auth(analyst_token)).json()["in_directory"] is False
+        assert client.get("/api/directory/person", headers=_auth(analyst_token)).json()["in_directory"] is True
+        from src.repositories import directory_repo
+
+        departed, _ = directory_repo().departed(10)
+        assert sorted(d["email"] for d in departed) == ["analyst@test.com", "nobody@test.com"]
 
         sources = client.get("/api/admin/directory/sources", headers=_auth(admin_token)).json()["sources"]
         assert [(s["source"], s["row_count"], s["unmatched_count"]) for s in sources] == [("hr", 1, 0)]

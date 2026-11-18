@@ -86,7 +86,7 @@ def test_an_admin_edit_survives_snapshots_shows_as_a_difference_and_release_retu
 
     _import(repo, "hr", [{"email": "carol@x.com", "unit": "Ops"}])
     held = repo.get("bob@x.com")
-    assert (held["source"], held["unit"], held["filled_from"]) == ("admin", "Finance", {"unit": "admin"})
+    assert (held["source"], held["unit"], held["filled_from"]) == ("hr", "Finance", {"unit": "admin"})
 
     _import(repo, "hr", [{"email": "bob@x.com", "unit": "Ops"}, {"email": "carol@x.com", "unit": "Ops"}])
     held = repo.get("bob@x.com")

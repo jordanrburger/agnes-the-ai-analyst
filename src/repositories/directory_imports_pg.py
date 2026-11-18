@@ -73,7 +73,10 @@ def _source_rows(conn: sa.Connection, source: str) -> dict[str, dict[str, Any]]:
     return {
         r[0]: {"email": r[0], "fields": r[1] or {}, "present_fields": list(r[2] or [])}
         for r in conn.execute(
-            sa.text("SELECT email, fields, present_fields FROM directory_source_rows WHERE source = :source"),
+            sa.text(
+                "SELECT email, fields, present_fields FROM directory_source_rows "
+                "WHERE source = :source AND removed_at IS NULL"
+            ),
             {"source": source},
         ).all()
     }
@@ -121,7 +124,10 @@ def _restore_meta(conn: sa.Connection, source: str, meta: dict[str, Any], *, rec
             people = [
                 r[0]
                 for r in conn.execute(
-                    sa.text("SELECT person_id FROM directory_source_rows WHERE source = :source"), {"source": source}
+                    sa.text(
+                        "SELECT person_id FROM directory_source_rows WHERE source = :source AND removed_at IS NULL"
+                    ),
+                    {"source": source},
                 ).all()
             ]
             derive(conn, people, locked=True)
@@ -234,7 +240,7 @@ class DirectoryImportsPgRepository:
                     """SELECT DISTINCT lower(p.primary_email) FROM directory_people p
                        WHERE lower(p.primary_email) = ANY(CAST(:emails AS text[]))
                          AND (EXISTS (SELECT 1 FROM directory_source_rows r
-                                      WHERE r.person_id = p.id AND r.source <> :source)
+                                      WHERE r.person_id = p.id AND r.source <> :source AND r.removed_at IS NULL)
                               OR EXISTS (SELECT 1 FROM directory_admin_edits e
                                          WHERE e.person_id = p.id AND e.field <> 'hidden')
                               OR EXISTS (SELECT 1 FROM directory_sync_rows s WHERE s.person_id = p.id))"""
@@ -447,7 +453,8 @@ class DirectoryImportsPgRepository:
             found = conn.execute(
                 sa.text(
                     """SELECT r.email FROM directory_source_rows r
-                       WHERE r.source = :source AND NOT EXISTS (SELECT 1 FROM users u WHERE lower(u.email) = r.email)
+                       WHERE r.source = :source AND r.removed_at IS NULL
+                         AND NOT EXISTS (SELECT 1 FROM users u WHERE lower(u.email) = r.email)
                        ORDER BY r.email"""
                 ),
                 {"source": source},

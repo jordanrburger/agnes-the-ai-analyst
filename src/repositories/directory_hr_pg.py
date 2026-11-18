@@ -7,6 +7,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.directory.departure import purge_expired_removals
 from src.directory.derive import derive, lock_all
 from src.directory.hr_pairing import _merged, flag_row, pair_person, resolve_manager, write_source_row
 from src.directory.pairing import VENDOR_IDENTITY_KINDS, recompute_departure
@@ -108,7 +109,7 @@ class DirectoryHrPgRepository:
         ambiguous: set[str],
         tally: dict[str, Any],
     ) -> None:
-        touched: set[str] = set()
+        touched = purge_expired_removals(conn, source)
         for row in chunk:
             tally["read"] += 1
             tally["seen"].add(row.key)
@@ -182,16 +183,20 @@ class DirectoryHrPgRepository:
             if person_id is None:
                 return
             conn.execute(sa.text("UPDATE org_sources SET last_event_at = now() WHERE source = :s"), {"s": source})
+            touched = purge_expired_removals(conn, source) | {person_id}
             conn.execute(
-                sa.text("DELETE FROM directory_source_rows WHERE source = :s AND person_id = :p"),
+                sa.text(
+                    "UPDATE directory_source_rows SET removed_at = COALESCE(removed_at, now()) "
+                    "WHERE source = :s AND person_id = :p"
+                ),
                 {"s": source, "p": person_id},
             )
             conn.execute(
                 sa.text("DELETE FROM directory_identities WHERE kind = 'scim' AND source = :s AND value = :v"),
                 {"s": source, "v": scim_id},
             )
-            recompute_departure(conn, {person_id})
-            derive(conn, {person_id}, locked=True)
+            recompute_departure(conn, touched)
+            derive(conn, touched, locked=True)
             _write_import_counts(conn, source)
 
     def remove_source(self, source: str) -> dict[str, Any] | None:
@@ -204,7 +209,8 @@ class DirectoryHrPgRepository:
             if found is None:
                 return None
             removed = conn.execute(
-                sa.text("DELETE FROM directory_source_rows WHERE source = :s RETURNING person_id, email"), {"s": source}
+                sa.text("DELETE FROM directory_source_rows WHERE source = :s RETURNING person_id, email, removed_at"),
+                {"s": source},
             ).all()
             people = {r[0] for r in removed}
             recompute_departure(conn, people)
@@ -215,7 +221,7 @@ class DirectoryHrPgRepository:
             )
             conn.execute(sa.text("DELETE FROM org_sources WHERE source = :s"), {"s": source})
             _renumber_imports(conn, _ranked_imports(conn))
-        return {"source": source, "kind": found[0], "removed_emails": sorted(r[1] for r in removed)}
+        return {"source": source, "kind": found[0], "removed_emails": sorted(r[1] for r in removed if r[2] is None)}
 
     def unmatched_count(self, source: str) -> int:
         with self._engine.connect() as conn:

@@ -8,9 +8,9 @@ from typing import Any
 import sqlalchemy as sa
 
 from src.directory.changes import record
+from src.directory.departure import current_main, decide, first_holder, load_holdings
 from src.directory.sync import (
     LIST_FIELDS,
-    SUSPENDED_IS_LEAVER,
     SYNC_PREFIX,
     ListedUser,
     clean_profile,
@@ -152,7 +152,7 @@ def may_set_primary_email(conn: sa.Connection, person_id: str, source: str) -> b
             sa.text(
                 "SELECT source FROM directory_sync_rows WHERE person_id = :p AND stale_since IS NULL "
                 "AND account_status NOT IN ('disabled', 'deleted') "
-                "UNION SELECT source FROM directory_source_rows WHERE person_id = :p"
+                "UNION SELECT source FROM directory_source_rows WHERE person_id = :p AND removed_at IS NULL"
             ),
             {"p": person_id},
         ).all()
@@ -473,34 +473,31 @@ def apply_user(conn: sa.Connection, source: str, user: ListedUser, *, linked: bo
 def recompute_departure(conn: sa.Connection, person_ids: set[str]) -> dict[str, str]:
     if not person_ids:
         return {}
+    holdings = load_holdings(conn, person_ids)
+    main_set = current_main(conn) is not None
+    decided = {
+        person_id: decision
+        for person_id in sorted(person_ids)
+        if (decision := decide(holdings.get(person_id, []), main_set=main_set)) is not None
+    }
+    if not decided:
+        return {}
     rows = conn.execute(
         sa.text(
-            """WITH held AS (
-                 SELECT person_id,
-                        (account_status IN ('disabled', 'deleted')
-                         OR (account_status = 'suspended' AND source = ANY(:suspended))) AS gone
-                 FROM directory_sync_rows WHERE person_id = ANY(:ids)
-                 UNION ALL
-                 SELECT r.person_id, r.employment_status = 'terminated'
-                 FROM directory_source_rows r
-                 WHERE r.person_id = ANY(:ids) AND r.employment_status IS NOT NULL),
-               s AS (
-                 SELECT person_id, bool_and(gone) AS gone FROM held GROUP BY person_id)
-               UPDATE directory_people p SET
-                 status = CASE WHEN s.gone THEN 'departed' ELSE 'active' END,
-                 departed_at = CASE WHEN s.gone THEN COALESCE(p.departed_at, now()) END
-               FROM s
-               WHERE p.id = s.person_id
-                 AND p.status IS DISTINCT FROM CASE WHEN s.gone THEN 'departed' ELSE 'active' END
-               RETURNING p.id, p.status"""
+            """UPDATE directory_people p SET
+                 status = d.status,
+                 departed_at = CASE WHEN d.status = 'departed' THEN COALESCE(p.departed_at, now()) END
+               FROM unnest(CAST(:ids AS text[]), CAST(:statuses AS text[])) AS d(id, status)
+               WHERE p.id = d.id AND p.status IS DISTINCT FROM d.status
+               RETURNING p.id, p.status, lower(p.primary_email)"""
         ),
-        {"ids": sorted(person_ids), "suspended": sorted(SUSPENDED_IS_LEAVER)},
+        {"ids": list(decided), "statuses": list(decided.values())},
     ).all()
-    flips = {r[0]: r[1] for r in rows}
-    gone = sorted(p for p, status in flips.items() if status == "departed")
-    if gone:
-        emails = conn.execute(
-            sa.text("SELECT lower(primary_email) FROM directory_people WHERE id = ANY(:ids)"), {"ids": gone}
-        ).all()
-        record(conn, [{"email": r[0], "kind": "left", "source": "directory_sync"} for r in emails])
-    return flips
+    left = []
+    for person_id, status, email in sorted(rows, key=lambda r: r[2]):
+        if status != "departed":
+            continue
+        holder = first_holder(holdings.get(person_id, []))
+        left.append({"email": email, "kind": "left", "source": holder.source if holder else "directory_sync"})
+    record(conn, left)
+    return {r[0]: r[1] for r in rows}

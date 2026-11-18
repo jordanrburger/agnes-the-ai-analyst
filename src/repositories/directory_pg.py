@@ -18,6 +18,7 @@ from src.directory.derive import (
     ensure_admin_source,
     source_values,
 )
+from src.directory.departure import ADMIN_HOLD, SYNC_KIND, holding_order, load_holdings, purge_expired_removals
 from src.directory.derive import field_value as _field_value
 from src.directory.derive import lock_all as _lock_all
 from src.directory.derive import lock_emails as _lock_emails
@@ -66,6 +67,12 @@ _RANKED_KINDS_SQL = "'import', 'scim'"
 _SOURCE_ORDER_SQL = "main DESC, (kind = 'sync'), rank NULLS LAST, source"
 _EDIT_BATCH = 500
 _ACCOUNT_MATCH = "EXISTS (SELECT 1 FROM users u WHERE lower(u.email) = {email})"
+
+
+def _departure_state(removed: bool, kind: str) -> str:
+    if removed:
+        return "removed"
+    return "left" if kind == ADMIN_HOLD else "terminated"
 
 
 def _ensure_sync_source(conn: sa.Connection, source: str) -> None:
@@ -121,7 +128,7 @@ def _write_import_counts(conn: sa.Connection, source: str) -> None:
                FROM (
                  SELECT count(*) AS total,
                         count(*) FILTER (WHERE {_ACCOUNT_MATCH.format(email="r.email")}) AS matched
-                 FROM directory_source_rows r WHERE r.source = :source
+                 FROM directory_source_rows r WHERE r.source = :source AND r.removed_at IS NULL
                ) AS counts
                WHERE org_sources.source = :source"""
         ),
@@ -351,13 +358,15 @@ def drop_source(conn: sa.Connection, source: str) -> list[str] | None:
     if exists is None:
         return None
     removed = conn.execute(
-        sa.text("DELETE FROM directory_source_rows WHERE source = :source RETURNING email, person_id"),
+        sa.text("DELETE FROM directory_source_rows WHERE source = :source RETURNING email, person_id, removed_at"),
         {"source": source},
     ).all()
-    derive(conn, {r[1] for r in removed}, locked=True)
+    people = {r[1] for r in removed}
+    recompute_departure(conn, people)
+    derive(conn, people, locked=True)
     conn.execute(sa.text("DELETE FROM org_sources WHERE source = :source"), {"source": source})
     _renumber_imports(conn, _ranked_imports(conn))
-    return sorted(r[0] for r in removed)
+    return sorted(r[0] for r in removed if r[2] is None)
 
 
 def write_source_rows(
@@ -386,10 +395,11 @@ def write_source_rows(
         ),
         {"source": source, "generated_at": generated_at, "imported_by": imported_by},
     )
+    purged = purge_expired_removals(conn, source)
     held = {
         r[0]: r[1]
         for r in conn.execute(
-            sa.text("SELECT email, person_id FROM directory_source_rows WHERE source = :source"),
+            sa.text("SELECT email, person_id FROM directory_source_rows WHERE source = :source AND removed_at IS NULL"),
             {"source": source},
         ).all()
     }
@@ -400,7 +410,7 @@ def write_source_rows(
     if replace:
         conn.execute(
             sa.text(
-                "DELETE FROM directory_source_rows WHERE source = :source "
+                "UPDATE directory_source_rows SET removed_at = COALESCE(removed_at, now()) WHERE source = :source "
                 "AND NOT (person_id = ANY(CAST(:people AS text[])))"
             ),
             {"source": source, "people": kept_people},
@@ -408,7 +418,8 @@ def write_source_rows(
     elif removal_emails:
         conn.execute(
             sa.text(
-                "DELETE FROM directory_source_rows WHERE source = :source AND person_id = ANY(CAST(:people AS text[]))"
+                "UPDATE directory_source_rows SET removed_at = COALESCE(removed_at, now()) "
+                "WHERE source = :source AND person_id = ANY(CAST(:people AS text[]))"
             ),
             {"source": source, "people": [held[e] for e in removal_emails]},
         )
@@ -424,7 +435,8 @@ def write_source_rows(
                      fields = EXCLUDED.fields,
                      present_fields = EXCLUDED.present_fields,
                      generated_at = EXCLUDED.generated_at,
-                     imported_at = EXCLUDED.imported_at"""
+                     imported_at = EXCLUDED.imported_at,
+                     removed_at = NULL"""
             ),
             [
                 {
@@ -450,6 +462,8 @@ def write_source_rows(
         affected = set(held.values()) | set(kept_people)
     else:
         affected = {held[e] for e in removal_emails} | set(kept_people)
+    affected |= purged
+    recompute_departure(conn, affected)
     derive(conn, affected, locked=True)
     _write_import_counts(conn, source)
     header = (
@@ -492,7 +506,10 @@ class DirectoryPgRepository:
     def source_emails(self, source: str) -> list[str]:
         with self._engine.connect() as conn:
             rows = conn.execute(
-                sa.text("SELECT email FROM directory_source_rows WHERE source = :source ORDER BY email"),
+                sa.text(
+                    "SELECT email FROM directory_source_rows WHERE source = :source AND removed_at IS NULL "
+                    "ORDER BY email"
+                ),
                 {"source": source},
             ).all()
         return [r[0] for r in rows]
@@ -530,7 +547,7 @@ class DirectoryPgRepository:
                         sa.text(
                             f"""SELECT source, count(*), count(*) FILTER (WHERE {_ACCOUNT_MATCH.format(email="held.email")})
                                 FROM (
-                                  SELECT source, email FROM directory_source_rows
+                                  SELECT source, email FROM directory_source_rows WHERE removed_at IS NULL
                                   UNION ALL
                                   SELECT 'admin', lower(p.primary_email) FROM directory_people p
                                   WHERE EXISTS (SELECT 1 FROM directory_admin_edits e
@@ -939,13 +956,14 @@ class DirectoryPgRepository:
             ordered.remove(source)
             ordered.insert(min(max(rank, 1), len(ordered) + 1) - 1, source)
             _renumber_imports(conn, ordered)
-            shared = [
+            held_twice = {
                 r[0]
                 for r in conn.execute(
                     sa.text("SELECT person_id FROM directory_source_rows GROUP BY person_id HAVING count(*) > 1")
                 ).all()
-            ]
-            derive(conn, shared, locked=True)
+            }
+            recompute_departure(conn, held_twice)
+            derive(conn, held_twice, locked=True)
         return True
 
     def set_source_held_empty(self, source: str, fields: Sequence[str]) -> bool:
@@ -1024,6 +1042,7 @@ class DirectoryPgRepository:
         with self._engine.begin() as conn:
             _lock_all(conn)
             _ensure_sync_source(conn, source)
+            purged = purge_expired_removals(conn)
             touched: set[str] = set()
             if seen is not None:
                 gone = conn.execute(
@@ -1064,7 +1083,7 @@ class DirectoryPgRepository:
             fixed = {r[0] for r in (*by_id, *by_alias) if r[0]}
             result["managers"] = len(fixed)
             touched |= fixed
-            flips = recompute_departure(conn, touched)
+            flips = recompute_departure(conn, touched | purged)
             result["departed"] = [p for p, status in flips.items() if status == "departed"]
             result["returned"] = [p for p, status in flips.items() if status == "active"]
             due = {
@@ -1083,7 +1102,7 @@ class DirectoryPgRepository:
                 ).all()
             }
             result["expired"] = len(due - touched)
-            derive(conn, touched | due, locked=True)
+            derive(conn, touched | due | purged, locked=True)
             if header:
                 _write_sync_header(conn, source, succeeded=True)
                 conn.execute(
@@ -1432,11 +1451,17 @@ class DirectoryPgRepository:
                 .mappings()
                 .all()
             )
-        items = [dict(r) for r in rows[:limit]]
+            items = [dict(r) for r in rows[:limit]]
+            holdings = load_holdings(conn, [i["person_id"] for i in items])
         for item in items:
             item["providers"] = (
                 item["providers"] if isinstance(item["providers"], list) else json.loads(item["providers"])
             )
+            item["sources"] = [
+                {"source": h.source, "state": _departure_state(h.removed, h.kind)}
+                for h in sorted(holdings.get(item["person_id"], []), key=holding_order)
+                if h.kind != SYNC_KIND and h.gone
+            ]
         return items, len(rows) > limit
 
     def photo_sources(self, person_id: str) -> list[dict[str, Any]]:
