@@ -295,7 +295,7 @@ describe('Reporting lines when a view cannot run', () => {
   })
 })
 
-function mountGroup(accessGroup: string | undefined) {
+function mountGroup(accessGroup: string | undefined, onAccessGroup = vi.fn()) {
   render(
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
@@ -304,6 +304,7 @@ function mountGroup(accessGroup: string | undefined) {
         show="people"
         group="access_group"
         accessGroup={accessGroup}
+        onAccessGroup={onAccessGroup}
         levels={3}
         from={undefined}
         focus={undefined}
@@ -337,10 +338,11 @@ describe('the Group view', () => {
     expect(screen.getByText('Pick a group to light up its members.')).toBeTruthy()
   })
 
-  it('says a group that is not shown is gone', async () => {
+  it('says a group that is not shown is gone and keeps the picker within reach', async () => {
     mountGroup('gone')
     expect(
       await screen.findByText('That group is not shown in People any more. Choose another group.'),
     ).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Choose a group…' })).toBeTruthy()
   })
 })

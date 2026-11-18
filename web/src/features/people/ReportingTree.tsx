@@ -21,6 +21,7 @@ import {
 } from '../../patterns/orgChartLayout'
 import { lensNoun, lensOn, toChartTree } from './orgChartNodes'
 import { expandNotice } from './expandNotice'
+import { GroupLensPicker } from './GroupLensPicker'
 import { ReportingChartControls } from './ReportingChartControls'
 import { REVEAL_PAGE, personId, useReportingLines } from './useReportingLines'
 import { emptyAdminAction } from './PeopleIndex'
@@ -243,7 +244,10 @@ export function ReportingTree({
           state="nothing_found"
           message="That group is not shown in People any more. Choose another group."
           action={
-            onClearGroup ? <Button onClick={onClearGroup}>Clear the group</Button> : undefined
+            <>
+              {onAccessGroup && <GroupLensPicker onChange={onAccessGroup} />}
+              {onClearGroup && <Button onClick={onClearGroup}>Clear the group</Button>}
+            </>
           }
         />
       )
