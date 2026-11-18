@@ -1875,7 +1875,7 @@ spells its own type with other separators or case
 id is rewritten to `product_category:rain-shell` before the check, the
 reply's edges to the old id follow it, and the pass report counts the
 rewritten ids as `facts_ids_canonicalised`. A node whose type is not an
-ontology type, or whose prefix names a different type, is still dropped.
+ontology type, or whose prefix is a different word, is still dropped.
 With the switch off the report has no `facts_ids_canonicalised` key and
 such a node is dropped as before.
 

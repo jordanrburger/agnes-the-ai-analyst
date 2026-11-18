@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Callable, Dict, List, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 NODE_TYPE_SOURCE = "ontology_node_type:"
 
@@ -132,7 +132,7 @@ def _canonical_id_prefix_on() -> bool:
 
 class _GateReport:
     @staticmethod
-    def start(report: Any, ontology_models: Any) -> None:
+    def start(report: Any, ontology_models: Optional[List[Dict[str, Any]]]) -> None:
         report.facts_dropped_off_ontology = 0
         report.facts_ids_canonicalised = 0
 
@@ -144,11 +144,11 @@ class _GateReport:
         report.facts_dropped_off_ontology += drop_off_ontology(result, vocabulary)
 
     @staticmethod
-    def render(report: Any) -> Dict[str, int]:
-        rendered = {"facts_dropped_off_ontology": report.facts_dropped_off_ontology}
+    def render(report: Any) -> Dict[str, Any]:
+        out: Dict[str, Any] = {"facts_dropped_off_ontology": report.facts_dropped_off_ontology}
         if report.facts_ids_canonicalised or _canonical_id_prefix_on():
-            rendered["facts_ids_canonicalised"] = report.facts_ids_canonicalised
-        return rendered
+            out["facts_ids_canonicalised"] = report.facts_ids_canonicalised
+        return out
 
 
-gate_report = _GateReport
+gate_report = _GateReport()
