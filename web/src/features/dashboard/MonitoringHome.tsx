@@ -18,7 +18,7 @@ import {
   type OverflowMenuItem,
   type StatusTone,
 } from '../../patterns'
-import { DeltaChip } from '../../patterns/DeltaChip'
+import { DeltaChip, type DeltaChipProps } from '../../patterns/DeltaChip'
 import { LandingList } from '../../patterns/LandingPage'
 import { MetricTile, type MetricStatus } from '../../patterns/MetricTile'
 import { ProseBlock } from '../../patterns/ProseView'
@@ -159,6 +159,9 @@ export interface DescribedFinding {
   nextStep?: string
   severity: string
   settled: boolean
+  value?: string
+  change?: DeltaChipProps
+  series?: number[]
 }
 
 const readable = (name: string) =>
@@ -572,6 +575,9 @@ export function MonitoringHome({
       const step = brief.data?.data
         .flatMap((set) => set.evaluation?.result?.assessments ?? [])
         .find((row) => row.indicator_id === finding.indicator_id)?.next_step
+      const observation = brief.data?.data
+        .flatMap((set) => set.evaluation?.result?.observations ?? [])
+        .find((row) => row.indicator_id === finding.indicator_id)
       return name
         ? {
             name,
@@ -579,6 +585,12 @@ export function MonitoringHome({
             nextStep: step?.trim() || undefined,
             severity: finding.severity,
             settled: !!(finding.acknowledged || finding.snoozed),
+            value:
+              typeof observation?.value === 'number'
+                ? formatValue(observation.value, observation.unit ?? null)
+                : undefined,
+            change: observation ? comparisons(observation).previous : undefined,
+            series: observation?.series?.map((point) => point.value),
           }
         : undefined
     },

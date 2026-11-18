@@ -1,4 +1,7 @@
+import { ButtonInline } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
+import { useState } from 'react'
+import { SidePanel } from '../../patterns/SidePanel'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { formatNumber } from '../../patterns/numberFormat'
 import { ProseInline } from '../../patterns/ProseInline'
@@ -19,7 +22,7 @@ import { RAIL_SESSIONS_KEY } from '../../chrome/history/RailHistory'
 import { agentResults, isResumableChat } from './model'
 import { isNewcomer } from './starters'
 import { useSettledHeight } from './lastShape'
-import { UP_NEXT_ID, plainTitle, triage } from './UpNext'
+import { START_ID, plainTitle, triage } from './UpNext'
 
 const NUMBERS_ANCHOR = '#home-numbers'
 
@@ -69,7 +72,7 @@ export function briefFacts({
     facts.push({
       id: 'needs',
       text: `${pluralize(needs, flagged.length > 0 ? 'other thing' : 'thing')} ${pluralWord(needs, 'needs', 'need')} you${first && flagged.length === 0 ? `, starting with ${first}` : ''}`,
-      href: linked ? `#${UP_NEXT_ID}` : undefined,
+      href: linked ? `#${START_ID}` : undefined,
     })
   else if (calm) facts.push({ id: 'needs', text: 'nothing needs you right now' })
   if (meeting) facts.push({ id: 'meeting', text: `${meeting.title} starts at ${meeting.at}` })
@@ -115,6 +118,7 @@ export function HomeBrief({
   brand?: string
 }) {
   const monitoring = useMonitoringHome()
+  const [reading, setReading] = useState(false)
   const pins = useQuery({ queryKey: PINS_KEY, queryFn: client.pins })
   const chats = useQuery({
     queryKey: RAIL_SESSIONS_KEY,
@@ -137,14 +141,13 @@ export function HomeBrief({
   if (!settled)
     return (
       <section
-        className="landing-stand"
+        className="landing-brief"
         aria-busy="true"
         aria-label="Where you stand"
         ref={stable.ref}
         style={stable.style}
       >
-        <p className="landing-stand__title">Where you stand</p>
-        <LoadingRows count={2} />
+        <LoadingRows count={1} />
       </section>
     )
   const list = pins.data?.pins ?? []
@@ -157,16 +160,10 @@ export function HomeBrief({
     })
   if (newcomer)
     return (
-      <section className="landing-stand" aria-labelledby="landing-stand-title" ref={stable.ref}>
-        <div className="landing-stand__head">
-          <AgentAvatar seed="agnes" kind="default" size={24} />
-          <h2 id="landing-stand-title" className="landing-stand__title">
-            Welcome to {brand}
-          </h2>
-        </div>
-        <p className="landing-stand__summary tw:m-0">
-          {brand} answers questions about your company’s data. Ask your first one below. Your
-          numbers, your agents’ work and what needs you will fill this page as you go.
+      <section className="landing-brief" aria-label="Welcome" ref={stable.ref}>
+        <p className="landing-brief__line">
+          Welcome to {brand}. Ask your first question about your company’s data below. Your numbers,
+          your agents’ work and what needs you will fill this page as you go.
         </p>
       </section>
     )
@@ -193,9 +190,24 @@ export function HomeBrief({
     meeting: next && start ? { title: next.title, at: clock(start) } : undefined,
     pinned: list.length,
     first: firstTitle(tiers.needs),
-    linked: sectionOn(layout, 'triage'),
+    linked: true,
   })
   const counts = standCounts(live.pins, (pin) => !!monitoring?.attention(pin))
+  const target: LineFact[] = []
+  const targetFacts = [
+    counts.offTarget > 0 && {
+      id: 'off',
+      text: `${formatNumber(counts.offTarget)} off target`,
+      href: NUMBERS_ANCHOR,
+    },
+    counts.closeToTarget > 0 && {
+      id: 'close',
+      text: `${formatNumber(counts.closeToTarget)} close to target`,
+      href: NUMBERS_ANCHOR,
+    },
+  ]
+  for (const fact of targetFacts) if (fact) target.push(fact)
+  const line = target.length && !flagged.length ? [...target, ...facts] : facts
   const chips = [
     counts.attention > 0 && {
       key: 'attention',
@@ -219,37 +231,59 @@ export function HomeBrief({
     },
   ].filter((chip): chip is { key: string; tone: string; text: string } => !!chip)
   const summary = monitoring?.summary
+  const checked = monitoring?.lastCheckedAt
   return (
-    <section className="landing-stand" aria-labelledby="landing-stand-title" ref={stable.ref}>
-      <div className="landing-stand__head">
-        <AgentAvatar seed="agnes" kind="default" size={24} />
-        <h2 id="landing-stand-title" className="landing-stand__title">
-          Where you stand
-        </h2>
-        {chips.length > 0 && (
-          <span className="landing-stand__chips">
-            {chips.map((chip) => (
-              <span key={chip.key} className="landing-stand__chip" data-tone={chip.tone}>
-                {chip.text}
-              </span>
-            ))}
-          </span>
-        )}
+    <section className="landing-brief" aria-label="Where you stand" ref={stable.ref}>
+      <div className="landing-brief__line">
+        <FactLine facts={line} label="Where you stand" />
       </div>
-      {summary && (
-        <div className="landing-stand__summary">
-          <ProseInline source={summary} />
-        </div>
-      )}
-      <FactLine
-        facts={monitoring?.summary ? facts.filter((fact) => fact.id !== 'numbers') : facts}
-        label="Today"
-      />
-      {monitoring?.lastCheckedAt && (
-        <p className="landing-stand__meta">
-          Agnes checked your numbers <Timestamp value={monitoring.lastCheckedAt} mode="relative" />
-          {summary ? '. This is Agnes’s read, not a verified figure.' : null}
+      {(checked || summary) && (
+        <p className="landing-brief__meta">
+          {checked && (
+            <span>
+              Agnes checked your numbers <Timestamp value={checked} mode="relative" />
+            </span>
+          )}
+          {summary && (
+            <ButtonInline color="link" onClick={() => setReading(true)}>
+              Read the brief
+            </ButtonInline>
+          )}
         </p>
+      )}
+      {summary && (
+        <SidePanel
+          open={reading}
+          onOpenChange={(open) => !open && setReading(false)}
+          title="Where you stand"
+          lead={<AgentAvatar seed="agnes" kind="default" size={28} />}
+          subtitle={
+            checked ? (
+              <>
+                Agnes checked your numbers{' '}
+                <Timestamp value={checked} mode="relative" focusable={false} />
+              </>
+            ) : undefined
+          }
+        >
+          <div className="tw:flex tw:flex-col tw:gap-4 tw:pt-4">
+            {chips.length > 0 && (
+              <span className="landing-stand__chips" data-inline="">
+                {chips.map((chip) => (
+                  <span key={chip.key} className="landing-stand__chip" data-tone={chip.tone}>
+                    {chip.text}
+                  </span>
+                ))}
+              </span>
+            )}
+            <div className="landing-stand__summary">
+              <ProseInline source={summary} />
+            </div>
+            <p className="landing-stand__meta tw:m-0">
+              This is Agnes’s read of your numbers, not a verified figure.
+            </p>
+          </div>
+        </SidePanel>
       )}
     </section>
   )

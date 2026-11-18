@@ -29,7 +29,7 @@ import { toast } from '../../patterns/toast'
 import { movedOrder, movedSentence, urgentSections, useUrgentDay, type MovedUp } from './urgent'
 import { ConnectGroupTile, NeedsYouCard, TasksCard, TodayCard } from './YourDay'
 import { DayPanelProvider } from './DayPanel'
-import { UpNext } from './UpNext'
+import { StartCards, Triage, UpNext } from './UpNext'
 import { DoneForYou } from './DoneForYou'
 import { connectionGroup, withFeed, withMentions, type DayGroup } from './dayModel'
 import { useNeedsYou } from './needsYouSource'
@@ -850,19 +850,7 @@ export function HomeColumn({
         onRetry={home.retrySchedules}
       />
     ) : null,
-    triage: on('triage') ? (
-      <UpNext
-        api={api}
-        isAdmin={isAdmin}
-        needs={home.needs.group}
-        meetings={dayGroups(summary, layout)[0]}
-        tasks={tasksGroup(summary)}
-        now={now}
-        onRetryNeeds={home.retryAgents}
-        onRetryMeetings={home.retryMeetings}
-        onRetryTasks={home.retryTasks}
-      />
-    ) : null,
+    triage: on('triage') ? <UpNext /> : null,
     pickup: on('pickup') ? <PickUp client={client} /> : null,
   }
   const items = columnOrder(layout).flatMap((key) => {
@@ -874,29 +862,42 @@ export function HomeColumn({
   ).map((key) => ({ key, label: sectionLabel(key) }))
   return (
     <DayPanelProvider client={client}>
-      {items.length > 0 || editing ? (
-        <LandingArrange
-          label="Home sections"
-          items={items}
-          editing={editing}
-          memory="home"
-          hidden={hidden}
-          onReorder={
-            onLayout
-              ? (keys) => onLayout(columnReordered(layout, keys as HomeSection[]))
-              : undefined
-          }
-          onHide={
-            onLayout
-              ? (key) =>
-                  onLayout(
-                    toggled(layout, `section:${key}`, false),
-                    `${sectionLabel(key as HomeSection)} hidden`,
-                  )
-              : undefined
-          }
-        />
-      ) : null}
+      <Triage
+        api={api}
+        isAdmin={isAdmin}
+        needs={home.needs.group}
+        meetings={dayGroups(summary, layout)[0]}
+        tasks={tasksGroup(summary)}
+        now={now}
+        onRetryNeeds={home.retryAgents}
+        onRetryMeetings={home.retryMeetings}
+        onRetryTasks={home.retryTasks}
+      >
+        {!editing && <StartCards />}
+        {items.length > 0 || editing ? (
+          <LandingArrange
+            label="Home sections"
+            items={items}
+            editing={editing}
+            memory="home"
+            hidden={hidden}
+            onReorder={
+              onLayout
+                ? (keys) => onLayout(columnReordered(layout, keys as HomeSection[]))
+                : undefined
+            }
+            onHide={
+              onLayout
+                ? (key) =>
+                    onLayout(
+                      toggled(layout, `section:${key}`, false),
+                      `${sectionLabel(key as HomeSection)} hidden`,
+                    )
+                : undefined
+            }
+          />
+        ) : null}
+      </Triage>
     </DayPanelProvider>
   )
 }

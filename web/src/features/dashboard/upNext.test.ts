@@ -136,11 +136,11 @@ describe('What a member can finish', () => {
 })
 
 describe('Column order', () => {
-  it('leads with numbers, then what needs you, Done for you and artifacts until moved, and keeps a moved order', () => {
+  it('leads with Done for you, then numbers, what needs you and artifacts until moved, and keeps a moved order', () => {
     expect(columnOrder({ sections: {}, today: {} })).toEqual([
+      'done',
       'numbers',
       'triage',
-      'done',
       'pickup',
     ])
     const moved = columnReordered({ sections: {}, today: {}, order: ['needs'] }, [

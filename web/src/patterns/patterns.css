@@ -5638,9 +5638,9 @@ button.resource-chip:active {
 .page-skeleton__home {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 24px;
   max-width: 880px;
-  margin: 24px auto 0;
+  margin: 44px auto 0;
 }
 
 .page-skeleton__home-head {
@@ -5658,12 +5658,9 @@ button.resource-chip:active {
 .page-skeleton__home-brief {
   display: flex;
   flex-direction: column;
-  justify-content: center;
-  gap: 10px;
-  height: 96px;
-  padding: 0 20px;
-  border-radius: var(--ds-radius-card);
-  background: color-mix(in srgb, var(--ds-ai-blue) 6%, var(--ds-surface-float, var(--ds-surface)));
+  gap: 8px;
+  margin-top: 8px;
+  width: min(560px, 80%);
 }
 
 .page-skeleton__home-ask {
@@ -5671,6 +5668,20 @@ button.resource-chip:active {
   border: 1px solid var(--ds-border);
   border-radius: 32px;
   background: var(--ds-surface);
+}
+
+.page-skeleton__home-chips {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  margin-top: -6px;
+}
+
+.page-skeleton__home-chip {
+  width: 200px;
+  height: 32px;
+  border: 1px solid var(--ds-border);
+  border-radius: 999px;
 }
 
 .page-skeleton__home-section {
@@ -5686,6 +5697,10 @@ button.resource-chip:active {
   gap: 16px;
 }
 
+.page-skeleton__home-tiles[data-cards] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
 .page-skeleton__home-tile {
   height: 150px;
   border: 1px solid var(--ds-border);
@@ -5694,7 +5709,8 @@ button.resource-chip:active {
 }
 
 @media (max-width: 600px) {
-  .page-skeleton__home-tiles {
+  .page-skeleton__home-tiles,
+  .page-skeleton__home-tiles[data-cards] {
     grid-template-columns: minmax(0, 1fr);
   }
 

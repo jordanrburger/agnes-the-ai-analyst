@@ -1,6 +1,6 @@
 import { Button, ButtonInline } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import { AppLink, ListRow, Timestamp } from '../../patterns'
 import { formatNumber } from '../../patterns/numberFormat'
@@ -22,11 +22,17 @@ import { LoadingRows, NeedItemRow } from './YourDay'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { TellSomeone, adminMessage } from './TellSomeone'
 import { useMonitoringHome, type DescribedFinding } from './MonitoringHome'
+import { DeltaChip } from '../../patterns/DeltaChip'
+import { Sparkline } from '../../patterns/Sparkline'
+import { askInChat } from '../../patterns/askHandoff'
+import { FactBadge } from './FactBadge'
+import { helpQuestion } from './YourDay'
 import { lastShape, useRememberShape, useSettledHeight } from './lastShape'
 
 export const NEEDS_SHOWN = 5
 export const COMING_SHOWN = 3
 export const UP_NEXT_ID = 'home-up-next'
+export const START_ID = 'home-start'
 
 export type Tier = 'needs' | 'coming' | 'info'
 
@@ -275,11 +281,11 @@ function FindingRow({
   )
 }
 
-function AgentMark({ agent }: { agent: AgentDay['agent'] }) {
+function AgentMark({ agent, size = 28 }: { agent: AgentDay['agent']; size?: number }) {
   return (
     <AgentAvatar
       seed={agent.id}
-      size={28}
+      size={size}
       kind={agent.is_default ? 'default' : 'named'}
       look={agent.avatar}
     />
@@ -569,13 +575,54 @@ function Drawer({
 }
 
 function focusNext(id: string) {
-  const marks = [...document.querySelectorAll<HTMLElement>(`#${UP_NEXT_ID} [data-need]`)]
+  const marks = [...document.querySelectorAll<HTMLElement>('[data-triage] [data-need]')]
   const index = marks.findIndex((mark) => mark.dataset.need === id)
+  if (index < 0) return
   const target = marks[index + 1] ?? marks[index - 1]
-  target?.parentElement?.querySelector<HTMLElement>('.list-row__main')?.focus()
+  target?.parentElement
+    ?.querySelector<HTMLElement>('.list-row__main, .start-card button, .start-card a')
+    ?.focus()
 }
 
-export function UpNext({
+export const START_SHOWN = 4
+
+const sentence = (text: string) => (/[.!?]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`)
+
+interface TriageState {
+  now: Date
+  isAdmin: boolean
+  pending: boolean
+  asked: DayItem[]
+  coming: DayItem[]
+  upkeep: { key: string; label: string; href: string }[]
+  quietTasks: DayItem[]
+  stuck: AgentDay[]
+  needsFailed: boolean
+  comingFailed: boolean
+  needs: DayGroup & { agentsFailed?: boolean }
+  meetings?: DayGroup
+  tasks?: DayGroup
+  onRetryNeeds?: () => void
+  onRetryMeetings?: () => void
+  onRetryTasks?: () => void
+  resolve: InboxResolve
+  open: (day: InboxDay) => void
+  onFinding: (findingId: string, draft?: boolean) => void
+  onAskAdmin: (item: AgentDay) => void
+  rows: (items: DayItem[], label: string, answerHere: boolean) => ReactNode
+  showDrawer: (tier: Tier, start?: number) => void
+  onPage: boolean
+}
+
+const TriageContext = createContext<TriageState | null>(null)
+
+function useTriage(): TriageState {
+  const state = useContext(TriageContext)
+  if (!state) throw new Error('Start here and Needs you need a Triage around them')
+  return state
+}
+
+export function Triage({
   api,
   isAdmin = true,
   needs,
@@ -585,6 +632,7 @@ export function UpNext({
   onRetryNeeds,
   onRetryMeetings,
   onRetryTasks,
+  children,
 }: {
   api: ApiClient
   isAdmin?: boolean
@@ -595,6 +643,7 @@ export function UpNext({
   onRetryNeeds?: () => void
   onRetryMeetings?: () => void
   onRetryTasks?: () => void
+  children: ReactNode
 }) {
   const [drawer, setDrawer] = useState<Tier | null>(null)
   const [from, setFrom] = useState(0)
@@ -626,15 +675,20 @@ export function UpNext({
   const opened = picked && !resolve.leaving.has(picked.item.id) ? picked : null
   const asked = live(tiers.needs)
   const coming = live(tiers.coming)
-  const upkeep = upkeepLinks(tiers.info.filter(isWorkspaceItem))
   const open = (day: InboxDay) => {
     setDrawer(null)
     const findingId = day.item.kind === 'monitoring_finding' ? day.item.target_id : null
     if (findingId && monitoring) monitoring.openFinding(findingId)
     else setPicked(day)
   }
-  const pending =
-    needs.state === 'loading' || tasks?.state === 'loading' || meetings?.state === 'loading'
+  const onFinding = (findingId: string, draft?: boolean) => {
+    setDrawer(null)
+    monitoring?.openFinding(findingId, draft)
+  }
+  const onAskAdmin = (item: AgentDay) => {
+    setDrawer(null)
+    setAsking(item)
+  }
   const rows = (items: DayItem[], label: string, answerHere: boolean) => (
     <Rows
       items={items}
@@ -642,55 +696,332 @@ export function UpNext({
       label={label}
       resolve={resolve}
       onOpen={open}
-      onFinding={(findingId, draft) => {
-        setDrawer(null)
-        monitoring?.openFinding(findingId, draft)
-      }}
+      onFinding={onFinding}
       answerHere={answerHere}
       isAdmin={isAdmin}
-      onAskAdmin={(item) => {
-        setDrawer(null)
-        setAsking(item)
-      }}
+      onAskAdmin={onAskAdmin}
     />
   )
-  const onPage = !opened && !drawer
-  const extra = asked.slice(NEEDS_SHOWN)
   const showDrawer = (tier: Tier, start = 0) => {
     setFrom(start)
     setDrawer(tier)
   }
+  const state: TriageState = {
+    now,
+    isAdmin,
+    pending:
+      needs.state === 'loading' || tasks?.state === 'loading' || meetings?.state === 'loading',
+    asked,
+    coming,
+    upkeep: upkeepLinks(tiers.info.filter(isWorkspaceItem)),
+    quietTasks: tiers.info.filter((item) => item.kind === 'task'),
+    stuck: tiers.info.filter((item): item is AgentDay => item.kind === 'agent'),
+    needsFailed: needs.state === 'error' || !!needs.agentsFailed,
+    comingFailed: meetings?.state === 'error' || tasks?.state === 'error',
+    needs,
+    meetings,
+    tasks,
+    onRetryNeeds,
+    onRetryMeetings,
+    onRetryTasks,
+    resolve,
+    open,
+    onFinding,
+    onAskAdmin,
+    rows,
+    showDrawer,
+    onPage: !opened && !drawer,
+  }
+  return (
+    <TriageContext.Provider value={state}>
+      {children}
+      <Drawer
+        open={drawer === 'needs'}
+        onClose={() => setDrawer(null)}
+        title="Needs you"
+        count={asked.length}
+        from={from}
+      >
+        {rows(asked, 'Everything that needs you', !opened)}
+      </Drawer>
+      <Drawer
+        open={drawer === 'coming'}
+        onClose={() => setDrawer(null)}
+        title="Coming up"
+        count={coming.length}
+      >
+        {rows(coming, 'Everything coming up', !opened)}
+      </Drawer>
+      <NeedPanel api={api} day={opened} resolve={resolve} onClose={() => setPicked(null)} />
+      <SidePanel
+        open={!!asking}
+        onOpenChange={(next) => !next && setAsking(null)}
+        title={asking ? `Ask an admin about ${asking.title}` : ''}
+        lead={asking ? <AgentMark agent={asking.agent} /> : undefined}
+        subtitle={asking?.context}
+      >
+        {asking && (
+          <div className="tw:pt-4">
+            <TellSomeone
+              key={asking.id}
+              startOpen
+              name={asking.title}
+              message={adminMessage(asking.title, asking.context ?? 'it needs an admin')}
+              whoHint="Your workspace admin, by name or Slack channel"
+              about={`agent ${asking.agent.id}`}
+              onCancel={() => setAsking(null)}
+            />
+          </div>
+        )}
+      </SidePanel>
+    </TriageContext.Provider>
+  )
+}
+
+function StartCard({ item }: { item: DayItem }) {
+  const triageState = useTriage()
+  const monitoring = useMonitoringHome()
+  const { resolve, open, onFinding, onAskAdmin, isAdmin, now } = triageState
+  if (item.kind === 'inbox') {
+    const findingId = item.item.kind === 'monitoring_finding' ? item.item.target_id : null
+    const finding = findingId ? monitoring?.describeFinding(findingId) : undefined
+    if (findingId && finding)
+      return (
+        <article className="start-card">
+          <p className="start-card__kind">
+            <span className="start-card__dot" data-tone="bad" aria-hidden="true" />
+            Number needs attention
+          </p>
+          <div className="start-card__figure">
+            {finding.value && <span className="start-card__value">{finding.value}</span>}
+            {finding.change && <DeltaChip {...finding.change} tone="neutral" />}
+            <span className="start-card__name">{finding.name}</span>
+          </div>
+          {finding.series && finding.series.length > 1 && (
+            <Sparkline values={finding.series} className="start-card__spark" />
+          )}
+          <p className="start-card__body">
+            {sentence(finding.headline)}
+            {finding.nextStep ? ` Next: ${sentence(finding.nextStep)}` : ''}
+          </p>
+          <div className="start-card__actions">
+            <Button
+              variant="primary"
+              size="small"
+              aria-label={`Draft a message about ${finding.name}`}
+              onClick={() => onFinding(findingId, true)}
+            >
+              Draft a message
+            </Button>
+            <Button variant="invisible" size="small" onClick={() => onFinding(findingId)}>
+              Open
+            </Button>
+          </div>
+        </article>
+      )
+    const inline = inlineKind(item.item)
+    return (
+      <ResolveRow leaving={resolve.leaving.has(item.item.id)}>
+        <span data-need={item.item.id} hidden />
+        <article className="start-card">
+          <p className="start-card__kind">
+            <InboxMark kind={item.item.kind} targetType={item.item.target_type} size={20} />
+            {kindLabel(item.item)}
+          </p>
+          <p className="start-card__title">{item.title}</p>
+          {(item.context ?? whyLine(item)) !== kindLabel(item.item) && (
+            <p className="start-card__body">{item.context ?? whyLine(item)}</p>
+          )}
+          <div className="start-card__actions">
+            {inline ? (
+              <NotificationResolve item={item.item} resolve={resolve} lead />
+            ) : (
+              <Button variant="primary" size="small" onClick={() => open(item)}>
+                {item.action.label}
+              </Button>
+            )}
+            {inline && (
+              <Button variant="invisible" size="small" onClick={() => open(item)}>
+                Details
+              </Button>
+            )}
+          </div>
+          {resolve.answering === item.item.id && triageState.onPage && (
+            <InlineAnswer
+              label={`Answer: ${item.title}`}
+              busy={resolve.busy.has(item.item.id)}
+              onSend={(text) => resolve.answer(item.item, text)}
+              onCancel={() => resolve.setAnswering(null)}
+            />
+          )}
+        </article>
+      </ResolveRow>
+    )
+  }
+  if (item.kind === 'agent') {
+    const agentHref = `/agents?open=${encodeURIComponent(item.agent.id)}`
+    return (
+      <article className="start-card">
+        <p className="start-card__kind">
+          <AgentMark agent={item.agent} size={20} />
+          {item.title}
+        </p>
+        <p className="start-card__title">{item.context || 'Needs you'}</p>
+        <div className="start-card__actions">
+          {adminOnly(item, isAdmin) ? (
+            <Button variant="primary" size="small" onClick={() => onAskAdmin(item)}>
+              Ask an admin
+            </Button>
+          ) : (
+            <Button asChild variant="primary" size="small">
+              <AppLink href={item.action.href}>{item.action.label}</AppLink>
+            </Button>
+          )}
+          {item.action.href !== agentHref && (
+            <Button asChild variant="invisible" size="small">
+              <AppLink href={agentHref}>Open agent</AppLink>
+            </Button>
+          )}
+        </div>
+      </article>
+    )
+  }
+  if (item.kind === 'task') {
+    const fact = taskFact(item, now)
+    return (
+      <article className="start-card">
+        <p className="start-card__kind">
+          {fact && <FactBadge fact={fact} />}
+          {['Task', item.key].filter(Boolean).join(' · ')}
+        </p>
+        <p className="start-card__title">{item.title}</p>
+        <div className="start-card__actions">
+          <Button
+            variant="primary"
+            size="small"
+            onClick={() => void askInChat(helpQuestion(item), [], item.about)}
+          >
+            Help me
+          </Button>
+          <Button asChild variant="invisible" size="small">
+            <AppLink href={item.action.href} external>
+              Open in Linear
+            </AppLink>
+          </Button>
+        </div>
+      </article>
+    )
+  }
+  return null
+}
+
+export function StartCards() {
+  const { pending, asked, needsFailed, showDrawer } = useTriage()
+  const cards = asked
+    .filter((item) => item.kind === 'inbox' || item.kind === 'agent' || item.kind === 'task')
+    .slice(0, START_SHOWN)
+  useRememberShape('start', pending ? undefined : cards.length)
+  const stable = useSettledHeight<HTMLDivElement>('start', !pending)
+  const remembered = lastShape('start')
+  return (
+    <div ref={stable.ref} style={stable.style} data-triage="">
+      <LandingSection
+        id={START_ID}
+        title="Start here"
+        aside={
+          asked.length > START_SHOWN ? (
+            <ButtonInline color="link" onClick={() => showDrawer('needs')}>
+              See all {formatNumber(asked.length)}
+            </ButtonInline>
+          ) : undefined
+        }
+        quietPending={pending && remembered === 0}
+        quiet={
+          !pending && cards.length === 0 && !needsFailed
+            ? 'You’re clear. Nothing needs you right now.'
+            : undefined
+        }
+      >
+        {pending ? (
+          remembered === 0 ? null : (
+            <div className="start-cards" aria-busy="true" aria-label="Loading">
+              {Array.from({ length: remembered ?? START_SHOWN }, (_, index) => (
+                <div key={index} className="start-cards__item">
+                  <div className="start-card start-card--pending" />
+                </div>
+              ))}
+            </div>
+          )
+        ) : (
+          cards.length > 0 && (
+            <div className="start-cards" role="list" aria-label="Start here">
+              {cards.map((item) => (
+                <div role="listitem" key={item.id} className="start-cards__item">
+                  <StartCard item={item} />
+                </div>
+              ))}
+            </div>
+          )
+        )}
+      </LandingSection>
+    </div>
+  )
+}
+
+export function UpNext() {
+  const {
+    now,
+    pending,
+    asked,
+    coming,
+    upkeep,
+    quietTasks,
+    stuck,
+    needsFailed,
+    comingFailed,
+    needs,
+    meetings,
+    tasks,
+    onRetryNeeds,
+    onRetryMeetings,
+    onRetryTasks,
+    rows,
+    showDrawer,
+    onPage,
+  } = useTriage()
+  const shown = new Set(
+    asked
+      .filter((item) => item.kind === 'inbox' || item.kind === 'agent' || item.kind === 'task')
+      .slice(0, START_SHOWN)
+      .map((item) => item.id),
+  )
+  const rest = asked.filter((item) => !shown.has(item.id))
+  const extra = rest.slice(NEEDS_SHOWN)
   const seeAll = (tier: Tier) => (
     <ButtonInline color="link" onClick={() => showDrawer(tier)}>
       See all
     </ButtonInline>
   )
-  const quietTasks = tiers.info.filter((item) => item.kind === 'task')
-  const stuck = tiers.info.filter((item): item is AgentDay => item.kind === 'agent')
   const infoCount = upkeep.length + quietTasks.length + stuck.length
-  useRememberShape('needs', pending ? undefined : Math.min(asked.length, NEEDS_SHOWN))
+  useRememberShape('needs', pending ? undefined : Math.min(rest.length, NEEDS_SHOWN))
   useRememberShape('coming', pending ? undefined : Math.min(coming.length, COMING_SHOWN))
   useRememberShape('info', pending ? undefined : infoCount)
   const loading = (section: string, fallback: number) => {
-    const rows = lastShape(section) ?? fallback
-    return rows > 0 ? <LoadingRows count={rows} /> : undefined
+    const count = lastShape(section) ?? fallback
+    return count > 0 ? <LoadingRows count={count} /> : undefined
   }
   const quietLoading = (section: string) => pending && lastShape(section) === 0
-  const needsFailed = needs.state === 'error' || !!needs.agentsFailed
   const stable = useSettledHeight<HTMLDivElement>('triage', !pending)
-  const comingFailed = meetings?.state === 'error' || tasks?.state === 'error'
   return (
-    <div className="up-next-tiers" ref={stable.ref} style={stable.style}>
+    <div className="up-next-tiers" data-triage="" ref={stable.ref} style={stable.style}>
       <LandingSection
         id={UP_NEXT_ID}
         title="Needs you"
-        count={pending ? undefined : asked.length}
-        aside={asked.length > NEEDS_SHOWN ? seeAll('needs') : undefined}
+        count={pending || rest.length === 0 ? undefined : rest.length}
+        aside={rest.length > NEEDS_SHOWN ? seeAll('needs') : undefined}
         quietPending={quietLoading('needs')}
         quiet={
-          !pending && asked.length === 0 && !needsFailed
-            ? 'You’re clear. Nothing needs you right now.'
-            : undefined
+          !pending && rest.length === 0 && !needsFailed ? 'Nothing else needs you.' : undefined
         }
       >
         {needs.state === 'error' && (
@@ -700,15 +1031,15 @@ export function UpNext({
           <SectionFailed title="Your agents couldn’t be loaded" onRetry={onRetryNeeds} />
         )}
         {pending
-          ? loading('needs', 4)
-          : asked.length > 0 && (
+          ? loading('needs', 3)
+          : rest.length > 0 && (
               <>
-                {rows(asked.slice(0, NEEDS_SHOWN), 'Needs you', onPage)}
+                {rows(rest.slice(0, NEEDS_SHOWN), 'Needs you', onPage)}
                 {extra.length > 0 && (
                   <ButtonInline
                     color="link"
                     className="up-next__more"
-                    onClick={() => showDrawer('needs', NEEDS_SHOWN)}
+                    onClick={() => showDrawer('needs', START_SHOWN + NEEDS_SHOWN)}
                   >
                     Show {formatNumber(extra.length)} more
                   </ButtonInline>
@@ -771,45 +1102,6 @@ export function UpNext({
               </LandingList>
             )}
       </LandingSection>
-      <Drawer
-        open={drawer === 'needs'}
-        onClose={() => setDrawer(null)}
-        title="Needs you"
-        count={asked.length}
-        from={from}
-      >
-        {rows(asked, 'Everything that needs you', !opened)}
-      </Drawer>
-      <Drawer
-        open={drawer === 'coming'}
-        onClose={() => setDrawer(null)}
-        title="Coming up"
-        count={coming.length}
-      >
-        {rows(coming, 'Everything coming up', !opened)}
-      </Drawer>
-      <NeedPanel api={api} day={opened} resolve={resolve} onClose={() => setPicked(null)} />
-      <SidePanel
-        open={!!asking}
-        onOpenChange={(next) => !next && setAsking(null)}
-        title={asking ? `Ask an admin about ${asking.title}` : ''}
-        lead={asking ? <AgentMark agent={asking.agent} /> : undefined}
-        subtitle={asking?.context}
-      >
-        {asking && (
-          <div className="tw:pt-4">
-            <TellSomeone
-              key={asking.id}
-              startOpen
-              name={asking.title}
-              message={adminMessage(asking.title, asking.context ?? 'it needs an admin')}
-              whoHint="Your workspace admin, by name or Slack channel"
-              about={`agent ${asking.agent.id}`}
-              onCancel={() => setAsking(null)}
-            />
-          </div>
-        )}
-      </SidePanel>
     </div>
   )
 }
