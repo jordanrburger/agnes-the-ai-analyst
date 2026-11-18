@@ -140,6 +140,7 @@ def sections_for(body: LlmProvisionBody) -> dict[str, dict[str, Any]]:
         sections["instance"] = {"slug": body.instance_slug}
     if body.request_labels is not None:
         ai_vertex["request_labels"] = dict(body.request_labels)
+    if body.request_labels is not None or body.instance_slug is not None:
         sections["features"] = {LABELS_SWITCH_KEY: True}
     return sections
 

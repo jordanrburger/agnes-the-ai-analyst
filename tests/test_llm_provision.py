@@ -105,4 +105,18 @@ def test_request_labels_turn_on_the_label_switch(client):
     assert _post(client, {**BODY, "instance_slug": "llm-test-b"}).json()["changed"] is True
     reset_cache()
     assert get_value("instance", "slug") == "llm-test-b"
-    assert _post(client, {**BODY, "instance_slug": "llm-test-b"}).json()["changed"] is False
+    fleet = {**BODY, "instance_slug": "llm-test-b", "request_labels": {}}
+    assert _post(client, fleet).json() == {"changed": False, "restart_required": False}
+
+
+def test_instance_slug_alone_turns_the_label_switch_on(client):
+    assert _post(client, {**BODY, "instance_slug": "llm-test-a"}).json()["changed"] is True
+    reset_cache()
+    assert get_value("instance", "slug") == "llm-test-a"
+    assert get_value("features", "vertex_request_labels") is True
+    assert get_value("ai", "vertex", "request_labels") is None
+    for body in (
+        {**BODY, "instance_slug": "llm-test-a"},
+        {**BODY, "instance_slug": "llm-test-a", "request_labels": {}},
+    ):
+        assert _post(client, body).json() == {"changed": False, "restart_required": False}
