@@ -4,5 +4,5 @@
   you run it in (written as `AGNES_TELEMETRY=on` into that folder's `.claude/settings.local.json`), or for every
   session with `--everywhere`. In the default mode, `agnes telemetry off` keeps one folder out. `agnes telemetry
   status` shows whether sessions started in the current folder are sent. A person whose group must send session
-  telemetry stays in the default mode, and Codex, which has no per-folder switch, is not set up in opt-in mode.
+  telemetry keeps sending from every folder (`AGNES_TELEMETRY` is ignored for them), and Codex, which has no per-folder switch, is not set up in opt-in mode.
   Off: nothing changes. See [Sending your Claude Code and Codex sessions](/documentation/session-telemetry).

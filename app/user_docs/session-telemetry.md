@@ -98,8 +98,9 @@ run it from are sent. A change applies to sessions you start after it.
 
 Limits:
 
-- **If your group must send session telemetry,** the default mode stays: every
-  session is sent.
+- **If your group must send session telemetry,** every session is sent from
+  every folder: opt-in is not available, `AGNES_TELEMETRY` is ignored, and
+  `agnes telemetry on` / `off` refuse.
 - **Codex has no per-folder switch.** In opt-in mode Codex sessions are not
   sent; `agnes telemetry enable --mode always` sends every Codex and Claude Code
   session again.

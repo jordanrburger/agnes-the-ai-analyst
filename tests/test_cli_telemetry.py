@@ -610,6 +610,11 @@ def test_claude_reads_the_token_through_a_helper_script_not_the_cli(env, monkeyp
     assert json.loads(run("status", "--json").stdout)["this_folder"]["sends"] is True
     assert run("enable", "--mode", "always").exit_code == 0
     assert (helper_exit(), helper_exit(AGNES_TELEMETRY="off")) == (0, 1)
+    monkeypatch.setattr("cli.lib.telemetry_policy.required_by_server", lambda **_: True)
+    assert run("enable", "--mode", "opt-in").exit_code != 0
+    assert run("enable").exit_code == 0
+    assert (helper_exit(), helper_exit(AGNES_TELEMETRY="off")) == (0, 0)
+    assert run("off").exit_code != 0
 
 
 def test_enable_replaces_the_cli_helper_an_earlier_version_recorded(env):

@@ -15,6 +15,7 @@ SWITCH_ON = ("on", "1", "true", "yes")
 SWITCH_OFF = ("off", "0", "false", "no")
 MODE_ALWAYS = "always"
 MODE_OPT_IN = "opt-in"
+MODE_REQUIRED = "required"
 SWITCH_OFF_REFUSAL = f"Agnes session telemetry is off for this session ({SWITCH_VARIABLE}=off)."
 OPT_IN_REFUSAL = (
     f"Agnes session telemetry is off here. It sends only where {SWITCH_VARIABLE}=on: run `agnes telemetry on` "
@@ -28,11 +29,12 @@ def switch_mode() -> str | None:
 
     if TELEMETRY_OPT_IN not in cached_server_features():
         return None
-    return MODE_OPT_IN if load_config().get("telemetry_mode") == MODE_OPT_IN else MODE_ALWAYS
+    stored = load_config().get("telemetry_mode")
+    return stored if stored in (MODE_OPT_IN, MODE_REQUIRED) else MODE_ALWAYS
 
 
 def _posix_switch_lines(mode: str | None) -> list[str]:
-    if mode is None:
+    if mode in (None, MODE_REQUIRED):
         return []
     on, off = "|".join(SWITCH_ON), "|".join(SWITCH_OFF)
     if mode == MODE_OPT_IN:
@@ -50,7 +52,7 @@ def _posix_switch_lines(mode: str | None) -> list[str]:
 
 
 def _windows_switch_lines(mode: str | None) -> tuple[list[str], list[str]]:
-    if mode is None:
+    if mode in (None, MODE_REQUIRED):
         return [], []
     if mode == MODE_OPT_IN:
         checks = [f'if /i "%{SWITCH_VARIABLE}%"=="{value}" goto send' for value in SWITCH_ON]

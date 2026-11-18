@@ -890,18 +890,24 @@ def _step_telemetry(*, report: list[dict]) -> None:
     from cli.lib.telemetry_policy import required_in, server_policy
     from cli.profile import is_default
 
+    from cli.lib.server_features import TELEMETRY_OPT_IN, cached_server_features
+
     cfg = load_config()
     policy = server_policy()
     required = required_in(policy)
-    if required is True and cfg.get("telemetry_mode") == "opt-in":
-        save_config({"telemetry_mode": "always"})
+    choosable = TELEMETRY_OPT_IN in cached_server_features()
+    if choosable and required is True and cfg.get("telemetry_mode") != "required":
+        save_config({"telemetry_mode": "required"})
         report.append(
             {
                 "stage": "telemetry-mode",
                 "status": "ok",
-                "detail": "your group must send session telemetry, so opt-in mode was switched back to always",
+                "detail": "your group must send session telemetry, so it is sent from every folder and "
+                "AGNES_TELEMETRY is ignored",
             }
         )
+    elif choosable and required is False and cfg.get("telemetry_mode") == "required":
+        save_config({"telemetry_mode": "always"})
     if not cfg.get("telemetry_enabled"):
         if required is True:
             _enable_required_telemetry(report)

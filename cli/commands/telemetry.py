@@ -182,29 +182,36 @@ MODES = ("always", "opt-in")
 
 
 def _apply_mode(mode: str | None, *, as_json: bool | None) -> None:
-    from cli.config import save_config
+    from cli.config import load_config, save_config
     from cli.lib.server_features import TELEMETRY_OPT_IN, refresh_server_features
     from cli.lib.telemetry_policy import required_by_server
 
-    if mode is None:
-        return
-    if mode not in MODES:
+    if mode is not None and mode not in MODES:
         _fail(f"unknown mode '{mode}' (known: {', '.join(MODES)})", as_json=as_json, stage="mode")
-    if mode == "opt-in":
-        if TELEMETRY_OPT_IN not in refresh_server_features():
+    if TELEMETRY_OPT_IN not in refresh_server_features():
+        if mode == "opt-in":
             _fail(
                 "this server does not let you choose where telemetry is sent; ask an admin to turn on the "
                 "telemetry_opt_in switch",
                 as_json=as_json,
                 stage="mode",
             )
-        if required_by_server() is True:
+        if mode is not None:
+            save_config({"telemetry_mode": mode})
+        return
+    if required_by_server() is True:
+        if mode == "opt-in":
             _fail(
                 "your group must send session telemetry, so it stays on everywhere; --mode opt-in is not available",
                 as_json=as_json,
                 stage="mode",
             )
-    save_config({"telemetry_mode": mode})
+        save_config({"telemetry_mode": "required"})
+        return
+    if mode is not None:
+        save_config({"telemetry_mode": mode})
+    elif load_config().get("telemetry_mode") == "required":
+        save_config({"telemetry_mode": "always"})
 
 
 def enable_telemetry(
@@ -410,6 +417,14 @@ def _switch(value: str, *, everywhere: bool, as_json: bool) -> None:
             as_json=as_json,
             stage="switch",
         )
+    from cli.lib.telemetry_token import MODE_REQUIRED, switch_mode
+
+    if switch_mode() == MODE_REQUIRED:
+        _fail(
+            "your group must send session telemetry, so it is sent from every folder and cannot be switched here",
+            as_json=as_json,
+            stage="switch",
+        )
     path = telemetry_switch.user_settings_file() if everywhere else telemetry_switch.folder_settings_path(Path.cwd())
     status = telemetry_switch.write_value(path, value)
     if status == "skipped_malformed":
@@ -556,7 +571,12 @@ def status(as_json: bool = typer.Option(False, "--json", help="Emit a single JSO
     mode = telemetry_token.switch_mode()
     if mode is not None:
         here, source = telemetry_switch.effective_for(Path.cwd())
-        sends_here = here == "on" if mode == telemetry_token.MODE_OPT_IN else here != "off"
+        if mode == telemetry_token.MODE_REQUIRED:
+            sends_here = True
+        elif mode == telemetry_token.MODE_OPT_IN:
+            sends_here = here == "on"
+        else:
+            sends_here = here != "off"
         info["mode"] = mode
         info["this_folder"] = {"switch": here, "set_in": source or None, "sends": sends_here}
     export_policy = _export_policy()
@@ -576,6 +596,8 @@ def status(as_json: bool = typer.Option(False, "--json", help="Emit a single JSO
     if "mode" in info:
         folder = info["this_folder"]
         where = f" ({folder['switch']} in {folder['set_in']})" if folder["set_in"] else ""
+        if info["mode"] == "required":
+            where = ", because your group must send session telemetry"
         typer.echo(
             f"mode: {info['mode']} — sessions started in this folder are "
             f"{'sent' if folder['sends'] else 'not sent'}{where}"
