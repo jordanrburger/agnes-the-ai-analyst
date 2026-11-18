@@ -25,7 +25,7 @@ import typer
 from cli.client import api_get
 from cli.config import get_token, load_config, save_config
 from cli.error_render import render_error
-from cli.lib.launcher_quote import quote_launcher
+from cli.lib.launcher_quote import quote_launcher, unquote_launcher
 from cli.lib.user_scope import (
     global_context_hook_cmd,
     global_update_hook_cmd,
@@ -353,7 +353,7 @@ def _recorded_http_launcher() -> str | None:
     launcher = helper.removesuffix(suffix)
     if _profile() == "default" and "--profile" in launcher:
         return None
-    return launcher.strip("\"'")
+    return unquote_launcher(launcher)
 
 
 def _recorded_http_mcp_is_ours() -> bool:

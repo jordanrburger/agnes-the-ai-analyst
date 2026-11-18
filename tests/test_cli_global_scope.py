@@ -1617,6 +1617,23 @@ def test_http_helper_quotes_the_launcher_per_platform(monkeypatch, env, platform
     assert _payload_helper(monkeypatch, platform, binary) == expected
 
 
+@pytest.mark.parametrize(
+    ("platform", "binary"),
+    [
+        ("win32", r"C:\Users\my user\bin\agnes.EXE"),
+        ("linux", "/opt/my bin/agnes"),
+        ("linux", "/opt/O'Brien/bin/agnes"),
+    ],
+)
+def test_the_recorded_http_launcher_round_trips_its_quoting(monkeypatch, env, tmp_path, platform, binary):
+    helper = _payload_helper(monkeypatch, platform, binary)
+    claude_json = tmp_path / "claude.json"
+    claude_json.write_text(json.dumps({"mcpServers": {"agnes_server": {"headersHelper": helper}}}))
+    monkeypatch.setattr("cli.lib.session_paths.claude_json_path", lambda: claude_json)
+    monkeypatch.setattr("cli.lib.launcher_quote.sys.platform", platform)
+    assert gs_module._recorded_http_launcher() == binary
+
+
 def test_windows_quoted_http_helper_is_still_recognised_as_ours(monkeypatch, env, tmp_path):
     helper = _payload_helper(monkeypatch, "win32", r"C:\Users\my user\bin\agnes.EXE")
     claude_json = tmp_path / "claude.json"
