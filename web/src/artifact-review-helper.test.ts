@@ -149,6 +149,28 @@ describe('artifact review helper highlights', () => {
     send([])
     expect(document.querySelector('#d')!.innerHTML).toBe(authored)
   })
+
+  it('marks the chosen comment and fades the others until the choice is cleared', () => {
+    loadWithAnchors('<p>Revenue grew while costs fell</p>', [
+      { tid: 't1', exact: 'Revenue' },
+      { tid: 't2', exact: 'costs' },
+    ])
+    const choose = (tid: string) =>
+      window.dispatchEvent(new MessageEvent('message', { data: { type: 'pub-active', tid } }))
+    const root = document.documentElement
+    choose('t2')
+    expect(root.classList.contains('pub-focus')).toBe(true)
+    expect(
+      document.querySelector('mark[data-pub-tid="t2"]')!.classList.contains('pub-active'),
+    ).toBe(true)
+    expect(
+      document.querySelector('mark[data-pub-tid="t1"]')!.classList.contains('pub-active'),
+    ).toBe(false)
+    choose('')
+    expect(root.classList.contains('pub-focus')).toBe(false)
+    choose('missing')
+    expect(root.classList.contains('pub-focus')).toBe(false)
+  })
 })
 
 type Box = { top: number; bottom: number; left?: number; right?: number }
@@ -243,7 +265,7 @@ describe('artifact review helper reveal', () => {
   it('scrolls to a passage clipped by a scrolling box inside the page', () => {
     const { scroll } = revealWith(
       [{ top: 400, bottom: 420 }],
-      (html) => `<div id="box" style="overflow:auto">${html}</div>`,
+      (html) => `<div id="box" style="overflow-x:auto;overflow-y:auto">${html}</div>`,
       () =>
         stubBox(document.querySelector<HTMLElement>('#box')!, {
           top: 0,

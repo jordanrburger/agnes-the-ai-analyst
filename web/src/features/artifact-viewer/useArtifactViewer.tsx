@@ -810,8 +810,8 @@ export function useArtifactViewer(
     setPassage(null)
   }, [askedPage, setPassage])
   useEffect(() => {
-    postToFrame({ type: 'pub-active', tid: comments.active ?? '' })
-  }, [comments.active])
+    postToFrame({ type: 'pub-active', tid: panel === 'comments' ? (comments.active ?? '') : '' })
+  }, [comments.active, panel])
   useEffect(() => {
     setPassage(null)
   }, [showing, setPassage])
