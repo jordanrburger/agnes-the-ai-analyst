@@ -2635,8 +2635,6 @@ def test_body_dispatch_holds_immutable_runner_reference_only_until_bytes_are_con
 
 @pytest.mark.parametrize("writer", ["auto_title", "event_loop"])
 def test_session_write_during_body_dispatch_cannot_stall_the_routed_call(routing_app, monkeypatch, writer):
-    import time
-
     from app.chat import auto_title, copilot_routing
 
     app, session, _, engine = routing_app
@@ -2687,22 +2685,20 @@ def test_session_write_during_body_dispatch_cannot_stall_the_routed_call(routing
         async with httpx.AsyncClient(transport=WriterTransport()) as upstream:
             monkeypatch.setattr(broker, "_upstream_client", lambda: upstream)
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
-                started = time.monotonic()
-                response = await client.post(
-                    "/api/broker/anthropic/v1/messages",
-                    json=_body(),
-                    headers={
-                        "authorization": "Bearer " + ticket,
-                        "X-Agnes-Copilot-Tier": "heavy",
-                        "X-Agnes-Copilot-Reason": "verification",
-                    },
-                )
-                elapsed = time.monotonic() - started
-                await asyncio.gather(*titling)
-        return response, elapsed
+                async with asyncio.timeout(5):
+                    response = await client.post(
+                        "/api/broker/anthropic/v1/messages",
+                        json=_body(),
+                        headers={
+                            "authorization": "Bearer " + ticket,
+                            "X-Agnes-Copilot-Tier": "heavy",
+                            "X-Agnes-Copilot-Reason": "verification",
+                        },
+                    )
+                    await asyncio.gather(*titling)
+        return response
 
-    response, elapsed = asyncio.run(run())
-    assert elapsed < 5
+    response = asyncio.run(run())
     assert response.status_code == 200, response.text
     if writer == "auto_title":
         assert chat_session_repo().get_session(session.id).title == "Greeting"
