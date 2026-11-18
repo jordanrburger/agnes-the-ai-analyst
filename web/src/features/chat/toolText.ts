@@ -212,11 +212,46 @@ const errorText = (result: JsonValue | undefined): string => {
   return field ?? ''
 }
 
-export const errorLine = (result: JsonValue | undefined): string => {
+const FRIENDLY_ERRORS: readonly (readonly [RegExp, string])[] = [
+  [/graph_disabled/i, 'Company knowledge search is turned off. An admin can turn it on.'],
+  [
+    /remote_scan_too_large|scan (cap|limit)|bytes? (billed|scanned) .*(limit|exceed)/i,
+    'That question would scan too much data. Try narrowing it.',
+  ],
+  [
+    /table with name .+ does not exist|no table with|unknown table/i,
+    "Agnes looked for a table that doesn't exist here.",
+  ],
+  [
+    /binder error|parser error|catalog error|conversion error|syntax error|not found in from clause|column .+ (not found|does not exist)/i,
+    "That lookup didn't work.",
+  ],
+  [/timed? ?out|timeout|deadline exceeded/i, 'That took too long and timed out.'],
+  [/^\W*429\b|rate.?limit|too many requests/i, 'Too many requests right now.'],
+  [/^\W*40[13]\b|\bforbidden\b|\bunauthori[sz]ed\b/i, "You don't have access to that."],
+  [/^\W*404\b/, "That couldn't be found."],
+  [/^\W*400\b|bad request/i, "That lookup didn't work."],
+  [
+    /^\W*5\d\d\b|internal server error|service unavailable|bad gateway/i,
+    'The service had a problem. Try again in a moment.',
+  ],
+]
+
+const TECHNICAL = /[{}[\]<>]|https?:\/\/|^\w+_\w+:|::|traceback|exception|errno|\.py\b/i
+
+export const friendlyStepError = (line: string): string => {
+  const known = FRIENDLY_ERRORS.find(([pattern]) => pattern.test(line))
+  if (known) return known[1]
+  return TECHNICAL.test(line) ? "That step didn't work." : line
+}
+
+export const errorLine = (result: JsonValue | undefined, friendly = true): string => {
   const target = notConnectedTarget(result)
   if (target) return `${target.label} isn't connected for you yet.`
   const first = errorText(result).trim().split('\n')[0] ?? ''
-  return first ? plainStepError(maskSecretText(first)).slice(0, ERROR_LINE_CHARS) : ''
+  if (!first) return ''
+  const plain = plainStepError(maskSecretText(first))
+  return (friendly ? friendlyStepError(plain) : plain).slice(0, ERROR_LINE_CHARS)
 }
 
 export const isFailedResult = (

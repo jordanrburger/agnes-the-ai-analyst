@@ -109,7 +109,9 @@ import { agentStartMessage, chatErrorCopy } from './errorCopy'
 import { acceptBody, type ComposerSeed } from './nextActions'
 import { findMainConversation, useAgentLink } from './useAgentLink'
 import { useAgentPick, type AgentPick } from './useAgentPick'
-import { seededDraft, useBootHandoffs } from './useBootHandoffs'
+import { peekHomeAsk } from '../../patterns/askHandoff'
+import { userBlocks } from './userBlocks'
+import { handoffQuestion, seededDraft, useBootHandoffs } from './useBootHandoffs'
 import { chatApi, errorCode, errorStatus, type PickerAgent, type SessionFile } from './api'
 import { PublishFileDialog } from './PublishFileDialog'
 import { sessionFileOf } from './sessionFiles'
@@ -121,7 +123,7 @@ import { createJourneys } from './journeys'
 import type { UploadAction } from './PlusMenu'
 import { RenameTopicDialog } from './RenameTopicDialog'
 import { ConversationFilesPanel, FilesPanelButton } from './ConversationFiles'
-import type { ConversationArtifact } from './model'
+import { emptyTranscript, type ConversationArtifact } from './model'
 import { SessionFilesPanel } from './SessionFilesPanel'
 import { StarterList } from './StarterList'
 import { AgentFirstPrompts } from './AgentFirstPrompts'
@@ -133,7 +135,7 @@ import { ThreadHeader, type ThreadAgent } from './ThreadHeader'
 import { ToolsNote } from './ToolsNote'
 import { topicErrorMessage } from './topicError'
 import { copyTranscript } from './transcriptExport'
-import { lastUserText } from './transcriptReducer'
+import { lastUserText, transcriptReducer } from './transcriptReducer'
 import { Transcript } from './Transcript'
 import { useChatSession } from './useChatSession'
 import { useComposerAttachments, type ComposerAttachments } from './useComposerAttachments'
@@ -345,6 +347,9 @@ export const ChatPage = ({
   const queryClient = useQueryClient()
   const [journeys] = useState(() => createJourneys(client.journeys, journeyMetrics))
   const draft = useComposerDraft(viewer.email ?? '', chatId)
+  const [handoff, setHandoff] = useState(() =>
+    link.q ? null : handoffQuestion(peekHomeAsk(), chatId, draft.value),
+  )
   const viewport = useViewportRest()
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const attachmentsRef = useRef<ComposerAttachments | null>(null)
@@ -481,7 +486,10 @@ export const ChatPage = ({
       onCreated(id)
     },
     onLeave: onNewChat,
-    onRestoreDraft: draft.restore,
+    onRestoreDraft: (text) => {
+      setHandoff(null)
+      draft.restore(text)
+    },
     onResubmitted: (text, taken, context) => {
       if (draft.value.trim() === text.trim()) draft.setValue('')
       attachmentsRef.current?.discard(taken)
@@ -599,7 +607,13 @@ export const ChatPage = ({
   }
   const titlePending = session.loading || (chatId !== null && sessions.isPending)
   const identityPending = chatId !== null && !row && !railRow && sessions.isPending
-  const knownTitle = session.state.title ?? topic.data?.title ?? row?.title
+  const askedFirst = lastUserText(session.state)
+  const askedTitle = handoff ?? (askedFirst.length === 1 ? askedFirst[0] : undefined)
+  const knownTitle =
+    session.state.title ??
+    topic.data?.title ??
+    row?.title ??
+    (askedTitle ? userBlocks(askedTitle).question.split('\n')[0]?.slice(0, 80) : undefined)
   const title = knownTitle ?? 'Untitled chat'
   const headerTitle = knownTitle ?? (titlePending ? '' : title)
   const topicClosed = isTopic && !!topic.data?.closed_at
@@ -1007,10 +1021,30 @@ export const ChatPage = ({
     !!session.topNotice ||
     session.state.turnInFlight ||
     runCards.views.length > 0
-  const mode = landingMode({ workflow, embeddedAgent, started })
+  const handingOff = handoff !== null && !started
+  const newThread =
+    (handingOff || started) && embeddedAgent === null && workflow === undefined && !readOnly
+  const handoffState = useMemo(
+    () =>
+      handoff === null
+        ? null
+        : transcriptReducer(emptyTranscript, {
+            type: 'send',
+            clientMsgId: 'handoff',
+            text: handoff,
+            at: new Date().toISOString(),
+          }),
+    [handoff],
+  )
+  useEffect(() => {
+    if (started && handoff !== null) setHandoff(null)
+  }, [started, handoff])
+  const mode = landingMode({ workflow, embeddedAgent, started: started || handingOff })
   const showLanding = mode !== 'none'
   const firstPromptsAgent =
-    agentFirstPrompts && embeddedAgent !== null && !started && !showLanding ? embeddedProfile : null
+    agentFirstPrompts && embeddedAgent !== null && !started && !handingOff && !showLanding
+      ? embeddedProfile
+      : null
 
   const lookingForMain = usePaneMainConversation({
     client,
@@ -1248,6 +1282,9 @@ export const ChatPage = ({
     openTool: bootTool,
     clearQuestion: onClearQuestion,
     focus: () => textareaRef.current?.focus(),
+    settled: (sending) => {
+      if (!sending) setHandoff(null)
+    },
   })
   useAgentLink({
     agentRef: linkedAgent,
@@ -1349,7 +1386,7 @@ export const ChatPage = ({
       ? parentPanel.menu
       : []
   const menu =
-    contentLoading || titlePending
+    contentLoading || titlePending || !chatId
       ? menuItems.map((item) => ({ ...item, disabled: true, disabledReason: MENU_WAITS }))
       : menuItems
 
@@ -1599,18 +1636,25 @@ export const ChatPage = ({
         }
       >
         {collab.dialogs}
-        {(chatId || embeddedIdentity) && (
+        {(chatId || embeddedIdentity || newThread) && (
           <div className="chat-gutter tw:px-4 tw:pt-4">
             <ThreadHeader
-              title={threadHeaderTitle({
-                workflow,
-                chatId,
-                embeddedAgent,
-                title: headerTitle,
-                agentLabel: agent.label,
-              })}
+              title={
+                newThread && !chatId
+                  ? headerTitle
+                  : threadHeaderTitle({
+                      workflow,
+                      chatId,
+                      embeddedAgent,
+                      title: headerTitle,
+                      agentLabel: agent.label,
+                    })
+              }
               showChip={
-                chatId !== null && !embeddedAgent && workflow === undefined && !identityPending
+                (chatId !== null || newThread) &&
+                !embeddedAgent &&
+                workflow === undefined &&
+                !identityPending
               }
               agent={agent}
               artifactBound={isArtifactBound(row)}
@@ -1788,7 +1832,7 @@ export const ChatPage = ({
             )}
           </div>
         )}
-        {contentLoading ? (
+        {contentLoading && !handingOff ? (
           <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-y-auto">
             <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pt-4" style={chatColumn}>
               <StateView state="loading" message="Loading conversation…" />
@@ -1872,7 +1916,7 @@ export const ChatPage = ({
         ) : (
           <Transcript
             chatKey={chatId}
-            state={picked.state}
+            state={handingOff && handoffState ? handoffState : picked.state}
             waitingLabel={startingComputer ? STARTING_COMPUTER_LABEL : null}
             identity={{
               seed: agent.seed,

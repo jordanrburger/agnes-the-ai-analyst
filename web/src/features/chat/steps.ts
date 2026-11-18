@@ -5,6 +5,10 @@ import { pluralize } from '../../patterns/pluralize'
 
 export const SLOW_MS = 2000
 
+export const WAITING_FOR_OK = 'Waiting for your OK'
+
+export const hasFailedStep = (parts: readonly ToolPart[]) => failedCount(parts) > 0
+
 export const seconds = (ms: number) => `${Math.max(1, Math.round(ms / 1000))}s`
 
 export type StepVariant = 'processing' | 'success' | 'error' | 'dismissed'
@@ -63,9 +67,12 @@ export const runLabel = (
   if (active) {
     const since = elapsedOf(active, now)
     const present = stepLabels(active.tool, active.args).present
-    if (active.approval === 'waiting') return `${present} · ${STEP_APPROVAL.waiting}`
-    return since >= SLOW_MS ? `${present} · ${seconds(since)}` : present
+    if (active.approval === 'waiting') return WAITING_FOR_OK
+    const timed = since >= SLOW_MS ? `${present} · ${seconds(since)}` : present
+    return parts.length > 1 ? `${timed} · ${parts.length} steps so far` : timed
   }
+  const last = live && parts.length > 1 ? parts.at(-1) : undefined
+  if (last) return `${stepLabels(last.tool, last.args).past} · ${parts.length} steps so far`
   const only = parts.length === 1 ? parts[0] : undefined
   if (only) {
     const past = stepLabels(only.tool, only.args).past
@@ -86,10 +93,10 @@ const runOutcome = (parts: readonly ToolPart[], live: boolean, recovered: boolea
   const refused = parts.filter((p) => refusedLine(p)).length
   const outcome =
     failed > 0 && !recovered
-      ? [`${failed} failed`]
+      ? [`${failed} didn't work`]
       : [
           retried > 0 ? `${retried} retried` : '',
-          failed - retried > 0 ? `${failed - retried} failed` : '',
+          failed - retried > 0 ? `${failed - retried} didn't work` : '',
         ]
   return [
     ...outcome,

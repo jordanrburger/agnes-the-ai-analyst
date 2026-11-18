@@ -5,7 +5,7 @@ import type { ToolPart } from './model'
 import { useLookNext } from '../../patterns'
 import { StepNotes } from './StepNotes'
 import { StepRow } from './StepRow'
-import { runLabel, runVariant } from './steps'
+import { hasFailedStep, runLabel, runVariant } from './steps'
 import { useNow } from './useNow'
 
 export const StepGroup = ({
@@ -49,8 +49,13 @@ export const StepGroup = ({
       ) : (
         <InlineStepGroup
           label={label}
-          variant={variant}
-          statusMark={next && !live && variant === 'success' ? false : undefined}
+          variant={live && (running || parts.length > 1) ? 'processing' : variant}
+          statusMark={
+            (next && !live && variant === 'success') ||
+            (!live && variant === 'success' && hasFailedStep(parts))
+              ? false
+              : undefined
+          }
           isExpanded={expanded}
           onToggle={() => setExpanded((open) => !open)}
           surface="var(--ds-surface)"

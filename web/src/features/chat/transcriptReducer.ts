@@ -622,7 +622,7 @@ export const approvalCard = (frame: ApprovalRequestFrame): ApprovalCard => ({
   command: frame.command,
   plan: frame.plan ?? '',
   preview: frame.preview ?? undefined,
-  toolUseId: frame.tool_use_id ?? undefined,
+  toolUseId: frame.tool_use_id ?? frame.request_id,
   decision: null,
   sending: false,
   sessionAllowed: frame.allow_session !== false && !frame.plan,

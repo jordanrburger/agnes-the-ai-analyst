@@ -29,7 +29,7 @@ export const ProgressLine = ({
               (p) =>
                 p.state === 'output-error' && !p.stopped && notConnectedTarget(p.result) === null,
             )
-            .map((p) => errorLine(p.result))
+            .map((p) => errorLine(p.result, false))
             .filter(Boolean),
         ),
       ]
