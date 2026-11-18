@@ -1156,6 +1156,8 @@ export function useArtifactViewer(
   const newTabHref = () => {
     const params = new URLSearchParams(window.location.search)
     params.delete('edit')
+    if (!onPage && showing !== null && showing !== data?.head_version)
+      params.set('version', String(showing))
     params.set('standalone', '1')
     return `/artifacts/${encodeURIComponent(id)}?${params.toString()}`
   }
