@@ -115,7 +115,10 @@ def _parser() -> argparse.ArgumentParser:
         help="test_a.lock: keep only its chosen cases and check it pins each world",
     )
     test_a.add_argument(
-        "--build-usd", type=float, default=0.0, help="What Agnes's graph build cost, for cost per right value"
+        "--build-usd",
+        type=float,
+        default=None,
+        help="What Agnes's graph build cost, for cost per right value; required unless --pilot",
     )
     test_a.add_argument(
         "--pilot", action="store_true", help="Compare only the cases the plain arm answered; no verdict"

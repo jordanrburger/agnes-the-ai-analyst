@@ -52,6 +52,8 @@ DEFAULT_WORKSPACE_ROOT = Path(tempfile.gettempdir()) / "agnes-test-a-workspaces"
 PREFLIGHT_KEY = "sk-ant-preflight-not-a-key"
 SQL_TOOL_SCRIPT = Path(__file__).with_name("sql_tool.py")
 DATABASE_FILE = "data/data.duckdb"
+READ_GUARD = json.dumps({"permissions": {"blockReadsOutsideWorkingDirectories": True}})
+SPEND_MARGIN = 1.25
 
 
 @dataclass(frozen=True)
@@ -91,6 +93,11 @@ class PlainCall:
     settings: PlainSettings
     budget_usd: float
     time_limit_s: float
+    config_dir: Path | None = None
+
+
+def asker_config(config_dir: Path, workspace: Path) -> Path:
+    return config_dir / workspace.name
 
 
 @dataclass(frozen=True)
@@ -337,11 +344,14 @@ def claude_command(call: PlainCall, claude_bin: str) -> list[str]:
         "--strict-mcp-config",
         *(["--mcp-config", servers] if servers else []),
         "--no-session-persistence",
+        "--settings",
+        READ_GUARD,
+        *(["--add-dir", str(call.config_dir / "projects")] if call.config_dir is not None else []),
     ]
 
 
 def _claude_env(config_dir: Path, key: str) -> dict[str, str]:
-    config_dir.mkdir(parents=True, exist_ok=True)
+    (config_dir / "projects").mkdir(parents=True, exist_ok=True)
     return {
         "PATH": os.environ.get("PATH", ""),
         "HOME": str(config_dir),
@@ -363,12 +373,15 @@ def offered_tools(lines: Iterable[str]) -> list[str] | None:
 
 
 def preflight(claude_bin: str, settings: PlainSettings, workspace: Path, config_dir: Path) -> list[str]:
-    call = PlainCall(question="ok", workspace=workspace, settings=settings, budget_usd=0.01, time_limit_s=60)
+    own = asker_config(config_dir, workspace)
+    call = PlainCall(
+        question="ok", workspace=workspace, settings=settings, budget_usd=0.01, time_limit_s=60, config_dir=own
+    )
     try:
         done = subprocess.run(
             claude_command(call, claude_bin),
             cwd=workspace,
-            env=_claude_env(config_dir, PREFLIGHT_KEY),
+            env=_claude_env(own, PREFLIGHT_KEY),
             capture_output=True,
             text=True,
             timeout=120,
@@ -389,14 +402,15 @@ def claude_runner(claude_bin: str, api_key_env: str, config_dir: Path) -> Runner
     key = os.environ.get(api_key_env)
     if not key:
         raise CheckRefused(f"${api_key_env} isn't set")
-    env = _claude_env(config_dir, key)
 
     def run(call: PlainCall) -> PlainResult:
+        own = asker_config(config_dir, call.workspace)
+        call = PlainCall(**{**call.__dict__, "config_dir": own})
         try:
             done = subprocess.run(
                 claude_command(call, claude_bin),
                 cwd=call.workspace,
-                env=env,
+                env=_claude_env(own, key),
                 capture_output=True,
                 text=True,
                 timeout=call.time_limit_s,
@@ -524,7 +538,7 @@ def _run(
         key = (PLAIN_ARM, str(case["id"]), run)
         if key in checkpoint.answers:
             continue
-        if not spend.room_for(request.answer_budget_usd):
+        if not spend.room_for(request.answer_budget_usd * SPEND_MARGIN):
             stopped = (
                 f"stopped before {case['id']} run {run}: ${spend.spent:.2f} spent, and one more answer may cost "
                 f"${request.answer_budget_usd:.2f}, which could pass the ${request.max_usd:.2f} cap"
@@ -560,11 +574,17 @@ def _run(
         )
         checkpoint.record(answer)
         spend.add(charged)
+        if spend.spent > request.max_usd:
+            stopped = (
+                f"stopped after {case['id']} run {run}: ${spend.spent:.2f} spent passed the ${request.max_usd:.2f} cap"
+            )
         asked += 1
         log(
             f"plain: {case['id']} run {run}: ${charged:.2f}{' (unknown, charged at the limit)' if result.cost_usd is None else ''} "
             f"{elapsed:.0f}s {len(result.tool_calls)} tool calls {result.error_kind or 'answered'}; total ${spend.spent:.2f}"
         )
+        if stopped:
+            break
     kept = [a for a in checkpoint.answers.values() if a.arm == PLAIN_ARM]
     report = {
         "checkpoint": str(checkpoint.path),

@@ -98,7 +98,7 @@ def test_plain_arm_keeps_each_answer_and_stops_before_an_answer_could_pass_the_c
     )
     with pytest.raises(PlainStopped):
         run_plain(request, runner=runner, log=lambda _: None)
-    assert len(seen) == 3
+    assert len(seen) == 2
     lock = load_lock(company)
     asker = next(c["asker"] for c in lock_cases(lock) if c["question"] == seen[0].question)
     allowed = {p.name for p in visible_documents(lock, asker)}
@@ -106,7 +106,10 @@ def test_plain_arm_keeps_each_answer_and_stops_before_an_answer_could_pass_the_c
     index = [json.loads(line) for line in lock.file("document_index").read_text().splitlines() if line]
     assert given == allowed and 0 < len(given) < len(index)
     resumed = run_plain(request.__class__(**{**request.__dict__, "max_usd": 20.0}), runner=runner, log=lambda _: None)
-    assert (resumed["answers"], resumed["asked_now"], len(seen)) == (4, 1, 4)
+    assert (resumed["answers"], resumed["asked_now"], len(seen)) == (4, 2, 4)
+    over = request.__class__(**{**request.__dict__, "out": tmp_path / "over", "max_usd": 7.0})
+    with pytest.raises(PlainStopped, match="passed the"):
+        run_plain(over, runner=lambda call: PlainResult(answer="3", cost_usd=7.5), log=lambda _: None)
 
 
 def test_planted_controls_read_as_planted_with_the_scripted_reader(company: Path) -> None:

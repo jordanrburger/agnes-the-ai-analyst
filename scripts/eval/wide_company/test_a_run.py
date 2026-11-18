@@ -48,11 +48,13 @@ def run_test_a_report(
     protocol_path: Path,
     graded: Sequence[Path],
     out: Path,
-    build_usd: float,
+    build_usd: float | None,
     pilot: bool,
     controls_paths: Sequence[Path] = (),
     test_a_lock: Path | None = None,
 ) -> dict[str, Any]:
+    if build_usd is None and not pilot:
+        raise CheckRefused("give --build-usd, what Agnes's graph build cost; the cost reading includes it")
     if len(lock_paths) != len(graded):
         raise CheckRefused(f"give one --graded per --lock, in the same order; got {len(lock_paths)} and {len(graded)}")
     protocol = Protocol.load(protocol_path)
@@ -91,7 +93,7 @@ def run_test_a_report(
         cases,
         protocol,
         _merged_agreement(agreements),
-        build_usd=build_usd,
+        build_usd=build_usd or 0.0,
         pilot=pilot,
         controls=controls,
     )

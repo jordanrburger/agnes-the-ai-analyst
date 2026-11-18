@@ -140,8 +140,11 @@ Claude Code, headless (`claude -p` with `--tools`; `--bare` offers only Bash, Ed
 | Tools | Read, Grep, Glob, its own sub-agents and the SQL tool. No shell, no web, no writing |
 | Instructions | Claude Code's own system prompt plus a five-line note naming the folders (`plain_arm.yaml`, version `test-a-plain-3`, committed before either held-out world existed) |
 
-It runs with its own empty config folder, so no user skills, hooks or memory reach it, and it is billed on the API key
-it is given.
+It runs with its own empty config folder per asker, so no user skills, hooks or memory reach it, and it is billed on
+the API key it is given. Its file tools can't read outside the asker's folder: each call sets Claude Code's
+`permissions.blockReadsOutsideWorkingDirectories` and adds only that asker's own saved tool output with `--add-dir`.
+Stage 2's plain answers ran before this guard; their recorded tool calls read only their own asker's folder and their
+own saved tool output, plus one match count over `/tmp`, which holds no documents.
 
 ### C: Agnes with its platform
 
@@ -512,6 +515,12 @@ answers, $6.53 scoring.
 
 Results: `~/agnes-reports/test-a/stage2/report/test_a.md`; the blind-layer reading is kept beside it in
 `report-blind-layer/`.
+
+**Held back since 18 November by one missing run.** The review of #7523 made the reading require both runs of every
+headline case in both arms. One of Agnes's runs never got scored: world 20261135's `wide/14-latest-three-hops`, run 1,
+whose engine process was killed after $1.84. With that rule the report reads "can't tell" until the run is asked
+again. On the 79 complete cases it is level, +3 points, likely −8 to +13; the missing case can move the mean by at
+most 1.25 points either way.
 
 ## What this still won't show
 
