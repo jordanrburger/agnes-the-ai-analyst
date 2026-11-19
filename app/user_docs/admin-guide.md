@@ -425,6 +425,16 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   URIs in Google Cloud, and enable the service's MCP API in the same project.
   Without Google sign-in you enter a client from your own Google Cloud
   project by hand, with the scopes filled in.
+  Some catalog servers have an address that differs for each customer:
+  Salesforce (your My Domain, in a production or a developer org), Snowflake
+  (account, database, schema and server name) and Databricks on AWS (your
+  workspace). Their catalog card asks for those parts instead of a fixed
+  address, and each part must be a single name: no `https://`, slash, `?`, `#`,
+  `@` or spaces, and for a host part no dots. A source created this way shows
+  the catalog's name and logo like any other. Salesforce and Snowflake do not
+  register an OAuth client automatically: create the client in your own
+  Salesforce org (an External Client App) or Snowflake account (a security
+  integration) and enter it on the source page.
   To let groups use a server without choosing its tools first, give it
   **Member Access** with `agnes admin mcp source member-access set <source>
   --group <group id>` (or `--group everyone` for every person): people in those

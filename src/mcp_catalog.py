@@ -13,6 +13,10 @@ _CATALOG_PATH = Path(__file__).with_name("mcp_catalog_data.json")
 _VALID_AUTH_TYPES = ("none", "bearer", "oauth")
 _VALID_TRANSPORTS = ("http", "sse")
 
+_PLACEHOLDER_RE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
+_PARAM_FIELDS = ("key", "label", "placeholder", "help")
+_FORBIDDEN_VALUE_CHARS = re.compile(r"[/\\?#@\s:]")
+
 
 def normalize_endpoint(url: str | None) -> str:
     if not url:
@@ -53,6 +57,74 @@ def _validate_entry(entry: dict[str, Any]) -> None:
         raise ValueError(f"mcp catalog entry {entry['slug']!r} has a docs_url that is not https")
     if not normalize_endpoint(entry["endpoint"]):
         raise ValueError(f"mcp catalog entry {entry['slug']!r} has an unparseable endpoint {entry['endpoint']!r}")
+    _validate_endpoint_params(entry)
+
+
+def _validate_endpoint_params(entry: dict[str, Any]) -> None:
+    slug = entry["slug"]
+    params = entry.get("endpoint_params") or []
+    keys: list[str] = []
+    for param in params:
+        if not isinstance(param, dict) or any(not isinstance(param.get(f), str) for f in _PARAM_FIELDS):
+            raise ValueError(f"mcp catalog entry {slug!r} has an endpoint_params item without {list(_PARAM_FIELDS)}")
+        if not param["key"] or not param["label"]:
+            raise ValueError(f"mcp catalog entry {slug!r} has an endpoint_params item with an empty key or label")
+        keys.append(param["key"])
+    if len(set(keys)) != len(keys):
+        raise ValueError(f"mcp catalog entry {slug!r} repeats an endpoint_params key")
+    placeholders = _PLACEHOLDER_RE.findall(entry["endpoint"])
+    if len(set(placeholders)) != len(placeholders) or set(placeholders) != set(keys):
+        raise ValueError(
+            f"mcp catalog entry {slug!r} endpoint placeholders {sorted(placeholders)} "
+            f"do not match endpoint_params keys {sorted(keys)}"
+        )
+
+
+def _split_template(endpoint: str) -> tuple[str, str, str]:
+    scheme, _, rest = endpoint.strip().partition("://")
+    authority, slash, path = rest.partition("/")
+    return scheme.lower(), authority, slash + path
+
+
+def _template_regex(endpoint: str) -> re.Pattern[str]:
+    scheme, authority, path = _split_template(endpoint)
+
+    def render(text: str, value_class: str) -> str:
+        out = []
+        pos = 0
+        for m in _PLACEHOLDER_RE.finditer(text):
+            out.append(re.escape(text[pos : m.start()]))
+            out.append(f"(?P<{m.group(1)}>{value_class}+)")
+            pos = m.end()
+        out.append(re.escape(text[pos:]))
+        return "".join(out)
+
+    host_pattern = render(authority.lower(), r"[^/.?#@\s:]")
+    path_pattern = render(path.rstrip("/"), r"[^/?#@\s:]")
+    return re.compile(f"{re.escape(scheme)}://{host_pattern}{path_pattern}")
+
+
+def endpoint_matches(entry: dict[str, Any], url: str | None) -> bool:
+    norm = normalize_endpoint(url)
+    if not norm:
+        return False
+    if not entry.get("endpoint_params"):
+        return normalize_endpoint(entry["endpoint"]) == norm
+    return _template_regex(entry["endpoint"]).fullmatch(norm) is not None
+
+
+def fill_endpoint(entry: dict[str, Any], values: dict[str, str]) -> str:
+    params = entry.get("endpoint_params") or []
+    endpoint = str(entry["endpoint"])
+    _, authority, _ = _split_template(endpoint)
+    host_keys = set(_PLACEHOLDER_RE.findall(authority))
+    for param in params:
+        key = param["key"]
+        value = str(values.get(key) or "").strip()
+        if not value or _FORBIDDEN_VALUE_CHARS.search(value) or (key in host_keys and "." in value):
+            raise ValueError(f"{param['label']} must be a single value without a scheme, slash, ?, #, @ or spaces")
+        endpoint = endpoint.replace("{" + key + "}", value)
+    return endpoint
 
 
 @lru_cache(maxsize=1)
@@ -69,11 +141,10 @@ def load_catalog() -> list[dict[str, Any]]:
 
 
 def match_catalog_entry(url: str | None) -> dict[str, Any] | None:
-    norm = normalize_endpoint(url)
-    if not norm:
+    if not normalize_endpoint(url):
         return None
     for entry in load_catalog():
-        if normalize_endpoint(entry["endpoint"]) == norm:
+        if endpoint_matches(entry, url):
             return entry
     return None
 
