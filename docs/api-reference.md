@@ -2786,7 +2786,8 @@ Tables in `table_registry` can be pinned to a specific connection via `connectio
 A connection's `name`, on `POST` and on a `PUT` rename, is at most 200 characters of
 plain text (no line break, tab, control or invisible formatting character), otherwise
 `422` with a string `detail`; a blank name is `400`. Surrounding spaces are stripped.
-Names stored before this rule are listed as they are.
+Names stored before this rule are listed as they are, and a `PUT` that sends a
+connection's stored name back unchanged keeps it.
 `GET …/{connection_id}/tables` lists the project's buckets with nested tables (admin-UI
 discovery helper for the /admin/data-sources add-project wizard, #755).
 

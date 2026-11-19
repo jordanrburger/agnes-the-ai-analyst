@@ -1383,8 +1383,9 @@ def _update_connection_under_lease(
     existing_row = repo.get(connection_id)
     if existing_row is None:
         raise HTTPException(status_code=404, detail="connection_not_found")
-    if body.name is not None:
+    if body.name is not None and body.name != existing_row.get("name"):
         body = body.model_copy(update={"name": plain_name(body.name)})
+    if body.name is not None:
         existing = repo.get_by_name(body.name)
         if existing is not None and existing["id"] != connection_id:
             raise HTTPException(status_code=409, detail="connection_name_exists")
