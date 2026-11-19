@@ -30909,6 +30909,9 @@ export interface components {
             status: "queued";
         };
         CertifiedQueryCreateBody: {
+            inputs?: {
+                [key: string]: unknown;
+            }[];
             metric_id?: string | null;
             parameters?: {
                 [key: string]: unknown;
@@ -30927,6 +30930,9 @@ export interface components {
             created_by_email?: string | null;
             definition_hash: string;
             id: string;
+            inputs?: {
+                [key: string]: unknown;
+            }[];
             linked_metric_ids?: string[];
             metric_id?: string | null;
             owner?: components["schemas"]["OwnerRef"] | null;
@@ -30987,6 +30993,9 @@ export interface components {
             updated_at: string;
         };
         CertifiedQueryUpdateBody: {
+            inputs?: {
+                [key: string]: unknown;
+            }[] | null;
             metric_id?: string | null;
             parameters?: {
                 [key: string]: unknown;

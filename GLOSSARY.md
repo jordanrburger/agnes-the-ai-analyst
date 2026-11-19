@@ -634,6 +634,10 @@ _Avoid_: Row scope, data slice
 A call an Artifact's live data makes to a read-only tool of a connected MCP source, as each reader with that reader's own sign-in, whose rows become one table that the report's queries over fetches read. Only tools an admin approved for reports may be fetched, only in a report where each reader sees their own data, and the fetched rows are never shared with another reader. "Fetch" is the short form inside Artifacts.
 _Avoid_: Connector query, tool query, MCP query, sync
 
+**Certified query input**:
+A call to a read-only tool of a connected MCP source that a certified query declares next to its SQL, written like an Artifact fetch, whose rows become a named table the query's SQL reads by that name. Its arguments may take the query's parameters. It is part of what is certified, so changing it makes the certification stale. It runs as the person whose identity the query runs under, with that person's own sign-in. "Input" is the short form inside certified queries.
+_Avoid_: Fetch (inside certified queries), connector query, tool query, MCP query, data source
+
 **Fetch completeness**:
 Whether the numbers computed from a reader's Artifact fetches cover everything the tool would return: incomplete when a fetch stopped at its page limit or the tool said its own answer was incomplete. Incomplete numbers are still shown, marked as possibly undercounted. When a fetch fails, the previous numbers stay, marked as from an earlier refresh, unless the failure is a refused connection or access, which removes them.
 _Avoid_: Partial data, truncated (which means a query's row cap)

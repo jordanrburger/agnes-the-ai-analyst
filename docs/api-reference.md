@@ -7952,11 +7952,33 @@ agent credentials get 403); reads work for any credential. Postgres app-state on
 the DuckDB backend every route answers a typed `501 requires_postgres_backend`.
 
 - `POST /api/certified-queries` takes `slug`, `title`, `question`, `sql`, `parameters`
-  and an optional `metric_id`. The creator is recorded; the owner starts unset and the
+  and optional `inputs` and `metric_id`. The creator is recorded; the owner starts unset and the
   query starts `uncertified`. The caller must be able to read every table the SQL reads
   (403 otherwise). `PATCH` and `DELETE` on `/api/certified-queries/{query_id}` are for
-  the owner or an admin; a changed `sql`, `parameters` or `metric_id` changes the
-  `definition_hash`; delete revokes the certifications and keeps them as history.
+  the owner or an admin; a changed `sql`, `parameters`, `inputs` or `metric_id` changes the
+  `definition_hash`, and a `PATCH` that sends `inputs` checks them again; delete revokes the
+  certifications and keeps them as history.
+- `inputs` (switch `certified_query_mcp_inputs`; off: a non-empty list answers
+  `422 feature_disabled`) lists MCP tool calls the SQL reads by `name` like a table. Each
+  is one Artifact fetch spec (`name`, `source`, `tool`, `arguments`, `rows_path`, typed
+  `columns`, optional `paging`, `max_pages`, `incomplete_path`, `missing_rows_are_empty`,
+  `dedupe_on`), validated by the same code (`422 input_spec_invalid`); at most
+  `artifacts.limits.max_fetches_per_artifact` inputs (`422 inputs_too_many`) and
+  `artifacts.limits.max_fetch_pages` pages each. Names are unique and never the id or name
+  of a registered table, ignoring case (`422 input_name_collision`). A string argument that
+  is exactly `"$name"` binds that declared parameter (`422 input_parameter_unknown`
+  otherwise); `$relative_date` and `$concat` keep their meaning, and a string inside
+  `$concat` stays literal. A parameter used only in input arguments counts as used. Each
+  input is checked as the caller: an enabled passthrough tool of an enabled source
+  (`422 input_unavailable`) with `scope: per_user` (`422 input_source_not_per_user`), not
+  mutating (`422 input_tool_not_read_only`), arguments matching the tool's stored input
+  schema with each binding replaced by its parameter's default (`422
+  input_arguments_invalid`; a binding without a default is not checked here), and the
+  caller's grant and own sign-in (`403 input_forbidden`, `422 input_needs_connection`).
+  The `artifacts.mcp_fetch_tools` list does not apply. Inputs are part of the
+  `definition_hash` only when there are some, so a query without inputs keeps its hash.
+  Inputs are not run yet: certifying a query with inputs answers `422 inputs_not_executable`
+  (`422 feature_disabled` while the switch is off).
 - `PUT /api/certified-queries/{query_id}/refresh-policy` takes `{refresh_on_open}` (owner
   or admin) and sets whether reports refresh the query's numbers when a reader opens
   them. It sits outside the `definition_hash`, so it never touches the certification; a
@@ -7975,7 +7997,7 @@ the DuckDB backend every route answers a typed `501 requires_postgres_backend`.
 - `GET /api/certified-queries` (`owner=all|mine`, `state`, `q`, `metric_id`, `limit`, `cursor`) lists the queries
   whose every table the caller can read, oldest first: metadata and `certification` only,
   as `{data, has_more, next_cursor}`.
-  `GET /api/certified-queries/{query_id}` adds `sql` and, to an admin or the account the certification ran as (a new owner sees it only after certifying again),
+  `GET /api/certified-queries/{query_id}` adds `sql`, `inputs` (`[]` when none) and, to an admin or the account the certification ran as (a new owner sees it only after certifying again),
   the `reference` (params, expected
   result, tolerance). A query the caller cannot read answers 404.
 - `PUT /api/certified-queries/{query_id}/certification` (owner or admin) takes

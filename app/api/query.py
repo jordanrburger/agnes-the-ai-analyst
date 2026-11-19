@@ -10,7 +10,7 @@ import math
 import os
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any, Literal, NoReturn
 
 import duckdb
@@ -4629,7 +4629,9 @@ def _dependency_reading(text: str, text_lower: str):
     return _relation_names_test(parsed), [(r.catalog, r.schema, r.name) for r in parsed.relations]
 
 
-def resolve_table_dependencies(sql: str, *, catalog=None, require_resolved: bool = False) -> list[str]:
+def resolve_table_dependencies(
+    sql: str, *, catalog=None, require_resolved: bool = False, skip_names: Iterable[str] = ()
+) -> list[str]:
     """Registry ids of every table ``sql`` reads, resolved the way execution
     resolves them — or :class:`UnresolvedTableDependency`.
 
@@ -4657,6 +4659,10 @@ def resolve_table_dependencies(sql: str, *, catalog=None, require_resolved: bool
 
     ``catalog`` is the table registry (defaults to ``table_registry_repo()``);
     injected so a caller that already holds one resolves against it.
+
+    ``skip_names`` are bare relation names the caller supplies itself (a
+    certified query's declared inputs); they never resolve to a registry row,
+    matched case-insensitively against a row's id and display name.
     """
     from src.remote_engines import referenced_remote_rows_among, references_non_engine_tables_among
 
@@ -4674,10 +4680,14 @@ def resolve_table_dependencies(sql: str, *, catalog=None, require_resolved: bool
         add(rid)
 
     references, qualified = _dependency_reading(text, text_lower)
+    skipped = {n.lower() for n in skip_names}
     for r in rows:
         rid = str(r.get("id") or "")
         name = str(r.get("name") or "")
-        if rid and (references(rid.lower()) or (name and references(name.lower()))):
+        if rid and (
+            (rid.lower() not in skipped and references(rid.lower()))
+            or (name and name.lower() not in skipped and references(name.lower()))
+        ):
             add(rid)
 
     path_scan = _mask_comments_for_path_scan(text)
