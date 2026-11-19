@@ -345,11 +345,15 @@ class ChatAdminChangesPgRepository:
             return int(conn.execute(stmt).scalar_one())
 
     def executed_identical_since(self, chat_session_id: str, request_digest: str, since: datetime) -> datetime | None:
-        stmt = sa.select(sa.func.max(_TABLE.c.executed_at)).where(
+        ran_at = sa.func.coalesce(_TABLE.c.executed_at, _TABLE.c.finished_at)
+        stmt = sa.select(sa.func.max(ran_at)).where(
             _TABLE.c.chat_session_id == chat_session_id,
             _TABLE.c.request_digest == request_digest,
-            _TABLE.c.state == "executed",
-            _TABLE.c.executed_at >= since,
+            sa.or_(
+                _TABLE.c.state == "executed",
+                sa.and_(_TABLE.c.state == "failed", _TABLE.c.state_reason == "outcome_unknown"),
+            ),
+            ran_at >= since,
         )
         with self._engine.connect() as conn:
             return conn.execute(stmt).scalar_one()

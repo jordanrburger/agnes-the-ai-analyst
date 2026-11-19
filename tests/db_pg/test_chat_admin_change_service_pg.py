@@ -226,10 +226,18 @@ def test_replay_is_bound_to_the_exact_bytes_and_single_use(service_world):
     now = datetime.now(UTC)
     service_world.changes.approve(row["id"], by_user_id=USER, execution_jti="j1", now=now)
     other = _held({"name": "changed"})
-    assert verify_replay(change_id=row["id"], jti="j1", held=other, now=now) is None
-    assert verify_replay(change_id=row["id"], jti="wrong", held=args["held"], now=now) is None
-    assert verify_replay(change_id=row["id"], jti="j1", held=args["held"], now=now) is not None
-    assert verify_replay(change_id=row["id"], jti="j1", held=args["held"], now=now) is None
+    who = {"user_id": USER, "session_id": SESSION}
+    assert verify_replay(change_id=row["id"], jti="j1", held=other, now=now, **who) is None
+    assert verify_replay(change_id=row["id"], jti="wrong", held=args["held"], now=now, **who) is None
+    assert (
+        verify_replay(change_id=row["id"], jti="j1", held=args["held"], now=now, user_id="x", session_id=SESSION)
+        is None
+    )
+    assert (
+        verify_replay(change_id=row["id"], jti="j1", held=args["held"], now=now, user_id=USER, session_id="x") is None
+    )
+    assert verify_replay(change_id=row["id"], jti="j1", held=args["held"], now=now, **who) is not None
+    assert verify_replay(change_id=row["id"], jti="j1", held=args["held"], now=now, **who) is None
 
 
 def test_trace_allow_writes_the_row_audit_and_notification(service_world):
@@ -379,3 +387,37 @@ def test_an_allow_row_keeps_no_body_in_its_preview(service_world):
         failed=False,
     )
     assert row["preview"]["body"] is None and "kept out" not in json.dumps(row["preview"])
+
+
+def test_a_call_still_being_classified_counts_as_taint(service_world):
+    from app.chat import outside_observer
+
+    assert evaluate(**service_world.args("knowledge")).policy == "allow"
+    outside_observer.begin_pending_call(SESSION)
+    try:
+        decision = evaluate(**service_world.args("knowledge"))
+    finally:
+        outside_observer.end_pending_call(SESSION)
+    assert decision.policy == "ask" and decision.ask_reason["taint"]
+    assert evaluate(**service_world.args("knowledge")).policy == "allow"
+
+
+def test_orphan_purge_removes_only_rows_of_missing_sessions(service_world, pg_engine_at_head):
+    outside = ChatOutsideContentPgRepository(pg_engine_at_head)
+    now = datetime.now(UTC)
+    for sid in (SESSION, "gone"):
+        outside.mark(session_id=sid, source_kind="web", source_label="example.com", turn_id=None, now=now)
+        outside.add_values(sid, [(value_hash(Value("host", sid)), "host", "web", "example.com")], now)
+    assert outside.purge_orphans(batch=1) == 2
+    assert outside.is_tainted(SESSION) and not outside.is_tainted("gone")
+
+
+def test_an_unknown_outcome_counts_as_an_identical_change_that_ran(service_world):
+    args = service_world.hold_args()
+    row = hold(**args)
+    now = datetime.now(UTC)
+    service_world.changes.approve(row["id"], by_user_id=USER, execution_jti="j1", now=now)
+    service_world.changes.reap_stale_approved(now=now + timedelta(minutes=30))
+    assert service_world.changes.get(row["id"])["state_reason"] == "outcome_unknown"
+    again = hold(**service_world.hold_args())
+    assert again["preview"]["identical_ran_at"] is not None

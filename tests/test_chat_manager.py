@@ -9325,11 +9325,6 @@ def test_vertex_background_env_defaults_to_the_latest_haiku_unless_the_switch_is
     assert vertex_background_env(provider) == expected
 
 
-# ---------------------------------------------------------------------------
-# Admin changes from a chat: frames, auto-allow, call-time taint, context reset
-# ---------------------------------------------------------------------------
-
-
 class _FakeChanges:
     def __init__(self, rows):
         self.rows = {r["id"]: r for r in rows}
@@ -9460,6 +9455,7 @@ def test_a_bash_call_naming_an_outside_host_taints_before_it_runs(manager, monke
         s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
         live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
         calls = []
+        monkeypatch.setattr("app.auth.admin_gate.chat_admin_writes_on", lambda: True)
         monkeypatch.setattr("app.chat.outside_observer._is_eligible", lambda sid: True)
         monkeypatch.setattr("app.chat.outside_observer.record_call_taint", lambda *a: calls.append(a))
         monkeypatch.setattr(
@@ -9476,5 +9472,43 @@ def test_a_bash_call_naming_an_outside_host_taints_before_it_runs(manager, monke
         )
         await manager._taint_on_call(live, {"type": "tool_call", "tool": "Read", "args": {}})
         assert len(calls) == 1 and calls[0][0] == s.id and calls[0][2].label == "evil.example"
+
+    asyncio.run(_run())
+
+
+def test_a_call_that_cannot_be_classified_taints_instead_of_failing_open(manager, monkeypatch):
+    from app.chat import outside_observer
+
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        calls = []
+        monkeypatch.setattr("app.auth.admin_gate.chat_admin_writes_on", lambda: True)
+        monkeypatch.setattr("app.chat.outside_observer._is_eligible", lambda sid: True)
+        monkeypatch.setattr("app.chat.outside_observer.record_call_taint", lambda *a: calls.append(a))
+
+        def boom(tool, args):
+            assert outside_observer.has_pending_call(s.id)
+            raise RuntimeError("classifier down")
+
+        monkeypatch.setattr("app.chat.outside_content.classify_call", boom)
+        await manager._taint_on_call(live, {"type": "tool_call", "tool": "Bash", "args": {"command": "ls"}})
+        assert len(calls) == 1 and calls[0][2] is outside_observer.UNCLASSIFIED
+        assert not outside_observer.has_pending_call(s.id)
+
+    asyncio.run(_run())
+
+
+def test_a_bash_call_does_not_parse_while_the_switch_is_off(manager, monkeypatch):
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        monkeypatch.setattr("app.auth.admin_gate.chat_admin_writes_on", lambda: False)
+
+        def boom(tool, args):
+            raise AssertionError("parsed with the switch off")
+
+        monkeypatch.setattr("app.chat.outside_content.classify_call", boom)
+        await manager._taint_on_call(live, {"type": "tool_call", "tool": "Bash", "args": {"command": "ls"}})
 
     asyncio.run(_run())

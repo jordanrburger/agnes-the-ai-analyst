@@ -82,12 +82,21 @@ class ChatOutsideContentPgRepository:
             conn.execute(sa.delete(_MARKS).where(_MARKS.c.session_id == session_id))
             conn.execute(sa.delete(_VALUES).where(_VALUES.c.session_id == session_id))
 
-    def purge_orphans(self) -> int:
-        live = sa.select(_SESSIONS.c.id)
-        with self._engine.begin() as conn:
-            marks = conn.execute(sa.delete(_MARKS).where(_MARKS.c.session_id.not_in(live))).rowcount
-            values = conn.execute(sa.delete(_VALUES).where(_VALUES.c.session_id.not_in(live))).rowcount
-        return marks + values
+    def purge_orphans(self, batch: int = 1000) -> int:
+        total = 0
+        for table in ("chat_outside_content", "chat_outside_values"):
+            stmt = sa.text(
+                f"DELETE FROM {table} WHERE ctid IN ("
+                f"SELECT t.ctid FROM {table} t WHERE NOT EXISTS "
+                "(SELECT 1 FROM chat_sessions s WHERE s.id = t.session_id) LIMIT :n)"
+            )
+            while True:
+                with self._engine.begin() as conn:
+                    deleted = conn.execute(stmt, {"n": batch}).rowcount
+                total += deleted
+                if deleted < batch:
+                    break
+        return total
 
     def add_values(self, session_id: str, rows: list[tuple[bytes, str, str, str]], now: datetime) -> None:
         if not rows:
