@@ -1175,8 +1175,8 @@ seconds), so a save in `/admin/server-config` applies without a restart.
 
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|
-| Limit per database statement of one claims read, in seconds | `session_telemetry.claims_statement_timeout_s` | `10` (valid 1 to 600) | `app.api.admin_telemetry_ingest.claims_timeout_s()` |
-| Limit for all statements of one claims read together, in seconds | `session_telemetry.claims_read_timeout_s` | `20` (valid 1 to 600) | `app.api.admin_telemetry_ingest.claims_timeout_s()` |
+| Limit per database statement of one claims read, in seconds | `session_telemetry.claims_statement_timeout_s` | `10` (valid 1 to 25) | `app.api.admin_telemetry_ingest.claims_timeout_s()` |
+| Limit for all statements of one claims read together, in seconds | `session_telemetry.claims_read_timeout_s` | `20` (valid 1 to 25) | `app.api.admin_telemetry_ingest.claims_timeout_s()` |
 
 `GET /api/admin/telemetry/identities/{identity_id}/claims` (`agnes admin
 telemetry claims`, MCP `admin_telemetry_identity_claims`) reads the identity's
@@ -1185,8 +1185,16 @@ stops once it has the requested number. Each statement is cancelled after the
 first limit and the whole read after the second; the request then answers
 `503 identity_claims_timeout`, so a slow read cannot hold a database connection
 that the telemetry receiver needs. An unset value, a value outside the range or
-one that is not a whole number means the default. Read on every call, so a save
-in `/admin/server-config` applies without a restart.
+one that is not a whole number means the default. The maximum is 25 s because
+the CLI and the MCP tool give up after 30 s. Read on every call, so a save in
+`/admin/server-config` applies without a restart.
+
+The read relies on the GIN index `ix_telemetry_batches_session_refs`. Migration
+0369 skips building it when `telemetry_batches` already holds more than 1 GiB and
+logs the `CREATE INDEX` statement to run once off-peak. Without the index every
+day is a sequential scan and reads run into these limits: build the index rather
+than raising the limits (check with `select indexrelid::regclass from pg_index
+where indrelid = 'telemetry_batches'::regclass`).
 
 ---
 

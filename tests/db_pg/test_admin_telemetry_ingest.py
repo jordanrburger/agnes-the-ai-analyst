@@ -366,8 +366,20 @@ def test_claims_read_day_partitions_newest_first_and_stop_at_the_limit(admin_cli
     url = f"/api/admin/telemetry/identities/{_identities(admin_client)['acct-1']['id']}/claims"
     emails = [b["user_emails"] for b in admin_client.get(url).json()["batches"]]
     assert emails == [["newest@personal.example"], ["older@personal.example"], ["oldest@personal.example"]]
-    two = admin_client.get(url, params={"limit": 2}).json()["batches"]
+    days_read: list = []
+
+    def record(conn, cursor, statement, parameters, context, executemany):
+        if "from telemetry_batches" in statement and isinstance(parameters, dict) and "day" in parameters:
+            days_read.append(parameters["day"])
+
+    engine = client_sessions_repo().engine
+    sa.event.listen(engine, "before_cursor_execute", record)
+    try:
+        two = admin_client.get(url, params={"limit": 2}).json()["batches"]
+    finally:
+        sa.event.remove(engine, "before_cursor_execute", record)
     assert [b["user_emails"] for b in two] == [["newest@personal.example"], ["older@personal.example"]]
+    assert min(days_read) == (now - timedelta(days=2)).date()
 
 
 def test_a_claims_read_past_its_statement_limit_answers_503(admin_client, hints_on, monkeypatch):
@@ -375,17 +387,24 @@ def test_a_claims_read_past_its_statement_limit_answers_503(admin_client, hints_
 
     _shared_prompt("s1", account="acct-1", email="someone@personal.example")
     url = f"/api/admin/telemetry/identities/{_identities(admin_client)['acct-1']['id']}/claims"
-
-    def slow(self, identity_id, *, since, limit):
-        with self.engine.connect() as conn:
-            conn.execute(sa.text("select pg_sleep(3)"))
-        return set(), []
-
-    monkeypatch.setattr(type(client_sessions_repo()), "identity_batches", slow)
-    monkeypatch.setattr(admin_telemetry_ingest, "get_value", lambda section, key, default=None: 1)
-    r = admin_client.get(url)
+    limits = {"claims_statement_timeout_s": 1, "claims_read_timeout_s": 20}
+    real = admin_telemetry_ingest.get_value
+    monkeypatch.setattr(
+        admin_telemetry_ingest,
+        "get_value",
+        lambda section, key, default=None: (
+            limits.get(key, default) if section == "session_telemetry" else real(section, key, default=default)
+        ),
+    )
+    with client_sessions_repo().engine.connect() as holder:
+        holder.execute(sa.text("lock table telemetry_batches in access exclusive mode"))
+        started = datetime.now(UTC)
+        r = admin_client.get(url)
+        elapsed = datetime.now(UTC) - started
+        holder.rollback()
     assert r.status_code == 503, r.text
     assert r.json()["detail"]["code"] == "identity_claims_timeout"
+    assert elapsed < timedelta(seconds=10)
 
 
 @pytest.fixture

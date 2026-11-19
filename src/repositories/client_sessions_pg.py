@@ -2053,25 +2053,27 @@ class ClientSessionsPgRepository:
         return dict(row) if row else None
 
     def identity_batches(self, identity_id: str, *, since: date, limit: int) -> tuple[set[str], list[dict]]:
-        with self._engine.connect() as conn:
-            sessions = conn.execute(
-                sa.text(
-                    "select id, client_session_id from client_sessions where identity_id = :id "
-                    "order by last_received_at desc limit :sessions"
-                ),
-                {"id": identity_id, "sessions": _CLAIM_SESSIONS},
-            ).all()
-            refs = [row.id for row in sessions]
+        with self._engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
+            refs = list(
+                conn.execute(
+                    sa.text(
+                        "select id from client_sessions where identity_id = :id "
+                        "order by last_received_at desc limit :sessions"
+                    ),
+                    {"id": identity_id, "sessions": _CLAIM_SESSIONS},
+                ).scalars()
+            )
             if not refs:
                 return set(), []
             rows: list[dict] = []
             day = datetime.now(UTC).date()
+            days = "received_on >= :day"
             while day >= since and len(rows) < limit:
                 rows.extend(
                     dict(row)
                     for row in conn.execute(
                         sa.text(
-                            "select received_at, signal, body from telemetry_batches where received_on = :day "
+                            f"select received_at, signal, body, session_refs from telemetry_batches where {days} "
                             "and session_refs && cast(:refs as varchar[]) order by received_at desc, id desc "
                             "limit :limit"
                         ),
@@ -2079,7 +2081,18 @@ class ClientSessionsPgRepository:
                     ).mappings()
                 )
                 day -= timedelta(days=1)
-        return {row.client_session_id for row in sessions}, rows
+                days = "received_on = :day"
+            in_batches = sorted({ref for row in rows for ref in row.pop("session_refs") or ()})
+            session_ids = set(
+                conn.execute(
+                    sa.text(
+                        "select client_session_id from client_sessions where identity_id = :id "
+                        "and id = any(cast(:refs as varchar[]))"
+                    ),
+                    {"id": identity_id, "refs": in_batches},
+                ).scalars()
+            )
+        return session_ids, rows
 
     def assign_identity(self, identity_id: str, user_id: str, by_user_id: str) -> int | None:
         moved = self.assign_identity_sessions(identity_id, user_id, by_user_id)

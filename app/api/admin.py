@@ -5865,7 +5865,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 10,
             "hint": (
-                "Limit (1-600 s) for each database statement of an identity claims read (`agnes admin telemetry "
+                "Limit (1-25 s) for each database statement of an identity claims read (`agnes admin telemetry "
                 "claims`, GET /api/admin/telemetry/identities/{id}/claims). A statement that runs longer is "
                 "cancelled and the read answers 503 identity_claims_timeout. A value outside the range or not a "
                 "whole number counts as 10. Read on every call."
@@ -5875,8 +5875,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 20,
             "hint": (
-                "Limit (1-600 s) for all database statements of one identity claims read together; past it the "
-                "read is cancelled and answers 503 identity_claims_timeout. A value outside the range or not a "
+                "Limit (1-25 s, below the 30 s the CLI and MCP wait) for all database statements of one identity "
+                "claims read together; past it the read is cancelled and answers 503 identity_claims_timeout. A value outside the range or not a "
                 "whole number counts as 20. Read on every call."
             ),
         },

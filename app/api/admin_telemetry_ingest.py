@@ -360,7 +360,7 @@ def require_identity_hints() -> None:
 
 CLAIMS_STATEMENT_TIMEOUT_S_DEFAULT = 10
 CLAIMS_READ_TIMEOUT_S_DEFAULT = 20
-CLAIMS_TIMEOUT_S_MAX = 600
+CLAIMS_TIMEOUT_S_MAX = 25
 
 
 def claims_timeout_s(key: str, default: int) -> int:
@@ -393,17 +393,18 @@ def identity_claims_view(
             if row is None:
                 raise HTTPException(status_code=404, detail={"code": "identity_not_found"})
             session_ids, stored = repo.identity_batches(identity_id, since=cutoff.date(), limit=limit)
-    except sa.exc.DBAPIError as exc:
-        if not exceeded_statement_bound(exc):
+    except (sa.exc.DBAPIError, sa.exc.TimeoutError) as exc:
+        if isinstance(exc, sa.exc.DBAPIError) and not exceeded_statement_bound(exc):
             raise
         raise HTTPException(
             status_code=503,
             detail={
                 "code": "identity_claims_timeout",
                 "message": (
-                    f"Reading this identity's stored telemetry did not finish within {statement_s} s per statement "
-                    f"or {read_s} s in total and was cancelled. Retry later; an admin can raise "
-                    "session_telemetry.claims_statement_timeout_s or session_telemetry.claims_read_timeout_s."
+                    f"Reading this identity's stored telemetry was cancelled: it did not get a database connection "
+                    f"or finish within {statement_s} s per statement and {read_s} s in total, or it was cancelled "
+                    "on the database. Retry later. The limits are session_telemetry.claims_statement_timeout_s and "
+                    "session_telemetry.claims_read_timeout_s."
                 ),
             },
         ) from exc
