@@ -110,11 +110,8 @@ def revoke(
         typer.echo(f"Failed to list tokens: {resp.text}", err=True)
         raise typer.Exit(1)
     rows = resp.json()
-    matches = [r for r in rows if r["id"] == ident or r["prefix"] == ident or r["name"] == ident]
+    matches = [r for r in rows if r["id"] == ident] or [r for r in rows if r["prefix"] == ident or r["name"] == ident]
     live = [r for r in matches if not r.get("revoked_at")]
-    by_id = [r for r in live if r["id"] == ident]
-    if by_id:
-        live = by_id
     if not live:
         if matches:
             typer.echo(f"Every token matching {ident} is already revoked; nothing to revoke.", err=True)
