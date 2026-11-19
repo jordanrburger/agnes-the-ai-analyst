@@ -496,8 +496,10 @@ class TestSourceConnectionsUpdate:
         legacy = "legacy\u202e" + "z" * 300
         source_connections_repo().update(ok.json()["id"], name=f"  {legacy} ")
         kept = c.put(f"{BASE}/{ok.json()['id']}", json={"name": legacy, "config": config}, headers=headers)
+        resent = c.put(f"{BASE}/{ok.json()['id']}", json={"name": f"{legacy}\n"}, headers=headers)
         assert kept.status_code == 200, kept.text
-        assert kept.json()["name"] == legacy
+        assert resent.status_code == 200, resent.text
+        assert kept.json()["name"] == resent.json()["name"] == f"  {legacy} "
 
     def test_update_rename_to_existing_name_returns_409(self, seeded_app):
         c = seeded_app["client"]
