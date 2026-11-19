@@ -23,6 +23,7 @@ from pathlib import Path
 import pytest
 
 from src.ingest.convert import (
+    DETERMINISTIC_ERROR_CLASSES,
     PAGE_BREAK,
     ConversionError,
     ConvertResult,
@@ -966,6 +967,8 @@ def test_office_file_that_is_not_an_archive_is_a_conversion_error(tmp_path):
     assert not isinstance(excinfo.value, MissingConversionDependency)
     assert excinfo.value.filename == "notes.docx"
     assert "archive" in str(excinfo.value)
+    assert excinfo.value.error_class in DETERMINISTIC_ERROR_CLASSES
+    assert "zip with no readable end" in str(excinfo.value)
 
 
 def test_missing_file_raises_conversion_error(tmp_path):
