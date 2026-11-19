@@ -3,7 +3,14 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
-import { AppLink, ConfirmAction, IndexSection, ResourceName, Timestamp, type Column } from '../../patterns'
+import {
+  AppLink,
+  ConfirmAction,
+  IndexSection,
+  ResourceName,
+  Timestamp,
+  type Column,
+} from '../../patterns'
 import { SectionCard } from '../../patterns/SectionCard'
 import { useUrlSearchTerm } from '../../patterns/listState'
 import type { PersonOption } from '../../patterns/PersonPicker'
@@ -141,7 +148,13 @@ const DIFFERENCE_COLUMNS: Column<DirectoryDifference>[] = [
   },
 ]
 
-export function DifferencesSection({ api, peopleOn = true }: { api: ApiClient; peopleOn?: boolean }) {
+export function DifferencesSection({
+  api,
+  peopleOn = true,
+}: {
+  api: ApiClient
+  peopleOn?: boolean
+}) {
   const { term, setTerm } = useUrlSearchTerm('differences')
   const [opened, setOpened] = useState<DirectoryDifference | null>(null)
   const query = useQuery({ queryKey: differencesKey, queryFn: differences })

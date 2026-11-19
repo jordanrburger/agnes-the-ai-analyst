@@ -1,6 +1,9 @@
 import type { ReactNode } from 'react'
 import { GroupHeading } from './GroupHeading'
 import { ListRow } from './ListRow'
+import { LongList } from './LongList'
+import { QUICK_FILTER_THRESHOLD, matchesAllTerms } from './quickFilter'
+import { StateView } from './StateView'
 import { OrgChartMark } from './orgChartMark'
 import './OrgChart.css'
 
@@ -15,6 +18,7 @@ export interface OrgChartFocusCard {
   photoUrl?: string
   tooltip?: string
   accent?: boolean
+  searchText?: string[]
 }
 
 export interface OrgChartFocusGroup {
@@ -23,6 +27,9 @@ export interface OrgChartFocusGroup {
   cards: readonly OrgChartFocusCard[]
   footer?: ReactNode
   empty?: string
+  filterable?: boolean
+  noun?: { one: string; other: string }
+  nothingFound?: string
 }
 
 export interface OrgChartFocusProps {
@@ -50,6 +57,49 @@ function FocusRow({ card, here }: { card: OrgChartFocusCard; here?: boolean }) {
       tooltip={card.tooltip}
       selected={here}
     />
+  )
+}
+
+const CARD_NOUN = { one: 'person', other: 'people' }
+
+function GroupCards({ group }: { group: OrgChartFocusGroup }) {
+  const grid = (cards: readonly OrgChartFocusCard[]) => (
+    <ul className="org-focus__grid">
+      {cards.map((card) => (
+        <li key={card.id} data-accent={card.accent || undefined}>
+          <FocusRow card={card} />
+        </li>
+      ))}
+    </ul>
+  )
+  if (group.filterable === false || group.cards.length <= QUICK_FILTER_THRESHOLD)
+    return grid(group.cards)
+  return (
+    <LongList
+      rows={[...group.cards]}
+      noun={group.noun ?? CARD_NOUN}
+      searchFrom={QUICK_FILTER_THRESHOLD}
+      matches={(card, term) =>
+        matchesAllTerms(
+          card.searchText ?? [
+            typeof card.title === 'string' ? card.title : '',
+            card.subtitle ?? '',
+          ],
+          term,
+        )
+      }
+    >
+      {(visible, state) =>
+        state === 'nothing_found' ? (
+          <StateView
+            state="nothing_found"
+            message={group.nothingFound ?? 'Nobody here matches your search.'}
+          />
+        ) : (
+          grid(visible)
+        )
+      }
+    </LongList>
   )
 }
 
@@ -91,13 +141,7 @@ export function OrgChartFocus({
             count={group.cards.length}
           />
           {group.cards.length > 0 ? (
-            <ul className="org-focus__grid">
-              {group.cards.map((card) => (
-                <li key={card.id} data-accent={card.accent || undefined}>
-                  <FocusRow card={card} />
-                </li>
-              ))}
-            </ul>
+            <GroupCards group={group} />
           ) : (
             group.empty && <p className="org-focus__empty">{group.empty}</p>
           )}

@@ -77,7 +77,11 @@ export function parsePeopleSearch(raw: Record<string, unknown>): PeopleSearch {
       : DEFAULT_LEVELS
   const view = isView(raw.view) ? raw.view : legacyList ? 'list' : undefined
   const layout =
-    raw.layout === 'chart' || raw.layout === 'focus' ? raw.layout : legacyFocus ? 'focus' : undefined
+    raw.layout === 'chart' || raw.layout === 'focus'
+      ? raw.layout
+      : legacyFocus
+        ? 'focus'
+        : undefined
   return {
     ...(view && { view }),
     ...(text(raw.q) && { q: text(raw.q) }),

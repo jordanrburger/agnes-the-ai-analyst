@@ -52,6 +52,7 @@ function lineCard(
     avatar: <Mark node={node} />,
     tooltip: [name, sub, note].filter(Boolean).join(' · '),
     accent: node.kind === 'agent',
+    searchText: [name, sub ?? '', note ?? ''],
   }
 }
 
@@ -131,6 +132,7 @@ export function ReportingFocus(props: ReportingFocusProps) {
             id: 'top',
             label: 'Top of the company',
             cards: cards(tree.roots),
+            filterable: props.rootsMissing <= 0 && !props.rootsLoading,
             footer: props.rootsLoading ? (
               <StateView state="loading" message="Loading more people at the top" />
             ) : props.rootsError !== undefined ? (
@@ -234,6 +236,7 @@ function teamCard(card: DirectoryPersonCard): OrgChartFocusCard {
     href: personHref(card.email),
     subtitle: card.title ?? undefined,
     avatar: <PersonFace person={card} size={32} />,
+    searchText: [personName(card), card.email, card.title ?? ''],
   }
 }
 
