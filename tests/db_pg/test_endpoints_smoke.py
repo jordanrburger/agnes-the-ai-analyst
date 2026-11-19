@@ -4646,7 +4646,6 @@ class TestIssueReportsSmoke:
             "categorizes",
             "mirror_gap",
             "responder_queue",
-            "shared_with_me",
         }
         assert isinstance(body["categorizes"], bool)
         assert any(x["id"] == row["id"] for x in body["data"])
