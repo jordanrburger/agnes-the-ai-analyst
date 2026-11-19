@@ -14,3 +14,10 @@
   raw error under Details. While Agnes is still working the step line keeps its spinner and says how many
   steps so far; a finished group with failed steps no longer shows a green check and counts them as
   "didn't work"; a step waiting on your approval says "Waiting for your OK".
+- **Answers show the data they talk about.** When Agnes looks up a table, the table appears in the answer
+  where the lookup happened (first rows, "Show all" in a scrolling box with a fixed header), with Copy
+  (pastes as columns in Sheets and Slack) and CSV download. A single-number result shows as a key number
+  card with what it counts, where it came from and Pin to Home. Suggested follow-ups send when clicked
+  (a pencil puts one in the box to edit first) and appear only once the answer is complete. Links in an
+  answer have a copy button on hover, Copy on an answer pastes clean text instead of markdown symbols,
+  and sources read as names ("Orders", "FX rates daily") instead of table ids.

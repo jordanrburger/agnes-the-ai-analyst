@@ -41,7 +41,20 @@ import { connectionCardOf } from '../chat-connections/connectionCardResult'
 import type { ArtifactsApi } from './artifactsApi'
 import { DecisionView, type DecisionHandlers } from './DecisionView'
 import type { ChatMessage, DecisionCard } from './model'
+import { AnswerDataTable } from './AnswerDataTable'
+import { ANSWER_COMPONENTS } from './AnswerLink'
+import {
+  answerTableOf,
+  isSingleValue,
+  singleValueOf,
+  tableFileName,
+  writtenOut,
+} from './answerTables'
+import { KeyNumberCard } from './KeyNumberCard'
+import { tileTitle } from './pinHome'
+import { stepLabels } from './stepLabels'
 import { nextActionsOf } from './nextActions'
+import { resolveBlanks } from './placeholders'
 import { messageText, segmentsOf } from './segments'
 import { StepRun } from './StepRun'
 import { TimedOutApprovalCard } from './TimedOutApprovalCard'
@@ -146,7 +159,12 @@ export const AssistantMessage = ({
           question,
         )
       : null
-  const copyText = live ? '' : stripTrailerFences(messageText(message.parts)).trim()
+  const answerText = messageText(message.parts)
+  const keyNumberShown = steps.some((part) => {
+    const found = answerTableOf(part)
+    return found !== null && isSingleValue(found) && singleValueOf(found) !== null
+  })
+  const copyText = live ? '' : stripTrailerFences(answerText).trim()
   const setup = suggest && latest && !live ? setupChoicesOf(messageText(message.parts)) : []
   const cantHelp = decisionHandlers.quickChoices && !live ? message.sources?.cant_help : undefined
   const suggestions =
@@ -169,11 +187,18 @@ export const AssistantMessage = ({
           suggest.onSend ? suggest.onSend(text) : suggest.onPick(text, message.turnId ?? null)
         }
       />
-    ) : suggest && actions.length > 0 ? (
+    ) : suggest && actions.length > 0 && !live ? (
       <ChatSuggestions
         items={actions}
-        disabled={suggest.disabled || live}
-        onPick={(text) => suggest.onPick(text, message.turnId ?? null)}
+        disabled={suggest.disabled}
+        onPick={(text) =>
+          suggest.onSendAction && !resolveBlanks(text)
+            ? suggest.onSendAction(text, message.turnId ?? null)
+            : suggest.onPick(text, message.turnId ?? null)
+        }
+        onEdit={
+          suggest.onSendAction ? (text) => suggest.onPick(text, message.turnId ?? null) : undefined
+        }
       />
     ) : null
   if (!shows) return null
@@ -196,7 +221,9 @@ export const AssistantMessage = ({
               onFeedback={onFeedback}
               onAskAgain={onAskAgain}
               pinToHome={
-                pinToHome && pinCandidate ? { candidate: pinCandidate, pin: pinToHome } : undefined
+                pinToHome && pinCandidate && !keyNumberShown
+                  ? { candidate: pinCandidate, pin: pinToHome }
+                  : undefined
               }
               onBadAnswer={onBadAnswer}
               canFix={canFix}
@@ -228,7 +255,45 @@ export const AssistantMessage = ({
                 <DecisionView key={segment.key} card={card} handlers={decisionHandlers} />
               ) : null
             }
-            if (segment.kind === 'steps') return null
+            if (segment.kind === 'steps') {
+              const table = segment.parts
+                .flatMap((part) => {
+                  const found = answerTableOf(part)
+                  return found && !isSingleValue(found) && !writtenOut(found, answerText)
+                    ? [{ found, part }]
+                    : []
+                })
+                .at(-1)
+              const single = segment.parts
+                .map((part) => ({ part, found: answerTableOf(part) }))
+                .filter(({ found }) => found !== null && isSingleValue(found))
+                .at(-1)
+              const value = single?.found ? singleValueOf(single.found) : null
+              if (single && value !== null)
+                return (
+                  <KeyNumberCard
+                    key={segment.key}
+                    value={value}
+                    title={tileTitle(single.found?.columns[0], question)}
+                    source={stepLabels(single.part.tool, single.part.args).past.replace(
+                      /^Looked up /,
+                      'From ',
+                    )}
+                    pin={
+                      pinToHome && pinCandidate
+                        ? { candidate: pinCandidate, pin: pinToHome }
+                        : undefined
+                    }
+                  />
+                )
+              return table ? (
+                <AnswerDataTable
+                  key={segment.key}
+                  table={table.found}
+                  name={tableFileName(table.part)}
+                />
+              ) : null
+            }
             if (card && index === cardSegment) {
               return (
                 <AnswerCardBody
@@ -253,6 +318,7 @@ export const AssistantMessage = ({
                   }
                   streaming={live && index === segments.length - 1}
                   rawSvg
+                  components={ANSWER_COMPONENTS}
                 />
               </div>
             )

@@ -5,6 +5,7 @@ import {
   Info,
   MessageCircle,
   OctagonAlert,
+  Pencil,
   TriangleAlert,
 } from '@keboola/design/icons'
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react'
@@ -324,24 +325,39 @@ export function ChatSuggestions({
   items,
   disabled,
   onPick,
+  onEdit,
 }: {
   items: readonly string[]
   disabled?: boolean
   onPick: (text: string) => void
+  onEdit?: (text: string) => void
 }) {
   return (
     <div role="group" aria-label="Ask next" className="chat-suggestions">
       {items.map((item) => (
-        <button
-          key={item}
-          type="button"
-          className="chat-suggestion"
-          disabled={disabled}
-          onClick={() => onPick(item)}
-        >
-          <ArrowRight aria-hidden />
-          <span>{item}</span>
-        </button>
+        <div key={item} className="chat-suggestion-row">
+          <button
+            type="button"
+            className="chat-suggestion"
+            disabled={disabled}
+            onClick={() => onPick(item)}
+          >
+            <ArrowRight aria-hidden />
+            <span>{item}</span>
+          </button>
+          {onEdit && (
+            <button
+              type="button"
+              className="chat-suggestion-edit"
+              disabled={disabled}
+              aria-label={`Edit before asking: ${item}`}
+              title="Edit before asking"
+              onClick={() => onEdit(item)}
+            >
+              <Pencil aria-hidden />
+            </button>
+          )}
+        </div>
       ))}
     </div>
   )

@@ -7,14 +7,13 @@ import { apiErrorCode } from '../../api/errorMessages'
 import { handAnswerToArtifact, handQuestionToAgentBuilder } from './answerHandoff'
 import type { BadAnswer, SendBadAnswer } from './badAnswer'
 import { QuickFeedbackCard } from './QuickFeedbackCard'
-import { PIN_COPY, pinFailureCopy, type PinCandidate, type PinToHome } from './pinHome'
+import { PIN_COPY } from './pinHome'
+import { plainAnswerText } from './plainCopy'
+import { usePinAnswer, type AnswerPin } from './usePinAnswer'
 
 export type SendFeedback = (turnId: string, vote: AnswerVote, comment?: string) => Promise<void>
 
-export interface AnswerPin {
-  candidate: PinCandidate
-  pin: PinToHome
-}
+export type { AnswerPin } from './usePinAnswer'
 
 export const AnswerFooter = ({
   createdAt,
@@ -47,26 +46,7 @@ export const AnswerFooter = ({
   const [vote, setVote] = useState<AnswerVote | null>(null)
   const [askingWhy, setAskingWhy] = useState(false)
   const [sendingWhy, setSendingWhy] = useState(false)
-  const [pinned, setPinned] = useState(false)
-  const [pinning, setPinning] = useState(false)
-  const pinNow = (target: AnswerPin) => {
-    if (pinned || pinning) return
-    setPinning(true)
-    target.pin(target.candidate).then(
-      ({ reused }) => {
-        setPinned(true)
-        setPinning(false)
-        toast.success(reused ? PIN_COPY.already : PIN_COPY.toast, {
-          timeout: 6000,
-          action: { label: PIN_COPY.open, onClick: () => window.location.assign('/dashboard') },
-        })
-      },
-      (error: unknown) => {
-        setPinning(false)
-        toast.warning(pinFailureCopy(apiErrorCode(error) ?? ''))
-      },
-    )
-  }
+  const { pinned, pinning, pinNow } = usePinAnswer()
   const rate = (next: AnswerVote) => {
     if (!turnId) {
       toast.warning("Couldn't send feedback.")
@@ -95,7 +75,7 @@ export const AnswerFooter = ({
   const actions = (
     <ChatAnswerActions time={!next && createdAt ? <Timestamp value={createdAt} /> : undefined}>
       <AnswerActions
-        copyText={copyText}
+        copyText={plainAnswerText(copyText)}
         groupDivider={next || undefined}
         timestamp={next && createdAt ? formatExact(createdAt) : undefined}
         voteStyle={next ? 'quiet' : undefined}

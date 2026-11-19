@@ -192,6 +192,13 @@ const PROPER_WORDS: Readonly<Record<string, string>> = {
   gmail: 'Gmail',
   sentry: 'Sentry',
   amplitude: 'Amplitude',
+  fx: 'FX',
+  kpi: 'KPI',
+  mrr: 'MRR',
+  arr: 'ARR',
+  api: 'API',
+  sql: 'SQL',
+  id: 'ID',
 }
 
 const SUBJECT_WORDS: Readonly<Record<string, string>> = { me: 'your profile', my: 'your' }
@@ -274,4 +281,13 @@ export const stepLabels = (tool: string, args: Record<string, JsonValue>): StepL
   if (verb && match) return { present: label, past: verb + (match[2] ?? '') }
   if (TOOL_LABELS[bare]) return { present: label, past: label }
   return verbLabels(bare) ?? { present: `Using ${label}`, past: `Used ${label}` }
+}
+
+export const readableName = (raw: string): string => {
+  const words = raw
+    .split(/[_\s-]+/)
+    .filter(Boolean)
+    .map((word) => PROPER_WORDS[word.toLowerCase()] ?? word.toLowerCase())
+    .join(' ')
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : raw
 }
