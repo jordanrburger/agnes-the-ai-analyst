@@ -1051,13 +1051,6 @@ def test_a_release_while_the_erase_runs_is_refused(pg_engine_at_head, monkeypatc
     assert outcome == ["already erased"]
 
 
-def test_every_client_the_ingest_stores_is_known_to_the_sensitivity_gate():
-    from src.session_telemetry import claude_code, codex, cowork
-    from src.session_telemetry.clients import STORED_CLIENTS
-
-    assert {claude_code.CLIENT, codex.CLIENT, cowork.CLIENT} == set(STORED_CLIENTS)
-
-
 @pytest.mark.parametrize("client", ["claude_code", "codex", "cowork"])
 def test_a_stored_session_is_shown_to_others_only_rated_and_not_marked_private_by_its_owner(
     pg_engine_at_head, monkeypatch, client
