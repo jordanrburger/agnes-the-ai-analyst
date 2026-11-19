@@ -69,7 +69,6 @@ class CreateTokenRequest(BaseModel):
     )
 
 
-
 def server_token_name(text: str) -> str:
     return " ".join(to_plain_text(text).split())[:TOKEN_NAME_MAX_LENGTH].strip()
 

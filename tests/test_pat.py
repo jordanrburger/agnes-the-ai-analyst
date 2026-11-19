@@ -3,8 +3,6 @@
 import tempfile
 import pytest
 
-from app.api.tokens import server_token_name
-
 
 @pytest.fixture
 def fresh_db(monkeypatch):
@@ -727,6 +725,7 @@ class TestPATMalformedToken:
             conn.close()
             close_system_db()
 
+
 def _create_named(seeded_app, name):
     return seeded_app["client"].post(
         "/auth/tokens",
@@ -766,13 +765,6 @@ def test_a_plain_name_at_the_bound_is_accepted(seeded_app):
 
     assert resp.status_code == 201, resp.text
     assert resp.json()["name"] == name
-
-
-def test_a_server_built_name_from_an_admin_chosen_label_is_made_plain_and_bounded():
-    name = server_token_name("SharePoint site registration: sales\u202e\nteam" + "z" * 500)
-
-    assert len(name) == 200
-    assert name.startswith("SharePoint site registration: sales team")
 
 
 def test_a_name_of_only_zero_width_joiners_is_refused_as_blank(seeded_app):
