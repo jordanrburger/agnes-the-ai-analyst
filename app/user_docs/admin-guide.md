@@ -1491,10 +1491,10 @@ when identities newly need an account.
   and the `--cursor` for the next page (`--all` reads every page). With the
   `telemetry_identity_hints` switch on, each also shows a `hint`: the
   e-mails its sessions sent that matched no account.
-- `agnes admin telemetry claims <identity-id>`: what the identity's
-  telemetry from the last 7 days says about who sent it (needs the same
-  switch). A read that takes too long stops with an error instead of
-  running for minutes; the limits are `session_telemetry.claims_statement_timeout_s`
+- `agnes admin telemetry claims <identity-id>`: what the telemetry of the
+  identity's latest 100 sessions from the last 7 days says about who sent it
+  (needs the same switch). When its database queries take too long the read stops with
+  an error; the limits are `session_telemetry.claims_statement_timeout_s`
   (10 s) and `session_telemetry.claims_read_timeout_s` (20 s) in
   `/admin/server-config`.
 - `agnes admin sessions list --identity <identity-id>`: that identity's

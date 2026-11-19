@@ -1,3 +1,4 @@
+import re
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -358,6 +359,9 @@ def test_claims_decode_the_identitys_latest_stored_batches(admin_client, hints_o
         assert set(audited) == {f"telemetry_identity:{identity['id']}"}
 
 
+_READS_BATCHES = re.compile(r"\bfrom\s+telemetry_batches\b", re.IGNORECASE)
+
+
 def test_claims_read_day_partitions_newest_first_and_stop_at_the_limit(admin_client, hints_on):
     now = datetime.now(UTC)
     _shared_prompt("s1", account="acct-1", email="oldest@personal.example", received_at=now - timedelta(days=5))
@@ -369,7 +373,7 @@ def test_claims_read_day_partitions_newest_first_and_stop_at_the_limit(admin_cli
     days_read: list = []
 
     def record(conn, cursor, statement, parameters, context, executemany):
-        if "from telemetry_batches" in statement:
+        if _READS_BATCHES.search(statement):
             days_read.append(parameters.get("day") if isinstance(parameters, dict) else None)
 
     engine = client_sessions_repo().engine
@@ -384,8 +388,6 @@ def test_claims_read_day_partitions_newest_first_and_stop_at_the_limit(admin_cli
 
 
 def test_a_claims_read_past_its_statement_limit_answers_503(admin_client, hints_on):
-    from src.db_pg import statement_budget_ms
-
     _shared_prompt("s1", account="acct-1", email="someone@personal.example")
     url = f"/api/admin/telemetry/identities/{_identities(admin_client)['acct-1']['id']}/claims"
     limits = {"claims_statement_timeout_s": 1, "claims_read_timeout_s": 25}
@@ -394,8 +396,10 @@ def test_a_claims_read_past_its_statement_limit_answers_503(admin_client, hints_
     budgets: list = []
 
     def record(conn, cursor, statement, parameters, context, executemany):
-        if "from telemetry_batches" in statement:
-            budgets.append(statement_budget_ms())
+        if _READS_BATCHES.search(statement):
+            with cursor.connection.cursor() as probe:
+                probe.execute("select current_setting('statement_timeout'), current_setting('lock_timeout')")
+                budgets.append(probe.fetchone())
 
     engine = client_sessions_repo().engine
     sa.event.listen(engine, "before_cursor_execute", record)
@@ -408,7 +412,7 @@ def test_a_claims_read_past_its_statement_limit_answers_503(admin_client, hints_
         sa.event.remove(engine, "before_cursor_execute", record)
     assert r.status_code == 503, r.text
     assert r.json()["detail"]["code"] == "identity_claims_timeout"
-    assert budgets and max(budgets) <= 1000
+    assert budgets and all(timeouts == ("1s", "1s") for timeouts in budgets)
 
 
 @pytest.fixture
