@@ -3263,11 +3263,23 @@ What changes when that holds and no Claude credential exists:
   Claude, or the switch to turn on) and, when a named provider's model can
   serve chat now, opens that chat model setting in the AI area instead of the
   chat key card.
-- **Restart after the last model moves.** The start-up gate runs once, so a
-  process whose chat start was refused for the missing Claude credential
-  remembers it, and once chat needs no Claude the overview raises
-  `chat_start_restart` and shows the chat area as "On after restart". A
-  process that never ran chat's start-up gates (a split role) shows nothing.
+- **Restart after the last model moves.** The start-up gate runs once, so
+  each time it decides on the Claude credential it writes an audit row
+  (`chat.start.refused` or `chat.start.allowed`). The overview of every
+  process, a split role that never ran the gate included, reads the latest
+  row: when the last start was refused and chat now needs no Claude, it raises
+  `chat_start_restart` and shows the chat area as "On after restart". The next
+  start writes `chat.start.allowed`, which clears it. Audit retention removes
+  old rows, and an instance without a row reads as not refused.
+- **Saves that pin a Claude model.** **Models people can choose**
+  (`chat.copilot.choice.models`) refuses a Claude model added while chat has
+  no Claude provider, with `422 chat_no_claude_provider` on that field. An
+  agent create or a change of its `model` to a Claude model is refused with the
+  same code and reason; the agent builder has no model picker, so the refusal
+  is the only place this shows. `claude_model_refusal` in
+  `app/api/server_config_ai_providers.py` decides it.
+- **Provider list.** The AI provider list drops chat's own Anthropic row
+  ("Chat's Claude calls") while chat has no Claude credential and needs none.
 - **Claude calls that still arrive.** A model a person picked, an agent's
   own Claude model or a stale conversation can still send a Claude call: the
   broker answers `503 chat_no_claude_provider` instead of forwarding an empty

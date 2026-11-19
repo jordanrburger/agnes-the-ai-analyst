@@ -1016,6 +1016,22 @@ _COPILOT_CHAT = {
             id="a-chat-setting-counts-for-its-provider-while-copilot-on-named-providers-is-off",
         ),
         pytest.param(
+            {"ai": {"providers": {"router": _ROUTER}}, "chat": _COPILOT_CHAT},
+            {
+                "routing": True,
+                "chat_on": True,
+                "engine": "copilot",
+                "claude": False,
+                "claude_needed": False,
+                "named_keys": {"router": True},
+            },
+            [
+                ("main", "anthropic", "missing", ["Agnes's own AI calls"]),
+                ("named:router", "openai_compat", "stored", ["Model for chat"]),
+            ],
+            id="no-chat-row-while-chat-runs-without-claude",
+        ),
+        pytest.param(
             {"chat": {"llm": {"provider": "main"}}},
             {"chat_on": True, "main_key": True, "chat_key": True, "chat_follows_main": True},
             [("main", "anthropic", "stored", ["Agnes's own AI calls", "Chat's Claude calls"])],
@@ -1117,3 +1133,41 @@ def test_chat_models_offer_what_a_save_accepts(engine, providers, switches, expe
     assert [(o.id, o.blocked) for o in chat.options] == (expected or [])
     assert all((o.unavailable is None) is (o.blocked is None) for o in chat.options)
     assert (chat.automatic_unavailable is None) is switches.get("claude", True)
+
+
+def test_a_refused_chat_start_is_read_back_from_the_audit_trail(seeded_app, monkeypatch):
+    from app.chat.llm_main import record_claude_gate, start_refused_without_claude
+
+    monkeypatch.setattr("app.chat.llm_main.switch_on", lambda: True)
+    assert start_refused_without_claude() is False
+    record_claude_gate(refused=True)
+    assert start_refused_without_claude() is True
+    record_claude_gate(refused=False)
+    assert start_refused_without_claude() is False
+
+
+@pytest.mark.parametrize(
+    ("model", "key", "refused"),
+    [
+        ("claude-sonnet-5-5", "", True),
+        ("claude-sonnet-5-5", "sk-ant", False),
+        ("open-large", "", False),
+        (None, "", False),
+    ],
+)
+def test_an_agent_cannot_be_pinned_to_claude_while_chat_has_no_claude_provider(monkeypatch, model, key, refused):
+    from app.api.server_config_ai_providers import claude_model_refusal
+
+    config = {
+        "ai": {"providers": {"router": _ROUTER}},
+        "chat": {"enabled": True, "provider": "docker", "harness": "copilot"},
+    }
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    if key:
+        monkeypatch.setenv("ANTHROPIC_API_KEY", key)
+    monkeypatch.setattr("app.instance_config.load_instance_config", lambda **_: config)
+    monkeypatch.setattr("app.chat.llm_main.switch_on", lambda: True)
+    reason = claude_model_refusal(model)
+    assert (reason is not None) is refused
+    if refused:
+        assert "no Claude provider" in reason

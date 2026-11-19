@@ -302,6 +302,14 @@ def _warn_llm_dispatcher_deprecated() -> None:
     )
 
 
+def _chat_claude_gate(chat_config) -> bool:
+    from app.chat.llm_main import record_claude_gate
+
+    allowed = _chat_anthropic_key_ok(chat_config)
+    record_claude_gate(refused=not allowed)
+    return allowed
+
+
 def _chat_anthropic_key_ok(chat_config) -> bool:
     """Refuse ``chat.enabled=true`` deployments that lack ``ANTHROPIC_API_KEY``.
 
@@ -2746,14 +2754,11 @@ async def lifespan(app):
                 # anthropic-key gate so a vertex misconfiguration reports its
                 # own cause, not a misleading missing-key message.
                 app.state.chat_manager = None
-            elif not _chat_anthropic_key_ok(app.state.chat_config):
+            elif not _chat_claude_gate(app.state.chat_config):
                 # Fatal already logged inside the helper.  No key → no runner.
                 logger.error(
                     "chat's LLM credential is missing; disabling chat",
                 )
-                from app.chat.llm_main import record_start_refused_without_claude
-
-                record_start_refused_without_claude()
                 app.state.chat_manager = None
             elif (
                 not _chat_kai_agent_ok(app.state.chat_config)

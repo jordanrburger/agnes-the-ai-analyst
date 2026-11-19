@@ -161,15 +161,32 @@ def refusal_message(code: str, kind: str) -> str:
     return code
 
 
-_START = {"refused_without_claude": False}
+START_REFUSED = "chat.start.refused"
+START_ALLOWED = "chat.start.allowed"
 
 
-def record_start_refused_without_claude() -> None:
-    _START["refused_without_claude"] = True
+def record_claude_gate(*, refused: bool) -> None:
+    if not switch_on():
+        return
+    from src.audit_helpers import log_safe
+
+    log_safe(
+        action=START_REFUSED if refused else START_ALLOWED,
+        resource="chat",
+        params={"reason": NO_CLAUDE} if refused else None,
+        result="denied" if refused else "success",
+    )
 
 
 def start_refused_without_claude() -> bool:
-    return _START["refused_without_claude"]
+    from src.repositories import audit_repo
+
+    try:
+        rows = audit_repo().query_actions([START_REFUSED, START_ALLOWED], limit=1)
+    except Exception:
+        logger.exception("reading chat's last start decision failed")
+        return False
+    return bool(rows) and rows[0].get("action") == START_REFUSED
 
 
 FEDERATION_ENV = ("ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_ORGANIZATION_ID", "ANTHROPIC_SERVICE_ACCOUNT_ID")

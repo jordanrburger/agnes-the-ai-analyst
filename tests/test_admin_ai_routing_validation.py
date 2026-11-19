@@ -435,6 +435,15 @@ def _with(config: dict, path: str, value) -> dict:
             id="switch-off",
         ),
         pytest.param(_NAMED_CHAT, "chat.harness", "claude-code", "", "chat.harness", id="engine"),
+        pytest.param(
+            _NAMED_CHAT,
+            "chat.copilot.choice.models",
+            ["open-large", "claude-sonnet-5-5"],
+            "",
+            "chat.copilot.choice.models",
+            id="choice-lists-claude",
+        ),
+        pytest.param(_NAMED_CHAT, "chat.copilot.choice.models", ["open-large"], "", None, id="choice-lists-named"),
         pytest.param(_NAMED_CHAT, "chat.copilot.work.model", "claude-opus-5-5", "sk-ant", None, id="has-a-claude-key"),
         pytest.param(_NAMED_CHAT, "chat.enabled", False, "", None, id="chat-off"),
         pytest.param(

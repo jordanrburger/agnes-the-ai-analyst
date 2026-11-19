@@ -453,6 +453,14 @@ CATALOG: dict[str, AuditEvent] = {
         "A person cleared a conversation's context with /clear: its sandbox started afresh without the earlier messages.",
     ),
     "chat.session_killed": AuditEvent("chat.session_killed", "mutation", "A chat session was force-killed."),
+    "chat.start.refused": AuditEvent(
+        "chat.start.refused",
+        "system",
+        "Chat's start-up refused to start for lack of a Claude credential, so it starts only after a restart once that changes.",
+    ),
+    "chat.start.allowed": AuditEvent(
+        "chat.start.allowed", "system", "Chat's start-up Claude credential gate let chat through."
+    ),
     "chat.session_segment_renewed": AuditEvent(
         "chat.session_segment_renewed",
         "mutation",

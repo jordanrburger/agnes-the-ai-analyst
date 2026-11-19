@@ -267,9 +267,11 @@ def ai_provider_rows(config: Mapping[str, Any], signals: ProviderSignals) -> lis
     if signals.chat_on:
         chat_kind = _chat_kind(config)
         chat_use = AiProviderUse(kind="chat", label="Chat's Claude calls")
+        claude_free = not signals.claude and not signals.claude_needed
         if signals.chat_follows_main:
             chat_row = main
-            add_use(main, chat_use)
+            if not claude_free:
+                add_use(main, chat_use)
         else:
             chat_row = AiProviderRow(
                 id="chat",
@@ -280,7 +282,7 @@ def ai_provider_rows(config: Mapping[str, Any], signals: ProviderSignals) -> lis
                 key="not_needed"
                 if signals.chat_keyless or not (signals.chat_key or signals.claude_needed)
                 else ("stored" if signals.chat_key else "missing"),
-                uses=[chat_use],
+                uses=[] if claude_free else [chat_use],
             )
         if signals.chat_copilot:
             served = provider_models(dict(ai)) if signals.routing else {}
@@ -296,11 +298,11 @@ def ai_provider_rows(config: Mapping[str, Any], signals: ProviderSignals) -> lis
                 use = AiProviderUse(kind="chat_model", label=label, setting=setting)
                 if model in served:
                     add_use(rows[f"named:{served[model].provider}"], use)
-                else:
+                elif not claude_free:
                     if model not in chat_row.models:
                         chat_row.models.append(model)
                     add_use(chat_row, use)
-        if not signals.chat_follows_main:
+        if not signals.chat_follows_main and not claude_free:
             rows["chat"] = chat_row
     return list(rows.values())
 
@@ -352,6 +354,23 @@ def _no_claude() -> tuple[ModelBlock, str]:
     from app.chat.llm_main import NO_CLAUDE, refusal_message
 
     return cast(ModelBlock, NO_CLAUDE), refusal_message(NO_CLAUDE, "")
+
+
+def claude_model_refusal(model: str | None) -> str | None:
+    from app.chat.copilot_policy import SUPPORTED_MODELS
+    from app.chat.llm_main import switch_on
+    from app.instance_config import load_instance_config
+
+    pinned = (model or "").strip()
+    if not pinned or pinned not in SUPPORTED_MODELS or not switch_on():
+        return None
+    from app.api.server_config_overview import _chat_enabled, _claude_credential
+
+    merged = load_instance_config()
+    enabled, cfg = _chat_enabled(merged)
+    if not enabled or chat_engine(_section(merged, "chat")) != "copilot" or _claude_credential(cfg):
+        return None
+    return _no_claude()[1]
 
 
 def chat_models(config: Mapping[str, Any], signals: ProviderSignals) -> ChatModels:

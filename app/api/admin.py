@@ -1308,6 +1308,20 @@ def _setting_at(config: dict, field: str) -> Any:
     return node
 
 
+def _refuse_claude_choice(before: dict, prospective: dict) -> None:
+    from app.chat.copilot_choice import listed_models
+    from app.chat.copilot_policy import SUPPORTED_MODELS
+    from app.chat.copilot_providers import provider_models
+    from app.chat.llm_main import NO_CLAUDE, refusal_message
+
+    field = "chat.copilot.choice.models"
+    after = listed_models(_setting_at(prospective, "chat.copilot"))
+    already = set(listed_models(_setting_at(before, "chat.copilot")))
+    served = provider_models(_ai_block(prospective))
+    if any(model in SUPPORTED_MODELS and model not in served and model not in already for model in after):
+        raise _ai_routing_refusal(NO_CLAUDE, field, refusal_message(NO_CLAUDE, ""))
+
+
 def _validate_chat_claude(before: dict, prospective: dict) -> None:
     from app.api.server_config_overview import _chat_enabled
     from app.chat.copilot_providers import claude_need_message
@@ -1316,6 +1330,7 @@ def _validate_chat_claude(before: dict, prospective: dict) -> None:
     enabled, cfg = _chat_enabled(prospective)
     if not enabled or claude_credential(cfg) or _chat_claude_needs(before):
         return
+    _refuse_claude_choice(before, prospective)
     needs = _chat_claude_needs(prospective)
     if not needs:
         return

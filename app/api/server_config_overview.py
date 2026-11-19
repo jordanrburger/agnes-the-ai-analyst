@@ -432,7 +432,7 @@ def _chat_waits_for_restart(cfg: SimpleNamespace) -> bool:
     from app.chat.copilot_providers import chat_needs_claude
     from app.chat.llm_main import claude_credential, start_refused_without_claude
 
-    return start_refused_without_claude() and not claude_credential(cfg) and not chat_needs_claude(cfg)
+    return not claude_credential(cfg) and not chat_needs_claude(cfg) and start_refused_without_claude()
 
 
 def _claude_credential(cfg: SimpleNamespace) -> bool:
