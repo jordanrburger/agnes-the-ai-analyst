@@ -504,7 +504,9 @@ publish:
   with the same parameters through `agnes query` (or the `query` tool) under
   your own access and do these checks on that result. A query `over:
   "fetches"` reads tables that exist only inside the artifact, so for it call
-  the same MCP tool yourself and check the figures on its answer. Either way
+  the same MCP tool yourself with the fetch's arguments, follow every page
+  the fetch follows, and check the figures on all the rows together, not on
+  one page. Either way
   it checks your rows only: tell the user a reader's may differ, and never
   put your validation totals into the page.
 
