@@ -4,7 +4,7 @@ import json
 import logging
 import os
 import uuid
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -583,26 +583,10 @@ def report_job_problems(
             logger.warning("could not report job problems of app %s", app_id, exc_info=True)
 
 
-def _unannounced(slug: str, waiting: list[tuple[str, dict]]) -> set[str]:
-    from app.services.service_problems import KIND, event_key
-    from src.repositories import notifications_inbox_repo
-
-    if not waiting:
-        return set()
-    keys = {name: event_key(problem_source(slug), name) for name, _ in waiting}
-    latest = notifications_inbox_repo().latest_by_event_key(KIND, list(keys.values()))
-    unannounced = set()
-    for name, run in waiting:
-        seen = latest.get(keys[name])
-        if seen is None or not (seen["open"] or _aware(seen["created_at"]) >= _aware(run["finished_at"])):
-            unannounced.add(name)
-    return unannounced
-
-
 def _report_app(
     row: dict, ended: Collection[str] = (), *, retry: Collection[str] = (), waiting_only: bool = False
 ) -> None:
-    from app.services.service_problems import Problem
+    from app.services.service_problems import Problem, owes_announcement
 
     if service_account_of(row) is None:
         if not waiting_only:
@@ -619,18 +603,20 @@ def _report_app(
         for (_, name), run in sorted(last.items())
         if name in names and run["status"] in PROBLEM_STATUSES and str(run["id"]) not in delegated
     ]
-    waiting = [(name, run) for name, run in failing if str(run["id"]) in retry]
-    announce = {name for name, run in failing if str(run["id"]) in ended} | _unannounced(row["slug"], waiting)
-    if waiting_only and not announce:
+    announce = {name for name, run in failing if str(run["id"]) in ended}
+    waiting = {name: _aware(run["finished_at"]) for name, run in failing if str(run["id"]) in retry}
+    if waiting_only and not owes_announcement(problem_source(row["slug"]), waiting):
         return
     problems = [
         Problem(key=name, title=f"Job {name} {run['status'].replace('_', ' ')}", body=run.get("summary") or None)
         for name, run in failing
     ]
-    _report(row["slug"], row.get("name") or row["slug"], problems, announce)
+    _report(row["slug"], row.get("name") or row["slug"], problems, announce, waiting)
 
 
-def _report(slug: str, name: str, problems: list, announce: Collection[str] = ()) -> None:
+def _report(
+    slug: str, name: str, problems: list, announce: Collection[str] = (), retry: Mapping[str, datetime] | None = None
+) -> None:
     from app.services.service_problems import report_problems
 
     report_problems(
@@ -640,6 +626,7 @@ def _report(slug: str, name: str, problems: list, announce: Collection[str] = ()
         label=f"App {name} jobs",
         url=f"/apps/detail/{slug}",
         announce=announce,
+        retry=retry,
     )
 
 
