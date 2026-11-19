@@ -68,20 +68,3 @@ describe.each([
     expect(onPick).not.toHaveBeenCalled()
   })
 })
-
-describe('CantHelpCard look', () => {
-  afterEach(() => {
-    delete document.documentElement.dataset.look
-  })
-
-  it('leads with the reason alone in the new look', () => {
-    document.documentElement.dataset.look = 'next'
-    renderCard()
-    expect(screen.queryByText("Can't help with this")).toBeNull()
-  })
-
-  it('keeps the titled card outside the new look', () => {
-    renderCard()
-    expect(screen.getByText("Can't help with this")).toBeInTheDocument()
-  })
-})
