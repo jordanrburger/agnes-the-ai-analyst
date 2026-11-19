@@ -74,8 +74,11 @@ describe('old People URLs', () => {
     expect(to({ from: 'ana@x.test' }, 'units')).toContain('view=chart')
   })
 
-  it('send ?layout=list to the list', () => {
+  it('send ?layout=list to the list, or to the focus view when it names a person', () => {
     expect(to({ layout: 'list' })).toBe('/people?view=list')
+    expect(to({ layout: 'list', focus: 'ana@x.test' })).toBe(
+      '/people?view=chart&focus=ana%40x.test&layout=focus',
+    )
   })
 
   it('turn the old list views into a group of the list', () => {

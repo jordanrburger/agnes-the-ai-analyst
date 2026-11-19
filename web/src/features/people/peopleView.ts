@@ -66,7 +66,9 @@ export function isLegacyPeopleSearch(raw: Record<string, unknown>): boolean {
 
 export function parsePeopleSearch(raw: Record<string, unknown>): PeopleSearch {
   const legacyGroup = groupOf(raw.view)
-  const legacyList = legacyGroup !== undefined || raw.view === 'everyone' || raw.layout === 'list'
+  const legacyFocus = raw.layout === 'list' && (text(raw.focus) || text(raw.from)) !== undefined
+  const legacyList =
+    legacyGroup !== undefined || raw.view === 'everyone' || (raw.layout === 'list' && !legacyFocus)
   const group = groupOf(raw.group) ?? legacyGroup
   const agents = searchFlag(raw.agents) || raw.show === 'agents'
   const levels =
@@ -74,7 +76,8 @@ export function parsePeopleSearch(raw: Record<string, unknown>): PeopleSearch {
       ? clampLevels(Number(raw.levels))
       : DEFAULT_LEVELS
   const view = isView(raw.view) ? raw.view : legacyList ? 'list' : undefined
-  const layout = raw.layout === 'chart' || raw.layout === 'focus' ? raw.layout : undefined
+  const layout =
+    raw.layout === 'chart' || raw.layout === 'focus' ? raw.layout : legacyFocus ? 'focus' : undefined
   return {
     ...(view && { view }),
     ...(text(raw.q) && { q: text(raw.q) }),

@@ -3,7 +3,8 @@ import { peopleHref, parsePeopleSearch } from '../../features/people/peopleView'
 
 export const Route = createFileRoute('/people/units')({
   beforeLoad: ({ location }) => {
-    const search = parsePeopleSearch(location.search as Record<string, unknown>)
+    const raw = location.search as Record<string, unknown>
+    const search = parsePeopleSearch({ ...raw, find: raw.find ?? raw.q, q: undefined })
     throw redirect({ href: peopleHref(search, 'units'), replace: true })
   },
 })
