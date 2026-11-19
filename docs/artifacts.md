@@ -4173,15 +4173,19 @@ Anonymous readers keep nothing. The store is `guest-drafts.js`
   in `artifact_reader_drafts` (Postgres only), one row per artifact, version,
   page and reader (`g` + guest id or `u` + user id), `fields` holding the same
   `{v, rev, at, deleted}` per field. The server copy is a backup in which the
-  copy sent last wins; it does not merge devices. Every 15 seconds, only
+  latest edit of each field wins; it does not merge devices. Every 15 seconds, only
   while the tab is visible and some field changed since the server last
   confirmed it, the chrome sends those fields with `PUT
   /p/{share_id}/drafts/{version}?page=`. The server stores each field sent in
-  place of the kept one, leaves fields not sent alone (an empty value is
-  stored as an empty value; only a field sent with `deleted` is cleared), and
-  answers `{"acked": {key: rev}}` with the revision it stored for each, so the
-  browser marks exactly what it sent as confirmed and a field typed into
-  again meanwhile stays waiting. A request resent unchanged changes nothing.
+  place of the kept one when its edit is later (`at`, then `rev`, then a
+  tombstone, then the greater value), so an autosave that arrives after the
+  `pagehide` request with newer text does not undo it; an older edit is not
+  stored. Fields not sent are left alone (an empty value is stored as an
+  empty value; only a field sent with `deleted` is cleared). The server
+  answers `{"acked": {key: rev}}` with the revision of each field sent,
+  stored or not (when not, it already holds a newer edit, which the next load
+  takes), so the browser marks exactly what it sent as confirmed and a field
+  typed into again meanwhile stays waiting. A request resent unchanged changes nothing.
   The write is one transaction that locks the artifact, the guest, the
   version and then the row with one upsert (`INSERT … ON CONFLICT DO UPDATE …
   RETURNING`), so a row deleted meanwhile by the retention cleanup is
@@ -4225,8 +4229,8 @@ Anonymous readers keep nothing. The store is `guest-drafts.js`
   except `429`, and a `501` (an instance without Postgres) also only stop
   the sync.
   Accepted loss: when one field is edited on two devices and one of them was
-  offline, its older text overwrites the newer text on the server once it
-  reconnects with that unsent edit.
+  offline, its edit replaces the other device's text on the server when it
+  reconnects only if it was made later, by that device's clock.
 - *Returning to the version.* On load the chrome reads `GET
   /p/{share_id}/drafts` and, when this reader has unsent answers on another
   live version of the same page, shows "You have unsent answers on Version N"

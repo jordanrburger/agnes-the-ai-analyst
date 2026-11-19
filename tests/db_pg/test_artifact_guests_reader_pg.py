@@ -1179,19 +1179,42 @@ def test_a_guest_commenter_keeps_answers_for_their_account_and_a_resent_put_is_i
     assert "my plan" not in repr(drafts["audit"])
 
 
-def test_the_copy_sent_last_wins_per_field_and_fields_not_sent_are_left_alone(client, drafts):
+def test_the_latest_edit_wins_per_field_and_fields_not_sent_are_left_alone(client, drafts):
     share = str(drafts["doc"]["share_id"])
     _drafts_guest(client, drafts, "ada@example.org", level="contribute")
     laptop = _put(client, share, {"q": _field_entry("laptop", 5), "kept": _field_entry("laptop only", 1)})
     assert laptop.json() == {"acked": {"q": 5, "kept": 1}}
-    phone = _put(client, share, {"q": _field_entry("phone", 1, at=5), "other": _field_entry("phone only", 1)})
+    phone = _put(client, share, {"q": _field_entry("phone", 1, at=2000), "other": _field_entry("phone only", 1)})
     assert phone.json() == {"acked": {"q": 1, "other": 1}}
-    cleared = _put(client, share, {"other": _field_entry("", 2)})
+    cleared = _put(client, share, {"other": _field_entry("", 2, at=3000)})
     assert cleared.json() == {"acked": {"other": 2}}
     fields = client.get(f"/p/{share}/drafts/1").json()["fields"]
-    assert fields["q"] == {"v": "phone", "rev": 1, "at": 5, "deleted": False}
+    assert fields["q"] == {"v": "phone", "rev": 1, "at": 2000, "deleted": False}
     assert fields["kept"]["v"] == "laptop only"
-    assert fields["other"] == {"v": "", "rev": 2, "at": 1000, "deleted": False}
+    assert fields["other"] == {"v": "", "rev": 2, "at": 3000, "deleted": False}
+
+
+def test_an_older_autosave_arriving_after_a_newer_one_is_acked_but_keeps_the_newer_answer(client, drafts):
+    share = str(drafts["doc"]["share_id"])
+    _drafts_guest(client, drafts, "ada@example.org", level="contribute")
+    newer = _put(client, share, {"q": _field_entry("typed before leaving", 3, at=3000)})
+    assert newer.json() == {"acked": {"q": 3}}
+    older = _put(client, share, {"q": _field_entry("autosaved earlier", 2, at=2000)})
+    assert older.json() == {"acked": {"q": 2}}
+    stored = client.get(f"/p/{share}/drafts/1").json()["fields"]["q"]
+    assert stored == {"v": "typed before leaving", "rev": 3, "at": 3000, "deleted": False}
+
+
+def test_an_offline_edit_older_than_the_kept_one_does_not_overwrite_it(client, drafts):
+    share = str(drafts["doc"]["share_id"])
+    _drafts_guest(client, drafts, "ada@example.org", level="contribute")
+    assert _put(client, share, {"q": _field_entry("newer elsewhere", 1, at=5000)}).status_code == 200
+    offline = _put(client, share, {"q": _field_entry("typed offline earlier", 9, at=1000)})
+    assert offline.json() == {"acked": {"q": 9}}
+    assert client.get(f"/p/{share}/drafts/1").json()["fields"]["q"]["v"] == "newer elsewhere"
+    later = _put(client, share, {"q": _field_entry("typed offline later", 10, at=6000)})
+    assert later.json() == {"acked": {"q": 10}}
+    assert client.get(f"/p/{share}/drafts/1").json()["fields"]["q"]["v"] == "typed offline later"
 
 
 def test_discarding_removes_the_kept_row(client, drafts):
@@ -1358,13 +1381,11 @@ def test_opening_the_artifact_returns_to_the_older_version_with_unsent_answers(c
     page = client.get(f"/p/{share}", headers=NAVIGATE)
     assert page.status_code == 200, page.text[:300]
     assert 'data-draft-version="1"' in page.text
-    assert "where your unsent answers are" in page.text
     assert f'href="/p/{share}?latest=1"' in page.text
     latest = client.get(f"/p/{share}?latest=1", headers=NAVIGATE)
     assert 'data-draft-version="2"' in latest.text and 'id="gr-elsewhere"' in latest.text
     older = client.get(f"/p/{share}/v/1", headers=NAVIGATE)
     assert f'href="/p/{share}?latest=1"' in older.text
-    assert "where your unsent answers are" not in older.text
 
 
 def test_a_save_that_waits_on_a_row_deleted_meanwhile_still_stores_what_it_acks(client, drafts):

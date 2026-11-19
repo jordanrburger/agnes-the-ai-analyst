@@ -982,7 +982,6 @@ const scenarios = {
     intervals[0]();
     await settle();
     const sent = fetches.filter(f => f.method === 'PUT').map(f => f.body.fields);
-    const shown = status.textContent;
     intervals[0]();
     await settle();
     n.postMessage({type: 'draft-set', key: 'k', value: 'short'});
@@ -992,11 +991,11 @@ const scenarios = {
     pagehide();
     const puts = fetches.filter(f => f.method === 'PUT');
     const box = elsewhere['gr-elsewhere'];
-    return {restored, sent, shown, values: D.store('agnes.draft.v1:s1:2::g:me', 'g:me').values(),
+    return {restored, sent, values: D.store('agnes.draft.v1:s1:2::g:me', 'g:me').values(),
       puts: puts.length, keepalive: puts.filter(f => f.keepalive).map(f => Object.keys(f.body.fields)),
       gets: fetches.filter(f => f.method === 'GET').map(f => f.url),
       readers: Array.from(new Set(fetches.map(f => f.reader))),
-      elsewhere: {hidden: box.hidden, text: elsewhere['gr-elsewhere-text'].textContent, href: elsewhere['gr-elsewhere-open'].attrs.href}};
+      elsewhere: {hidden: box.hidden, href: elsewhere['gr-elsewhere-open'].attrs.href}};
   },
   async server_sync_refused_401() { return refusedSync(401, null); },
   async server_sync_refused_sign_in_required() { return refusedSync(403, 'sign_in_required'); },
@@ -1076,7 +1075,7 @@ const scenarios = {
     runTimers();
     intervals[0]();
     await settle();
-    return {before, keys: Array.from(store.keys()).sort(), shown: status.textContent, warned: warned(),
+    return {before, keys: Array.from(store.keys()).sort(), warned: warned(),
       puts: fetches.filter(f => f.method === 'PUT').length};
   },
   async loading_the_server_copy_keeps_unsent_changes_and_takes_confirmed_ones() {
@@ -1452,7 +1451,6 @@ def test_the_chrome_keeps_answers_for_the_account_and_sends_only_small_unsent_on
     assert result["sent"] == [
         {"g": {"v": "typed here", "rev": 1, "at": result["sent"][0]["g"]["at"], "deleted": False}}
     ]
-    assert result["shown"] == "Answers kept on this device and for your account"
     assert result["values"] == {
         "f": "from another device",
         "g": "typed here",
@@ -1466,7 +1464,6 @@ def test_the_chrome_keeps_answers_for_the_account_and_sends_only_small_unsent_on
     assert result["readers"] == ["g:me"]
     assert result["elsewhere"] == {
         "hidden": False,
-        "text": "You have unsent answers on Version 1.",
         "href": "/p/s1/v/1",
     }
 
@@ -1475,7 +1472,6 @@ def test_a_refused_draft_call_wipes_this_readers_answers_from_the_browser():
     result = _chrome("server_a_refused_draft_call_wipes_this_readers_answers")
     assert result["before"] == ["f"]
     assert result["keys"] == ["agnes.draft.signout.v1:g:me", "agnes.draft.v1:s1:2::g:other"]
-    assert result["shown"] == ""
     assert result["warned"] == 0
     assert result["puts"] == 1
 

@@ -117,8 +117,8 @@ The answers are also kept for the guest's account on {{ brand }}, so they
 come back when the guest opens the artifact on another device or browser and
 signs in there. Once they are kept for the account, the bar says **Answers
 kept on this device and for your account**. When the same answer was changed
-on two devices, the change sent last wins: a device that was offline sends its
-older text when it reconnects. When the guest's session runs out, the answers
+on two devices, the latest edit wins, also when a device that was offline
+reconnects later. When the guest's session runs out, the answers
 stay on the device and are kept for the account again once the guest signs in.
 Kept answers are removed when the guest is no longer invited, and after 30
 days without a change (your admin can set another number of days).

@@ -7,7 +7,7 @@
   answers on another version, the bar offers to open that version or discard
   them, and opening the artifact's link returns them to the older version that
   holds their only unsent answers. When the same answer is changed on two
-  devices, the one sent last is kept; when the guest's session runs out, the
+  devices, the latest edit is kept; when the guest's session runs out, the
   answers stay on the device until they sign in again. Nobody else sees the answers. They are
   removed when the guest is revoked or the account deactivated, and after
   `artifacts.limits.draft_retention_days` (default 30) without a change. See

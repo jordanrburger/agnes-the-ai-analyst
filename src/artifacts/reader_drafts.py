@@ -66,6 +66,20 @@ def _storable(text: str) -> str:
     return text
 
 
+def _units(text: str) -> bytes:
+    return text.encode("utf-16-be", "surrogatepass")
+
+
+def later(a: Entry, b: Entry) -> bool:
+    if a.at != b.at:
+        return a.at > b.at
+    if a.rev != b.rev:
+        return a.rev > b.rev
+    if a.deleted != b.deleted:
+        return a.deleted
+    return _units(a.v) > _units(b.v)
+
+
 def page_key(raw: Any) -> str:
     if raw in (None, ""):
         return ""
@@ -147,7 +161,11 @@ def _prune(fields: dict[str, Entry]) -> None:
 
 
 def merge(stored: dict[str, Entry], changes: dict[str, Entry]) -> tuple[dict[str, Entry], dict[str, int]]:
-    fields = {**stored, **changes}
+    fields = dict(stored)
+    for key, entry in changes.items():
+        current = fields.get(key)
+        if current is None or later(entry, current):
+            fields[key] = entry
     _prune(fields)
     count, total = _live_size(fields)
     if count > FIELDS:
