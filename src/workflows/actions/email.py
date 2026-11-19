@@ -140,6 +140,16 @@ def persist_send_record(ctx: StepContext, record: dict[str, Any]) -> None:
         raise ActionBlocked("the send record could not be saved, so nothing was sent", code="record_failed")
 
 
+def send_output(message_id: str, reply_address: str | None, recipients: list[str]) -> dict[str, Any]:
+    return {"ref": message_id, "message_id": message_id, "reply_address": reply_address, "recipients": recipients}
+
+
+def recorded_output(record: Any) -> dict[str, Any]:
+    if not isinstance(record, Mapping) or not record.get("message_id"):
+        return {}
+    return send_output(str(record["message_id"]), record.get("reply_address"), list(record.get("recipients") or []))
+
+
 class EmailSend:
     def plan(self, ctx: StepContext) -> EffectPlan:
         from app.auth._common import smtp_configured, smtp_from_address
@@ -201,16 +211,8 @@ class EmailSend:
                 "addresses": from_data,
             }
         planned = build_plan(ctx, contract, content=content, destination=destination)
-        known = content["message_id"]
-        recipients = [*to_set, *cc_set]
         return replace(
-            planned,
-            recovery_output={
-                "ref": known,
-                "message_id": known,
-                "reply_address": reply_address,
-                "recipients": recipients,
-            },
+            planned, recovery_output=send_output(str(content["message_id"]), reply_address, [*to_set, *cc_set])
         )
 
     def authorize(self, plan: EffectPlan, ctx: StepContext) -> Any:
@@ -267,12 +269,7 @@ class EmailSend:
             return None
 
         recipients = [*content["to"], *content["cc"]]
-        known = {
-            "ref": message_id,
-            "message_id": message_id,
-            "reply_address": content["reply_address"],
-            "recipients": recipients,
-        }
+        known = send_output(message_id, content["reply_address"], recipients)
         persist_send_record(
             ctx,
             {

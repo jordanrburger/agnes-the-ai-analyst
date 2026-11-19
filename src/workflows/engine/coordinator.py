@@ -111,10 +111,14 @@ UNKNOWN_SEND_KEYS = ("receipt_id", "unknown_output")
 
 
 def _settled_output(step: dict[str, Any], receipt: dict[str, Any]) -> dict[str, Any]:
+    from src.workflows.actions.email import recorded_output
+
     decision = step["decision"] or {}
     output = dict(decision.get("unknown_output") or {}) if decision.get("receipt_id") == receipt["id"] else {}
     if receipt.get("provider_ref"):
         output.setdefault("ref", receipt["provider_ref"])
+    for key, value in recorded_output(decision.get("send_record")).items():
+        output.setdefault(key, value)
     return output
 
 
@@ -135,8 +139,9 @@ def rerun_source_steps(
             continue
         receipt = accepted.get(step["id"])
         closed_by_the_run = step["state"] == "failed" and bool((step["decision"] or {}).get("cancelled"))
-        if closed_by_the_run and receipt is not None:
-            step = step | {"state": "succeeded", "output": _settled_output(step, receipt)}
+        output = _settled_output(step, receipt) if closed_by_the_run and receipt is not None else None
+        if output:
+            step = step | {"state": "succeeded", "output": output}
         result.append(step)
     return result
 

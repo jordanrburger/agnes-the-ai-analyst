@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 import sqlalchemy as sa
 
-from src.workflows.engine.deterministic import Scripted
+from src.workflows.engine.deterministic import Scripted, SimulatedCrash
 from src.workflows.engine.executors import AsyncObservation, SendResult, StepFailed
 from src.workflows.engine.rerun import start_rerun
 from src.workflows.engine.runs import RunRefused
@@ -45,10 +45,13 @@ bindings:
   partner: {email: "p@example.com"}
   sender_person: {person: "wf-owner@example.com"}
 do:
-  - note:
-      action: email.send
-      input: {to: [$bindings.partner], subject: "Hello", body: "Hi there"}
-      approval: person($bindings.sender_person)
+  - both:
+      fork:
+        note:
+          action: email.send
+          input: {to: [$bindings.partner], subject: "Hello", body: "Hi there"}
+          approval: person($bindings.sender_person)
+        draft: {agent: $bindings.reviewer, task: "draft", output_schema: {ok: bool}}
   - publish: {agent: $bindings.reviewer, task: "publish", output_schema: {ok: bool}}
 """
 
@@ -176,7 +179,7 @@ def test_the_replies_to_an_email_a_rerun_took_over_stay_readable(svc):
     _, activation = _save(svc, EMAILED)
     source = _root(activation)
     sent = {"ref": MESSAGE_ID, "message_id": MESSAGE_ID, "recipients": ["p@example.com"]}
-    first = RecordedSend(outputs={"note": sent}, steps={"publish": [StepFailed("model down")]})
+    first = RecordedSend(outputs={"note": sent, "draft": {"ok": True}}, steps={"publish": [StepFailed("model down")]})
     assert _drive(source, first).state == "failed"
 
     rerun = _rerun(source)
@@ -195,6 +198,40 @@ def test_the_replies_to_an_email_a_rerun_took_over_stay_readable(svc):
         mode="live",
     )
     assert (record.message_id, record.reply_address) == (MESSAGE_ID, SEND_RECORD["reply_address"])
+
+
+def test_an_email_settled_as_sent_after_its_worker_died_keeps_its_replies_readable(svc):
+    from src.repositories import workflow_engine_repo
+    from src.workflows import reconcile
+    from src.workflows.actions import email
+
+    _, activation = _save(svc, EMAILED)
+    source = _root(activation)
+    first = RecordedSend(sends={"note": [SimulatedCrash()]}, steps={"draft": [StepFailed("model down")]})
+    with pytest.raises(SimulatedCrash):
+        _drive(source, first)
+    assert _drive(source, first).state == "failed"
+    (lost,) = workflow_engine_repo().invocations_for_root(source)
+    assert lost["state"] == "outcome_unknown" and lost["receipts"][-1]["provider_ref"] is None
+    reconcile.reconcile_invocation(
+        user_id=OWNER, run_id=source, invocation_id=lost["id"], outcome="accepted", note=None
+    )
+
+    rerun = _rerun(source)
+    second = Scripted(outputs={"draft": {"ok": True}, "publish": {"ok": True}})
+    assert _drive(rerun["id"], second).state == "succeeded"
+    assert second.delivered == []
+    note = _steps(rerun["id"])["note"]
+    record = email.resolve_send(
+        workflow_engine_repo().steps_for_root(rerun["id"]),
+        run_id=rerun["id"],
+        branch="",
+        iteration=0,
+        step_name="note",
+        rendered=note["output"],
+        mode="live",
+    )
+    assert (record.message_id, note["output"]["ref"]) == (MESSAGE_ID, MESSAGE_ID)
 
 
 def test_a_call_settled_as_placed_whose_result_failed_its_step_is_placed_again(svc, monkeypatch):
