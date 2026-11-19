@@ -1203,12 +1203,14 @@ into these limits: build the index rather than raising the limits. Check with
 `select indexrelid::regclass, indisvalid from pg_index where indrelid =
 'telemetry_batches'::regclass`.
 
-The statement migration 0369 logs builds the index on every partition in one
-go and blocks telemetry inserts while it runs, so run it in a maintenance
-window. If the index is listed but not valid, rebuild it in a maintenance window
-in one transaction: `begin; drop index ix_telemetry_batches_session_refs;`
-followed by the statement migration 0369 logged, then `commit;` (a failure rolls
-both back). Until it ends, both reads and writes of `telemetry_batches` wait, so
+The build statement, `create index if not exists
+ix_telemetry_batches_session_refs on telemetry_batches using gin (session_refs)
+where session_refs is not null` (the one migration 0369 logs when it skips the
+build), indexes every partition in one go and blocks telemetry inserts while it
+runs, so run it in a maintenance window. If the index is listed but not valid,
+rebuild it in a maintenance window in one transaction: `begin; drop index
+ix_telemetry_batches_session_refs;`, the build statement, then `commit;` (a
+failure rolls both back). Until it ends, both reads and writes of `telemetry_batches` wait, so
 the window has to allow for both. Building it while telemetry keeps arriving is possible with
 PostgreSQL's per-partition procedure
 (https://www.postgresql.org/docs/current/ddl-partitioning.html#DDL-PARTITIONING-DECLARATIVE-MAINTENANCE),
