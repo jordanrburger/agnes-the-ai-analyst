@@ -19,6 +19,9 @@ CLI_WIRE = {
     "plugin": "plugins",
     "connection": "connections",
     "surface": "surfaces",
+    "parent_agent": "parent_agent_id",
+    "unit": "unit_path",
+    "backup": "backup_user_id",
 }
 
 CLI_ONLY = {
@@ -26,6 +29,10 @@ CLI_ONLY = {
     "update": {
         "as_json",
         "clear_model",
+        "clear_parent_agent",
+        "clear_unit",
+        "clear_backup",
+        "clear_leads_unit",
         "clear_budget",
         "clear_knowledge",
         "clear_plugins",

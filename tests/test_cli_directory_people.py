@@ -162,3 +162,11 @@ def test_reporting_lines_passes_the_lens_and_marks_matches(monkeypatch):
     assert "4 match" in out
     as_json = CliRunner().invoke(directory_app, [*args, "--json"]).output
     assert json.loads(as_json)["nodes"][1]["highlight_below"] == 3
+
+
+def test_a_unit_answered_without_the_people_section_lists_its_members(monkeypatch):
+    unit = {"unit": "Eng", "unit_path": ["Eng"], "sub_units": [], "member_count": 1, "members": [_CARD]}
+    result = _run(monkeypatch, "api_get", Reply(200, unit), ["unit", "Eng"])
+    assert result.exit_code == 0, result.output
+    assert "1 directly in it" in result.output
+    assert "Ann" in result.output
