@@ -3603,8 +3603,9 @@ async def create_entity_from_components(
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
 
+    lockable = await run_in_threadpool(_resolve_components, body.components, user, conn)
     async with AsyncExitStack() as held:
-        for component_id in sorted(set(body.components)):
+        for component_id in sorted({str(row["id"]) for row in lockable}):
             await held.enter_async_context(_hold_entity_write_lock(component_id))
         rows = await run_in_threadpool(_resolve_components, body.components, user, conn)
         composed = await run_in_threadpool(compose)
