@@ -333,6 +333,15 @@ def test_imports_a_revert_discarded_read_superseded_until_the_revert_is_reverted
     for later in ("third", "fourth"):
         assert back[ids[later]] == ("applied", True, None)
 
+    again = client.post(f"{BASE}/hr/imports/{undo['plan_id']}/revert", headers=admin).json()
+    assert _apply(client, admin, again["plan_id"]).status_code == 200
+    final = states()
+    for later in ("third", "fourth"):
+        assert final[ids[later]] == ("superseded", False, again["plan_id"])
+    assert final[undo["plan_id"]][0] == "reverted"
+    assert client.post(f"{BASE}/hr/imports/{ids['fourth']}/revert", headers=admin).status_code == 409
+    assert client.get(f"{BASE}/hr/imports/{ids['fourth']}", headers=admin).json()["status"] == "superseded"
+
 
 def test_reverting_a_removal_derives_the_people_at_the_restored_rank(tmp_path, monkeypatch, pg_engine):
     from src.repositories import directory_repo
