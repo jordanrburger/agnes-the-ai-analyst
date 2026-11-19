@@ -2691,6 +2691,7 @@ async def duplicate_agent(
     row = _load_agent(agent_id, user, conn, require_owner=False)
     if row.get("is_default"):
         raise _err(400, "default_agent_not_duplicable", "the default agent cannot be duplicated")
+    await run_in_threadpool(_refuse_claude_pin, row.get("model"))
 
     scope = await run_in_threadpool(lambda: agents_repo().get_scope(agent_id))
     knowledge_ids = [str(k) for k in (_decode(row.get("knowledge"), []) or [])]
