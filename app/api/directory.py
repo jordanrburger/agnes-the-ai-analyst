@@ -4,11 +4,11 @@ import hashlib
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from app.api.people_gate import acting_user_id, people_viewer, sees_private_agents
+from app.api.people_gate import acting_user_id, people_viewer, require_people, sees_private_agents
 from app.api.people_models import (
     AgentRefOut,
     AlsoOwnsItem,
@@ -29,7 +29,7 @@ from src.directory import resolve
 from src.people.cards import enrich
 from src.people.hidden import hidden_people, is_hidden
 from src.people.switch import people_enabled
-from src.repositories import RequiresPostgresBackend, use_pg
+from src.repositories import RequiresPostgresBackend, directory_repo, use_pg
 from src.user_identity import normalize_email
 
 router = APIRouter(prefix="/api/directory", tags=["directory"])
@@ -234,6 +234,55 @@ def get_directory_person(
         params=_subject(found),
     )
     return found if people_on else _main_shape_person(found)
+
+
+@router.get(
+    "/people/{person}/photo",
+    response_class=Response,
+    responses={200: {"content": {"image/*": {}}}, 304: {"description": "The photo has not changed."}},
+)
+def get_person_photo(
+    request: Request,
+    person: str = Path(min_length=1, max_length=320, description="The person's email or directory person id."),
+    user: Any = Depends(get_current_user),
+    _people: None = Depends(require_people),
+) -> Response:
+    """A person's photo, fetched from the identity provider that reports them (Microsoft Entra ID through Graph `/users/{id}/photo/$value`, which needs `ProfilePhoto.Read.All`; Google Workspace through `thumbnailPhotoUrl`; Okta has no photo) and served through here so a browser never needs the provider. The answer is the image with an `ETag`, cached privately for an hour; send `If-None-Match` to get `304`. Fetched photos are kept in the database for six hours and a provider that has none is not asked again for 24 hours or until the provider reports a different photo, so a page of many people does not call the provider for each one; at most four provider calls run at once per server process, each stopping after 5 seconds and 512 KB, and a photo that cannot be fetched just now answers `404` with `Cache-Control: no-store` and is asked for again after a minute. `{person}` is an email or a directory person id. `404 directory_photo_not_found` when the person has no photo or no provider can give it, and `404 directory_person_not_found` for an unknown person or one the admin keeps out of the People listing (`people.hidden_groups`). While the People section is off it answers `409 people_disabled`, and while Directory sync is off it answers `404 directory_photo_not_found` without calling a provider."""
+    from app.auth.directory_sync import photos
+    from src.directory.sync import directory_sync_enabled
+
+    repo = directory_repo()
+    found = repo.resolve_person(person.strip())
+    if found is None:
+        raise _person_not_found()
+    card = {"email": found["primary_email"], "user_id": found.get("user_id")}
+    hidden = hidden_people()
+    if is_hidden(card, hidden) and not _is_self(card, user):
+        raise _person_not_found()
+    try:
+        photo = photos.load(found["id"], repo.photo_sources(found["id"])) if directory_sync_enabled() else None
+    except photos.Unavailable:
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "error": "directory_photo_not_found",
+                "message": "The identity provider could not give this photo just now; try again in a minute.",
+            },
+            headers={"Cache-Control": "no-store"},
+        ) from None
+    if photo is None:
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "error": "directory_photo_not_found",
+                "message": "No identity provider has a photo for this person.",
+            },
+        )
+    headers = {"ETag": f'"{photo.etag}"', "Cache-Control": "private, max-age=3600"}
+    wanted = {t.strip().removeprefix("W/").strip('"') for t in request.headers.get("If-None-Match", "").split(",")}
+    if photo.etag in wanted:
+        return Response(status_code=304, headers=headers)
+    return Response(content=photo.content, media_type=photo.content_type, headers=headers)
 
 
 @router.get("/unit", response_model=DirectoryUnit, response_model_exclude={"members"})

@@ -1674,8 +1674,16 @@ What Agnes knows about where people sit in the company: each person's Unit and t
 _Avoid_: Org snapshot, org chart (a drawing of it), HR data, org sync
 
 **Directory sync**:
-Reading each signed-in person's manager, title and unit from the identity provider the instance's Group Source already uses (Microsoft Entra, Okta or Google Workspace) into the Directory as a sync source, field by field and only where an admin edit or an import leaves the field empty. It reads people as they use Agnes, never deletes, and grants nothing.
+A scheduled sweep of the identity provider the instance's Group Source already uses (Microsoft Entra, Okta or Google Workspace): it lists everyone, including people who never signed in, follows renames and Departures, and pairs people by the provider's own id, then email, then alias. It fills the Directory as a sync source, field by field and only where an admin edit or an import leaves the field empty. It never deletes, and grants nothing.
 _Avoid_: org sync, HR sync, directory import (that is the admin's import), user provisioning
+
+**Departure**:
+A person the identity provider says has left (Entra account disabled or deleted, Okta deprovisioned or deleted, Google suspended, archived or deleted). They are marked at once; after the grace period (`directory.sync.departure_grace_days`, 30 days) they drop out of the chart, counts and search, and admins still see them in the departed list. Their records, Admin Edits and Job Description are kept, and a person who comes back is the same person. An Okta suspension is leave, not a Departure.
+_Avoid_: deletion, offboarding, deactivation (that is the account), termination
+
+**SCIM source**:
+A source an identity provider or a service of an HR system pushes people to over SCIM 2.0 with a bearer token an admin issued for it. A person is paired by the SCIM user's employee number, then work email, then alias, and two users with one work email are never merged. It is the lowest explicit source in the Source order, never provisions groups, and a user deactivated by the pusher is a Departure while deleting one removes the person from that source only.
+_Avoid_: SCIM sync, provisioning app, HR source
 
 **Source order**:
 The ranking of the imported sources of the Directory: for each field of a person, the first source in the order that speaks for the field (has that column in its file) decides it, after an Admin Edit and before sync. A new source goes last; an admin reorders them.
