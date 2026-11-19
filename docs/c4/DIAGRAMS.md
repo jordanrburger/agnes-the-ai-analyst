@@ -1155,6 +1155,7 @@ flowchart LR
   e_apiSharepointAccess["SharePoint read scope<br/>[Component in role: api: Python]"]
   e_apiBuilders["Builder assistants<br/>[Component in role: api: FastAPI]"]
   e_apiMcp["MCP server<br/>[Component in role: api: Python, MCP]"]
+  e_apiMcpSources["MCP sources<br/>[Component in role: api: FastAPI, MCP]"]
   e_apiMcpConnector["Universal MCP connector<br/>[Component in role: api: Python, MCP]"]
   e_apiWorkflows["Workflows API<br/>[Component in role: api: FastAPI]"]
   e_apiArtifactsLiveData["Artifacts live data<br/>[Component in role: api: Python, DuckDB]"]
@@ -1246,6 +1247,7 @@ flowchart LR
   e_apiCatalog -->|"Policy-substituted sample, scan, profile and effective schema [in-process]"| e_apiPolicies
   e_apiCatalog -->|"BigQuery enforcement mode, passthrough refusals and statement admission…"| e_apiSourceAccess
   e_apiCatalog -->|"Re-profiles a table on demand [in-process]"| e_wkProfiler
+  e_apiCatalog -->|"Certify and the daily certified query check fetch a query's MCP inputs as its…"| e_apiMcpSources
   e_apiManifest -->|"Queues data-refresh [job queue]"| e_wkRuntime
   e_apiManifest -->|"Which packages are in the caller's stack [in-process]"| e_apiLibraryModels
   e_apiManifest -->|"Presigns a GET only when the mirror md5 matches sync_state [S3]"| e_objectStore
@@ -1316,7 +1318,7 @@ flowchart LR
   classDef ephemeral fill:#6a1b9a,stroke:#4a126b,color:#ffffff,stroke-dasharray:5 4
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_spaAdminData,e_spaCatalog,e_apiConfig,e_apiMiddleware,e_apiAudit,e_apiAccess,e_apiGrants,e_apiIdentityApi,e_apiDuckdbSessions,e_apiQuery,e_apiSqlGate,e_apiRemoteEngines,e_apiPolicies,e_apiSourceAccess,e_apiCatalog,e_apiManifest,e_apiSourceConnections,e_apiJiraConnector,e_apiSharepointAccess,e_apiBuilders,e_apiMcp,e_apiMcpConnector,e_apiWorkflows,e_apiArtifactsLiveData,e_apiLibraryModels,e_apiWorkspaceTemplates,e_apiInstanceAdmin,e_apiSessionPipeline,e_gwFileIntake,e_gwGrounding,e_wkRuntime,e_wkKeboola,e_wkBigQuery,e_wkDatabricks,e_wkSnowflake,e_wkOrchestrator,e_wkProfiler,e_wkMirror,e_wkAnonymize,e_wkMonitoring,e_wkKnowledgePackaging,e_cliPull,e_cliQuery,e_cliKnowledge,e_cliPush,e_cliMcp,e_cliAdminData component
+  class e_spaAdminData,e_spaCatalog,e_apiConfig,e_apiMiddleware,e_apiAudit,e_apiAccess,e_apiGrants,e_apiIdentityApi,e_apiDuckdbSessions,e_apiQuery,e_apiSqlGate,e_apiRemoteEngines,e_apiPolicies,e_apiSourceAccess,e_apiCatalog,e_apiManifest,e_apiSourceConnections,e_apiJiraConnector,e_apiSharepointAccess,e_apiBuilders,e_apiMcp,e_apiMcpSources,e_apiMcpConnector,e_apiWorkflows,e_apiArtifactsLiveData,e_apiLibraryModels,e_apiWorkspaceTemplates,e_apiInstanceAdmin,e_apiSessionPipeline,e_gwFileIntake,e_gwGrounding,e_wkRuntime,e_wkKeboola,e_wkBigQuery,e_wkDatabricks,e_wkSnowflake,e_wkOrchestrator,e_wkProfiler,e_wkMirror,e_wkAnonymize,e_wkMonitoring,e_wkKnowledgePackaging,e_cliPull,e_cliQuery,e_cliKnowledge,e_cliPush,e_cliMcp,e_cliAdminData component
   class e_appState,e_extracts,e_analytics,e_stateDisk datastore
   class e_dataApp ephemeral
   class e_keboola,e_bigquery,e_databricks,e_snowflake,e_jira,e_googleWorkspace,e_objectStore external
@@ -1628,6 +1630,7 @@ flowchart LR
   e_computer -->|"Every model call, ticket-gated [HTTP]"| e_apiBroker
   e_sandbox -->|"Every model call, ticket-gated [HTTP]"| e_apiBroker
   e_apiPatResolver -->|"Builds the AgentPrincipal intersection per request [in-process]"| e_apiAgentAuthority
+  e_apiCatalog -->|"Certify and the daily certified query check fetch a query's MCP inputs as its…"| e_apiMcpSources
   e_apiSourceConnections -->|"Introspects a derived MCP source's tools; PKCE for per-user source OAuth…"| e_apiMcpConnector
   e_apiConversationalAgents -->|"Reuses canonical creation and scope validation without granting template…"| e_apiAgentsApi
   e_apiConversationalAgents -->|"Verifies the original human turn and live resource grants [in-process]"| e_apiAgentAuthority

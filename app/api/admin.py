@@ -7847,7 +7847,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": "02:30",
             "hint": (
                 "Time of day (HH:MM, UTC) when the daily sweep re-runs every certified query that an "
-                "artifact uses. Only a daily time is accepted. A check counts as overdue after 26 hours, "
+                "artifact uses or that has inputs. Only a daily time is accepted. A check counts as overdue after 26 hours, "
                 "so moving the time later can leave a check overdue until the sweep next runs. Read on "
                 "every scheduler reconcile (about a minute), no restart."
             ),

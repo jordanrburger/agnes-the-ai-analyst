@@ -737,7 +737,7 @@ Per connection and table BigQuery enforcement: service reads with the connection
 
 *Component · FastAPI, Arrow*
 
-/api/catalog profiles, /api/v2 catalog, schema, sample and scan (the snapshot path, Arrow IPC), metrics CRUD with owners and contract-bound approvals (Postgres-only), certified queries whose parameterised SELECT is certified against a reference result run as the query's owner and certification requests with votes and an admin queue (Postgres-only), column-metadata CRUD, a read-only glossary (written only by the semantic projection), and the scheduled BigQuery metadata refresh. where_validator.py is the single predicate perimeter before BigQuery; the v2 quota is per process, so caps multiply per replica.
+/api/catalog profiles, /api/v2 catalog, schema, sample and scan (the snapshot path, Arrow IPC), metrics CRUD with owners and contract-bound approvals (Postgres-only), certified queries whose parameterised SELECT, joined with the rows of declared MCP tool inputs fetched as the owner, is certified against a reference result run as the query's owner and checked daily and certification requests with votes and an admin queue (Postgres-only), column-metadata CRUD, a read-only glossary (written only by the semantic projection), and the scheduled BigQuery metadata refresh. where_validator.py is the single predicate perimeter before BigQuery; the v2 quota is per process, so caps multiply per replica.
 
 - Uses:
   - → `apiQuery` Query API — Reuses the query guards and quota for sample and scan [in-process]
@@ -751,6 +751,7 @@ Per connection and table BigQuery enforcement: service reads with the connection
   - → `apiPolicies` Table access policies — Policy-substituted sample, scan, profile and effective schema [in-process]
   - → `apiSourceAccess` BigQuery enforcement modes — BigQuery enforcement mode, passthrough refusals and statement admission [in-process]
   - → `wkProfiler` Data profiler — Re-profiles a table on demand [in-process]
+  - → `apiMcpSources` MCP sources — Certify and the daily certified query check fetch a query's MCP inputs as its owner through the reader-only passthrough service and the fetch engine [in-process]
 - Used by:
   - ← `apiQuery` Query API — Per-user scan quota and the BigQuery dry-run byte estimate [in-process]
   - ← `apiBuilders` Builder assistants — Reads a candidate table's RBAC-checked columns for the semantic-model builder [in-process]
@@ -1221,6 +1222,7 @@ Registration, introspection and grants of upstream MCP servers, member access, p
   - → `apiConfig` Runtime configuration, switches and secrets — Per-user source secrets and OAuth tokens [in-process]
   - → `appState` App state — mcp_sources, tool_registry, tool grants and source status [SQL]
 - Used by:
+  - ← `apiCatalog` Catalog and table metadata API — Certify and the daily certified query check fetch a query's MCP inputs as its owner through the reader-only passthrough service and the fetch engine [in-process]
   - ← `apiAgentAuthority` Agent authority and runs — MCP passthrough and tool policy for agent sessions [in-process]
   - ← `apiWorkflows` Workflows API — Reads whether a connection is enabled, granted and connected, and probes it before activation [in-process]
   - ← `apiArtifactsLiveData` Artifacts live data — Runs viewer-mode MCP tool fetches as the reader through the reader-only passthrough service [in-process]

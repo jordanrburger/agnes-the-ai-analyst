@@ -881,7 +881,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Certified queries",
         "tier": "advanced",
         "help": "Time of day (HH:MM, UTC) when the daily sweep re-runs every certified query an "
-        "artifact uses. Only a daily time is accepted. Moving it later can leave a check "
+        "artifact uses or that has inputs. Only a daily time is accepted. Moving it later can leave a check "
         "overdue until the sweep next runs.",
         "control": "text",
     },
@@ -1731,14 +1731,16 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "Integrations",
         "tier": "advanced",
-        "help": "The most pages one MCP tool fetch may read in a refresh, 1 to 100. Checked when a version is published.",
+        "help": "The most pages one MCP tool fetch, or certified query input, may read in a run, 1 to 100. "
+        "Checked when a version is published or a certified query is saved.",
     },
     "artifacts.limits.max_fetch_rows": {
         "label": "Rows per MCP tool fetch",
         "area": "server",
         "group": "Integrations",
         "tier": "advanced",
-        "help": "The most rows one MCP tool fetch may return, 1 to 1,000,000. A fetch over it fails.",
+        "help": "The most rows one MCP tool fetch or certified query input may return, 1 to 1,000,000. "
+        "A fetch over it fails.",
     },
     "artifacts.limits.max_fetch_bytes": {
         "label": "Largest MCP tool fetch",
@@ -1746,7 +1748,8 @@ FIELDS: dict[str, _Field] = {
         "group": "Integrations",
         "tier": "advanced",
         "unit": "bytes",
-        "help": "The most data one MCP tool fetch may read, 64 KiB to 64 MiB. A fetch over it fails.",
+        "help": "The most data one MCP tool fetch or certified query input may read, 64 KiB to 64 MiB. "
+        "A fetch over it fails.",
     },
     "artifacts.limits.max_fetch_run_bytes": {
         "label": "Largest MCP tool fetches per refresh",
@@ -1754,23 +1757,24 @@ FIELDS: dict[str, _Field] = {
         "group": "Integrations",
         "tier": "advanced",
         "unit": "bytes",
-        "help": "The most data all MCP tool fetches of one reader's refresh may read together, 64 KiB to 256 MiB.",
+        "help": "The most data all MCP tool fetches of one reader's refresh, or all inputs of one certified "
+        "query run, may read together, 64 KiB to 256 MiB.",
     },
     "artifacts.limits.max_fetch_calls_per_day": {
         "label": "MCP tool calls per report per day",
         "area": "server",
         "group": "Integrations",
         "tier": "advanced",
-        "help": "How many MCP tool calls one report's fetches may make per day, every page counted, for all "
-        "readers together.",
+        "help": "How many MCP tool calls one report's fetches, or one certified query's inputs, may make per "
+        "day, every page counted, for all readers together.",
     },
     "artifacts.limits.max_fetch_page_concurrency": {
         "label": "Parallel MCP tool calls per refresh",
         "area": "server",
         "group": "Integrations",
         "tier": "advanced",
-        "help": "The most MCP tool calls one reader's refresh makes at once, across all its fetches and pages, "
-        "1 to 10.",
+        "help": "The most MCP tool calls one reader's refresh, or one certified query run, makes at once, "
+        "across all its fetches and pages, 1 to 10.",
     },
     "artifacts.limits.max_rows_per_query": {
         "label": "Rows per live-data query",
@@ -3269,7 +3273,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Optional pages",
         "tier": "advanced",
         "help": "A certified query may declare read-only MCP tool calls as named inputs its SQL reads. "
-        "They are checked and stored but not run yet. Needs metric governance. Off by default.",
+        "Certifying and the daily check call them as the query owner. Needs metric governance. Off by default.",
         "control": "toggle",
     },
     "features.agnes_features": {
