@@ -179,6 +179,7 @@
     if (!message || typeof message !== "object" || typeof message.type !== "string") { return; }
     if (message.type === "pub-data-refresh") { refresh(); }
     else if (message.type === "pub-data-sync") { sync(); }
+    else if (message.type === "pub-data-screen") { attempt(function () { document.dispatchEvent(new CustomEvent("agnes:data-screen")); }); }
     else if (message.type === "pub-present") { present(message); }
     else if (message.type === "pub-present-stop") { stop(); }
     else if (message.type === "pub-nav-ready") { navigationReady = true; }
@@ -263,6 +264,15 @@
     navigatedTo = key;
     post(request);
   }, true);
+
+  function designFallback() {
+    var flag = attempt(function () {
+      return window.getComputedStyle(document.documentElement).getPropertyValue("--agnes-design-fallback");
+    });
+    if (flag && String(flag).trim()) { post({ type: "pub-design-fallback" }); }
+  }
+  if (document.readyState === "complete") { window.setTimeout(designFallback, 0); }
+  else { window.addEventListener("load", function () { window.setTimeout(designFallback, 0); }); }
 
   post({
     type: "pub-bridge",

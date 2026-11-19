@@ -1988,7 +1988,7 @@ def _facts_pass_skipped(connection_id: str, pending: int) -> Optional[Dict[str, 
 def _facts_spend_cap() -> Dict[str, Any]:
     from connectors.sharepoint.facts_pass_limits import facts_spend_cap_state
 
-    return facts_spend_cap_state()
+    return facts_spend_cap_state(cached=True)
 
 
 def _facts_jobs_in_flight(connection_id: str) -> List[Dict[str, Any]]:

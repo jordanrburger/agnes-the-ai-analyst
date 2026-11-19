@@ -6,8 +6,8 @@ import sqlalchemy as sa
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-_PREV = "0581_directory_imports"
-_THIS = "0582_directory_identity_sync"
+_PREV = "0595_directory_imports"
+_THIS = "0596_directory_identity_sync"
 
 
 def _cfg(db_url: str):
@@ -138,7 +138,7 @@ def test_a_rollback_below_the_directory_tables_keeps_the_aliases_an_admin_added(
             )
         )
 
-    command.downgrade(cfg, "0579_directory_names")
+    command.downgrade(cfg, "0593_directory_names")
     command.upgrade(cfg, _THIS)
 
     with pg_engine.connect() as conn:

@@ -222,6 +222,8 @@ export function AccessSection({
             editPeople: true,
           }}
           extraDirty={extraDirty}
+          findPeople={client.searchPeople}
+          owner={ownerLabel ? { name: ownerLabel, you: false } : undefined}
           onClose={() => {
             setExtraDirty(false)
             setOpen(false)

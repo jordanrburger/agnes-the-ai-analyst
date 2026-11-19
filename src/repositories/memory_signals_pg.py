@@ -256,6 +256,7 @@ class MemorySignalsPgRepository:
         knowledge_signals: list[dict[str, Any]] | None = None,
         agent_rows: Sequence[dict[str, Any]] = (),
         same_end_recapture: bool = False,
+        reconcile_without_superseded: bool = False,
     ) -> bool:
         table = self._table
         older = table.c.prompt_version < prompt_version
@@ -310,7 +311,7 @@ class MemorySignalsPgRepository:
                 }
                 conn.execute(sa.insert(table).values(**values))
                 inserted.append(values)
-            if superseded and on_superseded is not None:
+            if on_superseded is not None and (superseded or reconcile_without_superseded):
                 on_superseded(conn, superseded, inserted)
             self._insert_agent_rows(
                 conn,
@@ -542,6 +543,19 @@ class MemorySignalsPgRepository:
                 .values(consumed_at=sa.func.now(), consumed_by_proposal_id=proposal_id, claimed_until=None)
             )
         return result.rowcount > 0
+
+    def statement_of(self, signal_id: str, *, reader: MemoryReader) -> str | None:
+        reader.require_organisation()
+        table = self._table
+        with self._engine.connect() as conn:
+            return conn.execute(
+                sa.select(table.c.statement).where(
+                    table.c.id == signal_id,
+                    table.c.origin == ORIGIN_OPEN_QUESTION,
+                    table.c.owner_user_id.is_(None),
+                    table.c.agent_id.is_(None),
+                )
+            ).scalar()
 
     def release_direct(self, signal_id: str, *, claimed_until: datetime, refund: bool = False) -> int | None:
         table = self._table

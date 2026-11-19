@@ -71,6 +71,44 @@ def test_member_opening_a_link_lands_in_the_viewer(hosts, viewer_switch, suffix,
 
 
 @pytest.mark.parametrize(
+    ("suffix", "target"),
+    [
+        ("", f"/artifacts/{ID}?standalone=1"),
+        ("/v/1", f"/artifacts/{ID}?version=1&standalone=1"),
+        ("/review", f"/artifacts/{ID}?comments=1&standalone=1"),
+        ("/pages/research/v/2", f"/artifacts/{ID}?page=research&page_version=2&standalone=1"),
+    ],
+)
+def test_full_page_artifact_opens_the_standalone_viewer(hosts, viewer_switch, reader_state, suffix, target):
+    reader_state["artifact"]["open_as"] = "full_page"
+    reader = _signed_in_reader(hosts, viewer_switch)
+    response = reader.get(f"/p/{SHARE}{suffix}", headers=TAB, follow_redirects=False)
+    assert response.status_code == 302
+    assert response.headers["location"] == f"{MAIN_URL}{target}"
+
+
+def test_full_page_keeps_tags_next_to_standalone(hosts, viewer_switch, reader_state):
+    reader_state["artifact"]["open_as"] = "full_page"
+    reader = _signed_in_reader(hosts, viewer_switch)
+    response = reader.get(f"/p/{SHARE}?utm_source=news", headers=TAB, follow_redirects=False)
+    assert parse_qsl(urlsplit(response.headers["location"]).query) == [("utm_source", "news"), ("standalone", "1")]
+
+
+def test_viewer_artifact_has_no_standalone_flag(hosts, viewer_switch, reader_state):
+    reader_state["artifact"]["open_as"] = "viewer"
+    reader = _signed_in_reader(hosts, viewer_switch)
+    response = reader.get(f"/p/{SHARE}", headers=TAB, follow_redirects=False)
+    assert response.headers["location"] == f"{MAIN_URL}/artifacts/{ID}"
+
+
+def test_open_sends_a_member_to_the_standalone_viewer_for_a_full_page_artifact(hosts, reader_state):
+    reader_state["artifact"]["visibility"] = "public"
+    reader_state["artifact"]["open_as"] = "full_page"
+    response = hosts["signed_in"].get(f"/artifacts/open?share={SHARE}&page=research", follow_redirects=False)
+    assert response.headers["location"] == f"/artifacts/{ID}?page=research&standalone=1"
+
+
+@pytest.mark.parametrize(
     "headers",
     [
         {**TAB, "Sec-Fetch-Dest": "iframe"},

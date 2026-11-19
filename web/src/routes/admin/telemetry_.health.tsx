@@ -57,6 +57,7 @@ function AdminTelemetryHealthRoute() {
       }
       sections={(report) =>
         healthSections(report, {
+          api,
           window,
           onWindowChange: (next) =>
             void navigate({
