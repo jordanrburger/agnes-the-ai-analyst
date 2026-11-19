@@ -406,6 +406,12 @@ def evaluate(*, session_id: str, user_id: str, category: str, route_template: st
         reason["body_unparsed"] = True
     try:
         reason["taint"] = _taint_sources(session_id)
+        from app.chat.outside_observer import has_pending_call
+
+        if has_pending_call(session_id):
+            reason["taint"].append(
+                {"source_kind": "pending_call", "source_label": "pending_call", "first_seen_at": None}
+            )
         reason["outside_values"] = _outside_value_hits(session_id, held)
         reason["own_reach"] = widens_own_reach(route_template, held, user_id)
     except Exception:
@@ -746,7 +752,9 @@ def hold(
     return row
 
 
-def verify_replay(*, change_id: str, jti: str, held: HeldRequest, now: datetime) -> dict | None:
+def verify_replay(
+    *, change_id: str, jti: str, held: HeldRequest, now: datetime, user_id: str, session_id: str
+) -> dict | None:
     try:
         repo = _changes()
         row = repo.get(change_id)
@@ -757,6 +765,10 @@ def verify_replay(*, change_id: str, jti: str, held: HeldRequest, now: datetime)
         if row.get("method") != held.method.upper() or row.get("path") != held.path:
             return None
         if row.get("request_digest") != request_digest(held):
+            return None
+        if not user_id or not session_id:
+            return None
+        if str(row.get("user_id")) != user_id or str(row.get("chat_session_id")) != session_id:
             return None
         return repo.claim_execution(change_id, execution_jti=jti, now=now)
     except Exception:

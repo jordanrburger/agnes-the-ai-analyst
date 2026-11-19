@@ -107,7 +107,7 @@ def decide(*, change_id: str, user_id: str, decision: str, digest: str, now: dat
         raise _refused("admin_change_expired")
     if state != "pending":
         raise _refused("admin_change_already_decided")
-    if not hmac.compare_digest(str(row.get("request_digest") or ""), str(digest or "")):
+    if not hmac.compare_digest(str(row.get("request_digest") or "").encode("utf-8"), str(digest or "").encode("utf-8")):
         raise _refused("admin_change_digest_mismatch")
     if decision == "decline":
         declined = repo.decline(change_id, by_user_id=user_id, now=now, reason="declined_by_person")
@@ -295,6 +295,21 @@ def sweep(now: datetime | None = None) -> dict[str, int]:
             continue
         result[key] = len(rows)
         for changed in rows:
+            if key == "reaped":
+                _audit(
+                    changed["user_id"],
+                    "chat.admin_change.run",
+                    changed,
+                    {
+                        "policy": "ask",
+                        "category": changed.get("category"),
+                        "status": None,
+                        "route": changed.get("route_template"),
+                        "state": changed.get("state"),
+                        "reason": changed.get("state_reason"),
+                    },
+                    "error",
+                )
             if key == "expired":
                 _audit(
                     changed["user_id"],

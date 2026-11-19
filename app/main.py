@@ -3735,6 +3735,10 @@ def create_app() -> FastAPI:
 
     app.add_middleware(ReaderDataCorsMiddleware)
 
+    from app.middleware.chat_admin_change import ChatAdminChangeMiddleware
+
+    app.add_middleware(ChatAdminChangeMiddleware)
+
     # Data-apps subdomain rewrite (Task 8): `<slug>.<subdomain_base>` host
     # requests get `scope["path"]` rewritten to `/apps/<slug>/...` before
     # routing. Pure passthrough (a no-op) unless `data_apps.subdomain_base`
@@ -3772,10 +3776,6 @@ def create_app() -> FastAPI:
     from app.middleware.view_as_readonly import ViewAsReadOnlyMiddleware
 
     app.add_middleware(ViewAsReadOnlyMiddleware)
-
-    from app.middleware.chat_admin_change import ChatAdminChangeMiddleware
-
-    app.add_middleware(ChatAdminChangeMiddleware)
 
     from app.middleware.admin_gate_closed import AdminGateClosedMiddleware
 

@@ -29,6 +29,24 @@ _lock = threading.Lock()
 _eligible: dict[str, float] = {}
 _observed: set[str] = set()
 _seen: collections.OrderedDict[tuple[str, str], None] = collections.OrderedDict()
+_pending_calls: collections.Counter[str] = collections.Counter()
+
+
+def begin_pending_call(session_id: str) -> None:
+    with _lock:
+        _pending_calls[session_id] += 1
+
+
+def end_pending_call(session_id: str) -> None:
+    with _lock:
+        _pending_calls[session_id] -= 1
+        if _pending_calls[session_id] <= 0:
+            del _pending_calls[session_id]
+
+
+def has_pending_call(session_id: str) -> bool:
+    with _lock:
+        return _pending_calls.get(session_id, 0) > 0
 
 
 def _owner_id(session_id: str) -> str | None:
@@ -150,6 +168,24 @@ def record_call_taint(session_id: str, turn_id: str | None, source: Source) -> N
         client_kind="broker",
     )
     _publish(session_id)
+
+
+def taint_for_call(session_id: str, turn_id: str | None, tool: str, args: dict) -> None:
+    from app.auth.admin_gate import chat_admin_writes_on
+    from app.chat.outside_content import classify_call
+
+    try:
+        if not chat_admin_writes_on() or not _is_eligible(session_id):
+            return
+        source = classify_call(tool, args)
+        if source is None or source.trusted:
+            return
+    except Exception:
+        logger.warning(
+            "outside content call could not be classified for %s; marking tainted", session_id, exc_info=True
+        )
+        source = UNCLASSIFIED
+    record_call_taint(session_id, turn_id, source)
 
 
 def _text_of(content: Any) -> str:

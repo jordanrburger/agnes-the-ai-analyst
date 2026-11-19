@@ -142,17 +142,18 @@ class ChatAdminChangeMiddleware:
         held = self._held(scope, messages, scope["app"])
         change_id = str(payload.get(ADMIN_CHANGE_MARK) or "")
         jti = str(payload.get("jti") or "")
-        row = await run_in_threadpool(
-            lambda: verify_replay(change_id=change_id, jti=jti, held=held, now=datetime.now(UTC))
-        )
         user_id, session_id = str(payload.get("sub") or ""), str(payload.get("chat_session_id") or "")
-        if (
-            not row
-            or str(row.get("user_id")) != user_id
-            or str(row.get("chat_session_id")) != session_id
-            or not user_id
-            or not session_id
-        ):
+        row = await run_in_threadpool(
+            lambda: verify_replay(
+                change_id=change_id,
+                jti=jti,
+                held=held,
+                now=datetime.now(UTC),
+                user_id=user_id,
+                session_id=session_id,
+            )
+        )
+        if not row:
             await refused(scope, receive, send)
             return
         scope.setdefault("state", {})[ADMIN_CHANGE_MARK] = {
@@ -171,10 +172,12 @@ class ChatAdminChangeMiddleware:
             reset_for_request(gate)
 
     async def _classified(self, scope, receive, send, payload: dict) -> None:
-        from app.auth.admin_gate import chat_admin_change_eligibility
+        from app.auth.admin_gate import chat_admin_change_eligibility, chat_admin_writes_on
         from app.auth.admin_routes import classify
-        from app.chat.admin_changes import FIXED_REFUSAL, refuse
 
+        if not await run_in_threadpool(chat_admin_writes_on):
+            await self.app(scope, receive, send)
+            return
         app = scope["app"]
         method = scope["method"].upper()
         path = scope["path"]
@@ -189,13 +192,7 @@ class ChatAdminChangeMiddleware:
         user_id, session_id = str(payload["sub"]), str(payload["chat_session_id"])
         template = f"{method} {rc.template}"
         if verdict != "eligible":
-            if rc.kind == "admin_on_refusal":
-                await self.app(scope, receive, send)
-                return
-            await run_in_threadpool(
-                lambda: refuse(session_id=session_id, user_id=user_id, route_template=template, reason=verdict)
-            )
-            await _refusal(403, "admin_change_unavailable", FIXED_REFUSAL)(scope, receive, send)
+            await self.app(scope, receive, send)
             return
         if rc.kind == "fixed_deny":
             await self._refuse_fixed(scope, receive, send, session_id, user_id, template, rc.reason)

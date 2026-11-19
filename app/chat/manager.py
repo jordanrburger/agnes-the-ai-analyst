@@ -5706,14 +5706,18 @@ class ChatManager:
         frames: list[dict] = []
         rows = chat_admin_changes_repo().list_for_session(live.chat_id, user_id)
         for row in reversed(rows):
-            if row.get("policy") != "ask":
-                continue
             state = admin_changes.effective_state(row, now)
+            if row.get("policy") != "ask":
+                if state in ("executed", "failed"):
+                    frames.append(self._admin_change_frame(row, now))
+                continue
             if state == "pending":
                 frames.append(self._admin_change_frame(row, now))
             elif state == "approved":
                 pending_row = {**row, "state": "pending", "expires_at": None}
                 frames.append(self._admin_change_frame(pending_row, now))
+                frames.append(self._admin_change_frame(row, now))
+            elif state in ("executed", "failed", "declined", "expired"):
                 frames.append(self._admin_change_frame(row, now))
         marks = chat_outside_content_repo().uncleared(live.chat_id)
         if marks:
@@ -9331,15 +9335,9 @@ class ChatManager:
                 # frame, and makes a no-op frame free.
                 self._publish_status(live)
 
-    @staticmethod
-    def _record_call_taint_sync(chat_id: str, turn_id: str | None, source) -> None:
-        from app.chat import outside_observer
-
-        if outside_observer._is_eligible(chat_id):
-            outside_observer.record_call_taint(chat_id, turn_id, source)
-
     async def _taint_on_call(self, live: LiveSession, frame: dict) -> None:
-        from app.chat.outside_content import BASH_TOOLS, FETCH_TOOLS, canonical_tool_name, classify_call
+        from app.chat import outside_observer
+        from app.chat.outside_content import BASH_TOOLS, FETCH_TOOLS, canonical_tool_name
 
         if live.surface != Surface.WEB.value:
             return
@@ -9347,13 +9345,16 @@ class ChatManager:
         if tool not in BASH_TOOLS and tool not in FETCH_TOOLS:
             return
         args = frame.get("args")
+        turn_id = _executing_turn_id(live)
+        outside_observer.begin_pending_call(live.chat_id)
         try:
-            source = await asyncio.to_thread(classify_call, tool, args if isinstance(args, dict) else {})
-            if source is None or source.trusted:
-                return
-            await asyncio.to_thread(self._record_call_taint_sync, live.chat_id, _executing_turn_id(live), source)
+            await asyncio.to_thread(
+                outside_observer.taint_for_call, live.chat_id, turn_id, tool, args if isinstance(args, dict) else {}
+            )
         except Exception:
             logger.warning("outside content taint for a call was not recorded for %s", live.chat_id, exc_info=True)
+        finally:
+            outside_observer.end_pending_call(live.chat_id)
 
     # ------------------------------------------------------------------
     # chat.tool_call audit — one row per call, timed call → result
