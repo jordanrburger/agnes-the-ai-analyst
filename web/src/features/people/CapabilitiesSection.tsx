@@ -26,6 +26,7 @@ import {
   type CapabilityOut,
   type DirectoryPerson,
 } from './model'
+import { QuickFilterRows } from './QuickFilter'
 
 export type MyCapabilitiesQuery = UseQueryResult<CapabilityList>
 
@@ -88,32 +89,50 @@ interface RowsProps {
   onRetire?: (capability: CapabilityOut) => void
 }
 
+const CAPABILITIES = { one: 'capability', other: 'capabilities' }
+
+function capabilityText(capability: CapabilityOut): string[] {
+  return [
+    capability.name,
+    capability.description ?? '',
+    capability.topic?.name ?? '',
+    capability.holder.kind === 'agent' ? holderName(capability.holder) : '',
+  ]
+}
+
 function CapabilityRows({ items, own, onEdit, onRetire }: RowsProps) {
   return (
-    <>
-      {items.map((capability) => (
-        <ListRow
-          key={capability.id}
-          interactive={false}
-          title={capability.name}
-          sub={rowSub(capability, own)}
-          note={capability.description ?? undefined}
-          tooltip={capability.description ?? undefined}
-          action={
-            own && capability.mine && onEdit && onRetire ? (
-              <OverflowMenu
-                variant="invisible"
-                label={`More for ${capability.name}`}
-                items={[
-                  { label: 'Edit', onSelect: () => onEdit(capability) },
-                  { label: 'Retire', danger: true, onSelect: () => onRetire(capability) },
-                ]}
-              />
-            ) : undefined
-          }
-        />
-      ))}
-    </>
+    <QuickFilterRows
+      rows={items}
+      noun={CAPABILITIES}
+      searchText={capabilityText}
+      nothingFound="No capability matches your search."
+    >
+      {(visible) =>
+        visible.map((capability) => (
+          <ListRow
+            key={capability.id}
+            interactive={false}
+            title={capability.name}
+            sub={rowSub(capability, own)}
+            note={capability.description ?? undefined}
+            tooltip={capability.description ?? undefined}
+            action={
+              own && capability.mine && onEdit && onRetire ? (
+                <OverflowMenu
+                  variant="invisible"
+                  label={`More for ${capability.name}`}
+                  items={[
+                    { label: 'Edit', onSelect: () => onEdit(capability) },
+                    { label: 'Retire', danger: true, onSelect: () => onRetire(capability) },
+                  ]}
+                />
+              ) : undefined
+            }
+          />
+        ))
+      }
+    </QuickFilterRows>
   )
 }
 

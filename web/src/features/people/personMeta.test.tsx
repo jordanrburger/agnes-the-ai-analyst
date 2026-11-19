@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { DirectoryPerson } from './model'
 import { AgentRows, personMeta } from './PersonSections'
@@ -31,5 +31,21 @@ describe('a person card with only a private agent', () => {
       agents: [{ id: 'ag1', name: 'Desk', status: 'ready', needs: null }],
     } as unknown as DirectoryPerson
     expect(personMeta(visible)).toBe('Reports to Verify Admin · 1 agent')
+  })
+})
+
+describe('a person card with more than six agents', () => {
+  const names = ['Žofie Desk', 'Audit', 'Billing', 'Close', 'Digest', 'Expenses', 'Forecast']
+  const many = {
+    ...person,
+    private_agent_count: 0,
+    agents: names.map((name, i) => ({ id: `ag${i}`, name, status: 'ready', needs: null })),
+  } as unknown as DirectoryPerson
+
+  it('offers a quick filter that ignores case and accents', () => {
+    render(<AgentRows person={many} />)
+    fireEvent.change(screen.getByLabelText('Search agents'), { target: { value: 'ZOFIE desk' } })
+    expect(screen.getByText('Žofie Desk')).toBeTruthy()
+    expect(screen.queryByText('Billing')).toBeNull()
   })
 })
