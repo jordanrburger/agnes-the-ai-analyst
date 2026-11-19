@@ -122,9 +122,12 @@ or by a rating service your organization runs; your administrator chooses which.
 
 What changes for you:
 
-- **You keep reading your own conversations.** You always read your own
-  sessions, and every chat you took part in. Your administrator can choose
-  that a session rated as sensitive is hidden from its owner too.
+- **You keep reading your own conversations.** You read your own sessions and
+  every chat you took part in, in your own chat window and your activity page,
+  unless your administrator chooses otherwise: they can choose that a
+  conversation rated as sensitive is hidden from the people in it too wherever
+  administrators read conversations. A super admin, an administrator with the
+  highest level of access, can still read it.
 - **Other people read less.** Until a conversation is rated, nobody else reads
   it, administrators included. Once it is rated as fine, people who could read
   it before read the part that was rated; newer messages appear after the next
@@ -138,6 +141,8 @@ What changes for you:
   them again.
 - **Rating failures never open anything.** If rating fails, the conversation
   stays as closed as it was until a rating succeeds.
+- **Secrets are masked first.** Known kinds of keys and tokens are replaced
+  before a conversation is sent for rating.
 
 Collaborative channel threads are not rated and are shared as before. You can
 always mark a session private yourself, and it is never rated afterwards.
@@ -247,7 +252,7 @@ the same for the session id you give it. As in Claude Code, a copy that was
 already uploaded is removed, and its content is erased from the live session
 telemetry of it.
 
-### Keep a session stored but readable only by you
+### Keep a session or a chat stored but readable only by the people in it
 
 When your administrator has turned on session sensitivity, Agnes scores each
 analysed session and restricts the ones that look confidential or personal.
@@ -263,6 +268,10 @@ but only you and a super admin can read it, and it is left out of shared
 statistics and organization memory. `agnes restrict-session --release` removes
 your restriction; it never lowers a restriction the model or a super admin made. To erase a
 session instead, use `agnes mark-private`.
+
+To restrict a chat you take part in, run `agnes restrict-session --chat <id>`
+(the id is in the chat's address). Everyone in the chat keeps reading it, but
+other people do not, and any of you can remove the restriction with `--release`.
 
 ## Who can see your conversations
 

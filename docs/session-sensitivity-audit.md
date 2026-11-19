@@ -24,7 +24,8 @@ Routes, settings and screens: [`session-analysis.md`](session-analysis.md#sessio
   covered and that have not changed since.
 - **Participant**: someone who took part in the conversation: the person who
   ran an analyst session; for a chat its owner, people who joined it, people
-  who wrote in it, and the owner and starter of an agent run in it.
+  who wrote in it, the owner and starter of an agent run in it, and the owner
+  of the agent the conversation is held with.
 
 ## What is rated and what is not
 
@@ -62,14 +63,18 @@ A session counts as ended once it has been quiet for `quiet_minutes`.
 1. Agnes reads the session from where it is stored: the session store (live
    telemetry and uploads it has), the uploaded transcript files, or the chat
    messages. It normalises them into events, replaces known secret shapes
-   with `<secret>` and strips the client's injected reminders.
+   with `<secret>` (in the events and in the raw transcript lines an HTTP
+   provider receives) and strips the client's injected reminders.
 2. It sends the whole session to the provider: the built-in provider cuts it
    into chunks of up to `seal_chars` characters and sends each chunk it has
    not rated before (same text, model and questions version) to the model
    configured for session analysis, through the instance's own LLM routing and cost
    accounting; an HTTP provider receives one HTTPS (or allowlisted HTTP)
    request at the configured address, with a bearer token from the vault,
-   and only when its host is on the LLM egress allowlist.
+   and only when its host is on the LLM egress allowlist. The request names
+   the source (`analyst` or `chat`) and, where Agnes knows it, the origin
+   (`claude_code`, `codex`, `web_chat`, `slack`, `teams`, `api`,
+   `agent_run`).
 3. Agnes validates the answer. Anything malformed is an error (below).
 4. Agnes decides. A `yes` on a category whose action is `erase` gives
    `erase`; otherwise a `yes` on a category whose action is `restrict`, or on
@@ -97,12 +102,21 @@ checked in this order:
 | # | Situation | Who reads the content |
 |---|---|---|
 | 1 | Switch off | Everyone who could before the feature existed. |
-| 2 | The reader is a participant of a chat | The participant, in full. |
-| 3 | The reader is the person who ran an analyst session | That person, in full, unless the decision is `restrict` or `erase` and `owner_reads_restricted` is off. |
-| 4 | Error mark (rating failed `error_after_attempts` times in a row) | A super admin with super admin mode on. |
-| 5 | Never rated (`pending`) | Nobody else, super admins included. |
-| 6 | `restrict` or `erase` (until erased) | A super admin with super admin mode on, the whole session. With super admin mode off, nobody else. |
-| 7 | `normal` | Everyone who could before, but only the checked part; anything after it, changed since, or never rated (images) is hidden. |
+| 2 | The reader is a participant: the person who ran an analyst session, or a participant of a chat | The participant, in full, unless the decision is `restrict` or `erase` and `owner_reads_restricted` is off; then only a super admin (mode on) reads it. |
+| 3 | Error mark (rating failed `error_after_attempts` times in a row) | A super admin with super admin mode on, the whole session, audited. |
+| 4 | Never rated (`pending`) | Nobody else, super admins included. |
+| 5 | `restrict` or `erase` (until erased) | A super admin with super admin mode on, the whole session, audited. With super admin mode off, nobody else. |
+| 6 | `normal` | Everyone who could before, but only the checked part; anything after it, changed since, or never rated (images) is hidden. |
+
+`owner_reads_restricted` and the participant rule act on the surfaces above,
+which show a session to someone; a person's own chat window and the
+download of their own session on the activity page stay as they are.
+Under view-as, the participant rule follows the admin who is viewing, never
+the person viewed: an admin viewing as a colleague reads the colleague's
+sessions as any other admin would, also through the colleague's own
+download links and chat pages: a chat the admin may not read in full is
+hidden from them there, like a private chat. A session whose transcript row carries no session id cannot
+be rated, so search shows its owner a snippet and nobody else.
 
 Other admins see that a session exists, its decision label (`pending`,
 `normal`, `restrict`, `erase` or `error`) and never its scores. The owner of a
@@ -111,7 +125,13 @@ person's chat live (the admin live tail) while the switch is on, because live
 content is never rated.
 
 Session analysis (facets, topics, memory capture, the corpus push) uses only
-sessions decided `normal` whose whole content is checked.
+sessions decided `normal` whose whole content is checked. The corpus push
+sends chats in order and stops at the first chat still waiting for a rating;
+during a provider outage a chat can wait through its whole error backoff
+(days), and the push waits with it. That is deliberate: nothing unrated
+leaves Agnes. Memory a participant captures on purpose from a chat (an
+explicit capture, or an agent's capture during the conversation) is written
+at once, before any rating, as an act of a participant.
 
 ## Erase
 
@@ -128,6 +148,15 @@ of the override.
 | Chat: every message's text and parts (replaced by a placeholder), the title (replaced), its agent runs' prompt, summary and outcome, its turn outputs, uploads and exported transcript | Chat: message rows with role, time and token usage, the chat row, agent run metadata and usage records |
 | Facets, memory signals and proposal evidence of the session | The rating: scores, decisions, versions, chunk hashes and sizes, the checked event keys and hashes, rating history |
 | The provider's per-chunk details and extras | |
+
+A chat's text is replaced before its exported transcript is deleted, and the
+transcript exporter writes nothing for a chat that is erased or due for
+erasure (and removes what it wrote if the erase started meanwhile), so an
+export written during the erase cannot bring the text back. Right before it
+erases a session, Agnes re-reads its decision and skips it when it is no
+longer `erase` (for example after a super admin's override). A rating that
+was under way when the erase ran is still saved, but without the provider's
+details and extras.
 
 Erased content stays erased. An analyst session that continues after it was
 erased stays private: only its owner reads the new part, and it is not rated
@@ -146,6 +175,10 @@ category the configuration needs. A failure:
 - after `error_after_attempts` (24) failures in a row gives the session an
   error mark: only a super admin reads it, and it is retried once a day;
 - is cleared by the next successful rating.
+
+One rating round, the HTTP provider's retries and waits included, never runs
+past the rating run's budget; a round cut short is a failure like any other.
+An HTTP provider's answer larger than 5 MB is a failure too.
 
 No failure, timeout or bad answer makes anything readable.
 
@@ -188,8 +221,10 @@ still be shown, but it can no longer be re-derived.
 ## Overrides and owner restriction
 
 A super admin (super admin mode on) can set or clear a decision for one
-session or chat. A person can restrict one of their own analyst sessions;
-that only adds to the decision. Both withdraw memory signals and proposal
+session or chat. A person can restrict one of their own analyst sessions, and
+any participant can restrict a chat they take part in (`agnes restrict-session
+--chat`); a restriction only adds to the decision, and any participant can
+remove a chat's restriction again. Both withdraw memory signals and proposal
 evidence when the result is `restrict` or `erase`.
 
 ## Backfill
@@ -206,9 +241,9 @@ so a backfill can rate fewer sessions than the estimate says.
 
 | Event | When |
 |---|---|
-| `session_analysis.restricted_read` | A super admin reads the content of another person's `restrict`, `erase` or error-marked session |
+| `session_analysis.restricted_read` | A super admin reads the content of another person's `restrict`, `erase` or error-marked session, including the prompt and summary of agent runs listed from such a chat (one event per chat shown) |
 | `session_analysis.sensitivity_override` | A super admin sets or clears a decision |
-| `session.restricted_by_owner` | A person restricts or releases their own session |
+| `session.restricted_by_owner` | A person restricts or releases their own session or a chat they take part in |
 | `session_analysis.sensitivity_rating.list_view` | A super admin lists every rating with scores |
 | `session_analysis.sensitivity_backfill` | A super admin queues a backfill |
 | `sensitivity.provider_key.read`, `sensitivity.provider_key.update` | An admin checks, or a super admin sets or removes, the HTTP provider's token (never its value) |
@@ -217,5 +252,12 @@ so a backfill can rate fewer sessions than the estimate says.
 ## Switching it off
 
 With the switch off, everything reads as it did before the feature existed:
-no rating, no hiding, no live-tail refusal. Stored ratings stay, and an
-erase already due still runs.
+no rating, no hiding, no live-tail refusal, and facets, topics, findings and
+memory include every session again. Stored ratings stay, and an erase already
+due still runs.
+
+## Known limits
+
+- Rows left by the earlier, unreleased version of this feature (on an
+  instance that ran a build of it) keep their old state: they stay `pending`,
+  or `erase` without a due date, and are neither rated again nor erased.

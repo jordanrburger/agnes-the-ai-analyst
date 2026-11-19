@@ -111,14 +111,16 @@ table for the visibility half, and forks in two for the row half:
   session (analyst sessions and chats) is read by people other than its
   participants only under its decision: `normal` up to its checked part, by
   whoever could read it before; `restrict` and `erase` (until erased) and an
-  error-marked session only by a super admin with super admin mode on; a session
-  not rated yet by nobody else. The person who ran an analyst session reads it
-  unless `owner_reads_restricted` is off and it is held; a chat's participants
-  (owner, people who joined or wrote in it, the owner and starter of an agent
-  run in it) always read it. With super admin mode off nobody but the
-  participants reads a held session, and nobody can change a decision, so a
-  sensitive session never falls back to every admin. Other admins see the row
-  and its label, never the scores. See
+  error-marked session only by a super admin with super admin mode on, in
+  full and audited; a session not rated yet by nobody else. Participants (the
+  person who ran an analyst session; a chat's owner, people who joined or wrote
+  in it, the owner and starter of an agent run in it and the owner of the agent
+  it is held with) read it unless `owner_reads_restricted` is off and it is
+  held. Under view-as these rights follow the viewing admin, never the person
+  viewed. With super admin mode off nobody but the participants reads a held
+  session, and nobody can change a decision, so a sensitive session never falls
+  back to every admin. Other admins see the row and its label, never the
+  scores. See
   [`session-analysis.md`](session-analysis.md#session-sensitivity).
 - **Which rows, `agnes_audit`** = the whole table for a person on a
   full-surface credential who holds the audit log right, and their own rows

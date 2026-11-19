@@ -1105,7 +1105,7 @@ A chat session no other person can join, drive or receive results from, made so 
 _Avoid_: Private chat (Agnes uses that for nothing), incognito, Conversation without memory (a different choice, made by the person)
 
 **Sensitive Session**:
-A Claude Code or Codex session, or a chat, whose Sensitivity Rating said yes to a category the instance acts on (shipped categories: MNPI, personal, high-risk personal data). Its decision is Restrict or Erase. A Restricted session stays listed with its label, but besides its participants only a Super admin reads its messages. An Erase session is restricted the same way until its content is erased, after the session has ended and a hold period has passed; its usage and its rating stay. A session not rated yet is read by nobody but its participants. A super admin can replace the decision for one session, and the person who ran it can restrict it themselves (Restrict) but never lower a decision made from a rating or by a Super admin. This is not a Private Session, which the person or a read of their own notes makes.
+A Claude Code or Codex session, or a chat, whose Sensitivity Rating said yes to a category the instance acts on, so its decision is Restrict or Erase. Besides its participants only a Super admin reads its messages, and an Erase session's content is erased once it has ended and a hold period has passed. It is not a Private Session, which the person or a read of their own notes makes.
 _Avoid_: Flagged session, classified session, Not saved (use Erase)
 
 **Checked Part**:
@@ -1117,7 +1117,7 @@ What rates a session's sensitivity for Agnes: the built-in provider, which asks 
 _Avoid_: Classifier, scorer, sensitivity engine
 
 **Sensitivity Rating**:
-One Sensitivity Provider's answer for one session: a score and a yes or no per category, how far into the session it reaches, when it was rated, by which provider, and the versions it was made with. The decision (Normal, Restrict or Erase) follows from it; a session without one is not checked yet. A failed rating never opens anything: the previous rating stands, and a session that keeps failing is left to a Super admin alone. The person who ran the session and a Super admin see the scores; other admins see only the decision. A Super admin can rate earlier sessions, those whose conversation ended in a date range of at most a year, after seeing how many there are and the estimated cost.
+One Sensitivity Provider's answer for one session: a score and a yes or no per category, how far into the session it reaches, and the provider and versions it was made with. The decision (Normal, Restrict or Erase) follows from it; a session without one is not checked yet.
 _Avoid_: Classification, verdict, backfill (for rating earlier sessions)
 
 ## Agent Wallet

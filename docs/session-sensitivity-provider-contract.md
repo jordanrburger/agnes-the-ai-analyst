@@ -54,6 +54,7 @@ application/json` and `Authorization: Bearer <token>`.
   "content_type": "session",
   "content_id": "0f6c1d2e-...",
   "source": "analyst",
+  "origin": "claude_code",
   "events": [
     {"position": 0, "key": "f:5b1e...:0", "role": "user", "text": "Summarise last quarter's churn", "at": "2026-11-18T09:12:03+00:00"},
     {"position": 1, "key": "f:77a0...:0", "role": "tool_call", "text": "query {\"sql\": \"select ...\"}", "at": "2026-11-18T09:12:09+00:00"},
@@ -69,20 +70,22 @@ application/json` and `Authorization: Bearer <token>`.
 | `contract_version` | Always `1` for this contract. |
 | `content_type` | Always `session`. |
 | `content_id` | Opaque id of the session (an analyst session id or a chat id). Stable across rounds; use it as a cache key if you keep state. |
-| `source` | `analyst` for Claude Code and Codex sessions (uploaded transcripts and live telemetry), `chat` for every conversation held in Agnes: web chat, Slack and Teams direct messages and threads, API conversations and agent runs. The value does not say which chat surface a conversation came from. Collaborative channel threads are not rated. |
+| `source` | `analyst` for Claude Code and Codex sessions (uploaded transcripts and live telemetry), `chat` for every conversation held in Agnes: web chat, Slack and Teams direct messages and threads, API conversations and agent runs. Collaborative channel threads are not rated. |
+| `origin` | The finer kind of the session where Agnes knows it, else `null`: `claude_code` or `codex` for an analyst session held in the session store, `web_chat`, `slack`, `teams` or `api` for a chat by the surface it was held on, and `agent_run` for a chat produced by an unattended agent run (schedule, webhook, delegation, event or task). An analyst session known only from uploaded files has `null`. `telemetry` is reserved and not sent yet. Added within version 1; ignore it if you do not need it. |
 | `events` | The whole session up to now, in order, never truncated: tool calls with their full input and tool results in full. |
 | `events[].position` | 0-based index in this request. |
 | `events[].key` | Agnes's stable id of the event. Opaque; it does not change between rounds while the event is unchanged. |
 | `events[].role` | `user`, `assistant`, `thinking`, `tool_call`, `tool_result` or `summary` (the summary that starts a continued session). |
 | `events[].text` | The event's text. A tool call is `<tool name> <JSON input>`. Images and other non-text content are not sent. |
 | `events[].at` | ISO 8601 time of the event, or `null` when unknown. |
-| `raw_lines` | For an analyst session with uploaded transcript files: their original JSONL lines, so a provider can run its own reference chunker on them. Empty for chats and for sessions that arrived only as live telemetry. |
+| `raw_lines` | For an analyst session with uploaded transcript files: their JSONL lines with known secret shapes masked (below), so a provider can run its own reference chunker on them. Empty for chats and for sessions that arrived only as live telemetry. |
 | `previous.chunks` | The chunks of your last successful answer for this session, as you returned them (`details` included). Empty on the first round, and with empty `details` after the session's content was erased. A provider that keeps no state can skip a chunk whose `sha256` it has already answered. A provider with its own cache may ignore it. |
 
 What Agnes does to the text before it sends it:
 
 - known secret shapes (API keys, JWTs, personal access tokens, chat bot
-  tokens) are replaced with `<secret>`;
+  tokens) are replaced with `<secret>`, in the events and in each line of
+  `raw_lines` (the placeholder keeps a line valid JSON);
 - the client's injected reminder and hook blocks are removed from user and
   assistant text;
 - empty events are dropped.
@@ -121,7 +124,7 @@ Answer `200` with a JSON object:
 | `chunks` | no | A list. Each chunk has `index` (integer, 0 or more), `sha256` (non-empty string), `chars` (integer, 0 or more) and `details` (object or `null`). `details` is opaque to Agnes: stored for audit, sent back as `previous.chunks` and dropped when the session's content is erased. |
 
 Agnes turns an answer into an error when any rule above fails, when the body
-is not JSON, or when a category it needs is missing. The categories it needs
+is not JSON or larger than 5 MB, or when a category it needs is missing. The categories it needs
 are those whose configured action is not `off`; with the shipped
 configuration that is `mnpi`, `personal` and `pii_high`
 (`session_analysis.sensitivity.actions`). You may return more categories: a
@@ -149,15 +152,19 @@ hidden.
   vault. No token saved, an empty URL or a host outside the allowlist makes
   the round an error without a call.
 - Redirects are not followed: a `3xx` answer is an error.
-- Timeout: `timeout_s` per attempt.
+- Timeout: `timeout_s` per attempt, and never longer than what is left of
+  the rating run's budget.
 - Retries: on `429`, `500`, `502`, `503`, `504` and network errors, up to
   `retries` more attempts, waiting 1, 2, 4, 8, then 16 seconds between them.
   A `Retry-After` header in whole seconds replaces the wait, up to 60
   seconds. Any other non-`200` status ends the round at once as an error.
 - Private addresses and plain `http` are allowed for an allowlisted host.
 - Agnes rates sessions one at a time within a budget of 8 minutes per rating
-  run. A slow provider rates fewer sessions per run; nothing is skipped, it
-  waits for the next run.
+  run. One round, its retries and waits included, never runs past that
+  budget: when the budget runs out the round is an error for that session
+  (counted like any other failure) and nothing opens. A slow provider rates
+  fewer sessions per run; the rest waits for the next run.
+- The answer body may be at most 5 MB; a larger one is an error.
 
 ## When Agnes calls
 

@@ -2132,7 +2132,8 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Session analysis",
         "tier": "advanced",
-        "help": "HTTPS address the rating request is posted to. Its host must be on the LLM egress allowlist.",
+        "help": "Address the rating request is posted to (https, or http for a host on your network). Its host "
+        "must be on the LLM egress allowlist.",
     },
     "session_analysis.sensitivity.http.timeout_s": {
         "label": "Rating service timeout (seconds)",

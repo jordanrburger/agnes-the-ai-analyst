@@ -1512,7 +1512,11 @@ scoring 50 or more, threshold 30) and `pii_high` (highest chunk score, threshold
 contract version 1 with the bearer token of the vault row
 `session_analysis/sensitivity/provider_token` (`agnes admin sensitivity-key
 status|set|clear`, `/api/admin/session-analysis/sensitivity/provider-key`); its
-host must be on `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`.
+host must be on `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`. Each request names the
+`source` and, where known, an `origin` (`claude_code`, `codex`, `web_chat`,
+`slack`, `teams`, `api`, `agent_run`); secrets are masked in the events and in
+the raw transcript lines. One round never runs past the rating run's budget, and
+an answer over 5 MB is an error.
 
 **When.** The job `session-sensitivity-rate` runs every 10 minutes, one at a time,
 at most 500 sessions in an 8-minute budget. A session is due when its unrated
@@ -1539,12 +1543,17 @@ stored chunk scores on the next daily retention sweep (trail
 | # | Situation | Who reads the content |
 |---|---|---|
 | 1 | Switch off | Everyone who could before |
-| 2 | A participant of a chat (its owner, people who joined or wrote in it, the owner and starter of an agent run in it) | The participant, in full |
-| 3 | The person who ran an analyst session | That person, in full, unless the decision is `restrict` or `erase` and `owner_reads_restricted` is off |
-| 4 | Error mark | A super admin (super admin mode on) |
-| 5 | Never rated (`pending`) | Nobody else, super admins included: `403 transcript_pending` |
-| 6 | `restrict`, or `erase` until erased | A super admin (super admin mode on), the whole session; with super admin mode off nobody else (`403 transcript_restricted`) |
-| 7 | `normal` | Everyone who could before, but only the checked part |
+| 2 | A participant: the person who ran an analyst session, or a participant of a chat (its owner, people who joined or wrote in it, the owner and starter of an agent run in it, the owner of the agent it is held with) | The participant, in full, unless the decision is `restrict` or `erase` and `owner_reads_restricted` is off |
+| 3 | Error mark | A super admin (super admin mode on), the whole session, audited |
+| 4 | Never rated (`pending`) | Nobody else, super admins included: `403 transcript_pending` |
+| 5 | `restrict`, or `erase` until erased | A super admin (super admin mode on), the whole session, audited; with super admin mode off nobody else (`403 transcript_restricted`) |
+| 6 | `normal` | Everyone who could before, but only the checked part |
+
+Under view-as the participant rule follows the viewing admin, never the person
+viewed, also for `GET /profile/sessions/{filename}` (a hidden session answers 404)
+and the viewed person's chats (a chat the admin may not read in full is hidden like a
+private chat).
+A search row with no session id cannot be rated, so only its owner gets a snippet.
 
 The **checked part** is the run of events from the start that the last
 successful rating covered and that are unchanged since (each event's key and
@@ -1558,13 +1567,18 @@ session analysis, the conversation corpus pull (`content_hidden` /
 `content_hidden_after` on a record) and push sink, an agent run's transcript and
 its prompt, summary, outcome and headline (shown to a non-participant only when
 the chat is shown in full), feedback comments, memory signals and proposal
-evidence. The admin live tail of another person's chat answers 403
+evidence, and `GET /api/v1/sessions/{session_id}` of the agent API for anyone but
+the conversation's creator and the agent's own token (`content_hidden` /
+`content_hidden_after` in the body). A super admin's read of a held chat's run
+text is audited per chat. The admin live tail of another person's chat answers 403
 `transcript_pending` while the switch is on, because live content is never rated.
 Session lists keep the row and add `sensitivity` (`pending`, `normal`,
 `restrict`, `erase` or `error`, a badge beside the source) and, for a reader who
 cannot read it, `content_hidden: true`. Session analysis (facets, topics,
 taxonomy, memory capture, the push sink) uses only sessions decided `normal`
-whose checked part is the whole session; an unrated one waits.
+whose checked part is the whole session; an unrated one waits. The push sink sends
+chats in order and stops at the first one waiting, so a provider outage holds the
+push until that chat is rated.
 
 **Errors.** A failed round keeps the previous rating and its checked part, and is
 retried after 10 minutes, doubling up to 6 hours. After
@@ -1580,7 +1594,11 @@ the private-session path (store events, uploaded transcript files, raw telemetry
 batches); a chat keeps its message rows with role, time and token usage, its
 session row, agent run metadata and usage, while its message text and title are
 replaced by a placeholder, its agent runs lose their prompt, summary and outcome,
-and its turn outputs, uploads and `chat-<id>.jsonl` export are deleted. Both lose
+and its turn outputs, uploads and `chat-<id>.jsonl` export are deleted, the text
+first and the export after it; the exporter writes nothing for a chat that is
+erased or due for erasure. Right before erasing, the sweep re-reads the decision and
+skips a session no longer `erase`. A rating saved after the erase keeps no provider
+details or extras. Both lose
 their facets, memory signals and proposal evidence, and the rating loses the
 provider's chunk details and extras; scores, decisions, versions, chunk hashes and
 sizes stay, with `purged_at` set. An analyst session that continues after it was
@@ -1616,10 +1634,13 @@ are never returned; ordinary admins see only the decision label.
 **Owner restriction.** A person can restrict one of their own analyst sessions with
 the Restrict button in the Sessions table of `/me/activity` or with
 `agnes restrict-session` (`--session <id>`, default the running Claude Code or
-Codex session; `--release` undoes it), which calls
-`PUT /api/upload/restricted-sessions/{session_id}` (`{"restricted": true}`;
-`false` releases it). It only adds to the decision, needs only a signed-in caller
-because the repository refuses a session attributed to someone else (404), answers
+Codex session; `--release` undoes it), and a chat they take part in with
+`agnes restrict-session --chat <id>`. Both call
+`PUT /api/upload/restricted-sessions/{session_id}` (`{"restricted": true}`, plus
+`"source": "chat"` for a chat; `false` releases it). Any participant can restrict
+or release a chat. It only adds to the decision, needs only a signed-in caller
+because a session attributed to someone else, or a chat the caller does not take
+part in, is refused (404), answers
 404 `session_sensitivity_disabled` while the switch is off, and is audited as
 `session.restricted_by_owner`. To erase a session instead, use `agnes mark-private`.
 
@@ -1638,7 +1659,8 @@ budget) after rating or failing at least one session queues the next pass 30
 seconds later, until nothing in the range is due.
 
 **Switch off.** Everything reads as before the feature: no rating, no hiding, no
-live-tail refusal, and the ratings and backfill routes answer 404
+live-tail refusal, aggregates include every session again, and the ratings and
+backfill routes answer 404
 `session_sensitivity_disabled`. Stored ratings stay; an erase already due still
 runs.
 

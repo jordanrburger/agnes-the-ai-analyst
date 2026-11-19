@@ -9028,7 +9028,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "url": {
                             "kind": "string",
                             "default": "",
-                            "hint": "HTTPS address the rating request is posted to. Its host must be on the LLM egress allowlist.",
+                            "hint": "Address the rating request is posted to (https, or http for a host on your network). "
+                            "Its host must be on the LLM egress allowlist.",
                         },
                         "timeout_s": {
                             "kind": "float",
