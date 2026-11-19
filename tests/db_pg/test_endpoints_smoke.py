@@ -2523,15 +2523,8 @@ class TestSyncSmoke:
         assert r.status_code in (200, 202)
         assert r.json().get("job_id")
 
-    def test_sync_cancel(self, seeded_app_both, monkeypatch):
-        from app import switches
-
+    def test_sync_cancel(self, seeded_app_both):
         c = seeded_app_both["client"]
-        assert c.post("/api/sync/cancel", headers=_admin_headers(seeded_app_both)).status_code == 404
-        original = switches.switch_value
-        monkeypatch.setattr(
-            switches, "switch_value", lambda name: True if name == "data_sync_cancel" else original(name)
-        )
         triggered = c.post("/api/sync/trigger", headers=_admin_headers(seeded_app_both))
         job_id = triggered.json().get("job_id") or triggered.json()["detail"]["job_id"]
         refused = c.post("/api/sync/cancel", json={"job_id": job_id}, headers=_analyst_headers(seeded_app_both))

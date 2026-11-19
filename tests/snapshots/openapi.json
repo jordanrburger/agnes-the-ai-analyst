@@ -147198,11 +147198,6 @@
       "SyncStatusResponse": {
         "description": "Whether a sync is currently in flight on this app process.",
         "properties": {
-          "cancel_enabled": {
-            "default": false,
-            "title": "Cancel Enabled",
-            "type": "boolean"
-          },
           "locked": {
             "title": "Locked",
             "type": "boolean"

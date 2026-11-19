@@ -12090,16 +12090,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "admin grant the drafter their Data Package. OFF by default. Takes effect on the next page load."
             ),
         },
-        "data_sync_cancel": {
-            "kind": "bool",
-            "default": _flag_default("features", "data_sync_cancel", False),
-            "hint": (
-                "Admins can cancel a queued or running data sync from Admin, Sync or with "
-                "`agnes admin sync-cancel`. The next scheduled sync starts as usual; the Admin guide says what data a "
-                "cancelled run keeps. "
-                "OFF by default. Takes effect immediately."
-            ),
-        },
         "sharepoint_scope_load": {
             "kind": "bool",
             "default": _flag_default("features", "sharepoint_scope_load", False),
@@ -15293,6 +15283,9 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
     ("chat", "bootstrap_marketplace"): (
         "it is ignored; the marketplace skills a person may use are always delivered into their chat sessions. "
         "Send null to remove a leftover value."
+    ),
+    ("features", "data_sync_cancel"): (
+        "it is ignored; admins can cancel a queued or running data sync on every instance. Send null to remove a leftover value."
     ),
 }
 

@@ -48777,7 +48777,6 @@ export interface components {
             };
         };
         SyncStatusResponse: {
-            cancel_enabled: boolean;
             locked: boolean;
         };
         TableAccessDiagnosis: {
