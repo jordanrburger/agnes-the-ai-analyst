@@ -246,9 +246,13 @@ def _set_emails(
             raw["emails"] = []
         elif add:
             held = {e["value"].lower() for e in entries}
-            raw["emails"] = entries + [
+            fresh = [
                 e for e in _emails(value if isinstance(value, list) else [value]) if e["value"].lower() not in held
             ]
+            if any(e["primary"] for e in fresh):
+                for e in entries:
+                    e["primary"] = False
+            raw["emails"] = entries + fresh
         else:
             raw["emails"] = _emails(value if isinstance(value, list) else [value])
         return
@@ -286,7 +290,11 @@ def _set_emails(
                 entries.append({"value": address, "type": kind, "primary": kind == "work"})
         return
     incoming = _emails(value if isinstance(value, list) else [value])
-    raw["emails"] = [e for e in entries if not matches(e)] + incoming
+    kept = [e for e in entries if not matches(e)]
+    if any(e["primary"] for e in incoming):
+        for e in kept:
+            e["primary"] = False
+    raw["emails"] = kept + incoming
 
 
 def apply_patch(raw: dict[str, Any], body: Any) -> dict[str, Any]:

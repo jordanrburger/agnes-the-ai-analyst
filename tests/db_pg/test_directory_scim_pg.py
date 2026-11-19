@@ -438,9 +438,16 @@ def test_adds_append_an_email_a_manager_value_can_be_removed_counts_follow_and_a
         == "ana@x.example"
     )
 
+    primary = patch(ana, {"op": "add", "path": "emails", "value": [{"value": "ana@new.example", "primary": True}]})
+    assert [e["value"] for e in primary.json()["emails"] if e.get("primary")] == ["ana@new.example"]
+
     cleared = patch(ana, {"op": "remove", "path": f"{enterprise}:manager.value"})
     assert cleared.status_code == 200, cleared.text
     assert "manager" not in cleared.json().get(enterprise, {})
 
     taken = patch(ana, {"op": "replace", "path": f"{enterprise}:employeeNumber", "value": "E-1"})
     assert taken.status_code == 409 and "employee number" in taken.json()["detail"]
+
+    ranked = scim.admin("POST", "/api/admin/directory/sources", json={"name": "first-scim", "kind": "scim", "rank": 1})
+    assert ranked.status_code == 201, ranked.text
+    assert scim.scalar("SELECT rank FROM org_sources WHERE source = 'first-scim'") == 1
