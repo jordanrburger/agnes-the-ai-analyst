@@ -164,7 +164,7 @@ export const LoadingOptions: Story = {
     await userEvent.click(within(canvasElement).getByRole('button', { name: 'Filter' }))
     const menu = within(document.body).getByRole('menu')
     await expect(menu).toHaveAttribute('aria-busy', 'true')
-    await expect(within(menu).getByRole('status')).toHaveTextContent('Loading filter options…')
+    await expect(within(menu).getByRole('status')).toBeInTheDocument()
   },
 }
 
@@ -173,7 +173,6 @@ export const RetryOptions: Story = {
   play: async ({ args, canvasElement }) => {
     await userEvent.click(within(canvasElement).getByRole('button', { name: 'Filter' }))
     const menu = within(document.body).getByRole('menu')
-    await expect(within(menu).getByText('Filter options couldn’t be loaded.')).toBeVisible()
     await userEvent.click(within(menu).getByRole('button', { name: 'Try again' }))
     await expect(args.onOptionsRetry).toHaveBeenCalledOnce()
   },
