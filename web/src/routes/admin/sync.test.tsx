@@ -411,4 +411,40 @@ describe('AdminSyncPage', () => {
     await toastShown('Sync started (job job-7)')
     expect(countCalls('POST', '/api/sync/trigger')).toBe(1)
   })
+
+  it('cancels the live sync job from the page', async () => {
+    mount({
+      'GET /api/sync/status': () => json({ locked: true }),
+      'GET /api/jobs': () =>
+        json({
+          jobs: [
+            {
+              id: 'job-9',
+              kind: 'data-refresh',
+              status: 'running',
+              error: null,
+              attempts: 1,
+              max_attempts: 3,
+              priority: 0,
+              payload: {},
+            },
+          ],
+        }),
+      'POST /api/sync/cancel': () =>
+        json({
+          status: 'cancelled',
+          cancelled: [{ job_id: 'job-9', was: 'running' }],
+          message: 'Data sync cancelled.',
+        }),
+    })
+    await screen.findByText('orders')
+    await userEvent.click(await screen.findByRole('button', { name: 'Cancel sync' }))
+    await userEvent.click(
+      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel sync' }),
+    )
+    await waitFor(() => expect(countCalls('POST', '/api/sync/cancel')).toBe(1))
+    expect(calls.find((c) => c.method === 'POST' && c.path === '/api/sync/cancel')?.body).toEqual({
+      job_id: 'job-9',
+    })
+  })
 })

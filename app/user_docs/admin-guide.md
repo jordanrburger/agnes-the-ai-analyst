@@ -155,7 +155,8 @@ is then stopped; a materialized query, custom connector or table profile that
 is already running finishes first, and the rest of the run is skipped. Tables
 the run had not reached keep the data of their last finished sync, and the
 stopped extraction's temporary database, download folders and half-written
-table files are removed. One exception: when a sync of every table
+table files are removed; if another sync holds the extract at that moment, its
+temporary database is cleared when the next sync starts. One exception: when a sync of every table
 on an instance with several Keboola connections is cancelled after the first
 connection finished, the tables of the later connections are missing from the
 catalog until the next sync brings them back, as after a sync that timed out.
