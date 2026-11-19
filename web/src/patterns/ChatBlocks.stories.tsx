@@ -9,7 +9,8 @@ import {
   Pin,
 } from '@keboola/design/icons'
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import { ChatCaption, ChatKeyNumber, ChatThingList } from './ChatBlocks'
+import { BarChart } from '@keboola/design/charts'
+import { ChatCaption, ChatFigure, ChatKeyNumber, ChatThingList } from './ChatBlocks'
 
 const meta = {
   title: 'Patterns/ChatBlocks',
@@ -145,5 +146,28 @@ export const Documents: Story = {
         },
       ]}
     />
+  ),
+}
+
+export const Figure: Story = {
+  args: { title: '' },
+  render: () => (
+    <ChatFigure
+      label="Revenue per month"
+      caption={
+        <ChatCaption icon={<ChartColumn />} title="Revenue per month" meta="Month · 3 points" />
+      }
+    >
+      <BarChart
+        data={[
+          { month: 'Jul', revenue: 120 },
+          { month: 'Aug', revenue: 90 },
+          { month: 'Sep', revenue: 150 },
+        ]}
+        xKey="month"
+        series={[{ dataKey: 'revenue', name: 'Revenue' }]}
+        height={240}
+      />
+    </ChatFigure>
   ),
 }
