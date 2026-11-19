@@ -30,7 +30,7 @@ import time
 import uuid
 import zipfile
 from collections.abc import Iterable, Iterator
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -3598,7 +3598,11 @@ async def create_entity_from_components(
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
 
-    composed = await run_in_threadpool(compose)
+    async with AsyncExitStack() as held:
+        for component_id in sorted(set(body.components)):
+            await held.enter_async_context(_hold_entity_write_lock(component_id))
+        rows = _resolve_components(body.components, user, conn)
+        composed = await run_in_threadpool(compose)
     if isinstance(composed, PreviewResponse):
         return JSONResponse(status_code=200, content=composed.model_dump())
 
@@ -4208,7 +4212,7 @@ async def _update_entity_locked(
     if (
         name is not None
         and name.strip() != entity["name"]
-        and content_system_check.carries_payload(_entity_dir(entity_id))
+        and await run_in_threadpool(content_system_check.carries_payload, _entity_dir(entity_id))
     ):
         raise HTTPException(
             status_code=409,
