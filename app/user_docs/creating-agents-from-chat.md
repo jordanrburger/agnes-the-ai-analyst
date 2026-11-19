@@ -46,6 +46,10 @@ change would let the agent do more (a connection signed in with your account,
 a new allowed action, resuming a paused agent), nothing changes until you press
 **Apply change** on the card; **Decline** drops it.
 
+When the agent adds or changes one of its schedules, the time zone it names
+applies only to that schedule: every schedule it does not change keeps its own
+time and time zone.
+
 Where your admin turned it on, a change you ask for in chat follows how much you let that agent
 do without asking (see [How much agents may do without asking](/documentation/agent-approvals)):
 

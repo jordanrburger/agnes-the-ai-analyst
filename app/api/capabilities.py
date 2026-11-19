@@ -5,7 +5,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from app.api.people_gate import acting_user_id, refuse_shared_run, require_people, shared_run
+from app.api.people_gate import people_viewer, refuse_shared_run, require_people
 from app.api.people_models import CapabilityIn, CapabilityList, CapabilityOut, CapabilityUpdate
 from app.auth.agent_management import require_person_credential
 from app.auth.dependencies import get_current_user
@@ -13,14 +13,12 @@ from app.notifications import resolve_notifications
 from app.cursor import decode_offset, offset_envelope
 from src.audit_helpers import log_safe
 from src.people import capabilities as caps
-from src.people.place import visible_agent_ids
 from src.repositories import (
     agents_repo,
     capabilities_repo,
     capability_evidence_repo,
     help_records_repo,
     session_taxonomy_repo,
-    users_repo,
 )
 from src.repositories.capabilities_pg import ACTIVE_STATES
 from src.repository_errors import CapabilityNameTaken
@@ -34,21 +32,6 @@ router = APIRouter(prefix="/api/directory", tags=["directory"])
 
 def _refuse(status_code: int, code: str, message: str, **extra: Any) -> HTTPException:
     return HTTPException(status_code=status_code, detail={"error": code, "message": message, **extra})
-
-
-def _reach(user: Any) -> tuple[dict[str, Any], set[str] | None]:
-    from app.auth.session_principal import AgentPrincipal
-
-    if isinstance(user, dict):
-        return user, None
-    acting = acting_user_id(user)
-    caller = (users_repo().get_by_id(acting) if acting else None) or {}
-    if isinstance(user, AgentPrincipal):
-        visible = visible_agent_ids(str(caller.get("id") or "")) if caller else set()
-        if shared_run(user):
-            return {"email": caller.get("email")}, visible & visible_agent_ids(str(user.owner_user_id))
-        return caller, visible
-    return caller, set()
 
 
 def _owned_agent(agent_id: str, user_id: str) -> dict[str, Any]:
@@ -151,17 +134,18 @@ def find_capabilities(
     user: Any = Depends(get_current_user),
     _gate: None = Depends(require_people),
 ) -> dict:
-    """Who can help with something: the declared, confirmed and stale Capabilities of people and of the agents you may run or own, confirmed ones first (by how many people who received the work confirmed it), then declared, then stale, and within that the holders nearest to you in the directory first. Every word of `q` must appear in the name or description (case and accents do not matter). `person` (an email) or `agent_id` keeps one holder. Everyone signed in sees a person's Capabilities, except members of the groups named in `people.hidden_groups`; an agent's only those who may run it; an agent session sees what its person sees, and an agent shared with you only what both you and its owner see, without anyone's topics or evidence kinds. Only the holder sees a Capability's topic and evidence kinds; nobody sees the evidence itself. It grants nothing. While the People section is switched off it answers `409 people_disabled`."""
-    caller, visible = _reach(user)
+    """Who can help with something: the declared, confirmed and stale Capabilities of people and of the agents you may run or own, confirmed ones first (by how many people who received the work confirmed it), then declared, then stale, and within that the holders nearest to you in the directory first. Every word of `q` must appear in the name or description (case and accents do not matter). `person` (an email) or `agent_id` keeps one holder. Everyone signed in sees a person's Capabilities, except members of the groups named in `people.hidden_groups`; an agent's only those who may run it; an agent session sees what its person sees, but its person's other agents only as anyone who may run them sees them (no proposals, topics or evidence kinds), and an agent shared with you only what both you and its owner see, without anyone's topics or evidence kinds. Only the holder sees a Capability's topic and evidence kinds; nobody sees the evidence itself. It grants nothing. While the People section is switched off it answers `409 people_disabled`."""
+    viewer = people_viewer(user)
     offset = decode_offset(cursor)
     found = caps.find(
-        caller,
+        viewer.caller,
         q=q,
         person=person.strip() or None,
         agent_id=agent_id.strip() or None,
         limit=limit,
         offset=offset,
-        visible_agents=visible,
+        visible_agents=viewer.visible_agents,
+        own_agents=viewer.own_agents,
     )
     return offset_envelope(found["items"], total=found["total"], offset=offset)
 
@@ -177,11 +161,11 @@ def list_my_capabilities(
     user: Any = Depends(get_current_user),
     _gate: None = Depends(require_people),
 ) -> dict:
-    """Your own Capabilities and your agents', in every state (proposals to accept or dismiss, retired and dismissed ones included), newest first. `agent_id` keeps one of your agents; `state` keeps one state. An agent session lists its person's own and its own agent's; an agent shared with you answers `403 person_credential_required`. While the People section is switched off it answers `409 people_disabled`."""
+    """Your own Capabilities and your agents', in every state (proposals to accept or dismiss, retired and dismissed ones included), newest first. `agent_id` keeps one of your agents; `state` keeps one state. An agent session lists its person's own and its own agent's, never its person's other agents' (`agent_id` of another agent answers `403 capability_holder_forbidden`); an agent shared with you answers `403 person_credential_required`. While the People section is switched off it answers `409 people_disabled`."""
     refuse_shared_run(user, "Capabilities in every state")
     offset = decode_offset(cursor)
-    caller, visible = _reach(user)
-    user_id = str(caller.get("id") or "")
+    viewer = people_viewer(user)
+    user_id = str(viewer.caller.get("id") or "")
     owned = (
         {
             a["id"]
@@ -191,8 +175,10 @@ def list_my_capabilities(
         if user_id
         else set()
     )
-    if visible is not None:
-        owned &= visible
+    if viewer.visible_agents is not None:
+        owned &= viewer.visible_agents
+    if viewer.own_agents is not None:
+        owned &= viewer.own_agents
     holders: list[tuple[str, str]] = [("agent", a) for a in sorted(owned)]
     if agent_id.strip():
         if agent_id.strip() not in owned:
@@ -207,7 +193,7 @@ def list_my_capabilities(
         key=lambda r: (r.get("created_at") or datetime.min.replace(tzinfo=UTC), r["id"]),
         reverse=True,
     )
-    items = caps.outputs(rows, user_id)
+    items = caps.outputs(rows, user_id, viewer.own_agents)
     return offset_envelope(items[offset : offset + limit], total=len(items), offset=offset)
 
 

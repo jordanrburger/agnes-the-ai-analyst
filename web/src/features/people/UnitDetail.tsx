@@ -328,9 +328,9 @@ function PeopleUnitDetail({ api, param, node, display, onDisplay, backHref }: Un
       title: 'People',
       frame: false,
       body:
-        found.direct_members.length > 0 ? (
+        (found.direct_members ?? []).length > 0 ? (
           <QuickFilterRows
-            rows={found.direct_members}
+            rows={found.direct_members ?? []}
             noun={PEOPLE}
             searchText={(member) => [member.name ?? '', member.email, member.title ?? '']}
             nothingFound="Nobody in this unit matches your search."
