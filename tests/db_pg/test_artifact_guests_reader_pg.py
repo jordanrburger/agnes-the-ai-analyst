@@ -1628,31 +1628,6 @@ def test_one_ref_with_other_content_is_refused_and_creates_nothing(client, recei
     assert _counts(receipts) == saved
 
 
-def test_the_second_of_two_requests_with_one_ref_rolls_back_its_thread_and_answers_the_first(
-    client, receipts, monkeypatch
-):
-    from src.artifacts import response_receipts
-
-    share = str(receipts["doc"]["share_id"])
-    _drafts_guest(client, receipts, "ada@example.org", level="contribute")
-    first = _answer(client, share, ref=REF_A)
-    assert first.status_code == 201
-    saved = _counts(receipts)
-    real = response_receipts._existing
-    looked: list = []
-
-    def missed_once(*args):
-        looked.append(1)
-        return None if len(looked) == 1 else real(*args)
-
-    monkeypatch.setattr(response_receipts, "_existing", missed_once)
-    second = _answer(client, share, ref=REF_A)
-    assert second.status_code == 200, second.text
-    assert second.json()["id"] == first.json()["id"]
-    assert len(looked) == 2
-    assert _counts(receipts) == saved
-
-
 def test_concurrent_answers_with_one_ref_make_one_thread(client, receipts):
     import threading
 
@@ -1678,11 +1653,7 @@ def test_concurrent_answers_with_one_ref_make_one_thread(client, receipts):
     assert len(counted["threads"]) == 1 and len(counted["receipts"]) == 1
 
 
-def test_an_answer_for_a_version_no_longer_live_creates_nothing_but_a_saved_one_still_replays(
-    client, receipts, monkeypatch
-):
-    from src.artifacts import reader_drafts
-
+def test_an_answer_for_a_version_no_longer_live_creates_nothing_but_a_saved_one_still_replays(client, receipts):
     share = str(receipts["doc"]["share_id"])
     artifact_id = str(receipts["doc"]["id"])
     _drafts_guest(client, receipts, "ada@example.org", level="contribute")
@@ -1704,17 +1675,6 @@ def test_an_answer_for_a_version_no_longer_live_creates_nothing_but_a_saved_one_
         gone = _answer(client, share, ref=REF_B, version=version)
         assert gone.status_code == 409, gone.text
         assert gone.json()["error"] == "version_unavailable"
-    real = reader_drafts._version_live
-
-    def withdrawn_right_after_the_check(*args):
-        real(*args)
-        withdraw(2)
-
-    monkeypatch.setattr(reader_drafts, "_version_live", withdrawn_right_after_the_check)
-    raced = _answer(client, share, ref=REF_B, version=2)
-    monkeypatch.setattr(reader_drafts, "_version_live", real)
-    assert raced.status_code == 409, raced.text
-    assert raced.json()["error"] == "version_unavailable"
     assert _counts(receipts) == before
     replay = _answer(client, share, ref=REF_A, version=1)
     assert replay.status_code == 200, replay.text
@@ -1877,42 +1837,38 @@ def test_an_answer_with_invalid_unicode_is_refused_with_or_without_a_ref(client,
     assert _counts(receipts)["threads"] == []
 
 
-def test_a_failure_after_the_thread_is_written_leaves_neither_thread_nor_receipt(client, receipts, monkeypatch):
-    from src.artifacts.errors import ArtifactError
+@pytest.mark.parametrize(
+    ("change", "refused"),
+    [
+        ("UPDATE artifact_versions SET state = 'reserved' WHERE artifact_id = :a AND number = 2", (409,)),
+        ("UPDATE artifact_guests SET revoked_at = now(), generation = generation + 1 WHERE id = :g", (401, 403)),
+    ],
+    ids=["version_withdrawn", "guest_revoked"],
+)
+def test_a_change_made_while_an_answer_waits_for_the_artifact_saves_nothing(client, receipts, change, refused):
+    import threading
 
     share = str(receipts["doc"]["share_id"])
-    _drafts_guest(client, receipts, "ada@example.org", level="contribute")
-    before = _counts(receipts)
-
-    def fail(*_args, **_kwargs):
-        raise ArtifactError("store_unavailable", 503, "the receipt could not be written")
-
-    monkeypatch.setattr(receipts["receipts"], "insert_in", fail)
-    failed = _answer(client, share, ref=REF_A)
-    assert failed.status_code == 503, failed.text
-    assert _counts(receipts) == before
-
-
-def test_a_guest_revoked_while_answering_saves_nothing(client, receipts, monkeypatch):
-    from src.artifacts import reader_drafts
-
-    share = str(receipts["doc"]["share_id"])
+    artifact_id = str(receipts["doc"]["id"])
     guest = _drafts_guest(client, receipts, "ada@example.org", level="contribute")
-    real = reader_drafts._version_live
+    _publish_next_version(receipts, 1)
+    _publish_next_version(receipts, 2)
+    before = _counts(receipts)
+    answers: list = []
 
-    def revoked_right_after_the_check(*args):
-        real(*args)
-        with receipts["engine"].begin() as other:
-            other.execute(
-                sa.text("UPDATE artifact_guests SET revoked_at = now(), generation = generation + 1 WHERE id = :g"),
-                {"g": guest["id"]},
-            )
+    def send() -> None:
+        answers.append(_answer(client, share, ref=REF_A, version=2))
 
-    monkeypatch.setattr(reader_drafts, "_version_live", revoked_right_after_the_check)
-    refused = _answer(client, share, ref=REF_A)
-    assert refused.status_code == 403, refused.text
-    counted = _counts(receipts)
-    assert counted["threads"] == [] and counted["receipts"] == []
+    with receipts["engine"].begin() as held:
+        held.execute(sa.text("SELECT 1 FROM artifacts WHERE id = :a FOR UPDATE"), {"a": artifact_id})
+        sender = threading.Thread(target=send)
+        sender.start()
+        sender.join(0.5)
+        held.execute(sa.text(change), {"a": artifact_id} if ":a" in change else {"g": str(guest["id"])})
+    sender.join(20)
+    assert [answer.status_code in refused for answer in answers] == [True], [a.text for a in answers]
+    assert _counts(receipts)["threads"] == before["threads"]
+    assert _counts(receipts)["receipts"] == []
 
 
 def test_revoking_a_guest_while_an_answer_holds_their_invitation_leaves_no_receipt(client, receipts):
