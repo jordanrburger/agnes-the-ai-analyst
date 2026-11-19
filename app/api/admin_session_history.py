@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from app.auth.access import require_admin
 from app.auth.super_admin import require_transcript_access
+from app.cursor import MAX_OFFSET
 from app.instance_config import get_value
 from src.audit_helpers import log_safe
 from src.repositories import session_analysis_snapshots_repo, session_facets_repo, session_taxonomy_repo
@@ -212,7 +213,7 @@ def _summary(row: dict[str, Any]) -> dict[str, Any]:
 @router.get("/snapshots", response_model=SessionAnalysisSnapshotList, dependencies=[Depends(require_snapshots)])
 def list_snapshots(
     limit: int = Query(default=100, ge=1, le=200),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
 ) -> dict:
     """Saved snapshots, newest `as_of` first, a page at a time."""
     rows = session_analysis_snapshots_repo().list(limit=limit + 1, offset=offset)

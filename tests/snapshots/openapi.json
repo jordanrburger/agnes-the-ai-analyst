@@ -192908,6 +192908,7 @@
             "required": false,
             "schema": {
               "default": 0,
+              "maximum": 9007199254740991,
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
