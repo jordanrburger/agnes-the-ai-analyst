@@ -157722,6 +157722,14 @@
             "title": "Error Rate",
             "type": "array"
           },
+          "mcp_clients": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Mcp Clients",
+            "type": "array"
+          },
           "query_telemetry": {
             "additionalProperties": true,
             "title": "Query Telemetry",
@@ -157764,7 +157772,8 @@
           "dau_series",
           "dau_avg",
           "slow_actions",
-          "query_telemetry"
+          "query_telemetry",
+          "mcp_clients"
         ],
         "title": "UsageSummaryResponse",
         "type": "object"

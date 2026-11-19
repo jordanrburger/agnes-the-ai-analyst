@@ -50238,6 +50238,9 @@ export interface components {
             error_rate: {
                 [key: string]: unknown;
             }[];
+            mcp_clients: {
+                [key: string]: unknown;
+            }[];
             query_telemetry: {
                 [key: string]: unknown;
             };

@@ -2035,6 +2035,13 @@ window, use `GET /export`.
   `totals` also carry `failed_calls` and `incomplete_calls`, and each group an
   `error_types` list, while tokens and `cost_usd` cover every call.
 
+  `GET /api/admin/telemetry/summary?window=7d|30d|all` also returns
+  `mcp_clients`: `mcp.tool_call` audit rows in the window counted by client
+  name, each `{client, tool_calls, failed, users}`, most calls first, at most
+  20 rows; `client` is `null` for calls recorded without a client name.
+  Counts only, no per-person rows. Admin-only, both backends, mirrored by
+  `agnes admin telemetry mcp-clients`.
+
   `GET /api/admin/telemetry/llm-routes?window=1d|7d|30d|all` (default `7d`)
   shows, per workload and purpose, the model each LLM call routes to, why
   (`source`), the optional `cascade_model`, the `fallback_models` a failed call
