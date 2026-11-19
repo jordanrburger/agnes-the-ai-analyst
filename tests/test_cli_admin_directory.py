@@ -196,9 +196,10 @@ def test_sync_run_with_only_blocked_people_says_what_to_grant_and_not_to_run_aga
         assert "Run it again" not in result.output
 
 
-def test_sync_run_still_says_to_run_again_when_people_are_due(monkeypatch):
-    reply = _blocked_reply(3)
+def test_sync_run_sends_the_person_and_says_when_the_run_stopped_at_its_time_limit(monkeypatch):
+    reply = _blocked_reply(0)
     reply.json()["providers"][0].update(updated=2, failed=0, blocked=0, missing_scope=None, message=None)
+    reply.json()["timed_out"] = True
     sent = {}
 
     def post(path, **kwargs):
@@ -208,7 +209,77 @@ def test_sync_run_still_says_to_run_again_when_people_are_due(monkeypatch):
     monkeypatch.setattr("cli.commands.admin_directory_sync.api_post", post)
     result = CliRunner().invoke(admin_directory_sync_app, ["run", "--email", "a@x.com"])
     assert sent["email"] == "a@x.com"
-    assert "Run it again" in result.output
+    assert "stopped at its time limit" in result.output
+
+
+def test_unmatched_link_unlink_alias_and_departed_call_the_routes(monkeypatch):
+    person = {"person_id": "p1", "email": "a@x.com", "aliases": ["old@x.com"], "linked": []}
+    calls = []
+
+    def get(path, **kwargs):
+        calls.append(("GET", path))
+        if path.endswith("/unmatched"):
+            item = {
+                "id": "u1",
+                "provider": "entra",
+                "kind": "sync",
+                "email": "a@x.com",
+                "reason": "duplicate_email",
+                "candidates": [{"person_id": "p1", "email": "a@x.com"}],
+            }
+            return Reply(200, {"data": [item], "has_more": False, "next_cursor": None})
+        item = {"email": "b@x.com", "departed_at": "2026-11-01", "grace_ends_at": "2026-12-01", "past_grace": False}
+        return Reply(200, {"data": [item], "has_more": False, "next_cursor": None})
+
+    def post(path, **kwargs):
+        calls.append(("POST", path, kwargs["json"]))
+        return Reply(200, person)
+
+    def delete(path, **kwargs):
+        calls.append(("DELETE", path, kwargs.get("params")))
+        return Reply(200, person)
+
+    monkeypatch.setattr("cli.commands.admin_directory.api_get", get)
+    monkeypatch.setattr("cli.commands.admin_directory.api_post", post)
+    monkeypatch.setattr("cli.commands.admin_directory.api_delete", delete)
+    run = lambda *args: CliRunner().invoke(admin_directory_app, list(args))  # noqa: E731
+
+    listed = run("unmatched")
+    assert listed.exit_code == 0 and "u1  entra [sync]  a@x.com  (duplicate_email)" in listed.output
+    assert run("link", "a@x.com", "--account", "u9", "--unmatched", "u1").exit_code == 0
+    assert run("unlink", "a@x.com", "--unmatched", "u1").exit_code == 0
+    assert run("alias", "add", "a@x.com", "old@x.com").exit_code == 0
+    assert run("alias", "remove", "a@x.com", "old@x.com").exit_code == 0
+    assert "in the chart until" in run("departed").output
+    assert ("POST", "/api/admin/directory/people/a%40x.com/link", {"user_id": "u9", "unmatched_id": "u1"}) in calls
+    assert ("DELETE", "/api/admin/directory/people/a%40x.com/link", {"unmatched_id": "u1"}) in calls
+    assert ("POST", "/api/admin/directory/people/a%40x.com/aliases", {"email": "old@x.com"}) in calls
+    assert ("DELETE", "/api/admin/directory/people/a%40x.com/aliases/old%40x.com", None) in calls
+
+
+def test_person_show_reads_the_person_and_prints_aliases(monkeypatch):
+    person = {
+        "person_id": "p1",
+        "email": "a@x.com",
+        "status": "active",
+        "hidden": False,
+        "record": None,
+        "edits": [],
+        "aliases": ["old@x.com"],
+        "linked": [{"id": "l1", "source": "sync:entra", "external_id": "e1", "email": "a@x.com"}],
+    }
+    seen = []
+
+    def get(path, **kwargs):
+        seen.append(path)
+        return Reply(200, person)
+
+    monkeypatch.setattr("cli.commands.admin_directory.api_get", get)
+    shown = CliRunner().invoke(admin_directory_app, ["person", "show", "a@x.com"])
+    assert shown.exit_code == 0 and "Aliases: old@x.com" in shown.output and "sync:entra e1" in shown.output
+    assert seen == ["/api/admin/directory/people/a%40x.com"]
+    as_json = CliRunner().invoke(admin_directory_app, ["person", "show", "a@x.com", "--json"])
+    assert json.loads(as_json.output)["aliases"] == ["old@x.com"]
 
 
 def test_person_set_sends_only_the_options_given_and_release_maps_manager(monkeypatch):

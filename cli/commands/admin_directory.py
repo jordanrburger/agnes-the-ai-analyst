@@ -9,6 +9,7 @@ import typer
 import yaml
 
 from cli.client import api_delete, api_get, api_patch, api_post
+from cli.commands.admin_directory_source import admin_directory_source_app
 from cli.commands.admin_directory_sync import admin_directory_sync_app
 from cli.lib.user_input import read_user_text
 
@@ -175,7 +176,7 @@ def _accept_list(accept: list[str] | None, force: bool, plan: dict) -> list[str]
     return chosen
 
 
-@admin_directory_app.command("import")
+@admin_directory_app.command("import", rich_help_panel="Import")
 def import_rows(
     file: Path = typer.Argument(..., exists=True, dir_okay=False, readable=True, help="A .json or .csv file"),
     source: str | None = typer.Option(None, "--source", help="Name of the directory the file came from, e.g. hr"),
@@ -245,7 +246,7 @@ def _sync_providers() -> list[dict]:
     return resp.json().get("providers", [])
 
 
-@admin_directory_app.command("sources")
+@admin_directory_app.command("sources", rich_help_panel="Import")
 def sources(
     order: str | None = typer.Option(
         None, "--order", help="Set the source order: imported source names, comma-separated, first wins a field first"
@@ -308,7 +309,7 @@ def sources(
 _CLEARABLE = ("columns", "stale-after-hours", "mass-removal-threshold")
 
 
-@admin_directory_app.command("set-source")
+@admin_directory_app.command("set-source", rich_help_panel="Import")
 def set_source(
     source: str = typer.Argument(..., help="Name of the imported source to change"),
     columns: Path | None = typer.Option(
@@ -374,7 +375,7 @@ def set_source(
     typer.echo(f"{source}: updated {', '.join(sorted(k.replace('_', '-') for k in body))}")
 
 
-@admin_directory_app.command("remove-source")
+@admin_directory_app.command("remove-source", rich_help_panel="Import")
 def remove_source(
     source: str = typer.Argument(..., help="Name of the imported source to remove"),
     yes: bool = typer.Option(False, "--yes", help="Do not ask for confirmation"),
@@ -415,7 +416,7 @@ def _named(ref: dict | None) -> str | None:
     return f"{name} ({email})" if name and email and name != email else email or name or None
 
 
-@admin_directory_app.command("corrections")
+@admin_directory_app.command("corrections", rich_help_panel="Reports")
 def corrections(
     show_all: bool = typer.Option(False, "--all", help="Also show applied and declined reports"),
     limit: int = typer.Option(100, "--limit", min=1, max=200, help="How many reports to show, at most 200"),
@@ -463,7 +464,7 @@ def corrections(
     _source()
 
 
-@admin_directory_app.command("decide")
+@admin_directory_app.command("decide", rich_help_panel="Reports")
 def decide(
     correction_id: str = typer.Argument(..., help="The report's id"),
     decision: str = typer.Argument(..., help="apply or decline"),
@@ -480,7 +481,7 @@ def decide(
     typer.echo(f"{body['id']}: {body['state']} ({body['field']} of {body['about']['email']}: {body['proposed']})")
 
 
-@admin_directory_app.command("orphans")
+@admin_directory_app.command("orphans", rich_help_panel="Reports")
 def orphans(as_json: bool = typer.Option(False, "--json", help="Machine-readable output")) -> None:
     """List agents whose owner was deactivated, with who could take each over.
 
@@ -613,6 +614,24 @@ _RELEASE_FIELDS = {
 }
 
 
+@person_app.command("show")
+def person_show(
+    email: str = typer.Argument(..., help="The person's email (or directory person id)"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """Show one person's directory record, admin edits, aliases and linked records."""
+    resp = api_get(f"{BASE}/people/{quote(email, safe='')}")
+    if resp.status_code != 200:
+        _fail(resp)
+    result = resp.json()
+    if as_json:
+        typer.echo(json.dumps(result, indent=2))
+        return
+    typer.echo(result["email"])
+    _print_person(result)
+    _print_aliases(result)
+
+
 @person_app.command("release")
 def person_release(
     email: str = typer.Argument(..., help="The person's email (or directory person id)"),
@@ -656,10 +675,10 @@ def person_remove(
     _print_applied(applied)
 
 
-admin_directory_app.add_typer(person_app, name="person")
+admin_directory_app.add_typer(person_app, name="person", rich_help_panel="People")
 
 
-@admin_directory_app.command("differences")
+@admin_directory_app.command("differences", rich_help_panel="People")
 def differences(
     limit: int = typer.Option(100, "--limit", min=1, max=200, help="How many to show, at most 200"),
     cursor: str | None = typer.Option(None, "--cursor", help="next_cursor of the previous page"),
@@ -698,6 +717,151 @@ def differences(
         typer.echo(f"More: add --cursor {body['next_cursor']}")
     typer.echo("Release one with: agnes admin directory person release EMAIL FIELD")
     typer.echo("source: server")
+
+
+def _print_aliases(result: dict) -> None:
+    if result.get("aliases"):
+        typer.echo(f"  Aliases: {', '.join(result['aliases'])}")
+    for record in result.get("linked") or []:
+        typer.echo(f"  Linked record: {record['source']} {record['external_id']} ({record['email']})")
+
+
+@admin_directory_app.command("unmatched", rich_help_panel="People")
+def unmatched(
+    limit: int = typer.Option(100, "--limit", min=1, max=200, help="How many to show, at most 200"),
+    cursor: str | None = typer.Option(None, "--cursor", help="next_cursor of the previous page"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """List provider records that could not be paired with one person."""
+    params: dict = {"limit": limit}
+    if cursor:
+        params["cursor"] = cursor
+    resp = api_get(f"{BASE}/unmatched", params=params)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    if not body["data"]:
+        typer.echo("No provider record is waiting for a decision.")
+        return
+    for item in body["data"]:
+        kind = f" [{item['kind']}]" if item.get("kind") else ""
+        typer.echo(f"{item['id']}  {item['provider']}{kind}  {item['email']}  ({item['reason']})")
+        for candidate in item["candidates"]:
+            typer.echo(f"    could be {candidate['email']} ({candidate['person_id']})")
+    if body["has_more"]:
+        typer.echo(f"More: add --cursor {body['next_cursor']}")
+    typer.echo("Decide with: agnes admin directory link EMAIL --unmatched ID")
+
+
+@admin_directory_app.command("link", rich_help_panel="People")
+def link(
+    email: str = typer.Argument(..., help="The person's email (or directory person id)"),
+    account: str | None = typer.Option(None, "--account", help="The Agnes account that is this person (id or email)"),
+    unmatched_id: str | None = typer.Option(None, "--unmatched", help="An unmatched provider record's id"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """Link an account or an unmatched provider record to a person."""
+    body = {"user_id": account, "unmatched_id": unmatched_id}
+    resp = api_post(f"{BASE}/people/{quote(email, safe='')}/link", json=body)
+    if resp.status_code != 200:
+        _fail(resp)
+    result = resp.json()
+    if as_json:
+        typer.echo(json.dumps(result, indent=2))
+        return
+    typer.echo(f"Linked to {result['email']}.")
+    _print_aliases(result)
+
+
+@admin_directory_app.command("unlink", rich_help_panel="People")
+def unlink(
+    email: str = typer.Argument(..., help="The person's email (or directory person id)"),
+    unmatched_id: str | None = typer.Option(None, "--unmatched", help="Unlink this provider record instead"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """Undo a link: the account, or with --unmatched a provider record."""
+    params = {"unmatched_id": unmatched_id} if unmatched_id else None
+    resp = api_delete(f"{BASE}/people/{quote(email, safe='')}/link", params=params)
+    if resp.status_code != 200:
+        _fail(resp)
+    result = resp.json()
+    if as_json:
+        typer.echo(json.dumps(result, indent=2))
+        return
+    typer.echo(f"Unlinked from {result['email']}.")
+    _print_aliases(result)
+
+
+alias_app = typer.Typer(help="Add or remove an address that reaches one person.")
+
+
+@alias_app.command("add")
+def alias_add(
+    email: str = typer.Argument(..., help="The person's email (or directory person id)"),
+    alias: str = typer.Argument(..., help="The address to add"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """Add an alias address to a person."""
+    resp = api_post(f"{BASE}/people/{quote(email, safe='')}/aliases", json={"email": alias})
+    if resp.status_code != 200:
+        _fail(resp)
+    result = resp.json()
+    if as_json:
+        typer.echo(json.dumps(result, indent=2))
+        return
+    typer.echo(f"{alias} now reaches {result['email']}.")
+    _print_aliases(result)
+
+
+@alias_app.command("remove")
+def alias_remove(
+    email: str = typer.Argument(..., help="The person's email (or directory person id)"),
+    alias: str = typer.Argument(..., help="The alias to remove"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """Remove an alias address from a person."""
+    resp = api_delete(f"{BASE}/people/{quote(email, safe='')}/aliases/{quote(alias, safe='')}")
+    if resp.status_code != 200:
+        _fail(resp)
+    result = resp.json()
+    if as_json:
+        typer.echo(json.dumps(result, indent=2))
+        return
+    typer.echo(f"{alias} no longer reaches {result['email']}.")
+    _print_aliases(result)
+
+
+admin_directory_app.add_typer(alias_app, name="alias", rich_help_panel="People")
+
+
+@admin_directory_app.command("departed", rich_help_panel="People")
+def departed(
+    limit: int = typer.Option(100, "--limit", min=1, max=200, help="How many to show, at most 200"),
+    cursor: str | None = typer.Option(None, "--cursor", help="next_cursor of the previous page"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """List people the identity providers report as having left."""
+    params: dict = {"limit": limit}
+    if cursor:
+        params["cursor"] = cursor
+    resp = api_get(f"{BASE}/departed", params=params)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    if not body["data"]:
+        typer.echo("Nobody is reported as having left.")
+        return
+    for item in body["data"]:
+        state = "out of the chart" if item["past_grace"] else f"in the chart until {item['grace_ends_at']}"
+        typer.echo(f"{item['email']}: left {item['departed_at']}, {state}")
+    if body["has_more"]:
+        typer.echo(f"More: add --cursor {body['next_cursor']}")
 
 
 plan_app = typer.Typer(help="Show, apply or revert an import plan.")
@@ -805,10 +969,10 @@ def plan_revert(
     typer.echo(f"Apply it with: agnes admin directory plan apply {plan['plan_id']} --source {source}")
 
 
-admin_directory_app.add_typer(plan_app, name="plan")
+admin_directory_app.add_typer(plan_app, name="plan", rich_help_panel="Import")
 
 
-@admin_directory_app.command("history")
+@admin_directory_app.command("history", rich_help_panel="Import")
 def history(
     source: str = typer.Argument(..., help="The imported source"),
     limit: int = typer.Option(20, "--limit", min=1, max=50, help="How many imports to show"),
@@ -842,4 +1006,5 @@ def history(
         typer.echo(f"More: add --cursor {body['next_cursor']}")
 
 
-admin_directory_app.add_typer(admin_directory_sync_app, name="sync")
+admin_directory_app.add_typer(admin_directory_sync_app, name="sync", rich_help_panel="Sync")
+admin_directory_app.add_typer(admin_directory_source_app, name="source", rich_help_panel="Sync")

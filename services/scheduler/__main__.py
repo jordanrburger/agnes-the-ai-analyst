@@ -649,6 +649,18 @@ def _capability_evidence_schedule() -> "str | None":
     return "every 6h"
 
 
+def _directory_sweep_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no directory-sweep row")
+        return None
+    return "every 5m"
+
+
 def _computers_idle_sweep_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -1349,6 +1361,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "capability-evidence": {
         "kind": "capability-evidence",
         "idempotency_key": "capability-evidence",
+    },
+    "directory-sweep": {
+        "kind": "directory-sweep",
+        "idempotency_key": "directory-sweep",
     },
     "computers-idle-sweep": {
         "kind": "computers-idle-sweep",
@@ -2098,6 +2114,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["capability-evidence"],
+            )
+        )
+
+    directory_sweep_sched = _directory_sweep_schedule()
+    if directory_sweep_sched is not None:
+        jobs.append(
+            (
+                "directory-sweep",
+                directory_sweep_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["directory-sweep"],
             )
         )
 

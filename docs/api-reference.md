@@ -5440,7 +5440,7 @@ key sent as `null` is a column with an empty cell and clears the field; a key le
 new import goes last in the source order, and an import never overwrites another source's data or an
 admin edit. `GET /sources` lists the sources (generated and imported times, `rank` and `version`, `stale` and `stale_after_hours`,
 the saved `columns` map, and how many people each holds and how many of them have an account, counted at read time), imports first
-in source order. `PATCH /sources/{source}` takes `rank` (moves an imported source to position N, 1 first, the others close up),
+in source order. `PATCH /sources/{source}` (for a SCIM source it takes only `rank` and needs the People section on, `409 people_disabled`) takes `rank` (moves an imported source to position N, 1 first, the others close up),
 `columns`, `stale_after_hours` (1 to 2160) and `mass_removal_threshold` (a percent, 1 to 100); `404 directory_source_not_found`,
 `422 directory_source_reserved`, `422 import_columns_invalid`, audited as `directory.source_rank` for a move and as `directory.source_settings` (with the changed fields) for settings, both rows when a request does both. `PATCH /people/{person}` sets admin edits for one person (`unit` with
 `unit_path`, `manager_email`, `title`, `name`, `hidden`, `reason` up to 500 characters; only the fields
@@ -5448,9 +5448,22 @@ present are set and a present `null` says the field is empty); `{person}` is an 
 (`404 directory_person_not_found`, `422 directory_manager_invalid`), audited as `directory.person_set`.
 `DELETE /people/{person}/edits/{field}` releases one edit so the field follows the sources again
 (`404 directory_edit_not_found`), audited as `directory.edit_release`. Both answer the person's derived
-`record` and their `edits`. `GET /differences?limit=&cursor=` lists the admin edits whose value differs
+`record` and their `edits`. `GET /people/{person}` reads the same person without changing anything, with their `aliases` and `linked` provider records (`404 directory_person_not_found`), audited as `directory.person_record_read`. `GET /differences?limit=&cursor=` lists the admin edits whose value differs
 from what the sources alone would give, with `admin_value`, `source_value` and `source` (`data`,
-`has_more`, `next_cursor`), audited as `directory.differences_read`. The listing is audited (`directory.sources_read`), counts only. Admin only; Postgres app-state only
+`has_more`, `next_cursor`), audited as `directory.differences_read`. `GET /unmatched?limit=&cursor=` lists the identity-provider and SCIM
+records directory sync could not pair with exactly one person (`id`, `provider`, `external_id`, `email`, `reason`: `duplicate_email`,
+`ambiguous`, `email_taken`, `no_email` or `duplicate_employee_id` (a SCIM record whose employee number another record of the same source already holds), the reported `title`, `unit_path`, `manager_email`, `aliases` and `account_status`, and the
+`candidates` it might be), audited as `directory.unmatched_read`. `POST /people/{person}/link` takes `user_id` (an account id or its email) and/or
+`unmatched_id` and links the account or the provider record to the person (`404 directory_user_not_found`, `404 directory_unmatched_not_found`,
+`409 directory_user_already_linked`, `409 directory_identity_taken`, `409 directory_person_has_record`, `409 directory_user_name_taken`, `422 directory_link_nothing_to_set`), audited as `directory.link`;
+`DELETE /people/{person}/link` undoes it, with `?unmatched_id=` for a provider record (`404 directory_link_not_found`), audited as
+`directory.unlink`. `POST /people/{person}/aliases` takes `{"email"}` and `DELETE /people/{person}/aliases/{email}` removes one
+(`409 directory_alias_taken`, `422 directory_alias_invalid`, `404 directory_alias_not_found`), audited as `directory.alias`; the person
+answers carry `aliases` and the `linked` provider records. `GET /departed?limit=&cursor=` lists the people the providers report as having
+left, newest first, with `departed_at`, `grace_ends_at`, `past_grace` and what each provider says (`providers`), audited as
+`directory.departed_read`. `GET /api/directory/people/{person}/photo` serves a person's photo from the provider that reports them
+(Entra Graph `/users/{id}/photo/$value`, Google `thumbnailPhotoUrl`; Okta has none) with an `ETag` and `304` for `If-None-Match`; `{person}` is an
+email or a person id, `404 directory_photo_not_found`, and it is behind the People switch (`409 people_disabled`). Fetched photos are stored in Postgres (`directory_photos`, at most 512 KB each) and reused by every server process for six hours; a person a provider has no photo for is not asked about again for 24 hours (or until Google reports a different photo). While `directory.sync.enabled` is off the route answers `404 directory_photo_not_found` without calling a provider. At most four provider calls run at once per process, each stopping after 5 seconds, and a `429`, server error or full queue answers `404 directory_photo_not_found` with `Cache-Control: no-store` and is retried after a minute, never remembered as missing. The listing is audited (`directory.sources_read`), counts only. Admin only; Postgres app-state only
 (`501 requires_postgres_backend` otherwise). Behind the rollout switch `directory`
 (`features.directory`, off by default): while it is off every route here and under
 `/api/directory` answers `409 directory_disabled`, the MCP tools `directory_person` and
@@ -5461,8 +5474,10 @@ from what the sources alone would give, with `admin_value`, `source_value` and `
 source in its precedence, with the sync state of each identity provider; `--order` sets the source order),
 `agnes admin directory person set EMAIL [--title T] [--unit U] [--unit-path A/B/C] [--manager EMAIL] [--name N]
 [--hidden|--visible] [--reason R]`, `agnes admin directory person release EMAIL FIELD`, `agnes admin directory
-differences` and `agnes admin directory remove-source <name> [--yes]`. MCP: `admin_directory_person_set`,
-`admin_directory_person_release`, `admin_directory_differences`, `admin_directory_source_rank`, `admin_directory_sources`,
+differences`, `agnes admin directory person show EMAIL [--json]`, `agnes admin directory unmatched`, `agnes admin directory link EMAIL [--account USER] [--unmatched ID]`, `agnes admin directory
+unlink EMAIL [--unmatched ID]`, `agnes admin directory alias add|remove EMAIL ALIAS`, `agnes admin directory departed` and `agnes admin directory remove-source <name> [--yes]`. MCP: `admin_directory_person_set`,
+`admin_directory_person_release`, `admin_directory_person_get`, `admin_directory_differences`, `admin_directory_unmatched`, `admin_directory_link`, `admin_directory_unlink`,
+`admin_directory_alias_add`, `admin_directory_alias_remove`, `admin_directory_departed`, `admin_directory_source_rank`, `admin_directory_sources`,
 `admin_directory_import_plan`, `admin_directory_import_apply`, `admin_directory_import_revert`, `admin_directory_import_history`, `admin_directory_import_get`, `admin_directory_source_update` and `admin_directory_source_remove`, hidden while the
 directory is off and refused for anyone who is not an admin.
 
@@ -5477,6 +5492,12 @@ the setting says. The directory describes the organization and never grants acce
 mapping from a customer's own export to these fields is done before the import, outside Agnes.
 
 - /api/admin/directory/sources
+- /api/admin/directory/unmatched
+- /api/admin/directory/departed
+- /api/admin/directory/people/{person}/link
+- /api/admin/directory/people/{person}/aliases
+- /api/admin/directory/people/{person}/aliases/{email}
+- /api/directory/people/{person}/photo
 - /api/admin/directory/sources/{source}
 - /api/admin/directory/sources/{source}/imports
 - /api/admin/directory/sources/{source}/imports/{import_id}
@@ -5516,34 +5537,51 @@ orphaned agents are Needs-you items in the admin queue. An import named `admin` 
 - /api/admin/directory/corrections/{correction_id}/decide
 - /api/admin/directory/orphans
 
-Directory sync (rollout switch `people`; while `people` is off both answer `409 people_disabled`. Reading from an
-identity provider is not released yet: there is no setting for it, both answer `409 directory_sync_unavailable`
-and so do the two MCP tools). Once released, on an instance whose Group Source reads
-people's groups from Microsoft Entra ID, Okta or Google Workspace, the per-user resync also reads each
-signed-in person's name, manager, title and unit from that provider (Entra `displayName`, Okta
-`displayName` or first and last name, Google `name.fullName`, no new permission) and stores it as source
-`sync:entra`, `sync:okta` or `sync:google`. Per field (the unit with its path, the manager, the title, the
+Directory sync (rollout switch `people` plus the setting `directory.sync.enabled`; while `people` is off both
+answer `409 people_disabled`, and while `directory.sync.enabled` is off `409 directory_sync_off`, as do the two
+MCP tools). On an instance whose Group Source reads people's groups from Microsoft Entra ID, Okta or Google
+Workspace, the worker job `directory-sweep` (enqueued every five minutes, each provider swept when its
+`interval_minutes` is up: 60, or 360 for Google) lists everyone the provider has, adds people who never signed
+in, follows renames and departures, pairs people by the provider's own id, then email, then alias, and stores what it reads as source
+`sync:entra`, `sync:okta` or `sync:google`. Nothing is read on a request. Per field (the unit with its path, the manager, the title, the
 name) the order is
 fixed: an admin edit, then an import, then sync; a sync value fills only a field the others leave
-empty, and a provider that stops reporting a person marks the row stale and keeps its values.
+empty. A person the provider reports as having left (`accountEnabled` false or removed in Entra,
+deprovisioned or deleted in Okta, suspended, archived or deleted in Google; an Okta suspension is leave and
+stays) is marked at once and drops out of the chart, counts and search after `directory.sync.departure_grace_days`
+(default 30); the records stay.
 `GET /sync` answers `providers`, always all three in that order, each with `configured`, `scope`
 (`ok`, `missing` or `unknown`), `missing_scope` (the permission to grant: `User.Read.All`,
 `okta.users.read` or `admin.directory.user.readonly` in the domain-wide delegation entry) and a
-`hint`, `last_run_at`, `last_success_at`, `last_error`, `last_error_at` and `counts` (`people`,
-`stale`, `owned`, `filled`, `shadowed`). `POST /sync/run` with `{"provider": "entra"|"okta"|"google"|null,
-"limit": 1..500}` reads at most `limit` people per provider who are due (never read, last read more
-than fifteen minutes ago, or last read failed) within about 45 seconds and answers per
-provider `skipped`, `read`, `updated`, `unchanged`, `gone`, `failed`, `not_eligible`, `remaining` (people
-still due, not counting the blocked), `blocked` (people whose read failed on a missing permission; grant
-`missing_scope`), `recently_read` (skipped because read in the last fifteen minutes), `missing_scope` and
-`message` (the next step, such as connecting a provider that is `skipped`), plus `timed_out`. `email`
-re-reads that one person now whatever their last read (`404 directory_sync_person_unknown`). Admin only. Audited as `directory.sync_status_read` and
-`directory.sync_run` (counts only). CLI: `agnes admin directory sync status` and `agnes admin directory
+`hint`, `last_run_at`, `last_success_at`, `last_sweep_at`, `interval_minutes`, `cursor_age_seconds`, `last_error`,
+`last_error_message` (the provider's own words), `last_error_at` and `counts` (`people`, `stale`, `owned`,
+`filled`, `shadowed`, `departures_pending`, `unmatched`). `POST /sync/run` with `{"provider": "entra"|"okta"|"google"|null,
+"limit": 1..500}` sweeps that provider (or every configured one) now and answers per
+provider `skipped`, `read`, `updated`, `unchanged`, `gone`, `failed`, `blocked` (the sweep failed on a missing
+permission; grant `missing_scope`), `missing_scope` and `message` (the provider's words or the next step, such
+as connecting a provider that is `skipped`), plus `timed_out`; `limit`, `not_eligible`, `remaining` and
+`recently_read` remain for older callers and no longer count anything. `email`
+re-reads that one person now (`404 directory_sync_person_unknown`). Admin only. Audited as `directory.sync_status_read` and
+`directory.sync_run` (counts only); the job writes `directory.sweep` and `directory.departure`. CLI: `agnes admin directory sync status` and `agnes admin directory
 sync run [--provider entra|okta|google] [--limit N] [--email ADDRESS]`; MCP `admin_directory_sync_status` and
 `admin_directory_sync_run`.
 
 - /api/admin/directory/sync
 - /api/admin/directory/sync/run
+
+### `/api/admin/directory/sources` — SCIM sources
+
+`POST /api/admin/directory/sources` adds a SCIM endpoint (`scim`) as a directory source: an identity provider, or a
+service of an HR system, pushes people to it over SCIM 2.0. Its settings live under `directory.sources.<name>` in the
+instance configuration. `GET /sources/{source}` answers its place in the source order, the endpoint to give the pusher,
+how many users were pushed (`scim_users`), `last_event_at` (the last push) and how many records wait under Review > Unmatched.
+`POST /sources/{source}/scim-token` issues the bearer token a SCIM client pushes users with, shown once.
+`PATCH /sources/{source}` moves it (`rank`) and `DELETE /sources/{source}` removes it for good. While the directory is
+switched off on the instance every admin route answers `409 directory_disabled`, and while the People section is off
+`409 people_disabled`. Admin only. Audited as `directory.source_add` and `directory.scim_token_issue`; the pushes are
+audited as `directory.scim_write`. CLI: `agnes admin directory source add|show|update|token`.
+
+- /api/admin/directory/sources/{source}/scim-token
 
 ### `/api/directory` — Where people sit
 
@@ -5642,7 +5680,7 @@ people in the directory: someone with an account but no directory row is not a n
 `directory_empty: true` with no nodes. `viewer_outside_directory` says the caller is not in the tree; a
 `focus` on the caller is then ignored and the answer starts at the top instead of answering 404. `nodes` lists the nodes of this answer, each after its parent and
 siblings in name order: `{id, kind: "person"|"agent", name, email, user_id, title, unit, unit_path,
-parent_id, root_reason, level, children_count, descendants_count, children_included, agent}`. `id` is
+parent_id, root_reason, level, children_count, descendants_count, children_included, has_photo, agent}`. `id` is
 `person:<email>` or `agent:<id>`, stable across calls; `name` is the display name (account, else
 directory) and `null` when neither has one, as on the other directory endpoints, so a client shows the
 email; an agent's `title` is its role and `agent` carries `{status, needs, accountable, leads_unit}`.
@@ -13518,7 +13556,7 @@ fanned out into group members' installs and cannot be uninstalled
 - /api/admin/telemetry/worker-load — `GET` (admin) `?window=<15m|1h|6h|24h>` (default `1h`) `&limit=<1-500>` (default 50) → `{window, generated_at, period: {since, until, minutes}, routes: [{method, route, requests, wall_ms_sum, wall_ms_mean, wall_ms_max, loop_cpu_ms_sum, thread_cpu_ms_sum, cpu_ms_mean, cpu_ms_max}], workers: [{replica, minutes, requests, lag_ms_mean, lag_ms_max, process_cpu_ms, loop_thread_cpu_ms, route_loop_cpu_ms, route_thread_cpu_ms, background_thread_cpu_ms, unattributed_cpu_ms, pool_acquires, pool_waits, pool_wait_ms_sum, pool_wait_ms_max, pool_timeouts, pool_in_use_max, pool_capacity}]}`: the load of the API worker processes in the period. `routes` are route templates ordered by CPU time, summed over every process: `loop_cpu_ms_sum` is CPU the route's own task spent on the event loop (routing, dependencies, handler, response; not the middleware around it, and not a response body the framework sends from a task of its own, such as a streamed response; thread work of that body is still counted), `thread_cpu_ms_sum` CPU spent in worker threads on its behalf; a request is counted in the minute it ends. `workers` has one entry per server process (`replica` is `host:pid:start`): event-loop lag, CPU of the whole process, the part attributed to routes and to threads working for no request, the rest as `unattributed_cpu_ms` (middleware, the HTTP server, background loops, native threads), and the database connection pool (`pool_waits` counts attempts that took 1 ms or longer, timed-out ones included; `pool_capacity` is `-1` when the overflow is unlimited). Routes past the per-process cell limit are counted as `OTHER __overflow__`. Read from `worker_route_minutes` and `worker_load_minutes` (written every 10 seconds, kept 7 days). `404 worker_load_metrics_disabled` while the `worker_load_metrics` switch is off; Postgres-only (`501` on a DuckDB app-state backend). Audited `telemetry.worker_load.read`. CLI `agnes admin telemetry worker-load`; MCP `admin_telemetry_worker_load`.
 - /api/me/telemetry — `GET` (any signed-in caller, about themselves) → `{telemetry_token, token_minted_at, last_received_at, quiet, quiet_after_hours}`: when session telemetry for one of the caller's sessions last arrived (`null` when none ever did), whether they hold an active telemetry token (`token_minted_at` is the oldest one's), and `quiet` by the same rule as `/api/admin/telemetry/quiet`. `404 quiet_telemetry_disabled` while the `quiet_telemetry` switch is off; Postgres-only (`501` on a DuckDB app-state backend). CLI `agnes telemetry status`; MCP `telemetry_status`.
 - /api/admin/telemetry/identities — `GET` (admin) `?unassigned=<bool>&with_unassigned_sessions=<bool>&limit=<1-500>&cursor=` → `{identities: [{id, kind, value, user_id, user_email, assigned_by, assigned_at, first_seen_at, last_seen_at, sessions, unassigned_sessions, hint_user_email, hint_agnes_user, hint_seen_at}], total, next_cursor}`: the client identities seen through shared tokens, most recently seen first. `hint_*` (null while the `telemetry_identity_hints` switch is off) is the latest `user.email` and `agnes.user` the identity's sessions sent when neither matched an active account; it is never used to attribute a session. While the `telemetry_identity_paging` switch is on, `unassigned_sessions` counts the identity's unassigned sessions, `with_unassigned_sessions=true` keeps only identities with one or more, most first, `total` counts every identity the filters match and `next_cursor` (null on the last page) goes back as `cursor` with the same filters (`400 invalid_cursor` otherwise). Off: `cursor` and `with_unassigned_sessions` answer `404 identity_paging_disabled` and `unassigned_sessions`, `total` and `next_cursor` are null. CLI `agnes admin telemetry identities`; MCP `admin_telemetry_identities`.
-- /api/admin/telemetry/identities/{identity_id}/claims — `GET` (admin) `?limit=<1-50, default 20>` → `{id, kind, value, last_seen_at, retention_days, past_retention, batches: [{received_at, signal, records, agnes_users, user_emails, service_names, os_types, no_email}]}`: the identity's latest stored telemetry batches (kept `retention_days`), newest first, decoded to the values its records carried; `past_retention` is true when none is left and the identity was last seen before the retention window. `404 identity_hints_disabled` while the `telemetry_identity_hints` switch is off, `404 identity_not_found` for an unknown id. Audited as `telemetry.identity.claims_read`. CLI `agnes admin telemetry claims`; MCP `admin_telemetry_identity_claims`. Postgres only.
+- /api/admin/telemetry/identities/{identity_id}/claims — `GET` (admin) `?limit=<1-50, default 20>` → `{id, kind, value, last_seen_at, retention_days, past_retention, batches: [{received_at, signal, records, agnes_users, user_emails, service_names, os_types, no_email}]}`: the identity's latest stored telemetry batches (kept `retention_days`), newest first, decoded to the values its records carried; `past_retention` is true when none is left and the identity was last seen before the retention window. `404 identity_hints_disabled` while the `telemetry_identity_hints` switch is off, `404 identity_not_found` for an unknown id, `503 identity_claims_timeout` when a database statement of the read runs past `session_telemetry.claims_statement_timeout_s` (10 s by default) or all of them past `session_telemetry.claims_read_timeout_s` (20 s). The batches are found newest first, today's and any later partition first and then one earlier day at a time, from the identity's latest 100 sessions, in one snapshot; each batch is decoded for every session of the identity it carries. Audited as `telemetry.identity.claims_read`. CLI `agnes admin telemetry claims`; MCP `admin_telemetry_identity_claims`. Postgres only.
 - /api/admin/telemetry/identities/{identity_id} — `PUT {user}` (an e-mail or user id; `404` for an unknown identity or user) assigns the identity to an account and moves its unassigned and admin-assigned sessions there (never token-, upload-, management- or client-owned ones) → the identity plus `reowned_sessions`; `DELETE` → `204` removes the assignment and returns its admin-assigned sessions to unassigned. CLI `agnes admin telemetry assign|unassign`; MCP `admin_telemetry_identity_assign`, `admin_telemetry_identity_unassign`. `422 user_not_assignable` for an inactive or non-human account. Postgres only (`501` on DuckDB).
 
 ### `/api/upload` — Session and artifact upload

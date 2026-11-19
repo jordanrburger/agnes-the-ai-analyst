@@ -177,13 +177,11 @@ describe('copying the artifact link', () => {
     share_url: 'https://agnes.example.com/a/brisk-otter-lunar-plaza',
   } as ArtifactView
 
-  it('copies the readable link with the title, and only the address on request', () => {
+  it('copies the readable link with the title as one Copy link', () => {
     const menu = handlers({ shownUrl: `${artifact.url}/` })
     const items = viewerMenu(readable, { level: 'read' } as never, menu)
     items.find((i) => i.label === 'Copy link')?.onSelect?.()
     expect(menu.copy).toHaveBeenCalledWith(readable.share_url, 'Link', 'Q2 report')
-    items.find((i) => i.label === 'Copy address only')?.onSelect?.()
-    expect(menu.copy).toHaveBeenLastCalledWith(readable.share_url, 'Address')
   })
 
   it('keeps the reader link of a Page or version, without a title', () => {

@@ -380,6 +380,11 @@ source's value again. Over REST these are `PATCH /api/admin/directory/people/{pe
 `admin_directory_person_set`, `admin_directory_person_release` and
 `admin_directory_differences`. Each is recorded in the audit log.
 
+`agnes admin directory person show ana@example.com` reads one person's record, admin
+edits, aliases and linked provider records without changing anything (`--json` for the
+full answer). It is `GET /api/admin/directory/people/{person}` and the tool
+`admin_directory_person_get`, recorded as `directory.person_record_read`.
+
 ## Check what people see
 
 - `agnes admin directory sources` lists every source in the order it wins:
@@ -434,29 +439,39 @@ and when it was imported, so an admin can tell how old the directory is.
 
 ## Directory sync
 
-Reading people from an identity provider is not available yet: it arrives
-with the scheduled sync. Nothing reads from Microsoft Entra, Okta or Google
-Workspace, there is no setting that turns it on, and the sync routes, commands
-and tools answer `409 directory_sync_unavailable`. For now an import is the way
-into the directory (above). The rest of this section describes what sync will
-do once it is released.
-
 When your instance already reads people's groups from Microsoft Entra, Okta or
-Google Workspace, it will be able to read each person's name, manager, title
-and unit from the same place, without an import.
+Google Workspace, it can also read the people themselves from the same place,
+without an import. Turn on **Directory sync** (`directory.sync.enabled`, under
+Admin > Settings, next to the People section). While it is off nothing is read,
+and the sync routes, commands and tools answer `409 directory_sync_off`.
+
+A scheduled sweep lists **everyone** the provider has, not only people who
+signed in. People who never signed in appear in the chart with their manager,
+and when they sign in later they are the same person. The sweep follows the
+provider: a new job title, a renamed unit, a new manager and a new email all
+arrive without anyone filing a correction. Nothing is read when someone opens a
+page.
 
 What is read, per provider:
 
-- **Entra**: `displayName`, the manager, `jobTitle`, and `department` as the unit.
-- **Okta**: `displayName` (else the first and last name), the manager, `title`,
-  and `department` as the unit.
-- **Google Workspace**: the full name, the manager, the title of the primary organization, and
-  the organizational unit path as the unit path when it is deeper than the
-  root, otherwise the primary organization's department.
-
-A person is read when they use {{ brand }}: within a few minutes of their first
-request after signing in, then every fifteen minutes while they keep using it.
-People who never sign in are not read; import them if you need them listed.
+- **Entra**: `displayName`, the manager, `jobTitle`, `department` as the unit,
+  the addresses in `proxyAddresses` and `otherMails` as aliases, and
+  `accountEnabled`. Only changes are read after the first sweep (a delta
+  query), and everyone once a day; when Microsoft expires the stored position,
+  which it does after seven days, the next sweep reads everyone again and loses
+  nothing. The daily full read is how a change of the sign-in name of a user
+  without a `mail` address is followed, because a change-only item does not say
+  which address is the person's.
+- **Okta**: `displayName` (else the first and last name), the manager by id,
+  `title`, `department` as the unit, `secondEmail` as an alias and the status.
+  Only people changed since the last sweep are read, and everyone once a day,
+  which is also how a deleted user is noticed.
+- **Google Workspace**: the full name, the manager, the title of the primary
+  organization, the organizational unit path as the unit path when it is deeper
+  than the root (otherwise the primary organization's department), the aliases
+  and whether the user is suspended, archived or deleted. Google has no
+  changed-since query, so every sweep reads everyone, by default every six
+  hours. It needs the service account key stored on the Google group source.
 
 An admin edit and an import win, field by field. The sync fills only what they
 leave empty, so a unit from your HR import stays even when the identity
@@ -464,37 +479,163 @@ provider says otherwise, and an admin edit is never overwritten. An edit holds
 only the field it was made for: the person's other fields keep their source and
 keep updating, and the edit stays when the import that supplied the person no
 longer lists them. When a later import drops a field, the synced value comes
-back by itself. Several providers on one instance: Entra before Okta before Google.
+back by itself. Several providers on one instance: Entra before Okta before
+Google, or the order of their `rank`.
+
+### Permissions
 
 Each provider needs one read permission, besides what its Group Source has:
 
 - **Entra**: `User.Read.All` (application, with admin consent) on the app
   registration, under **API permissions**. It is usually already granted for
-  the Group Source.
-- **Okta**: `okta.users.read` on the app's **Okta API Scopes** tab, also when
-  the Group Source runs in group membership mode.
+  the Group Source. `ProfilePhoto.Read.All` is needed only for photos, and
+  `User-LifeCycleInfo.Read.All` only for the leave date.
+- **Okta**: `okta.users.read` on the app's **Okta API Scopes** tab, and an
+  admin role that may read users (for example Read-only Administrator), also
+  when the Group Source runs in group membership mode. Okta signs the app in
+  with `private_key_jwt`.
 - **Google**: `https://www.googleapis.com/auth/admin.directory.user.readonly`,
   added to the service account's domain-wide delegation entry in the Admin
   console, next to `admin.directory.group.readonly`.
 
-Without it the sync fills nothing and says which permission is missing; groups
-and the import keep working.
+Without it the sweep reads nothing and the Sync tab shows the provider's own
+words for the refusal; groups and the import keep working.
+
+### Settings
+
+All of these are `instance.yaml` keys read on every call, so a change needs no
+restart:
+
+```yaml
+directory:
+  sync:
+    enabled: true
+    departure_grace_days: 30
+  sources:
+    entra:
+      kind: idp:entra
+      base_url: https://graph.microsoft.us
+      login_url: https://login.microsoftonline.us
+      interval_minutes: 60
+      rank: 1
+```
+
+- `sources.<provider>` is optional. A provider with a Group Source and no entry
+  sweeps with its defaults: every 60 minutes, every 360 minutes for Google.
+  `interval_minutes` is 5 to 10080.
+- `base_url` is the address of the provider's API when it is not the public
+  one: an Entra sovereign cloud, an Okta custom domain, or a test double. It
+  must be `https://`, may carry a path prefix such as `https://host/okta`, and
+  goes through the same outbound check as every other address {{ brand }}
+  calls, so a private network address is refused. Entra's sign-in host differs
+  in a sovereign cloud: set `login_url` too. Without `login_url`, Entra signs
+  in at the public Microsoft sign-in host, so the client secret never goes to a
+  host that was not named for it. `base_url` and `login_url` apply to directory
+  sync only; the Group Source that decides sign-in access keeps using the
+  provider's public addresses. A saved change link for another address is
+  dropped and the next sweep reads everyone again.
+- `rank` orders the providers when more than one reports the same person.
+
+### Departures
+
+When the provider says a person has left, they are marked at once and People
+shows **Not reported by ‹provider›**. Left means: Entra `accountEnabled` is
+false, or the user is deleted; Okta deprovisioned or deleted; Google
+suspended, archived or deleted. An Okta **suspended** user is on leave and
+stays. When several providers know the person, they have left when every one of
+them says so.
+
+After `departure_grace_days` (30 by default; `0` means the next sweep) the
+person drops out of the chart, the counts and search. Nothing is deleted: their
+records, admin edits and Job Description stay, and a person who comes back is
+the same person again.
+
+`agnes admin directory departed` lists them: those still inside the grace
+period and those past it.
+
+### People the sweep cannot pair
+
+The sweep pairs each person the provider lists with one person in the
+directory: first by the provider's own id (it never changes, even when the email
+does), then by the primary email, then by an alias. When it cannot decide, it
+merges nothing. Only the source highest in the source order that knows a person
+sets their primary email; a lower source adds its address as an alias instead, so
+two sources that disagree never rename the person back and forth. The record
+waits in **Unmatched**:
+
+- `duplicate_email`: another person already holds this email under a different
+  id of the same provider, for example two accounts that share a mailbox.
+- `ambiguous`: two people could be meant.
+- `email_taken`: a known person's new email belongs to someone else.
+- `no_email`: the provider gave no email.
+- `duplicate_employee_id`: a SCIM record carries an employee number that
+  another record of the same source already holds. Link it to the person it is.
+
+```bash
+agnes admin directory unmatched
+agnes admin directory link ana@example.com --unmatched ID
+agnes admin directory unlink ana@example.com --unmatched ID
+```
+
+**Link** says the record is that person: the provider's id is bound to them from
+now on, what the record reports fills what imports and admin edits leave empty,
+and a different email on the record becomes an alias. **Unlink** takes it back
+and the record returns to the list. `link EMAIL --account USER` links an
+{{ brand }} account (its id or its email) to a person whose email differs
+from the account's. The admin MCP tools are `admin_directory_unmatched`,
+`admin_directory_link` and `admin_directory_unlink`.
+
+The list holds records from SCIM pushes as well as from the identity providers; each item has a `kind` (`sync` or `scim`). Linking a SCIM record binds the SCIM user's id to the person within that source and stores the record in that source, not in an identity provider's rows; unlinking removes both. A person holds one record per SCIM source: linking a second one answers that the person already has a record, so unlink or delete the first. A SCIM id means something only inside its own source, so two SCIM sources may reuse the same id without merging two people.
+
+A person whose email changes in the provider stays the same person: their
+admin edits, Job Description and place in the chart stay, the old address
+becomes an alias, and the people who report to them follow the new address.
+
+### Aliases
+
+An alias is another address that reaches a person: a former email, or a second
+address an HR file or a provider uses. A manager named by an alias still links
+to the person, and `GET /api/directory/person` accepts the alias.
+
+```bash
+agnes admin directory alias add ana@example.com ana.old@example.com
+agnes admin directory alias remove ana@example.com ana.old@example.com
+```
+
+An address can belong to one person only (`directory_alias_taken`). The tools
+are `admin_directory_alias_add` and `admin_directory_alias_remove`.
+
+### Photos
+
+When the provider has a photo, People shows it: `GET
+/api/directory/people/{person}/photo` fetches it from Entra (`ProfilePhoto.Read.All`)
+or Google (`thumbnailPhotoUrl`) and serves it through {{ brand }} with an
+`ETag`, so a browser never contacts the provider. Okta has no photo. A person
+without one shows their initials. {{ brand }} keeps a fetched photo in the
+database for six hours, shared by every server process, and does not ask the
+provider again about a person it has no photo for for 24 hours (Google reports
+when a photo changes, and the wait ends then). While Directory sync is off the
+photo route answers that there is no photo and does not call a provider. At most four
+provider calls run at once per server process, each stops after 5 seconds or
+512 KB, and a photo the provider cannot give just now (a `429` or a server error)
+answers `404` with `Cache-Control: no-store` and is tried again after a minute
+instead of being remembered as missing. Reporting Lines marks each person with
+`has_photo`, so a page asks only for people who can have one.
 
 [Admin → Directory](/admin/directory) lists each provider among the sources,
-after the imports: how many people it reported on its last read and when that
-was, or **Not connected** with **Connect**. A missing permission shows on its
-row and at the top of the page as "Grant ‹permission› in ‹provider›, then sync
-again", with **Open settings**. **Sync now** in the header reads up to a
-hundred people per connected provider at once, those not read in the last
-fifteen minutes and those whose last read failed; `agnes admin directory sync
-status` gives the filled, shadowed and stale counts.
+after the imports: how many people it reported, when its last sweep finished and
+what it said last. A missing permission shows on its row and at the top of the
+page as "Grant ‹permission› in ‹provider›, then sync again", with **Open
+settings**. **Sync now** sweeps the connected providers at once; `agnes admin
+directory sync status` gives the filled, shadowed and stale counts, the people
+leaving and the people that need a decision.
 
-A person the provider stops reporting (removed or disabled there) is
-**stale**: their values stay as they were, and become fresh again on the next
-good read. Nothing is deleted. When no import or admin edit supplies the person,
-People marks them **Not reported by ‹provider› since ‹date›** (`status:
-not_reported`, with `not_reported_by` and `not_reported_since`), and a person
-whose account is deactivated shows **No longer active** (`status: deactivated`).
+A person the provider stops reporting is **stale**: their values stay as they
+were, and become fresh again on the next good read. When no import or admin
+edit supplies the person, People marks them **Not reported by ‹provider› since
+‹date›** (`status: not_reported`, with `not_reported_by` and
+`not_reported_since`), and a person whose account is deactivated shows **No
+longer active** (`status: deactivated`).
 
 From the CLI and MCP:
 
@@ -504,11 +645,9 @@ agnes admin directory sync run --provider entra
 agnes admin directory sync run --email ana@example.com
 ```
 
-`--email` (the `email` of the MCP tool) re-reads that one person at once,
-even when they were read in the last fifteen minutes; use it after fixing
-their data in the provider. A run says how many people it skipped because they
-were read recently. A person whose read failed on a missing permission is shown
-as blocked, not as work remaining, together with the permission to grant. A
+`--email` (the `email` of the MCP tool) re-reads that one person at once; use
+it after fixing their data in the provider. A sweep that failed on a missing
+permission is shown as blocked, together with the permission to grant. A
 provider that is not connected says to connect its group source in Admin >
 Settings > Access.
 
@@ -517,9 +656,64 @@ The admin MCP tools are `admin_directory_sync_status` and
 `admin_directory_corrections`, `admin_directory_correction_decide` and
 `admin_directory_orphans`, and for admin edits and the source order
 `admin_directory_person_set`, `admin_directory_person_release`,
-`admin_directory_differences` and `admin_directory_source_rank`, and for imports the tools named under [Guards](#guards). Deciding a report over MCP is the same admin write as
+`admin_directory_differences` and `admin_directory_source_rank`, and for identity sync `admin_directory_unmatched`, `admin_directory_link`,
+`admin_directory_unlink`, `admin_directory_alias_add`, `admin_directory_alias_remove` and `admin_directory_departed`, and for imports the tools named under [Guards](#guards). Deciding a report over MCP is the same admin write as
 Review here and `agnes admin directory decide`: only an admin can do it, and it
 is recorded in the audit log the same way.
+
+## SCIM
+
+An identity provider, or a service that carries an HR system's data, can push
+people to {{ brand }} over SCIM 2.0. A SCIM source is a source like an import:
+it ranks in the [source order](#source-order), the first source that speaks for
+a field decides it, an admin edit always wins, and directory sync only fills
+what is left. A new SCIM source goes **last** in the order. Add one under
+Admin > Directory, or from the CLI:
+
+```bash
+agnes admin directory source add idp-scim
+agnes admin directory source token idp-scim
+agnes admin directory source show idp-scim
+agnes admin directory source update idp-scim --rank 2
+```
+
+A SCIM source does not need **Directory sync** (`directory.sync.enabled`),
+because the pusher sends the changes. Issuing a SCIM token hands out a
+credential, so it is not an MCP tool; use the web page or the CLI.
+
+A SCIM source gives you a connector URL (`<your address>/scim/v2`) and a bearer
+token (`source token`, shown once; a new token replaces the old one). In
+Microsoft Entra choose a non-gallery app with automatic provisioning and enter
+the URL and token; in Okta create an app integration with SCIM 2.0 and the
+bearer-token option. Provision **users only**: groups answer an empty list and
+cannot be created.
+
+- Users are created, found by `userName` or `externalId`, replaced (PUT, as Okta
+  does), patched (operation names in any case, `manager` as an object or as the
+  manager's id) and deleted.
+- A user needs an email, either in `emails` or as `userName`. `employeeNumber`
+  pairs the person with the same employee id from another source;
+  `department` is the unit; `manager` points at another SCIM user.
+- `active: false` marks the person as leaving, and the user still answers a
+  read. DELETE removes the person from this source only; other sources keep them.
+- A second user with the same `userName` answers `409` with `scimType
+  uniqueness`; a user whose email belongs to more than one person also answers
+  `409` and waits under Review.
+- Errors use the SCIM error format. A token is limited to 600 requests a
+  minute (`directory.sources.<name>.rate_limit_per_minute`) and then gets `429`.
+  While the People section is off the endpoint answers `503`.
+
+A person who is deactivated by one source and still active in another stays
+active; they leave when every source that holds them says so, and drop out
+after the grace period like any [departure](#departures).
+
+### Matching SCIM users
+
+A user is paired with an existing person by the SCIM id of its source, then by
+the **employee number** another source holds (Entra `employeeId`, Okta
+`employeeNumber`, Google's organization external id), then by work email, then
+by alias. Two users with one work email are **never** merged: both wait under
+Review > Unmatched until an admin links them.
 
 ## Technical details
 
@@ -537,10 +731,22 @@ The REST calls behind the commands, documented in the
 | `PUT /api/directory/sources/{source}` | a service account token with `directory-import:{source}` | The same, for a job; counts only |
 | `DELETE /api/admin/directory/sources/{source}` | admins | Remove an imported source and the people it holds, as a plan applied at once that can be reverted |
 | `GET /api/admin/directory/sources` | admins | The sources, imports first in source order, and their counts |
+| `POST /api/admin/directory/sources` | admins | Add a SCIM source: `name`, `kind` (`scim`) and an optional `rank` |
+| `GET /api/admin/directory/sources/{source}` | admins | One SCIM source: place in the source order, endpoint, users pushed, last push and unmatched records |
+| `POST /api/admin/directory/sources/{source}/scim-token` | admins | Issue the SCIM bearer token, shown once |
+| `/scim/v2/Users`, `/ServiceProviderConfig`, `/Schemas`, `/ResourceTypes`, `/Groups` | an identity provider with a SCIM token | SCIM 2.0 (RFC 7644) |
 | `PATCH /api/admin/directory/sources/{source}` | admins | Move an imported source in the source order (`rank`), save its `columns` map, set `stale_after_hours` and `mass_removal_threshold` |
+| `GET /api/admin/directory/people/{person}` | admins | Read one person's record, edits, aliases and linked records |
 | `PATCH /api/admin/directory/people/{person}` | admins | Set admin edits for a person by email or id |
 | `DELETE /api/admin/directory/people/{person}/edits/{field}` | admins | Release one admin edit |
 | `GET /api/admin/directory/differences` | admins | The admin edits that differ from the sources |
+| `GET /api/admin/directory/unmatched` | admins | The provider records sync could not pair with one person |
+| `POST /api/admin/directory/people/{person}/link` | admins | Link an account (`user_id`) or an unmatched record (`unmatched_id`) to a person |
+| `DELETE /api/admin/directory/people/{person}/link` | admins | Undo a link; `?unmatched_id=` for a provider record |
+| `POST /api/admin/directory/people/{person}/aliases` | admins | Add an alias address |
+| `DELETE /api/admin/directory/people/{person}/aliases/{email}` | admins | Remove an alias |
+| `GET /api/admin/directory/departed` | admins | People the providers report as having left, with their grace period |
+| `GET /api/directory/people/{person}/photo` | anyone signed in | A person's photo through the instance |
 | `GET /api/directory/person?email=` | anyone signed in | One person's card; your own without `email` |
 | `GET /api/directory/unit?name=` | anyone signed in | One unit; `name` may be a path with ` / ` between the levels |
 

@@ -73,7 +73,8 @@ MigrationTask = GenericCopyTask
 # map for tables whose PK is NOT a single column named "id".
 _PK_COLUMNS: dict[str, list[str]] = {
     "directory_admin_edits": ["person_id", "field"],
-    "directory_identities": ["person_id", "kind", "value"],
+    "directory_scim_resources": ["source", "scim_id"],
+    "directory_photos": ["person_id", "provider"],
     "directory_source_rows": ["source", "person_id"],
     "access_policy_writers": ["table_id"],
     "data_app_jobs": ["app_id", "name"],

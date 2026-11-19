@@ -43,7 +43,9 @@
     "0604_session_sensitivity_answers",
     "0605_artifact_link_words",
     "0606_directory_source_rows",
-    "0607_directory_imports"
+    "0607_directory_imports",
+    "0608_directory_identity_sync",
+    "0609_directory_source_kinds"
   ],
-  "stamp": "0608_computer_held_profile"
+  "stamp": "0610_computer_held_profile"
 }

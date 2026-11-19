@@ -185,6 +185,7 @@ function line(
     children_count: count,
     descendants_count: count,
     children_included: included,
+    has_photo: false,
     agent: null,
   }
 }
