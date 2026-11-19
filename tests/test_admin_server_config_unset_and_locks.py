@@ -84,6 +84,7 @@ def test_retired_key_can_still_be_cleared_with_null(seeded_app):
         "improvement_review_counts",
         "improvement_five_tabs",
         "memory_curator_tools",
+        "vertex_request_labels",
     ],
 )
 def test_a_retired_feature_switch_left_in_the_overlay_is_ignored_hidden_and_clearable(seeded_app, key):

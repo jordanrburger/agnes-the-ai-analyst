@@ -1965,10 +1965,9 @@ async def lifespan(app):
         pass
 
     try:
-        from src.llm_vertex_labels import labels_enabled, prefetch_gcp_project
+        from src.llm_vertex_labels import prefetch_gcp_project_if_vertex
 
-        if labels_enabled():
-            prefetch_gcp_project()
+        prefetch_gcp_project_if_vertex()
     except Exception:
         logger.warning("vertex label metadata prefetch could not start", exc_info=True)
 
