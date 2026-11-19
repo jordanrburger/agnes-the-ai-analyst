@@ -3543,8 +3543,6 @@ class _Ingestor:
                 collection_id,
                 path=path,
                 stable_id=stable_id,
-                # The content hash of the ORIGINAL source bytes, not of the
-                # markdown — `corpus_files.sha256` already holds the latter.
                 source_doc_id=source_sha256[:16],
                 source_sha256_meta=source_sha256,
                 filename=filename,
