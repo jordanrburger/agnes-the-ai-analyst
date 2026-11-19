@@ -736,6 +736,10 @@ def is_agent_surface_credential(request: Request) -> bool:
 
 
 def refuse_agent_surface_credential(request: Request) -> None:
+    from app.auth.admin_gate import verified_admin_change
+
+    if verified_admin_change(request) is not None:
+        return
     if is_agent_surface_credential(request):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
