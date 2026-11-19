@@ -211,29 +211,27 @@ def test_a_label_failure_never_fails_the_call_and_a_caller_cannot_set_labels(mon
     client = httpx.Client(
         transport=httpx.MockTransport(upstream), event_hooks={"request": [vertex_labels.label_request]}
     )
-    monkeypatch.setattr(vertex_labels, "request_labels", lambda workload=None: {"agnes_instance": "acme"})
-    assert client.post("https://vertex.invalid/v1", headers=spoofed).status_code == 200
-    assert json.loads(base64.b64decode(sent[-1][HEADER])) == {"agnes_instance": "acme"}
-    assert sent[-1][f"{OBSERVABILITY_HEADER_PREFIX}agnes_instance"] == "acme"
-    monkeypatch.undo()
+    monkeypatch.setattr(vertex_labels, "_gcp_project", (None, None))
+    with monkeypatch.context() as patch:
+        patch.setattr(vertex_labels, "request_labels", lambda workload=None: {"agnes_instance": "acme"})
+        assert client.post("https://vertex.invalid/v1", headers=spoofed).status_code == 200
+        assert json.loads(base64.b64decode(sent[-1][HEADER])) == {"agnes_instance": "acme"}
+        assert sent[-1][f"{OBSERVABILITY_HEADER_PREFIX}agnes_instance"] == "acme"
 
     def broken(*args, **kwargs):
         raise RuntimeError("label building is broken")
 
-    for name in ("build_labels", "encode_headers"):
-        monkeypatch.setattr(vertex_labels, name, broken)
-        assert client.post("https://vertex.invalid/v1", headers=spoofed).status_code == 200
-        assert sent[-1]["x-other"] == "kept"
-        assert HEADER not in sent[-1]
-        assert f"{OBSERVABILITY_HEADER_PREFIX}agnes_instance" not in sent[-1]
-        monkeypatch.undo()
-    monkeypatch.setattr(vertex_labels, "label_headers", broken)
-    assert client.post("https://vertex.invalid/v1", headers=spoofed).status_code == 200
-    assert sent[-1]["x-other"] == "kept" and HEADER not in sent[-1]
-    monkeypatch.undo()
-    monkeypatch.setattr(vertex_labels, "request_labels", broken)
-    assert vertex_labels.labelled_google_settings({"temperature": 0}) == {"temperature": 0}
-    monkeypatch.undo()
-    monkeypatch.setattr(vertex_labels, "build_labels", broken)
-    assert vertex_labels.label_headers("chat") == {}
-    assert vertex_labels.labelled_google_settings({"temperature": 0}) == {"temperature": 0}
+    for name in ("build_labels", "encode_headers", "label_headers"):
+        with monkeypatch.context() as patch:
+            patch.setattr(vertex_labels, name, broken)
+            assert client.post("https://vertex.invalid/v1", headers=spoofed).status_code == 200
+            assert sent[-1]["x-other"] == "kept"
+            assert HEADER not in sent[-1]
+            assert f"{OBSERVABILITY_HEADER_PREFIX}agnes_instance" not in sent[-1]
+    with monkeypatch.context() as patch:
+        patch.setattr(vertex_labels, "request_labels", broken)
+        assert vertex_labels.labelled_google_settings({"temperature": 0}) == {"temperature": 0}
+    with monkeypatch.context() as patch:
+        patch.setattr(vertex_labels, "build_labels", broken)
+        assert vertex_labels.label_headers("chat") == {}
+        assert vertex_labels.labelled_google_settings({"temperature": 0}) == {"temperature": 0}

@@ -4,7 +4,9 @@
   `gcp_project_number` and the static labels in `ai.vertex.request_labels`), and Gemini generation calls through the
   Vertex SDK carry them in the request body, with no setting to turn them on or off. Calls through an
   Anthropic key, a gateway or an OpenAI-compatible endpoint carry no label, as before. A label that cannot
-  be built is left out and the call goes out anyway.
+  be built is left out and the call goes out anyway. This replaces what this release's other entries say
+  about the `vertex_request_labels` switch: nothing is off by default, and `POST /auth/llm/provision` sets
+  no switch.
 
 ### Removed
 - **The `vertex_request_labels` switch.** A `features.vertex_request_labels` value left in an instance's

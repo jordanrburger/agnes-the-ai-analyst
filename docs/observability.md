@@ -1128,8 +1128,8 @@ client pins Google's endpoint and ignores it, except the clients built by
 endpoint to the SDK), that endpoint receives the label headers along with the
 request. The Gemini client follows the Google SDK's `GOOGLE_VERTEX_BASE_URL`
 in the same way: an endpoint named there receives the labels in the request
-body. A redirect from such an endpoint to another host carries the labels
-there with the rest of the request.
+body. A redirect from such an endpoint to another host carries the Claude
+label headers there.
 
 `tests/test_llm_vertex_labels.py` is a tripwire for ordinary new call sites: it
 fails when a file outside the shared factory (`connectors/llm/vertex_provider.py`)
