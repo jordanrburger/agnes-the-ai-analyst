@@ -536,7 +536,7 @@ auth:
 #       min_tail_chars: 500
 #     error_after_attempts: 24
 #     builtin:
-#       questions_version: 1  # raise it after changing a question
+#       questions_version: 1
 #       categories:
 #         mnpi: {threshold: 70, aggregate: max}
 #         personal: {threshold: 30, aggregate: share}
