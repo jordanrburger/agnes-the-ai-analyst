@@ -53,7 +53,7 @@ export const answerTableOf = (part: ToolPart): AnswerTable | null => {
   const view = resultView(part.result)
   const shape =
     view.kind === 'table'
-      ? { columns: view.columns, rows: view.rows }
+      ? { columns: view.columns, rows: view.rows, clipped: false }
       : view.kind === 'console' || view.kind === 'markdown'
         ? textTableOf(view.text)
         : null
@@ -63,7 +63,7 @@ export const answerTableOf = (part: ToolPart): AnswerTable | null => {
     key: part.tool_use_id,
     columns: shape.columns,
     rows: shape.rows,
-    truncated: wasTruncated(part.result),
+    truncated: wasTruncated(part.result) || shape.clipped === true,
   }
 }
 
@@ -113,9 +113,17 @@ const delimited = (table: AnswerTable, separator: string, quote: (cell: string) 
     ),
   ].join('\n')
 
-const csvCell = (cell: string) => (/[",\n\r]/.test(cell) ? `"${cell.replace(/"/g, '""')}"` : cell)
+const FORMULA = /^[=+\-@\t\r]/
 
-const tsvCell = (cell: string) => cell.replace(/[\t\r\n]+/g, ' ')
+const inert = (cell: string) =>
+  FORMULA.test(cell) && !/^-?\d+(\.\d+)?$/.test(cell) ? `'${cell}` : cell
+
+const csvCell = (raw: string) => {
+  const cell = inert(raw)
+  return /[",\n\r]/.test(cell) ? `"${cell.replace(/"/g, '""')}"` : cell
+}
+
+const tsvCell = (raw: string) => inert(raw).replace(/[\t\r\n]+/g, ' ')
 
 export const tableCsv = (table: AnswerTable) => delimited(table, ',', csvCell)
 

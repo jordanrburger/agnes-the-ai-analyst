@@ -323,7 +323,7 @@ const DESTRUCTIVE_VERBS: ReadonlySet<string> = new Set([
 
 const withArticle = (phrase: string) => {
   const last = phrase.split(' ').at(-1) ?? ''
-  if (/s$/.test(last)) return phrase
+  if (last.endsWith('s')) return phrase
   return `${/^[aeiou]/i.test(phrase) ? 'an' : 'a'} ${phrase}`
 }
 

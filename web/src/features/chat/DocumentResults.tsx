@@ -33,7 +33,7 @@ export const DocumentResults = memo(function DocumentResults({
   const linked = documents.filter((document) => document.url).length
   return (
     <ChatThingList
-      label={`${documents.length} documents`}
+      label={pluralize(documents.length, 'document', 'documents')}
       caption={
         <ChatCaption
           icon={<FileSearch />}

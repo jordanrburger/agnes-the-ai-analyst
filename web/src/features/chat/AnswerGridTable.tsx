@@ -58,7 +58,7 @@ export function AnswerGridTable({
   return (
     <MarkdownTable
       sortable
-      className="tw:not-prose tw:my-4"
+      className="tw:my-4"
       actions={
         table && (
           <>

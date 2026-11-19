@@ -126,7 +126,7 @@ export const chartSpecOf = (code: string): AnswerChartSpec | null => {
       wide.set(key, { [x]: label })
     }
     const entry = wide.get(key)
-    if (entry) entry[name] = amount
+    if (entry) entry[name] = (typeof entry[name] === 'number' ? entry[name] : 0) + amount
   }
   if (series.length === 0 || series.length > MAX_SERIES) return null
   const data = order.flatMap((key) => {

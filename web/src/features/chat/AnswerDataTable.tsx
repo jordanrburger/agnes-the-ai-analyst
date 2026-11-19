@@ -2,10 +2,11 @@ import { Button, Tooltip } from '@keboola/design'
 import { Copy, Download, Table2 } from '@keboola/design/icons'
 import { memo, useMemo, useState } from 'react'
 import { ChatCaption, ChatDataTable } from '../../patterns'
+import { pluralize } from '../../patterns/pluralize'
 import { copyText } from '../../patterns/useCopy'
 import { tableCsv, tableTsv, type AnswerTable } from './answerTables'
 import { readableName } from './stepLabels'
-import { cellText, TABLE_MAX_ROWS } from './toolText'
+import { cellText } from './toolText'
 
 export const ANSWER_TABLE_ROWS = 8
 
@@ -23,7 +24,8 @@ export const downloadText = (name: string, text: string) => {
 }
 
 const countLabel = (shown: number, total: number, truncated: boolean) => {
-  const rows = truncated ? `first ${total} rows` : `${total} rows`
+  const counted = pluralize(total, 'row', 'rows')
+  const rows = truncated ? `first ${counted}` : counted
   return shown < total ? `${shown} of ${rows}` : truncated ? `The ${rows} returned` : rows
 }
 
@@ -38,7 +40,7 @@ export const AnswerDataTable = memo(function AnswerDataTable({
 }) {
   const [open, setOpen] = useState(false)
   const total = table.rows.length
-  const shown = Math.min(total, open ? TABLE_MAX_ROWS : ANSWER_TABLE_ROWS)
+  const shown = open ? total : Math.min(total, ANSWER_TABLE_ROWS)
   const columns = useMemo(
     () =>
       table.columns.map((key) => ({

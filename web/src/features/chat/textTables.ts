@@ -5,6 +5,7 @@ import type { ResultRow } from './toolText'
 export interface TextTable {
   columns: string[]
   rows: ResultRow[]
+  clipped?: boolean
 }
 
 const HAS_WORD = /[\p{L}\p{N}]/u
@@ -27,12 +28,13 @@ const toRows = (columns: string[], cells: string[][]): ResultRow[] =>
   )
 
 export const unique = (columns: string[]) => {
-  const seen = new Map<string, number>()
+  const taken = new Set<string>()
   return columns.map((column) => {
     const name = column || 'column'
-    const count = seen.get(name) ?? 0
-    seen.set(name, count + 1)
-    return count === 0 ? name : `${name} ${count + 1}`
+    let candidate = name
+    for (let count = 2; taken.has(candidate); count += 1) candidate = `${name} ${count}`
+    taken.add(candidate)
+    return candidate
   })
 }
 
@@ -46,11 +48,6 @@ const joined = (rows: string[][]) =>
   rows.reduce((merged, row) =>
     merged.map((cell, at) => [cell, row[at] ?? ''].filter(Boolean).join(' ')),
   )
-
-const isContinuation = (row: string[]) =>
-  row.some((cell) => cell === '') &&
-  row.some(Boolean) &&
-  row.every((cell) => cell === '' || !NUMBER.test(cell))
 
 const boxTable = (text: string): TextTable | null => {
   const head: string[][] = []
@@ -80,11 +77,6 @@ const boxTable = (text: string): TextTable | null => {
   for (const row of body) {
     if (row.length !== width) continue
     if (width === 1 && ROWS_FOOTER.test(row[0] ?? '')) continue
-    const previous = rows[rows.length - 1]
-    if (previous && isContinuation(row)) {
-      rows[rows.length - 1] = joined([previous, row])
-      continue
-    }
     rows.push(row)
   }
   const typed = rows[0]?.every((cell) => TYPE_WORD.test(cell)) ?? false
@@ -98,7 +90,7 @@ const pipeTable = (text: string): TextTable | null => {
   const block = splitMarkdownTables(text).find((part) => part.kind === 'table')
   if (!block || block.kind !== 'table' || block.rows.length === 0) return null
   const columns = unique(block.head)
-  return { columns, rows: toRows(columns, block.rows) }
+  return { columns, rows: toRows(columns, block.rows), clipped: block.clipped }
 }
 
 export const textTableOf = (text: string): TextTable | null =>

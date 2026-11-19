@@ -9,7 +9,6 @@ import {
   useLookNext,
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
-import { apiErrorCode } from '../../api/errorMessages'
 import { handAnswerToArtifact, handQuestionToAgentBuilder } from './answerHandoff'
 import type { BadAnswer, SendBadAnswer } from './badAnswer'
 import { QuickFeedbackCard } from './QuickFeedbackCard'
@@ -54,7 +53,7 @@ export const AnswerFooter = ({
   const [vote, setVote] = useState<AnswerVote | null>(null)
   const [askingWhy, setAskingWhy] = useState(false)
   const [sendingWhy, setSendingWhy] = useState(false)
-  const { pinned, pinning, pinNow } = usePinAnswer()
+  const { pinned, pinNow } = usePinAnswer()
   const rate = (next: AnswerVote) => {
     if (!turnId) {
       toast.warning("Couldn't send feedback.")

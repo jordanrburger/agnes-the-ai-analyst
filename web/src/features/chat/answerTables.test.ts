@@ -93,3 +93,19 @@ describe('answer tables', () => {
     expect(table && writtenOut(table, '| Market | Visits |\n|---|---|\n| CZ | 1204 |')).toBe(true)
   })
 })
+
+describe('spreadsheet exports', () => {
+  it('keeps formula-looking cells inert but leaves negative numbers alone', () => {
+    const table = {
+      key: 't',
+      columns: ['name', 'delta'],
+      rows: [
+        { name: '=HYPERLINK("x")', delta: -5 },
+        { name: '@SUM(A1)', delta: '-3.5' },
+      ],
+      truncated: false,
+    }
+    expect(tableCsv(table)).toBe('name,delta\n"\'=HYPERLINK(""x"")",-5\n\'@SUM(A1),-3.5')
+    expect(tableTsv(table).split('\n')[1]).toBe('\'=HYPERLINK("x")\t-5')
+  })
+})

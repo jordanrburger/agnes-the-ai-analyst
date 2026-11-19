@@ -144,7 +144,7 @@ export const AssistantMessage = ({
   )
   const extras = useMemo(
     () =>
-      live || message.id.startsWith('local-')
+      !next || live || message.id.startsWith('local-')
         ? new Map<string, AnswerExtra[]>()
         : answerExtras(
             segmentsOf(message.parts).flatMap((segment) =>
@@ -152,7 +152,7 @@ export const AssistantMessage = ({
             ),
             messageText(message.parts),
           ),
-    [live, message.id, message.parts],
+    [next, live, message.id, message.parts],
   )
   const steps = segments.flatMap((segment) => (segment.kind === 'steps' ? segment.parts : []))
   const settledCards = segments.flatMap((segment) => {
@@ -161,7 +161,12 @@ export const AssistantMessage = ({
   })
   const recorded = new Set(
     settledCards.flatMap((card) =>
-      card.kind === 'approval' && card.toolUseId ? [card.toolUseId] : [],
+      card.kind === 'approval' &&
+      card.toolUseId &&
+      card.decision !== 'allow' &&
+      card.decision !== 'allow_session'
+        ? [card.toolUseId]
+        : [],
     ),
   )
   const asked = settledCards.some((card) => card.kind === 'question')
@@ -242,12 +247,14 @@ export const AssistantMessage = ({
         items={actions}
         disabled={suggest.disabled}
         onPick={(text) =>
-          suggest.onSendAction && !resolveBlanks(text)
+          next && suggest.onSendAction && !resolveBlanks(text)
             ? suggest.onSendAction(text, message.turnId ?? null)
             : suggest.onPick(text, message.turnId ?? null)
         }
         onEdit={
-          suggest.onSendAction ? (text) => suggest.onPick(text, message.turnId ?? null) : undefined
+          next && suggest.onSendAction
+            ? (text) => suggest.onPick(text, message.turnId ?? null)
+            : undefined
         }
       />
     ) : null

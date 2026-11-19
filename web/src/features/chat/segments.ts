@@ -1,3 +1,4 @@
+import { notConnectedTarget } from './toolText'
 import type { MessagePart, ToolPart } from './model'
 
 export type Segment =
@@ -45,7 +46,11 @@ export const segmentsOf = (parts: readonly MessagePart[]): Segment[] =>
         ]
       }
       if (part.type === 'tool') {
-        if (isReadinessTool(part.tool))
+        if (
+          isReadinessTool(part.tool) &&
+          part.state !== 'output-error' &&
+          notConnectedTarget(part.result) === null
+        )
           return last?.kind === 'text' ? [...out, { kind: 'gap', key: `gap-${index}` }] : out
         if (isSilentTool(part.tool)) return [...out, { kind: 'gap', key: `gap-${index}` }]
         if (last?.kind === 'steps')

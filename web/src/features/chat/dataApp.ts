@@ -117,7 +117,7 @@ export const dataAppsOf = (parts: readonly MessagePart[]): AnswerDataApp[] => {
     if (directive.render === 'data_app_credentials') {
       apps.set(directive.slug, {
         ...app,
-        url: directive.url ?? app.url,
+        url: app.url ?? directive.url ?? null,
         password: directive.password ?? app.password,
       })
     } else {

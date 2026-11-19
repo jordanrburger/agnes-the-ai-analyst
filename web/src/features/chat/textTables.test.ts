@@ -32,7 +32,7 @@ describe('textTableOf', () => {
     expect(textTableOf(text)?.rows).toEqual([{ id: 'a', rows: 137 }])
   })
 
-  it('joins a wrapped cell back into its row', () => {
+  it('keeps a row with a blank cell as its own record', () => {
     const text = [
       '┏━━━━━━━━━━━┳━━━━━━━┓',
       '┃ client    ┃ total ┃',
@@ -43,9 +43,15 @@ describe('textTableOf', () => {
       '└───────────┴───────┘',
     ].join('\n')
     expect(textTableOf(text)?.rows).toEqual([
-      { client: 'Acme Corp Holdings', total: 1200 },
+      { client: 'Acme Corp', total: 1200 },
+      { client: 'Holdings', total: '' },
       { client: 'Globex', total: 800 },
     ])
+  })
+
+  it('never gives two columns the same name', () => {
+    const text = '| a | a | a 2 |\n| --- | --- | --- |\n| 1 | 2 | 3 |'
+    expect(textTableOf(text)?.columns).toEqual(['a', 'a 2', 'a 2 2'])
   })
 
   it('keeps leading zeros and very long numbers as text', () => {
@@ -71,6 +77,7 @@ describe('textTableOf', () => {
     expect(textTableOf(text)).toEqual({
       columns: ['name', 'total'],
       rows: [{ name: 'Acme', total: 12.5 }],
+      clipped: false,
     })
   })
 

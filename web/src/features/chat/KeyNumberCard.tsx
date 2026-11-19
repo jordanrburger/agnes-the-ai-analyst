@@ -18,7 +18,7 @@ export const KeyNumberCard = ({
   pin: AnswerPin | undefined
 }) => {
   const { pinned, pinning, pinNow } = usePinAnswer()
-  const shown = formatNumber(value)
+  const shown = formatNumber(value, { digits: Math.abs(value) < 1 ? 6 : 2 })
   const pinLabel = pinned ? PIN_COPY.pinned : PIN_COPY.label
   return (
     <ChatKeyNumber

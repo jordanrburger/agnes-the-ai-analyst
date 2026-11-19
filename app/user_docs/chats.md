@@ -492,10 +492,12 @@ An answer that cites nothing shows no row, unless it shows a table, a chart or a
 Every answer keeps a quiet row of actions in view:
 
 - **Copy** copies the answer.
+- The thumbs tell {{ brand }} whether the answer helped. **Ask again** stays on the latest answer.
 - **Save as artifact** opens the new artifact form with the answer, titled with your question.
 - **Make it an agent** opens the agent builder with your question as the brief.
 - **Pin to Home** appears when the answer is a single number from a query; see [Home](/documentation/home).
-- The thumbs tell {{ brand }} whether the answer helped. **Ask again** stays on the latest answer.
+
+With the new look, Copy, the thumbs, Ask again and the answer's time stay in the row, and **Save as artifact**, **Make it an agent**, **Pin to Home** and **Run details** move into the **⋯** menu at its end. A single number shown as a key number has its own Pin to Home in its header.
 
 ### Pointing at a table, artifact or person
 
