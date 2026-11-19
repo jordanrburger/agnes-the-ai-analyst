@@ -1578,3 +1578,43 @@ def test_after_a_rebuild_new_claims_keep_stats_current(pg_env, repo):
     with_stats = _all_reads(repo)
     _wipe_summary(pg_env)
     assert _all_reads(repo) == with_stats
+
+
+def test_a_claim_written_during_a_bootstrap_rebuild_waits_for_it_and_is_counted(pg_env, repo, monkeypatch):
+    import threading
+
+    from src.repositories.graph_pg import GraphPgRepository
+    from src.sharepoint_access import collection_stats
+
+    _seed_unbuilt(pg_env, repo, "emptied_by_hand")
+    _seed_collection(collection_id="col_c", created_by="uploader1")
+    _seed_corpus_file(corpus_id="col_c", file_id="cf_c1")
+    fact = repo.create_node(type="engagement")
+    inserted = threading.Event()
+    original_skip = collection_stats.skip_bump
+    original_rebuild = GraphPgRepository._rebuild_one_collection_stats
+
+    def skip_after_signalling(conn, new_claim_id):
+        inserted.set()
+        return original_skip(conn, new_claim_id)
+
+    def write_claim():
+        repo.add_claim(fact_id=fact, corpus_file_id="cf_c1", corpus_id="col_c", file_sha256="s", quote="Late.")
+
+    writer = threading.Thread(target=write_claim)
+
+    def rebuild_while_a_claim_lands(self, conn, corpus_id):
+        if not writer.is_alive() and not inserted.is_set():
+            writer.start()
+            assert inserted.wait(timeout=10)
+        return original_rebuild(self, conn, corpus_id)
+
+    monkeypatch.setattr(collection_stats, "skip_bump", skip_after_signalling)
+    monkeypatch.setattr(GraphPgRepository, "_rebuild_one_collection_stats", rebuild_while_a_claim_lands)
+
+    assert repo.rebuild_collection_stats(corpus_ids=[CORPUS_A, CORPUS_B]) == {"collections_rebuilt": 2}
+    writer.join(timeout=30)
+
+    assert not writer.is_alive()
+    assert (_stats_row(pg_env, "col_c") or {}).get("claims_count") == 1
+    assert repo.collection_stats_consistency_check("col_c")["consistent"]

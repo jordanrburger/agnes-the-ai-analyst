@@ -63,7 +63,7 @@ from src.graph_read_bounds import library_read_bound, read_timeout_hint
 from src.ingest.member_identity import is_reserved_member_stable_id
 from src.repositories import graph_resolution_pg as graph_resolution
 from src.sharepoint_access import acl_facets, attr_projection, fact_counts, graph_aggregate, name_search, typed_search
-from src.sharepoint_access.collection_stats import unbuilt as collection_stats_unbuilt
+import src.sharepoint_access.collection_stats as collection_stats
 from src.sharepoint_access.scope import (
     ReadScope,
     Sql,
@@ -1126,10 +1126,15 @@ class GraphPgRepository:
         original `claims` scan when it is missing/stale (see
         `rebuild_collection_stats`'s docstring), so degrading silently here
         is the correct failure mode, not a swallowed bug."""
+        # Gap #78 follow-up: bumped unconditionally, BEFORE the try below —
+        # the claim itself is already written by the time this runs
+        # (`add_claim` only calls this after a genuinely new row), so the
+        # cache-invalidation signal must not depend on whether the stats
+        # bookkeeping savepoint below happens to succeed.
         _bump_corpus_graph_version(corpus_id)
         try:
             with conn.begin_nested():
-                if collection_stats_unbuilt(conn, new_claim_id):
+                if collection_stats.skip_bump(conn, new_claim_id):
                     return
                 self._bump_collection_stats_impl(
                     conn,
@@ -1535,20 +1540,7 @@ class GraphPgRepository:
         collections in sync after a bulk mutation.
 
         Returns ``{"collections_rebuilt": n}``."""
-        if corpus_ids is None:
-            with self._engine.connect() as conn:
-                touched = conn.execute(sa.text("SELECT DISTINCT corpus_id FROM claims")).scalars().all()
-                stale = conn.execute(sa.text("SELECT corpus_id FROM graph_collection_stats")).scalars().all()
-            targets = sorted({*touched, *stale})
-        else:
-            if collection_stats_unbuilt(self._engine, outside=corpus_ids):
-                return {"collections_rebuilt": 0}
-            targets = sorted(set(corpus_ids))
-
-        for corpus_id in targets:
-            with self._engine.begin() as conn:
-                self._rebuild_one_collection_stats(conn, corpus_id)
-        return {"collections_rebuilt": len(targets)}
+        return collection_stats.rebuild(self._engine, self._rebuild_one_collection_stats, corpus_ids)
 
     def _rebuild_one_collection_stats(self, conn: Connection, corpus_id: str) -> None:
         """The scoped recompute for ONE collection — see
