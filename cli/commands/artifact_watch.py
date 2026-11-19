@@ -337,7 +337,10 @@ def watch_update(
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Change which kinds of change one watch delivers, keeping anything already queued for it."""
+    """Change which kinds of change one watch delivers.
+
+    Anything already queued for the watch is kept.
+    """
     resp = api_patch(f"/api/artifacts/{artifact_id}/watches/{watch_id}", json={"events": _events(events)})
     if resp.status_code != 200:
         _fail(resp, ref=artifact_id)
