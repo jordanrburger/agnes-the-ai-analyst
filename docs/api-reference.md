@@ -13361,8 +13361,7 @@ fanned out into group members' installs and cannot be uninstalled
   timeout or OOM of a later group today. `404
   sync_job_not_found` for an unknown or non-sync job id, `409 sync_not_active`
   for a finished one, `409 no_active_sync` when nothing is live, `403` for a
-  non-admin. Behind the rollout switch `data_sync_cancel`: off, the route
-  answers `404`. A manual `sync_schedule` keeps a registered table out of the
+  non-admin. A manual `sync_schedule` keeps a registered table out of the
   next sweeps; a mounted custom connector still runs whenever any local table
   is due. If another writer holds the extract's write lock when the cancelled
   extractor is gone, the temp-build cleanup is skipped (that writer clears the

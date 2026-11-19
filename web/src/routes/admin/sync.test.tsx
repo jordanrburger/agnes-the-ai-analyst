@@ -111,6 +111,7 @@ function rowOf(name: string) {
 
 function mount(overrides: Record<string, Handler> = {}) {
   handlers.set('GET /api/sync/status', () => json({ locked: false }))
+  handlers.set('GET /api/jobs', () => json({ jobs: [] }))
   handlers.set('GET /api/admin/registry', () =>
     json({ tables: TABLES, count: TABLES.length, packaged_read_ok: true }),
   )

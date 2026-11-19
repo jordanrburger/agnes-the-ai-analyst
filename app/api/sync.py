@@ -1137,11 +1137,7 @@ _KILL_GRACE_SEC = 5
 
 
 def _raise_if_cancelled(cancel_event: threading.Event | None) -> None:
-    if cancel_event is None or not cancel_event.is_set():
-        return
-    from app.switches import switch_value
-
-    if switch_value("data_sync_cancel"):
+    if cancel_event is not None and cancel_event.is_set():
         raise SyncCancelled("data sync cancelled by an admin")
 
 
@@ -3722,7 +3718,6 @@ class SyncStatusResponse(BaseModel):
     """Whether a sync is currently in flight on this app process."""
 
     locked: bool
-    cancel_enabled: bool = False
 
 
 @router.get("/status", response_model=SyncStatusResponse)
@@ -3748,9 +3743,7 @@ def sync_status():
     if not locked and _recent_trigger_at:
         # Monotonic deadline; clock skew / DST jumps don't matter.
         locked = (time.monotonic() - _recent_trigger_at) < _TRIGGER_HOLD_SEC
-    from app.switches import switch_value
-
-    return {"locked": locked, "cancel_enabled": bool(switch_value("data_sync_cancel"))}
+    return {"locked": locked}
 
 
 # ---- Trigger ----
@@ -4020,10 +4013,6 @@ def cancel_sync(
     body: CancelSyncRequest | None = Body(None),
     user: dict = Depends(require_admin),
 ):
-    from app.switches import switch_value
-
-    if not switch_value("data_sync_cancel"):
-        raise HTTPException(status_code=404, detail="Not Found")
     requested_job_id = body.job_id if body is not None else None
     if requested_job_id is not None:
         cancelled = _cancel_requested_sync_job(requested_job_id)

@@ -167,9 +167,6 @@ is due, so stop it in its own configuration. Switching a large table to the
 `materialized` query mode with a narrower query makes each sync smaller, but
 it still runs on its own schedule.
 
-The **Cancel sync** action needs the `Cancel a running data sync` setting on
-[Instance settings](/admin/server-config).
-
 ### Retire a table that another one replaces
 
 When a table is replaced by a new one, retire the old table instead of
