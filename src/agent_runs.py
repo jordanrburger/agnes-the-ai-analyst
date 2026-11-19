@@ -524,10 +524,6 @@ def yielded_to_wait(row: Mapping[str, Any]) -> bool:
     return isinstance(outcome, dict) and outcome.get(WAIT_YIELD_KEY) == WAIT_YIELD
 
 
-def ended_on_task_yield(row: Mapping[str, Any]) -> bool:
-    return row.get("status") == "succeeded" and (row.get(TASK_YIELD) in _TASK_YIELD_END_REASONS or yielded_to_wait(row))
-
-
 def with_wait_marker(outcome: Any) -> Any:
     if outcome is None:
         return {WAIT_YIELD_KEY: WAIT_YIELD}

@@ -256,7 +256,7 @@ def reconcile(
         return _technical(STOPPED_RUN_TO_FAILURE[record.run_end_reason or ""], detail, "run_end")
 
     # Rule 4 — died mid-flight after a tool call.
-    if not deterministic.assistant_responded_after_last_tool and not record.run_yielded:
+    if not deterministic.assistant_responded_after_last_tool:
         return _technical(
             "abrupt_termination",
             "Conversation ended after a tool call with no assistant reply after it.",

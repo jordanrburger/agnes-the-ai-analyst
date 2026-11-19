@@ -61,7 +61,7 @@ from urllib.parse import urlsplit
 
 from app.instance_config import get_memory_config, get_public_url, get_session_analysis_config
 from connectors.llm.exceptions import TRANSIENT_LLM_ERRORS
-from src.agent_runs import UNATTENDED_TRIGGER_KINDS, end_reason, ended_on_task_yield
+from src.agent_runs import UNATTENDED_TRIGGER_KINDS, end_reason
 from src.corporate_memory.capture import (
     CaptureStatus,
     capture_memory_signals,
@@ -496,13 +496,7 @@ def with_run_ends(records: list[ConversationRecord]) -> list[ConversationRecord]
     except RequiresPostgresBackend:
         return records
     return [
-        replace(
-            record,
-            run_end_reason=end_reason(runs[record.thread_id]),
-            run_yielded=ended_on_task_yield(runs[record.thread_id]),
-        )
-        if record.thread_id in runs
-        else record
+        replace(record, run_end_reason=end_reason(runs[record.thread_id])) if record.thread_id in runs else record
         for record in records
     ]
 
