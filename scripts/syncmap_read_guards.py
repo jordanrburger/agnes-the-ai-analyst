@@ -94,6 +94,7 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
             "tests/",
             "scripts/syncmap_read_guards.py",
             "scripts/facts_quality_report.py",
+            "scripts/eval/wide_company/facts_export.py",
             "scripts/eval/graph_reader.py",
             "src/graph_typed_values.py",
             "scripts/graph/rebuild_typed_values.py",
