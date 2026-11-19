@@ -8,6 +8,8 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
+from src.repositories.agent_conversations_pg import AGENT_POST_KEY_PREFIX
+
 OPEN_STATES = ("queued", "running", "waiting_for_answer")
 TERMINAL_STATES = ("done", "failed", "cancelled")
 ALL_STATES = (*OPEN_STATES, *TERMINAL_STATES)
@@ -446,10 +448,13 @@ class AgentTasksPgRepository:
             rows = conn.execute(
                 sa.text(
                     "SELECT tr.run_id, m.session_id, m.content FROM agent_task_runs tr "
+                    "JOIN agent_tasks t ON t.id = tr.task_id "
                     "JOIN chat_messages m ON m.id = CAST(tr.yield_receipt AS jsonb) ->> 'message_id' "
+                    "AND m.session_id = t.topic_session_id AND m.role = 'assistant' "
+                    "AND m.client_msg_id = :prefix || t.id || ':' || tr.generation || :suffix "
                     "WHERE tr.run_id IN :ids AND tr.yield_kind = 'deliver' AND tr.yielded_at IS NOT NULL"
                 ).bindparams(sa.bindparam("ids", expanding=True)),
-                {"ids": ids},
+                {"ids": ids, "prefix": f"{AGENT_POST_KEY_PREFIX}task:", "suffix": ":final"},
             ).all()
         return {str(r.run_id): (str(r.session_id), str(r.content)) for r in rows if r.content}
 
