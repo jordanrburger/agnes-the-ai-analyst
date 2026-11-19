@@ -2317,6 +2317,25 @@ def question_timeout_message(seconds: float) -> str:
     )
 
 
+QUESTION_SKIPPED_ANSWER = "(skipped: the user chose not to answer this question)"
+
+
+def answers_with_skipped(questions, answers: dict[str, str]) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for item in questions if isinstance(questions, list) else []:
+        text = item.get("question") if isinstance(item, dict) else None
+        if not isinstance(text, str) or not text.strip():
+            continue
+        out[text] = answers.get(text[:_MAX_QUESTION_KEY_CHARS], QUESTION_SKIPPED_ANSWER)
+    asked = {key[:_MAX_QUESTION_KEY_CHARS] for key in out}
+    for key, value in answers.items():
+        if len(out) >= _MAX_QUESTION_ANSWERS:
+            break
+        if key not in asked:
+            out[key] = value
+    return out
+
+
 def clean_question_answers(raw) -> dict[str, str]:
     """Coerce an inbound answers payload to a bounded str→str dict.
 
@@ -2487,7 +2506,7 @@ class QuestionGate:
                     "answers": outcome,
                 }
             )
-            return ("answered", outcome)
+            return ("answered", answers_with_skipped(questions, outcome))
         decision = "timeout" if outcome == "__timeout__" else (UNATTENDED if outcome == UNATTENDED else "dismissed")
         if self.stop_signal is not None:
             # A dismissal is a click, so it clears the count like an answer;
