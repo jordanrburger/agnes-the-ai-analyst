@@ -3230,13 +3230,7 @@ class CreateFromComponentsBody(BaseModel):
     dry_run: bool = False
 
 
-def _resolve_components(component_ids: list[str], user: dict, conn) -> list[dict]:
-    """Resolve + authorize the selected entity rows, in the caller's order.
-
-    An entity the caller cannot see is 404, never 403 — the same rule
-    ``_enforce_visibility`` follows on every other asset read, so a composite
-    cannot be used to probe for the existence of someone's private skill.
-    """
+def _check_component_count(component_ids: list[str]) -> None:
     if not component_ids:
         raise HTTPException(
             status_code=400,
@@ -3255,6 +3249,16 @@ def _resolve_components(component_ids: list[str], user: dict, conn) -> list[dict
                 "hint": f"A plugin can hold at most {MAX_COMPONENTS} items. Split it into two.",
             },
         )
+
+
+def _resolve_components(component_ids: list[str], user: dict, conn) -> list[dict]:
+    """Resolve + authorize the selected entity rows, in the caller's order.
+
+    An entity the caller cannot see is 404, never 403 — the same rule
+    ``_enforce_visibility`` follows on every other asset read, so a composite
+    cannot be used to probe for the existence of someone's private skill.
+    """
+    _check_component_count(component_ids)
     repo = store_entities_repo()
     seen: set = set()
     rows: list[dict] = []
@@ -3545,7 +3549,8 @@ async def create_entity_from_components(
     if not _NAME_RE.match(name):
         raise HTTPException(status_code=400, detail="invalid_name_format")
 
-    rows = _resolve_components(body.components, user, conn)
+    _check_component_count(body.components)
+    rows: list[dict] = []
 
     def compose() -> PreviewResponse | io.BytesIO:
         scratch = Path(tempfile.mkdtemp(prefix="agnes_store_compose_"))
@@ -3601,7 +3606,7 @@ async def create_entity_from_components(
     async with AsyncExitStack() as held:
         for component_id in sorted(set(body.components)):
             await held.enter_async_context(_hold_entity_write_lock(component_id))
-        rows = _resolve_components(body.components, user, conn)
+        rows = await run_in_threadpool(_resolve_components, body.components, user, conn)
         composed = await run_in_threadpool(compose)
     if isinstance(composed, PreviewResponse):
         return JSONResponse(status_code=200, content=composed.model_dump())
