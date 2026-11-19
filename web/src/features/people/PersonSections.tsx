@@ -18,6 +18,7 @@ import { pluralize } from '../../patterns/pluralize'
 import { PersonTeam } from './PersonTeam'
 import { chartFromHref } from './peopleView'
 import { PersonFace } from './PeopleTable'
+import { QuickFilterRows } from './QuickFilter'
 import { capabilitiesSection, type MyCapabilitiesQuery } from './CapabilitiesSection'
 import type { CapabilityDialogMode } from './CapabilityDialog'
 import {
@@ -123,6 +124,8 @@ const OWNS_KIND: Record<AlsoOwnsItem['kind'], { kind: ResourceKind; glyph?: Kind
   curated_domain: { kind: 'memory' },
 }
 
+const AGENTS = { one: 'agent', other: 'agents' }
+
 function agentSub(agent: PersonAgent, names: ReadonlyMap<string, string>): string {
   const under = agent.under ? names.get(agent.under) : undefined
   return [agent.role, agent.trust, under ? `under ${under}` : null].filter(Boolean).join(' · ')
@@ -139,26 +142,41 @@ export function AgentRows({
   const owner = { email: person.email, user_id: person.user_id, name: person.name }
   return (
     <>
-      {person.agents.map((agent) => {
-        const word = needsWord(agent.needs, owner)
-        return (
-          <ListRow
-            key={agent.id}
-            size="large"
-            {...(onPick ? { onClick: () => onPick(agent.id) } : { href: agentHref(agent.id) })}
-            mark={<AgentAvatar seed={agent.id} size={32} outline={agent.status === 'draft'} />}
-            title={agent.name}
-            sub={agentSub(agent, names) || undefined}
-            trailing={
-              word ? (
-                <StatusMark quiet tone="needs-you" label={word} />
-              ) : agent.status === 'draft' ? (
-                <StatusMark quiet tone="draft" />
-              ) : undefined
-            }
-          />
-        )
-      })}
+      {person.agents.length > 0 && (
+        <QuickFilterRows
+          rows={person.agents}
+          noun={AGENTS}
+          searchText={(agent) => [agent.name, agentSub(agent, names)]}
+          nothingFound="No agent matches your search."
+        >
+          {(visible) =>
+            visible.map((agent) => {
+              const word = needsWord(agent.needs, owner)
+              return (
+                <ListRow
+                  key={agent.id}
+                  size="large"
+                  {...(onPick
+                    ? { onClick: () => onPick(agent.id) }
+                    : { href: agentHref(agent.id) })}
+                  mark={
+                    <AgentAvatar seed={agent.id} size={32} outline={agent.status === 'draft'} />
+                  }
+                  title={agent.name}
+                  sub={agentSub(agent, names) || undefined}
+                  trailing={
+                    word ? (
+                      <StatusMark quiet tone="needs-you" label={word} />
+                    ) : agent.status === 'draft' ? (
+                      <StatusMark quiet tone="draft" />
+                    ) : undefined
+                  }
+                />
+              )
+            })
+          }
+        </QuickFilterRows>
+      )}
       {(person.private_agent_count ?? 0) > 0 && (
         <ListRow
           interactive={false}

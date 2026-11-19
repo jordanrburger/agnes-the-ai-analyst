@@ -129,6 +129,7 @@ export const reportingLines = (query: LinesQuery): Promise<LinesAnswer> =>
 
 export const SEARCH_PAGE_MAX = 200
 export const SEARCH_ALL_BOUND = 2000
+export const SEARCH_EVERY_BOUND = 10000
 
 export interface PeopleSearchAll {
   items: PeopleSearchRow[]
