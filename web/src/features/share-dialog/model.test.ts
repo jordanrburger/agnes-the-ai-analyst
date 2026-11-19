@@ -20,6 +20,7 @@ import {
   setPersonEnds,
   setPersonLevel,
   sharingSaveError,
+  withArrivals,
 } from './model'
 
 const GROUPS = [
@@ -216,6 +217,48 @@ describe('access end dates in the artifact dialog', () => {
     expect(m.people[0]?.endsAt).toBe(END)
     expect(groupEndsBody(m)).toBeNull()
     expect(needsSharingSave(m)).toBe(false)
+  })
+
+  it('takes in people granted while the dialog is open without marking a change', () => {
+    const later = {
+      ...STATE,
+      users: [
+        ...STATE.users,
+        { user_id: 'u3', email: 'olga@x.io', name: 'Olga', level: 'contribute', ends_at: null },
+      ],
+    }
+    const m = withArrivals(open(), later)
+    expect(m.people.map((p) => p.name)).toEqual(['Ana', 'Olga'])
+    expect(needsSharingSave(m)).toBe(false)
+    const removed = removePerson(open(), 'u1')
+    expect(withArrivals(removed, STATE)).toBe(removed)
+  })
+
+  it('refreshes the role and end of a person nobody touched here', () => {
+    const later = {
+      ...STATE,
+      users: [{ user_id: 'u1', email: 'ana@x.io', name: 'Ana', level: 'manage', ends_at: null }],
+    }
+    const m = withArrivals(open(), later)
+    expect(m.people[0]).toMatchObject({ level: 'manage', endsAt: null })
+    expect(m.peopleAtOpen[0]).toMatchObject({ level: 'manage', endsAt: null })
+    expect(needsSharingSave(m)).toBe(false)
+    expect(peopleBody(setPersonLevel(m, 'u1', 'read'))).toEqual([
+      { email: 'ana@x.io', level: 'read' },
+    ])
+  })
+
+  it("keeps the person's local edits when the stored access changes", () => {
+    const later = {
+      ...STATE,
+      users: [{ user_id: 'u1', email: 'ana@x.io', name: 'Ana', level: 'manage', ends_at: null }],
+    }
+    const edited = setPersonLevel(open(), 'u1', 'contribute')
+    const m = withArrivals(edited, later)
+    expect(m).toBe(edited)
+    expect(m.people[0]?.level).toBe('contribute')
+    const ended = setPersonEnds(open(), 'u1', null)
+    expect(withArrivals(ended, later)).toBe(ended)
   })
 
   it('sends only the group ends that changed, Everyone under its literal key', () => {

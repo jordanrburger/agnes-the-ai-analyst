@@ -141,6 +141,17 @@ def known_person(email: str) -> bool:
     return directory_repo().get(email) is not None or users_repo().get_by_email_ci(email) is not None
 
 
+def reportable_person(email: str, *, may_see_hidden: bool) -> bool:
+    account = users_repo().get_by_email_ci(email)
+    if directory_repo().get(email) is None and account is None:
+        return False
+    if may_see_hidden:
+        return True
+    from src.people.hidden import hidden_people, is_hidden
+
+    return not is_hidden({"email": email, "user_id": (account or {}).get("id")}, hidden_people())
+
+
 def report_window_start(now: datetime) -> datetime:
     return now - REPORT_WINDOW
 

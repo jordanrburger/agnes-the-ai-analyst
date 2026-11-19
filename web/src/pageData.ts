@@ -50,6 +50,7 @@ export const PAGE_LOADERS: Record<string, PageLoader> = {
       'chat_quick_choices',
       'chat_approval_ask_again',
       'chat_question_offers',
+      'chat_message_max_chars',
     ],
     applies: (_b, _pathname, entry) => entry?.guard === 'chat',
     load: async (api) => {
@@ -68,6 +69,7 @@ export const PAGE_LOADERS: Record<string, PageLoader> = {
         chat_quick_choices: chat.quick_choices,
         chat_approval_ask_again: chat.approval_ask_again,
         chat_question_offers: chat.question_offers,
+        chat_message_max_chars: chat.message_max_chars,
       }
     },
   },

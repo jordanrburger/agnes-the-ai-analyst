@@ -102,6 +102,7 @@ export function Marks({
   reader = false,
   status,
   data,
+  designFallback = false,
 }: {
   artifact: ArtifactView
   sharing: boolean
@@ -110,6 +111,7 @@ export function Marks({
   reader?: boolean
   status?: StatusActions
   data?: ReactNode
+  designFallback?: boolean
 }) {
   if (artifact.status === 'trashed') return <StatusMark tone="unavailable" />
   const live = (artifact.data_mode ?? 'none') !== 'none'
@@ -122,6 +124,23 @@ export function Marks({
           {artifact.status === 'draft' && <StatusMark tone="draft" />}
           {artifact.status === 'final' && <StatusMark tone="ready" label="Final" />}
         </>
+      )}
+      {designFallback && (
+        <TooltipProvider>
+          <Tooltip
+            tooltip={
+              reader
+                ? 'This document uses a design system that does not exist on this instance, so it is shown in a default look.'
+                : 'This document uses a design system that does not exist on this instance, so it is shown in a default look. Import or create that design system here, then publish the document again with it.'
+            }
+            placement="bottom"
+            triggerAsChild
+          >
+            <span>
+              <StatusMark tone="needs-you" label="Default look" />
+            </span>
+          </Tooltip>
+        </TooltipProvider>
       )}
       {live && (
         <TooltipProvider>
@@ -371,6 +390,7 @@ export function Lead() {
 export interface MenuHandlers {
   edit?: OverflowMenuItem
   shownUrl?: string | null
+  newTabHref?: string
   printUrl?: string | null
   chatHref?: string | null
   presentUrl?: string | null
@@ -381,6 +401,7 @@ export interface MenuHandlers {
   copy: (text: string, what: string) => void
   watch: () => void
   settings: () => void
+  offer?: { open: () => void; review: () => void; waiting: boolean }
   space?: { isSpace: boolean; open: () => void }
   rename: () => void
   versions?: () => void
@@ -401,6 +422,12 @@ export function aiHandover(artifact: ArtifactView, brand: string): string {
   ].join('\n\n')
 }
 
+export function screenLink(url: string): string {
+  const link = new URL(url)
+  link.searchParams.set('refresh', 'auto')
+  return link.toString()
+}
+
 export function viewerMenu(
   artifact: ArtifactView,
   viewer: ViewerContext | null | undefined,
@@ -415,11 +442,7 @@ export function viewerMenu(
   const edit: OverflowMenuItem[] = on.edit && on.narrow && !trashed ? [on.edit] : []
   const links: OverflowMenuItem[] = []
   if (live) {
-    links.push({
-      label: 'Open in new tab',
-      href: `/artifacts/${encodeURIComponent(artifact.id)}?standalone=1`,
-      external: true,
-    })
+    if (on.newTabHref) links.push({ label: 'Open in new tab', href: on.newTabHref, external: true })
     if (!hides.has('copy_link'))
       links.push({
         label: 'Copy link',
@@ -439,6 +462,11 @@ export function viewerMenu(
       })
     if (artifact.raw_url)
       more.push({ label: 'Copy raw link', onSelect: () => on.copy(artifact.raw_url!, 'Raw link') })
+    if (!hides.has('copy_link'))
+      more.push({
+        label: 'Copy link for a screen',
+        onSelect: () => on.copy(screenLink(artifact.url!), 'Link for a screen'),
+      })
     if (more.length) links.push({ label: 'More links', items: more })
   }
   const take: OverflowMenuItem[] = []
@@ -475,6 +503,12 @@ export function viewerMenu(
     label: manage ? 'Settings…' : 'Details…',
     onSelect: on.settings,
   })
+  if (!trashed && on.offer)
+    manageItems.push(
+      on.offer.waiting
+        ? { label: 'Ownership offer waiting…', onSelect: on.offer.review }
+        : { label: 'Offer ownership…', onSelect: on.offer.open },
+    )
   if (manage && !trashed && on.space)
     manageItems.push({
       label: on.space.isSpace ? 'Space settings…' : 'Use as space homepage…',
