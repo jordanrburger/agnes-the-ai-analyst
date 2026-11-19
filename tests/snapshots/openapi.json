@@ -296877,7 +296877,7 @@
     },
     "/api/webhooks/sharepoint/{connection_id}": {
       "post": {
-        "description": "Graph validation handshake + change-notification delivery \u2014 see the\nmodule docstring for the full contract. ``200``/``202``/``413``, or ``503``\nwhen a notification that passed the ``clientState`` check could not be\nrecorded (Graph retries it); never a status that reveals whether\n``connection_id`` names a real SharePoint connection or a configured secret.",
+        "description": "Graph validation handshake + change-notification delivery \u2014 see the\nmodule docstring for the full contract. ``200``/``202``/``413``/``499``, or ``503``\nwhen a notification that passed the ``clientState`` check could not be\nrecorded (Graph retries it); never a status that reveals whether\n``connection_id`` names a real SharePoint connection or a configured secret.",
         "operationId": "receive_sharepoint_webhook_api_webhooks_sharepoint__connection_id__post",
         "parameters": [
           {
