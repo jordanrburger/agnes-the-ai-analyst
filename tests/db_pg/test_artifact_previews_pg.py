@@ -351,8 +351,19 @@ def test_a_failing_read_after_the_publish_never_fails_it(monkeypatch):
         def get(self, artifact_id):
             raise RuntimeError("database gone")
 
+    class _Queue:
+        def __init__(self) -> None:
+            self.rows: list[tuple] = []
+
+        def enqueue(self, artifact_id, number, reason):
+            self.rows.append((artifact_id, number, reason))
+            return True
+
+    queue = _Queue()
     monkeypatch.setattr(previews, "available", lambda: True)
     monkeypatch.setattr("app.render.settings.previews_enabled", lambda: True)
     monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _Broken())
+    monkeypatch.setattr("src.repositories.artifact_previews_repo", lambda: queue)
 
-    previews.enqueue_after_publish("a1")
+    assert previews.enqueue_after_publish("a1") is None
+    assert queue.rows == []
