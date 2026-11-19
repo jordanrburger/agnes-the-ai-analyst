@@ -13345,7 +13345,7 @@ fanned out into group members' installs and cannot be uninstalled
   Returns `{status: "cancelled", cancelled: [{job_id, was}], message}`
   (`was` is the status read just before the cancel); the job row ends
   `failed` with `error: "cancelled_by_admin"`. A running Keboola extractor's
-  process group is sent SIGTERM, then SIGKILL if it has not exited, at the worker's next
+  process group is sent SIGTERM, then SIGKILL if the extractor has not exited within the grace period, at the worker's next
   heartbeat (a third of `AGNES_DATA_REFRESH_LEASE_S`, so within about two
   minutes with the default 300 s lease);
   a materialized query, custom connector or table profile already running

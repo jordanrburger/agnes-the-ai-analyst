@@ -415,8 +415,11 @@ describe('AdminSyncPage', () => {
   it('cancels the live sync job from the page', async () => {
     mount({
       'GET /api/sync/status': () => json({ locked: true }),
-      'GET /api/jobs': () =>
-        json({
+      'GET /api/jobs': (req) => {
+        const query = new URL(req.url).searchParams
+        if (query.get('kind') !== 'data-refresh' || query.get('status') !== 'running')
+          return json({ jobs: [] })
+        return json({
           jobs: [
             {
               id: 'job-9',
@@ -429,7 +432,8 @@ describe('AdminSyncPage', () => {
               payload: {},
             },
           ],
-        }),
+        })
+      },
       'POST /api/sync/cancel': () =>
         json({
           status: 'cancelled',
