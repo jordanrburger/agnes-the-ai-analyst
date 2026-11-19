@@ -486,7 +486,7 @@ function IdentityForm({
                   <>
                     {copy.long}
                     {!viewer && app.visibility !== 'private' && (
-                      <strong style={{ display: 'block' }}>{OWNER_SHARED_WARNING}</strong>
+                      <strong className="tw:block">{OWNER_SHARED_WARNING}</strong>
                     )}
                   </>
                 )
@@ -579,9 +579,9 @@ function LogsSection({
     ? 'Failed to load logs: ' + errMessage(logs.error)
     : logs.data.logs || '(no logs yet)'
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+    <div className="tw:flex tw:flex-col tw:gap-2.5">
       {!failed && logs.data.logs && (
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div className="tw:flex tw:gap-2">
           <ClipboardButton text={logs.data.logs} tooltip="Copied" variant="secondary" size="small">
             Copy logs
           </ClipboardButton>
@@ -1203,7 +1203,7 @@ interface AsideContext {
 
 function Block({ title, icon, children }: { title: string; icon: ReactNode; children: ReactNode }) {
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+    <div className="tw:flex tw:flex-col tw:gap-1.5">
       <span
         style={{
           fontSize: 11,
@@ -1269,7 +1269,7 @@ function WhoSeesWhat({ app, ctx }: { app: DataAppDetail; ctx: AsideContext }) {
     { label: 'Updated', value: <Timestamp value={app.updated_at} /> },
   )
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+    <div className="tw:flex tw:flex-col tw:gap-3">
       <Block title="Who can open it" icon={<Users aria-hidden size={14} />}>
         <strong style={{ fontSize: 14 }}>{reachText(app, ctx.instanceName)}</strong>
         {ctx.canManage && ctx.openShare && (

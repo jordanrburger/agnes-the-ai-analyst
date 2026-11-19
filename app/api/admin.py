@@ -10386,6 +10386,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "undo that until `agnes admin graph records remove` has run for skill and for memory."
             ),
         },
+        "record_unknown_sources": {
+            "kind": "bool",
+            "default": _flag_default("graph", "record_unknown_sources", False),
+            "hint": (
+                "Graph neighbors and edges answers that hold a table or a metric also list the dependents the graph "
+                "does not record (data apps, and pipelines outside Agnes) as unknown, so agents don't read silence as "
+                "none. OFF: no such list."
+            ),
+        },
         "record_organisations": {
             "kind": "bool",
             "default": _flag_default("graph", "record_organisations", False),
@@ -12121,22 +12130,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "members of a responder group work the reports assigned to their group on My reports, get a Needs "
                 "you item when one is assigned or its reporter replies, and can reassign them and mark them "
                 "duplicates. OFF by default. Takes effect on the next report."
-            ),
-        },
-        "issue_connectors": {
-            "kind": "bool",
-            "default": _flag_default("features", "issue_connectors", False),
-            "hint": (
-                "Issue Connectors: an admin registers a program that carries issue reports between this instance and a "
-                "chat or ticketing tool. OFF by default. Takes effect on the next request."
-            ),
-        },
-        "issue_answer_first": {
-            "kind": "bool",
-            "default": _flag_default("features", "issue_answer_first", False),
-            "hint": (
-                "Automated answers: with Issue Connectors and triage on, a triaged report waits for the answer-first "
-                "connector before it reaches its responder. OFF by default. Takes effect on the next request."
             ),
         },
         "memory_defined_term_guard": {
@@ -15254,6 +15247,14 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
     ),
     ("features", "issue_awaiting_reporter"): (
         "it is ignored; marking an issue report as waiting on its reporter is on every instance. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "issue_connectors"): (
+        "it is ignored; an admin registers Issue Connectors on every instance, and each connector is turned off "
+        "on its own. Send null to remove a leftover value."
+    ),
+    ("features", "issue_answer_first"): (
+        "it is ignored; with issue triage on, a report waits for the connector marked to answer first. "
         "Send null to remove a leftover value."
     ),
     ("features", "new_version_notice"): (

@@ -127,20 +127,20 @@ export function dataAppCard(
       href={`/apps/detail/${row.slug}`}
       onActivate={onActivate}
       media={
-        <div style={{ position: 'relative', width: '100%', height: '100%' }}>
+        <div className="tw:relative tw:w-full tw:h-full">
           {row.cover_url ? (
             <img
               src={row.cover_url}
               alt=""
               loading="lazy"
-              style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+              className="tw:w-full tw:h-full tw:object-cover"
             />
           ) : (
             <AppArt name={row.name} slug={row.slug} description={row.effective_description} />
           )}
-          <span style={{ position: 'absolute', left: 8, bottom: 8 }}>
+          <span className="tw:absolute tw:left-2 tw:bottom-2">
             <Badge color={row.kind === 'linked' ? 'gray-inverse' : 'blue-inverse'}>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+              <span className="tw:inline-flex tw:items-center tw:gap-1">
                 {row.kind === 'linked' ? (
                   <Link2 aria-hidden size={12} />
                 ) : (

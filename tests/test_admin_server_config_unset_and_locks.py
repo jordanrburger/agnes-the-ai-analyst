@@ -96,6 +96,8 @@ def test_retired_key_can_still_be_cleared_with_null(seeded_app):
         "issue_duplicates",
         "issue_participants",
         "issue_awaiting_reporter",
+        "issue_connectors",
+        "issue_answer_first",
         "new_version_notice",
     ],
 )
