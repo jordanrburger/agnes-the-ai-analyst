@@ -101,7 +101,7 @@ def list_queue(
 
     rows = body.get("data", [])
     if not rows:
-        typer.echo("No issues in the queue.")
+        typer.echo("No reports match the search." if search else "No issues in the queue.")
         return
 
     teamed = any(r.get("responder") for r in rows)

@@ -239,7 +239,11 @@ def list_issues(
 
     rows = body.get("data", [])
     if not rows:
-        typer.echo('No issues yet. Report one with: agnes issue report "<what is wrong>"')
+        typer.echo(
+            "No reports match the search."
+            if search
+            else 'No issues yet. Report one with: agnes issue report "<what is wrong>"'
+        )
         return
 
     # TICKET and CATEGORY are both blank until the support tracker has the
@@ -350,7 +354,7 @@ def _list_queue(path: str, status: str, limit: int, as_json: bool, empty: str, s
         return
     rows = body.get("data", [])
     if not rows:
-        typer.echo(empty)
+        typer.echo("No reports match the search." if search else empty)
         return
     teamed = any(r.get("responder") for r in rows)
     team_head = f"{'TEAM':<18}" if teamed else ""
