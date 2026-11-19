@@ -385,8 +385,7 @@ def test_claims_read_day_partitions_newest_first_and_stop_at_the_limit(admin_cli
     finally:
         sa.event.remove(engine, "before_cursor_execute", record)
     assert [b["user_emails"] for b in two] == [["newest@personal.example"], ["older@personal.example"]]
-    assert None not in days_read
-    assert min(days_read) == (now - timedelta(days=2)).date()
+    assert days_read == [(now - timedelta(days=back)).date() for back in range(3)]
 
 
 def test_a_claims_read_past_its_statement_limit_answers_503(admin_client, hints_on):

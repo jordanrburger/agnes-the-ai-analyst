@@ -10567,7 +10567,7 @@ def register_foundation_tools(
 
     @tool(read_only=True, title="Read Identity Claims")
     async def admin_telemetry_identity_claims(identity_id: str, limit: int = 20) -> dict:
-        """What a client identity's latest stored telemetry batches said about who sent them: `agnes.user`, `user.email`, `service.name` and `os.type` per batch (admin only).
+        """What a client identity's latest stored telemetry batches said about who sent them: `agnes.user`, `user.email`, `service.name` and `os.type` per batch (admin only). Batches are found through the identity's latest 100 sessions; a read past `session_telemetry.claims_statement_timeout_s` or `claims_read_timeout_s` answers 503 `identity_claims_timeout`.
 
         Mirrors ``GET /api/admin/telemetry/identities/{identity_id}/claims`` and ``agnes admin telemetry claims``.
         """
