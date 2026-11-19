@@ -1136,6 +1136,7 @@ def test_every_account_password_door_refuses_a_whitespace_padded_minimum(seeded_
     }
     repo = users_repo()
     now = datetime.now(timezone.utc)
+    repo.create(id="set-target", email="set-target@test.com", name="S")
     repo.create(id="target", email="target@test.com", name="T")
     repo.update(id="target", reset_token=hash_token("reset-tok"), reset_token_created=now)
     repo.create(id="invitee", email="invitee@test.com", name="I")
@@ -1148,7 +1149,9 @@ def test_every_account_password_door_refuses_a_whitespace_padded_minimum(seeded_
     def every_door(password):
         form = {"password": password, "confirm_password": password}
         return {
-            "set-password": client.post("/api/users/target/set-password", headers=admin, json={"password": password}),
+            "set-password": client.post(
+                "/api/users/set-target/set-password", headers=admin, json={"password": password}
+            ),
             "reset-confirm": client.post(
                 "/auth/password/reset/confirm",
                 data={"email": "target@test.com", "token": "reset-tok", **form},
@@ -1170,7 +1173,7 @@ def test_every_account_password_door_refuses_a_whitespace_padded_minimum(seeded_
             ),
             "bootstrap": client.post(
                 "/auth/bootstrap",
-                json={"email": "target@test.com", "password": password},
+                json={"email": "boot@test.com", "password": password},
                 headers={"x-bootstrap-token": "bootstrap-secret"},
             ),
         }
@@ -1178,7 +1181,9 @@ def test_every_account_password_door_refuses_a_whitespace_padded_minimum(seeded_
     refused = every_door(padded)
 
     assert {door: r.status_code for door, r in refused.items()} == dict.fromkeys(refused, 400)
+    assert not repo.get_by_id("set-target").get("password_hash")
     assert not repo.get_by_id("target").get("password_hash")
+    assert repo.get_by_email_ci("boot@test.com") is None
     assert not repo.get_by_id("invitee").get("password_hash")
     assert not repo.get_by_id("api-invitee").get("password_hash")
     PasswordHasher().verify(repo.get_by_id("holder")["password_hash"], "current-pw-123")
@@ -1187,7 +1192,12 @@ def test_every_account_password_door_refuses_a_whitespace_padded_minimum(seeded_
     accepted = every_door(typed)
 
     assert {door: r.status_code < 400 for door, r in accepted.items()} == dict.fromkeys(accepted, True)
-    stored = repo.get_by_id("holder")["password_hash"]
-    PasswordHasher().verify(stored, typed)
+    for account in ("set-target", "target", "invitee", "api-invitee", "holder"):
+        stored = repo.get_by_id(account)["password_hash"]
+        PasswordHasher().verify(stored, typed)
+        with pytest.raises(VerifyMismatchError):
+            PasswordHasher().verify(stored, typed.strip())
+    booted = repo.get_by_email_ci("boot@test.com")["password_hash"]
+    PasswordHasher().verify(booted, typed)
     with pytest.raises(VerifyMismatchError):
-        PasswordHasher().verify(stored, typed.strip())
+        PasswordHasher().verify(booted, typed.strip())
