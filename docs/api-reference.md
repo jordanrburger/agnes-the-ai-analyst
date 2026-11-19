@@ -6294,8 +6294,7 @@ overwrites who actually fixed it.
 default `true`) moves an open report to `awaiting_customer` and notifies its
 reporter and participants, or with `false` moves it back to `open`. `409
 externally_managed` for a report the support tracker holds, `409
-report_resolved`, `409 already_awaiting`, `409 not_awaiting`; `404 not_found`
-while the `issue_awaiting_reporter` switch is off. A reply from the reporter or
+report_resolved`, `409 already_awaiting`, `409 not_awaiting`. A reply from the reporter or
 a participant moves it back to `open`. Audited `issue.awaiting_reporter`. CLI
 `agnes admin issue await-reporter`; MCP `issue_await_reporter`. See
 `docs/issue-reporting.md` → *Waiting on the reporter*.
@@ -6395,15 +6394,14 @@ was withdrawn to the support tracker sends it to support again (`relinked_key` n
 released key; `409 withdraw_pending` while a withdraw waits for its answer,
 `409 relink_pending` for a move while the relink waits). A responder of
 the report, and an admin, also gets its staff-only `triage` block on `GET
-/api/issues/{issue_id}`. All answer `404` while the `issue_responders`
-switch, `issue_triage` or the rubric is off. CLI: `agnes issue assigned`,
+/api/issues/{issue_id}`. All answer `404` while `issue_triage` or the rubric
+is off. CLI: `agnes issue assigned`,
 `agnes issue resolve`, `agnes issue reassign`. MCP (HTTP server only, like
 the admin queue tools): `assigned_issues_list`, `resolve_assigned_issue`,
 `issue_reassign`, hidden from `tools/list` while responder queues are off.
 See `docs/issue-reporting.md` (Responder queues).
 
-Participants, behind the `issue_participants` switch (all `404` while it is
-off). `POST /api/issues/{issue_id}/participants` with `{email}` adds a user of
+Participants. `POST /api/issues/{issue_id}/participants` with `{email}` adds a user of
 this instance to a report, by the reporter, a responder of the report or an
 admin, answering `{added, participant}` (`added: false` when they already take
 part); `403 cannot_add_participants` for anyone else who can see the report,
@@ -6415,12 +6413,11 @@ part); `403 cannot_add_participants` for anyone else who can see the report,
 responder or an admin (`403 cannot_remove_participants`),
 `404 participant_not_found` when they take no part. A participant reads the
 report through `GET /api/issues/{issue_id}`, which carries `participants`
-(`people`, `max`, `can_invite`, `can_remove`) while the switch is on and, for
+(`people`, `max`, `can_invite`, `can_remove`) and, for
 responders and admins only, `participant_history`; comments with
 `author_kind: participant`. `GET /api/issues/shared` lists the reports the
 caller takes part in, as `/api/issues/mine` lists their own (audited
-`issue.shared_read`); `/api/issues/mine` says `shared_with_me: true` while the
-switch is on. `GET /api/issues/{issue_id}/participant-search?q=` is the type-ahead
+`issue.shared_read`). `GET /api/issues/{issue_id}/participant-search?q=` is the type-ahead
 behind the web picker, for who may add people to the report (`403
 cannot_add_participants` otherwise): `q` 2-64 characters (`422 invalid_query`),
 `limit` default and cap 10, 30 people searches a minute per user
@@ -6432,11 +6429,10 @@ on or off. Audited `issue.participant_search`, `issue.participant_added` and
 `issue.participant_removed`.
 CLI: `agnes issue shared`, `agnes issue participants list|add|remove|leave`.
 MCP (HTTP server only): `shared_issues_list`, `issue_participant_add`,
-`issue_participant_remove`, hidden from `tools/list` while the switch is off.
+`issue_participant_remove`.
 See `docs/issue-reporting.md` (Participants).
 
-Duplicates, behind the `issue_duplicates` switch, which also needs responder
-queues and `issue_participants` on (`404 not_found` otherwise). `POST
+Duplicates, with responder queues on (`404 not_found` otherwise). `POST
 /api/issues/{issue_id}/duplicate` with `{of, reason, version}` (`reason` at most 700
 characters, so it reaches the support tracker whole) marks a report a
 duplicate of the original `of` (a number or an id), by a responder of the
@@ -6457,8 +6453,8 @@ the other report), and a duplicate the support tracker holds is withdrawn from i
 `id` for a viewer who cannot open the original) for a marked report, `replies_open: false`, and `triage.marks_duplicate` for staff; a comment or
 file on a marked report answers `409 marked_duplicate`. Audited
 `issue.marked_duplicate`. CLI: `agnes issue duplicate`. MCP (HTTP server only):
-`issue_mark_duplicate`, hidden from `tools/list` while the switch or responder
-queues are off. See `docs/issue-reporting.md` (Duplicates).
+`issue_mark_duplicate`, hidden from `tools/list` while responder queues are
+off. See `docs/issue-reporting.md` (Duplicates).
 
 `/admin/issues` offers it, in the detail drawer's **External tracker** panel,
 and the required reason is what keeps it deliberate: the Clear button ships

@@ -38561,7 +38561,6 @@ export interface components {
             data: components["schemas"]["IssueQueueRow"][];
             mirror_gap?: components["schemas"]["IssueMirrorGap"][] | null;
             responder_queue?: boolean | null;
-            shared_with_me?: boolean | null;
             truncated?: components["schemas"]["IssueQueueTruncated"] | null;
         };
         IssueQueueRow: {
@@ -38655,7 +38654,6 @@ export interface components {
             data: components["schemas"]["IssueStaffQueueRow"][];
             mirror_gap?: components["schemas"]["IssueMirrorGap"][] | null;
             responder_queue?: boolean | null;
-            shared_with_me?: boolean | null;
             truncated?: components["schemas"]["IssueQueueTruncated"] | null;
         };
         IssueStaffQueueRow: {

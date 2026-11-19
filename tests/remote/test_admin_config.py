@@ -514,15 +514,6 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "issue_triage"),
         (StatusProbe("admin", "/api/admin/issue-triage/rubric", (404,), (200, 501)),),
     ),
-    "issue_responders": SweptFlag(("features", "issue_responders"), inert_while_off=("issue_triage",)),
-    "issue_participants": SweptFlag(("features", "issue_participants")),
-    "issue_awaiting_reporter": SweptFlag(("features", "issue_awaiting_reporter")),
-    "issue_responder_reply_items": SweptFlag(
-        ("features", "issue_responder_reply_items"), inert_while_off=("issue_triage", "issue_responders")
-    ),
-    "issue_duplicates": SweptFlag(
-        ("features", "issue_duplicates"), inert_while_off=("issue_triage", "issue_responders", "issue_participants")
-    ),
     "issue_connectors": SweptFlag(("features", "issue_connectors")),
     "issue_answer_first": SweptFlag(
         ("features", "issue_answer_first"), inert_while_off=("issue_triage", "issue_connectors")

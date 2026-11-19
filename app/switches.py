@@ -214,7 +214,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="issue_reports",
-        purpose="rollout",
+        purpose="config",
         introduced="2026-09-29",
         config_keys=("features", "issue_reports_enabled"),
         # No environment override: a NEW knob is changed by an admin on the
@@ -237,7 +237,8 @@ SWITCHES: tuple[Switch, ...] = (
             "its author and to admins via the API, and turning this on restores the "
             "surface with nothing lost. Still requires a Postgres-backed instance "
             "underneath (issue_reports/issue_comments are a PG-only table pair, A3 "
-            "ratchet) — opting in on DuckDB keeps the button hidden."
+            "ratchet) — opting in on DuckDB keeps the button hidden. A setting, not a rollout: an instance "
+            "may run without issue reporting at all."
         ),
     ),
     Switch(
@@ -891,9 +892,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="issue_triage",
-        purpose="rollout",
-        issue=5835,
-        introduced="2026-10-28",
+        purpose="config",
         config_keys=("features", "issue_triage"),
         env_var="",
         kind="bool",
@@ -911,127 +910,13 @@ SWITCHES: tuple[Switch, ...] = (
             "reassigned it there, who and when. "
             "Reports filed before the rubric was switched on are sent as before. Admins see each "
             "responder's open reports, the reports waiting for triage and how often triage was unsure or "
-            "failed on /admin/issues/triage. Off: a new report is sent "
-            "to the support tracker as before, a report already assigned keeps its responder, and the rubric "
-            "routes answer 404. Live, read on every call."
-        ),
-    ),
-    Switch(
-        name="issue_responders",
-        purpose="rollout",
-        issue=6012,
-        introduced="2026-10-30",
-        config_keys=("features", "issue_responders"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Responder queues for issue reports, with issue triage on and its rubric on: a member of a "
-            "group the rubric names as a responder, or of the coordinators group, sees the reports assigned "
-            "to that group on /me/issues under Assigned to my teams, and can reply to, resolve and reassign "
-            "them without being an admin, and gets a Needs you item when one is assigned to the group. A "
-            "reassign names another responder and a reason, is refused when the report changed since it was "
-            "read, and sends a report reassigned to the support tracker there; moving a report the support "
-            "tracker holds elsewhere withdraws it. A resolve is refused the same way when the report changed since "
-            "it was read. The responder history, with each resolve and reopen and the name of whoever declined "
-            "a report in the support tracker, is shown to responders and admins only. "
-            "Off, or with issue triage or its rubric off: only admins work other people's reports, as before. "
-            "Live, read on every call."
-        ),
-    ),
-    Switch(
-        name="issue_participants",
-        purpose="rollout",
-        issue=6164,
-        introduced="2026-10-31",
-        config_keys=("features", "issue_participants"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Participants on issue reports: the reporter, a responder of the report or an admin adds a user of "
-            "this instance to a report (at most 20). A participant sees the report as the reporter does, with "
-            "its comments, page and screenshot, replies on it, gets the reporter's reply and status "
-            "notifications, finds it under Shared with me on My reports, and reads it in the analyst tables "
-            "agnes_issues and agnes_issue_comments. A participant can leave; the reporter, responders and "
-            "admins can remove one. Adds and removals are shown to responders and admins only. For a report the "
-            "support tracker holds, participants are added to and removed from the ticket (op participant) and "
-            "their replies go there; the ticket's request participants who use this instance join the report. "
-            "Needs a support intake that takes participants: turn it on only once it does. Off: only the "
-            "reporter, the report's responders and admins see a report, as before; participants already added "
-            "are kept and get their access back when it is on again; adds and removals already queued for the "
-            "support tracker are still sent. Live, read on every call."
-        ),
-    ),
-    Switch(
-        name="issue_awaiting_reporter",
-        purpose="rollout",
-        issue=6412,
-        introduced="2026-11-03",
-        config_keys=("features", "issue_awaiting_reporter"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Mark an issue report as waiting on its reporter: an admin, or with issue responders on a responder of "
-            "the report, moves an open report to awaiting_customer, and the reporter and participants get the "
-            'notification "Waiting for your reply". A reply from the reporter or a participant, or the same staff '
-            "taking it back, returns it to open. Refused for a report the support tracker holds, whose status the "
-            "tracker sets. Each move and return is in the responder history. Off: the action is not offered and its "
-            "routes answer 404, and a reply leaves the status as it is. Live, read on every call."
-        ),
-    ),
-    Switch(
-        name="issue_responder_reply_items",
-        purpose="rollout",
-        issue=7447,
-        introduced="2026-11-13",
-        config_keys=("features", "issue_responder_reply_items"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "With issue responders on, a reply by the reporter or a participant on a report assigned to a responder "
-            "group gives the group's members a Needs you item, one per report and person, unless the report is "
-            "resolved. A reply from the group or an admin, marking it waiting on the reporter, a resolve or a "
-            "reassign closes it. Not for a report assigned to the support tracker. Off: a reply "
-            "notifies nobody on the responding side, as before. Live, read on every call."
-        ),
-    ),
-    Switch(
-        name="issue_duplicates",
-        purpose="rollout",
-        issue=6172,
-        introduced="2026-11-01",
-        config_keys=("features", "issue_duplicates"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Mark an issue report a duplicate of another, with issue responders and participants on: a responder "
-            "of the duplicate or an admin names the original report and a reason. The duplicate is resolved here "
-            'and reads "Tracked in #N" to its reporter, and replies on it are refused with a pointer to the '
-            "original. Its reporter and participants join the original as participants, up to the original's 20 "
-            "(whoever would pass the limit, or cannot see the original, is left out and listed in the original's "
-            "participant history). A duplicate the support tracker holds on a ticket is withdrawn from it (op "
-            "withdraw naming the original). The mark, its reason and the merge are shown to responders and "
-            "admins only. Off: the action is gone and its route answers 404; reports already marked stay resolved "
-            "and keep refusing replies, and a withdraw already recorded is still sent. Live, read on every call."
+            "failed on /admin/issues/triage. With the rubric on, a member of a responder group or of the "
+            "coordinators group sees the reports assigned to that group under Assigned to my teams on "
+            "/me/issues, replies to, resolves, reassigns and marks them duplicates without being an admin, and "
+            "gets a Needs you item when one is assigned to the group or its reporter replies. Off: a new report is "
+            "sent to the support tracker as before, a report already assigned keeps its responder, only admins "
+            "work other people's reports, and the rubric routes answer 404. A setting, not a rollout: an "
+            "instance may run without triage. Live, read on every call."
         ),
     ),
     Switch(

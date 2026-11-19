@@ -46,7 +46,7 @@ def env(seeded_app_both, monkeypatch):
     monkeypatch.setattr(sender, "_post", _no_wire)
     monkeypatch.setattr(sender, "post_file", _file)
     real = switches.switch_value
-    flags = {"issue_triage": True, "issue_connectors": True, "issue_responders": True, "issue_answer_first": True}
+    flags = {"issue_triage": True, "issue_connectors": True, "issue_answer_first": True}
     monkeypatch.setattr(switches, "switch_value", lambda name: flags[name] if name in flags else real(name))
     picks = Picks()
     monkeypatch.setattr("connectors.llm.create_extractor_from_env_or_config", lambda *_a, **_kw: picks)
@@ -178,7 +178,6 @@ def test_a_held_report_whose_reporter_is_its_groups_only_member_routes_to_the_co
     assert [k for k, _ in _events(issue_id)].count("responder.changed") == 1
     assert needs_you(issue_id) == ["coord1"]
 
-    env["flags"]["issue_awaiting_reporter"] = True
     awaited = fake.file({**ANA, "email": "member@x.org"}, "Totals are off").report_id
     run_triage(awaited)
     version = client.get(f"/api/issues/{awaited}", headers=env["admin"]).json()["triage"]["version"]
@@ -517,7 +516,6 @@ def test_a_participants_thanks_names_the_participant_as_the_resolver(env):
     from app.auth.jwt import create_access_token
     from src.repositories import users_repo
 
-    env["flags"]["issue_participants"] = True
     users_repo().create(id="part1", email="part@test.com", name="Pat")
     issue_id = fake.file(ANA, "Export fails").report_id
     _solved(env, issue_id)
