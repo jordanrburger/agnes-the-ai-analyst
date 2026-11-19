@@ -12,3 +12,6 @@
   **Change job** and **Revoke**. The page warns when no job is granted or the
   granted job is not the one its definition starts. See
   [Admin guide: instance workflows](/documentation/admin-instance-workflows).
+  An admin who tries to create one while `agent_workflows_engine` is off is
+  told to turn it on, and a workflow paused by the watcher says it can also
+  be one failure that will not go away on its own.

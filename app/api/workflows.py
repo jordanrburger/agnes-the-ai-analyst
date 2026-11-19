@@ -52,10 +52,10 @@ def require_workflows_authoring(user: Any = Depends(get_current_user)) -> None:
 def _require_authoring(user: Any, *, instance: bool) -> None:
     if not exposure.authoring_on_for(user, instance=instance):
         if instance and exposure.visible():
-            raise HTTPException(
-                status_code=403,
-                detail={"error": "not_eligible", "message": "only an admin creates an instance workflow"},
-            )
+            message = "only an admin creates an instance workflow"
+            if not exposure.instance_ops_on() and exposure.is_instance_admin(user, stopping=True):
+                message = "instance workflows are off on this server: an admin turns on agent_workflows_engine first"
+            raise HTTPException(status_code=403, detail={"error": "not_eligible", "message": message})
         raise _feature_disabled()
     pub_access.ensure_artifacts_enabled()
 

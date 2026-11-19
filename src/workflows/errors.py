@@ -163,7 +163,10 @@ PAUSED_BECAUSE: dict[str, str] = {
         "activates it again"
     ),
     "trashed": "This workflow is paused because it was moved to the bin. Restore it, then resume it",
-    "failure_threshold": "This workflow is paused because it failed too many times in a row. Fix the cause, then resume it",
+    "failure_threshold": (
+        "This workflow is paused because its runs kept failing, or one failed for a reason that will not go away "
+        "on its own. Fix the cause, then resume it"
+    ),
     "owner_request": "This workflow is paused. Resume it to start runs again",
 }
 NEEDS_REACTIVATION = (
