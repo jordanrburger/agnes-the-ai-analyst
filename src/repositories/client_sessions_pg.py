@@ -53,7 +53,7 @@ _PARTITIONED = frozenset({"client_session_events", "telemetry_batches"})
 _PARTITION_FORMAT = {"client_session_events": "%Y_%m", "telemetry_batches": "%Y_%m_%d"}
 _DROP_LOCK_TIMEOUT = "5s"
 _IDENTITY_SEEN_REFRESH = timedelta(minutes=5)
-_CLAIM_SESSIONS = 500
+_CLAIM_SESSIONS = 100
 _NEWER_HINT = (
     "case when excluded.hint_seen_at is not null and (client_identities.hint_seen_at is null "
     "or excluded.hint_seen_at >= client_identities.hint_seen_at) then "
@@ -2064,18 +2064,22 @@ class ClientSessionsPgRepository:
             refs = [row.id for row in sessions]
             if not refs:
                 return set(), []
-            rows = (
-                conn.execute(
-                    sa.text(
-                        "select received_at, signal, body from telemetry_batches where received_on >= :since "
-                        "and session_refs && cast(:refs as varchar[]) order by received_at desc, id desc limit :limit"
-                    ),
-                    {"since": since, "refs": refs, "limit": limit},
+            rows: list[dict] = []
+            day = datetime.now(UTC).date()
+            while day >= since and len(rows) < limit:
+                rows.extend(
+                    dict(row)
+                    for row in conn.execute(
+                        sa.text(
+                            "select received_at, signal, body from telemetry_batches where received_on = :day "
+                            "and session_refs && cast(:refs as varchar[]) order by received_at desc, id desc "
+                            "limit :limit"
+                        ),
+                        {"day": day, "refs": refs, "limit": limit - len(rows)},
+                    ).mappings()
                 )
-                .mappings()
-                .all()
-            )
-        return {row.client_session_id for row in sessions}, [dict(row) for row in rows]
+                day -= timedelta(days=1)
+        return {row.client_session_id for row in sessions}, rows
 
     def assign_identity(self, identity_id: str, user_id: str, by_user_id: str) -> int | None:
         moved = self.assign_identity_sessions(identity_id, user_id, by_user_id)

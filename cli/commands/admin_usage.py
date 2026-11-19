@@ -1214,6 +1214,13 @@ def _identity_error(resp, context: str) -> None:
                 err=True,
             )
             raise typer.Exit(1)
+    if resp.status_code == 503 and _error_code(resp) == "identity_claims_timeout":
+        typer.echo(
+            "[err] reading this identity's stored telemetry timed out on the server; retry later "
+            "(limits: session_telemetry.claims_statement_timeout_s, session_telemetry.claims_read_timeout_s)",
+            err=True,
+        )
+        raise typer.Exit(1)
     if resp.status_code == 422:
         if _error_code(resp) == "user_not_assignable":
             typer.echo("[err] that account cannot own telemetry sessions — assign a human account", err=True)

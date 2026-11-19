@@ -209820,7 +209820,7 @@
     },
     "/api/admin/telemetry/identities/{identity_id}/claims": {
       "get": {
-        "description": "What a client identity's latest stored telemetry batches said: per batch, the `agnes.user`, `user.email`, `service.name` and `os.type` values its records carried and `no_email` when neither e-mail arrived. Batches are kept `retention_days`; `past_retention` is true when none is left and the identity was last seen before that. Answers 404 while the telemetry_identity_hints switch is off.",
+        "description": "What a client identity's latest stored telemetry batches said: per batch, the `agnes.user`, `user.email`, `service.name` and `os.type` values its records carried and `no_email` when neither e-mail arrived. Batches are kept `retention_days`; `past_retention` is true when none is left and the identity was last seen before that. Answers 404 while the telemetry_identity_hints switch is off, and 503 `identity_claims_timeout` when the read runs past `session_telemetry.claims_statement_timeout_s` per statement or `session_telemetry.claims_read_timeout_s` in total.",
         "operationId": "identity_claims_view_api_admin_telemetry_identities__identity_id__claims_get",
         "parameters": [
           {

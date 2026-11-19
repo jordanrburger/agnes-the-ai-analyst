@@ -358,6 +358,36 @@ def test_claims_decode_the_identitys_latest_stored_batches(admin_client, hints_o
         assert set(audited) == {f"telemetry_identity:{identity['id']}"}
 
 
+def test_claims_read_day_partitions_newest_first_and_stop_at_the_limit(admin_client, hints_on):
+    now = datetime.now(UTC)
+    _shared_prompt("s1", account="acct-1", email="oldest@personal.example", received_at=now - timedelta(days=5))
+    _shared_prompt("s2", account="acct-1", email="older@personal.example", received_at=now - timedelta(days=2))
+    _shared_prompt("s3", account="acct-1", email="newest@personal.example", received_at=now)
+    url = f"/api/admin/telemetry/identities/{_identities(admin_client)['acct-1']['id']}/claims"
+    emails = [b["user_emails"] for b in admin_client.get(url).json()["batches"]]
+    assert emails == [["newest@personal.example"], ["older@personal.example"], ["oldest@personal.example"]]
+    two = admin_client.get(url, params={"limit": 2}).json()["batches"]
+    assert [b["user_emails"] for b in two] == [["newest@personal.example"], ["older@personal.example"]]
+
+
+def test_a_claims_read_past_its_statement_limit_answers_503(admin_client, hints_on, monkeypatch):
+    from app.api import admin_telemetry_ingest
+
+    _shared_prompt("s1", account="acct-1", email="someone@personal.example")
+    url = f"/api/admin/telemetry/identities/{_identities(admin_client)['acct-1']['id']}/claims"
+
+    def slow(self, identity_id, *, since, limit):
+        with self.engine.connect() as conn:
+            conn.execute(sa.text("select pg_sleep(3)"))
+        return set(), []
+
+    monkeypatch.setattr(type(client_sessions_repo()), "identity_batches", slow)
+    monkeypatch.setattr(admin_telemetry_ingest, "get_value", lambda section, key, default=None: 1)
+    r = admin_client.get(url)
+    assert r.status_code == 503, r.text
+    assert r.json()["detail"]["code"] == "identity_claims_timeout"
+
+
 @pytest.fixture
 def paging_on(monkeypatch):
     from app import switches

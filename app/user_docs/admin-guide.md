@@ -1493,7 +1493,10 @@ when identities newly need an account.
   e-mails its sessions sent that matched no account.
 - `agnes admin telemetry claims <identity-id>`: what the identity's
   telemetry from the last 7 days says about who sent it (needs the same
-  switch).
+  switch). A read that takes too long stops with an error instead of
+  slowing the server; the limits are `session_telemetry.claims_statement_timeout_s`
+  (10 s) and `session_telemetry.claims_read_timeout_s` (20 s) in
+  `/admin/server-config`.
 - `agnes admin sessions list --identity <identity-id>`: that identity's
   sessions.
 - `agnes admin telemetry assign <identity-id> <e-mail or user id>` and
