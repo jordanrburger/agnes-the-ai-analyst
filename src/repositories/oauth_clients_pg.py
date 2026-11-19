@@ -299,7 +299,10 @@ class OAuthClientsPgRepository:
         with self._engine.begin() as conn:
             _lock_grant(conn, client_id, subject)
             claimed = conn.execute(
-                sa.text("UPDATE oauth_refresh_tokens SET revoked_at = :now WHERE token = :t AND revoked_at IS NULL"),
+                sa.text(
+                    "UPDATE oauth_refresh_tokens SET revoked_at = :now, rotated_at = :now "
+                    "WHERE token = :t AND revoked_at IS NULL"
+                ),
                 {"now": datetime.now(timezone.utc), "t": _hash(old_token)},
             ).rowcount
             if claimed != 1:
@@ -311,6 +314,32 @@ class OAuthClientsPgRepository:
                 conn, "oauth_refresh_tokens", refresh_token, client_id, scopes, refresh_expires_at, subject, resource
             )
         return True
+
+    def claim_refresh_token_reuse(self, token: str, client_id: str, grace_seconds: int) -> Optional[dict[str, Any]]:
+        now = datetime.now(timezone.utc)
+        with self._engine.begin() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT subject, rotated_at FROM oauth_refresh_tokens "
+                        "WHERE token = :t AND client_id = :c AND subject IS NOT NULL AND rotated_at IS NOT NULL "
+                        "FOR UPDATE"
+                    ),
+                    {"t": _hash(token), "c": client_id},
+                )
+                .mappings()
+                .first()
+            )
+            if row is None:
+                return None
+            seconds_since_rotation = int((now - row["rotated_at"]).total_seconds())
+            if seconds_since_rotation <= grace_seconds:
+                return None
+            conn.execute(
+                sa.text("UPDATE oauth_refresh_tokens SET rotated_at = NULL WHERE token = :t"),
+                {"t": _hash(token)},
+            )
+        return {"subject": row["subject"], "seconds_since_rotation": seconds_since_rotation}
 
     def save_token_pair(
         self,

@@ -131,6 +131,7 @@ _AUTH_CODE_TTL = 300  # 5 minutes
 _ACCESS_TOKEN_TTL = 3600 * 8  # 8 hours
 # Refresh-token lifetime (optional rotation).
 _REFRESH_TOKEN_TTL = 3600 * 24 * 30  # 30 days
+_REFRESH_REUSE_GRACE_SECONDS = 60
 
 # Session key used to stash pending authorization state during the
 # login-redirect round-trip.
@@ -368,6 +369,27 @@ def _refresh_token_for_revocation(client_id: str, token: str) -> RefreshToken | 
         scopes=row["scopes"],
         expires_at=row.get("expires_at"),
         subject=row.get("subject"),
+    )
+
+
+def _record_refresh_reuse(client_id: str, token: str) -> None:
+    from app.switches import switch_value
+    from src.audit_helpers import log_safe
+    from src.repositories import oauth_clients_repo
+
+    repo = oauth_clients_repo()
+    reuse = repo.claim_refresh_token_reuse(token, client_id, _REFRESH_REUSE_GRACE_SECONDS)
+    if reuse is None:
+        return
+    ends_grant = bool(switch_value("mcp_refresh_reuse_ends_grant"))
+    if ends_grant:
+        repo.revoke_client_grant(client_id, reuse["subject"])
+    log_safe(
+        user_id=reuse["subject"],
+        action="mcp_oauth.refresh_reuse",
+        resource=f"oauth_client:{client_id}",
+        params={"grant_ended": ends_grant, "seconds_since_rotation": reuse["seconds_since_rotation"]},
+        client_kind="mcp",
     )
 
 
@@ -626,9 +648,10 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
         from src.repositories import oauth_clients_repo
 
         row = oauth_clients_repo().get_refresh_token(refresh_token)
-        if row is None or row.get("revoked_at") is not None:
+        if row is None or row["client_id"] != client.client_id:
             return None
-        if row["client_id"] != client.client_id:
+        if row.get("revoked_at") is not None:
+            await run_in_threadpool(_record_refresh_reuse, client.client_id, refresh_token)
             return None
         exp = row.get("expires_at")
         if exp is not None and exp < int(time.time()):
@@ -859,7 +882,7 @@ async def _consent_submit(request: Request) -> Response:
 
     if action != "allow":
         # User denied — burn the link and redirect with error.
-        _record_consent_outcome(pending, action="deny", client_name=client_name)
+        _record_consent_outcome(pending, decision="deny", client_name=client_name)
         oauth_clients_repo().delete_auth_code(pending)
         sep = "&" if "?" in redirect_uri else "?"
         deny_url = f"{redirect_uri}{sep}error=access_denied"
@@ -880,7 +903,7 @@ async def _consent_submit(request: Request) -> Response:
         subject=user["id"],
         resource=pending_row.get("resource"),
     )
-    _record_consent_outcome(pending, action="allow", client_name=client_name)
+    _record_consent_outcome(pending, decision="allow", client_name=client_name)
     oauth_clients_repo().delete_auth_code(pending)
 
     sep = "&" if "?" in redirect_uri else "?"
@@ -1073,7 +1096,7 @@ def _client_display_name(client_id: str) -> str:
     return (row or {}).get("client_name") or client_id
 
 
-def _record_consent_outcome(pending: str, *, action: str, client_name: str) -> None:
+def _record_consent_outcome(pending: str, *, decision: str, client_name: str) -> None:
     """Remember how a consent ended, so a replay of the page can explain itself.
 
     Stored as an ordinary auth-code row under the ``consent_outcome_`` prefix
@@ -1100,7 +1123,7 @@ def _record_consent_outcome(pending: str, *, action: str, client_name: str) -> N
             expires_at=time.time() + _CONSENT_OUTCOME_TTL,
             subject=None,
             resource=None,
-            state=action,
+            state=decision,
         )
     except Exception:  # pragma: no cover - a marker is never worth failing consent over
         logger.warning("failed to record MCP consent outcome", exc_info=True)
