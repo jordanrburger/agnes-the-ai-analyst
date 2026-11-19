@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bundleChanges, bundleChunks, pickWidth } from './thumbs'
+import { bundleChanges, bundleChunks, pickWidth, settleChanges } from './thumbs'
 
 const thumb = (sha: string, widths = [480, 240]) => ({
   widths,
@@ -57,9 +57,23 @@ describe('thumbnail bundles', () => {
 
   it('reports ids the bundle left out and hashes newer than the list', () => {
     const chunk = { width: 480, ids: ['a', 'b', 'c'], shas: 'sa,sb,sc' }
-    expect(bundleChanges(chunk, { a: { sha: 'sa' }, c: { sha: 'new' } })).toEqual({
-      newer: ['c:new'],
-      omitted: ['b'],
-    })
+    const found = bundleChanges('list', chunk, { a: { sha: 'sa' }, c: { sha: 'new' } })
+    expect(found.omitted).toEqual(['b'])
+    expect(found.present).toEqual(['a', 'c'])
+    expect(found.changes.map((change) => change.id)).toEqual(['b', 'c'])
+  })
+
+  it('refreshes again when an artifact is left out after it came back, but not twice in a row', () => {
+    const chunk = { width: 480, ids: ['a'], shas: 'sa' }
+    const listed = new Set(['a'])
+    const reported = new Map<string, string>()
+    const gone = bundleChanges('list', chunk, {})
+    expect(settleChanges(reported, gone.changes, new Set(gone.present), listed)).toBe(true)
+    expect(settleChanges(reported, gone.changes, new Set(gone.present), listed)).toBe(false)
+    const back = bundleChanges('list', chunk, { a: { sha: 'sa' } })
+    expect(settleChanges(reported, back.changes, new Set(back.present), listed)).toBe(false)
+    expect(settleChanges(reported, gone.changes, new Set(gone.present), listed)).toBe(true)
+    const other = bundleChanges('space', chunk, {})
+    expect(settleChanges(reported, other.changes, new Set(other.present), listed)).toBe(true)
   })
 })

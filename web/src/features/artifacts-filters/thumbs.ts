@@ -46,23 +46,52 @@ export function bundleChunks(pages: Item[][], cssWidth: number, density: number)
   return chunks
 }
 
+export type ThumbChange = { key: string; id: string }
+
 export function bundleChanges(
+  owner: string,
   chunk: BundleChunk,
   bundle: Record<string, { sha: string }>,
-): { newer: string[]; omitted: string[] } {
+): { changes: ThumbChange[]; omitted: string[]; present: string[] } {
   const listed = chunk.shas.split(',')
-  const newer: string[] = []
+  const changes: ThumbChange[] = []
   const omitted: string[] = []
+  const present: string[] = []
   chunk.ids.forEach((id, index) => {
     const got = bundle[id]
-    if (!got) omitted.push(id)
-    else if (got.sha !== listed[index]) newer.push(`${id}:${got.sha}`)
+    const base = JSON.stringify([owner, id, chunk.width, listed[index] ?? ''])
+    if (!got) {
+      omitted.push(id)
+      changes.push({ key: `${base}gone`, id })
+      return
+    }
+    present.push(id)
+    if (got.sha !== listed[index]) changes.push({ key: `${base}newer:${got.sha}`, id })
   })
-  return { newer, omitted }
+  return { changes, omitted, present }
+}
+
+export function settleChanges(
+  reported: Map<string, string>,
+  changes: ThumbChange[],
+  present: Set<string>,
+  listed: Set<string>,
+): boolean {
+  const current = new Set(changes.map((change) => change.key))
+  for (const [key, id] of [...reported])
+    if (!current.has(key) && (present.has(id) || !listed.has(id))) reported.delete(key)
+  let fresh = false
+  for (const change of changes)
+    if (!reported.has(change.key)) {
+      reported.set(change.key, change.id)
+      fresh = true
+    }
+  return fresh
 }
 
 export function useThumbs(
   client: ApiClient,
+  owner: string,
   pages: Item[][],
   cssWidth: number,
   enabled: boolean,
@@ -87,25 +116,31 @@ export function useThumbs(
   })
   const images = new Map<string, string>()
   const omitted = new Set<string>()
-  const changes: string[] = []
+  const present = new Set<string>()
+  const changes: ThumbChange[] = []
   results.forEach((result, index) => {
     const chunk = chunks[index]
     const bundle = result.data ?? {}
     for (const [id, item] of Object.entries(bundle))
       images.set(id, `data:image/webp;base64,${item.webp}`)
     if (!chunk || !result.isSuccess || result.isPlaceholderData) return
-    const found = bundleChanges(chunk, bundle)
+    const found = bundleChanges(owner, chunk, bundle)
     for (const id of found.omitted) omitted.add(id)
-    changes.push(...found.newer, ...found.omitted.map((id) => `${id}:gone`))
+    for (const id of found.present) present.add(id)
+    changes.push(...found.changes)
   })
-  const reported = useRef(new Set<string>())
-  const signature = changes.sort().join(',')
-  const notify = useRef(onChanged)
-  notify.current = onChanged
+  const listed = new Set(chunks.flatMap((chunk) => chunk.ids))
+  const reported = useRef(new Map<string, string>())
+  const signature = JSON.stringify([
+    changes.map((change) => change.key).sort(),
+    [...present].sort(),
+    [...listed].sort(),
+  ])
+  const state = useRef({ changes, present, listed, onChanged })
+  state.current = { changes, present, listed, onChanged }
   useEffect(() => {
-    if (!signature || reported.current.has(signature)) return
-    reported.current.add(signature)
-    notify.current()
+    const now = state.current
+    if (settleChanges(reported.current, now.changes, now.present, now.listed)) now.onChanged()
   }, [signature])
   const placeholders = new Map<string, string>()
   for (const page of pages)

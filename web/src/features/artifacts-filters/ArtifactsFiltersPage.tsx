@@ -1560,6 +1560,7 @@ export function ArtifactsFiltersPage({
   const drawn = ordered.slice(0, shownCount)
   const thumbFor = useThumbs(
     client,
+    JSON.stringify(KEYS.list(query)),
     list.data?.pages.map((page) => page.data) ?? [],
     GRID_CARD_WIDTH,
     shownLayout === 'grid' && instanceSettings?.static_previews === true,

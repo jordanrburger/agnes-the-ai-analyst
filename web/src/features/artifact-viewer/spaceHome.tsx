@@ -129,6 +129,7 @@ export function SpaceHome({
   const queryClient = useQueryClient()
   const thumbFor = useThumbs(
     api,
+    JSON.stringify(['artifact-detail', id, 'space-home', settled]),
     pages.map((page) => page.groups.flatMap((group) => group.items)),
     first.index_layout === 'cards' ? GRID_CARD_WIDTH : SMALL_CARD_WIDTH,
     staticPreviews,
