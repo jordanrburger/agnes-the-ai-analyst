@@ -98,6 +98,7 @@ def test_retired_key_can_still_be_cleared_with_null(seeded_app):
         "issue_awaiting_reporter",
         "issue_connectors",
         "issue_answer_first",
+        "new_version_notice",
     ],
 )
 def test_a_retired_feature_switch_left_in_the_overlay_is_ignored_hidden_and_clearable(seeded_app, key):
