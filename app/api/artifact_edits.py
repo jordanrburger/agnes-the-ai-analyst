@@ -152,7 +152,7 @@ class WorkingCopyEditResult(BaseModel):
 class WorkingCopyRevision(BaseModel):
     revision: int
     before_revision: int | None = None
-    html_sha256: str
+    content_sha256: str
     text_changes: int | None = None
     summary: str | None = None
     restored_from: int | None = None

@@ -2,8 +2,11 @@ from __future__ import annotations
 
 from typing import Any
 
+MD_EDIT_CAP = 30
 
-def turn_spans(revisions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+
+def turn_spans(revisions: list[dict[str, Any]], cap: int | None = None) -> list[dict[str, Any]]:
+    oldest = min((int(row["revision"]) for row in revisions), default=None) if cap and len(revisions) >= cap else None
     by_turn: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for row in revisions:
         session_id, turn_id = row.get("chat_session_id"), row.get("turn_id")
@@ -23,6 +26,8 @@ def turn_spans(revisions: list[dict[str, Any]]) -> list[dict[str, Any]]:
         else:
             before = first - 1
             clean = last - first + 1 == len(numbers)
+        if oldest is not None and first == oldest:
+            clean = False
         spans.append(
             {
                 "chat_session_id": session_id,

@@ -32,7 +32,11 @@
   answer `kind: "markdown"` for it, each Agnes change can be undone (the newest
   30 are kept), publish and discard work as for any draft, and the preview can
   highlight the changes against an earlier revision. A stale Markdown draft is
-  brought onto the newest version in the editor, not overwritten.
+  brought onto the newest version in the editor, not overwritten. Undo is refused
+  (`409 working_copy_changed_since`) once the Editor typed after Agnes's change,
+  publishing from the panel is refused (`409 working_copy_has_pages`) while the
+  draft holds unpublished pages, and an Agnes change never removes those pages.
+  Publishing from the editor clears Agnes's kept changes.
 - **Edit with Agnes on the page, behind the same switch.** The artifact viewer
   gets an Agnes tab beside Comments and Decisions. Editors ask for a change in
   plain words, or select text and pick "Ask Agnes to change this"; Agnes edits

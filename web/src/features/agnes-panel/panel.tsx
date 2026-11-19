@@ -5,6 +5,7 @@ import { StateView, type ViewerPanel } from '../../patterns'
 import { AskThreadView, OpenInChat } from '../ask-dock/AskAnswerCard'
 import { AskComposer } from '../ask-dock/AskComposer'
 import {
+  isBusy,
   useAskThread,
   type AskAnswer,
   type AskThread,
@@ -28,7 +29,6 @@ export interface AgnesPanelOptions {
   brand: string
   ideas: readonly string[]
   version: number | null
-  canEdit: boolean
   editing: boolean
   copyBase: number | null
   copyRow?: ReactNode
@@ -37,7 +37,9 @@ export interface AgnesPanelOptions {
   onClearPassage: () => void
   answerExtra?: (answer: AskAnswer, thread: AskThread) => ReactNode
   onTurnDone?: (turn: AskTurn) => void
+  onTool?: (tool: string) => void
   beforeAsk?: () => Promise<boolean>
+  held?: boolean
   footerExtra?: ReactNode
 }
 
@@ -46,6 +48,7 @@ export interface AgnesPanel {
   thread: AskThread
   panel: ViewerPanel | null
   focus: () => void
+  busy: boolean
   send: (question: string, about?: AgnesPassage | null) => Promise<boolean>
 }
 
@@ -64,7 +67,6 @@ export function useAgnesPanel(
     brand,
     ideas,
     version,
-    canEdit,
     editing,
     copyBase,
     copyRow,
@@ -73,7 +75,9 @@ export function useAgnesPanel(
     onClearPassage,
     answerExtra,
     onTurnDone,
+    onTool,
     beforeAsk,
+    held = false,
     footerExtra,
   }: AgnesPanelOptions,
 ): AgnesPanel {
@@ -88,25 +92,27 @@ export function useAgnesPanel(
         throw error
       }),
     onDone: onTurnDone,
+    onTool,
   })
   const [focusKey, setFocusKey] = useState(0)
   const focus = useCallback(() => setFocusKey((k) => k + 1), [])
+  const busy = held || isBusy(thread.answer)
   const send = async (question: string, about: AgnesPassage | null = passage) => {
-    if (!on || (beforeAsk && !(await beforeAsk()))) return false
+    if (!on || busy || (beforeAsk && !(await beforeAsk()))) return false
     const selection =
       about && version !== null ? withTarget({ ...about }, { ref: id, version }) : undefined
     void thread.ask(question, selection ? { selection } : undefined)
     if (about && about === passage) onClearPassage()
     return true
   }
-  if (!on) return { on, thread, panel: null, focus, send }
+  if (!on) return { on, thread, panel: null, focus, busy, send }
   const ask = (question: string) => (beforeAsk ? send(question) : void send(question))
   const chips = (
     <div className="ask-panel__chips">
       <ContextChip
         label={
           copyBase !== null
-            ? `Your changes (from v${copyBase})`
+            ? `Unpublished changes, from v${copyBase}`
             : version !== null
               ? `This page · v${version}`
               : 'This page'
@@ -130,6 +136,7 @@ export function useAgnesPanel(
     on,
     thread,
     focus,
+    busy,
     send,
     panel: {
       value: AGNES_PANEL,
@@ -139,7 +146,7 @@ export function useAgnesPanel(
           <AskThreadView
             thread={thread}
             brand={brand}
-            extra={canEdit && answerExtra ? (answer) => answerExtra(answer, thread) : undefined}
+            extra={answerExtra ? (answer) => answerExtra(answer, thread) : undefined}
             after={outcomes ? outcome : undefined}
           />
           <ThreadEnd
@@ -159,11 +166,13 @@ export function useAgnesPanel(
         <AskComposer
           thread={thread}
           label={
-            talking
-              ? 'Ask a follow-up'
-              : editing
-                ? 'Ask or describe a change'
-                : 'Ask about this page'
+            passage && editing
+              ? 'Describe the change…'
+              : talking
+                ? 'Ask a follow-up'
+                : editing
+                  ? 'Ask or describe a change'
+                  : 'Ask about this page'
           }
           ideas={ideas}
           focusKey={focusKey}
@@ -234,4 +243,39 @@ export function useAgnesOutcomes(id: string) {
     [id],
   )
   return { outcomes, record }
+}
+
+const OPEN_KEY = (id: string) => `artifact-viewer:agnes-open:${id}`
+
+export function rememberAgnesOpen(id: string, open: boolean) {
+  try {
+    if (open) window.sessionStorage.setItem(OPEN_KEY(id), '1')
+    else window.sessionStorage.removeItem(OPEN_KEY(id))
+  } catch {
+    return
+  }
+}
+
+export function agnesWasOpen(id: string): boolean {
+  try {
+    return window.sessionStorage.getItem(OPEN_KEY(id)) === '1'
+  } catch {
+    return false
+  }
+}
+
+export function useFocusBackToAgnes(open: boolean, closed: boolean) {
+  const was = useRef(open)
+  useEffect(() => {
+    const back = was.current && !open && closed
+    was.current = open
+    if (!back) return
+    const active = document.activeElement
+    if (
+      active instanceof HTMLElement &&
+      active.closest('input, textarea, [contenteditable="true"]')
+    )
+      return
+    document.querySelector<HTMLElement>('.record-bar .agnes-ai-pill')?.focus()
+  }, [open, closed])
 }

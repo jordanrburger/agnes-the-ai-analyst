@@ -10,10 +10,15 @@ export interface AgnesHoldLink {
 export const notSaved = (brand: string) =>
   `Your latest typing isn’t saved yet, so ${brand} didn’t get this. Try again in a moment.`
 
+export const holdWords = (brand: string) => `${brand} is editing. You can type again in a moment.`
+
+export const changesPage = (tool: string) =>
+  tool.includes('artifact_edit') || tool.includes('artifact_working_copy_restore')
+
 export function useAgnesHold(link: { current: AgnesHoldLink }, brand: string) {
   const [held, setHeld] = useState(false)
   const [note, setNote] = useState<string | null>(null)
-  const turn = useRef<{ from: AskAnswer | null } | null>(null)
+  const turn = useRef<{ from: AskAnswer | null; holding: boolean } | null>(null)
   const answerRef = useRef<AskAnswer | null>(null)
   const release = useCallback(async () => {
     try {
@@ -28,10 +33,19 @@ export function useAgnesHold(link: { current: AgnesHoldLink }, brand: string) {
       setNote(notSaved(brand))
       return false
     }
-    turn.current = { from: answerRef.current }
-    setHeld(true)
+    turn.current = { from: answerRef.current, holding: false }
     return true
   }, [link, brand])
+  const onTool = useCallback(
+    (tool: string) => {
+      const waiting = turn.current
+      if (!waiting || waiting.holding || !changesPage(tool)) return
+      waiting.holding = true
+      setHeld(true)
+      void link.current.flush()
+    },
+    [link],
+  )
   const around = useCallback(
     async <T>(work: (revision: number) => Promise<T>): Promise<T> => {
       setNote(null)
@@ -51,9 +65,10 @@ export function useAgnesHold(link: { current: AgnesHoldLink }, brand: string) {
       const waiting = turn.current
       if (!waiting || answer === waiting.from || isBusy(answer)) return
       turn.current = null
-      void release()
+      if (waiting.holding) void release()
+      else void link.current.reload()
     },
-    [release],
+    [link, release],
   )
-  return { held, note, beforeAsk, around, observe }
+  return { held, note, beforeAsk, onTool, around, observe }
 }

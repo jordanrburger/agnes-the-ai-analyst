@@ -37,6 +37,7 @@ export interface AskThreadOptions {
   start?: (client: ChatApi) => Promise<CreatedSession>
   resume?: (client: ChatApi) => Promise<string | null>
   onDone?: (turn: AskTurn) => void
+  onTool?: (tool: string) => void
   socket?: OpenSocket
 }
 
@@ -91,15 +92,15 @@ export function answersFrom(chatId: string, messages: readonly HistoryMessage[])
 
 export function useAskThread(
   api: ApiClient,
-  { scope, start, resume, onDone, socket = browserSocket }: AskThreadOptions = {},
+  { scope, start, resume, onDone, onTool, socket = browserSocket }: AskThreadOptions = {},
 ) {
   const [answer, setAnswer] = useState<AskAnswer | null>(null)
   const [history, setHistory] = useState<AskAnswer[]>([])
   const [chatId, setChatId] = useState<string | null>(null)
   const [resuming, setResuming] = useState(false)
   const latest = useRef<AskAnswer | null>(null)
-  const opts = useRef({ start, resume, onDone, socket })
-  opts.current = { start, resume, onDone, socket }
+  const opts = useRef({ start, resume, onDone, onTool, socket })
+  opts.current = { start, resume, onDone, onTool, socket }
   const session = useRef<{ id: string; ws_url: string } | null>(null)
   const adopting = useRef<Promise<void> | null>(null)
   useEffect(() => {
@@ -261,6 +262,7 @@ export function useAskThread(
           break
         case 'tool_call':
           patch({ status: text ? 'writing' : 'working', note: toolNote(frame.tool) })
+          opts.current.onTool?.(frame.tool)
           break
         case 'approval_request':
           card = approvalCard(frame)

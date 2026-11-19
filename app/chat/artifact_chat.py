@@ -296,7 +296,7 @@ You may change this artifact for the person you are talking with. Your changes s
 
 READER_RULES = """## Change requests
 
-You cannot change this artifact for the person you are talking with, because they cannot edit it. When they ask for a change, say so in one plain sentence and offer a next step: they can leave a comment on the text in the Comments tab so the owner sees the request."""
+You cannot change this artifact for the person you are talking with, because they cannot edit it. When they ask for a change, say so in one plain sentence and end with exactly one concrete next step: "Leave a comment for the owner in Comments", so the owner sees the request. Do not offer anything else."""
 
 
 def render_artifact_chat_claude_md(profile: ChatProfile, resolution: ArtifactChatResolution) -> str:

@@ -111,3 +111,35 @@
 .viewer-page__status > .copy-bar {
   padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
 }
+
+.agnes-change-mark {
+  border-radius: 2px;
+  background-color: var(--ds-accent-success-bg);
+  box-shadow: 0 0 0 2px var(--ds-accent-success-bg);
+  animation: agnes-change-fade 6s var(--ds-ease-standard, ease) forwards;
+}
+
+@keyframes agnes-change-fade {
+  0%,
+  75% {
+    background-color: var(--ds-accent-success-bg);
+    box-shadow: 0 0 0 2px var(--ds-accent-success-bg);
+  }
+
+  100% {
+    background-color: transparent;
+    box-shadow: 0 0 0 2px transparent;
+  }
+}
+
+.change-pill {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
+  padding: 2px 4px 2px var(--space-3);
+  border-radius: 999px;
+  background: var(--ds-surface-float, var(--ds-surface));
+  box-shadow: var(--ds-shadow-float, var(--ds-shadow-lg));
+  color: var(--ds-text-secondary);
+  font-size: 13px;
+}

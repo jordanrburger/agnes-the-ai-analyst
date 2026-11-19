@@ -14,12 +14,12 @@ export interface Located {
   to: number
 }
 
-interface Flat {
+export interface Flat {
   text: string
   at: number[]
 }
 
-function flatten(doc: PmNode): Flat {
+export function flatten(doc: PmNode): Flat {
   let text = ''
   const at: number[] = []
   let gap = true

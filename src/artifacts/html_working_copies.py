@@ -162,7 +162,7 @@ class HtmlWorkingCopies:
         receipt = row.get("receipt") or {}
         return {
             "revision": row["revision"],
-            "html_sha256": row["html_sha256"],
+            "content_sha256": row["html_sha256"],
             "text_changes": receipt.get("text_changes"),
             "summary": receipt.get("summary"),
             "restored_from": row.get("restored_from"),
@@ -177,7 +177,7 @@ class HtmlWorkingCopies:
         view = self._view(copy, self._head(artifact_id))
         view["revisions"] = [self._revision_view(row) for row in _repo().list_revisions(copy["id"])]
         view["turns"] = turn_spans(view["revisions"])
-        shas = {r["revision"]: r["html_sha256"] for r in view["revisions"]}
+        shas = {r["revision"]: r["content_sha256"] for r in view["revisions"]}
         view["has_changes"] = 0 not in shas or shas.get(int(copy["revision"])) != shas[0]
         if content:
             row = _repo().revision(copy["id"], copy["revision"] if revision is None else revision)
@@ -265,7 +265,7 @@ class HtmlWorkingCopies:
             "parts": details.get("parts") or {},
             "markup_unchanged": bool(details.get("markup_unchanged")),
             "text_changes": text_changes,
-            "notice": f"{editing.NOTICE} Readers still see v{shown}; publish the working copy to make this a new version.",
+            "notice": f"{editing.NOTICE} Readers still see v{shown}; publish the unpublished changes to make them a new version.",
         }
         facts = [_count(text_changes, "text change")]
         if kind == "composed":
@@ -427,7 +427,7 @@ class HtmlWorkingCopies:
             "working_copy_revision": expected_revision + 1,
             "restored_from": revision,
             "base_version": copy["base_version"],
-            "summary": f"Working copy restored to the content of revision {revision}.",
+            "summary": "Undid the change. The unpublished text is back to how it was before.",
         }
         try:
             updated = _repo().append(

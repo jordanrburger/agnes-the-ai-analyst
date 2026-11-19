@@ -1442,7 +1442,7 @@ async def _edit_turn(
             yield _text(f"\n\nI couldn't find “{old}” on the page, so I changed nothing.")
             return
         base_version = read.get("head_version") or read.get("version") or int(bound.group("head"))
-        yield _text(f"\n\nChanging “{old}” to “{new}” in your working copy.")
+        yield _text(f"\n\nChanging “{old}” to “{new}”.")
         edit_args = {
             "artifact_id": ref,
             "base_version": int(base_version),
@@ -1465,7 +1465,7 @@ async def _edit_turn(
         yield _tool_output("call_edit", _envelope_of(edited))
         receipt = _tool_payload(edited)
         summary = receipt.get("receipt", {}).get("summary") if isinstance(receipt, dict) else None
-        yield _text(f"\n\nDone: {summary or 'your working copy changed.'} Press Publish when readers should see it.")
+        yield _text(f"\n\n{summary or 'Done. Only you see this until you publish.'}")
     except _HostError as exc:
         yield _text(f"\n\nI couldn't reach the page: {exc}")
     finally:

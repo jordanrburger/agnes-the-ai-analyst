@@ -5,8 +5,6 @@ from typing import Any
 from src.artifacts import html_working_copies as html_copies
 from src.artifacts.markdown_agnes_edits import MarkdownAgnesEdits
 
-SWITCH = html_copies.SWITCH
-
 
 def _head_is_markdown(artifact_id: str) -> bool:
     from src.repositories import artifacts_repo

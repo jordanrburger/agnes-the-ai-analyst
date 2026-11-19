@@ -86,6 +86,16 @@ export const readersSee = (copy: WorkingCopy) => copy.readers_see_version ?? hea
 export const nextVersion = (copy: WorkingCopy) => headOf(copy) + 1
 export const movedOn = (copy: WorkingCopy) => copy.stale || headOf(copy) > copy.base_version
 
+const HAS_PAGES = 'This page has unpublished draft pages. Publish from the editor.'
+
+export function copyError(error: unknown): string {
+  const code = errorCode(error)
+  if (code === 'working_copy_has_pages') return HAS_PAGES
+  if (code === 'working_copy_revision_mismatch' || code === 'working_copy_changed_since')
+    return 'The page changed a moment ago. Try again.'
+  return humanError(error)
+}
+
 export interface Publisher {
   who: string
   when: string
@@ -101,18 +111,19 @@ export interface WorkingCopyToolsProps {
   onStale: () => void
   onSeeChanges?: (from: number, to: number) => void
   onRebase?: () => void
+  changeCount?: number | null
 }
 
 export function useWorkingCopyTools({
   copy,
   client,
-  brand,
   publisher,
   onPublished,
   onDiscarded,
   onStale,
   onSeeChanges,
   onRebase,
+  changeCount = null,
 }: WorkingCopyToolsProps) {
   const [confirm, setConfirm] = useState<'discard' | 'stale' | null>(null)
   const publish = useMutation({
@@ -127,7 +138,7 @@ export function useWorkingCopyTools({
       if (errorCode(error) === 'working_copy_stale') {
         setConfirm('stale')
         onStale()
-      } else toast.error(humanError(error))
+      } else toast.error(copyError(error))
     },
   })
   const discard = useMutation({
@@ -137,11 +148,10 @@ export function useWorkingCopyTools({
       toast.success('Unpublished changes discarded')
       onDiscarded()
     },
-    onError: (error) => toast.error(humanError(error)),
+    onError: (error) => toast.error(copyError(error)),
   })
   if (!copy) return { node: null, compact: () => null, dialogs: null }
   const head = headOf(copy)
-  const changes = copy.turns.length || copy.revisions.length
   const publishLabel = `Publish v${nextVersion(copy)}`
   const startPublish = () => {
     if (movedOn(copy)) setConfirm('stale')
@@ -178,8 +188,8 @@ export function useWorkingCopyTools({
     <>
       <ConfirmAction
         open={confirm === 'discard'}
-        title="Discard your unpublished changes?"
-        body={`${copy.kind === 'markdown' || changes === 0 ? 'Your changes' : `${pluralize(changes, 'change', 'changes')} ${brand} made`} since v${copy.base_version} will be lost. Readers keep seeing v${readersSee(copy)}.`}
+        title="Discard unpublished changes?"
+        body={`${changeCount ? `${pluralize(changeCount, 'unpublished change', 'unpublished changes')} since v${copy.base_version} will be lost.` : `Unpublished changes since v${copy.base_version} will be lost.`} Readers keep seeing v${readersSee(copy)}.`}
         confirmLabel="Discard"
         busyLabel="Discarding…"
         busy={discard.isPending}
@@ -189,7 +199,7 @@ export function useWorkingCopyTools({
       <DialogShell
         open={confirm === 'stale'}
         title={`v${head} was published while you were editing`}
-        body={`${by ? `${by.who} published v${head}${by.when ? ` ${by.when}` : ''}. ` : ''}Your changes start from v${copy.base_version}. ${copy.kind === 'markdown' ? `Open them in the editor to bring in what changed in v${head}, then publish.` : `Publishing anyway makes them v${nextVersion(copy)}, and what changed in v${head} won’t show any more.`}`}
+        body={`${by ? `${by.who} published v${head}${by.when ? ` ${by.when}` : ''}. ` : ''}Your unpublished changes start from v${copy.base_version}. ${copy.kind === 'markdown' ? `Open them in the editor to bring in what changed in v${head}, then publish.` : `Publishing anyway makes them v${nextVersion(copy)}, and what changed in v${head} won’t show any more.`}`}
         onDismiss={() => setConfirm(null)}
         actions={
           <>
@@ -234,7 +244,9 @@ export function useWorkingCopyTools({
         }
       >
         <p className="tw:m-0 tw:text-sm">
-          <ButtonInline onClick={() => setConfirm('discard')}>Discard your changes</ButtonInline>
+          <ButtonInline onClick={() => setConfirm('discard')}>
+            Discard unpublished changes
+          </ButtonInline>
           {` to start again from v${head}.`}
         </p>
       </DialogShell>
@@ -272,6 +284,25 @@ export function effectiveRevision(copy: WorkingCopy): number {
   return at
 }
 
+export const OWN_EDITS = 'You changed the page after this. Undo your own edits first.'
+export const NEWER_FIRST = 'Undo the newer change first.'
+
+export function undoBlocked(
+  copy: WorkingCopy,
+  turn: WorkingCopyTurn,
+  brand: string,
+): string | undefined {
+  if (!turn.clean)
+    return `${brand} changed the page in more than one step here, so it can’t be undone on its own.`
+  if (effectiveRevision(copy) === turn.after_revision) return undefined
+  const newer = copy.turns.some((t) => t.after_revision > turn.after_revision && !undoneBy(copy, t))
+  return newer ? NEWER_FIRST : OWN_EDITS
+}
+
+class UndoRefused extends Error {}
+
+const CHANGED_SINCE = new Set(['working_copy_changed_since', 'working_copy_revision_mismatch'])
+
 export function AnswerEdits({
   answer,
   copy,
@@ -288,25 +319,37 @@ export function AnswerEdits({
   hold?: (work: (revision: number) => Promise<unknown>) => Promise<unknown>
 }) {
   const turn = copy?.turns.find((t) => t.turn_id === answer.turnId)
+  const [refusal, setRefusal] = useState<string | null>(null)
   const restore = useMutation({
-    mutationFn: (v: { turn: WorkingCopyTurn; expected: number }) =>
-      hold
-        ? hold((revision) => client.restore(v.turn.before_revision, revision))
-        : client.restore(v.turn.before_revision, v.expected),
+    mutationFn: (target: WorkingCopyTurn) => {
+      const run = async (saved: number | null) => {
+        const fresh = await client.get()
+        const why = !fresh
+          ? OWN_EDITS
+          : saved !== null && fresh.revision !== saved
+            ? OWN_EDITS
+            : undoBlocked(fresh, target, brand)
+        if (why || !fresh) throw new UndoRefused(why ?? OWN_EDITS)
+        return client.restore(target.before_revision, fresh.revision)
+      }
+      return hold ? hold((revision) => run(revision)) : run(null)
+    },
     meta: { success: { inPlace: true } },
+    onMutate: () => setRefusal(null),
     onSuccess: onRestored,
-    onError: (error) => toast.error(humanError(error)),
+    onError: (error) => {
+      if (error instanceof UndoRefused || CHANGED_SINCE.has(errorCode(error))) {
+        setRefusal(error instanceof UndoRefused ? error.message : OWN_EDITS)
+        onRestored()
+      } else toast.error(humanError(error))
+    },
   })
   if (!copy || !turn) return null
   if (undoneBy(copy, turn)) return <p className="ask-answer__note">Undone</p>
-  const reason = !turn.clean
-    ? `${brand} changed the page in more than one step here, so it can’t be undone on its own.`
-    : effectiveRevision(copy) !== turn.after_revision
-      ? 'A later answer changed the page too. Undo that one first.'
-      : undefined
+  const reason = undoBlocked(copy, turn, brand)
   return (
     <div className="ask-answer__edits" role="group" aria-label="This change">
-      <span className="ask-answer__note">Changed in your copy</span>
+      <span className="ask-answer__note">Changed</span>
       <Button
         type="button"
         variant="invisible"
@@ -314,10 +357,15 @@ export function AnswerEdits({
         isLoading={restore.isPending}
         disabled={reason !== undefined}
         disabledReason={reason}
-        onClick={() => restore.mutate({ turn, expected: copy.revision })}
+        onClick={() => restore.mutate(turn)}
       >
         Undo
       </Button>
+      {(refusal ?? (reason === OWN_EDITS ? reason : null)) && (
+        <p className="ask-answer__note" role="alert">
+          {refusal ?? reason}
+        </p>
+      )}
     </div>
   )
 }

@@ -159,6 +159,8 @@ export function AssistantBubbleRow({
           type="button"
           variant="invisible"
           size="small"
+          disabled={!!agnes?.busy}
+          disabledReason={agnes?.busy ? BUSY(agnes.brand) : undefined}
           onMouseDown={keep}
           onClick={() => run(item.value)}
         >
@@ -182,6 +184,8 @@ export function AssistantBubbleRow({
     </>
   )
 }
+
+const BUSY = (brand: string) => `${brand} is still working on the last request.`
 
 const SELECT_FIRST = 'Select the passage first, then ask Agnes to fix this'
 
@@ -219,11 +223,13 @@ export function AskAgnesAboutComment({
         type="button"
         variant="invisible"
         size="small"
-        disabled={context.readiness !== 'ready'}
+        disabled={context.readiness !== 'ready' || agnes.busy}
         disabledReason={
-          context.readiness !== 'ready'
-            ? `${agnes.brand} can’t change the page until it’s saved and editable.`
-            : undefined
+          agnes.busy
+            ? BUSY(agnes.brand)
+            : context.readiness !== 'ready'
+              ? `${agnes.brand} can’t change the page until it’s saved and editable.`
+              : undefined
         }
         onClick={() =>
           agnes.ask(

@@ -42,19 +42,29 @@ function setup(saved: boolean) {
 }
 
 describe('Agnes changing an open draft', () => {
-  it('saves first, keeps the page read-only for the turn, then loads the new draft', async () => {
-    const { hook, link, order } = setup(true)
-    let sent = false
+  it('keeps the page editable for a plain question', async () => {
+    const { hook } = setup(true)
     await act(async () => {
-      sent = await hook.result.current.beforeAsk()
+      await hook.result.current.beforeAsk()
     })
-    expect(sent).toBe(true)
-    expect(hook.result.current.held).toBe(true)
     hook.rerender({ current: answer('working') })
-    expect(hook.result.current.held).toBe(true)
-    expect(link.current.reload).not.toHaveBeenCalled()
+    act(() => hook.result.current.onTool('mcp__agnes__artifact_outline'))
+    expect(hook.result.current.held).toBe(false)
     await act(async () => hook.rerender({ current: answer('done') }))
-    expect(order).toEqual(['flush', 'reload'])
+    expect(hook.result.current.held).toBe(false)
+  })
+
+  it('freezes when Agnes starts changing the page, saves the typing, then loads the new draft', async () => {
+    const { hook, order } = setup(true)
+    await act(async () => {
+      await hook.result.current.beforeAsk()
+    })
+    expect(hook.result.current.held).toBe(false)
+    hook.rerender({ current: answer('working') })
+    await act(async () => hook.result.current.onTool('mcp__agnes__artifact_edit'))
+    expect(hook.result.current.held).toBe(true)
+    await act(async () => hook.rerender({ current: answer('done') }))
+    expect(order).toEqual(['flush', 'flush', 'reload'])
     expect(hook.result.current.held).toBe(false)
   })
 

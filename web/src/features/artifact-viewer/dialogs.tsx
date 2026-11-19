@@ -44,8 +44,8 @@ const CONFIRM: Record<
     tone: 'danger',
   },
   discard: {
-    title: 'Discard your unpublished changes?',
-    body: 'Your edits in the editor are deleted. Published versions are not affected.',
+    title: 'Discard unpublished changes?',
+    body: 'Your unpublished changes are deleted. Published versions are not affected.',
     label: 'Discard',
     busy: 'Discarding…',
     tone: 'danger',

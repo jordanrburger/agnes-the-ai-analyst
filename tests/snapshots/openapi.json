@@ -166406,6 +166406,10 @@
             ],
             "title": "Chat Session Id"
           },
+          "content_sha256": {
+            "title": "Content Sha256",
+            "type": "string"
+          },
           "created_at": {
             "anyOf": [
               {
@@ -166417,10 +166421,6 @@
               }
             ],
             "title": "Created At"
-          },
-          "html_sha256": {
-            "title": "Html Sha256",
-            "type": "string"
           },
           "restored_from": {
             "anyOf": [
@@ -166473,7 +166473,7 @@
         },
         "required": [
           "revision",
-          "html_sha256"
+          "content_sha256"
         ],
         "title": "WorkingCopyRevision",
         "type": "object"

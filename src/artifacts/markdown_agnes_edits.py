@@ -17,7 +17,7 @@ from src.artifacts.html_working_copies import (
     WorkingCopyStale,
 )
 from src.artifacts.text_edit_companion import patch_companion
-from src.artifacts.working_copy_turns import turn_spans
+from src.artifacts.working_copy_turns import MD_EDIT_CAP, turn_spans
 
 KIND = "markdown"
 
@@ -126,7 +126,7 @@ class MarkdownAgnesEdits:
         return {
             "revision": row["revision"],
             "before_revision": row["before_revision"],
-            "html_sha256": row["markdown_sha256"],
+            "content_sha256": row["markdown_sha256"],
             "text_changes": receipt.get("text_changes"),
             "summary": receipt.get("summary"),
             "restored_from": row.get("restored_from"),
@@ -141,7 +141,7 @@ class MarkdownAgnesEdits:
         copy = self._copy(actor, artifact_id)
         view = self._view(copy, self.html._head(artifact_id))
         view["revisions"] = [self._edit_view(row) for row in _repo().list_edits(copy["id"])]
-        view["turns"] = turn_spans(view["revisions"])
+        view["turns"] = turn_spans(view["revisions"], cap=MD_EDIT_CAP)
         view["has_changes"] = self.markdown_at(copy, 0) != str(copy["markdown"])
         if content:
             text = self.markdown_at(copy, copy["revision"] if revision is None else revision)
@@ -224,6 +224,24 @@ class MarkdownAgnesEdits:
                 raise WorkingCopyNotFound("no such working copy")
             return row
 
+    def _rebased_in_place(self, actor: Any, artifact: dict, existing: dict, live: int) -> dict:
+        version = self.artifacts.repo.get_version(artifact["id"], live) or {}
+        if version.get("source_type") != "markdown":
+            raise editing._not_html()
+        stored = self.artifacts.read_source(artifact["id"], live)
+        if stored is None:
+            raise NotFound("The Markdown source of this version is missing")
+        owner = self._owner(actor)
+        self.wc.rebase(
+            self._person(actor),
+            owner,
+            existing["id"],
+            to_version=live,
+            expected_revision=int(existing["revision"]),
+            markdown=stored[1],
+        )
+        return _repo().get(existing["id"]) or existing
+
     def _answer(self, copy: dict, row: dict, *, replayed: bool) -> dict:
         head = self.html._head(copy["artifact_id"])
         pinned, shown = self.html._readers(copy["artifact_id"], head)
@@ -260,7 +278,7 @@ class MarkdownAgnesEdits:
             "parts": {"markdown": {"before_sha256": _sha(before), "after_sha256": _sha(after)}},
             "markup_unchanged": True,
             "text_changes": changes,
-            "notice": f"{editing.NOTICE} Readers still see v{shown}; publish the working copy to make this a new version.",
+            "notice": f"{editing.NOTICE} Readers still see v{shown}; publish the unpublished changes to make them a new version.",
             "technical_summary": (
                 f"Working copy revision {revision} from v{base}: {changes} text "
                 f"change{'' if changes == 1 else 's'}; the look was not checked."
@@ -305,8 +323,7 @@ class MarkdownAgnesEdits:
         if live is None:
             raise NotFound("The artifact has no published version")
         if existing is not None and self.wc._unpublished_at(existing) is None and int(existing["base_version"]) != live:
-            self.wc.delete(owner, existing["id"])
-            existing = None
+            existing = self._rebased_in_place(actor, artifact, existing, int(live))
         if existing is None:
             existing = self._seed(actor, artifact, base_version, int(live))
         else:
@@ -369,6 +386,15 @@ class MarkdownAgnesEdits:
         text = self.markdown_at(copy, revision)
         if text is None:
             raise ArtifactError("working_copy_revision_not_found", 404, f"revision {revision} is not kept")
+        kept = {int(row["revision"]) for row in repo.list_edits(copy["id"])}
+        if any(number not in kept for number in range(int(revision) + 1, expected_revision + 1)):
+            raise ArtifactError(
+                "working_copy_changed_since",
+                409,
+                "The draft was edited by hand after that change, so putting the old text back would erase your typing",
+                hint="undo the change by hand in the editor",
+                extra={"current_revision": int(copy["revision"])},
+            )
         if text == copy["markdown"]:
             raise _unsupported("The working copy already has this content")
         from src.artifacts.working_copies import mode_of
@@ -378,7 +404,7 @@ class MarkdownAgnesEdits:
             "working_copy_revision": expected_revision + 1,
             "restored_from": revision,
             "base_version": copy["base_version"],
-            "summary": f"Working copy restored to the content of revision {revision}.",
+            "summary": "Undid the change. The unpublished text is back to how it was before.",
         }
         updated = self.wc._in_document(
             owner,
@@ -437,6 +463,14 @@ class MarkdownAgnesEdits:
                 f"v{head} was published after this working copy started from v{copy['base_version']}",
                 {"head_version": head, "base_version": copy["base_version"], "revision": copy["revision"]},
                 hint="open the page in the editor to bring your changes onto the newest version, or discard them",
+            )
+        if _repo().count_children(copy["id"]) > 0:
+            raise ArtifactError(
+                "working_copy_has_pages",
+                409,
+                "This draft has unpublished pages, and publishing from here would publish them too",
+                hint="open the page in the editor and publish from there",
+                extra={"revision": copy["revision"]},
             )
         result = self.wc.publish(
             user if user is not None else self._person(actor), owner, copy["id"], revision=expected_revision

@@ -51573,8 +51573,8 @@ export interface components {
         WorkingCopyRevision: {
             before_revision?: number | null;
             chat_session_id?: string | null;
+            content_sha256: string;
             created_at?: string | null;
-            html_sha256: string;
             restored_from?: number | null;
             revision: number;
             summary?: string | null;

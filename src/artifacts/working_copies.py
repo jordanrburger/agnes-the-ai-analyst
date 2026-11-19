@@ -473,8 +473,16 @@ class WorkingCopies:
         return (*self._route_for(stored[1]), None)
 
     def _matches_base(self, artifact_id: str, row: dict) -> bool:
+        from src.artifacts import html_working_copies
+
         base = row.get("base_version")
-        if base is None:
+        if base is None or not html_working_copies.enabled():
+            return False
+        try:
+            newest = self._newest_live(artifact_id)
+        except NotFound:
+            return False
+        if int(base) != int(newest["number"]):
             return False
         try:
             stored = self.artifacts.read_source(artifact_id, int(base))

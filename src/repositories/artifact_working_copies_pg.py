@@ -10,6 +10,8 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
 
+from src.artifacts.working_copy_turns import MD_EDIT_CAP
+
 _COLUMNS = (
     "id, owner_user_id, artifact_id, page_id, parent_working_copy_id, position, planned_page_id, "
     "title, markdown, mode, revision, base_version, "
@@ -20,7 +22,6 @@ _LIST_COLUMNS = (
     "title, mode, revision, base_version, "
     "published_revision, published_version, created_at, updated_at"
 )
-MD_EDIT_CAP = 30
 _EDIT_SUMMARY = (
     "revision, before_revision, ops, receipt, restored_from, chat_session_id, turn_id, key_sha256, request_sha256, "
     "created_at"
@@ -661,6 +662,11 @@ class ArtifactWorkingCopiesPgRepository:
                 .mappings()
                 .first()
             )
+            if row is not None:
+                conn.execute(
+                    sa.text("DELETE FROM artifact_working_copy_md_edits WHERE working_copy_id = :id"),
+                    {"id": working_copy_id},
+                )
         return dict(row) if row else None
 
     def read_chat(self, working_copy_id: str, owner_user_id: str) -> tuple[bool, Any]:

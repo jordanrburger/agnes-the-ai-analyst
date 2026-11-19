@@ -50,6 +50,7 @@ export interface EditorSlotContext {
 
 export interface EditorAgnesLink {
   brand: string
+  busy: boolean
   ask: (question: string, about: AgnesPassage | null) => void
   open: (about: AgnesPassage | null) => void
 }

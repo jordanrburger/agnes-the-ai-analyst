@@ -17,6 +17,7 @@ const copy: WorkingCopy = {
   head_pinned: false,
   readers_see_version: 4,
   stale: false,
+  has_changes: true,
   revision: 2,
   revisions: [],
   turns: [
@@ -80,7 +81,7 @@ const t2 = {
 const rev = (revision: number, restored_from: number | null = null) => ({
   revision,
   restored_from,
-  html_sha256: `h${revision}`,
+  content_sha256: `h${revision}`,
 })
 
 it.each([
@@ -97,6 +98,7 @@ it.each([
   },
 ])('undoes $name by restoring the revision before it', async ({ copy, expected }) => {
   const calls = serve({
+    '/api/artifacts/a1/working-copy': () => json(copy),
     '/api/artifacts/a1/working-copy/restore': () => json({ working_copy_revision: 4 }),
   })
   const onRestored = vi.fn()
@@ -111,7 +113,29 @@ it.each([
   )
   fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
   await waitFor(() => expect(onRestored).toHaveBeenCalled())
-  expect(calls).toEqual([{ path: '/api/artifacts/a1/working-copy/restore', body: expected }])
+  expect(calls.filter((c) => c.body !== null)).toEqual([
+    { path: '/api/artifacts/a1/working-copy/restore', body: expected },
+  ])
+})
+
+it('refuses Undo when the page was typed in after the change, even if the copy shown is stale', async () => {
+  const typed = { ...copy, revision: 5 }
+  const calls = serve({ '/api/artifacts/a1/working-copy': () => json(typed) })
+  const onRestored = vi.fn()
+  wrap(
+    <AnswerEdits
+      answer={answer}
+      copy={copy}
+      client={client()}
+      brand="Agnes"
+      onRestored={onRestored}
+      hold={(work) => work(5)}
+    />,
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+  await screen.findByRole('alert')
+  expect(calls.map((c) => c.path)).not.toContain('/api/artifacts/a1/working-copy/restore')
+  expect(onRestored).toHaveBeenCalled()
 })
 
 it('publishes over a newer version only when asked to', async () => {

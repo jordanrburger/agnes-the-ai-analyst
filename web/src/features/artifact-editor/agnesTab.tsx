@@ -56,7 +56,6 @@ export function useEditorAgnes(
     brand,
     ideas: [],
     version,
-    canEdit: true,
     editing: true,
     copyBase: version,
     copyRow: hold.note ? <Note tone="warn">{hold.note}</Note> : undefined,
@@ -73,9 +72,11 @@ export function useEditorAgnes(
       />
     ),
     onTurnDone: () => void wc.query.refetch(),
+    onTool: hold.onTool,
     beforeAsk: hold.beforeAsk,
+    held: hold.held,
     footerExtra: moreTools ? (
-      <ButtonInline onClick={() => setMore(true)}>More tools</ButtonInline>
+      <ButtonInline onClick={() => setMore(true)}>Classic assistant</ButtonInline>
     ) : undefined,
   })
   const { observe } = hold
@@ -85,6 +86,7 @@ export function useEditorAgnes(
     on: agnes.on,
     panel: agnes.panel,
     held: hold.held,
+    busy: agnes.busy,
     more: more && moreTools,
     back: () => setMore(false),
     send: (question: string, about: AgnesPassage | null) => {

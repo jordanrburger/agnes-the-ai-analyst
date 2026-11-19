@@ -33,8 +33,10 @@ import {
   useAssistantSettings,
   useAssistantTab,
 } from './assistantSlot'
-import type { AgnesHoldLink } from './agnesHold'
+import { holdWords, type AgnesHoldLink } from './agnesHold'
+import { markAgnesChanges } from './agnesMarks'
 import { useEditorAgnes } from './agnesTab'
+import { useFocusBackToAgnes } from '../agnes-panel/panel'
 import { workingCopyKey } from '../agnes-panel/workingCopy'
 import { InsertButton, TableToolbar } from './BlockTools'
 import { BubbleToolbar } from './BubbleToolbar'
@@ -748,6 +750,7 @@ export function LiveEditor({
   })
   const agnesRef = useRef(agnes)
   agnesRef.current = agnes
+  const agnesBusy = agnes.busy
   const frozen = locked || switchBusy || handingOff || agnes.held
   lockedRef.current = locked
   frozenRef.current = frozen
@@ -1094,8 +1097,8 @@ export function LiveEditor({
     setDialog(null)
     toast.success(
       outcome.markdown === null
-        ? `Your copy now sits on top of version ${saved.base_version}`
-        : 'Your working copy is updated. Keep editing, then publish.',
+        ? `Your unpublished changes now start from version ${saved.base_version}`
+        : 'Your unpublished changes are updated. Keep editing, then publish.',
     )
   }
 
@@ -1113,7 +1116,9 @@ export function LiveEditor({
         return
       }
       const draft: Draft = { markdown: fresh.markdown, title: fresh.title, mode: fresh.mode }
+      const before = editor.state.doc
       applyDocument(draft, source)
+      markAgnesChanges(editor, before)
       originalRef.current = fresh.markdown
       editedRef.current = false
       baselineRef.current = contentKey(editor)
@@ -1141,7 +1146,7 @@ export function LiveEditor({
     : conflict
       ? 'Someone else changed this page. Resolve the conflict first.'
       : agnes.held
-        ? `${brand} is changing the page…`
+        ? holdWords(brand)
         : locked
           ? 'This page is read-only.'
           : switchBusy
@@ -1339,6 +1344,7 @@ export function LiveEditor({
       agnes: agnesPanelOn
         ? {
             brand,
+            busy: agnesBusy,
             ask: (question, about) => {
               writePanel(panelKey, { open: true, tab: ASSISTANT_TAB })
               void agnesRef.current.send(question, about)
@@ -1360,6 +1366,7 @@ export function LiveEditor({
     frontMatter,
     panelKey,
     agnesPanelOn,
+    agnesBusy,
     brand,
   ])
 
@@ -1562,6 +1569,7 @@ export function LiveEditor({
   const shownTab = tabs.find((tab) => tab.value === activeTab)?.value ?? tabs[0]?.value ?? activeTab
   const threadData = comments.state.query.data
   const commentsShown = panelOpen && shownTab === 'comments'
+  useFocusBackToAgnes(panelOpen && shownTab === ASSISTANT_TAB, !panelOpen)
   const activeThread = comments.state.active
   useEffect(() => {
     if (!editor || editor.isDestroyed) return
@@ -1614,7 +1622,7 @@ export function LiveEditor({
       <TopBar
         title={title}
         onTitle={onTitle}
-        status={agnes.held && status.state === 'unsaved' ? { state: 'saved' } : status}
+        status={agnes.held ? { state: 'unsaved', message: holdWords(brand) } : status}
         mode={mode}
         onMode={changeMode}
         busy={busy || switchBusy || !ready || frozen}
@@ -1811,11 +1819,6 @@ export function LiveEditor({
           >
             Compare it with your text and choose how to carry on. Nothing changes until you choose.
           </Note>
-        </div>
-      )}
-      {agnes.held && (
-        <div style={{ padding: '8px 16px' }}>
-          <Note tone="neutral">{`${brand} is changing the page…`}</Note>
         </div>
       )}
       {status.state === 'offline' && (

@@ -104,11 +104,16 @@ import type { NoteItem } from '../../patterns'
 import { ReadingNow, cursorItems, usePresence } from './presence'
 import {
   AGNES_PANEL,
+  agnesWasOpen,
   lastTurnId,
+  rememberAgnesOpen,
   useAgnesOutcomes,
   useAgnesPanel,
+  useFocusBackToAgnes,
   type AgnesPassage,
 } from '../agnes-panel/panel'
+import type { AskAnswer } from '../ask-dock/useAskThread'
+import { ChangePill, LeaveComment, cantChange } from './agnesExtras'
 import {
   AnswerEdits,
   headOf,
@@ -669,8 +674,13 @@ export function useArtifactViewer(
     const when = !ago || /ago|now|yesterday/.test(ago) ? ago : `on ${ago}`
     return { who: me ? 'You' : row.author_name || 'Someone', when }
   }
+  const [changeCount, setChangeCount] = useState<number | null>(null)
+  const copyRevision = wc.copy ? `${wc.copy.id}:${wc.copy.revision}` : null
+  useEffect(() => setChangeCount(null), [copyRevision])
+  const leaveCommentRef = useRef<(answer: AskAnswer) => void>(() => undefined)
   const wcTools = useWorkingCopyTools({
     copy: trashed ? null : wc.copy,
+    changeCount,
     client: wc.client,
     brand,
     publisher,
@@ -705,7 +715,6 @@ export function useArtifactViewer(
     brand,
     ideas: data?.chat_suggested_questions ?? [],
     version: showing,
-    canEdit: manage,
     editing: agnesEdits,
     copyBase: copyOnScreen && wc.copy ? wc.copy.base_version : null,
     copyRow:
@@ -719,15 +728,18 @@ export function useArtifactViewer(
     outcomes: agnesOutcomes.outcomes,
     passage: agnesPassage,
     onClearPassage: clearAgnesPassage,
-    answerExtra: (answer) => (
-      <AnswerEdits
-        answer={answer}
-        copy={wc.kept}
-        client={wc.client}
-        brand={brand}
-        onRestored={() => void wc.query.refetch()}
-      />
-    ),
+    answerExtra: (answer) =>
+      manage ? (
+        <AnswerEdits
+          answer={answer}
+          copy={wc.kept}
+          client={wc.client}
+          brand={brand}
+          onRestored={() => void wc.query.refetch()}
+        />
+      ) : mayComment.current === true && cantChange(answer) ? (
+        <LeaveComment onClick={() => leaveCommentRef.current(answer)} />
+      ) : null,
     onTurnDone: ({ turnId }) => {
       if (!manage) return
       void wc.query.refetch().then((result) => {
@@ -739,6 +751,29 @@ export function useArtifactViewer(
     },
   })
   agnesThread.current = agnes.thread
+  useFocusBackToAgnes(panel === AGNES_PANEL, panel === null)
+  const restoredAgnes = useRef(false)
+  useEffect(() => {
+    if (!agnes.on) return
+    if (!restoredAgnes.current) {
+      restoredAgnes.current = true
+      if (panel === null && agnesWasOpen(id)) {
+        setPanel(AGNES_PANEL)
+        return
+      }
+    }
+    rememberAgnesOpen(id, panel === AGNES_PANEL)
+  }, [agnes.on, panel, id])
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      const data = event.data as { type?: string; count?: number } | null
+      if (data?.type !== 'agnes-embed-diff-count') return
+      if (!copyShownRef.current || event.source !== frameRef.current?.contentWindow) return
+      setChangeCount(Number(data.count) || 0)
+    }
+    window.addEventListener('message', onMessage)
+    return () => window.removeEventListener('message', onMessage)
+  }, [])
   const agnesOnRef = useRef(agnes.on)
   const copyShownRef = useRef(false)
   agnesOnRef.current = agnes.on
@@ -892,6 +927,15 @@ export function useArtifactViewer(
     [comments.visible, shownPage],
   )
   mayComment.current = comments.query.data?.may_comment
+  leaveCommentRef.current = (answer) => {
+    comments.setPassage(
+      answer.quote && !copyShownRef.current
+        ? { exact: answer.quote, prefix: '', suffix: '' }
+        : null,
+    )
+    comments.setDraft(answer.question)
+    setPanel('comments')
+  }
   const canComment = comments.query.data?.may_comment === true && !trashed
   const passageTarget =
     !trashed &&
@@ -1399,37 +1443,28 @@ export function useArtifactViewer(
   }
   const copyShown = !!wc.copy && !onPage && picked === null && !comparing && !trashed
   copyShownRef.current = copyShown
-  const copyNotice = (a: { data_mode?: string | null }) => {
+  const copyNotice = () => {
     const copy = wc.copy
     if (!copy || trashed || onPage) return null
     if (!copyShown)
       return picked !== null ? (
-        <Note tone="neutral" action={{ label: 'Back to your changes', onClick: () => pick(null) }}>
-          Your unpublished changes are still saved.
+        <Note
+          tone="neutral"
+          action={{ label: 'Back to unpublished changes', onClick: () => pick(null) }}
+        >
+          Unpublished changes are still saved.
         </Note>
       ) : null
     const newer = headOf(copy)
     const by = newer > copy.base_version ? (publisher(newer)?.who ?? 'Someone') : null
-    return (
-      <Note
-        tone="neutral"
-        action={{
-          label: diffShown ? 'Hide changes' : 'Show changes',
-          onClick: () => setDiffShown((v) => !v),
-        }}
-      >
-        {`Your unpublished changes. Readers see v${readersSee(copy)}.`}
-        {(a.data_mode ?? 'none') !== 'none' ? ' Live data charts don’t show here.' : ''}
-        {by && (
-          <>
-            {` ${by} published v${newer} since you started. Publishing will replace it. `}
-            <ButtonInline color="link" onClick={() => setPicked(newer)}>
-              {`See v${newer}`}
-            </ButtonInline>
-          </>
-        )}
+    return by ? (
+      <Note tone="neutral">
+        {`${by} published v${newer} since you started. Publishing will replace it. `}
+        <ButtonInline color="link" onClick={() => setPicked(newer)}>
+          {`See v${newer}`}
+        </ButtonInline>
       </Note>
-    )
+    ) : null
   }
   const allPanels: ViewerPanel[] = [
     {
@@ -1602,7 +1637,7 @@ export function useArtifactViewer(
       tools: trashed ? undefined : (
         <>
           {wcTools.node}
-          {a.viewer?.edit && editToolShown(a.viewer.edit, agnes.on) && (
+          {a.viewer?.edit && editToolShown(a.viewer.edit, agnes.on && !onPage) && (
             <EditTool
               edit={a.viewer.edit}
               artifactId={id}
@@ -1678,7 +1713,7 @@ export function useArtifactViewer(
             ? `/chat?artifact=${encodeURIComponent(a.share_id)}`
             : null,
         edit:
-          a.viewer?.edit && !editToolShown(a.viewer.edit, agnes.on)
+          a.viewer?.edit && !editToolShown(a.viewer.edit, agnes.on && !onPage)
             ? undefined
             : a.viewer?.edit
               ? editHref(a.viewer.edit, id)
@@ -1714,7 +1749,7 @@ export function useArtifactViewer(
     banners: (a) =>
       comparing ? null : (
         <>
-          {copyNotice(a)}
+          {copyNotice()}
           <NoticeSlot
             items={[
               ...offerItems(a.ownership_transfer, at(a.viewer?.level, 'owner'), offerDecision),
@@ -1840,7 +1875,7 @@ export function useArtifactViewer(
           sandbox={READING_FRAME_SANDBOX}
           onFrame={frameFor.reading}
           bare
-          title={`${a.title || 'Untitled artifact'}, your unpublished changes`}
+          title={`${a.title || 'Untitled artifact'}, unpublished changes`}
           seed={a.id}
           loadKey={`wc:${wc.copy.id}:${wc.copy.revision}:${diffShown ? 'changes' : ''}:${reloadTick}`}
           load={() => {
@@ -1848,8 +1883,24 @@ export function useArtifactViewer(
             if (!copy) return Promise.resolve(null)
             return wc.client
               .previewUrl(copy.id, copy.revision, diffShown ? 0 : null)
+              .then((url) => `${url}${url.includes('?') ? '&' : '?'}pill=0`)
               .catch(() => null)
           }}
+          note={
+            <ChangePill
+              shown={diffShown}
+              count={changeCount}
+              readers={readersSee(wc.copy)}
+              liveData={(a.data_mode ?? 'none') !== 'none'}
+              onToggle={() => setDiffShown((v) => !v)}
+              onStep={(dir) =>
+                frameRef.current?.contentWindow?.postMessage(
+                  { type: 'agnes-embed-diff-step', dir },
+                  '*',
+                )
+              }
+            />
+          }
         />
       ) : !trashed &&
         showing !== null &&

@@ -24,19 +24,33 @@ HOST = "hub.agnes.example.com"
 PREVIEW = "/api/artifacts/working-copies"
 
 
+class _WebEditor:
+    def __init__(self, features: dict[str, bool]) -> None:
+        self.features = features
+
+    def __setitem__(self, key: str, value: bool) -> None:
+        assert key == "web_editor"
+        self.features["artifact_web_editor"] = value
+        from app.instance_config import reset_cache
+
+        reset_cache()
+
+
 @pytest.fixture
 def env(state_backend, seeded_app_both, monkeypatch):
     _pg(state_backend)
-    from app import switches
+    from app.instance_config import load_instance_config, reset_cache
 
-    real = switches.switch_value
-    state = {"web_editor": True}
+    features = {name: True for name in ON}
+    base = dict(load_instance_config())
     monkeypatch.setattr(
-        switches,
-        "switch_value",
-        lambda name: state["web_editor"] if name == "artifact_web_editor" else True if name in ON else real(name),
+        "app.instance_config.load_instance_config",
+        lambda: {**base, "features": {**(base.get("features") or {}), **features}},
     )
-    return seeded_app_both["client"], _auth(seeded_app_both["analyst_token"]), state
+    reset_cache()
+    state = _WebEditor(features)
+    yield seeded_app_both["client"], _auth(seeded_app_both["analyst_token"]), state
+    reset_cache()
 
 
 def _artifact(c, tok) -> str:
@@ -95,32 +109,40 @@ def test_an_edit_on_a_markdown_page_lands_in_the_draft_and_publish_makes_the_ver
     assert gone.value.code == "working_copy_not_found"
 
 
-def test_undo_returns_to_the_text_before_the_edit_unless_the_draft_moved_on(env):
+def _type(c, tok, copy_id: str, text: str, expected: int):
+    return c.put(
+        f"/api/artifacts/working-copies/{copy_id}",
+        json={"markdown": text, "title": "Plan", "mode": "document", "expected_revision": expected},
+        headers=tok,
+    )
+
+
+def test_undo_returns_to_the_text_before_the_edit_and_never_erases_typing_done_after_it(env):
     c, tok, _ = env
     aid = _artifact(c, tok)
     url = f"/api/artifacts/{aid}"
     _edit(aid)
     copy = c.get(f"{url}/working-copy", headers=tok).json()
-    typed = c.put(
-        f"/api/artifacts/working-copies/{copy['id']}",
-        json={
-            "markdown": MARKDOWN.replace("12 percent", "14 percent") + "\nTyped by hand.\n",
-            "title": "Plan",
-            "mode": "document",
-            "expected_revision": 2,
-        },
-        headers=tok,
-    )
+    edited = MARKDOWN.replace("12 percent", "14 percent")
 
-    stale = c.post(f"{url}/working-copy/restore", json={"revision": 1, "expected_revision": 2}, headers=tok)
-    undone = c.post(f"{url}/working-copy/restore", json={"revision": 1, "expected_revision": 3}, headers=tok)
+    undone = c.post(f"{url}/working-copy/restore", json={"revision": 1, "expected_revision": 2}, headers=tok)
 
-    assert typed.status_code == 200, typed.text
-    assert (stale.status_code, stale.json()["detail"]["error"]) == (409, "working_copy_revision_mismatch")
     assert undone.status_code == 200, undone.text
     assert _copies().get(actor=OWNER, artifact_id=aid, content=True)["content"]["markdown"] == MARKDOWN
     assert copy["has_changes"] is True
     assert c.get(f"{url}/working-copy", headers=tok).json()["has_changes"] is False
+
+    again = _edit(aid, key="md-again")
+    assert again["working_copy_revision"] == 4
+    typed = _type(c, tok, copy["id"], edited + "\nTyped by hand.\n", 4)
+    stale = c.post(f"{url}/working-copy/restore", json={"revision": 3, "expected_revision": 4}, headers=tok)
+    refused = c.post(f"{url}/working-copy/restore", json={"revision": 3, "expected_revision": 5}, headers=tok)
+
+    assert typed.status_code == 200, typed.text
+    assert (stale.status_code, stale.json()["detail"]["error"]) == (409, "working_copy_revision_mismatch")
+    assert (refused.status_code, refused.json()["detail"]["error"]) == (409, "working_copy_changed_since")
+    kept = _copies().get(actor=OWNER, artifact_id=aid, content=True)["content"]["markdown"]
+    assert kept.endswith("Typed by hand.\n")
 
 
 def test_a_markdown_draft_needs_manage_access_and_belongs_to_its_owner(env):
@@ -198,3 +220,68 @@ def test_a_preview_with_an_earlier_revision_shows_the_removed_words(env, monkeyp
     assert "14 percent" in page.text and '"removed"' in page.text and "12" in page.text
     assert missing.status_code == 404
     assert reader.get(path).status_code == 404
+
+
+def _child_draft(copy_id: str, title: str = "Pending page") -> dict:
+    from src.repositories import artifact_working_copies_repo
+
+    return artifact_working_copies_repo().create_child(
+        working_copy_id=f"child-{title}".replace(" ", "-"),
+        owner_user_id="analyst1",
+        parent_working_copy_id=copy_id,
+        planned_page_id="ap_" + "a" * 32,
+        title=title,
+        markdown=f"# {title}\n",
+    )
+
+
+def test_an_edit_after_a_newer_version_keeps_the_page_drafts_under_the_draft(env):
+    from src.repositories import artifact_working_copies_repo
+
+    c, tok, _ = env
+    aid = _artifact(c, tok)
+    copy = c.post(PREVIEW, json={"artifact_id": aid}, headers=tok).json()
+    _child_draft(copy["id"])
+    newer = c.post(
+        f"/api/artifacts/{aid}/versions",
+        json={"markdown": MARKDOWN + "\nAdded later.\n", "base_version": 1},
+        headers=tok,
+    )
+    assert newer.status_code in (200, 201), newer.text
+
+    answer = _edit(aid, base=2)
+
+    repo = artifact_working_copies_repo()
+    assert answer["working_copy_revision"] >= 2
+    assert repo.count_children(copy["id"]) == 1
+    assert repo.get(copy["id"])["base_version"] == 2
+    assert "Added later" in _copies().get(actor=OWNER, artifact_id=aid, content=True)["content"]["markdown"]
+
+
+def test_publishing_from_the_panel_is_refused_while_page_drafts_are_pending(env):
+    c, tok, _ = env
+    aid = _artifact(c, tok)
+    _edit(aid)
+    copy = _copies().get(actor=OWNER, artifact_id=aid)
+    _child_draft(copy["id"])
+
+    with pytest.raises(ArtifactError) as refused:
+        _copies().publish(actor=OWNER, artifact_id=aid, expected_revision=2)
+
+    assert (refused.value.status, refused.value.code) == (409, "working_copy_has_pages")
+    assert _one("SELECT count(*) FROM artifact_versions WHERE artifact_id = :a AND state = 'live'", a=aid) == 1
+
+
+def test_publishing_from_the_editor_clears_the_edit_log(env):
+    from src.repositories import artifact_working_copies_repo
+
+    c, tok, _ = env
+    aid = _artifact(c, tok)
+    _edit(aid)
+    copy = _copies().get(actor=OWNER, artifact_id=aid)
+    assert len(copy["revisions"]) == 1
+
+    published = c.post(f"/api/artifacts/working-copies/{copy['id']}/publish", json={"revision": 2}, headers=tok)
+
+    assert published.status_code == 200, published.text
+    assert artifact_working_copies_repo().list_edits(copy["id"]) == []
