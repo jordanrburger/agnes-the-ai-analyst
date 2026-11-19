@@ -11,7 +11,6 @@ from src.issue_triage import (
     load_rubric,
     resolve_responder,
     triage_on,
-    withdraw_on,
 )
 from src.models.issue_triage import DEFAULT_RESPONDER_ID
 
@@ -82,7 +81,7 @@ def scope_for(user: Any, rubric: Rubric) -> ResponderScope | None:
         responder_ids=frozenset(ids),
         takes_unknown=takes_unknown,
         rubric_ids=frozenset(r.id for r in rubric.responders) | {DEFAULT_RESPONDER_ID},
-        takes_tracker=takes_unknown and withdraw_on(),
+        takes_tracker=takes_unknown,
     )
 
 

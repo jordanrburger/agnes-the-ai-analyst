@@ -323,6 +323,9 @@ class ArtifactGuestsPgRepository:
                 from src.repositories.artifact_reader_drafts_pg import ArtifactReaderDraftsPgRepository
 
                 ArtifactReaderDraftsPgRepository.delete_reader_in(conn, "g", guest_id)
+                from src.repositories.artifact_response_receipts_pg import ArtifactResponseReceiptsPgRepository
+
+                ArtifactResponseReceiptsPgRepository.delete_reader_in(conn, "g", guest_id)
             return row
 
     def create_challenge(

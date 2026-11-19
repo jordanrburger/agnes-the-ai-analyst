@@ -231,7 +231,7 @@ def test_chat_without_key_warns_and_chat_off_does_not(seeded_app, quiet, monkeyp
 
 
 _OPENAI = {"provider": "openai", "models": ["gpt-5-mini"]}
-_CLAUDE_FREE = ("ai_settings_redesign", "copilot_model_providers", "llm_model_routing", "inprocess_llm_runtime")
+_CLAUDE_FREE = ("ai_settings_redesign", "llm_model_routing", "inprocess_llm_runtime")
 
 
 @pytest.mark.parametrize(
@@ -997,7 +997,7 @@ _COPILOT_CHAT = {
         ),
         pytest.param(
             {"ai": {"providers": {"router": _ROUTER}}, "chat": {"llm": {"provider": "vertex"}, **_COPILOT_CHAT}},
-            {"routing": True, "copilot_switch": True, "chat_on": True, "engine": "copilot", "chat_keyless": True},
+            {"routing": True, "chat_on": True, "engine": "copilot", "chat_keyless": True},
             [
                 ("main", "anthropic", "missing", ["Agnes's own AI calls"]),
                 ("named:router", "openai_compat", "unknown", ["Model for chat"]),
@@ -1083,7 +1083,7 @@ def test_chat_can_follow_the_main_provider_only_when_it_can_run_chat(
 
 
 _CLAUDE = [("claude-haiku-5-5", None), ("claude-sonnet-5-5", None), ("claude-opus-5-5", None)]
-_ON = {"routing": True, "copilot_switch": True, "runtime": True, "chat_on": True, "engine": "copilot"}
+_ON = {"routing": True, "runtime": True, "chat_on": True, "engine": "copilot"}
 _MIXED = {
     "router": _ROUTER,
     "oai": {"provider": "openai", "models": ["gpt-5-mini"]},
@@ -1099,13 +1099,6 @@ _MIXED = {
         pytest.param("claude-code", {"router": _ROUTER}, {}, None, id="claude-code-sets-no-models"),
         pytest.param("copilot", {}, {}, _CLAUDE, id="copilot-claude-only"),
         pytest.param("copilot", {"router": _ROUTER}, {}, [*_CLAUDE, ("open-large", None)], id="all-switches-on"),
-        pytest.param(
-            "copilot",
-            {"router": _ROUTER},
-            {"copilot_switch": False, "routing": False},
-            [*_CLAUDE, ("open-large", "providers_off")],
-            id="named-model-needs-both-switches",
-        ),
         pytest.param(
             "copilot",
             {"router": _ROUTER},

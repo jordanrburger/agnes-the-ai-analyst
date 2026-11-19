@@ -167,18 +167,10 @@ body:has(.view-as-banner) .viewer-page {
   padding-top: var(--space-2);
 }
 
-.viewer-page__stage[data-presenting='full'] {
+.viewer-page__stage[data-presenting] {
   position: fixed;
   inset: 0;
   z-index: 80;
-}
-
-.viewer-page__stage[data-presenting='inline'] {
-  position: relative;
-}
-
-.viewer-page__stage[data-presenting='inline'] .viewer-page__present-hint {
-  position: absolute;
 }
 
 .viewer-page__stage[data-presenting]:focus {

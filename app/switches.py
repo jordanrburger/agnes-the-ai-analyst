@@ -452,8 +452,7 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             'The shipped workspace prompt gains an "Answer card" section: an answer with one headline number '
             "declares it in its sources block as kpi, period, compare and filter lines, and the chat returns the "
-            "parsed card with the message's sources, which the web chat, Teams and Slack (with slack_rich_replies "
-            "also on) draw as a number tile. "
+            "parsed card with the message's sources, which the web chat, Teams and Slack draw as a number tile. "
             "Off: the section is left out and no card is returned."
         ),
     ),
@@ -833,26 +832,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="admin_queue_skips_linked_reports",
-        purpose="rollout",
-        issue=5736,
-        introduced="2026-10-27",
-        config_keys=("features", "admin_queue_skips_linked_reports"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "An issue report that reached the support tracker no longer waits in the admins' Needs you: it gets "
-            "no admin item, an item already open for it is marked handled with 'Sent to the support tracker', "
-            "and the /admin count leaves it out. Clearing its tracker link while it is open brings it back as "
-            "new, which is also how a report with a stale link returns. It stays listed on /admin/issues. Off: "
-            "every report that is not resolved waits for the admins, as before."
-        ),
-    ),
-    Switch(
         name="keboola_precision_notice",
         purpose="rollout",
         issue=5723,
@@ -872,45 +851,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="issue_reply_follow_up",
-        purpose="rollout",
-        issue=5629,
-        introduced="2026-10-26",
-        config_keys=("features", "issue_reply_follow_up"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "A reply on an issue report whose support ticket was closed for good opens a follow-up "
-            "ticket: the reply is stored, the outbound sender asks the support intake to move the "
-            "report (op rebind) before delivering it, and the earlier key shows as 'follows <key>'. "
-            "Needs a support intake that answers op rebind. Off: such a report refuses replies with "
-            "409 replies_closed, as before."
-        ),
-    ),
-    Switch(
-        name="support_pull_inbound",
-        purpose="rollout",
-        issue=7392,
-        introduced="2026-11-13",
-        config_keys=("features", "support_pull_inbound"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Lets support.inbound be set to pull: an instance the support tracker cannot reach asks it for "
-            "changes every support.pull_interval seconds (op changes) and applies them the way POST "
-            "/api/support/changes does, so the mirror works both ways with no inbound route. Needs a support "
-            "intake that answers op changes. Off: support.inbound is read as push, as before."
-        ),
-    ),
-    Switch(
         name="support_inbound",
         purpose="config",
         config_keys=("support", "inbound"),
@@ -925,7 +865,7 @@ SWITCHES: tuple[Switch, ...] = (
             "How support tracker changes reach this instance. push: the tracker calls POST "
             "/api/support/changes, authenticated with the push secret. pull: this instance asks the tracker "
             "for them every support.pull_interval seconds with the intake secret, and needs no push secret "
-            "or inbound route. pull takes effect only while the support_pull_inbound switch is on."
+            "or inbound route."
         ),
     ),
     Switch(
@@ -995,59 +935,10 @@ SWITCHES: tuple[Switch, ...] = (
             "them without being an admin, and gets a Needs you item when one is assigned to the group. A "
             "reassign names another responder and a reason, is refused when the report changed since it was "
             "read, and sends a report reassigned to the support tracker there; moving a report the support "
-            "tracker already holds is refused. A resolve is refused the same way when the report changed since "
+            "tracker holds elsewhere withdraws it. A resolve is refused the same way when the report changed since "
             "it was read. The responder history, with each resolve and reopen and the name of whoever declined "
             "a report in the support tracker, is shown to responders and admins only. "
             "Off, or with issue triage or its rubric off: only admins work other people's reports, as before. "
-            "Live, read on every call."
-        ),
-    ),
-    Switch(
-        name="issue_withdraw",
-        purpose="rollout",
-        issue=6136,
-        introduced="2026-10-31",
-        config_keys=("features", "issue_withdraw"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Withdraw an issue report from the support tracker, with issue responders on: reassigning a report "
-            "the support tracker holds on a ticket to a group or the coordinators releases the ticket's key at "
-            "once (nothing more is sent to it, and its later changes apply nothing), tells the support intake to "
-            "close the ticket as withdrawn (op withdraw, retried until it answers), and clears the report's link "
-            "on the answer. The coordinators also respond to the reports the support tracker holds: they see "
-            "them under Assigned to my teams, read and reply to them as an admin does, and can withdraw them. "
-            "Needs a support intake that answers op withdraw. Off: such a move is refused with "
-            "withdraw_not_available, as before. A withdraw already recorded is still sent and held. Live, read "
-            "on every call."
-        ),
-    ),
-    Switch(
-        name="issue_relink",
-        purpose="rollout",
-        issue=6157,
-        introduced="2026-10-31",
-        config_keys=("features", "issue_relink"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Send an issue report that left the support tracker back to it, with issue responders on: "
-            "reassigning a report support declined, or one withdrawn here, to the support tracker lifts the "
-            "release of its key in the same move (no new ticket is filed meanwhile), tells the support intake to "
-            "take the report again (op rebind naming the released key, retried until it answers), and links the "
-            "report to the key the intake answers, so held replies and files flow there. Support reopens its "
-            "ticket, or opens a follow-up. A withdraw still being sent refuses the move with withdraw_pending. "
-            "Needs a support intake that takes relinks (reopens a declined ticket and files a follow-up for a "
-            "withdrawn one on op rebind): turn it on only once it does. Off: such a move is refused with "
-            "declined_by_support or withdrawn_from_support, as before. A relink already recorded is still sent. "
             "Live, read on every call."
         ),
     ),
@@ -1138,8 +1029,7 @@ SWITCHES: tuple[Switch, ...] = (
             "original. Its reporter and participants join the original as participants, up to the original's 20 "
             "(whoever would pass the limit, or cannot see the original, is left out and listed in the original's "
             "participant history). A duplicate the support tracker holds on a ticket is withdrawn from it (op "
-            "withdraw naming the original), which needs issue withdraw on: with it off, marking such a report is "
-            "refused with withdraw_not_available. The mark, its reason and the merge are shown to responders and "
+            "withdraw naming the original). The mark, its reason and the merge are shown to responders and "
             "admins only. Off: the action is gone and its route answers 404; reports already marked stay resolved "
             "and keep refusing replies, and a withdraw already recorded is still sent. Live, read on every call."
         ),
@@ -1680,58 +1570,6 @@ SWITCHES: tuple[Switch, ...] = (
             "durable agent jobs and run cancellation. Those switches remain independent; "
             "this rollout does not override them. Off: no new Copilot model dispatch or background work. "
             "Enable only after every gateway and worker runs the compatible release."
-        ),
-    ),
-    Switch(
-        name="copilot_model_providers",
-        purpose="rollout",
-        issue=7074,
-        introduced="2026-11-10",
-        config_keys=("features", "copilot_model_providers"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Copilot conversations on a named provider's models. On, together with `llm_model_routing`, an agent "
-            "on the Copilot chat engine that pins a model an `openai_compat` or `openai` named provider lists in "
-            "`ai.providers` runs its conversations on that provider: the broker sends each call to the "
-            "provider's `base_url`, or to OpenAI for an `openai` provider (which also needs "
-            "`inprocess_llm_runtime`), with the provider's own key from the vault, or to Vertex AI with the "
-            "server's Google credentials for a `vertex` provider's models that are not Claude, checks the agent's "
-            "budgets and "
-            "records the call in `llm_calls` under the provider's name. A provider's optional `reasoning_effort` "
-            "(low, medium or high) is sent with every call; without it the model is sent no reasoning effort. "
-            "The same holds for every conversation with no pinned model once `chat.copilot.conversation.model` "
-            "or `chat.copilot.work.model` names such a model. "
-            "The three automatic model tiers (`chat.copilot.routing`) take such models too, all three from named "
-            "providers that speak one wire. Fast replies and background runs stay on Claude. Off: the Copilot engine "
-            "accepts Claude models only, and a call for a named provider's model is refused without contacting "
-            "the provider. Needs the sandbox image of the same release. Read on every call."
-        ),
-    ),
-    Switch(
-        name="copilot_model_choice",
-        purpose="rollout",
-        issue=7205,
-        introduced="2026-11-11",
-        config_keys=("features", "copilot_model_choice"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "A person's model choice for a Copilot conversation. On, a web conversation on the Copilot chat "
-            "engine whose agent pins no model can be held to one of the models `chat.copilot.choice.models` "
-            "lists: `PUT /api/chat/sessions/{chat_id}/model` sets or clears the choice, `POST /api/chat/sessions` "
-            "takes it on creation, and `GET /api/chat/models` lists what may be chosen. A conversation with a "
-            "chosen model runs on it as one fixed model, like an agent that pins it, and the broker refuses its "
-            "model calls for any other model. A change is refused while a reply is in progress. Off: no model "
-            "can be chosen and a stored choice is ignored. Read on every call."
         ),
     ),
     Switch(
@@ -3533,26 +3371,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="teams_bot",
-        purpose="rollout",
-        issue=686,
-        introduced="2026-11-08",
-        config_keys=("teams", "enabled"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Microsoft Teams bot: the Teams card in the integrations settings, where an admin "
-            "stores the bot's app password and copies its messaging endpoint, and the Teams app ID, tenant ID "
-            "and app type settings, and the messaging endpoint. A person who has not linked their Teams account gets a "
-            "one-time link; a linked person chats with Agnes in a 1:1 Teams chat. Off: the Teams endpoints answer 404 "
-            "and the Teams card is hidden. Read on every request."
-        ),
-    ),
-    Switch(
         name="google_chat_notifications",
         purpose="rollout",
         issue=7341,
@@ -3847,6 +3665,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="extraction_facts_canonical_id_prefix",
+        purpose="rollout",
+        introduced="2026-11-18",
+        issue=7756,
+        config_keys=("extraction", "facts", "canonical_id_prefix_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Fact extraction keeps a node whose id prefix spells its ontology type with other separators or "
+            "case, such as product-category:rain-shell for a product_category node. The id is rewritten to "
+            "the type's spelling before the off-ontology check, the reply's relationships to it follow, and "
+            "the run report counts them as facts_ids_canonicalised. A node whose type is not in the ontology, "
+            "or whose prefix is another word, is still dropped. Off: such a node and its relationships are "
+            "dropped as off-ontology."
+        ),
+    ),
+    Switch(
         name="extraction_facts_table_relationships",
         purpose="rollout",
         introduced="2026-11-12",
@@ -3910,6 +3749,27 @@ SWITCHES: tuple[Switch, ...] = (
             "extraction.facts.table_reask_max_per_run per pass; the run report counts table_parts_reasked and "
             "table_reasks_capped. Needs extraction_facts_table_parts. Off: only a part whose rows yield no fact "
             "is asked again."
+        ),
+    ),
+    Switch(
+        name="extraction_facts_attribute_detail",
+        purpose="rollout",
+        introduced="2026-11-18",
+        issue=7751,
+        config_keys=("extraction", "facts", "attribute_detail_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Fact extraction shows the model every attribute of an entity type on its own line, with its type, "
+            "its allowed values and its description, the same in the ontology builder's dry run. An attribute "
+            "that names a list under the ontology's controlled_vocabularies shows that list's values, and the "
+            "list leaves the conventions block. Values outside an attribute's allowed values are kept and "
+            "counted per attribute as facts_off_vocabulary in the run report. Changes the prompt fingerprint. "
+            "Off: attributes are listed by name only and nothing is counted."
         ),
     ),
     Switch(
@@ -5222,30 +5082,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="artifact_reader_parameters",
-        purpose="rollout",
-        issue=5400,
-        introduced="2026-10-26",
-        config_keys=("features", "artifact_reader_parameters"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "A SQL entry in an artifact's queries.json may declare typed parameters (`parameters`, the certified "
-            'query format, with relative date defaults and bounds such as `today` or `{"days_ago": 30}`) and use '
-            "them as `$name` placeholders. The published snapshot binds the defaults, and a reader picks other "
-            "values, such as a From/To range in `<agnes-time-filter>`, which re-runs the entry as a filtered run "
-            "under the reader's own access in viewer mode or the artifact's data identity in shared mode, with the "
-            "filtered-run cache, in-flight lease and budgets. "
-            "Off: publishing an entry with `parameters` answers `422 feature_disabled`, existing entries still "
-            "render with their defaults, a run with reader parameters answers `404 feature_disabled` and the "
-            "data manifest leaves the parameters out, so the time filter hides."
-        ),
-    ),
-    Switch(
         name="artifact_mcp_live_data",
         purpose="rollout",
         issue=2982,
@@ -6017,31 +5853,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="chat_llm_gateway",
-        purpose="rollout",
-        issue=5973,
-        introduced="2026-11-06",
-        config_keys=("features", "chat_llm_gateway_enabled"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Chat through an LLM gateway the instance's owner runs. On, `chat.llm.provider: gateway` sends every "
-            "chat completion and token count to the Anthropic-compatible address in `chat.llm.gateway.base_url`, "
-            "whose host must be on `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, with the gateway's own key from the vault "
-            "(`agnes admin ai-key set --chat-gateway`). Chat titles and the other calls that use the chat "
-            "credentials go there too, and nothing goes to Anthropic directly. Saving a gateway host the instance "
-            "does not use yet needs an acknowledgement. It replaces `LLM_DISPATCHER_URL`, which logs a deprecation "
-            "warning. Off: `chat.llm.provider: gateway` cannot be saved, the gateway key routes answer 404, and a "
-            "gateway already set is refused from the next call (the next turn on the tools runtime) instead of "
-            "falling back to Anthropic. Changing "
-            "`chat.llm.provider` needs a restart; this switch, the gateway address and its key are read on every call."
-        ),
-    ),
-    Switch(
         name="session_projection_incremental",
         purpose="rollout",
         issue=5359,
@@ -6737,26 +6548,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="slack_rich_replies",
-        purpose="rollout",
-        issue=6814,
-        introduced="2026-11-07",
-        config_keys=("features", "slack_rich_replies"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Agnes answers in Slack as native cards: headings, label and value fields, a searchable data table, "
-            "charts as images (Slack's own charts while the reply is written or without the files:write scope) and "
-            "the suggested next steps as buttons that send the step as the next message. The reply appears as the "
-            "agent writes it and is updated in place, and the card keeps only the final answer. Off: a reply is "
-            "posted once, as plain text. Read on every reply."
-        ),
-    ),
-    Switch(
         name="mcp_display_names",
         purpose="rollout",
         issue=6907,
@@ -6984,8 +6775,7 @@ SWITCHES: tuple[Switch, ...] = (
             "`ai.base_url`, `ai.vertex.project_id`, `ai.vertex.region` and `ai.providers` fields. "
             "Under the list, the model `ai.model` reads as the model for Agnes's own work, and on the Copilot chat "
             "engine the chat models move there from the Server area as pickers (`chat.copilot.conversation`, `work` "
-            "and `routing.*` models and efforts, `chat.copilot.choice.models`, the `copilot_model_providers` and "
-            "`copilot_model_choice` switches), offering only the models chat can run and showing the others "
+            "and `routing.*` models and efforts, `chat.copilot.choice.models`), offering only the models chat can run and showing the others "
             "disabled with the switch to turn on; on the other engines one line says where chat's model is set. "
             "The area's summary names what Agnes's own work and chat run on. "
             "The list also lets chat use the main provider: **Use the main provider** saves `chat.llm.provider: "
@@ -7126,32 +6916,6 @@ SWITCHES: tuple[Switch, ...] = (
             "per identity. Off: the page "
             "lists the identities without actions or suggestions and no notification is sent. Postgres only. "
             "Read on every request and run."
-        ),
-    ),
-    Switch(
-        name="vertex_request_labels",
-        purpose="rollout",
-        issue=7621,
-        introduced="2026-11-17",
-        config_keys=("features", "vertex_request_labels"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="operations",
-        editable=True,
-        description=(
-            "Vertex billing labels: every Claude call to Vertex AI, from the chat broker and from server-side "
-            "clients, carries the X-Vertex-AI-Labels header with agnes_instance (instance.slug, else "
-            "product_events.instance_slug, else the host of server.public_url), agnes_workload when the call has a "
-            "workload, agnes_hostname (the host of server.public_url), gcp_project_id and gcp_project_number (read "
-            "once from the GCE metadata server; left out where there is none), and the static labels in "
-            "ai.vertex.request_labels, plus one x-goog-agent-platform-observability-label-<key> header "
-            "per label for Vertex's inference request log; Gemini calls through the Vertex SDK carry the labels in the "
-            "request body, so the Cloud Billing export splits one Vertex project's spend per instance. Chat "
-            "models on Vertex's OpenAI-compatible endpoint stay unlabelled. A label that breaks Vertex's rules is "
-            "cleaned or dropped, never sent. Off: no label is added. The broker drops a sandbox's own "
-            "X-Vertex-AI-Labels header either way. Read on every call."
         ),
     ),
     Switch(

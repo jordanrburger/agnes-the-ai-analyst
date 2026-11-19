@@ -1047,11 +1047,11 @@ cost evidence as partial or unavailable instead of replacing it with zero.
 ### Vertex billing labels
 
 The ledger prices calls from token counts; Google's own bill is the other half.
-With the `vertex_request_labels` switch on, every Claude call an instance
+Every Claude call an instance
 sends to Vertex AI carries the `X-Vertex-AI-Labels` header (base64 of a JSON
 object, the only form Vertex accepts for Anthropic models on `rawPredict` and
 `streamRawPredict`; a `labels` field in the body is rejected), and every
-Gemini call through `genai.Client(vertexai=True)` carries the same labels in
+Gemini generation call through `genai.Client(vertexai=True)` carries the same labels in
 the request body, resolved per request inside the call's workload context. Vertex copies them into the `labels` column of the Cloud
 Billing export, so one Vertex project shared by several instances can still be
 split per instance:
@@ -1068,7 +1068,7 @@ split per instance:
 The five labels above the last row come first and are never cut by the
 32-label limit; the static labels fill what is left, in key order. The
 metadata server is asked once per process, in the background at startup when
-the switch is on or on the first labelled call otherwise, with a one-second
+`ai.provider` or `chat.llm.provider` is `vertex` or on the first labelled call otherwise, with a one-second
 timeout and no proxy. An answer without the `Metadata-Flavor: Google` header,
 longer than 256 bytes, or not shaped like a project id or a project number is
 treated as no answer. The result is kept for the life of the process,
@@ -1081,11 +1081,14 @@ Vertex's rules (lowercase ASCII letters, digits, `_` and `-`, at most 63
 characters, a key starting with a letter, at most 32 labels): a character
 outside them becomes `-` (`_` in a key), and a label left with no valid key or
 value is dropped, because Vertex answers an invalid header with a 400 that
-would fail the call. The switch and the map are read on every call, so turning
-labels on or changing a value in Instance settings or through the
+would fail the call. Labels are sent on every instance and no setting turns
+them off; a `features.vertex_request_labels` value left over from the release
+that gated them is ignored. Building the labels never fails a call and never waits for the network:
+it reads only configuration (as every call does) and the cached metadata
+answer, and an error there is logged and the call goes out without labels. The map is read on every call, so changing a value in Instance settings or through the
 server-config API (the writable overlay) needs no restart; an edit to the
 static `instance.yaml` base takes effect on the next reload or restart. The broker drops a header of
-that name sent by a sandbox whether or not the switch is on, so a label always
+that name sent by a sandbox, so a label always
 comes from the instance.
 
 Before several instances share one Vertex project, give each an explicit
@@ -1095,8 +1098,8 @@ the host fallback is sanitised, so two hosts that differ only in `.` versus
 
 The same labels also go out as one
 `x-goog-agent-platform-observability-label-<key>: <value>` header each, on
-the same Claude calls (broker and server-side clients), under the same switch
-and the same sanitising. Billing labels never reach the inference request
+the same Claude calls (broker and server-side clients), under the same
+sanitising. Billing labels never reach the inference request
 metadata log and observability headers never reach billing; with that log
 turned on for the Vertex project (`inferenceEventLoggingConfig`), each
 Claude request's token usage appears per `agnes_instance` and
@@ -1116,7 +1119,17 @@ Google does not bill and whose config pydantic-ai builds without labels), the
 OpenAI-compatible Vertex endpoint
 (`.../endpoints/openapi`, used for non-Claude chat models on a named Vertex
 provider through `app/api/broker_openai.py`), for which Google documents no
-label support, and anything not on Vertex.
+label support, and anything not on Vertex. The labels travel with the
+Vertex client: where the operator's `ANTHROPIC_VERTEX_BASE_URL` environment
+variable points a server-side Claude client at another endpoint (a private
+Vertex endpoint or a proxy in front of Vertex; a multi-region `eu` or `us`
+client pins Google's endpoint and ignores it, except the clients built by
+`src/llm_client_select.py` and the chat readiness probe, which leave the
+endpoint to the SDK), that endpoint receives the label headers along with the
+request. The Gemini client follows the Google SDK's `GOOGLE_VERTEX_BASE_URL`
+in the same way: an endpoint named there receives the labels in the request
+body. A redirect from such an endpoint to another host carries the Claude
+label headers there.
 
 `tests/test_llm_vertex_labels.py` is a tripwire for ordinary new call sites: it
 fails when a file outside the shared factory (`connectors/llm/vertex_provider.py`)

@@ -7,7 +7,6 @@ from urllib.parse import urlparse
 logger = logging.getLogger(__name__)
 
 PROVIDER = "gateway"
-SWITCH = "chat_llm_gateway"
 KEY_SECRET = "chat/llm_gateway/api_key"
 BASE_URL_FIELD = "chat.llm.gateway.base_url"
 PROVIDER_FIELD = "chat.llm.gateway.provider"
@@ -26,16 +25,6 @@ class ChatGateway:
     base_url: str
     api_key: str
     provider: str = ""
-
-
-def gateway_enabled() -> bool:
-    try:
-        from app.switches import switch_value
-
-        return bool(switch_value(SWITCH))
-    except Exception:
-        logger.warning("could not read the %s switch, treating it as off", SWITCH, exc_info=True)
-        return False
 
 
 def configured_base_url(llm: object = None) -> str:
@@ -134,11 +123,6 @@ def _read_key(name: str = "") -> str:
 
 
 def resolve() -> ChatGateway:
-    if not gateway_enabled():
-        raise ChatGatewayUnavailable(
-            "chat_llm_gateway_disabled",
-            f"chat.llm.provider is {PROVIDER} but the {SWITCH} switch is off",
-        )
     name = configured_provider()
     if name:
         base_url = named_gateway_url(name)
@@ -181,7 +165,6 @@ def readiness() -> dict[str, bool]:
         base_url = configured_base_url()
         field = BASE_URL_FIELD
     return {
-        "switch": gateway_enabled(),
         "base_url": base_url_problem(base_url, field) is None and host_allowed(base_url),
         "key": key_set(name),
     }

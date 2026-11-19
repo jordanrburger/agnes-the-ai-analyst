@@ -2395,6 +2395,7 @@ def render_respond_page(
     reader_name: str,
     audience: str,
     max_bytes: int,
+    reader: str = "",
 ) -> str:
     safe_id = html.escape(share_id, quote=True)
     if state == "ready":
@@ -2411,7 +2412,7 @@ def render_respond_page(
         actions = '<button type="button" class="btn" id="rs-cancel">Close</button>'
     max_bytes_text = str(int(max_bytes))
     body = f"""<div class="rs" id="rs-root" data-state="{html.escape(state, quote=True)}" data-share="{safe_id}"
-  data-max-bytes="{html.escape(max_bytes_text, quote=True)}">
+  data-max-bytes="{html.escape(max_bytes_text, quote=True)}"{_html_attr("data-reader", reader) if reader else ""}>
 <div class="rule">answer to {html.escape(title)}</div>
 <h1>Send your answer</h1>
 <p id="rs-lead">{lead}</p>

@@ -1355,11 +1355,10 @@ def gateway_chat_config(broker_app, e2e_env, monkeypatch):
     from app.secrets_vault import _reset_ephemeral_key_for_tests
     from src.repositories import system_secrets_repo
 
-    def seed(*, switch: bool = True) -> None:
+    def seed() -> None:
         (e2e_env["data_dir"] / "state" / "instance.yaml").write_text(
             yaml.dump(
                 {
-                    "features": {"chat_llm_gateway_enabled": switch},
                     "chat": {
                         "llm": {"provider": "gateway", "gateway": {"base_url": "http://gw.internal:4000/anthropic/"}}
                     },
@@ -1401,10 +1400,6 @@ def test_gateway_serves_every_messages_subpath_with_its_own_key(broker_app, gate
 def test_gateway_refuses_other_paths_and_never_falls_back_to_anthropic(broker_app, monkeypatch, gateway_chat_config):
     r = _post_broker_anthropic(broker_app, "/key/generate", "chat_gw_admin")
     assert (r.status_code, r.json()["detail"]["code"]) == (404, "gateway_path_not_supported")
-    gateway_chat_config(switch=False)
-    r = _post_broker_anthropic(broker_app, "/v1/messages", "chat_gw_off")
-    assert (r.status_code, r.json()["detail"]["code"]) == (503, "chat_llm_gateway_disabled")
-    gateway_chat_config(switch=True)
     monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "other.internal")
     r = _post_broker_anthropic(broker_app, "/v1/messages", "chat_gw_host")
     assert (r.status_code, r.json()["detail"]["code"]) == (503, "chat_llm_gateway_host_not_allowed")

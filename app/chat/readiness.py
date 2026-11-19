@@ -180,9 +180,8 @@ def _gateway_secrets(llm_provider: str, enabled: bool) -> dict:
 
     needed = enabled and llm_provider == PROVIDER
     shown = llm_provider == PROVIDER or saved_provider() == PROVIDER
-    state = readiness() if shown else {"switch": False, "base_url": False, "key": False}
+    state = readiness() if shown else {"base_url": False, "key": False}
     return {
-        "chat_llm_gateway_switch": {"set": state["switch"], "required": needed},
         "chat_gateway_base_url": {"set": state["base_url"], "required": needed},
         "chat_gateway_api_key": {"set": state["key"], "required": needed},
     }

@@ -1,6 +1,6 @@
 import { ButtonInline } from '@keboola/design'
-import { useId, useLayoutEffect, useRef, useState } from 'react'
-import { lineDiff } from './lineDiff'
+import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { inlineDiff, lineDiff } from './lineDiff'
 
 export interface CodeBlockProps {
   code: string
@@ -22,14 +22,27 @@ function DiffCode({
   after: string
   tooLarge: string
 }) {
-  const lines = lineDiff(before, after)
-  if (!lines) return <code>{tooLarge}</code>
+  const rows = useMemo(() => {
+    const lines = lineDiff(before, after)
+    return lines ? inlineDiff(lines) : null
+  }, [before, after])
+  if (!rows) return <code>{tooLarge}</code>
   return (
     <code>
-      {lines.map((line, n) => (
+      {rows.map((line, n) => (
         <span key={n} className="pattern-code__line" data-diff={line.kind}>
           {MARK[line.kind]}
-          {line.text}
+          {line.parts
+            ? line.parts.map((part, i) =>
+                part.kind === 'same' ? (
+                  part.text
+                ) : (
+                  <span key={i} className="pattern-code__word">
+                    {part.text}
+                  </span>
+                ),
+              )
+            : line.text}
           {line.kind === 'added' ? (
             <span className="tw:sr-only"> (added)</span>
           ) : line.kind === 'removed' ? (
