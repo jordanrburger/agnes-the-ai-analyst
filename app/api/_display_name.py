@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from fastapi import HTTPException
 
+from src.plain_text import is_plain_text
+
 DISPLAY_NAME_MAX_LEN = 120
 
 
@@ -13,5 +15,10 @@ def normalize_display_name(raw: str) -> str:
         raise HTTPException(
             status_code=422,
             detail=f"Display name cannot be longer than {DISPLAY_NAME_MAX_LEN} characters",
+        )
+    if not is_plain_text(raw):
+        raise HTTPException(
+            status_code=422,
+            detail="Display name must be plain text: no line breaks, tabs, control or invisible formatting characters",
         )
     return name

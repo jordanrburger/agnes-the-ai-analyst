@@ -194,6 +194,18 @@ def test_token_requires_selected_modes(mgmt_client, default_agent_id, selected_a
     assert r.status_code == 200 and r.json()["token"].startswith("eyJ")
 
 
+def test_agent_token_name_is_bounded_plain_text_and_not_blank(mgmt_client, selected_agent_id):
+    url = f"/api/v1/agents/{selected_agent_id}/tokens"
+    refused = {name: mgmt_client.post(url, json={"name": name}) for name in ("x" * 201, "ci\u202erepo", "a\nb", "\t")}
+    blank = mgmt_client.post(url, json={"name": "\u200d "})
+    accepted = mgmt_client.post(url, json={"name": "  ci \U0001f469\u200d\U0001f4bb  "})
+
+    assert {name: r.status_code for name, r in refused.items()} == dict.fromkeys(refused, 422)
+    assert {r.json()["detail"]["code"] for r in refused.values()} == {"invalid_name"}
+    assert blank.status_code == 400 and blank.json()["detail"]["code"] == "invalid_name"
+    assert accepted.status_code == 200 and accepted.json()["name"] == "ci \U0001f469\u200d\U0001f4bb"
+
+
 # ---------------------------------------------------------------------------
 # Create validation
 # ---------------------------------------------------------------------------
@@ -1031,9 +1043,7 @@ def _connector_token(mgmt_env, principal="owner"):
 
 def _sandbox_token(mgmt_env):
     owner = mgmt_env["owner"]
-    return create_access_token(
-        owner["id"], owner["email"], extra_claims={"scope": "chat", "chat_session_id": "sess-1"}
-    )
+    return create_access_token(owner["id"], owner["email"], extra_claims={"scope": "chat", "chat_session_id": "sess-1"})
 
 
 @pytest.mark.parametrize("mint", ["stack_pat", "connector"])

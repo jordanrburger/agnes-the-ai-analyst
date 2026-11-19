@@ -1330,7 +1330,8 @@ its own group grants and its own independently-revocable PATs, never an
 interactive session and never Admin-group-eligible.
 
 - `POST /api/admin/service-accounts` — create (`name`, `slug`); the row gets
-  a synthetic `<slug>@service.local` address. With `service_accounts_v2` on
+  a synthetic `<slug>@service.local` address. `name` is at most 120 characters
+  (the display name limit) of plain text, otherwise `422`; a blank name is `400`. With `service_accounts_v2` on
   it also takes `purpose` (at most 500 characters), `owner_group_id` (default
   the Admin group; Everyone is `422 owner_group_invalid`, an unknown
   id `404 group_not_found`) and `create_group` (default true: a `svc:<slug>`
@@ -2782,6 +2783,10 @@ the driver or catalog query fails — never an empty listing, which would read a
 Admin-only CRUD for named data-source connections. Enables multiple Keboola projects
 per Agnes instance. Each connection stores a `stack_url` and a vault-backed token.
 Tables in `table_registry` can be pinned to a specific connection via `connection_id`.
+A connection's `name`, on `POST` and on a `PUT` rename, is at most 200 characters of
+plain text (no line break, tab, control or invisible formatting character), otherwise
+`422` with a string `detail`; a blank name is `400`. Surrounding spaces are stripped.
+Names stored before this rule are listed as they are.
 `GET …/{connection_id}/tables` lists the project's buckets with nested tables (admin-UI
 discovery helper for the /admin/data-sources add-project wizard, #755).
 
@@ -9800,7 +9805,10 @@ value is `400`; the page takes the same two query parameters.
 `POST /cli/auth/exchange` with `{"code", "code_verifier", "name"}` trades the
 code for a 90-day personal access token and returns `{"token", "email",
 "expires_at", "token_id"}`. `token_id` is the token's id, so a client can
-revoke its own token with `DELETE /auth/tokens/{token_id}`.
+revoke its own token with `DELETE /auth/tokens/{token_id}`. `name` names the
+token: it is made plain text (control and invisible formatting characters
+dropped or turned into spaces), clipped to 80 characters, and `Agnes CLI` when
+nothing is left, so an odd hostname never fails the sign-in.
 
 ### `POST /auth/tokens` — personal access token
 
@@ -11248,7 +11256,7 @@ extras. `404 session_sensitivity_disabled` while the `session_sensitivity` switc
 
 - /api/me
 - /api/me/connections
-- /api/me/display-name
+- /api/me/display-name — `PATCH` sets the caller's display name: at most 120 characters of plain text (no line break, tab, control or invisible formatting character), otherwise `422`; `PATCH /api/users/{user_id}` holds an admin's `name` change, service accounts included, to the same rule.
 - /api/me/effective-access
 - /api/me/elevation
 - /api/me/external-identity
@@ -13648,7 +13656,7 @@ When an agent grant for a named group takes effect (an approved share request, a
 - /api/v1/agents/{agent_id}/panel
 - /api/v1/agents/{agent_id}/reach
 - /api/v1/agents/{agent_id}/scope
-- /api/v1/agents/{agent_id}/tokens
+- /api/v1/agents/{agent_id}/tokens — `POST` mints an agent PAT; `name` follows the rule of `POST /auth/tokens` (at most 200 characters of plain text, otherwise `422`; blank `400`), with `detail.code` `invalid_name`.
 
 ### `/api/v1/agent-builder/page-context` — what the agent builder page offers
 

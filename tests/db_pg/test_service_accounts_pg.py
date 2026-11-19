@@ -339,6 +339,12 @@ def _pg_admin_client(tmp_path, monkeypatch, pg_engine):
 
 def test_admin_creates_mints_and_uses_a_service_account_pat_over_rest(tmp_path, monkeypatch, pg_engine):
     client, admin_headers = _pg_admin_client(tmp_path, monkeypatch, pg_engine)
+    bad = {"x" * 121: 422, "ci\u202ebot": 422, "ci\nbot": 422, " \u200d ": 400}
+    refused = {
+        name: client.post("/api/admin/service-accounts", json={"name": name, "slug": "ci-bot"}, headers=admin_headers)
+        for name in bad
+    }
+    assert {name: r.status_code for name, r in refused.items()} == bad
 
     r = client.post("/api/admin/service-accounts", json={"name": "CI Bot", "slug": "ci-bot"}, headers=admin_headers)
     assert r.status_code == 201, r.text

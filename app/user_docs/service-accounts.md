@@ -18,7 +18,9 @@ set it up leaves.
 
 On [People](/admin/users), choose **+ New service account** and give it a
 name, a slug, a purpose and an owner group, or use the CLI (below). Its
-address becomes `<slug>@service.local`.
+address becomes `<slug>@service.local`. The name is plain text of at most
+120 characters: line breaks, tabs and invisible formatting characters are
+refused.
 
 {{ brand }} also creates a group named `svc:<slug>` with the account as its
 only member (untick **Create its own group** in the dialog, or `--no-group`
