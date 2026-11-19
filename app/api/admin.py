@@ -25671,7 +25671,7 @@ async def admin_delete_store_submission(
     # `app.api.store._purge_entity`, the same path the entity hard-delete
     # uses, so this route cannot leave the orphan votes, lint findings and
     # dangling sibling `entity_id` pointers it used to.
-    from app.api.store import _notify_submitter, _purge_entity
+    from app.api.store import _hold_entity_write_lock, _notify_submitter, _purge_entity
 
     subs = store_submissions_repo()
     sub = subs.get(submission_id)
@@ -25680,25 +25680,25 @@ async def admin_delete_store_submission(
 
     entity_id = sub.get("entity_id")
     if entity_id:
-        # One rule, shared with the nightly purge — see src/store_versions.py.
-        if not safe_to_remove_whole_item(
-            entity_id,
-            subs_repo=subs,
-            ents_repo=store_entities_repo(),
-            installs_repo=user_store_installs_repo(),
-        ):
-            raise HTTPException(
-                status_code=409,
-                detail={
-                    "code": "item_has_dependents",
-                    "hint": "Somebody depends on this item — it is published, "
-                    "installed, shared with a group, or has versions beyond this submission — so "
-                    "removing it is an item-level decision, not a queue action. "
-                    f"Do it from the item's own page (/marketplace/flea/{entity_id}), "
-                    "where the confirm covers every version and install.",
-                },
-            )
-        removed = _purge_entity(entity_id)
+        async with _hold_entity_write_lock(entity_id):
+            if not safe_to_remove_whole_item(
+                entity_id,
+                subs_repo=subs,
+                ents_repo=store_entities_repo(),
+                installs_repo=user_store_installs_repo(),
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": "item_has_dependents",
+                        "hint": "Somebody depends on this item — it is published, "
+                        "installed, shared with a group, or has versions beyond this submission — so "
+                        "removing it is an item-level decision, not a queue action. "
+                        f"Do it from the item's own page (/marketplace/flea/{entity_id}), "
+                        "where the confirm covers every version and install.",
+                    },
+                )
+            removed = await run_in_threadpool(_purge_entity, entity_id)
     else:
         subs.delete(submission_id)
         removed = {
