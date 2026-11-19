@@ -2463,6 +2463,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/memory/reach": "memory.items_browse",
     "GET /api/memory/open-questions": "memory.signals_browse",
     "GET /api/memory/open-questions/{question_id}": "memory.signals_browse",
+    "GET /api/memory/improvements": "memory.improvements_read",
     "GET /api/memory/curated-questions": "memory.signals_browse",
     "GET /api/memory/question-asks": "exempt:self",
     "GET /api/memory/question-asks/{ask_id}": "exempt:self",

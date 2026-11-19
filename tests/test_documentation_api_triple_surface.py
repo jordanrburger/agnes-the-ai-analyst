@@ -4719,6 +4719,10 @@ _EXEMPT: dict[str, str] = {
         "admin decides an open knowledge question in one step and tells the askers; CLI only "
         "(agnes admin memory questions decide), never MCP: an agent never curates (spec §7)"
     ),
+    "/api/memory/improvements": (
+        "admin reads what was improved in a period for release notes; CLI only (agnes admin memory improvements), "
+        "never MCP: an agent never curates (spec §7)"
+    ),
     "/api/memory/open-questions/{question_id}/split": (
         "admin splits an open knowledge question out of its group or undoes it; CLI only "
         "(agnes admin memory questions split), never MCP (spec §7)"

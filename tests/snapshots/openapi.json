@@ -74141,6 +74141,227 @@
         "title": "ImportExamplesResponse",
         "type": "object"
       },
+      "ImprovedDecisionOut": {
+        "properties": {
+          "confirmed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmed At"
+          },
+          "decided_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By Name"
+          },
+          "decision_id": {
+            "title": "Decision Id",
+            "type": "string"
+          },
+          "domain_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Domain Name"
+          },
+          "statement": {
+            "title": "Statement",
+            "type": "string"
+          },
+          "status": {
+            "description": "The decision's status now: `active`, `superseded` or `retired`.",
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "decision_id",
+          "title",
+          "statement",
+          "domain_name",
+          "decided_by_name",
+          "confirmed_at",
+          "status"
+        ],
+        "title": "ImprovedDecisionOut",
+        "type": "object"
+      },
+      "ImprovedItemOut": {
+        "properties": {
+          "decided_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "proposal_id": {
+            "title": "Proposal Id",
+            "type": "string"
+          },
+          "statement": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Statement"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          },
+          "target_kind": {
+            "title": "Target Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "proposal_id",
+          "target_kind",
+          "subject",
+          "statement",
+          "decided_at"
+        ],
+        "title": "ImprovedItemOut",
+        "type": "object"
+      },
+      "ImprovedQuestionOut": {
+        "properties": {
+          "closed_at": {
+            "title": "Closed At",
+            "type": "string"
+          },
+          "conversations": {
+            "title": "Conversations",
+            "type": "integer"
+          },
+          "decision_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Title"
+          },
+          "people": {
+            "title": "People",
+            "type": "integer"
+          },
+          "question_id": {
+            "title": "Question Id",
+            "type": "string"
+          },
+          "reopened": {
+            "default": false,
+            "description": "True when the question was asked again after this closure.",
+            "title": "Reopened",
+            "type": "boolean"
+          },
+          "status": {
+            "description": "`answered` or `decided`.",
+            "title": "Status",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question_id",
+          "subject",
+          "status",
+          "people",
+          "conversations",
+          "closed_at",
+          "decision_title"
+        ],
+        "title": "ImprovedQuestionOut",
+        "type": "object"
+      },
+      "ImprovementsOut": {
+        "properties": {
+          "decisions": {
+            "items": {
+              "$ref": "#/components/schemas/ImprovedDecisionOut"
+            },
+            "title": "Decisions",
+            "type": "array"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ImprovedItemOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "markdown": {
+            "title": "Markdown",
+            "type": "string"
+          },
+          "questions": {
+            "items": {
+              "$ref": "#/components/schemas/ImprovedQuestionOut"
+            },
+            "title": "Questions",
+            "type": "array"
+          },
+          "questions_not_listed": {
+            "title": "Questions Not Listed",
+            "type": "integer"
+          },
+          "since": {
+            "title": "Since",
+            "type": "string"
+          },
+          "until": {
+            "title": "Until",
+            "type": "string"
+          }
+        },
+        "required": [
+          "since",
+          "until",
+          "decisions",
+          "items",
+          "questions",
+          "questions_not_listed",
+          "markdown"
+        ],
+        "title": "ImprovementsOut",
+        "type": "object"
+      },
       "InboxStatus": {
         "properties": {
           "failed": {
@@ -251569,6 +251790,100 @@
           }
         },
         "summary": "Memory Impact",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/improvements": {
+      "get": {
+        "description": "The Improvement Summary: what was improved in a period, for release notes. Admin only.\n\nCompany decisions confirmed in the period, company-wide memory items and semantic-layer proposals approved in\nit (most supported first), and open knowledge questions answered or decided in it with how many people asked\n(most first). A question whose wording names a person, pay, health, a client or another sensitive subject is\ncounted in `questions_not_listed` instead of listed. At most 100 of each. `markdown` is the same summary ready\nto paste. Admins with transcript access only, like the open questions it lists. The period is at most 92 days (`422 period_too_long`, `422 empty_period`). `404 not_found` while\ndeciding in place (`memory_question_decide`) is off.",
+        "operationId": "get_memory_improvements_api_memory_improvements_get",
+        "parameters": [
+          {
+            "description": "Start of the period; defaults to seven days before `until`.",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Start of the period; defaults to seven days before `until`.",
+              "title": "Since"
+            }
+          },
+          {
+            "description": "End of the period, exclusive; defaults to now.",
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "End of the period, exclusive; defaults to now.",
+              "title": "Until"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImprovementsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Memory Improvements",
         "tags": [
           "memory"
         ]

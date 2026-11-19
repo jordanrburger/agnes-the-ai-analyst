@@ -9431,7 +9431,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": False,
             "hint": (
                 "Decide an open question in place: see who asked, draft an answer with Agnes, approve it as a memory "
-                "item, decision or metric note in one step, and notify the people who asked."
+                "item, decision or metric note in one step, notify the people who asked, and export the Improvement "
+                "Summary as Markdown."
             ),
         },
         "impact_honest_numbers": {

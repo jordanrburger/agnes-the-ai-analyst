@@ -8127,7 +8127,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Corporate memory",
         "tier": "advanced",
         "help": "Show who asked an open question, draft an answer with Agnes, approve it as a memory item, a decision "
-        "or a metric note in one step, and tell the people who asked.",
+        "or a metric note in one step, tell the people who asked, and export the Improvement Summary for a period.",
         "control": "toggle",
     },
     "corporate_memory_v2.impact_honest_numbers": {

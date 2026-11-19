@@ -11356,6 +11356,7 @@ answered meanwhile.
   deprecated name of `scope`, kept for one release; `disputed` is true while an
   open proposal contradicts the item). Empty while `corporate_memory_v2` is off.
 - /api/memory/impact
+- /api/memory/improvements
 - /api/memory/items
 - /api/memory/items/{item_id}
 - /api/memory/items/{item_id}/retire
@@ -11542,6 +11543,17 @@ the decision is recorded or linked on the request or confirmed later, leaving
 out the requester and voters, who already hear from the request. `409
 question_decided` for a closed group or one being decided at that moment.
 Audited as `memory.open_question_resolved`.
+`GET /api/memory/improvements` (`since`, `until`, ISO date or time; default
+the seven days before now, at most 92 days, `422 empty_period` or `422
+period_too_long`) returns `{since, until, decisions, items, questions,
+questions_not_listed, markdown}`: company decisions confirmed in the period,
+company-wide memory items and semantic-layer proposals approved in it, and
+groups answered or decided in it with how many people asked, at most 100 of
+each. A decision carries its `status` now and a group `reopened` when it was
+asked again after that closure; both stay listed. A group whose wording trips the open question sensitivity screen is
+counted in `questions_not_listed`, not listed. `markdown` is the same summary
+ready for release notes. Admins with transcript access only; audited as
+`memory.improvements_read`.
 `POST /api/memory/open-questions/merge` (`{"question_ids"}`, 2-200 ids) puts
 the groups of those questions into one stored group and returns it (`422
 nothing_to_merge` when the ids name fewer than two groups); a closed group

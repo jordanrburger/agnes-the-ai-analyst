@@ -780,3 +780,120 @@ def resolve_memory_open_question(
         notified=resolution.notified,
     )
 
+
+improvements_router = APIRouter(
+    prefix="/api/memory/improvements", tags=["memory"], dependencies=[Depends(require_transcript_access)]
+)
+
+
+class ImprovedDecisionOut(BaseModel):
+    decision_id: str
+    title: str
+    statement: str
+    domain_name: str | None
+    decided_by_name: str | None
+    confirmed_at: str | None
+    status: str = Field(..., description="The decision's status now: `active`, `superseded` or `retired`.")
+
+
+class ImprovedItemOut(BaseModel):
+    proposal_id: str
+    target_kind: str
+    subject: str
+    statement: str | None
+    decided_at: str | None
+
+
+class ImprovedQuestionOut(BaseModel):
+    question_id: str
+    subject: str
+    status: str = Field(..., description="`answered` or `decided`.")
+    people: int
+    conversations: int
+    closed_at: str
+    decision_title: str | None
+    reopened: bool = Field(False, description="True when the question was asked again after this closure.")
+
+
+class ImprovementsOut(BaseModel):
+    since: str
+    until: str
+    decisions: list[ImprovedDecisionOut]
+    items: list[ImprovedItemOut]
+    questions: list[ImprovedQuestionOut]
+    questions_not_listed: int
+    markdown: str
+
+
+@improvements_router.get("", response_model=ImprovementsOut)
+def get_memory_improvements(
+    since: datetime | None = Query(None, description="Start of the period; defaults to seven days before `until`."),
+    until: datetime | None = Query(None, description="End of the period, exclusive; defaults to now."),
+    user: dict = Depends(require_admin),
+    _person: dict = Depends(require_person_credential),
+) -> ImprovementsOut:
+    """The Improvement Summary: what was improved in a period, for release notes. Admin only.
+
+    Company decisions confirmed in the period, company-wide memory items and semantic-layer proposals approved in
+    it (most supported first), and open knowledge questions answered or decided in it with how many people asked
+    (most first). A question whose wording names a person, pay, health, a client or another sensitive subject is
+    counted in `questions_not_listed` instead of listed. At most 100 of each. `markdown` is the same summary ready
+    to paste. Admins with transcript access only, like the open questions it lists. The period is at most 92 days (`422 period_too_long`, `422 empty_period`). `404 not_found` while
+    deciding in place (`memory_question_decide`) is off.
+    """
+    from src.corporate_memory.improvements import PeriodError, improvements, period, to_markdown
+
+    _require_decide()
+    try:
+        start, end = period(since, until)
+    except PeriodError as exc:
+        raise HTTPException(status_code=422, detail={"error": exc.code}) from exc
+    found = improvements(start, end)
+    log_safe(
+        user_id=user["id"],
+        action="memory.improvements_read",
+        resource="memory_improvements",
+        params={"decisions": len(found.decisions), "items": len(found.items), "questions": len(found.questions)},
+        result="success",
+    )
+    return ImprovementsOut(
+        since=start.isoformat(),
+        until=end.isoformat(),
+        decisions=[
+            ImprovedDecisionOut(
+                decision_id=row["id"],
+                title=row["title"],
+                statement=row["statement"],
+                domain_name=row.get("domain_name"),
+                decided_by_name=row.get("decided_by_name"),
+                confirmed_at=_iso(row.get("confirmed_at")),
+                status=row["status"],
+            )
+            for row in found.decisions
+        ],
+        items=[
+            ImprovedItemOut(
+                proposal_id=row["id"],
+                target_kind=row["target_kind"],
+                subject=row["subject"],
+                statement=row.get("statement"),
+                decided_at=_iso(row.get("decided_at")),
+            )
+            for row in found.items
+        ],
+        questions=[
+            ImprovedQuestionOut(
+                question_id=q.question_id,
+                subject=q.subject,
+                status=q.status,
+                people=q.people,
+                conversations=q.conversations,
+                closed_at=q.closed_at.isoformat(),
+                decision_title=q.decision_title,
+                reopened=q.reopened,
+            )
+            for q in found.questions
+        ],
+        questions_not_listed=found.questions_not_listed,
+        markdown=to_markdown(found),
+    )

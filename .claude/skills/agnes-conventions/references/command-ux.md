@@ -74,6 +74,7 @@ work — that is worse than not having the flag.
 | `agnes admin wallet catalog status\|refresh` | the catalog copy and its sync state are server app-state and the refresh is a server job; `status` ends with `source: server`. |
 | `agnes admin memory questions show` | open knowledge questions, their history and their paraphrase groups are corporate memory app-state on the server, never pulled locally; text output ends with `source: server`. |
 | `agnes admin memory gaps list` | source gaps, their status, domain and linked questions are corporate memory app-state on the server, never pulled locally; text output ends with `source: server`. |
+| `agnes admin memory improvements` | the Improvement Summary is built from company decisions, memory proposals and open questions, all corporate memory app-state on the server, never pulled locally; text output ends with `source: server`. |
 | `agnes admin memory use-report` | memory usage rows, session analysis facets and the chat answers it reads are app-state on the server, never pulled locally; text output ends with `source: server`. |
 | `agnes admin memory use-judge\|use-judge-result` | the judge is a server job over memory usage, session analysis facets and chat answers, and its result is that job's app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes app jobs list\|runs\|show` | an app's jobs and their runs are server app-state, never pulled locally; text output ends with `source: server`. |

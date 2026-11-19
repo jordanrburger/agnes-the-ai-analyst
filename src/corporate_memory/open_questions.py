@@ -157,6 +157,7 @@ class OpenQuestion:
     asker_ids: frozenset[str] = frozenset()
     audiences: frozenset[tuple[str | None, str | None]] = frozenset()
     asks: tuple[Ask, ...] = ()
+    closed_status: str | None = None
 
     @property
     def member_keys(self) -> list[str]:
@@ -377,6 +378,7 @@ def _group(
         asker_ids=frozenset(users),
         audiences=frozenset((s.get("audience_hint"), s["user_id"]) for s in signals),
         asks=tuple(Ask(s["user_id"], s.get("audience_hint"), s["k"], s["created_at"]) for s in signals),
+        closed_status=latest["decided_status"] if latest else None,
     )
 
 
@@ -534,6 +536,10 @@ def list_domain_questions(domain_ids: set[str] | None, *, limit: int) -> list[Op
 
 def open_groups() -> list[OpenQuestion]:
     return [g for g in _all_groups() if g.status == QUESTION_OPEN]
+
+
+def closed_groups() -> list[OpenQuestion]:
+    return [g for g in _all_groups() if g.closed_status in (QUESTION_ANSWERED, QUESTION_DECIDED)]
 
 
 def count_open_questions() -> int:

@@ -2569,7 +2569,8 @@ SWITCHES: tuple[Switch, ...] = (
             "their name that closes the question, or a definition note on an existing metric for semantic review. "
             "The people who asked are notified with their own wording: at once for a decision or a metric note, "
             "when the proposal is applied for a memory answer (never if it is rejected), and when a decision "
-            "request closes the question. Needs `corporate_memory_v2` on. Postgres-only. Draft makes one LLM "
+            "request closes the question. The Improvement Summary lists the questions closed, decisions made and "
+            "company-wide knowledge approved in a period, as Markdown for release notes. Needs `corporate_memory_v2` on. Postgres-only. Draft makes one LLM "
             "call, priced per person, 20 an hour at most; nothing else does. Off: the panel and notifications "
             "behave as before."
         ),

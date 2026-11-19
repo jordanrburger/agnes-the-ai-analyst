@@ -1277,12 +1277,15 @@ class TestMemoryQuestionDecideSmoke:
         responses = [
             c.post(f"{base}/q_x/draft", json={}, headers=h),
             c.post(f"{base}/q_x/resolution", json={"target": "decision", "text": "Yes."}, headers=h),
+            c.get("/api/memory/improvements", headers=h),
         ]
         if seeded_app_both["backend"] == "duckdb":
-            assert [r.status_code for r in responses] == [501] * 2, [r.text for r in responses]
+            assert [r.status_code for r in responses] == [501] * 3, [r.text for r in responses]
             return
-        assert [r.status_code for r in responses] == [404, 404], [r.text for r in responses]
-        assert [r.json()["detail"]["error"] for r in responses] == ["question_not_found"] * 2
+        assert [r.status_code for r in responses] == [404, 404, 200], [r.text for r in responses]
+        assert [r.json()["detail"]["error"] for r in responses[:2]] == ["question_not_found"] * 2
+        assert responses[2].json()["questions"] == []
+        assert c.get("/api/memory/improvements", headers=_analyst_headers(seeded_app_both)).status_code == 403
         assert c.post(f"{base}/q_x/draft", json={}, headers=_analyst_headers(seeded_app_both)).status_code == 403
 
 

@@ -19,29 +19,32 @@ memory_admin_app = typer.Typer(
     no_args_is_help=True,
 )
 
+_SECTION_REVIEW = "Review"
+_SECTION_REPORTS = "Reports"
+
 signals_app = typer.Typer(
     help="List memory signals recorded by session analysis (needs transcript access).", no_args_is_help=True
 )
-memory_admin_app.add_typer(signals_app, name="signals")
+memory_admin_app.add_typer(signals_app, name="signals", rich_help_panel=_SECTION_REVIEW)
 
 proposals_app = typer.Typer(help="Review memory proposals.", no_args_is_help=True)
-memory_admin_app.add_typer(proposals_app, name="proposals")
+memory_admin_app.add_typer(proposals_app, name="proposals", rich_help_panel=_SECTION_REVIEW)
 
 items_app = typer.Typer(help="Browse and retire memory items.", no_args_is_help=True)
-memory_admin_app.add_typer(items_app, name="items")
+memory_admin_app.add_typer(items_app, name="items", rich_help_panel=_SECTION_REVIEW)
 
 questions_app = typer.Typer(
     help="Answer or dismiss open knowledge questions.", no_args_is_help=True
 )
-memory_admin_app.add_typer(questions_app, name="questions")
+memory_admin_app.add_typer(questions_app, name="questions", rich_help_panel=_SECTION_REVIEW)
 
 gaps_app = typer.Typer(help="Route, merge and resolve source gaps found in conversations.", no_args_is_help=True)
-memory_admin_app.add_typer(gaps_app, name="gaps")
+memory_admin_app.add_typer(gaps_app, name="gaps", rich_help_panel=_SECTION_REVIEW)
 
 checks_app = typer.Typer(help="List and re-run memory checks.", no_args_is_help=True)
-memory_admin_app.add_typer(checks_app, name="checks")
+memory_admin_app.add_typer(checks_app, name="checks", rich_help_panel=_SECTION_REVIEW)
 
-memory_admin_app.add_typer(notes_app, name="notes")
+memory_admin_app.add_typer(notes_app, name="notes", rich_help_panel=_SECTION_REVIEW)
 
 
 def _plain_excerpt(value: object) -> str:
@@ -918,7 +921,7 @@ def _percent(value) -> str:
     return "—" if value is None else f"{value * 100:.0f}%"
 
 
-@memory_admin_app.command("pipeline")
+@memory_admin_app.command("pipeline", rich_help_panel=_SECTION_REPORTS)
 def memory_pipeline(
     days: int = typer.Option(7, "--days", min=1, max=90),
     as_json: bool = typer.Option(False, "--json"),
@@ -1005,7 +1008,49 @@ def _succeeded(body: dict, total: int, rate: float | None) -> str:
     return f"{round((rate or 0) * total)} of {total}"
 
 
-@memory_admin_app.command("impact")
+@memory_admin_app.command("improvements", rich_help_panel=_SECTION_REPORTS)
+def memory_improvements(
+    since: Optional[str] = typer.Option(None, "--since", help="Start, ISO date or time; default a week before --until"),
+    until: Optional[str] = typer.Option(None, "--until", help="End, exclusive, ISO date or time; default now"),
+    markdown: bool = typer.Option(False, "--markdown", help="Print the summary as Markdown for release notes"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Show the decisions made, items approved and questions closed in a period.
+
+    Show the company decisions, approved company-wide memory and semantic proposals, and the open questions
+    answered or decided in a period, a week by default. Needs deciding in place (memory_question_decide) on.
+
+    Server-only: decisions, proposals and open questions are corporate memory app-state on the server, never pulled
+    locally.
+    """
+    params = {key: value for key, value in (("since", since), ("until", until)) if value}
+    resp = api_get("/api/memory/improvements", params=params)
+    if resp.status_code != 200:
+        _fail(resp, "read what was improved")
+    body = resp.json()
+    if as_json:
+        _echo_json(body)
+        return
+    if markdown:
+        typer.echo(body["markdown"])
+        return
+    typer.echo(f"from {body['since']} to {body['until']}")
+    typer.echo(
+        f"decisions: {len(body['decisions'])}  items approved: {len(body['items'])}  "
+        f"questions closed: {len(body['questions']) + body['questions_not_listed']}"
+    )
+    for q in body["questions"]:
+        again = " (reopened since)" if q.get("reopened") else ""
+        typer.echo(f"  question  people={q['people']}  {q['status']}{again}  {_plain_excerpt(q['subject'])}")
+    for row in body["decisions"]:
+        retired = " (retired since)" if row.get("status") == "retired" else ""
+        typer.echo(f"  decision  {row['decision_id']}{retired}  {_plain_excerpt(row['title'])}")
+    for row in body["items"]:
+        typer.echo(f"  {row['target_kind']}  {_plain_excerpt(row['statement'] or row['subject'])}")
+    typer.echo("source: server")
+
+
+@memory_admin_app.command("impact", rich_help_panel=_SECTION_REPORTS)
 def memory_impact(
     days: int = typer.Option(14, "--days", min=1, max=90),
     as_json: bool = typer.Option(False, "--json"),
@@ -1073,7 +1118,7 @@ def _count(value) -> str:
     return "—" if value is None else str(value)
 
 
-@memory_admin_app.command("use-report")
+@memory_admin_app.command("use-report", rich_help_panel=_SECTION_REPORTS)
 def memory_use_report(
     days: int = typer.Option(30, "--days", min=1, max=90),
     as_json: bool = typer.Option(False, "--json"),
@@ -1128,7 +1173,7 @@ def memory_use_report(
     typer.echo("source: server")
 
 
-@memory_admin_app.command("use-judge")
+@memory_admin_app.command("use-judge", rich_help_panel=_SECTION_REPORTS)
 def memory_use_judge(
     max_usd: float = typer.Option(..., "--max-usd", min=0.01, max=50, help="Stop before passing this spend"),
     days: int = typer.Option(30, "--days", min=1, max=90),
@@ -1166,7 +1211,7 @@ def memory_use_judge(
     typer.echo("source: server")
 
 
-@memory_admin_app.command("use-judge-result")
+@memory_admin_app.command("use-judge-result", rich_help_panel=_SECTION_REPORTS)
 def memory_use_judge_result(
     job_id: str = typer.Argument(..., help="The job id use-judge printed"),
     as_json: bool = typer.Option(False, "--json"),
