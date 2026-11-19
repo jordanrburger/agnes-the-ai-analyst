@@ -86,11 +86,14 @@ export function paramErrors(
   values: Record<string, string>,
 ): Record<string, string> {
   const errors: Record<string, string> = {}
+  const authority = entry.endpoint.split('://')[1]?.split('/')[0] ?? ''
   for (const param of endpointParams(entry)) {
     const value = (values[param.key] ?? '').trim()
     if (!value) errors[param.key] = `Enter ${param.label.toLowerCase()}.`
-    else if (/[\s/?#@\\]/.test(value)) {
-      errors[param.key] = `${param.label} can't contain spaces or slashes.`
+    else if (/[\s/?#@\\:]/.test(value)) {
+      errors[param.key] = `${param.label} can't contain spaces, slashes or the characters ? # @ :.`
+    } else if (authority.includes(`{${param.key}}`) && value.includes('.')) {
+      errors[param.key] = `Enter ${param.label.toLowerCase()} without dots: only the first part of the address.`
     }
   }
   if (Object.keys(errors).length > 0) return errors

@@ -1054,7 +1054,7 @@
     },
     {
       "slug": "salesforce-developer",
-      "name": "Salesforce (developer org)",
+      "name": "Salesforce Developer Edition",
       "description": "Read Salesforce records from a developer org with the hosted sobject-reads MCP server.",
       "category": "CRM & Sales",
       "endpoint": "https://api.salesforce.com/platform/mcp/v1/d/{mydomain}/develop/platform/sobject-reads",

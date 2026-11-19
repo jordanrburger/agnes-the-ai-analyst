@@ -171,7 +171,10 @@ export function CatalogPanel({
     )
   } else if (phase.kind === 'enable') {
     title = `Enable ${phase.entry.name}`
-    subtitle = `Pick who gets ${phase.entry.name}. Each person then connects from My connections.`
+    subtitle =
+      phase.entry.auth_type === 'oauth'
+        ? `Pick who gets ${phase.entry.name}. Each person then connects from My connections.`
+        : `Pick who gets ${phase.entry.name}. They can use it right away.`
     body = (
       <EnableStep
         entry={phase.entry}

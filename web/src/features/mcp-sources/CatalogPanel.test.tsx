@@ -22,6 +22,7 @@ const entry = (patch: Partial<CatalogEntry>): CatalogEntry => ({
   connected_source_id: null,
   connected_enabled: null,
   verified_note: null,
+  endpoint_params: [],
   ...patch,
 })
 

@@ -1,2 +1,0 @@
-### Changed
-- **The MCP source builder knows the catalog.** Naming a catalogued service ("connect Notion") or pasting its address fills the transport, URL, sign-in method, name and scope from the catalog, and the assistant skips those questions. A catalog service whose address needs your own values asks only for those. A per-person OAuth source no longer asks you to check the connection: it is saved with Member Access (the groups you pick, Everyone by default) so people can connect straight away.
