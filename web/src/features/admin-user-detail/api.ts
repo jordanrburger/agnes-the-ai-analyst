@@ -59,7 +59,10 @@ export function adminUserDetailApi(api: ApiClient) {
       unwrap(api.POST('/api/admin/view-as', { body: { user_id, next: '/library', return_to } })),
     shares: (user_id: string): Promise<UserShares> =>
       unwrap(api.GET('/api/admin/users/{user_id}/shares', path(user_id))),
-    tokens: (user_id: string): Promise<UserToken[]> => listAllAdminTokens(api, user_id),
+    tokens: async (user_id: string): Promise<UserToken[]> => {
+      const owned = await listAllAdminTokens(api, user_id)
+      return owned.filter((token) => token.user_id === user_id)
+    },
     revokeToken: (token_id: string): Promise<unknown> =>
       unwrap(api.DELETE('/auth/admin/tokens/{token_id}', { params: { path: { token_id } } })),
     sessions: (user_id: string, offset: number): Promise<UserSessions> =>
