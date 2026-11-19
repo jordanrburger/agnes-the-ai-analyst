@@ -2362,10 +2362,10 @@ _CHAT_PROTECTED_REFUSAL = "This cannot be done from a chat. Make the change your
 
 
 def _refuse_protected_for_chat(http_request: Request, sections: dict) -> None:
-    from app.auth.dependencies import is_agent_surface_credential
+    from app.auth.dependencies import is_chat_admin_principal_credential
     from src.chat_admin_policy import patch_touches_protected
 
-    if is_agent_surface_credential(http_request) and patch_touches_protected(sections):
+    if is_chat_admin_principal_credential(http_request) and patch_touches_protected(sections):
         raise HTTPException(status_code=403, detail=_CHAT_PROTECTED_REFUSAL)
 
 

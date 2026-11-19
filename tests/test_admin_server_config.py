@@ -2266,7 +2266,31 @@ def test_admin_writes_from_chat_refuse_to_turn_on_with_same_origin_apps(seeded_a
     ],
 )
 def test_a_chat_credential_cannot_write_a_protected_key(seeded_app, patch):
+    from app.api.admin import _CHAT_PROTECTED_REFUSAL
+    from app.auth.super_admin import require_super_admin
     from tests.test_native_foundation_mcp import _chat_bearer
 
-    refused = _chat_admin_save(seeded_app, patch, headers=_chat_bearer("admin@test.com"))
+    app = seeded_app["client"].app
+    app.dependency_overrides[require_super_admin] = lambda: {"id": "admin-1", "email": "admin@test.com"}
+    try:
+        refused = _chat_admin_save(seeded_app, patch, headers=_chat_bearer("admin@test.com"))
+    finally:
+        app.dependency_overrides.pop(require_super_admin, None)
     assert refused.status_code == 403
+    assert refused.json()["detail"] == _CHAT_PROTECTED_REFUSAL
+
+
+def test_the_protected_key_refusal_leaves_connector_credentials_alone():
+    from starlette.requests import Request
+
+    from app.api.admin import _refuse_protected_for_chat
+    from app.auth.jwt import create_access_token
+
+    token = create_access_token("u1", "a@example.com", typ="session", extra_claims={"scope": "mcp-oauth"})
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/",
+        "headers": [(b"authorization", f"Bearer {token}".encode())],
+    }
+    _refuse_protected_for_chat(Request(scope), {"auth": {"allowed_domain": {}}})

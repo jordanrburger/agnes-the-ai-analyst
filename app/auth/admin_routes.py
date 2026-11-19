@@ -129,7 +129,7 @@ def _match(app: Any, method: str, path: str) -> tuple[str | None, str | None, bo
 
 
 def classify(app: Any, method: str, path: str) -> RouteClass:
-    from src.chat_admin_categories import ADMIN_ON_REFUSAL, BODY_CLASSIFIERS, ROUTE_CATEGORIES
+    from src.chat_admin_categories import ADMIN_ON_REFUSAL, BODY_CLASSIFIERS, FIXED_DENY_ROUTES, ROUTE_CATEGORIES
 
     method = method.upper()
     template, fixed_reason, mode_gated, admin = _match(app, method, path)
@@ -138,6 +138,8 @@ def classify(app: Any, method: str, path: str) -> RouteClass:
     key = f"{method} {template}"
     if fixed_reason is not None:
         return RouteClass("fixed_deny", template, None, fixed_reason, False)
+    if key in FIXED_DENY_ROUTES:
+        return RouteClass("fixed_deny", template, None, FIXED_DENY_ROUTES[key], False)
     if mode_gated and super_admin_mode():
         return RouteClass("fixed_deny", template, None, "super_admin", False)
     if key in BODY_CLASSIFIERS:

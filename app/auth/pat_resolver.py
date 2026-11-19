@@ -600,7 +600,7 @@ def resolve_token_to_user(
         return None, "wrong_token_type"
 
     if ADMIN_CHANGE_CLAIM in payload:
-        mark = verified_admin_change(request)
+        mark = verified_admin_change(request, payload, bound=True)
         if mark is None or mark.get("approved") is not True or mark.get("id") != payload.get(ADMIN_CHANGE_CLAIM):
             return None, "invalid_token"
 
@@ -846,7 +846,7 @@ def resolve_token_to_user(
         if payload.get(ADMIN_GATE_CLOSED_CLAIM) is True:
             from app.auth.admin_gate import chat_admin_reads_open
 
-            if verified_admin_change(request) is None and not chat_admin_reads_open(
+            if verified_admin_change(request, payload, bound=True) is None and not chat_admin_reads_open(
                 payload, getattr(request, "method", "") if request is not None else ""
             ):
                 user["admin_gate_closed"] = True

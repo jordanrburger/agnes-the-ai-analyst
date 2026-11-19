@@ -735,10 +735,25 @@ def is_agent_surface_credential(request: Request) -> bool:
     return bool(payload.get("typ") in _CHAT_SESSION_TOKEN_TYPES or payload.get("scope") in ("chat", "mcp-oauth"))
 
 
+def is_chat_admin_principal_credential(request: Request) -> bool:
+    _token, payload = _request_credential(request)
+    return bool(payload.get("scope") == "chat" and payload.get("admin_gate_closed") is True)
+
+
+def _route_accepts_admin_change(request: Request) -> bool:
+    app = request.scope.get("app")
+    if app is None:
+        return False
+    from app.auth.admin_routes import classify
+
+    return classify(app, request.method, request.url.path).kind in ("admin", "admin_on_refusal")
+
+
 def refuse_agent_surface_credential(request: Request) -> None:
     from app.auth.admin_gate import verified_admin_change
 
-    if verified_admin_change(request) is not None:
+    _token, payload = _request_credential(request)
+    if verified_admin_change(request, payload, bound=True) is not None and _route_accepts_admin_change(request):
         return
     if is_agent_surface_credential(request):
         raise HTTPException(

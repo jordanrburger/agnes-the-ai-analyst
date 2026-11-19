@@ -33,7 +33,7 @@ def _ask(**over):
         "route_template": "POST /api/admin/agents/{agent_id}/transfer-ownership",
         "content_type": "application/json",
         "request_digest": "sha256:abc",
-        "request_encrypted": b"cipher",
+        "request": {"body": {"name": "x"}},
         "preview": {"summary": "x"},
         "expires_at": NOW + timedelta(minutes=5),
         "now": NOW,
@@ -48,7 +48,10 @@ def _in_threads(n, fn):
 
 
 @pytest.fixture
-def changes(pg_engine_at_head):
+def changes(pg_engine_at_head, monkeypatch):
+    from cryptography.fernet import Fernet
+
+    monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
     return ChatAdminChangesPgRepository(pg_engine_at_head)
 
 
@@ -75,8 +78,13 @@ def test_run_starts_once_under_concurrency(changes):
 
 def test_a_terminal_transition_drops_the_stored_request(changes):
     changes.create_ask(**_ask(id="a"))
+    assert changes.get_request("a") == {"body": {"name": "x"}}
+    assert b"name" not in changes.get("a")["request_encrypted"]
     changes.approve("a", by_user_id="u1", execution_jti="j", now=NOW)
-    done = changes.finish("a", state="executed", now=NOW, result_status=200, result_encrypted=b"r")
+    assert changes.finish("a", state="executed", now=NOW) is None
+    changes.claim_execution("a", execution_jti="j", now=NOW)
+    done = changes.finish("a", state="executed", now=NOW, result_status=200, result=b"r")
+    assert changes.get_result("a") == b"r"
     assert done["request_encrypted"] is None and done["finished_at"] == NOW
     assert changes.finish("a", state="failed", now=NOW) is None
 
@@ -103,3 +111,26 @@ def test_the_value_cap_fails_closed(outside, monkeypatch):
     monkeypatch.setattr("src.repositories.chat_outside_content_pg.VALUE_CAP", 2)
     outside.add_values("s", [(_h(str(n)), "identifier", "web", "x") for n in range(3)], NOW)
     assert outside.value_hits("s", [_h("never-seen")])
+
+
+def test_person_wrote_matches_on_token_boundaries_only(pg_engine_at_head, outside):
+    import sqlalchemy as sa
+
+    with pg_engine_at_head.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO chat_sessions (id, user_email, surface, started_at, message_count, archived) "
+                "VALUES ('ps', 'u@x.com', 'web', now(), 0, FALSE)"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO chat_messages (id, session_id, role, content, created_at) "
+                "VALUES ('m1', 'ps', 'user', 'use abc123xyz and mail dana@x.example.', now())"
+            )
+        )
+    assert outside.person_wrote("ps", ["abc123", "abc123xyz", "x.example", "dana@x.example"]) == {
+        "abc123xyz",
+        "x.example",
+        "dana@x.example",
+    }

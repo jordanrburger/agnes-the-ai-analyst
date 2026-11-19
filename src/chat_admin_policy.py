@@ -46,6 +46,7 @@ PROTECTED_CONFIG_KEYS: tuple[tuple[str, ...], ...] = (
     ("chat", "broker_admin_reads"),
     ("data_apps", "allow_same_origin"),
     ("auth", "allowed_domain"),
+    ("features", "approval_levels"),
 )
 
 
@@ -61,7 +62,7 @@ def stricter(a: str, b: str) -> str:
 
 
 def _leaf_paths(node: Any, prefix: tuple[str, ...]) -> Iterator[tuple[str, ...]]:
-    if isinstance(node, dict):
+    if isinstance(node, dict) and node:
         for key, child in node.items():
             yield from _leaf_paths(child, (*prefix, str(key)))
     else:
@@ -69,6 +70,8 @@ def _leaf_paths(node: Any, prefix: tuple[str, ...]) -> Iterator[tuple[str, ...]]
 
 
 def patch_touches_protected(sections: dict) -> bool:
+    if not sections:
+        return False
     for path in _leaf_paths(sections, ()):
         for protected in PROTECTED_CONFIG_KEYS:
             n = min(len(path), len(protected))
