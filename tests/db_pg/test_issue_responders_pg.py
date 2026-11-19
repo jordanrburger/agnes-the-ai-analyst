@@ -69,7 +69,7 @@ def env(state_backend, seeded_app_both, monkeypatch):
     monkeypatch.setattr(sender, "_post", _no_wire)
     monkeypatch.setattr(sender, "post_file", _file)
     real = switches.switch_value
-    flags = {"issue_triage": True, "issue_responders": True}
+    flags = {"issue_triage": True}
     monkeypatch.setattr(switches, "switch_value", lambda name: flags[name] if name in flags else real(name))
     picks = _Picks()
     monkeypatch.setattr("connectors.llm.create_extractor_from_env_or_config", picks.factory)
@@ -346,8 +346,8 @@ def test_a_restricted_report_goes_to_the_coordinators_and_never_to_a_team_withou
     assert (refused.status_code, refused.json()["detail"]["error"]) == (409, "responder_cannot_see")
 
 
-@pytest.mark.parametrize("off", ["issue_responders", "issue_triage"])
-def test_with_either_switch_off_only_admins_work_other_peoples_reports(env, off):
+def test_with_triage_off_only_admins_work_other_peoples_reports(env):
+    off = "issue_triage"
     from app.worker.kinds_issue_triage import sweep
 
     row = _triaged(env)
@@ -398,7 +398,6 @@ def test_someone_who_does_not_respond_to_a_report_cannot_resolve_or_reassign_it(
 
 
 def test_a_responder_brings_in_a_participant_who_reads_and_replies_but_does_not_work_the_report(env):
-    env["flags"]["issue_participants"] = True
     row = _triaged(env)
     path = f"/api/issues/{row['id']}"
     version = _version(env, row["id"], env["member"])
@@ -1005,7 +1004,6 @@ def _invite(env, issue_id: str, token: str, email: str) -> None:
 
 
 def test_a_responder_marks_a_duplicate_its_people_join_the_original_and_it_takes_no_more_replies(env):
-    env["flags"]["issue_participants"] = True
     people = _people(2)
     original = _triaged(env)
     duplicate = _filed_by(env, people["dup0"])
@@ -1014,9 +1012,6 @@ def test_a_responder_marks_a_duplicate_its_people_join_the_original_and_it_takes
     n = original["number"]
     version = _version(env, duplicate["id"], env["member"])
     body = {"of": f"#{n}", "reason": "same broken table", "version": version}
-    assert _mark(env, duplicate["id"], env["member"], **body).status_code == 404
-
-    env["flags"]["issue_duplicates"] = True
     assert _staff_triage(env, duplicate["id"])["marks_duplicate"] is True
     assert _mark(env, duplicate["id"], people["dup0"], **body).status_code == 404
     assert _mark(env, duplicate["id"], env["member"], **{**body, "of": duplicate["id"]}).json()["detail"]["error"] == (
@@ -1126,8 +1121,6 @@ def test_a_responder_marks_a_duplicate_its_people_join_the_original_and_it_takes
 
 
 def test_people_past_the_originals_twenty_participants_are_left_out_and_listed(env):
-    env["flags"]["issue_participants"] = True
-    env["flags"]["issue_duplicates"] = True
     people = _people(22)
     original = _triaged(env)
     for i in range(2, 21):
@@ -1155,7 +1148,6 @@ def test_people_past_the_originals_twenty_participants_are_left_out_and_listed(e
 
 
 def test_marking_needs_the_right_to_add_people_to_the_original(env):
-    env["flags"].update(issue_participants=True, issue_duplicates=True)
     env["picks"].responder_id = "support"
     original = _triaged(env)
     _invite(env, original["id"], env["analyst_token"], "member@test.com")
@@ -1170,8 +1162,6 @@ def test_marking_needs_the_right_to_add_people_to_the_original(env):
 def test_a_duplicate_the_support_tracker_holds_is_withdrawn_and_only_the_withdraw_reaches_its_ticket(env, monkeypatch):
     import app.services.support_sender as sender
 
-    env["flags"]["issue_participants"] = True
-    env["flags"]["issue_duplicates"] = True
     people = _people(1)
     env["picks"].responder_id = "support"
     original = _triaged(env)
@@ -1215,7 +1205,6 @@ def test_a_duplicate_the_support_tracker_holds_is_withdrawn_and_only_the_withdra
 
 @pytest.mark.parametrize("decline_lands", ["before_the_mark", "after_the_mark"])
 def test_a_decline_crossing_a_duplicate_mark_ends_resolved_with_the_ticket_released(env, monkeypatch, decline_lands):
-    env["flags"].update(issue_participants=True, issue_duplicates=True)
     original = _triaged(env)
     env["picks"].responder_id = "support"
     duplicate = _triaged(env)
@@ -1251,7 +1240,6 @@ def test_a_ticket_filed_while_the_report_was_marked_a_duplicate_is_withdrawn(env
     from src.issue_triage import default_responder, load_rubric
     from src.repositories import issue_triage_repo
 
-    env["flags"].update(issue_participants=True, issue_duplicates=True)
     original = _triaged(env)
     env["picks"].responder_id = "support"
     sent = _wire(monkeypatch, {"withdraw": WITHDRAWN})
@@ -1304,7 +1292,6 @@ def _bodies(user_id: str, kind: str) -> list[str]:
 
 
 def test_a_responder_marks_a_report_waiting_on_its_reporter_and_a_reply_reopens_it(env):
-    env["flags"]["issue_awaiting_reporter"] = True
     row = _triaged(env)
     member, reporter = env["member"], env["analyst_token"]
     assert _get(env, f"/api/issues/{row['id']}", member).json()["awaiting_reporter"] == "mark"
@@ -1349,7 +1336,6 @@ def test_a_responder_marks_a_report_waiting_on_its_reporter_and_a_reply_reopens_
 
 
 def test_the_support_tracker_keeps_the_status_of_a_report_it_holds(env):
-    env["flags"]["issue_awaiting_reporter"] = True
     admin = env["admin_token"]
     row = _triaged(env)
     version = _version(env, row["id"], env["member"])
@@ -1383,13 +1369,8 @@ def test_the_support_tracker_keeps_the_status_of_a_report_it_holds(env):
     add_comment(env["client"], row["id"], admin, "checking with support")
     assert _bodies("analyst1", "issue_support_reply") == []
 
-    env["flags"]["issue_awaiting_reporter"] = False
-    off = env["client"].post(f"/api/admin/issues/{row['id']}/awaiting-reporter", json={}, headers=auth(admin))
-    assert (off.status_code, off.json()["detail"]["error"]) == (404, "not_found")
-
 
 def test_a_staff_reply_and_a_resolve_inside_agnes_tell_the_reporter_and_participants_never_the_actor(env):
-    env["flags"]["issue_participants"] = True
     people = _people(1)
     row = _triaged(env)
     n = row["number"]
@@ -1424,8 +1405,6 @@ def test_a_staff_reply_and_a_resolve_inside_agnes_tell_the_reporter_and_particip
 
 
 def test_a_participant_who_leaves_a_waiting_report_loses_its_waiting_item(env):
-    env["flags"]["issue_awaiting_reporter"] = True
-    env["flags"]["issue_participants"] = True
     people = _people(1)
     row = _triaged(env)
     _invite(env, row["id"], env["analyst_token"], "dup0@test.com")
@@ -1447,7 +1426,6 @@ def _reply_items(user_id: str) -> list[tuple[str, str | None]]:
 def test_a_reporter_reply_gives_the_group_one_needs_you_item_until_the_group_answers(env):
     from app.services.issue_responders import close_reply_items
 
-    env["flags"]["issue_responder_reply_items"] = True
     row = _triaged(env)
     reporter, member = env["analyst_token"], env["member"]
 
@@ -1469,7 +1447,6 @@ def test_a_reporter_reply_gives_the_group_one_needs_you_item_until_the_group_ans
     add_comment(env["client"], row["id"], reporter, "thanks")
     assert _reply_items("member1") == [(row["id"], "Resolved")]
 
-    env["flags"]["issue_awaiting_reporter"] = True
     moved = _triaged(env)
     add_comment(env["client"], moved["id"], reporter, "any news?")
     version = _version(env, moved["id"], member)
@@ -1514,8 +1491,6 @@ def _settle(env, issue_id: str, move: str) -> None:
 
 @pytest.mark.parametrize("move", ["answer", "resolve", "await"])
 def test_an_announcement_delayed_past_the_group_settling_the_report_writes_no_item(env, monkeypatch, move):
-    env["flags"]["issue_responder_reply_items"] = True
-    env["flags"]["issue_awaiting_reporter"] = True
     row = _triaged(env)
     held = _Held(monkeypatch, "announce_reply")
     add_comment(env["client"], row["id"], env["analyst_token"], "still broken")
@@ -1527,7 +1502,6 @@ def test_an_announcement_delayed_past_the_group_settling_the_report_writes_no_it
 
 @pytest.mark.parametrize("delayed", ["announce_reply", "close_reply_items"])
 def test_a_delayed_step_after_the_group_answers_keeps_the_newer_reply_item_open(env, monkeypatch, delayed):
-    env["flags"]["issue_responder_reply_items"] = True
     row = _triaged(env)
     reporter = env["analyst_token"]
     held = _Held(monkeypatch, delayed) if delayed == "announce_reply" else None
@@ -1547,7 +1521,6 @@ def test_a_delayed_step_after_the_group_answers_keeps_the_newer_reply_item_open(
 def test_a_reply_item_is_written_while_the_report_row_is_locked(env, monkeypatch):
     from src.repositories import notifications_inbox_repo
 
-    env["flags"]["issue_responder_reply_items"] = True
     row = _triaged(env)
     inbox = notifications_inbox_repo()
     original = type(inbox).upsert_rolling_many_on
@@ -1590,7 +1563,6 @@ def test_a_closer_that_waited_on_the_report_lock_keeps_the_reply_committed_meanw
     from app.services.issue_responders import REPLY_KIND, _payload, close_reply_items
     from src.repositories import notifications_inbox_repo
 
-    env["flags"]["issue_responder_reply_items"] = True
     row = _triaged(env)
     add_comment(env["client"], row["id"], env["analyst_token"], "still broken")
     add_comment(env["client"], row["id"], env["member"], "fixed now")
@@ -1623,8 +1595,6 @@ def test_an_await_that_takes_the_report_lock_after_a_reply_counts_as_settling_it
     from app.services.issue_responders import REPLY_KIND, _payload, close_reply_items
     from src.repositories import notifications_inbox_repo
 
-    env["flags"]["issue_responder_reply_items"] = True
-    env["flags"]["issue_awaiting_reporter"] = True
     row = _triaged(env)
     inbox = notifications_inbox_repo()
     payload = _payload(row, REPLY_KIND, f"{REPLY_KIND}:{row['id']}", "Report has a new reply")
@@ -1662,7 +1632,6 @@ def _move_to(env, issue_id: str, to: str) -> None:
 
 
 def test_an_announcement_delayed_past_a_reassignment_writes_no_item_for_the_old_group(env, monkeypatch):
-    env["flags"]["issue_responder_reply_items"] = True
     row = _triaged(env)
     held = _Held(monkeypatch, "announce_reply")
     add_comment(env["client"], row["id"], env["analyst_token"], "still broken")
@@ -1673,7 +1642,6 @@ def test_an_announcement_delayed_past_a_reassignment_writes_no_item_for_the_old_
 
 
 def test_a_delayed_reassignment_cleanup_keeps_the_items_of_the_group_now_assigned(env, monkeypatch):
-    env["flags"]["issue_responder_reply_items"] = True
     row = _triaged(env)
     held = _Held(monkeypatch, "announce_assignment")
     _move_to(env, row["id"], "default")
@@ -1708,27 +1676,22 @@ def test_a_decline_announced_after_a_reassignment_writes_no_item_for_the_group_i
     assert [i["target_id"] for i in _open_items("member1")] == [row["id"]]
 
 
-def test_reply_items_skip_the_support_tracker_and_wait_for_the_switch_and_participants(env):
+def test_reply_items_skip_the_support_tracker_and_close_when_triage_goes_off(env):
     from app.services.issue_responders import reconcile_items
 
     off = _triaged(env)
-    add_comment(env["client"], off["id"], env["analyst_token"], "switch is off")
-    assert _reply_items("member1") == []
-
-    env["flags"]["issue_responder_reply_items"] = True
     env["picks"].responder_id = "support"
     held = _triaged(env)
     add_comment(env["client"], held["id"], env["analyst_token"], "for the tracker")
     assert _reply_items("member1") == [] and _reply_items("coord1") == []
 
-    env["flags"]["issue_participants"] = True
     path = f"/api/issues/{off['id']}"
     added = env["client"].post(f"{path}/participants", json={"email": "coord@test.com"}, headers=auth(env["member"]))
     assert added.status_code == 200, added.text
     add_comment(env["client"], off["id"], env["coordinator"], "seen it too")
     assert _reply_items("member1") == [(off["id"], None)]
 
-    env["flags"]["issue_responder_reply_items"] = False
+    env["flags"]["issue_triage"] = False
     reconcile_items()
     assert _reply_items("member1") == [(off["id"], "Responder queues are off")]
 
@@ -1737,8 +1700,6 @@ def test_a_reporter_is_never_handed_their_own_report(env):
     from src.issue_triage import REASON_REPORTER_ALONE, load_rubric
     from src.repositories import admin_queue_items_repo, issue_triage_repo, user_group_members_repo
 
-    env["flags"]["issue_responder_reply_items"] = True
-    env["flags"]["issue_participants"] = True
     triage = issue_triage_repo()
 
     alone = _filed_by(env, env["member"])

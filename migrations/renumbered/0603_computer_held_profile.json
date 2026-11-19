@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0603_users_admin_reset_token"
+    "0603_users_admin_reset_token",
+    "0604_session_sensitivity_answers"
   ],
-  "stamp": "0604_computer_held_profile"
+  "stamp": "0605_computer_held_profile"
 }

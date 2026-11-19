@@ -9324,6 +9324,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "default": _SENSITIVITY_DEFAULTS.error_after_attempts,
                     "hint": "Failed rating attempts before a session gets an error mark and only a super admin reads it. Clamped 1-1000.",
                 },
+                "concurrency": {
+                    "kind": "int",
+                    "default": _SENSITIVITY_DEFAULTS.concurrency,
+                    "hint": "Provider calls a rating run makes at once. The model's or provider's rate limits bound how many help. Clamped 1-64.",
+                },
                 "builtin": {
                     "kind": "object",
                     "hint": "The built-in provider's questions and thresholds.",
@@ -10384,6 +10389,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "and what it wrote is hidden from everyone. Once any such record exists, every graph read an admin "
                 "makes loses its fast path, which can pass the time limit on a large graph; turning it off does not "
                 "undo that until `agnes admin graph records remove` has run for skill and for memory."
+            ),
+        },
+        "record_unknown_sources": {
+            "kind": "bool",
+            "default": _flag_default("graph", "record_unknown_sources", False),
+            "hint": (
+                "Graph neighbors and edges answers that hold a table or a metric also list the dependents the graph "
+                "does not record (data apps, and pipelines outside Agnes) as unknown, so agents don't read silence as "
+                "none. OFF: no such list."
             ),
         },
         "record_organisations": {
@@ -12125,68 +12139,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "issue_triage", False),
             "hint": (
                 "Issue reports wait for triage and only those assigned to the support tracker are sent there, "
-                "once an admin switches a rubric on with `agnes admin issue rubric set`. OFF by default. "
-                "Takes effect on the next report."
-            ),
-        },
-        "issue_responders": {
-            "kind": "bool",
-            "default": _flag_default("features", "issue_responders", False),
-            "hint": (
-                "With issue triage and its rubric on, members of a responder group work the reports assigned to "
-                "their group on My reports and can reassign them. OFF by default. Takes effect on the next request."
-            ),
-        },
-        "issue_participants": {
-            "kind": "bool",
-            "default": _flag_default("features", "issue_participants", False),
-            "hint": (
-                "The reporter, a responder or an admin adds other users to an issue report as participants: they "
-                "see it, reply on it and get its notifications, under Shared with me on My reports. At most 20 per "
-                "report. OFF by default. Takes effect on the next request."
-            ),
-        },
-        "issue_awaiting_reporter": {
-            "kind": "bool",
-            "default": _flag_default("features", "issue_awaiting_reporter", False),
-            "hint": (
-                "An admin, or a responder of the report, marks an open report as waiting on its reporter, who is "
-                "notified; a reply from the reporter returns it to open. Not offered for a report the support "
-                "tracker holds. OFF by default. Takes effect on the next request."
-            ),
-        },
-        "issue_responder_reply_items": {
-            "kind": "bool",
-            "default": _flag_default("features", "issue_responder_reply_items", False),
-            "hint": (
-                "With responder queues on, a reply by the reporter or a participant gives the responder group a "
-                "Needs you item until someone in the group or an admin answers, or the report is resolved or reassigned. OFF by "
-                "default. Takes effect on the next request."
-            ),
-        },
-        "issue_duplicates": {
-            "kind": "bool",
-            "default": _flag_default("features", "issue_duplicates", False),
-            "hint": (
-                "With responder queues and participants on, a responder or an admin marks a report a duplicate of "
-                "another: it is resolved, its people join the original as participants, and a duplicate the support "
-                "tracker holds is withdrawn from it. OFF by default. Takes effect on the next request."
-            ),
-        },
-        "issue_connectors": {
-            "kind": "bool",
-            "default": _flag_default("features", "issue_connectors", False),
-            "hint": (
-                "Issue Connectors: an admin registers a program that carries issue reports between this instance and a "
-                "chat or ticketing tool. OFF by default. Takes effect on the next request."
-            ),
-        },
-        "issue_answer_first": {
-            "kind": "bool",
-            "default": _flag_default("features", "issue_answer_first", False),
-            "hint": (
-                "Automated answers: with Issue Connectors and triage on, a triaged report waits for the answer-first "
-                "connector before it reaches its responder. OFF by default. Takes effect on the next request."
+                "once an admin switches a rubric on with `agnes admin issue rubric set`. With the rubric on, "
+                "members of a responder group work the reports assigned to their group on My reports, get a Needs "
+                "you item when one is assigned or its reporter replies, and can reassign them and mark them "
+                "duplicates. OFF by default. Takes effect on the next report."
             ),
         },
         "memory_defined_term_guard": {
@@ -15286,6 +15242,33 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
     ),
     ("features", "support_pull_inbound"): (
         "it is ignored; support.inbound: pull alone turns pulling on. Send null to remove a leftover value."
+    ),
+    ("features", "issue_responders"): (
+        "it is ignored; responder queues are part of issue triage and on wherever features.issue_triage and its "
+        "rubric are on. Send null to remove a leftover value."
+    ),
+    ("features", "issue_responder_reply_items"): (
+        "it is ignored; a responder group gets a Needs you item for a reply wherever features.issue_triage and its "
+        "rubric are on. Send null to remove a leftover value."
+    ),
+    ("features", "issue_duplicates"): (
+        "it is ignored; marking issue reports as duplicates is part of issue triage and on wherever "
+        "features.issue_triage and its rubric are on. Send null to remove a leftover value."
+    ),
+    ("features", "issue_participants"): (
+        "it is ignored; participants on issue reports are on every instance. Send null to remove a leftover value."
+    ),
+    ("features", "issue_awaiting_reporter"): (
+        "it is ignored; marking an issue report as waiting on its reporter is on every instance. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "issue_connectors"): (
+        "it is ignored; an admin registers Issue Connectors on every instance, and each connector is turned off "
+        "on its own. Send null to remove a leftover value."
+    ),
+    ("features", "issue_answer_first"): (
+        "it is ignored; with issue triage on, a report waits for the connector marked to answer first. "
+        "Send null to remove a leftover value."
     ),
 }
 

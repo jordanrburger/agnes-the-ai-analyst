@@ -4,7 +4,6 @@ from datetime import UTC, datetime
 
 import pytest
 import sqlalchemy as sa
-import yaml
 
 pytestmark = pytest.mark.pg_only
 
@@ -15,19 +14,10 @@ def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
-def _features(tmp_path, monkeypatch, **flags: bool) -> None:
-    from app import instance_config
-
-    (tmp_path / "state").mkdir(exist_ok=True)
-    (tmp_path / "state" / "instance.yaml").write_text(yaml.dump({"features": flags}))
-    monkeypatch.setattr(instance_config, "_instance_config", None)
-
-
 @pytest.fixture
-def env(state_backend, seeded_app_both, tmp_path, monkeypatch):
+def env(state_backend, seeded_app_both):
     if state_backend != "pg":
         pytest.skip("Issue Connectors need Postgres app-state")
-    _features(tmp_path, monkeypatch, issue_connectors=True)
     s = seeded_app_both
     client, admin = s["client"], _auth(s["admin_token"])
     body = {"name": "The fake connector", "opens_threads": True}
@@ -39,7 +29,6 @@ def env(state_backend, seeded_app_both, tmp_path, monkeypatch):
         "analyst": _auth(s["analyst_token"]),
         "token": _auth(created.json()["token"]["token"]),
         "connector": created.json()["connector"],
-        "flags": lambda **f: _features(tmp_path, monkeypatch, **f),
     }
 
 
@@ -286,16 +275,3 @@ def test_a_restricted_report_contributes_nothing(env):
     assert _event_count() == 1
     assert _read(env, cursor)[0] == []
     assert client.get(f"{API}/links", headers=env["token"]).json()["data"] == []
-
-
-def test_switch_off_hides_the_feed_and_writes_no_event(env):
-    client = env["client"]
-    env["flags"](issue_connectors=False)
-    for method, path in (("get", "/feed"), ("get", "/links"), ("post", "/acks")):
-        r = getattr(client, method)(f"{API}{path}", headers=env["token"], **({"json": {}} if method == "post" else {}))
-        assert r.status_code == 404 and r.json()["detail"]["error"] == "not_found", (path, r.text)
-    filed = client.post("/api/issues", json={"title": "Off"}, headers=env["analyst"])
-    assert filed.status_code == 201
-    commented = client.post(f"/api/issues/{filed.json()['id']}/comments", json={"body": "x"}, headers=env["analyst"])
-    assert commented.status_code == 201
-    assert _event_count() == 0
