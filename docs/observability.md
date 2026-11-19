@@ -1082,9 +1082,9 @@ outside them becomes `-` (`_` in a key), and a label left with no valid key or
 value is dropped, because Vertex answers an invalid header with a 400 that
 would fail the call. Labels are sent on every instance and no setting turns
 them off; a `features.vertex_request_labels` value left over from the release
-that gated them is ignored. Building the labels never fails or delays a call:
-it reads only configuration and the cached metadata answer, and an error
-there is logged and the call goes out without labels. The map is read on every call, so changing a value in Instance settings or through the
+that gated them is ignored. Building the labels never fails a call and never waits for the network:
+it reads only configuration (as every call does) and the cached metadata
+answer, and an error there is logged and the call goes out without labels. The map is read on every call, so changing a value in Instance settings or through the
 server-config API (the writable overlay) needs no restart; an edit to the
 static `instance.yaml` base takes effect on the next reload or restart. The broker drops a header of
 that name sent by a sandbox, so a label always
@@ -1122,7 +1122,9 @@ label support, and anything not on Vertex. The labels travel with the
 Vertex client: where the operator's `ANTHROPIC_VERTEX_BASE_URL` environment
 variable points a server-side Claude client at another endpoint (a private
 Vertex endpoint or a proxy in front of Vertex; a multi-region `eu` or `us`
-client ignores it), that endpoint receives the label headers along with the
+client pins Google's endpoint and ignores it, except the clients built by
+`src/llm_client_select.py` and the chat readiness probe, which leave the
+endpoint to the SDK), that endpoint receives the label headers along with the
 request.
 
 `tests/test_llm_vertex_labels.py` is a tripwire for ordinary new call sites: it

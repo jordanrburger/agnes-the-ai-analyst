@@ -473,6 +473,10 @@ def test_apply_of_a_file_with_a_retired_key_succeeds_alone_and_beside_a_live_key
     file.write_text(yaml.safe_dump({"features": {"vertex_request_labels": True}}))
     alone = CliRunner().invoke(admin_config.admin_config_app, ["apply", str(file)])
     assert alone.exit_code == 0, alone.output
+    as_json = CliRunner().invoke(admin_config.admin_config_app, ["apply", str(file), "--dry-run", "--json"])
+    assert as_json.exit_code == 0 and json.loads(as_json.stdout) == []
+    file.write_text(yaml.safe_dump({"features": {"vertex_request_labels": True}, "no_such_section": {"a": 1}}))
+    assert CliRunner().invoke(admin_config.admin_config_app, ["apply", str(file)]).exit_code == 1
     file.write_text(yaml.safe_dump({"features": {"vertex_request_labels": True, "news_enabled": True}}))
     beside = CliRunner().invoke(admin_config.admin_config_app, ["apply", str(file)])
     assert beside.exit_code == 0, beside.output
