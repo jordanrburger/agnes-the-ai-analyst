@@ -1,7 +1,7 @@
 import { ButtonInline, ChartPanel, StatCard, StatCardGrid } from '@keboola/design'
 import type { ChartDatum, ChartSeries } from '@keboola/design/charts'
 import { CatchBoundary } from '@tanstack/react-router'
-import { lazy, Suspense, useId, type ReactNode } from 'react'
+import { lazy, Suspense, useId, type CSSProperties, type ReactNode } from 'react'
 import { AppLink } from './AppLink'
 import { useLookNext } from './look'
 import { MetricCard, MetricCardGrid } from './MetricCard'
@@ -16,7 +16,7 @@ const chartResetKey = () => 'chart'
 const SPARK_HEIGHT = 72
 
 function SparkPlaceholder() {
-  return <div aria-hidden="true" style={{ height: SPARK_HEIGHT }} />
+  return <div aria-hidden="true" className="kpi-spark-placeholder" />
 }
 
 function ChartLoadFailed() {
@@ -200,9 +200,10 @@ export function Chart({
     'aria-labelledby': label ? undefined : labelledBy,
     'aria-describedby': descriptionId,
   }
+  const chartSize: CSSProperties = { minHeight: height }
   return (
     <>
-      <div style={{ minHeight: height }}>
+      <div style={chartSize}>
         <CatchBoundary getResetKey={chartResetKey} errorComponent={ChartLoadFailed}>
           <Suspense fallback={<StateView state="loading" message="Loading chart…" />}>
             {kind === 'bar' ? (
