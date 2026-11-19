@@ -68,10 +68,11 @@ purpose by the People settings does not count.
 
 **Operations** marks the people agents asked in the last 7 days: a card says "12
 questions this week" and is tinted darker the more it got (on the List it keeps
-those people, most questions first). **Coverage** marks the gaps in who covers
+those people, most questions first, and each row says how many). A question counts for everyone it was
+handed to, so it stays with the person first asked after a handover. **Coverage** marks the gaps in who covers
 whom: an agent without a backup, an agent whose owner is no longer active (admins
 only), a person whose Responsibilities have no backup, and a person who is the
-only one holding a topic; each card says which. Both are for everyone and show
+only one holding a topic; each card and each List row says which. Both are for everyone and show
 only agents and Capabilities you may see.
 
 **Expand all** and **Collapse all** (which returns to your line) sit above the
@@ -120,7 +121,7 @@ median time to an answer), **Coverage gaps**, the people, sub-units and agents,
 and what they **own** that you may open (artifacts, data apps, Metric Owner
 metrics, decision and curated domains); what you may not open is only counted.
 A click on a row moves the panel to that person, agent or unit, and **Filter by
-this unit** sets the Unit filter. The open unit is part of the address.
+this unit** sets the Unit filter. The open unit is part of the address. A unit an agent leads opens the same way. When a list in the panel has more than six entries it has a search box. An agent session sees only what it may open itself.
 
 ### The person panel
 

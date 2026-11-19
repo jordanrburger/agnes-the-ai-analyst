@@ -14,3 +14,11 @@
   --highlight` and the `directory_unit`, `directory_search` and
   `directory_reporting_lines` MCP tools carry the same. See People in the user
   docs.
+
+### Fixed
+- **Unit panel and lenses.** An agent session sees only the owned items its own authority reaches;
+  a unit an agent leads opens its panel; a handed-over question still counts for the people first
+  asked; Operations counts deactivated recipients on the chart as the List does; a unit's data
+  apps are read past the first 1,000; the List shows the question count and the gap reason on
+  Operations and Coverage rows; long lists in the panel have a quick filter and counts follow
+  the viewer's locale.
