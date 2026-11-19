@@ -3861,18 +3861,6 @@ FIELDS: dict[str, _Field] = {
         "row in Tables naming those columns. Off by default.",
         "control": "toggle",
     },
-    "features.keboola_export_full_refresh": {
-        "label": "Read Keboola Direct extract tables through the Storage API export",
-        "area": "data",
-        "group": "Keboola",
-        "tier": "advanced",
-        "help": "A full refresh of a Direct extract (local) Keboola table downloads it as a parquet export, as "
-        "Whole table does, instead of reading it row by row through the DuckDB Keboola extension, so large "
-        "tables finish in minutes. The extension is used only when the export fails. A Keboola full-refresh table "
-        "with a bucket and no row filters registered without a query mode through the API, CLI or MCP becomes Whole table. "
-        "Off by default.",
-        "control": "toggle",
-    },
     "features.native_table_definition_push": {
         "label": "Use the native Keboola table definition",
         "area": "integrations",
@@ -4725,8 +4713,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "rows",
         "help": "Registering an unfiltered full-refresh Keboola table as Direct extract (local) with more rows "
-        "than this warns and suggests Whole table (Storage API export), unless Direct extract tables already "
-        "read through the export. "
+        "than this warns and suggests Whole table (Storage API export). "
         "0 turns the warning off. Default 5,000,000.",
     },
     "data_source.databricks.host": {

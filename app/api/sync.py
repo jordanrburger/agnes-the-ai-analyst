@@ -344,12 +344,8 @@ def _waiting_keys_not_released(registry_rows: list, synced_table_names: set) -> 
 
 
 def _keboola_local_path(row: dict) -> str | None:
-    from app.switches import switch_value
-
     if (row.get("sync_strategy") or "full_refresh") != "full_refresh":
         return None
-    if switch_value("keboola_export_full_refresh"):
-        return disk_guard.PATH_STORAGE_EXPORT
     return disk_guard.PATH_LEGACY_DOWNLOAD if row.get("where_filters") else disk_guard.PATH_EXTENSION
 
 
@@ -1321,7 +1317,6 @@ data_dir = Path(os.environ.get("DATA_DIR", "./data"))
 # scratch, so this group's swap does not clobber the previous group's
 # tables. See app.api.sync._invoke_keboola_extractor_subprocess.
 merge = "--merge" in sys.argv
-export_full_refresh = "--export-full-refresh" in sys.argv
 
 def _leave(code):
     logging.shutdown()
@@ -1330,14 +1325,7 @@ def _leave(code):
     os._exit(code)
 
 try:
-    result = run(
-        str(data_dir / "extracts" / "keboola"),
-        configs,
-        url,
-        token,
-        merge=merge,
-        export_full_refresh=export_full_refresh,
-    )
+    result = run(str(data_dir / "extracts" / "keboola"), configs, url, token, merge=merge)
 except SystemExit as exc:
     _leave(exc.code if isinstance(exc.code, int) else 1)
 except Exception:
@@ -1351,10 +1339,6 @@ _leave(compute_exit_code(result, len(configs)))
     ]
     if merge:
         cmd.append("--merge")
-    from app.switches import switch_value
-
-    if switch_value("keboola_export_full_refresh"):
-        cmd.append("--export-full-refresh")
 
     _raise_if_cancelled(cancel_event)
     print(f"[SYNC] Starting extractor subprocess for {len(table_configs)} tables", file=_sys.stderr, flush=True)
