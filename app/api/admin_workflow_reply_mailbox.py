@@ -16,10 +16,9 @@ router = APIRouter(prefix="/api/admin/workflows/reply-mailbox", tags=["workflows
 
 
 def _require_enabled() -> None:
-    from app.switches import switch_value
     from src.workflows import exposure
 
-    if not (exposure.visible() and switch_value("workflow_email_send")):
+    if not exposure.visible():
         raise HTTPException(status_code=404, detail={"error": "feature_disabled"})
 
 

@@ -6,6 +6,7 @@ import os
 import typer
 
 from cli.client import api_get, api_post, error_detail
+from src.user_list import USER_LIST_MAX
 
 setup_app = typer.Typer(help="Instance setup (guided by AI agent)")
 
@@ -218,10 +219,11 @@ def verify(as_json: bool = typer.Option(False, "--json", help="Output as JSON"))
 
     # 4. Users exist
     try:
-        resp = api_get("/api/users")
+        resp = api_get("/api/users", params={"limit": USER_LIST_MAX})
         if resp.status_code == 200:
             count = len(resp.json())
-            checks.append({"name": "users", "status": "pass", "detail": f"{count} users"})
+            shown = f"{count}+" if count >= USER_LIST_MAX else str(count)
+            checks.append({"name": "users", "status": "pass", "detail": f"{shown} users"})
         elif resp.status_code == 403:
             checks.append({"name": "users", "status": "pass", "detail": "exists (need admin for count)"})
         else:

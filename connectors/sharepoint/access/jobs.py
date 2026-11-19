@@ -128,10 +128,25 @@ def enqueue_reconcile(connection_id: str, drive_id: str) -> dict[str, Any] | Non
     )
 
 
-def enqueue_walk(connection_id: str, drive_id: str, *, trigger: str | None = None) -> dict[str, Any] | None:
+def live_walk(connection_id: str, drive_id: str) -> dict[str, Any] | None:
+    from app.worker.kinds_sharepoint_access import walk_idempotency_key
+    from src.repositories import jobs_repo
+
+    key = walk_idempotency_key(connection_id, drive_id)
+    live = jobs_repo().list_by_idempotency_prefix(key, statuses=["queued", "running"])
+    return next((job for job in live if job["idempotency_key"] == key), None)
+
+
+def enqueue_walk(
+    connection_id: str, drive_id: str, *, trigger: str | None = None, first_listing: bool = False
+) -> dict[str, Any] | None:
     from app.worker.kinds_sharepoint_access import WALK_KIND, walk_idempotency_key
 
-    payload = {**_drive_payload(connection_id, drive_id), **({"trigger": trigger} if trigger else {})}
+    payload = _drive_payload(connection_id, drive_id)
+    if trigger:
+        payload["trigger"] = trigger
+    if first_listing:
+        payload["first_listing"] = True
     return _enqueue(WALK_KIND, payload, walk_idempotency_key(connection_id, drive_id))
 
 

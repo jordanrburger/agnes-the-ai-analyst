@@ -23,7 +23,7 @@ pytestmark = pytest.mark.pg_only
 
 @pytest.fixture(autouse=True)
 def _email_switches(monkeypatch):
-    monkeypatch.setattr("app.switches.switch_value", lambda name: name in {"agent_workflows", "workflow_email_send"})
+    monkeypatch.setattr("app.switches.switch_value", lambda name: name in {"agent_workflows"})
 
 
 def _definition(to: list[str]) -> dict:
@@ -369,10 +369,6 @@ def test_a_worker_that_lost_its_lease_cannot_save_the_record(svc):  # noqa: F811
 def test_a_sender_consent_covers_data_read_by_a_nested_child(svc, monkeypatch):  # noqa: F811
     from src.repositories import table_registry_repo, workflow_authority_repo
 
-    monkeypatch.setattr(
-        "app.switches.switch_value",
-        lambda name: name in {"agent_workflows", "workflow_email_send", "workflow_data_reads"},
-    )
     table_registry_repo().register(id="t_orders", name="orders", source_type="keboola", query_mode="local")
     child = workflows.create_workflow(
         actor={"id": OWNER},

@@ -400,6 +400,10 @@ def decide(
                 closed_request = _close_conflict_request(conn, proposal_id, decision, actor_id, policy_decision)
     if closed_request is not None:
         _announce_closed(closed_request, actor_id)
+    if item is not None and decision == "approve" and proposal.get("target_kind", TARGET_KIND_MEMORY) == TARGET_KIND_MEMORY:
+        from src.corporate_memory.question_decide import announce_applied_answer
+
+        announce_applied_answer(proposal_id, item, actor_id)
     if semantic is not None:
         annotation_review.after_decision(semantic, actor_id=actor_id, decided_as=_decided_as(actor_id, as_owner))
     if recheck is not None:

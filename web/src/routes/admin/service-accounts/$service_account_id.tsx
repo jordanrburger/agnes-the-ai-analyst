@@ -13,6 +13,7 @@ import {
   DeactivateAccountDialog,
   EditDialog,
   MintTokenDialog,
+  useSiteRegistrarChoice,
 } from '../../../features/admin-service-account/dialogs'
 import {
   AccountNotes,
@@ -43,6 +44,7 @@ function ServiceAccountRoute() {
   const now = Date.now()
   const showApps = bootstrap.switches?.data_app_service_identity === true
   const showPolicyTables = bootstrap.switches?.synced_row_rules === true
+  const siteRegistrationOn = bootstrap.switches?.sharepoint_site_registration === true
 
   const [confirm, setConfirm] = useState<Confirm | null>(null)
   const [editing, setEditing] = useState(false)
@@ -50,6 +52,11 @@ function ServiceAccountRoute() {
   const [minting, setMinting] = useState(false)
   const [mintError, setMintError] = useState<string | null>(null)
   const [minted, setMinted] = useState<{ token: CreatedToken; kind: TokenKind } | null>(null)
+  const siteRegistration = useSiteRegistrarChoice(
+    client.siteRegistrarConnections,
+    minting ? service_account_id : null,
+    siteRegistrationOn,
+  )
 
   const key = ['admin-service-account', service_account_id] as const
   const query = useQuery({ queryKey: key, queryFn: () => client.get(service_account_id) })
@@ -214,6 +221,7 @@ function ServiceAccountRoute() {
         error={mintError}
         minted={minted}
         accountsV2
+        siteRegistration={siteRegistration}
         onCancel={closeMint}
         onSubmit={(request) => mint.mutate(request)}
       />

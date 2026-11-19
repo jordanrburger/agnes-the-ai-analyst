@@ -79,14 +79,14 @@ describe('ArtifactsAccessPage', () => {
     expect(screen.getByText('0 / 1000')).toBeInTheDocument()
     expect(
       screen.getByText(
-        'Your name, email and message will be visible to the owner and instance administrators.',
+        'Your name, email and message will be visible to the owner and your admins.',
       ),
     ).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Request access' })).toBeInTheDocument()
     expect(new URL(requests[0]!.url).searchParams.get('share_id')).toBe('abc123')
   })
 
-  it('shows owner, recipient and last update when the context is present', async () => {
+  it('frames the page like the viewer and names the owner when the context is present', async () => {
     handlers.set(MINE, () =>
       json({
         state: 'form',
@@ -100,13 +100,23 @@ describe('ArtifactsAccessPage', () => {
       }),
     )
     mount()
-    expect(await screen.findByText('Olga Owner (the owner)')).toBeInTheDocument()
+    expect(
+      await screen.findByRole('heading', { name: 'You need access to this artifact' }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Request access' })).toBeInTheDocument()
+    expect(screen.getByText('Your request goes to')).toBeInTheDocument()
+    expect(screen.getByText('Olga Owner, the owner')).toBeInTheDocument()
     expect(screen.getByText('Last updated')).toBeInTheDocument()
+    expect(
+      screen.getByText('If the owner has left, Acme Analyst sends it to your admins instead.'),
+    ).toBeInTheDocument()
     expect(screen.getByLabelText('Message to the owner (optional)')).toBeInTheDocument()
-    expect(screen.queryByText(/not notified automatically/)).toBeNull()
+    expect(screen.getByRole('button', { name: 'Request access' })).toBeInTheDocument()
+    const backs = screen.getAllByRole('link', { name: 'Back to Artifacts' })
+    expect(backs.map((link) => link.getAttribute('href'))).toEqual(['/artifacts', '/artifacts'])
   })
 
-  it('names the administrators and says they are not notified when the owner cannot take requests', async () => {
+  it('sends the request to the admins when the owner cannot take it', async () => {
     handlers.set(MINE, () =>
       json({
         state: 'form',
@@ -116,10 +126,65 @@ describe('ArtifactsAccessPage', () => {
       }),
     )
     mount()
-    expect(await screen.findByText('Instance administrators')).toBeInTheDocument()
-    expect(screen.getByText('Name unavailable')).toBeInTheDocument()
-    expect(screen.getByLabelText('Message to the administrators (optional)')).toBeInTheDocument()
-    expect(screen.getByText(/They are not\s+notified automatically\./)).toBeInTheDocument()
+    expect(await screen.findByText('Your admins')).toBeInTheDocument()
+    expect(screen.queryByText('Last updated')).toBeNull()
+    expect(
+      screen.getByText(
+        'The owner can’t take requests, so Acme Analyst sends it to your admins instead.',
+      ),
+    ).toBeInTheDocument()
+    expect(screen.getByLabelText('Message to your admins (optional)')).toBeInTheDocument()
+  })
+
+  it('shows when the request was sent and what happens next, with no second form', async () => {
+    const sent = new Date(Date.now() - 20 * 60_000).toISOString()
+    let state: unknown = {
+      state: 'form',
+      request: null,
+      reader_url: null,
+      context: { owner_name: 'Olga Owner', recipient: 'owner', updated_at: null },
+    }
+    handlers.set(MINE, () => json(state))
+    handlers.set(CREATE, () => {
+      state = {
+        state: 'pending',
+        request: { id: 'r1', created_at: sent },
+        reader_url: null,
+        context: { owner_name: 'Olga Owner', recipient: 'owner', updated_at: null },
+      }
+      return json({ id: 'r1', status: 'pending', created_at: sent }, 201)
+    })
+    mount()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Request access' }))
+    expect(
+      await screen.findByRole('heading', { name: 'Request sent 20 minutes ago' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        'Olga Owner gets an email and a notice in Acme Analyst. You get a notice when they answer, and this link opens the artifact.',
+      ),
+    ).toBeInTheDocument()
+    expect(screen.getByText('Sent to')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Request access' })).toBeNull()
+    expect(screen.queryByRole('textbox')).toBeNull()
+  })
+
+  it('tells a declined requester when they can ask again', async () => {
+    handlers.set(MINE, () =>
+      json({
+        state: 'declined',
+        request: null,
+        reader_url: null,
+        context: { owner_name: 'Olga Owner', recipient: 'owner', updated_at: null },
+      }),
+    )
+    mount()
+    expect(
+      await screen.findByRole('heading', { name: 'Your request was declined' }),
+    ).toBeInTheDocument()
+    expect(screen.getByText('You can ask again in a few days.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Request access' })).toBeNull()
   })
 
   it('counts typed characters and sends the message, then shows the pending state', async () => {

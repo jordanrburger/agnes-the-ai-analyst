@@ -195,6 +195,13 @@ def _roster_gate(request: Request, user: Any, pub: dict, version: int, page: str
     return person, presence.visibility_of(person)
 
 
+def _seen_head(pub: dict, level: str) -> int | None:
+    from src.artifacts.code_review import as_seen_at
+
+    head = as_seen_at(pub, level).get("head_version")
+    return int(head) if head is not None else None
+
+
 def _roster(artifact_id: str, version: int, page: str | None) -> tuple[int, list[dict]]:
     from app.artifacts import presence, presence_hub
 
@@ -227,15 +234,19 @@ async def get_presence(
     and colour the live-cursor socket uses. ``enabled`` is false, with nobody
     listed, unless the caller is a person in their own browser session and
     live cursors are on for the instance and the artifact. ``visibility`` is
-    the caller's own choice. Behind the ``artifact_viewer`` switch.
+    the caller's own choice. ``head_version`` is the newest version the caller
+    may read, answered whether live cursors are on or not, so the viewer
+    notices a new version while it is open. Behind the ``artifact_viewer``
+    switch.
     """
-    user, pub, _level = ctx
+    user, pub, level = ctx
     await asyncio.to_thread(
         _under_limit, PRESENCE_RATE_LIMIT, "artifact-viewer-presence", human_id(user), str(pub["id"])
     )
+    head = await asyncio.to_thread(_seen_head, pub, level)
     gate = await asyncio.to_thread(_roster_gate, request, user, pub, version, page_id)
     if gate is None:
-        return {"enabled": False, "visibility": "unset", "count": 0, "people": []}
+        return {"enabled": False, "visibility": "unset", "count": 0, "people": [], "head_version": head}
     person, visibility = gate
     count, people = _roster(str(pub["id"]), version, page_id)
     if _ROSTER_AUDIT.should_log((person, str(pub["id"]), version, page_id or "")):
@@ -246,7 +257,7 @@ async def get_presence(
             resource=f"artifact:{pub['id']}",
             params={"version": version, "page": bool(page_id), "listed": len(people)},
         )
-    return {"enabled": True, "visibility": visibility, "count": count, "people": people}
+    return {"enabled": True, "visibility": visibility, "count": count, "people": people, "head_version": head}
 
 
 @router.put(

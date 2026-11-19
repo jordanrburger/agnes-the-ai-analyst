@@ -118,6 +118,23 @@ to a stronger tier within that answer. An explicitly chosen agent model takes
 precedence. Shared conversations and unattended work use their existing model
 selection.
 
+With the Copilot engine enabled, the assistant can hand a piece of work to a
+subagent, as it does on the default engine, including the agents the plugins
+in your stack ship. The step shows as **Delegating to a subagent**, the
+subagent's own steps show below it, and a step that needs your approval asks
+you the same way. **Stop** ends the subagent too. A subagent runs on the
+conversation's model. This works in your own private chat too, where the
+subagent uses the same smaller model as the rest of the conversation; longer
+work still goes to a background task.
+
+With the Copilot engine enabled, the assistant reads your workspace's
+instructions the way it does on the default engine: `CLAUDE.md` and the files
+it names with `@path`, the rules in `.claude/rules/` (a rule limited to some
+files with `paths:` joins when the assistant first works with such a file),
+and `CLAUDE.local.md`. The servers in your workspace's `.mcp.json` are
+available too, and each call to one of their tools asks for your approval
+first.
+
 ### Choosing the model yourself
 
 When your administrator allows a model choice, the message box shows the
@@ -379,7 +396,8 @@ or lose the connection. {{ brand }} first says "Stop requested" and keeps checki
 "Stopped" only once it has proof the answer is no longer running. If the answer
 had already finished by then, the page says "Stopped — the answer had already
 finished" and keeps the answer. Questions you had sent that were waiting behind
-the stopped answer are marked "Not answered — send again". If {{ brand }} cannot
+the stopped answer are marked "Not answered", with **Send again** to send the
+question once more. If {{ brand }} cannot
 get that proof after several tries, the page says "Stop not confirmed" and the
 answer may still be running; it never claims the answer stopped. Proof that
 arrives later still turns it into "Stopped". In a terminal, `agnes chat stop <conversation id>` does the same.
@@ -819,4 +837,8 @@ web chat; {{ brand }} posts a link to continue there when that happens.
 
 ## Long messages
 
-One message can contain up to 100,000 characters by default. Longer messages are refused with a message-too-long notice and are not added to the conversation. Upload large documents as files instead. Your admin can change this limit in [Instance settings](/admin/server-config), under `chat.max_message_chars`; the next message uses the updated limit without a restart. The same limit applies when you send from Slack or use the agent API.
+One message can contain up to 100,000 characters by default. Past the limit the message box says how long the message is and does not send it; shorten it, or attach the long text as a file instead. A message the server still refuses is not added to the conversation: the chat shows why and puts the text back in the message box. Your admin can change this limit in [Instance settings](/admin/server-config), under `chat.max_message_chars`; the next message uses the updated limit without a restart. The same limit applies when you send from Slack or use the agent API.
+
+## When a conversation is too long
+
+Every AI model reads a conversation up to a fixed size, its context window. When a conversation, together with the files and instructions that come with it, no longer fits, the answer stops and the chat says so instead of offering Try again, which would fail the same way. Start a new chat to keep going. If you attached or pasted a lot of text, attach less or upload it as a file.
