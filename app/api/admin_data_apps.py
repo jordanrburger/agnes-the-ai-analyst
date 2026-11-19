@@ -303,12 +303,12 @@ def transfer_data_app_ownership(
         for target_row in targets:
             try:
                 revoke_app_credentials_or_raise(target_row)
+                if target_row is row:
+                    _revoke_job_credentials(row)
             except Exception as exc:
                 logger.warning("transfer: credential revocation failed for %s", target_row["slug"], exc_info=True)
                 raise HTTPException(status_code=503, detail="credential_revocation_failed") from exc
             data_apps_repo().update(target_row["id"], service_token_id="")
-            if target_row is row:
-                _revoke_job_credentials(row)
             try:
                 _runner().stop(target_row["slug"], "recreate")
             except (RunnerUnavailable, RunnerError):

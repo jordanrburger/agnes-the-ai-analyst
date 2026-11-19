@@ -100,19 +100,19 @@ def test_a_failed_credential_revocation_keeps_the_owner_so_a_retry_finishes_the_
     client, tokens = env["client"], env["tokens"]
     url = "/api/admin/data-apps/board/transfer-ownership"
     body = {"to": "heir1@test.local", "confirm_owner_data_access": True}
-    from app.api import admin_data_apps
+    from app.api import data_apps
     from src.repositories import data_apps_repo
 
-    real = admin_data_apps.revoke_app_credentials_or_raise
+    real = data_apps.access_token_repo
 
-    def broken(row):
-        raise RuntimeError("revoke failed")
+    def broken():
+        raise RuntimeError("token store down")
 
-    monkeypatch.setattr(admin_data_apps, "revoke_app_credentials_or_raise", broken)
+    monkeypatch.setattr(data_apps, "access_token_repo", broken)
     failed = client.post(url, json=body, headers=_auth(tokens["admin"]))
     assert failed.status_code == 503 and failed.json()["detail"] == "credential_revocation_failed"
     assert data_apps_repo().get_by_slug("board")["owner_user_id"] == "owner1"
-    monkeypatch.setattr(admin_data_apps, "revoke_app_credentials_or_raise", real)
+    monkeypatch.setattr(data_apps, "access_token_repo", real)
     retried = client.post(url, json=body, headers=_auth(tokens["admin"]))
     assert retried.status_code == 200, retried.text
     assert data_apps_repo().get_by_slug("board")["owner_user_id"] == "heir1"
