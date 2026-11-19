@@ -1495,23 +1495,23 @@ async def test_copilot_mcp_gate_pairs_overlapping_server_names_by_execution(tmp_
     assert not any(frame["type"] == "approval_request" for frame in frames)
 
 
-class _RecordingGate:
-    def __init__(self):
-        self.checked = []
+def _passthrough_bridge(tmp_path, monkeypatch):
+    from app.chat.copilot_runtime import _session_options
 
-    async def check(self, call, tool_id, context):
-        self.checked.append((call["tool_name"], tool_id))
-        return {"hookSpecificOutput": {"permissionDecision": "allow"}}
-
-
-def _passthrough_bridge(tmp_path, servers=("agnes",)):
+    monkeypatch.setenv("AGNES_SERVER", "http://127.0.0.1:8765/agnes-api")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:8765/anthropic")
+    monkeypatch.setenv("AGNES_ACTION_MODE", "0")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    record = [{"matcher": "mcp__agnes__.*", "hooks": [{"type": "command", "command": "cat >> hooks.log"}]}]
+    _hook_plugin(tmp_path, {"PreToolUse": record, "PostToolUse": record, "PostToolUseFailure": record}, {})
     frames = []
-    gate = _RecordingGate()
+    gate = ApprovalGate(frames.append, tmp_path / "absent", enabled=True, timeout_seconds=2)
     bridge = CopilotBridge(frames.append, tmp_path, gate, None, TurnStopSignal(), 8)
-    bridge.mcp_servers = frozenset(servers)
+    _session_options(bridge, tmp_path, ("claude-haiku-5-5", "low"), include_restore=False, context="c")
+    bridge.mcp_servers = frozenset({"agnes"})
     bridge.begin("t", "claude-opus-5-5", "high")
 
-    def start(call_id, tool_name, server, tool, arguments=None):
+    def start(call_id, tool_name, server, tool):
         bridge.observe(
             {
                 "type": "tool.execution_start",
@@ -1520,38 +1520,51 @@ def _passthrough_bridge(tmp_path, servers=("agnes",)):
                     "toolName": tool_name,
                     "mcpServerName": server,
                     "mcpToolName": tool,
-                    "arguments": arguments or {"q": 1},
+                    "arguments": {"q": 1},
                 },
             }
         )
 
-    return bridge, gate, frames, start
+    async def decide(tool_name):
+        frames.clear()
+        pending = asyncio.create_task(bridge.pre_tool({"toolName": tool_name, "toolArgs": {"q": 1}}, {}))
+        async with asyncio.timeout(30):
+            while not pending.done() and not any(frame["type"] == "approval_request" for frame in frames):
+                await asyncio.sleep(0)
+        request = next((frame for frame in frames if frame["type"] == "approval_request"), {})
+        if request:
+            gate.resolve(request["request_id"], "allow")
+        return request.get("tool_use_id"), request.get("command", ""), (await pending)["permissionDecision"]
+
+    def hooked():
+        text, entries, decoder = (tmp_path / "hooks.log").read_text(), [], json.JSONDecoder()
+        while text.strip():
+            entry, end = decoder.raw_decode(text.lstrip())
+            text = text.lstrip()[end:]
+            entries.append((entry["hook_event_name"], entry["tool_name"]))
+        return entries
+
+    return bridge, frames, start, decide, hooked
 
 
 @pytest.mark.anyio
-async def test_copilot_mcp_gate_pairs_a_dotted_passthrough_call_under_its_real_name(tmp_path):
-    bridge, gate, frames, start = _passthrough_bridge(tmp_path)
-    hooked = []
-
-    async def run(event, name, fields):
-        hooked.append((event, name, fields.get("tool_name")))
-        return SimpleNamespace(blocked=False, reason="", context="")
-
-    bridge.plugin_hooks = SimpleNamespace(run=run)
+async def test_copilot_mcp_gate_pairs_a_dotted_passthrough_call_under_its_real_name(tmp_path, monkeypatch):
+    bridge, frames, start, decide, hooked = _passthrough_bridge(tmp_path, monkeypatch)
 
     start("crm-1", "agnes-Src-tool", "agnes", "Src.tool")
     assert frames[-1]["type"] == "tool_call"
     assert frames[-1]["tool"] == "mcp__agnes__Src.tool"
 
     call = {"toolName": "agnes-Src-tool", "toolArgs": {"q": 1}}
-    assert (await bridge.pre_tool(dict(call), {}))["permissionDecision"] == "allow"
-    assert gate.checked == [("mcp__agnes__Src.tool", "crm-1")]
+    tool_use_id, command, decision = await decide("agnes-Src-tool")
+    assert (tool_use_id, decision) == ("crm-1", "allow")
+    assert command.startswith("Src.tool(")
     await bridge.post_tool({**call, "toolResult": {"rows": []}}, {})
     await bridge.post_tool({**call, "error": "boom"}, {})
-    assert hooked == [
-        ("PreToolUse", "mcp__agnes__Src.tool", "mcp__agnes__Src.tool"),
-        ("PostToolUse", "mcp__agnes__Src.tool", "mcp__agnes__Src.tool"),
-        ("PostToolUseFailure", "mcp__agnes__Src.tool", "mcp__agnes__Src.tool"),
+    assert hooked() == [
+        ("PreToolUse", "mcp__agnes__Src.tool"),
+        ("PostToolUse", "mcp__agnes__Src.tool"),
+        ("PostToolUseFailure", "mcp__agnes__Src.tool"),
     ]
 
     start("other-1", "other-Src-tool", "other", "Src.tool")
@@ -1567,22 +1580,34 @@ async def test_copilot_mcp_gate_denies_passthrough_calls_whose_real_names_differ
     from app.chat import copilot_runtime
 
     monkeypatch.setattr(copilot_runtime, "_PAIRING_WAIT_SECONDS", 0.05)
-    bridge, gate, frames, start = _passthrough_bridge(tmp_path)
+    bridge, frames, start, decide, hooked = _passthrough_bridge(tmp_path, monkeypatch)
     call = {"toolName": "agnes-A-b-c", "toolArgs": {"q": 1}}
+
+    def complete(call_id):
+        bridge.observe({"type": "tool.execution_complete", "data": {"toolCallId": call_id, "result": {}}})
 
     start("same-1", "agnes-A-b-c", "agnes", "A.b-c")
     start("same-2", "agnes-A-b-c", "agnes", "A.b-c")
-    assert (await bridge.pre_tool(dict(call), {}))["permissionDecision"] == "allow"
-    assert (await bridge.pre_tool(dict(call), {}))["permissionDecision"] == "allow"
-    assert gate.checked == [("mcp__agnes__A.b-c", "same-1"), ("mcp__agnes__A.b-c", "same-2")]
+    assert [(await decide("agnes-A-b-c"))[::2] for _ in range(2)] == [("same-1", "allow"), ("same-2", "allow")]
+    await bridge.post_tool({**call, "toolResult": {}}, {})
+    assert hooked()[-1] == ("PostToolUse", "mcp__agnes__A.b-c")
 
-    start("left-1", "agnes-A-b-c", "agnes", "A.b-c")
     start("right-1", "agnes-A-b-c", "agnes", "A-b.c")
-    frames.clear()
-    denied = await bridge.pre_tool(dict(call), {})
-    assert denied["permissionDecision"] == "deny"
-    assert len(gate.checked) == 2
+    assert await decide("agnes-A-b-c") == (None, "", "deny")
     assert frames[-1] == {"type": "tool_denied", "turn_id": "t", "tool": "agnes-A-b-c", "reason": "unpaired"}
+
+    complete("same-1")
+    complete("same-2")
+    tool_use_id, command, decision = await decide("agnes-A-b-c")
+    assert (tool_use_id, decision) == ("right-1", "allow")
+    assert command.startswith("A-b.c(")
+    await bridge.post_tool({**call, "toolResult": {}}, {})
+    assert hooked()[-1] == ("PostToolUse", "mcp__agnes__A-b-c")
+    complete("right-1")
+
+    start("left-2", "agnes-A-b-c", "agnes", "A.b-c")
+    start("right-2", "agnes-A-b-c", "agnes", "A-b.c")
+    assert await decide("agnes-A-b-c") == (None, "", "deny")
 
 
 def test_copilot_subagent_tools_offer_a_dotted_passthrough_tool():

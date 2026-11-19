@@ -876,7 +876,8 @@ class CopilotBridge:
                 return _deny("unpaired", "The tool call cannot be uniquely paired with its registered execution")
             self.claimed_calls.add(tool_id)
             if name.startswith("mcp__") and tool_id in self.call_inputs:
-                self.paired_names[self.call_inputs[tool_id]] = name
+                paired_key = self.call_inputs[tool_id]
+                self.paired_names[paired_key] = name if self.paired_names.get(paired_key, name) == name else ""
             if _disallowed(name, rules):
                 return _deny("subagent_disallowed", "This subagent may not use this tool")
         allowed = await self.pre_tool_hooks(name, args)
@@ -912,7 +913,7 @@ class CopilotBridge:
         servers = self.known_servers()
         keys = [self.permission_key(item, args) for item in mcp_tool_candidates(requested, servers=servers)]
         paired = {self.paired_names[key] for key in keys if key in self.paired_names}
-        name = paired.pop() if len(paired) == 1 else canonical_tool(requested, servers=servers)
+        name = (paired.pop() if len(paired) == 1 else "") or canonical_tool(requested, servers=servers)
         if name is None or self.cancelled:
             return None
         failed = "error" in data and "toolResult" not in data
@@ -1000,9 +1001,13 @@ class CopilotBridge:
             ]
             if len({value for _ident, value in matches}) > 1:
                 return ""
-            if len({self.tools.get(ident) for ident, _value in matches}) > 1:
-                return ""
             ident = matches[0][0] if matches else ""
+            if (
+                ident
+                and len({self.tools.get(other) for other, value in self.call_inputs.items() if value == matches[0][1]})
+                > 1
+            ):
+                return ""
             remaining = deadline - time.monotonic()
             if ident or remaining <= 0:
                 return ident
