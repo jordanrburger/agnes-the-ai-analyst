@@ -2654,6 +2654,13 @@ studio:
 #   handover:                         # bulk reassign of a leaver's artifacts; editable in
 #                                     # /admin/server-config, read per call
 #     request_budget_s: 20            # seconds one request keeps starting new artifacts
+#   readable_link:                    # slowdown of readable links (/a/<words>) and their API
+#                                     # lookup; editable in /admin/server-config, read per call
+#     burst: 100                      # lookups per client address and per account at once
+#     refill_seconds: 2               # then one more every this many seconds
+#     max_wait_seconds: 2             # a slowed-down lookup waits this long, then 429
+#     max_waiters: 200                # most waiting lookups in one app process
+#     idle_ttl_seconds: 600           # an unused allowance is forgotten after this
 #   engagement:                       # time and scroll on public links of artifacts with Access
 #                                     # analytics on; editable in /admin/server-config, read per call
 #     idle_seconds: 60                # no input for this long stops active time

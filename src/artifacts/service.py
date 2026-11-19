@@ -3155,12 +3155,8 @@ class ArtifactsService:
         Allowed on a ``final`` or trashed artifact on purpose — rotation
         is the "this link leaked" button and must never be blocked by state.
         """
-        artifact = self._require(artifact_id)
+        self._require(artifact_id)
         self.repo.rotate_share_id(artifact_id)
-        # Re-writing password_hash to its current value is what bumps
-        # password_epoch (the repository couples the two deliberately), which
-        # is how the old link's unlock cookies stop verifying.
-        self.repo.update_settings(artifact_id, password_hash=artifact.get("password_hash"))
         return self._decorated(self._require(artifact_id))
 
     def trash(self, *, actor: Any, artifact_id: str) -> dict:

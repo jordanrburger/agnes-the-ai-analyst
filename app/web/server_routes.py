@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+from typing import Any
 from urllib.parse import quote, urlencode
 
 import duckdb
@@ -1008,7 +1009,7 @@ def artifact_link_card():
 
 
 @router.get("/a/{words:path}", include_in_schema=False)
-async def artifact_readable_link(request: Request, words: str, user: dict | None = Depends(get_optional_user)):
+async def artifact_readable_link(request: Request, words: str, user: Any = Depends(get_optional_user)):
     from starlette.concurrency import run_in_threadpool
 
     from app.artifacts import link_throttle
@@ -1023,8 +1024,9 @@ async def artifact_readable_link(request: Request, words: str, user: dict | None
     return await run_in_threadpool(_readable_link_outcome, words, user, host)
 
 
-def _readable_link_outcome(words: str, user: dict | None, host: str):
+def _readable_link_outcome(words: str, user: Any, host: str):
     from app.artifacts import viewer_links
+    from app.artifacts.access import human_id
     from app.auth.public_url import shareable_origin
     from app.instance_config import artifacts_origin
     from src.artifacts.link_words import normalize
@@ -1036,7 +1038,7 @@ def _readable_link_outcome(words: str, user: dict | None, host: str):
     origin = shareable_origin()
     if user is not None:
         log_safe(
-            user_id=str(user["id"]),
+            user_id=human_id(user),
             action="artifact.read",
             resource=str(artifact["id"]) if artifact is not None else "artifact_link",
             params={"via": "readable_link", "found": artifact is not None and artifact.get("status") != "trashed"},

@@ -34,6 +34,7 @@ from cli.lib import auth_header as auth_header_lib
 from cli.lib.properties_file import read_properties_file
 from cli.lib.user_input import read_user_text
 from cli.query_hints import artifact_not_found_hint
+from src.artifacts.share_markdown import with_share_markdown
 from src.artifacts.reader_menu import READER_MENU_ITEMS
 
 artifact_app = typer.Typer(
@@ -232,17 +233,28 @@ def _echo_links(row: dict) -> None:
         typer.echo(url)
 
 
-def _echo_share_link(artifact_id: str) -> None:
+def _share_link_fields(artifact_id: str) -> dict[str, Any]:
+    """``share_url`` / ``share_markdown`` (and the reader ``url``) of an artifact, for the sharing output."""
     resp = api_get(f"{_BASE}/{artifact_id}")
-    if resp.status_code != 200:
-        return
-    row = resp.json()
-    link = row.get("share_url") or row.get("url") if isinstance(row, dict) else None
+    row = resp.json() if resp.status_code == 200 else None
+    if not isinstance(row, dict):
+        return {}
+    with_share_markdown(row)
+    return {key: row[key] for key in ("share_url", "share_markdown", "url") if row.get(key)}
+
+
+def _echo_share_link(fields: dict[str, Any]) -> None:
+    link = fields.get("share_url") or fields.get("url")
     if link:
         typer.echo(f"link: {link}")
 
 
+def _without_url(fields: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in fields.items() if key != "url"}
+
+
 def _print_publish_result(row: dict, *, as_json: bool) -> None:
+    with_share_markdown(row)
     if as_json:
         typer.echo(json.dumps(row, indent=2, default=str))
         return
@@ -1141,7 +1153,7 @@ def list_artifacts(
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
-    rows = body.get("data", [])
+    rows = [with_share_markdown(row) for row in body.get("data", [])]
     if as_json and envelope:
         payload = {
             "data": rows,
@@ -1482,6 +1494,8 @@ def show(
     from src.artifacts.agent_access import fence_properties
 
     row = fence_properties(resp.json())
+    if version is None:
+        with_share_markdown(row)
     if as_json:
         typer.echo(json.dumps(row, indent=2, default=str))
         return
@@ -2232,8 +2246,9 @@ def share(
         if resp.status_code != 200:
             _fail(resp, ref=artifact_id)
         state = resp.json()
+        links = _share_link_fields(artifact_id)
         if as_json:
-            typer.echo(json.dumps(state, indent=2, default=str))
+            typer.echo(json.dumps({**state, **_without_url(links)}, indent=2, default=str))
             return
         group_ends = state.get("group_ends") or {}
         group_ids = state.get("group_ids") or []
@@ -2253,7 +2268,7 @@ def share(
                 "Not shared with any group. Grant one with: agnes artifact share ARTIFACT --group G --level reader"
             )
         _echo_share_rows(state)
-        _echo_share_link(artifact_id)
+        _echo_share_link(links)
         return
 
     if group_op and bool(group) == bool(remove):
@@ -2340,13 +2355,14 @@ def share(
     if resp.status_code not in (200, 202):
         _fail(resp, ref=artifact_id)
     result = resp.json()
+    links = _share_link_fields(artifact_id)
     if as_json:
-        typer.echo(json.dumps(result, indent=2, default=str))
+        typer.echo(json.dumps({**result, **_without_url(links)}, indent=2, default=str))
         return
     typer.echo("Sharing saved.")
     everyone_end = (result.get("group_ends") or {}).get("everyone") or {}
     _echo_share_rows(result)
-    _echo_share_link(artifact_id)
+    _echo_share_link(links)
     if everyone_end.get("ended") and "everyone" not in (result.get("group_ids") or []):
         ended_on = access_end.stamp_label(everyone_end.get("ends_at"), True).removeprefix("ended on ")
         typer.echo(f"The Everyone access ended on {ended_on}.")

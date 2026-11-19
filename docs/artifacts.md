@@ -2835,7 +2835,8 @@ about 40 bits, so they carry nothing from the title.
 - **When** (`ArtifactsPgRepository.recompute_head`): words are issued the first
   time the artifact has a live head and kept after that; `share_url` is `null`
   until then. Rotation (`rotate_share_id`) issues new words in the same
-  transaction as the new share id and `share_generation`, retiring the old ones;
+  transaction and row lock as the new share id, `share_generation` and
+  `password_epoch`, retiring the old ones;
   an artifact without a version gets none. Trash and restore keep the words, a
   purge retires them, an ownership transfer keeps them and a ZIP import gets its
   own when it brings a version.
@@ -2863,16 +2864,22 @@ about 40 bits, so they carry nothing from the title.
   caller who may read the artifact, `404 artifact_not_found` otherwise; what the
   CLI and MCP tools call for an `/a/` link of the connected instance
   (`src/artifacts/refs.py`, kind `words`).
-- **Slowdown** (`app/artifacts/link_throttle.py`): a token bucket of 100,
-  refilled by one every 2 s, for the signed-in account and for the client
-  address (`trusted_client_ip`); both routes draw from the same buckets and a
-  miss costs a token. An empty bucket waits up to 2 s for the next token, with
-  one waiting request per key and 200 in the process; the rest get `429` with
-  `Retry-After: 2`. The buckets live on the coordination backend's
+- **Slowdown** (`app/artifacts/link_throttle.py`): a token bucket for the
+  signed-in account (`human_id`, so an agent or co-session credential counts
+  as the person behind it) and for the client address (`trusted_client_ip`);
+  both routes draw from the same buckets and a miss costs a token. An empty
+  bucket waits for the next token, with one waiting request per key and a cap
+  per process; the rest get `429` with `Retry-After: 2`. The limits are the
+  `artifacts.readable_link` group of instance.yaml, editable in
+  `/admin/server-config` and read on every lookup: `burst` (100),
+  `refill_seconds` (2), `max_wait_seconds` (2), `max_waiters` (200) and
+  `idle_ttl_seconds` (600, after which an unused bucket is forgotten; it would
+  be full again by then). The buckets live on the coordination backend's
   `bucket_take` (process memory, or Redis where `coordination.backend` is
   `redis`), which is the storage the auth limiter selects; slowapi has no
-  waiting token bucket. A bucket idle for 10 minutes is forgotten (it would be
-  full again by then). The limiter's `enabled` switch turns it off.
+  waiting token bucket. A backend that cannot answer refuses the lookup with
+  the same `429`, never lets it through. The limiter's `enabled` switch turns
+  the slowdown off.
 - **Where it is offered**: `share_url` on every artifact row and on `by-share`
   / `by-code`; share messages (email, Slack, Telegram, Google Chat), watch
   digests and webhooks, the reader menu's Copy link on the home page head, the
@@ -8518,8 +8525,8 @@ in `src/artifacts/viewer_authors.py`.
   sequence ever issued keeps its `artifact_link_words` row for good, through
   rotation and purge; only the sequence `artifacts.link_words` points at
   resolves. Rotation issues new words, retires the old ones and moves the share
-  id and `share_generation` in one transaction, so the old readable link dies
-  with the old reader link. *Check:* `tests/db_pg/test_artifact_link_words_pg.py`.
+  id, `share_generation` and `password_epoch` in one transaction, so the old
+  readable link dies with the old reader link. *Check:* `tests/db_pg/test_artifact_link_words_pg.py`.
 
 ## Security model
 

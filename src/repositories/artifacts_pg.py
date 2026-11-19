@@ -2005,9 +2005,11 @@ class ArtifactsPgRepository:
             return self.rotate_share_id_in(conn, artifact_id)
 
     def rotate_share_id_in(self, conn: Connection, artifact_id: str) -> str:
-        """:meth:`rotate_share_id` in the caller's transaction: a new share id,
-        the next ``share_generation`` and, once the artifact has link words,
-        new words with the old ones retired for good."""
+        """:meth:`rotate_share_id` in the caller's transaction, under the row
+        lock: a new share id, the next ``share_generation``, the next
+        ``password_epoch`` (unlock cookies of the old link stop verifying) and,
+        once the artifact has link words, new words with the old ones retired
+        for good."""
         share_id = ids.new_id()
         current = (
             conn.execute(
@@ -2020,7 +2022,7 @@ class ArtifactsPgRepository:
         conn.execute(
             sa.text(
                 "UPDATE artifacts SET share_id = :s, share_generation = share_generation + 1, "
-                "updated_at = current_timestamp WHERE id = :id"
+                "password_epoch = password_epoch + 1, updated_at = current_timestamp WHERE id = :id"
             ),
             {"s": share_id, "id": artifact_id},
         )

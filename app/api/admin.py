@@ -2819,6 +2819,7 @@ _ARTIFACTS_EDITABLE_TOP_KEYS: frozenset[str] = frozenset(
         "engagement",
         "live_cursors",
         "handover",
+        "readable_link",
         "mcp_fetch_tools",
     }
 )
@@ -2834,6 +2835,14 @@ _ARTIFACTS_EDITABLE_FOLLOWS_KEYS: dict[str, tuple[int, int]] = {
 }
 
 _ARTIFACTS_EDITABLE_HANDOVER_KEYS: dict[str, tuple[int, int]] = {"request_budget_s": (1, 60)}
+
+_ARTIFACTS_EDITABLE_READABLE_LINK_KEYS: dict[str, tuple[int, int]] = {
+    "burst": (1, 100000),
+    "refill_seconds": (1, 3600),
+    "max_wait_seconds": (1, 30),
+    "max_waiters": (1, 100000),
+    "idle_ttl_seconds": (60, 86400),
+}
 
 _ARTIFACTS_EDITABLE_ENGAGEMENT_KEYS: dict[str, tuple[int, int]] = {
     "idle_seconds": (5, 3600),
@@ -3129,6 +3138,8 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
         _validate_artifacts_live_cursors(patch["live_cursors"])
     if "handover" in patch:
         _validate_artifacts_handover(patch["handover"])
+    if "readable_link" in patch:
+        _validate_artifacts_readable_link(patch["readable_link"])
     if "reports" in patch:
         _validate_artifacts_reports(patch["reports"])
     if "follows" in patch:
@@ -3252,6 +3263,25 @@ def _validate_artifacts_handover(handover: Any) -> None:
         if value is not None and (isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high):
             raise HTTPException(
                 status_code=422, detail=f"artifacts.handover.{key} must be an integer from {low} to {high}"
+            )
+
+
+def _validate_artifacts_readable_link(readable_link: Any) -> None:
+    if not isinstance(readable_link, dict):
+        raise HTTPException(status_code=422, detail="artifacts.readable_link must be an object")
+    for key, value in readable_link.items():
+        if key not in _ARTIFACTS_EDITABLE_READABLE_LINK_KEYS:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"artifacts.readable_link.{key} cannot be changed here; only "
+                    f"{', '.join(_ARTIFACTS_EDITABLE_READABLE_LINK_KEYS)} are."
+                ),
+            )
+        low, high = _ARTIFACTS_EDITABLE_READABLE_LINK_KEYS[key]
+        if value is not None and (isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high):
+            raise HTTPException(
+                status_code=422, detail=f"artifacts.readable_link.{key} must be an integer from {low} to {high}"
             )
 
 
@@ -5214,7 +5244,8 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "max_fetch_run_bytes, max_fetch_calls_per_day and max_fetch_page_concurrency (MCP tool fetches in live data) and "
         "artifacts.mcp_fetch_tools (the MCP tools artifact fetches may call) and "
         "artifacts.reports.* (the recommended report design and content system) and "
-        "artifacts.handover.request_budget_s (the time budget of one bulk reassign request); the artifacts switch "
+        "artifacts.handover.request_budget_s (the time budget of one bulk reassign request) and "
+        "artifacts.readable_link.* (the slowdown of readable links); the artifacts switch "
         "stays locked, artifacts.limits.viewer_query_concurrency_* (parallel reader-refresh queries) are "
         "editable too, and _validate_artifacts_section refuses everything else"
     ),
@@ -5340,6 +5371,11 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("live_cursors", "max_sockets_per_process"),
         ("live_cursors", "max_unauthenticated_sockets"),
         ("handover", "request_budget_s"),
+        ("readable_link", "burst"),
+        ("readable_link", "refill_seconds"),
+        ("readable_link", "max_wait_seconds"),
+        ("readable_link", "max_waiters"),
+        ("readable_link", "idle_ttl_seconds"),
     ),
     "observability": (("otlp", "endpoint"),),
     "agents": (
@@ -8424,6 +8460,46 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "hint": (
                         "Seconds one reassign request keeps starting new artifacts; the rest are "
                         "reported as not attempted. Read per call, so a save applies immediately."
+                    ),
+                },
+            },
+        },
+        "readable_link": {
+            "kind": "object",
+            "hint": "The slowdown of readable artifact links (/a/<words>) and their API lookup.",
+            "fields": {
+                "burst": {
+                    "kind": "int",
+                    "default": 100,
+                    "hint": (
+                        "Lookups one client address or one account gets at once before the slowdown starts, "
+                        "1 to 100000. Read per call."
+                    ),
+                },
+                "refill_seconds": {
+                    "kind": "int",
+                    "default": 2,
+                    "hint": "Seconds until one more lookup is allowed after the burst, 1 to 3600. Read per call.",
+                },
+                "max_wait_seconds": {
+                    "kind": "int",
+                    "default": 2,
+                    "hint": (
+                        "Longest a slowed-down lookup waits for its turn before it is refused with 429, "
+                        "1 to 30. Read per call."
+                    ),
+                },
+                "max_waiters": {
+                    "kind": "int",
+                    "default": 200,
+                    "hint": "Most slowed-down lookups waiting at once in one app process, 1 to 100000. Read per call.",
+                },
+                "idle_ttl_seconds": {
+                    "kind": "int",
+                    "default": 600,
+                    "hint": (
+                        "Seconds an unused allowance is kept before it is forgotten (it would be full again), "
+                        "60 to 86400. Read per call."
                     ),
                 },
             },

@@ -523,11 +523,11 @@ The second host an instance serves Artifacts from (`artifacts.<domain>`), where 
 _Avoid_: Hub, artifacts domain, share host
 
 **Reader link**:
-An Artifact's address on the reader host, `https://<reader host>/p/<share id>`. The share id in it is the key of a public link; rotating the link replaces it.
+An Artifact's address on the reader host, carrying its share id, which is the key of a public link. Rotating the link replaces it.
 _Avoid_: Share link, public URL
 
 **Readable link**:
-An Artifact's short address on the main host, `https://<main host>/a/<four words>`, offered next to the reader link once the Artifact has a published version. It leads a person who can open the Artifact to the Artifact viewer and everyone else to the reader link, and carries nothing from the title. It is `share_url` in the API.
+An Artifact's short address on the main host, made of its Link words and offered next to the reader link once the Artifact has a published version. It leads a person who can open the Artifact to the Artifact viewer and everyone else to the reader link, and carries nothing from the title.
 _Avoid_: Slug, pretty URL, short link, vanity link
 
 **Link words**:

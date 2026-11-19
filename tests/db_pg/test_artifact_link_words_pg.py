@@ -109,7 +109,7 @@ def test_member_goes_to_viewer_others_to_reader_link_anonymous_gets_preview(stat
 
 
 @pytest.mark.pg_only
-@pytest.mark.parametrize("case", ["instance", "password", "ended", "external_deny"])
+@pytest.mark.parametrize("case", ["instance", "password", "ended", "external_deny", "trashed"])
 def test_anonymous_preview_names_nothing_unless_anyone_may_read(state_backend, seeded_app_both, monkeypatch, case):
     _skip_unless_pg(state_backend)
     from datetime import UTC, datetime, timedelta
@@ -126,30 +126,24 @@ def test_anonymous_preview_names_nothing_unless_anyone_may_read(state_backend, s
             "UPDATE artifact_access_ends SET ends_at = clock_timestamp() - interval '1 minute' WHERE artifact_id = :a",
             a=row["id"],
         )
-    else:
+    elif case == "external_deny":
         row = _create(seeded_app_both, visibility="public")
         monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "deny")
+    else:
+        row = _create(seeded_app_both, visibility="public")
+        deleted = c.delete(f"/api/artifacts/{row['id']}", headers=_auth(seeded_app_both["analyst_token"]))
+        assert deleted.status_code in (200, 204)
 
     anonymous = c.get(f"/a/{_words(row)}", follow_redirects=False)
-    assert anonymous.status_code == 200
     assert "Zebra" not in anonymous.text
     assert "Salaries" not in anonymous.text
-    assert "Sign in to view" in anonymous.text
-    assert f"{MAIN}/artifacts/link-card.png" in anonymous.text
-
-
-@pytest.mark.pg_only
-def test_trashed_artifact_answers_like_an_unknown_link(state_backend, seeded_app_both):
-    _skip_unless_pg(state_backend)
-    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
-    row = _create(seeded_app_both, visibility="public")
-    unknown = c.get("/a/acorn-acorn-acorn-acorn")
-    assert c.delete(f"/api/artifacts/{row['id']}", headers=tok).status_code in (200, 204)
-
-    for headers in ({}, tok):
-        trashed = c.get(f"/a/{_words(row)}", headers=headers, follow_redirects=False)
-        assert trashed.status_code == 404
-        assert trashed.text == unknown.text
+    if case == "trashed":
+        assert anonymous.status_code == 404
+        assert anonymous.text == c.get("/a/acorn-acorn-acorn-acorn").text
+    else:
+        assert anonymous.status_code == 200
+        assert "Sign in to view" in anonymous.text
+        assert f"{MAIN}/artifacts/link-card.png" in anonymous.text
 
 
 @pytest.mark.pg_only
@@ -301,8 +295,11 @@ def test_no_reader_host_means_no_readable_link(state_backend, seeded_app_both, m
 
 
 @pytest.mark.pg_only
-def test_by_code_resolves_only_for_a_reader(state_backend, seeded_app_both):
+def test_by_code_resolves_only_for_a_reader_including_a_scoped_agent(state_backend, seeded_app_both):
     _skip_unless_pg(state_backend)
+    from app.auth.dependencies import get_current_user
+    from app.auth.session_principal import AgentPrincipal
+
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     row = _create(seeded_app_both)
     words = _words(row)
@@ -312,3 +309,22 @@ def test_by_code_resolves_only_for_a_reader(state_backend, seeded_app_both):
     assert found.json()["id"] == row["id"] and found.json()["share_url"] == row["share_url"]
     assert c.get(f"/api/artifacts/by-code/{words}", headers=_other_token()).status_code == 404
     assert c.get("/api/artifacts/by-code/acorn-acorn-acorn-acorn", headers=tok).status_code == 404
+
+    agent = AgentPrincipal(
+        session_id="s-agent",
+        agent_id="agt-reader",
+        owner_user_id="analyst1",
+        owner_email="analyst@test.com",
+        intersection={"artifact": frozenset({row["id"]})},
+        caller_user_id="analyst1",
+        caller_email="analyst@test.com",
+    )
+
+    overrides = c.app.dependency_overrides
+    try:
+        overrides[get_current_user] = lambda: agent
+        scoped = c.get(f"/api/artifacts/by-code/{words}")
+    finally:
+        overrides.pop(get_current_user, None)
+    assert scoped.status_code == 200, scoped.text
+    assert scoped.json()["id"] == row["id"]

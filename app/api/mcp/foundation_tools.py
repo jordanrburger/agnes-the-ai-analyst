@@ -192,7 +192,9 @@ def _auth_header_arg(header_name: str | None, header_value: str | None) -> dict[
 
 
 def _markdown_label(text: str) -> str:
-    return re.sub(r"([\\`*_{}\[\]()<>#+!|~])", r"\\\1", text)
+    from src.artifacts.share_markdown import markdown_label
+
+    return markdown_label(text)
 
 
 def _path_segment(value: object) -> str:
@@ -287,11 +289,9 @@ def _plain_error(detail: Any) -> str | None:
 
 
 def _with_share_markdown(row: Any) -> Any:
-    """Adds ``share_markdown`` = ``[Title](share_url)`` to an artifact row that has a readable link."""
-    if isinstance(row, dict) and isinstance(row.get("share_url"), str) and row["share_url"]:
-        label = _markdown_label(" ".join(str(row.get("title") or "").split()) or "Artifact")
-        row["share_markdown"] = f"[{label}]({row['share_url']})"
-    return row
+    from src.artifacts.share_markdown import with_share_markdown
+
+    return with_share_markdown(row)
 
 
 def _raise_for_status_with_detail(r: httpx.Response) -> None:
@@ -16950,6 +16950,7 @@ def register_foundation_tools(
                 )
                 row = link.json() if link.status_code == 200 else {}
             except Exception:  # noqa: BLE001
+                logger.warning("artifact_share: could not read the readable link of %s", artifact_id, exc_info=True)
                 row = {}
         shared = _with_share_undo(artifact_id, state, result, resolved_group, users, available, with_everyone=True)
         if isinstance(shared, dict) and isinstance(row, dict) and row.get("share_url"):
