@@ -888,6 +888,15 @@ one that is missing. The gateway must answer to the Claude model names chat
 uses. With the switch off, chat on a gateway stops working rather than going to
 the AI company.
 
+If your gateway also serves the other AI calls, add it once as a named provider
+instead (**Other compatible service**) and turn on **Also speaks the Anthropic
+format** with its Anthropic address, the part before `/v1/messages`. Its card
+then offers **Send chat's Claude calls here**, which sets chat to the gateway
+and uses that provider's own key, so there is no second address or key to keep.
+The action needs **Chat through your LLM gateway** on; chat moves after
+{{ brand }} restarts. While chat uses the provider, you can't remove it or
+clear its Anthropic address until you send chat's Claude calls elsewhere.
+
 Each chat's agent works in its own chat sandbox. A sandbox the chat is not
 using is paused and kept, so the next message resumes it where it left off,
 but a paused sandbox still holds its memory. After **chat →

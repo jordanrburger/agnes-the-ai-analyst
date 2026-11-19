@@ -767,7 +767,16 @@ def _validate_ai_routing(sections: dict[str, dict[str, Any]]) -> None:
 
 
 _PROVIDER_FIELDS = frozenset(
-    {"provider", "models", "base_url", "structured_output", "verify_ssl", "vertex", "reasoning_effort"}
+    {
+        "provider",
+        "models",
+        "base_url",
+        "anthropic_base_url",
+        "structured_output",
+        "verify_ssl",
+        "vertex",
+        "reasoning_effort",
+    }
 )
 
 
@@ -872,7 +881,7 @@ def _validate_provider_block(name: Any, block: Any, *, runtime_on: bool) -> None
             "ai_provider_incomplete", f"{path}.models", "models must list the model ids this provider serves"
         )
     if kind != "openai_compat":
-        for key in ("base_url", "structured_output", "verify_ssl"):
+        for key in ("base_url", "anthropic_base_url", "structured_output", "verify_ssl"):
             if key in block:
                 raise _ai_routing_refusal(
                     "ai_provider_invalid", f"{path}.{key}", f"{key} applies to an openai_compat provider only"
@@ -915,6 +924,15 @@ def _validate_provider_block(name: Any, block: Any, *, runtime_on: bool) -> None
             )
         if not is_llm_base_url_host_allowed(base_url):
             raise _provider_host_refusal(f"{path}.base_url")
+        if "anthropic_base_url" in block:
+            from app.chat.llm_gateway import base_url_problem
+
+            anthropic_url = block["anthropic_base_url"]
+            problem = base_url_problem(anthropic_url, f"{path}.anthropic_base_url")
+            if problem:
+                raise _ai_routing_refusal("ai_provider_invalid", f"{path}.anthropic_base_url", problem)
+            if not is_llm_base_url_host_allowed(anthropic_url):
+                raise _provider_host_refusal(f"{path}.anthropic_base_url")
         if block.get("structured_output", "auto") not in ("strict", "json", "auto"):
             raise _ai_routing_refusal(
                 "ai_provider_invalid", f"{path}.structured_output", "structured_output is strict, json or auto"
@@ -1003,6 +1021,7 @@ def _validate_ai_providers(before: dict, prospective: dict) -> None:
     runtime_on = coerce_flag_value(features[runtime_key], False) if runtime_key in features else runtime_enabled()
     for name in sorted(changed, key=str):
         _validate_provider_block(name, current[name], runtime_on=runtime_on)
+    _validate_chat_gateway_provider(prospective, only_when_in_use=True)
 
     providers = named_providers(after_ai)
     owners: dict[str, list[str]] = {}
@@ -1094,6 +1113,33 @@ def _chat_llm_provider(llm: dict) -> str:
     return str(llm.get("provider") or "anthropic").strip().lower()
 
 
+def _validate_chat_gateway_provider(prospective: dict, *, only_when_in_use: bool) -> None:
+    from app.chat.llm_gateway import (
+        PROVIDER,
+        PROVIDER_FIELD,
+        configured_provider,
+        named_gateway_field,
+        named_gateway_url,
+    )
+    from connectors.llm.providers import PROVIDER_NAME
+
+    llm = _chat_llm_block(prospective)
+    name = configured_provider(llm)
+    if not name or (only_when_in_use and _chat_llm_provider(llm) != PROVIDER):
+        return
+    if not PROVIDER_NAME.fullmatch(name):
+        raise _ai_routing_refusal(
+            "chat_llm_gateway_invalid", PROVIDER_FIELD, f"{PROVIDER_FIELD} names an AI provider by its name"
+        )
+    if not named_gateway_url(name, _ai_block(prospective)):
+        raise _ai_routing_refusal(
+            "chat_llm_gateway_provider_invalid",
+            PROVIDER_FIELD,
+            f"{PROVIDER_FIELD} names {name}, which must be an openai_compat provider in ai.providers with "
+            f"{named_gateway_field(name)} set; to remove or rename it, first point chat's gateway elsewhere",
+        )
+
+
 def _validate_chat_gateway(before: dict, prospective: dict) -> None:
     from app.chat.llm_gateway import (
         BASE_URL_FIELD,
@@ -1103,6 +1149,7 @@ def _validate_chat_gateway(before: dict, prospective: dict) -> None:
         base_url_problem,
         configured_base_url,
         gateway_enabled,
+        configured_provider,
         host_allowed,
     )
     from app.instance_config import coerce_flag_value
@@ -1116,7 +1163,7 @@ def _validate_chat_gateway(before: dict, prospective: dict) -> None:
         raise _ai_routing_refusal(
             "chat_llm_gateway_invalid", "chat.llm.gateway", "chat.llm.gateway maps base_url to the gateway's address"
         )
-    for key in sorted(str(key) for key in (gateway or {}) if key != "base_url"):
+    for key in sorted(str(key) for key in (gateway or {}) if key not in ("base_url", "provider")):
         if key in SECRET_KEYS:
             raise _ai_routing_refusal(
                 "chat_llm_gateway_key_in_config",
@@ -1124,12 +1171,14 @@ def _validate_chat_gateway(before: dict, prospective: dict) -> None:
                 f"the gateway's key lives in the vault, never in the configuration; set it with `{SET_KEY_COMMAND}`",
             )
         raise _ai_routing_refusal(
-            "chat_llm_gateway_invalid", f"chat.llm.gateway.{key}", "chat.llm.gateway takes base_url only"
+            "chat_llm_gateway_invalid", f"chat.llm.gateway.{key}", "chat.llm.gateway takes base_url and provider only"
         )
     uses_gateway = _chat_llm_provider(after_llm) == PROVIDER
+    _validate_chat_gateway_provider(prospective, only_when_in_use=False)
+    named = configured_provider(after_llm)
     base_url = configured_base_url(after_llm)
-    if uses_gateway or base_url != configured_base_url(before_llm):
-        problem = base_url_problem(base_url) if uses_gateway or base_url else None
+    if (uses_gateway and not named) or base_url != configured_base_url(before_llm):
+        problem = base_url_problem(base_url) if (uses_gateway and not named) or base_url else None
         if problem:
             raise _ai_routing_refusal("chat_llm_gateway_invalid", BASE_URL_FIELD, problem)
         if base_url and not host_allowed(base_url):
@@ -1339,8 +1388,18 @@ def _validate_chat_claude(before: dict, prospective: dict) -> None:
     raise _ai_routing_refusal(NO_CLAUDE, need.field, claude_need_message(need))
 
 
+def _chat_gateway_identity(config: dict) -> str:
+    from app.chat.llm_gateway import PROVIDER, configured_base_url, configured_provider, named_gateway_url
+    from connectors.llm.providers import provider_identity
+
+    llm = _chat_llm_block(config)
+    name = configured_provider(llm)
+    base_url = named_gateway_url(name, _ai_block(config)) if name else configured_base_url(llm)
+    return provider_identity(PROVIDER, base_url)
+
+
 def _gate_new_subprocessors(before: dict, prospective: dict, *, acknowledged: bool) -> list[dict[str, str]]:
-    from app.chat.llm_gateway import PROVIDER, configured_base_url
+    from app.chat.llm_gateway import BASE_URL_FIELD, PROVIDER, PROVIDER_FIELD, configured_provider
     from app.chat.llm_main import PROVIDER as MAIN
     from connectors.llm.providers import named_providers, provider_identity, subprocessor_label
 
@@ -1352,7 +1411,7 @@ def _gate_new_subprocessors(before: dict, prospective: dict, *, acknowledged: bo
     chat_kind = _chat_llm_provider(llm)
     in_use = {
         main_identity,
-        main_identity if chat_kind == MAIN else provider_identity(chat_kind, configured_base_url(llm)),
+        main_identity if chat_kind == MAIN else _chat_gateway_identity(before) if chat_kind == PROVIDER else chat_kind,
     }
     in_use.update(provider.identity for provider in named_providers(before_ai).values())
     known = {subprocessor_label(identity) for identity in in_use}
@@ -1362,8 +1421,12 @@ def _gate_new_subprocessors(before: dict, prospective: dict, *, acknowledged: bo
         if subprocessor_label(provider.identity) not in known
     ]
     after_llm = _chat_llm_block(prospective)
-    gateway_identity = provider_identity(PROVIDER, configured_base_url(after_llm))
-    new_gateway = _chat_llm_provider(after_llm) == PROVIDER and subprocessor_label(gateway_identity) not in known
+    gateway_identity = _chat_gateway_identity(prospective)
+    new_gateway = (
+        _chat_llm_provider(after_llm) == PROVIDER
+        and subprocessor_label(gateway_identity) not in known
+        and subprocessor_label(gateway_identity) not in {subprocessor_label(entry["identity"]) for entry in new}
+    )
     acknowledged_entries = new + ([{"name": "chat.llm.gateway", "identity": gateway_identity}] if new_gateway else [])
     if not acknowledged_entries or acknowledged:
         return acknowledged_entries
@@ -1383,7 +1446,7 @@ def _gate_new_subprocessors(before: dict, prospective: dict, *, acknowledged: bo
         status_code=409,
         detail={
             "error": "ai_provider_needs_acknowledgement",
-            "field": "ai.providers" if new else "chat.llm.gateway.base_url",
+            "field": "ai.providers" if new else (PROVIDER_FIELD if configured_provider(after_llm) else BASE_URL_FIELD),
             "providers": [
                 {"name": entry["name"], "subprocessor": subprocessor_label(entry["identity"])}
                 for entry in acknowledged_entries
@@ -5493,6 +5556,7 @@ _KEY_EFFECT: dict[tuple[str, ...], str] = {
     ("chat", "marketplace_delivery"): "live",
     ("chat", "pdf_conversion"): "live",
     ("chat", "llm", "gateway", "base_url"): "live",
+    ("chat", "llm", "gateway", "provider"): "live",
     ("auth", "sso", "group_sync_enabled"): "live",
     ("auth", "max_rescope_ancestors"): "live",
 }
@@ -5841,7 +5905,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "anthropic (default): the Anthropic API with the chat key. vertex: Claude on Google Vertex AI, "
                         "with chat.llm.vertex.project_id and region set in instance.yaml. gateway: an "
                         "Anthropic-compatible LLM gateway the instance's owner runs, at chat.llm.gateway.base_url, with "
-                        "the gateway's own key; needs the chat_llm_gateway switch on. main: the main AI provider "
+                        "the gateway's own key, or the named provider in chat.llm.gateway.provider; needs the "
+                        "chat_llm_gateway switch on. main: the main AI provider "
                         "(ai.provider, anthropic or vertex) with its key or its ai.vertex project and region; setting "
                         "it needs the ai_settings_redesign switch on. Read on every call, so a change applies from "
                         "the next message."
@@ -5856,7 +5921,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                             "default": "",
                             "hint": (
                                 "The gateway's Anthropic-compatible address, the part before /v1/messages. Its host "
-                                "must be on AGNES_LLM_BASE_URL_HOST_ALLOWLIST. Read on every call."
+                                "must be on AGNES_LLM_BASE_URL_HOST_ALLOWLIST. Read on every call. Not used while "
+                                "chat.llm.gateway.provider is set."
+                            ),
+                        },
+                        "provider": {
+                            "kind": "string",
+                            "default": "",
+                            "hint": (
+                                "The name of an openai_compat provider in ai.providers that also speaks the Anthropic "
+                                "format (its anthropic_base_url is set). Chat's Claude calls then go to that address "
+                                "with the provider's own key, and chat.llm.gateway.base_url and the chat gateway key "
+                                "are not used. Read on every call."
                             ),
                         },
                     },
@@ -13411,7 +13487,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Named providers next to this one: per name, provider (anthropic, vertex, openai_compat; google "
                 "and openai with the in-process runtime), the model ids it serves (models), and base_url or vertex "
-                "as for the main provider. A route or tier that names one of those models runs on that provider. "
+                "as for the main provider. An openai_compat provider may also set anthropic_base_url, the address before "
+                "/v1/messages when the same service speaks the Anthropic format, so chat's Claude calls can use it "
+                "(chat.llm.gateway.provider). A route or tier that names one of those models runs on that provider. "
                 "Its key is set with agnes admin ai-key set --provider NAME. A named provider the instance does not "
                 "use yet is saved only once acknowledged. Used while the llm_model_routing switch is on."
             ),

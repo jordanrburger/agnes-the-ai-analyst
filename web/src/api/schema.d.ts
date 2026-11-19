@@ -28441,6 +28441,7 @@ export interface components {
             set: boolean;
         };
         AiProviderRow: {
+            formats: ("openai" | "anthropic")[];
             id: string;
             key: "stored" | "missing" | "not_needed" | "unknown";
             kind: string;

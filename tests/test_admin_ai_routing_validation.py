@@ -316,6 +316,23 @@ def test_a_chat_gateway_needs_its_switch_an_allowed_host_and_an_acknowledgement(
     assert same_host.status_code == 200, same_host.text
     named = {"provider": "openai_compat", "base_url": "https://gw.example.com:4000/v1", "models": ["mistral-large-2"]}
     assert save({"ai": {"providers": {"gw": named}}}).status_code == 200
+    on_gateway = {"chat": {"llm": {"provider": "gateway", "gateway": {"provider": "gw"}}}, **switch_on}
+    missing = save(on_gateway)
+    assert (missing.status_code, missing.json()["detail"]["error"]) == (422, "chat_llm_gateway_provider_invalid")
+    both_formats = {**named, "anthropic_base_url": "https://gw.example.com:4000"}
+    elsewhere = save({"ai": {"providers": {"gw": {**both_formats, "anthropic_base_url": "https://evil.example.com"}}}})
+    assert (elsewhere.status_code, elsewhere.json()["detail"]["error"]) == (422, "llm_base_url_host_not_allowed")
+    assert save({"ai": {"providers": {"gw": both_formats}}}).status_code == 200
+    assert save(on_gateway).status_code == 200
+    removed = save({"ai": {"providers": {"gw": None}}})
+    assert (removed.status_code, removed.json()["detail"]["error"]) == (422, "chat_llm_gateway_provider_invalid")
+    plain = {
+        "provider": "anthropic",
+        "models": ["claude-haiku-5-5"],
+        "anthropic_base_url": "https://gw.example.com:4000",
+    }
+    wrong_kind = save({"ai": {"providers": {"other": plain}}})
+    assert (wrong_kind.status_code, wrong_kind.json()["detail"]["error"]) == (422, "ai_provider_invalid")
 
 
 def test_chat_follows_the_main_provider_only_behind_its_switch_and_on_claude(seeded_app, monkeypatch):

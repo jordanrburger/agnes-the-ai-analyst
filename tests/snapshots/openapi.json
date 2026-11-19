@@ -10918,6 +10918,18 @@
       },
       "AiProviderRow": {
         "properties": {
+          "formats": {
+            "default": [],
+            "items": {
+              "enum": [
+                "openai",
+                "anthropic"
+              ],
+              "type": "string"
+            },
+            "title": "Formats",
+            "type": "array"
+          },
           "id": {
             "title": "Id",
             "type": "string"

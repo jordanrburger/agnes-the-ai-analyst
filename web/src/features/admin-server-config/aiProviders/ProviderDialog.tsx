@@ -5,6 +5,7 @@ import {
   PasswordInput,
   RadioGroup,
   Select,
+  Switch,
   TextInput,
 } from '@keboola/design'
 import { useQueryClient } from '@tanstack/react-query'
@@ -238,6 +239,39 @@ export function ProviderDialog({
             {addressLock ?? 'The service’s address, for example LiteLLM, OpenRouter or vLLM.'}
           </FormGroup.Help>
           {at('address') && <FormGroup.Error role="alert">{at('address')}</FormGroup.Error>}
+        </FormGroup>
+      )}
+      {!main && form.kind === 'openai_compat' && (
+        <FormGroup state={at('anthropicAddress') ? 'error' : 'default'}>
+          <Switch
+            checked={form.anthropicOn}
+            aria-label="Also speaks the Anthropic format"
+            onCheckedChange={(on: boolean) => set({ anthropicOn: on })}
+          >
+            Also speaks the Anthropic format
+          </Switch>
+          <FormGroup.Help>
+            Turn this on when the same service also takes Anthropic-format calls, as a LiteLLM
+            gateway does. Chat’s Claude calls can then go through it.
+          </FormGroup.Help>
+          {form.anthropicOn && (
+            <>
+              <Label htmlFor="ai-provider-anthropic-address">Anthropic address</Label>
+              <TextInput
+                id="ai-provider-anthropic-address"
+                value={form.anthropicAddress}
+                placeholder="https://llm.example.com"
+                onValueChange={(anthropicAddress) => set({ anthropicAddress })}
+              />
+              <FormGroup.Help>
+                The part before /v1/messages. It uses this provider’s key, and the server must allow
+                its host.
+              </FormGroup.Help>
+            </>
+          )}
+          {at('anthropicAddress') && (
+            <FormGroup.Error role="alert">{at('anthropicAddress')}</FormGroup.Error>
+          )}
         </FormGroup>
       )}
       {form.kind === 'vertex' && (

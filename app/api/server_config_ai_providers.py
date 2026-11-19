@@ -59,6 +59,7 @@ class AiProviderRow(BaseModel):
     models: list[str]
     key: KeyState
     uses: list[AiProviderUse]
+    formats: list[Literal["openai", "anthropic"]] = []
 
 
 class ChatModelOption(BaseModel):
@@ -106,6 +107,7 @@ class ProviderSignals:
     chat_follows_main: bool = False
     claude: bool = True
     claude_needed: bool = True
+    chat_gateway_provider: str = ""
 
     @property
     def copilot_models(self) -> bool:
@@ -173,8 +175,15 @@ def read_signals(
     chat_kind = _text(llm.get("provider")).lower() or "anthropic"
     chat_auth = _text(llm.get("auth")).lower() or "api_key"
     named_keys: dict[str, bool | None] = {}
-    if routing:
-        for name, provider in named_providers(_section(config, "ai")).items():
+    gateway_provider = ""
+    if chat_kind == "gateway":
+        from app.chat.llm_gateway import configured_provider, named_gateway_url
+
+        wanted = configured_provider(llm)
+        if wanted and named_gateway_url(wanted, _section(config, "ai")):
+            gateway_provider = wanted
+    for name, provider in named_providers(_section(config, "ai")).items():
+        if routing or name == gateway_provider:
             named_keys[name] = provider_status(provider)["key_set"]
     return ProviderSignals(
         routing=routing,
@@ -189,7 +198,16 @@ def read_signals(
         chat_follows_main=_follows_main(config),
         claude=claude,
         claude_needed=claude_needed,
+        chat_gateway_provider=gateway_provider,
     )
+
+
+def _formats(provider: Any) -> list[Literal["openai", "anthropic"]]:
+    if provider.kind != "openai_compat":
+        return []
+    from app.chat.llm_gateway import ANTHROPIC_URL_KEY
+
+    return ["openai", "anthropic"] if _text(provider.settings.get(ANTHROPIC_URL_KEY)) else ["openai"]
 
 
 def ai_provider_rows(config: Mapping[str, Any], signals: ProviderSignals) -> list[AiProviderRow]:
@@ -200,7 +218,14 @@ def ai_provider_rows(config: Mapping[str, Any], signals: ProviderSignals) -> lis
     ai = _section(config, "ai")
     main_kind = _text(ai.get("provider")).lower() or "anthropic"
     main_model = _text(ai.get("model"))
-    named = sorted(named_providers(ai).values(), key=lambda p: p.name) if signals.routing else []
+    named = sorted(
+        (
+            provider
+            for provider in named_providers(ai).values()
+            if signals.routing or provider.name == signals.chat_gateway_provider
+        ),
+        key=lambda p: p.name,
+    )
     owner = {model: provider.name for provider in named for model in provider.models}
 
     main = AiProviderRow(
@@ -226,6 +251,7 @@ def ai_provider_rows(config: Mapping[str, Any], signals: ProviderSignals) -> lis
             if provider.kind in _KEYLESS_KINDS
             else ("unknown" if known is None else ("stored" if known else "missing")),
             uses=[],
+            formats=_formats(provider),
         )
 
     def row_for(model: str) -> AiProviderRow:
@@ -272,6 +298,9 @@ def ai_provider_rows(config: Mapping[str, Any], signals: ProviderSignals) -> lis
             chat_row = main
             if not claude_free:
                 add_use(main, chat_use)
+        elif f"named:{signals.chat_gateway_provider}" in rows:
+            chat_row = rows[f"named:{signals.chat_gateway_provider}"]
+            add_use(chat_row, chat_use)
         else:
             chat_row = AiProviderRow(
                 id="chat",
@@ -302,7 +331,7 @@ def ai_provider_rows(config: Mapping[str, Any], signals: ProviderSignals) -> lis
                     if model not in chat_row.models:
                         chat_row.models.append(model)
                     add_use(chat_row, use)
-        if not signals.chat_follows_main and not claude_free:
+        if chat_row.role == "chat" and not claude_free:
             rows["chat"] = chat_row
     return list(rows.values())
 

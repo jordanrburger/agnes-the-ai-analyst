@@ -1037,6 +1037,18 @@ _COPILOT_CHAT = {
             [("main", "anthropic", "stored", ["Agnes's own AI calls", "Chat's Claude calls"])],
             id="chat-following-the-main-provider-is-one-row",
         ),
+        pytest.param(
+            {
+                "ai": {"providers": {"router": {**_ROUTER, "anthropic_base_url": "https://llm.example.com"}}},
+                "chat": {"llm": {"provider": "gateway", "gateway": {"provider": "router"}}},
+            },
+            {"chat_on": True, "chat_gateway_provider": "router", "named_keys": {"router": True}},
+            [
+                ("main", "anthropic", "missing", ["Agnes's own AI calls"]),
+                ("named:router", "openai_compat", "stored", ["Chat's Claude calls"]),
+            ],
+            id="a-gateway-provider-carries-chat-and-chat-has-no-row-of-its-own",
+        ),
     ],
 )
 def test_ai_provider_rows_say_what_uses_each_provider(config, signals, expected):

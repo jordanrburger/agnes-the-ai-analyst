@@ -2918,6 +2918,16 @@ chat:
 - **Also through the gateway:** auto-titles, **Test chat** on
   `/admin/server-config`, agent runs on the tools runtime, and the other
   server calls that use the chat credentials.
+- **One gateway, both formats:** a gateway that takes OpenAI-format and
+  Anthropic-format calls is one named provider. Declare it as an
+  `openai_compat` entry in `ai.providers` with `anthropic_base_url` (the
+  address before `/v1/messages`), then set `chat.llm.gateway.provider` to its
+  name next to `chat.llm.provider: gateway`. Chat's Claude calls go to that
+  address with the provider's key (`ai/providers/<name>/api_key`);
+  `chat.llm.gateway.base_url` and the chat gateway key are not used. The
+  provider list shows one row for it, used by "Chat's Claude calls", and no
+  separate chat row. Without `chat.llm.gateway.provider` the gateway works as
+  before.
 
 Setup, the save-time refusals and moving off `LLM_DISPATCHER_URL`:
 [`llm-routing.md`](llm-routing.md#chat-through-an-llm-gateway).

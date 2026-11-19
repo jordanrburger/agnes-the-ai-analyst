@@ -402,6 +402,16 @@ FIELDS: dict[str, _Field] = {
         "Add the gateway's key on the Chat key card.",
         "control": "text",
     },
+    "chat.llm.gateway.provider": {
+        "label": "LLM gateway provider",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "The name of an AI provider that also speaks the Anthropic format, from the AI providers list. When "
+        "set, chat sends its Claude calls to that provider's Anthropic address with its key, and the gateway address "
+        "above and the chat gateway key are not used.",
+        "control": "text",
+    },
     "features.chat_llm_gateway_enabled": {
         "label": "Chat through your LLM gateway",
         "area": "chat",
