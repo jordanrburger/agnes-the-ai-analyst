@@ -267,7 +267,12 @@ class WorkingCopyPublished(BaseModel):
 
 
 class WorkingCopyPreview(BaseModel):
-    revision: int = Field(ge=1)
+    revision: int = Field(ge=0)
+    vs_revision: int | None = Field(
+        default=None,
+        ge=0,
+        description="HTML and composed working copies only: an earlier kept revision to highlight the changes against, with the removed words shown inline.",
+    )
 
 
 class WorkingCopyPreviewCode(BaseModel):
@@ -487,6 +492,25 @@ def publish_working_copy(
     return svc.publish_body(result)
 
 
+def _html_preview_source(actor: Any, working_copy_id: str, body: WorkingCopyPreview) -> dict | None:
+    from src.artifacts.html_working_copies import HtmlWorkingCopies
+    from src.artifacts.service import service
+    from src.repositories import artifact_html_working_copies_repo
+
+    try:
+        artifact_html_working_copies_repo()
+    except Exception:  # noqa: BLE001 -- backends without HTML working copies have none to find
+        return None
+    try:
+        return _run(
+            lambda: HtmlWorkingCopies(service()).preview_source(actor, working_copy_id, body.revision, body.vs_revision)
+        )
+    except HTTPException as exc:
+        if isinstance(exc.detail, dict) and exc.detail.get("error") == "working_copy_not_found":
+            return None
+        raise
+
+
 @router.post("/{working_copy_id}/preview-code", response_model=WorkingCopyPreviewCode)
 def mint_preview_code(
     working_copy_id: str,
@@ -502,7 +526,8 @@ def mint_preview_code(
     from src.artifacts.secrets import new_handoff_code, preview_code_key
 
     _user, user_id = who
-    row = _run(lambda: svc.preview_source(who[0], user_id, working_copy_id, body.revision))
+    html_copy = _html_preview_source(who[0], working_copy_id, body)
+    row = html_copy or _run(lambda: svc.preview_source(who[0], user_id, working_copy_id, body.revision))
     config = instance_config.artifacts_config()
     host = (config.get("host") or "").strip().lower().rstrip(".")
     if not config.get("enabled") or not host:
@@ -519,12 +544,16 @@ def mint_preview_code(
         "parent": main_origin(),
         "binding": binding,
     }
+    if html_copy is not None:
+        payload["kind"] = "html"
+        payload["revision"] = body.revision
+        payload["vs_revision"] = body.vs_revision
     coordination().kv_set(preview_code_key(code), json.dumps(payload), ttl_s=EMBED_CODE_TTL_SECONDS)
     log_safe(
         user_id=user_id,
         action="artifact.working_copy.preview_code",
         resource=working_copy_id,
-        params={"revision": int(row["revision"])},
+        params={"revision": int(payload["revision"]), "vs_revision": payload.get("vs_revision")},
     )
     url = f"{instance_config.artifacts_origin(host)}/w/{row['id']}/preview?c={code}"
     return JSONResponse({"url": url, "expires_in": EMBED_CODE_TTL_SECONDS}, headers={"cache-control": "no-store"})

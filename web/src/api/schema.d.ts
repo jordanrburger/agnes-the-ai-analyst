@@ -10671,6 +10671,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/{artifact_id}/working-copy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_working_copy_api_artifacts__artifact_id__working_copy_get"];
+        put?: never;
+        post?: never;
+        delete: operations["discard_working_copy_api_artifacts__artifact_id__working_copy_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/working-copy/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["publish_working_copy_api_artifacts__artifact_id__working_copy_publish_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/working-copy/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["restore_working_copy_api_artifacts__artifact_id__working_copy_restore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/attachments/{source}/{attachment_id}/download": {
         parameters: {
             query?: never;
@@ -32761,6 +32809,7 @@ export interface components {
             parts: components["schemas"]["OutlinePart"][];
             total_blocks: number;
             version: number;
+            working_copy_revision?: number | null;
         };
         ComposedOutlineBlock: {
             chars: number;
@@ -35700,6 +35749,7 @@ export interface components {
                 behaviour?: number;
                 design?: number;
             } | null;
+            to: "version" | "working_copy";
         };
         EditResult: {
             artifact_id: string;
@@ -42679,6 +42729,7 @@ export interface components {
             text: string;
             total_chars: number;
             version: number;
+            working_copy_revision?: number | null;
         };
         PassthroughInstructionsDTO: {
             instructions: string;
@@ -50421,6 +50472,7 @@ export interface components {
             next_cursor?: string | null;
             total_spans: number;
             version: number;
+            working_copy_revision?: number | null;
         };
         VersionRestore: {
             base_version: number;
@@ -51303,6 +51355,17 @@ export interface components {
             title: string;
             updated_at: string;
         };
+        WorkingCopyEditResult: {
+            artifact_id: string;
+            base_version: number;
+            head_version?: number | null;
+            receipt: {
+                [key: string]: unknown;
+            };
+            replayed: boolean;
+            target: "working_copy";
+            working_copy_revision: number;
+        };
         WorkingCopyOut: {
             artifact_id?: string | null;
             base_version?: number | null;
@@ -51334,6 +51397,7 @@ export interface components {
         };
         WorkingCopyPreview: {
             revision: number;
+            vs_revision?: number | null;
         };
         WorkingCopyPreviewCode: {
             expires_in: number;
@@ -51345,6 +51409,19 @@ export interface components {
             revision: number;
             snapshot_cover?: unknown;
             summary?: string | null;
+        };
+        WorkingCopyPublishRequest: {
+            expected_revision: number;
+            note?: string | null;
+            overwrite: boolean;
+        };
+        WorkingCopyPublishResult: {
+            artifact_id: string;
+            from_revision: number;
+            overwrote: boolean;
+            published_version: number;
+            replayed: boolean;
+            working_copy_discarded: boolean;
         };
         WorkingCopyPublished: {
             artifact_id: string;
@@ -51361,11 +51438,38 @@ export interface components {
             url?: string | null;
             version: number;
         };
+        WorkingCopyRead: {
+            artifact_id: string;
+            base_version: number;
+            created_at?: string | null;
+            head_version?: number | null;
+            id: string;
+            kind: "html" | "composed";
+            revision: number;
+            revisions: components["schemas"]["WorkingCopyRevision"][];
+            stale: boolean;
+            turns: components["schemas"]["WorkingCopyTurn"][];
+            updated_at?: string | null;
+        };
         WorkingCopyRebase: {
             expected_revision: number;
             markdown?: string | null;
             title?: string | null;
             to_version: number;
+        };
+        WorkingCopyRestoreRequest: {
+            expected_revision: number;
+            revision: number;
+        };
+        WorkingCopyRevision: {
+            chat_session_id?: string | null;
+            created_at?: string | null;
+            html_sha256: string;
+            restored_from?: number | null;
+            revision: number;
+            summary?: string | null;
+            text_changes?: number | null;
+            turn_id?: string | null;
         };
         WorkingCopySaved: {
             artifact_id?: string | null;
@@ -51403,6 +51507,13 @@ export interface components {
             size_bytes: number;
             title: string;
             updated_at: string;
+        };
+        WorkingCopyTurn: {
+            after_revision: number;
+            before_revision: number;
+            chat_session_id: string;
+            clean: boolean;
+            turn_id: string;
         };
         WorkingCopyUpdate: {
             expected_revision: number;
@@ -84596,7 +84707,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["EditResult"];
+                    "application/json": components["schemas"]["EditResult"] | components["schemas"]["WorkingCopyEditResult"];
                 };
             };
             401: {
@@ -87433,6 +87544,7 @@ export interface operations {
             query?: {
                 cursor?: string | null;
                 limit?: number;
+                working_copy?: boolean;
             };
             header?: {
                 authorization?: string | null;
@@ -87481,6 +87593,7 @@ export interface operations {
                 name?: string | null;
                 offset?: number;
                 limit?: number;
+                working_copy?: boolean;
             };
             header?: {
                 authorization?: string | null;
@@ -88043,6 +88156,184 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DeliveryTestResult"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_working_copy_api_artifacts__artifact_id__working_copy_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkingCopyRead"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    discard_working_copy_api_artifacts__artifact_id__working_copy_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    publish_working_copy_api_artifacts__artifact_id__working_copy_publish_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkingCopyPublishRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkingCopyPublishResult"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restore_working_copy_api_artifacts__artifact_id__working_copy_restore_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkingCopyRestoreRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkingCopyEditResult"];
                 };
             };
             401: {

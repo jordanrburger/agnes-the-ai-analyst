@@ -4022,7 +4022,12 @@ def working_copy_preview(request: Request, working_copy_id: str, c: str = "") ->
     from src.artifacts.working_copies import page_title, subpage_title
     from src.repositories import artifact_pages_repo, artifacts_repo
 
-    row = _preview_code_row(c, working_copy_id)
+    ticket = _preview_ticket(c, working_copy_id)
+    if ticket is None:
+        raise NotFound("no such preview")
+    if ticket[0].get("kind") == "html":
+        return _html_working_copy_preview(request, working_copy_id, ticket)
+    row = _preview_code_row(ticket, working_copy_id)
     if row is None:
         raise NotFound("no such preview")
     parent = main_origin()
@@ -4063,13 +4068,12 @@ def working_copy_preview(request: Request, working_copy_id: str, c: str = "") ->
     return response
 
 
-def _preview_code_row(code: str, working_copy_id: str) -> dict | None:
-    from app.artifacts.access import effective_level
+def _preview_ticket(code: str, working_copy_id: str) -> tuple[dict, dict] | None:
     from app.artifacts.reader_auth import code_binding_user
     from app.coordination.factory import coordination
+    from src.artifacts.html_working_copies import enabled as html_enabled
     from src.artifacts.secrets import preview_code_key
     from src.artifacts.working_copies import switch_on
-    from src.repositories import artifact_working_copies_repo, artifacts_repo
 
     if not code or len(code) > 256:
         return None
@@ -4078,11 +4082,12 @@ def _preview_code_row(code: str, working_copy_id: str) -> dict | None:
         return None
     try:
         ticket = json.loads(raw)
-        revision = int(ticket.get("revision"))
+        int(ticket.get("revision"))
     except (AttributeError, TypeError, ValueError):
         return None
+    is_html = ticket.get("kind") == "html"
     if (
-        not switch_on()
+        not (html_enabled() if is_html else switch_on())
         or str(ticket.get("host") or "") != _host()
         or str(ticket.get("parent") or "") != main_origin()
         or str(ticket.get("working_copy_id") or "") != working_copy_id
@@ -4092,6 +4097,51 @@ def _preview_code_row(code: str, working_copy_id: str) -> dict | None:
     user = code_binding_user(ticket.get("binding"), str(ticket["user_id"]))
     if user is None:
         return None
+    return ticket, user
+
+
+def _html_working_copy_preview(request: Request, working_copy_id: str, redeemed: tuple[dict, dict]) -> Response:
+    from src.artifacts.errors import ArtifactError
+    from src.artifacts.html_working_copies import HtmlWorkingCopies
+    from src.repositories import artifact_html_working_copies_repo, artifacts_repo
+
+    ticket, user = redeemed
+    revision = int(ticket["revision"])
+    vs = ticket.get("vs_revision")
+    vs = int(vs) if vs is not None else None
+    try:
+        copy = HtmlWorkingCopies(_service()).preview_source(user, working_copy_id, revision, vs)
+    except ArtifactError:
+        raise NotFound("no such preview") from None
+    repo = artifact_html_working_copies_repo()
+    after = repo.revision(copy["id"], revision)
+    before = repo.revision(copy["id"], vs) if vs is not None else None
+    if after is None or (vs is not None and before is None):
+        raise NotFound("no such preview")
+    parent = main_origin()
+    plan = _embed_plan(
+        request, artifacts_repo().get(copy["artifact_id"]), mode=embed_support.FRAMED, parent_origin=parent
+    )
+    page = after["html"]
+    if before is not None:
+        page += _diff_island(after["html"], before["html"], revision > (vs or 0), inline=True).decode("utf-8")
+    page += plan.tail.decode("utf-8")
+    response = Response(content=page, media_type="text/html; charset=utf-8")
+    apply_content_headers(response, asset_origin=asset_origin_for(request), google_frames=plan.google_frames)
+    apply_embed_headers(
+        response,
+        csp=embed_csp(asset_origin_for(request), parent, ask=False, google_frames=plan.google_frames),
+        parent_origin=parent,
+    )
+    return response
+
+
+def _preview_code_row(redeemed: tuple[dict, dict], working_copy_id: str) -> dict | None:
+    from app.artifacts.access import effective_level
+    from src.repositories import artifact_working_copies_repo, artifacts_repo
+
+    ticket, user = redeemed
+    revision = int(ticket["revision"])
     row = artifact_working_copies_repo().get(working_copy_id)
     if row is None or row["owner_user_id"] != str(ticket["user_id"]) or int(row["revision"]) != revision:
         return None
@@ -4154,12 +4204,15 @@ def _embed_diff_tail(ctx: ReaderContext, number: int, vs: str) -> bytes | None:
     return _diff_island(_read_for_diff(ctx, number), _read_for_diff(ctx, other), number > other)
 
 
-def _diff_island(this_html: str | None, other_html: str | None, newer: bool) -> bytes:
-    from src.artifacts.visual_diff import changed_keys
+def _diff_island(this_html: str | None, other_html: str | None, newer: bool, inline: bool = False) -> bytes:
+    from src.artifacts.visual_diff import changed_keys, removed_words
 
     if this_html is None or other_html is None:
         return b'\n<script src="/_static/embed-diff.js"></script>'
-    payload = json.dumps({"side": "new" if newer else "old", "keys": changed_keys(this_html, other_html)})
+    body: dict[str, Any] = {"side": "new" if newer else "old", "keys": changed_keys(this_html, other_html)}
+    if inline:
+        body["removed"] = removed_words(this_html, other_html)
+    payload = json.dumps(body)
     payload = payload.replace("<", "\\u003c")
     return (
         '\n<script type="application/json" id="agnes-embed-diff">'

@@ -387,6 +387,7 @@ export function EditTool({
   busy,
   onEdit,
   onReopen,
+  onAgnes,
 }: {
   edit: ViewerContext['edit'] | undefined
   artifactId: string
@@ -394,6 +395,7 @@ export function EditTool({
   busy: boolean
   onEdit: () => void
   onReopen: () => void
+  onAgnes?: () => void
 }) {
   if (!edit) return null
   const label = editLabel(edit, brand)
@@ -403,7 +405,8 @@ export function EditTool({
       {busy ? 'Opening…' : label}
     </>
   )
-  const href = editHref(edit, artifactId)
+  const inPanel = edit.state === 'edit' && edit.route === 'agnes' && onAgnes !== undefined
+  const href = inPanel ? null : editHref(edit, artifactId)
   return (
     <TooltipProvider>
       <Tooltip tooltip={editHint(edit, brand)} placement="bottom" triggerAsChild>
@@ -419,7 +422,8 @@ export function EditTool({
             aria-busy={busy || undefined}
             onClick={() => {
               if (busy) return
-              if (edit.state === 'final') onReopen()
+              if (inPanel) onAgnes()
+              else if (edit.state === 'final') onReopen()
               else onEdit()
             }}
           >

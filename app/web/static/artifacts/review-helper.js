@@ -440,6 +440,7 @@
   var reported = false;
   var mayComment = false;
   var mayLink = false;
+  var askLabel = "";
   var chip = null;
 
   function hideChip() {
@@ -485,11 +486,21 @@
     var rect = selection.getRangeAt(0).getBoundingClientRect();
     if (!rect || (!rect.width && !rect.height)) { return; }
     var fragment = mayLink ? passageFragment() : "";
-    if (!mayComment && !fragment) { return; }
+    if (!mayComment && !fragment && !askLabel) { return; }
     var bar = document.createElement("span");
     bar.setAttribute("data-pub-chip", "");
     bar.setAttribute("data-agnes-chrome", "");
     bar.style.cssText = "all:initial;position:absolute;z-index:2147483647;display:flex;gap:6px;";
+    if (askLabel) {
+      var ask = chipButton(askLabel, askLabel);
+      ask.addEventListener("click", function (event) {
+        event.preventDefault();
+        event.stopPropagation();
+        hideChip();
+        post(onPage({ type: "pub-ask", exact: quote.exact, prefix: quote.prefix, suffix: quote.suffix }));
+      });
+      bar.appendChild(ask);
+    }
     if (mayComment) {
       var comment = chipButton("Comment", "Comment on the selected text");
       comment.addEventListener("click", function (event) {
@@ -510,7 +521,7 @@
       });
       bar.appendChild(link);
     }
-    var width = fragment && mayComment ? 200 : 110;
+    var width = (fragment && mayComment ? 200 : 110) + (askLabel ? 200 : 0);
     var above = rect.top - 40;
     var top = (above > 4 ? above : rect.bottom + 8) + window.scrollY;
     var left = Math.max(8, Math.min(rect.right + window.scrollX - 40,
@@ -528,11 +539,11 @@
       if (!quote) { return; }
       reported = true;
       post(quote);
-      if (VIEWER && (mayComment || mayLink)) { showChip(quote); }
+      if (VIEWER && (mayComment || mayLink || askLabel)) { showChip(quote); }
     }, 0);
   });
   document.addEventListener("keyup", function (event) {
-    if (!VIEWER || !(mayComment || mayLink)) { return; }
+    if (!VIEWER || !(mayComment || mayLink || askLabel)) { return; }
     if (event.key === "Shift") {
       var done = readQuote();
       if (done) {
@@ -686,7 +697,8 @@
     if (data.type === "pub-config" && event.source === window.parent && event.origin === ORIGIN) {
       mayComment = data.comment === true;
       mayLink = data.link === true;
-      if (!mayComment && !mayLink) { hideChip(); } else if (chip && lastQuote) { showChip(lastQuote); }
+      askLabel = typeof data.ask === "string" ? data.ask.slice(0, 60) : "";
+      if (!mayComment && !mayLink && !askLabel) { hideChip(); } else if (chip && lastQuote) { showChip(lastQuote); }
     }
     if (data.type === "pub-active") { markActive(typeof data.tid === "string" ? data.tid : ""); }
   });

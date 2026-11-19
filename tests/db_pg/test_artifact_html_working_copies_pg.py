@@ -139,3 +139,91 @@ def test_restore_needs_the_current_revision(env):
     assert restored["working_copy_revision"] == 3
     html = _copies().get(actor=OWNER, artifact_id=aid, content=True)["content"]["html"]
     assert html == HTML.replace("4.1M", "4.3M")
+
+
+HOST = "hub.agnes.example.com"
+PREVIEW = "/api/artifacts/working-copies"
+
+
+def test_a_preview_code_belongs_to_the_owner_and_shows_the_removed_words(env, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.auth.jwt import create_access_token
+
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+    monkeypatch.setenv("AGNES_ARTIFACTS_HOST", HOST)
+    monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "allow")
+    monkeypatch.setenv("PUBLIC_URL", "https://agnes.example.com")
+    c, tok = env
+    aid = _create(c, tok)
+    _edit(aid)
+    copy = _copies().get(actor=OWNER, artifact_id=aid)
+    other, grant = _editor(aid)
+    other_token = _auth(create_access_token("editor1", "editor@test.com"))
+    body = {"revision": 1, "vs_revision": 0}
+
+    assert c.post(f"{PREVIEW}/{copy['id']}/preview-code", json=body, headers=other_token).status_code == 404
+
+    minted = c.post(f"{PREVIEW}/{copy['id']}/preview-code", json=body, headers=tok)
+    assert minted.status_code == 200, minted.text
+    path = minted.json()["url"].split(HOST, 1)[1]
+    reader = TestClient(c.app, base_url=f"https://{HOST}")
+    page = reader.get(path)
+
+    assert page.status_code == 200
+    assert "4.3M" in page.text and '"removed"' in page.text and "4.1M" in page.text
+    assert reader.get(path).status_code == 404
+
+
+def test_the_routes_edit_read_publish_and_a_publish_retry_returns_the_same_version(env):
+    c, tok = env
+    aid = _create(c, tok)
+    url = f"/api/artifacts/{aid}"
+
+    edited = c.post(
+        f"{url}/edits",
+        json={"base_version": 1, "ops": EDIT, "idempotency_key": "r-1", "to": "working_copy"},
+        headers=tok,
+    )
+    shown = c.get(f"{url}/working-copy", headers=tok)
+    spans = c.get(f"{url}/versions/1/outline", params={"working_copy": "true"}, headers=tok)
+    first = c.post(f"{url}/working-copy/publish", json={"expected_revision": 1}, headers=tok)
+    retry = c.post(f"{url}/working-copy/publish", json={"expected_revision": 1}, headers=tok)
+    gone = c.get(f"{url}/working-copy", headers=tok)
+
+    assert edited.status_code == 200 and edited.json()["target"] == "working_copy"
+    assert shown.status_code == 200
+    assert (shown.json()["revision"], shown.json()["stale"], shown.json()["revisions"][0]["revision"]) == (1, False, 1)
+    assert any("4.3M" in span["text"] for span in spans.json()["data"])
+    assert (first.status_code, first.json()["published_version"], first.json()["replayed"]) == (200, 2, False)
+    assert (retry.status_code, retry.json()["published_version"], retry.json()["replayed"]) == (200, 2, True)
+    assert gone.status_code == 404
+    assert _one("SELECT count(*) FROM artifact_versions WHERE artifact_id = :a AND state = 'live'", a=aid) == 2
+
+
+def test_the_routes_answer_404_to_a_person_without_a_copy_and_when_the_switch_is_off(env, seeded_app_both, monkeypatch):
+    c, tok = env
+    aid = _create(c, tok)
+    _edit(aid)
+    url = f"/api/artifacts/{aid}/working-copy"
+    admin = _auth(seeded_app_both["admin_token"])
+
+    other_read = c.get(url, headers=admin)
+    other_discard = c.delete(url, headers=admin)
+    other_publish = c.post(f"{url}/publish", json={"expected_revision": 1}, headers=admin)
+
+    assert {other_read.status_code, other_discard.status_code, other_publish.status_code} == {404}
+
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: False if name == "artifact_agnes_panel" else real(name))
+    off = c.get(url, headers=tok)
+
+    assert off.status_code == 404
+    assert "artifact_agnes_panel_disabled" in off.text
+    assert _copies_exist(aid)
+
+
+def _copies_exist(aid: str) -> bool:
+    return _one("SELECT count(*) FROM artifact_html_working_copies WHERE artifact_id = :a", a=aid) == 1

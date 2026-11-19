@@ -1220,6 +1220,17 @@ it is and the text just before and after it. Anyone who can read the artifact ca
 - If the answer was lost, repeat the command with the same idempotency key. You get the first receipt
   instead of a second version.
 
+### Editing into a working copy
+
+When your administrator has turned on the Agnes panel, `agnes artifact edit <id> --base-version 12 --old "Q3"
+--new "Q4" --to working-copy` changes a private working copy instead of publishing. Only you see it, readers
+keep seeing the published version, and every change is kept as a revision. Use `agnes artifact outline <id>
+--working-copy` to list its text, and `agnes artifact working-copy show <id>` to see its revision, the version
+it started from and whether a newer version exists. `agnes artifact working-copy publish <id>
+--expected-revision 3` makes it a new version and removes the copy; if someone published in the meantime it is
+refused unless you add `--overwrite`. `restore --revision 2 --expected-revision 3` brings an earlier revision
+back, and `discard` drops the copy.
+
 ### Composed artifacts: words, numbers and look kept apart
 
 With the same switch on, an HTML artifact can also be published as a **composed artifact**: instead of one

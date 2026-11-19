@@ -699,6 +699,12 @@ def edit(
     take_behaviour: int | None = typer.Option(
         None, "--take-behaviour", min=1, help="Composed versions: take the behaviour part from this version"
     ),
+    to: str = typer.Option(
+        "version",
+        "--to",
+        help="version (default) publishes the edit as a new version; working-copy edits your private working "
+        "copy and publishes nothing",
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Change chosen text on an HTML artifact; markup, styles and scripts stay.
@@ -716,8 +722,15 @@ def edit(
 
     A composed version also takes block, data and part operations from --ops-file, and --take-design or
     --take-behaviour copies those parts from another version.
+
+    --to working-copy applies the edit to your private working copy, started from the newest version on the
+    first edit; readers keep seeing the version they see. Publish it with agnes artifact working-copy publish.
+    --base-version is then the version the copy started from.
     """
     import uuid
+
+    if to not in ("version", "working-copy"):
+        raise typer.BadParameter("--to is version or working-copy")
 
     take = {
         role: number for role, number in (("design", take_design), ("behaviour", take_behaviour)) if number is not None
@@ -746,6 +759,7 @@ def edit(
         **({"from_version": from_version} if from_version is not None else {}),
         **({"note": note} if note is not None else {}),
         **({"take": take} if take else {}),
+        **({"to": "working_copy"} if to == "working-copy" else {}),
     }
     resp = api_post(f"/api/artifacts/{quote(artifact_id, safe='')}/edits", json=body)
     if resp.status_code >= 400:
@@ -773,6 +787,17 @@ def edit(
     result = resp.json()
     if as_json:
         typer.echo(json.dumps({**result, "source": "server"}, indent=2, default=str))
+        return
+    if result.get("target") == "working_copy":
+        replayed = " (replayed)" if result["replayed"] else ""
+        typer.echo(
+            f"Working copy revision {result['working_copy_revision']}{replayed} from version "
+            f"{result['base_version']}; readers still see version {result['head_version']}."
+        )
+        typer.echo(f"markup unchanged: {'yes' if result['receipt'].get('markup_unchanged') else 'no'}")
+        if result["receipt"].get("summary"):
+            typer.echo(f"summary: {result['receipt']['summary']}")
+        typer.echo("source: server")
         return
     receipt = result["receipt"]
     parts = receipt["parts"]
@@ -808,6 +833,9 @@ def outline(
     ),
     cursor: str | None = typer.Option(None, "--cursor", help="next_cursor of the previous page"),
     limit: int = typer.Option(200, "--limit", min=1, max=500),
+    working_copy: bool = typer.Option(
+        False, "--working-copy", help="List your own working copy at its current revision instead of a version"
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """List the editable text spans of one version of an HTML artifact.
@@ -816,8 +844,13 @@ def outline(
     agnes artifact edit with --span and --span-new; when two spans have the same text, the place,
     the nearest heading and the neighbouring text tell them apart. Without --version it lists the
     head version, the one readers see. Server-only: it reads the artifact's stored version.
+
+    --working-copy lists the spans of your private working copy instead; its ids go to
+    agnes artifact edit --to working-copy.
     """
-    if version is None:
+    if working_copy:
+        version = version or 1
+    elif version is None:
         head = api_get(f"{_BASE}/{quote(artifact_id, safe='')}")
         if head.status_code >= 400:
             _fail(head, ref=artifact_id)
@@ -831,7 +864,11 @@ def outline(
         typer.echo(f"version: {version}{note}", err=True)
     resp = api_get(
         f"/api/artifacts/{quote(artifact_id, safe='')}/versions/{version}/outline",
-        params={"limit": limit, **({"cursor": cursor} if cursor else {})},
+        params={
+            "limit": limit,
+            **({"cursor": cursor} if cursor else {}),
+            **({"working_copy": "true"} if working_copy else {}),
+        },
     )
     if resp.status_code >= 400:
         _fail(resp, ref=artifact_id)
@@ -923,6 +960,104 @@ def look_lock(
         typer.echo(f"behaviour {body['behaviour_sha256']}")
     else:
         typer.echo("Look unlocked.")
+    typer.echo("source: server")
+
+
+wc_app = typer.Typer(
+    help="Read, publish, restore or discard your private working copy of an artifact.", no_args_is_help=True
+)
+artifact_app.add_typer(wc_app, name="working-copy", rich_help_panel=_SECTION_PUBLISH)
+
+
+def _wc_path(artifact_id: str, tail: str = "") -> str:
+    return f"/api/artifacts/{quote(artifact_id, safe='')}/working-copy{tail}"
+
+
+@wc_app.command("show")
+def working_copy_show(artifact_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(False, "--json")):
+    """Show your working copy: its revision, the version it started from and the revisions kept.
+
+    The revision printed is the number to pass as --expected-revision to publish or restore.
+    """
+    resp = api_get(_wc_path(artifact_id))
+    if resp.status_code >= 400:
+        _fail(resp, ref=artifact_id)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps({**body, "source": "server"}, indent=2, default=str))
+        return
+    stale = " (a newer version exists)" if body["stale"] else ""
+    typer.echo(
+        f"revision {body['revision']}, started from version {body['base_version']}, "
+        f"newest version {body['head_version']}{stale}"
+    )
+    for item in body["revisions"]:
+        restored = f" (restored from {item['restored_from']})" if item.get("restored_from") else ""
+        typer.echo(f"  {item['revision']}{restored}  {_safe(item.get('summary') or '')}")
+    typer.echo("source: server")
+
+
+@wc_app.command("publish")
+def working_copy_publish(
+    artifact_id: str = _ARTIFACT_REF,
+    expected_revision: int = typer.Option(
+        ..., "--expected-revision", min=1, help="The revision from working-copy show"
+    ),
+    overwrite: bool = typer.Option(
+        False, "--overwrite", help="Publish even though a newer version exists, replacing its content"
+    ),
+    note: str | None = typer.Option(None, "--note"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Publish your working copy as the artifact's new version and discard the copy.
+
+    Refused with working_copy_stale when a newer version was published after the copy started, unless
+    --overwrite is given.
+    """
+    resp = api_post(
+        _wc_path(artifact_id, "/publish"),
+        json={"expected_revision": expected_revision, "overwrite": overwrite, **({"note": note} if note else {})},
+    )
+    if resp.status_code >= 400:
+        _fail(resp, ref=artifact_id)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps({**body, "source": "server"}, indent=2, default=str))
+        return
+    replayed = " (already published)" if body["replayed"] else ""
+    typer.echo(f"Published version {body['published_version']} from revision {body['from_revision']}{replayed}.")
+    typer.echo("source: server")
+
+
+@wc_app.command("discard")
+def working_copy_discard(artifact_id: str = _ARTIFACT_REF):
+    """Discard your working copy with every revision it kept; nothing was published."""
+    resp = api_delete(_wc_path(artifact_id))
+    if resp.status_code >= 400:
+        _fail(resp, ref=artifact_id)
+    typer.echo("Working copy discarded.")
+
+
+@wc_app.command("restore")
+def working_copy_restore(
+    artifact_id: str = _ARTIFACT_REF,
+    revision: int = typer.Option(..., "--revision", min=1, help="The kept revision to return to"),
+    expected_revision: int = typer.Option(
+        ..., "--expected-revision", min=1, help="The revision from working-copy show"
+    ),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Return your working copy to an earlier kept revision, as a new revision."""
+    resp = api_post(
+        _wc_path(artifact_id, "/restore"), json={"revision": revision, "expected_revision": expected_revision}
+    )
+    if resp.status_code >= 400:
+        _fail(resp, ref=artifact_id)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps({**body, "source": "server"}, indent=2, default=str))
+        return
+    typer.echo(f"Working copy is now revision {body['working_copy_revision']}, restored from {revision}.")
     typer.echo("source: server")
 
 

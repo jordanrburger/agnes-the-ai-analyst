@@ -13,6 +13,7 @@ from src.artifacts.errors import (
     NotFound,
     WorkingCopyNotFound,
 )
+from src.artifacts.working_copy_turns import turn_spans
 from src.repositories.artifact_html_working_copies_pg import RevisionMismatch as RepoConflict
 
 SWITCH = "artifact_agnes_panel"
@@ -140,6 +141,7 @@ class HtmlWorkingCopies:
             "revision": row["revision"],
             "html_sha256": row["html_sha256"],
             "text_changes": receipt.get("text_changes"),
+            "summary": receipt.get("summary"),
             "restored_from": row.get("restored_from"),
             "chat_session_id": row.get("chat_session_id"),
             "turn_id": row.get("turn_id"),
@@ -151,12 +153,28 @@ class HtmlWorkingCopies:
         copy = self._copy(actor, artifact_id)
         view = self._view(copy, self._head(artifact_id))
         view["revisions"] = [self._revision_view(row) for row in _repo().list_revisions(copy["id"])]
+        view["turns"] = turn_spans(view["revisions"])
         if content:
             row = _repo().revision(copy["id"], copy["revision"] if revision is None else revision)
             if row is None:
                 raise ArtifactError("working_copy_revision_not_found", 404, f"revision {revision} is not kept")
             view["content"] = {"html": row["html"], "companion": row["companion"], "parts": row["parts"]}
         return view
+
+    def preview_source(
+        self, actor: Any, working_copy_id: str, revision: int, vs_revision: int | None = None
+    ) -> dict[str, Any]:
+        repo = _repo()
+        owner = self._owner(actor)
+        copy = repo.get_by_id(working_copy_id)
+        if copy is None or copy["owner_user_id"] != owner:
+            raise WorkingCopyNotFound("You have no such working copy")
+        self._artifact(actor, copy["artifact_id"])
+        wanted = [revision] if vs_revision is None else [revision, vs_revision]
+        for number in wanted:
+            if repo.revision(copy["id"], number) is None:
+                raise ArtifactError("working_copy_revision_not_found", 404, f"revision {number} is not kept")
+        return copy
 
     def _seed(self, artifact_id: str, base: int) -> tuple[str, dict[str, Any]]:
         from src.artifacts.composed_publish import ComposedArtifacts
@@ -406,7 +424,12 @@ class HtmlWorkingCopies:
         artifact = self._writable(actor, artifact_id)
         owner = self._owner(actor)
         repo = _repo()
-        copy = self._copy(actor, artifact_id)
+        copy = repo.get(artifact_id, owner)
+        if copy is None:
+            earlier = self._earlier_publish(artifact_id, owner, expected_revision)
+            if earlier is None:
+                raise WorkingCopyNotFound("You have no working copy of this artifact")
+            return earlier
         if int(copy["revision"]) != expected_revision:
             raise RevisionMismatch(expected_revision, int(copy["revision"]))
         head = self._head(artifact_id)
@@ -472,6 +495,112 @@ class HtmlWorkingCopies:
             "from_revision": expected_revision,
             "overwrote": head != copy["base_version"],
             "working_copy_discarded": True,
+            "replayed": False,
+        }
+
+    def _earlier_publish(self, artifact_id: str, owner: str, revision: int) -> dict | None:
+        for row in self.artifacts.repo.list_versions(artifact_id):
+            token = str(row.get("publish_token") or "")
+            if (
+                token.startswith("hwc:")
+                and token.endswith(f":{revision}")
+                and str(row.get("author_user_id") or "") == owner
+            ):
+                return {
+                    "artifact_id": artifact_id,
+                    "published_version": int(row["number"]),
+                    "from_revision": revision,
+                    "overwrote": False,
+                    "working_copy_discarded": True,
+                    "replayed": True,
+                }
+        return None
+
+    def _loaded(self, copy: dict, row: dict) -> Any:
+        import json
+
+        from src.artifacts import composed as model
+        from src.artifacts.composed_publish import Loaded
+
+        parts = _parts_of(row["parts"])
+        design = model.canonical_json(parts.design)
+        blobs = {
+            ("design", ""): design,
+            ("behaviour", ""): parts.behaviour.encode("utf-8"),
+            ("content", ""): parts.content.encode("utf-8"),
+        }
+        manifest: dict[str, Any] = {
+            "design": hashlib.sha256(design).hexdigest(),
+            "behaviour": hashlib.sha256(blobs[("behaviour", "")]).hexdigest(),
+            "content": hashlib.sha256(blobs[("content", "")]).hexdigest(),
+            "design_system": (parts.design or {}).get("system") if isinstance(parts.design, dict) else None,
+            "data": {},
+        }
+        for name in sorted(parts.data):
+            blob = model.canonical_json(parts.data[name])
+            blobs[("data", name)] = blob
+            manifest["data"][name] = hashlib.sha256(blob).hexdigest()
+        rows = [{"role": role, "name": name, "bytes": len(blob)} for (role, name), blob in blobs.items()]
+        manifest_sha = hashlib.sha256(json.dumps(manifest, sort_keys=True).encode("utf-8")).hexdigest()
+        return Loaded(parts=parts, manifest=manifest, manifest_sha256=manifest_sha, rows=rows)
+
+    def _current(self, actor: Any, artifact_id: str) -> tuple[dict, dict]:
+        artifact = self._artifact(actor, artifact_id)
+        self.artifacts._refuse_if_trashed(artifact)
+        copy = self._copy(actor, artifact_id)
+        row = _repo().revision(copy["id"], int(copy["revision"]))
+        return copy, row
+
+    def outline(self, *, actor: Any, artifact_id: str, cursor: str | None = None, limit: int = 200) -> dict:
+        from src.artifacts import text_edit
+        from src.artifacts.composed_publish import ComposedArtifacts
+
+        if not 1 <= limit <= editing.MAX_OUTLINE_LIMIT:
+            raise editing._invalid(f"limit must be 1 to {editing.MAX_OUTLINE_LIMIT}")
+        copy, row = self._current(actor, artifact_id)
+        revision = int(copy["revision"])
+        self.artifacts.charge_export(
+            artifact_id, self.artifacts._actor_key(actor), once_per=f"wc:{copy['id']}:{revision}:outline"
+        )
+        base = int(copy["base_version"])
+        if copy["kind"] == "composed":
+            result = ComposedArtifacts(self.artifacts).outline(
+                artifact_id, revision, self._loaded(copy, row), row["html_sha256"], cursor, limit
+            )
+            result["version"] = base
+        else:
+            result = {
+                "artifact_id": artifact_id,
+                "version": base,
+                "kind": "html",
+                **text_edit.outline(row["html"], cursor, limit, version=revision),
+            }
+        result["working_copy_revision"] = revision
+        return result
+
+    def part(self, *, actor: Any, artifact_id: str, part: str, name: str | None, offset: int, limit: int) -> dict:
+        from src.artifacts.composed_publish import ComposedArtifacts
+
+        copy, row = self._current(actor, artifact_id)
+        if copy["kind"] != "composed":
+            raise ArtifactError(
+                "not_composed",
+                409,
+                "this working copy is not composed; it has no parts",
+                hint="list its text with artifact_outline and working_copy true",
+            )
+        revision = int(copy["revision"])
+        self.artifacts.charge_export(
+            artifact_id,
+            self.artifacts._actor_key(actor),
+            once_per=f"wc:{copy['id']}:{revision}:part:{part}:{name}",
+        )
+        loaded = self._loaded(copy, row)
+        return {
+            "artifact_id": artifact_id,
+            "version": int(copy["base_version"]),
+            "working_copy_revision": revision,
+            **ComposedArtifacts(self.artifacts).part(loaded, part, name, offset, limit),
         }
 
     def _publish_guard(self, actor: Any, owner: str, artifact_id: str, revision: int, sha: str | None) -> Any:

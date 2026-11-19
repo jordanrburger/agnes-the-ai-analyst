@@ -21,7 +21,7 @@ import difflib
 import re
 from html.parser import HTMLParser
 
-__all__ = ["BLOCK_TAGS", "block_texts", "changed_keys", "normalize"]
+__all__ = ["BLOCK_TAGS", "block_texts", "changed_keys", "normalize", "removed_words"]
 
 #: Elements whose text makes up one comparable block.
 BLOCK_TAGS = frozenset(
@@ -130,3 +130,49 @@ def changed_keys(this_html: str, other_html: str) -> list[str]:
                 seen.add(key)
                 keys.append(key)
     return keys
+
+
+MAX_WORD_DIFF_CHARS = 2000
+MAX_REMOVED_CHARS = 2000
+
+
+def _removed_in_block(before: str, after: str) -> str:
+    if len(before) > MAX_WORD_DIFF_CHARS or len(after) > MAX_WORD_DIFF_CHARS:
+        return before[:MAX_REMOVED_CHARS]
+    old_words = before.split(" ")
+    matcher = difflib.SequenceMatcher(a=old_words, b=after.split(" "), autojunk=False)
+    parts = [
+        " ".join(old_words[a1:a2]) for op, a1, a2, _b1, _b2 in matcher.get_opcodes() if op in ("delete", "replace")
+    ]
+    return " … ".join(parts)[:MAX_REMOVED_CHARS]
+
+
+def removed_words(this_html: str, other_html: str) -> dict[str, str]:
+    """Text OTHER has that THIS lacks, keyed like :func:`changed_keys`.
+
+    A replaced block pairs with its counterpart by position and keeps only
+    the removed words; old blocks with no counterpart, and blocks deleted
+    outright, attach to the THIS block that now sits where they were (the
+    last one when they were at the end).
+    """
+    this_blocks = block_texts(this_html)
+    other_blocks = block_texts(other_html)
+    if not this_blocks:
+        return {}
+    matcher = difflib.SequenceMatcher(a=other_blocks, b=this_blocks, autojunk=False)
+    removed: dict[str, list[str]] = {}
+
+    def attach(index: int, text: str) -> None:
+        if text:
+            removed.setdefault(this_blocks[min(index, len(this_blocks) - 1)][:MAX_KEY_CHARS], []).append(text)
+
+    for op, a1, a2, b1, b2 in matcher.get_opcodes():
+        if op == "delete":
+            attach(b1, " … ".join(other_blocks[a1:a2])[:MAX_REMOVED_CHARS])
+        elif op == "replace":
+            paired = min(a2 - a1, b2 - b1)
+            for offset in range(paired):
+                attach(b1 + offset, _removed_in_block(other_blocks[a1 + offset], this_blocks[b1 + offset]))
+            if a2 - a1 > paired:
+                attach(b2 - 1, " … ".join(other_blocks[a1 + paired : a2])[:MAX_REMOVED_CHARS])
+    return {key: " … ".join(parts)[:MAX_REMOVED_CHARS] for key, parts in removed.items()}

@@ -46,6 +46,18 @@ class ArtifactHtmlWorkingCopiesPgRepository:
             )
         return dict(row) if row else None
 
+    def get_by_id(self, working_copy_id: str) -> dict[str, Any] | None:
+        with self.engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(f"SELECT {_COPY} FROM artifact_html_working_copies WHERE id = :id"),
+                    {"id": working_copy_id},
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
     def revision(self, working_copy_id: str, revision: int) -> dict[str, Any] | None:
         with self.engine.connect() as conn:
             row = (

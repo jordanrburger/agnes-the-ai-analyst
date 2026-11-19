@@ -100,6 +100,7 @@ import { offerItems } from './offer'
 import type { NoteItem } from '../../patterns'
 import { ReadingNow, cursorItems, usePresence } from './presence'
 import { AGNES_PANEL, useAgnesPanel, type AgnesPassage } from './agnesPanel'
+import { AnswerEdits, WorkingCopyTools, useWorkingCopy } from './workingCopy'
 
 const RAIL_HOLD_QUERY = '(max-width: 1599px)'
 
@@ -632,9 +633,13 @@ export function useArtifactViewer(
   const manage = at(viewer?.level, 'manage')
   const [agnesPassage, setAgnesPassage] = useState<AgnesPassage | null>(null)
   const clearAgnesPassage = useCallback(() => setAgnesPassage(null), [])
+  const agnesOn = bootstrap.switches?.artifact_agnes_panel === true && !!viewer?.ask_url && !trashed
+  const wc = useWorkingCopy(api, id, agnesOn && manage)
+  const [diffFrom, setDiffFrom] = useState<number | null>(null)
+  const [diffShown, setDiffShown] = useState(true)
   const agnes = useAgnesPanel(api, {
     id,
-    on: bootstrap.switches?.artifact_agnes_panel === true && !!viewer?.ask_url && !trashed,
+    on: agnesOn,
     active: panel === AGNES_PANEL,
     brand,
     ideas: data?.chat_suggested_questions ?? [],
@@ -642,9 +647,45 @@ export function useArtifactViewer(
     canEdit: manage,
     passage: agnesPassage,
     onClearPassage: clearAgnesPassage,
+    answerExtra: (answer) => (
+      <AnswerEdits
+        answer={answer}
+        copy={wc.copy}
+        client={wc.client}
+        brand={brand}
+        onRestored={() => {
+          setDiffFrom(null)
+          void wc.query.refetch()
+        }}
+      />
+    ),
+    onTurnDone: ({ turnId }) => {
+      if (!manage) return
+      void wc.query.refetch().then((result) => {
+        const turn = result.data?.turns.find((t) => t.turn_id === turnId)
+        if (!turn) return
+        setDiffFrom(turn.before_revision)
+        setDiffShown(true)
+        setPicked(null)
+      })
+    },
   })
   const agnesOnRef = useRef(agnes.on)
   agnesOnRef.current = agnes.on
+  const openAgnes = () => {
+    if (narrow) setPhoneContents(false)
+    setPanel(AGNES_PANEL)
+    agnes.focus()
+  }
+  const openAgnesRef = useRef(openAgnes)
+  openAgnesRef.current = openAgnes
+  const askLabel = agnes.on
+    ? manage
+      ? `Ask ${brand} to change this`
+      : `Ask ${brand} about this`
+    : ''
+  const askLabelRef = useRef(askLabel)
+  askLabelRef.current = askLabel
   const hides = readerHides(data, viewer?.level)
   const presentable = head !== null && data?.presentation !== 'off' && !hides.has('present')
   const autoPresent = useRef<{ slide: number | null } | null>(null)
@@ -799,8 +840,8 @@ export function useArtifactViewer(
   passageRef.current = passageTarget
   const canLink = passageTarget !== null
   useEffect(() => {
-    postToFrame({ type: 'pub-config', comment: canComment, link: canLink })
-  }, [canComment, canLink])
+    postToFrame({ type: 'pub-config', comment: canComment, link: canLink, ask: askLabel })
+  }, [canComment, canLink, askLabel])
   const anchorsRef = useRef(anchors)
   anchorsRef.current = anchors
   useEffect(() => {
@@ -846,6 +887,7 @@ export function useArtifactViewer(
       if (bridgeRef.current(msg)) return
       if (
         (msg.type === 'pub-comment' ||
+          msg.type === 'pub-ask' ||
           msg.type === 'pub-select' ||
           msg.type === 'pub-passage-link') &&
         (msg.page ?? null) !== shownPageRef.current
@@ -857,6 +899,7 @@ export function useArtifactViewer(
           type: 'pub-config',
           comment: mayComment.current === true,
           link: passageRef.current !== null,
+          ask: askLabelRef.current,
         })
         if (pendingReveal.current) {
           const tid = pendingReveal.current
@@ -872,6 +915,15 @@ export function useArtifactViewer(
           suffix: typeof msg.suffix === 'string' ? msg.suffix.slice(0, 64) : '',
         })
         setPanel('comments')
+      } else if (msg.type === 'pub-ask') {
+        const exact = typeof msg.exact === 'string' ? msg.exact.trim() : ''
+        if (!exact || exact.length > 2000 || !agnesOnRef.current || msg.page != null) return
+        setAgnesPassage({
+          exact,
+          prefix: typeof msg.prefix === 'string' ? msg.prefix.slice(-64) : '',
+          suffix: typeof msg.suffix === 'string' ? msg.suffix.slice(0, 64) : '',
+        })
+        openAgnesRef.current()
       } else if (msg.type === 'pub-select') {
         if (msg.pending === true) return
         const exact = typeof msg.exact === 'string' ? msg.exact.trim() : ''
@@ -1277,6 +1329,7 @@ export function useArtifactViewer(
       if (onPage) goHome()
     },
   }
+  const copyShown = !!wc.copy && !onPage && picked === null && !comparing && !trashed
   const allPanels: ViewerPanel[] = [
     {
       value: 'comments',
@@ -1428,15 +1481,7 @@ export function useArtifactViewer(
       titleMenu: true,
       secondaryAction: <ReadingNow presence={presence} />,
       assistant: agnes.on ? (
-        <AskAgnesButton
-          look="pill"
-          label={`Ask ${brand}`}
-          onClick={() => {
-            if (narrow) setPhoneContents(false)
-            setPanel(AGNES_PANEL)
-            agnes.focus()
-          }}
-        />
+        <AskAgnesButton look="pill" label={`Ask ${brand}`} onClick={openAgnes} />
       ) : a.viewer?.ask_url && !trashed ? (
         <AskAgnesButton
           look="pill"
@@ -1450,6 +1495,23 @@ export function useArtifactViewer(
       ) : undefined,
       tools: trashed ? undefined : (
         <>
+          {wc.copy && (
+            <WorkingCopyTools
+              copy={wc.copy}
+              client={wc.client}
+              brand={brand}
+              onPublished={(version) => {
+                setDiffFrom(null)
+                setPicked(null)
+                setShownHead(version)
+                void refresh()
+              }}
+              onDiscarded={() => {
+                setDiffFrom(null)
+                void refresh()
+              }}
+            />
+          )}
           {a.viewer?.edit && (
             <EditTool
               edit={a.viewer.edit}
@@ -1458,6 +1520,7 @@ export function useArtifactViewer(
               busy={openEditor.isPending}
               onEdit={startEdit}
               onReopen={reopenToEdit}
+              onAgnes={agnes.on && !onPage ? openAgnes : undefined}
             />
           )}
           {a.url && !standalone() && (
@@ -1606,6 +1669,26 @@ export function useArtifactViewer(
                 ? () => setSettings('lifecycle')
                 : undefined,
             }),
+            ...(copyShown
+              ? [
+                  {
+                    id: 'agnes-working-copy',
+                    tone: 'neutral' as const,
+                    title: `You’re seeing your unpublished changes. Readers still see v${head}.`,
+                    detail:
+                      (a.data_mode ?? 'none') !== 'none'
+                        ? 'Live data charts don’t show in this preview.'
+                        : undefined,
+                    action:
+                      diffFrom !== null
+                        ? {
+                            label: diffShown ? 'Hide changes' : 'Show changes',
+                            onClick: () => setDiffShown((v) => !v),
+                          }
+                        : undefined,
+                  },
+                ]
+              : []),
             ...liveItems(live.state, liveActions),
             ...stopItems,
             ...cursorItems(presence),
@@ -1671,6 +1754,22 @@ export function useArtifactViewer(
           ctx={versionsCtx}
           pair={comparing}
           onClose={closeCompare}
+        />
+      ) : copyShown && wc.copy && a.url ? (
+        <ArtifactFrame
+          sandbox={READING_FRAME_SANDBOX}
+          onFrame={frameFor.reading}
+          bare
+          title={`${a.title || 'Untitled artifact'}, your unpublished changes`}
+          seed={a.id}
+          loadKey={`wc:${wc.copy.id}:${wc.copy.revision}:${diffShown ? (diffFrom ?? '') : ''}:${reloadTick}`}
+          load={() => {
+            const copy = wc.copy
+            if (!copy) return Promise.resolve(null)
+            return wc.client
+              .previewUrl(copy.id, copy.revision, diffShown ? diffFrom : null)
+              .catch(() => null)
+          }}
         />
       ) : !trashed &&
         showing !== null &&

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from src.artifacts.visual_diff import MAX_KEY_CHARS, block_texts, changed_keys
+import pytest
+
+from src.artifacts.visual_diff import MAX_KEY_CHARS, block_texts, changed_keys, removed_words
 
 BASE = """
 <html><head><style>p { color: red }</style><script>var x = "<p>no</p>";</script></head>
@@ -64,3 +66,26 @@ def test_keys_are_truncated():
 
 def test_garbage_input_never_raises():
     assert changed_keys("<p><li><td>unclosed", "<<<>>></p></p>") == ["unclosed"]
+
+
+@pytest.mark.parametrize(
+    ("new", "old", "expected"),
+    [
+        (
+            "<p>Revenue grew ten percent</p>",
+            "<p>Revenue fell sharply ten percent</p>",
+            {"Revenue grew ten percent": "fell sharply"},
+        ),
+        ("<p>kept</p><p>tail</p>", "<p>kept</p><p>gone block</p><p>tail</p>", {"tail": "gone block"}),
+        ("<p>a</p><p>b</p>", "<p>a</p><p>b</p><p>cut at end</p>", {"b": "cut at end"}),
+        ("<p>same</p>", "<p>same</p>", {}),
+        (
+            "<p>same " + "n" * 2100 + "</p>",
+            "<p>same " + "o" * 2100 + "</p>",
+            {("same " + "n" * 2100)[:MAX_KEY_CHARS]: "same " + "o" * 1995},
+        ),
+    ],
+    ids=["replaced-words", "deleted-block", "deleted-at-end", "unchanged", "oversize-block-falls-back-whole"],
+)
+def test_removed_words_follow_the_diff_opcodes(new, old, expected):
+    assert removed_words(new, old) == expected

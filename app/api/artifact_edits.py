@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, WithJsonSchema
 
 from app.api.artifacts import _actor, _require_read, _service, _translate
@@ -35,6 +36,30 @@ _require_look_lock_owner = require_artifact_level(
 )
 
 
+_require_manage = require_artifact_level("manage")
+
+
+def _require_working_copy_manager(
+    request: Request, artifact_id: str = Path(), user: Any = Depends(get_current_user)
+) -> tuple[Any, dict, str]:
+    from src.artifacts.html_working_copies import enabled as panel_enabled
+
+    if not panel_enabled():
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "error": "artifact_agnes_panel_disabled",
+                "message": "Working copies are turned off on this instance",
+            },
+        )
+    try:
+        return _require_manage(request, artifact_id, user)
+    except HTTPException as exc:
+        if exc.status_code == 403:
+            raise HTTPException(status_code=404, detail={"error": "artifact_not_found"}) from exc
+        raise
+
+
 router = APIRouter(
     prefix="/api/artifacts",
     tags=["artifacts"],
@@ -49,6 +74,7 @@ class EditRequest(BaseModel):
     idempotency_key: str = Field(min_length=1, max_length=MAX_KEY_CHARS)
     note: str | None = None
     take: Annotated[dict[str, int] | None, WithJsonSchema(take_schema())] = None
+    to: Literal["version", "working_copy"] = "version"
 
 
 class PartHashes(BaseModel):
@@ -111,6 +137,69 @@ class EditResult(BaseModel):
     receipt: EditReceipt
 
 
+class WorkingCopyEditResult(BaseModel):
+    artifact_id: str
+    target: Literal["working_copy"]
+    working_copy_revision: int
+    base_version: int
+    head_version: int | None = None
+    replayed: bool
+    receipt: dict[str, Any]
+
+
+class WorkingCopyRevision(BaseModel):
+    revision: int
+    html_sha256: str
+    text_changes: int | None = None
+    summary: str | None = None
+    restored_from: int | None = None
+    chat_session_id: str | None = None
+    turn_id: str | None = None
+    created_at: datetime | None = None
+
+
+class WorkingCopyTurn(BaseModel):
+    chat_session_id: str
+    turn_id: str
+    before_revision: int
+    after_revision: int
+    clean: bool
+
+
+class WorkingCopyRead(BaseModel):
+    id: str
+    artifact_id: str
+    kind: Literal["html", "composed"]
+    base_version: int
+    head_version: int | None = None
+    stale: bool
+    revision: int
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+    revisions: list[WorkingCopyRevision]
+    turns: list[WorkingCopyTurn] = []
+
+
+class WorkingCopyPublishRequest(BaseModel):
+    expected_revision: int = Field(ge=1)
+    overwrite: bool = False
+    note: str | None = Field(default=None, max_length=2000)
+
+
+class WorkingCopyPublishResult(BaseModel):
+    artifact_id: str
+    published_version: int
+    from_revision: int
+    overwrote: bool
+    working_copy_discarded: bool
+    replayed: bool
+
+
+class WorkingCopyRestoreRequest(BaseModel):
+    revision: int = Field(ge=1)
+    expected_revision: int = Field(ge=1)
+
+
 class OutlineSpan(BaseModel):
     id: str
     index: int
@@ -128,6 +217,7 @@ class OutlineSpan(BaseModel):
 class VersionOutline(BaseModel):
     artifact_id: str
     version: int
+    working_copy_revision: int | None = None
     kind: Literal["html"]
     html_sha256: str
     total_spans: int
@@ -176,6 +266,7 @@ class LookLock(BaseModel):
 class ComposedOutline(BaseModel):
     artifact_id: str
     version: int
+    working_copy_revision: int | None = None
     kind: Literal["composed"]
     html_sha256: str | None = None
     manifest_sha256: str
@@ -192,6 +283,7 @@ class ComposedOutline(BaseModel):
 class PartRead(BaseModel):
     artifact_id: str
     version: int
+    working_copy_revision: int | None = None
     part: Literal["design", "behaviour", "content", "data", "manifest"]
     name: str | None = None
     sha256: str
@@ -210,8 +302,10 @@ class LockResult(LookLock):
     artifact_id: str
 
 
-@router.post("/{artifact_id}/edits", response_model=EditResult)
-def create_edit(body: EditRequest, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
+@router.post("/{artifact_id}/edits", response_model=EditResult | WorkingCopyEditResult)
+def create_edit(
+    body: EditRequest, request: Request, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)
+) -> dict:
     """Apply edit operations to one version of an HTML artifact and publish the result as the new version.
 
     Editor access or an agent content grant. `ops` holds the operations, each typed in the schema; on a
@@ -238,11 +332,22 @@ def create_edit(body: EditRequest, ctx: Any = Depends(_require_read), svc: Any =
     refused with `422 take_incompatible` when they refer to blocks, datasets or components the content lacks.
     The composed receipt adds `design_unchanged`, `behaviour_unchanged`, `structure_unchanged`, `data_changed`
     and per-part hashes. A locked look answers `409 look_locked` when the design or behaviour part would change.
+
+    `to` is `version` (default, the behaviour above) or `working_copy`: the edit then lands in the caller's private
+    working copy of this artifact, started from the newest version on the first edit, and nothing is published;
+    readers keep seeing the version they see now. The answer is `{artifact_id, target: "working_copy",
+    working_copy_revision, base_version, head_version, replayed, receipt}` with no `published_version`.
+    `base_version` must be the version the working copy started from (`409 base_not_head` otherwise); `take` and
+    `from_version` do not apply. Publish the copy with `POST .../working-copy/publish`. Needs the working-copy
+    switch (`404 artifact_agnes_panel_disabled` while it is off).
     """
     from src.artifacts.artifact_edit import ArtifactEditor, request_digest, validate
     from src.artifacts.composed_edit import validate_take
 
+    from app.chat.edit_attribution import edit_attribution
+
     user, pub, level = ctx
+    chat_session_id, turn_id = edit_attribution(request, user) if body.to == "working_copy" else (None, None)
     try:
         take = validate_take(body.take)
         ops, _, note, base, source = validate(
@@ -262,9 +367,26 @@ def create_edit(body: EditRequest, ctx: Any = Depends(_require_read), svc: Any =
             idempotency_key=body.idempotency_key,
             note=body.note,
             take=body.take,
+            to=body.to,
+            chat_session_id=chat_session_id,
+            turn_id=turn_id,
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc
+    if body.to == "working_copy":
+        log_safe(
+            user_id=human_id(user),
+            action="artifact.working_copy.edit",
+            resource=pub["id"],
+            params={
+                "working_copy_revision": result["working_copy_revision"],
+                "ops": len(ops),
+                "base_version": base,
+                "replayed": result["replayed"],
+                "request_sha256": request_digest(ops, base, source, note, take),
+            },
+        )
+        return result
     receipt = result["receipt"]
     log_safe(
         user_id=human_id(user),
@@ -291,6 +413,7 @@ def version_outline(
     number: int,
     cursor: str | None = Query(default=None, max_length=200),
     limit: int = Query(default=200, ge=1, le=MAX_OUTLINE_LIMIT),
+    working_copy: bool = Query(default=False),
     ctx: Any = Depends(_require_read),
     svc: Any = Depends(_service),
 ) -> dict:
@@ -312,10 +435,25 @@ def version_outline(
     `duplicates` with `occurrence` for repeated text,
     its datasets with name, hash, size and column schema, its design, behaviour and content parts with hashes,
     and the state of the look lock, with the blocks paged in `data` like the spans (`limit`, `cursor`).
+
+    `working_copy=true` outlines the caller's own working copy at its current revision instead (`number` is
+    ignored; the answer's `version` is the version the copy started from and `working_copy_revision` its
+    revision); the span ids belong to that revision's page and `POST .../edits` with `to: "working_copy"`
+    accepts them. `404 working_copy_not_found` when the caller has none, `404 artifact_agnes_panel_disabled`
+    while the working-copy switch is off.
     """
     from src.artifacts.artifact_edit import ArtifactEditor
 
     user, pub, level = ctx
+    if working_copy:
+        from src.artifacts.html_working_copies import HtmlWorkingCopies
+
+        try:
+            return HtmlWorkingCopies(svc).outline(
+                actor=_actor(user, level=level), artifact_id=pub["id"], cursor=cursor, limit=limit
+            )
+        except ArtifactError as exc:
+            raise _translate(exc) from exc
     try:
         return ArtifactEditor(svc).outline(
             actor=_actor(user, level=level), artifact_id=pub["id"], version=number, cursor=cursor, limit=limit
@@ -331,6 +469,7 @@ def read_part(
     name: str | None = Query(default=None, max_length=64),
     offset: int = Query(default=0, ge=0, le=1_000_000_000),
     limit: int = Query(default=PART_PAGE_CHARS, ge=1, le=MAX_PART_PAGE_CHARS),
+    working_copy: bool = Query(default=False),
     ctx: Any = Depends(_require_read),
     svc: Any = Depends(_service),
 ) -> dict:
@@ -343,12 +482,28 @@ def read_part(
     set. Datasets are part of the
     artifact: every reader can read them. A version that is not composed answers `409 not_composed`, an
     unknown dataset `404 part_not_found`. Charged like a content read. Answers
-    `404 artifact_content_and_design_separation_disabled` while the switch is off.
+    `404 artifact_content_and_design_separation_disabled` while the switch is off. `working_copy=true` reads the
+    part from the caller's own composed working copy (`number` is ignored; the answer adds
+    `working_copy_revision`).
     """
     from src.artifacts.artifact_edit import ArtifactEditor
     from src.artifacts.composed_publish import ComposedArtifacts
 
     user, pub, level = ctx
+    if working_copy:
+        from src.artifacts.html_working_copies import HtmlWorkingCopies
+
+        try:
+            return HtmlWorkingCopies(svc).part(
+                actor=_actor(user, level=level),
+                artifact_id=pub["id"],
+                part=part,
+                name=name,
+                offset=offset,
+                limit=limit,
+            )
+        except ArtifactError as exc:
+            raise _translate(exc) from exc
     try:
         editor = ArtifactEditor(svc)
         editor._readable(_actor(user, level=level), pub["id"])
@@ -399,4 +554,117 @@ def set_look_lock(
         resource=pub["id"],
         params={"locked": result["locked"], "version": result.get("version")},
     )
+    return result
+
+
+@router.get("/{artifact_id}/working-copy", response_model=WorkingCopyRead)
+def get_working_copy(ctx: Any = Depends(_require_working_copy_manager), svc: Any = Depends(_service)) -> dict:
+    """The caller's own working copy of this artifact, with its kept revisions; the owner of the copy with manage access.
+
+    A working copy is the private page that edits with `to: "working_copy"` build up; readers never see it. The
+    answer carries `revision` (the number to send as `expected_revision`), `base_version` (the version it started
+    from), `head_version` (the newest version now), `stale` (true when they differ), `kind` (`html` or
+    `composed`), `updated_at` and `revisions`, newest first, each with `revision`, `created_at`,
+    `chat_session_id`, `turn_id`, `restored_from`, `text_changes` and the receipt `summary`. Someone without
+    manage access, and a caller with no working copy, get `404`. Answers `404 artifact_agnes_panel_disabled` while
+    the switch is off.
+    """
+    from src.artifacts.html_working_copies import HtmlWorkingCopies
+
+    user, pub, level = ctx
+    try:
+        return HtmlWorkingCopies(svc).get(actor=_actor(user, level=level), artifact_id=pub["id"])
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+
+
+@router.delete("/{artifact_id}/working-copy", status_code=204, response_class=Response)
+def discard_working_copy(ctx: Any = Depends(_require_working_copy_manager), svc: Any = Depends(_service)) -> Response:
+    """Discard the caller's working copy of this artifact with every revision it kept; manage access, `204`.
+
+    Nothing was published, so readers see no change. `404 working_copy_not_found` when there is none.
+    """
+    from src.artifacts.html_working_copies import HtmlWorkingCopies
+
+    user, pub, level = ctx
+    try:
+        HtmlWorkingCopies(svc).discard(actor=_actor(user, level=level), artifact_id=pub["id"])
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+    log_safe(user_id=human_id(user), action="artifact.working_copy.delete", resource=pub["id"], params={})
+    return Response(status_code=204)
+
+
+@router.post("/{artifact_id}/working-copy/restore", response_model=WorkingCopyEditResult)
+def restore_working_copy(
+    body: WorkingCopyRestoreRequest,
+    ctx: Any = Depends(_require_working_copy_manager),
+    svc: Any = Depends(_service),
+) -> dict:
+    """Make the working copy's content equal to a kept earlier revision, as a new revision; manage access.
+
+    `revision` is the kept revision to return to and `expected_revision` the revision the caller last saw: if the
+    copy has moved on the answer is `409 working_copy_revision_mismatch`. A revision that is no longer kept answers
+    `404 working_copy_revision_not_found`. The answer has the same shape as an edit with `to: "working_copy"`.
+    """
+    from src.artifacts.html_working_copies import HtmlWorkingCopies
+
+    user, pub, level = ctx
+    try:
+        result = HtmlWorkingCopies(svc).restore(
+            actor=_actor(user, level=level),
+            artifact_id=pub["id"],
+            revision=body.revision,
+            expected_revision=body.expected_revision,
+        )
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+    log_safe(
+        user_id=human_id(user),
+        action="artifact.working_copy.restore",
+        resource=pub["id"],
+        params={"restored_from": body.revision, "working_copy_revision": result["working_copy_revision"]},
+    )
+    return result
+
+
+@router.post("/{artifact_id}/working-copy/publish", response_model=WorkingCopyPublishResult)
+def publish_working_copy(
+    body: WorkingCopyPublishRequest,
+    ctx: Any = Depends(_require_working_copy_manager),
+    svc: Any = Depends(_service),
+) -> dict:
+    """Publish the working copy's current revision as the artifact's new version, then discard the copy; manage access.
+
+    `expected_revision` must be the copy's current revision (`409 working_copy_revision_mismatch` otherwise).
+    When a newer version was published after the copy started the answer is `409 working_copy_stale` with
+    `head_version` and `base_version`, unless `overwrite` is true, which publishes the copy on top of the newer
+    version and replaces its content. The new version keeps the artifact's design system and the summary an
+    author wrote. A retry of a publish that already succeeded returns the same result with `replayed: true`.
+    """
+    from src.artifacts.html_working_copies import HtmlWorkingCopies
+
+    user, pub, level = ctx
+    try:
+        result = HtmlWorkingCopies(svc).publish(
+            actor=_actor(user, level=level),
+            artifact_id=pub["id"],
+            expected_revision=body.expected_revision,
+            overwrite=body.overwrite,
+            note=body.note,
+        )
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+    if not result["replayed"]:
+        log_safe(
+            user_id=human_id(user),
+            action="artifact.version.submit",
+            resource=pub["id"],
+            params={
+                "number": result["published_version"],
+                "operation": "working_copy_publish",
+                "from_revision": result["from_revision"],
+                "overwrote": result["overwrote"],
+            },
+        )
     return result

@@ -1,0 +1,106 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import type { ReactNode } from 'react'
+import { afterEach, expect, it, vi } from 'vitest'
+import { createApiClient } from '../../api/client'
+import type { AskAnswer } from '../ask-dock/useAskThread'
+import { AnswerEdits, WorkingCopyTools, workingCopyApi, type WorkingCopy } from './workingCopy'
+
+afterEach(() => vi.unstubAllGlobals())
+
+const copy: WorkingCopy = {
+  id: 'wc1',
+  artifact_id: 'a1',
+  kind: 'html',
+  base_version: 4,
+  head_version: 4,
+  stale: false,
+  revision: 2,
+  revisions: [],
+  turns: [
+    { chat_session_id: 'c1', turn_id: 't1', before_revision: 1, after_revision: 2, clean: true },
+  ],
+}
+
+const answer: AskAnswer = {
+  question: 'Fix the typo',
+  text: 'Fixed.',
+  status: 'done',
+  note: '',
+  chatId: 'c1',
+  turnId: 't1',
+  error: null,
+  approval: null,
+}
+
+function serve(replies: Record<string, (body: unknown) => Response>) {
+  const calls: { path: string; body: unknown }[] = []
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(input, init)
+    const path = new URL(request.url).pathname
+    const body = request.method === 'POST' ? await request.json() : null
+    calls.push({ path, body })
+    const reply = replies[path]
+    if (!reply) throw new Error(`Unexpected request: ${path}`)
+    return reply(body)
+  })
+  return calls
+}
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+
+const wrap = (ui: ReactNode) =>
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { mutations: { retry: false } } })}
+    >
+      {ui}
+    </QueryClientProvider>,
+  )
+
+const client = () => workingCopyApi(createApiClient('csrf', 'http://localhost'), 'a1')
+
+it('undoes one answer by restoring the revision before it', async () => {
+  const calls = serve({
+    '/api/artifacts/a1/working-copy/restore': () => json({ working_copy_revision: 3 }),
+  })
+  const onRestored = vi.fn()
+  wrap(
+    <AnswerEdits
+      answer={answer}
+      copy={copy}
+      client={client()}
+      brand="Agnes"
+      onRestored={onRestored}
+    />,
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+  await waitFor(() => expect(onRestored).toHaveBeenCalled())
+  expect(calls).toEqual([
+    { path: '/api/artifacts/a1/working-copy/restore', body: { revision: 1, expected_revision: 2 } },
+  ])
+})
+
+it('publishes over a newer version only when asked to', async () => {
+  const calls = serve({
+    '/api/artifacts/a1/working-copy/publish': (body) =>
+      (body as { overwrite: boolean }).overwrite
+        ? json({ published_version: 6, replayed: false })
+        : json({ detail: { error: 'working_copy_stale', head_version: 5, base_version: 4 } }, 409),
+  })
+  const onPublished = vi.fn()
+  wrap(
+    <WorkingCopyTools
+      copy={copy}
+      client={client()}
+      brand="Agnes"
+      onPublished={onPublished}
+      onDiscarded={vi.fn()}
+    />,
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'Publish v5' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Publish anyway' }))
+  await waitFor(() => expect(onPublished).toHaveBeenCalledWith(6))
+  expect(calls.map((c) => (c.body as { overwrite: boolean }).overwrite)).toEqual([false, true])
+})

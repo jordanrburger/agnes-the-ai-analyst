@@ -21,6 +21,12 @@
  * some artifacts render their text from data with their own scripts. It never
  * throws: a highlight is a hint, never a reason for the preview to break.
  *
+ * INLINE MODE. When the island also carries "removed" (the owner's working
+ * copy preview), each block with removed words gets a leading
+ * <del data-agnes-chrome> holding them, beside the tinted block. The words
+ * are inserted with textContent; the <del> nodes are dropped and rebuilt on
+ * every pass so they never leak into the text the keys are matched against.
+ *
  * Colours use the var(--x, fallback) form (the raw-hex design guard).
  */
 (function () {
@@ -35,6 +41,7 @@
     " box-shadow: inset 3px 0 0 var(--agnes-diff-new, #16a34a) !important; }\n" +
     ".agnes-diff-mark-old { background: rgba(239,68,68,.14) !important;" +
     " box-shadow: inset 3px 0 0 var(--agnes-diff-old, #dc2626) !important; }\n" +
+    ".agnes-diff-del { text-decoration: line-through !important; margin-right: .4em; font-weight: inherit; }\n" +
     ".agnes-diff-focus { outline: 2px solid var(--agnes-diff-focus, #2563eb) !important; outline-offset: 2px; }\n" +
     ".agnes-diff-pill { position: fixed; right: 1rem; bottom: 1rem; z-index: 2147483000;" +
     " display: flex; align-items: center; gap: .35rem; padding: .3rem .6rem; border-radius: 999px;" +
@@ -61,10 +68,18 @@
     var node = document.getElementById("agnes-embed-diff");
     if (!node) return null;
     var data = JSON.parse(node.textContent || "{}");
-    var keys = {};
-    var list = data.keys || [];
-    for (var i = 0; i < list.length; i++) keys[list[i]] = true;
-    return { side: data.side === "old" ? "old" : "new", keys: keys };
+    var keys = Object.create(null);
+    var list = Array.isArray(data.keys) ? data.keys : [];
+    for (var i = 0; i < list.length; i++) keys[String(list[i])] = true;
+    var removed = Object.create(null);
+    var raw = data.removed;
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+      var names = Object.keys(raw);
+      for (var j = 0; j < names.length; j++) {
+        if (typeof raw[names[j]] === "string") removed[names[j]] = raw[names[j]];
+      }
+    }
+    return { side: data.side === "old" ? "old" : "new", keys: keys, removed: removed };
   }
 
   var state = { diff: null, marked: [], index: -1, pill: null, label: null, nav: [] };
@@ -83,14 +98,18 @@
 
   function mark() {
     var cls = MARK + "-" + state.diff.side;
+    var stale = document.querySelectorAll("del[data-agnes-chrome]");
+    for (var s = 0; s < stale.length; s++) stale[s].parentNode.removeChild(stale[s]);
     var nodes = document.querySelectorAll(BLOCKS);
     var marked = [];
+    var inserts = [];
     for (var i = 0; i < nodes.length; i++) {
       var el = nodes[i];
       if (isOurs(el)) continue;
       var key = truncate(normalize(el.textContent));
-      if (key && state.diff.keys[key]) {
-        el.classList.add(cls);
+      if (key && state.diff.removed[key]) inserts.push([el, state.diff.removed[key]]);
+      if (key && (state.diff.keys[key] || state.diff.removed[key])) {
+        if (state.diff.keys[key]) el.classList.add(cls);
         // Count only the outermost marked block: a <p> inside a marked <li>
         // is the same change, not a second one.
         var outer = true;
@@ -102,6 +121,13 @@
         }
         if (outer) marked.push(el);
       }
+    }
+    for (var k = 0; k < inserts.length; k++) {
+      var del = document.createElement("del");
+      del.className = "agnes-diff-del " + MARK + "-old";
+      del.setAttribute("data-agnes-chrome", "");
+      del.textContent = inserts[k][1];
+      inserts[k][0].insertBefore(del, inserts[k][0].firstChild);
     }
     state.marked = marked;
   }
