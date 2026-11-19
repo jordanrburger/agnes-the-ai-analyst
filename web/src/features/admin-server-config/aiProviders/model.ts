@@ -309,11 +309,11 @@ export function chatSwitchText(
   chatMain: ChatMain | null,
   rows: ProviderRow[] | null,
 ): string {
-  const restart = 'This applies after Agnes restarts.'
+  const restart = 'This applies from chat’s next message.'
   if (to === 'own')
     return chatMain?.own_key_stored
       ? `Chat’s Claude calls will go to Anthropic with the chat key. Agnes’s own AI calls stay on the main provider. ${restart}`
-      : `Chat’s Claude calls will go to Anthropic with the chat key, but no chat key is stored. Chat stops answering after the restart until you add one on the Chat key card. ${restart}`
+      : `Chat’s Claude calls will go to Anthropic with the chat key, but no chat key is stored, so Agnes won’t save this until you add one on the Chat key card. ${restart}`
   const main = rows?.find((r) => r.role === 'main')
   const chat = rows?.find((r) => r.role === 'chat')
   const label = chatMain?.main_label ?? main?.kind_label ?? 'the main provider'

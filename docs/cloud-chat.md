@@ -2962,23 +2962,19 @@ chat:
   `agnes admin config apply` needs the `ai_settings_redesign` switch on
   (`422 chat_main_provider_switch_off`). With the switch off chat does not
   start on `main`: turning the switch off while `chat.llm.provider` is `main`
-  is refused with the same code (give chat its own provider first), and so is
-  turning it off while a saved change of `chat.llm.provider` still waits for a
-  restart, because chat may still be running on `main` until then. An instance
-  file that has `main` with the switch off does not start chat. The switch is
-  read when chat starts and at these saves, not on each call: where a restart
-  happened outside Agnes's own restart tracking, a chat that is already running
-  keeps the route it started with until its next restart. Unset still means
-  `anthropic` with the chat key; no default changed.
-- **Restart:** like every `chat.llm` change, choosing or leaving `main` applies
-  after Agnes restarts. While chat follows the main provider, a change of
-  `ai.provider` or `ai.vertex.*` reaches Agnes's own AI calls at once and chat
-  after the next restart; the main key itself is read per call. The server
-  calls that share chat's credential outside the broker (agent avatars, the
-  artifacts code review) use the route chat started with, so they change at
-  that restart too. Until that
-  restart the settings overview lists it under what needs attention
-  (`chat_main_restart`), and the save's confirmation says so.
+  is refused with the same code (give chat its own provider first). An
+  instance file that has `main` with the switch off does not start chat.
+  Unset still means `anthropic` with the chat key; no default changed.
+- **No restart:** `chat.llm` is read on every call, in every process, so
+  choosing or leaving `main`, and a change of `ai.provider` or `ai.vertex.*`
+  while chat follows the main provider, apply from chat's next call: the
+  broker, the sandbox started next, auto-titles, **Test chat**, the readiness
+  card and the server calls that share chat's credential all read it then. A
+  save that would leave chat unable to call its provider is refused (see
+  *A change of chat's provider* below). On the Claude Code engine a
+  conversation whose sandbox started in Vertex mode keeps sending Vertex-shaped
+  calls; after chat leaves Vertex they answer `409 chat_provider_changed` and
+  the person starts a new conversation.
 - **Everything that uses chat's credential follows it:** auto-titles, **Test
   chat**, the readiness card (`follows_main: true`, a `main_ai_key` entry
   instead of `anthropic_api_key`), and the server calls that use the chat
@@ -2992,6 +2988,29 @@ In the AI area of `/admin/server-config` (with `ai_settings_redesign` on),
 and **Give chat its own provider…** on the **Main provider** card switches it
 back to unset. The overview's `ai_chat_main` says whether chat follows the main
 provider and, when it can't, why.
+
+## A change of chat's provider
+
+`chat.llm` (`provider`, `auth`, `vertex.*`, `gateway.*`) is read on every
+call, so a saved change applies from chat's next call without a restart. What
+the server checks once at start still runs at start (chat does not start on a
+configuration it refuses there), and `POST /api/admin/server-config` refuses
+the same configurations before they are saved, so a running chat is never
+moved onto a provider it can't call:
+
+- an unknown `chat.llm.provider` (`422 chat_llm_provider_invalid`);
+- Vertex AI without `chat.llm.vertex.project_id` or `region`, or with a
+  malformed one (`422 chat_llm_vertex_unconfigured`), beside
+  `chat.llm.auth: workload_identity` or a set `LLM_DISPATCHER_URL`
+  (`422 chat_llm_vertex_conflict`), or on a server without Google Cloud
+  credentials (`422 chat_llm_vertex_no_credentials`);
+- Anthropic while chat needs Claude and has no Claude credential: no chat key,
+  or workload identity without its federation settings
+  (`422 chat_llm_no_credential`);
+- the gateway and the main provider keep their own checks (above).
+
+A save that changes nothing about chat's route is never refused by these
+checks. The settings say a change applies from the next message.
 
 ## LLM provider: a named provider's model (Copilot engine)
 

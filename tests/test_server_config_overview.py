@@ -1117,26 +1117,3 @@ def test_chat_models_offer_what_a_save_accepts(engine, providers, switches, expe
     assert [(o.id, o.blocked) for o in chat.options] == (expected or [])
     assert all((o.unavailable is None) is (o.blocked is None) for o in chat.options)
     assert (chat.automatic_unavailable is None) is switches.get("claude", True)
-
-
-@pytest.mark.parametrize(
-    ("running", "expected"),
-    [
-        pytest.param(("anthropic", "", ""), None, id="same-provider-as-at-start"),
-        pytest.param(("vertex", "old-project", "global"), "Google Cloud (Vertex AI) (old-project)", id="main-changed"),
-    ],
-)
-def test_chat_following_the_main_provider_says_when_it_still_runs_on_the_earlier_one(monkeypatch, running, expected):
-    from types import SimpleNamespace
-
-    from app.api import server_config_overview as overview
-
-    provider, project, region = running
-    manager = SimpleNamespace(
-        config=SimpleNamespace(
-            follows_main=True, llm_provider=provider, vertex_project_id=project, vertex_region=region
-        )
-    )
-    monkeypatch.setattr("app.chat.manager.get_current_chat_manager", lambda: manager)
-    now = SimpleNamespace(follows_main=True, llm_provider="anthropic", vertex_project_id="", vertex_region="")
-    assert overview._chat_main_stale(now) == expected

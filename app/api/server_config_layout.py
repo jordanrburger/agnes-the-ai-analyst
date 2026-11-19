@@ -383,7 +383,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "The AI platform chat sends its model calls to. A gateway is one your organization runs, such as a "
         "LiteLLM proxy; nothing then goes to the AI company directly. Choosing a gateway your instance does not use "
-        "yet asks you to confirm it as a new subprocessor. Applies after a restart.",
+        "yet asks you to confirm it as a new subprocessor. Applies from the next message.",
         "control": "radio",
         "option_labels": {
             "anthropic": ["Anthropic", "The Anthropic API, with the chat key"],

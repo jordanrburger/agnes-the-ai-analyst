@@ -1194,8 +1194,8 @@ chat:
   `workload_identity`. Vertex is another value of `chat.llm.provider`, so the
   two never combine. A set `LLM_DISPATCHER_URL` is ignored on a gateway, with a
   warning at boot.
-- **Restart and the switch.** Changing `chat.llm.provider` needs a restart, as
-  before. The switch, the address and the key are read on every call: with the
+- **No restart, and the switch.** `chat.llm.provider` is read on every call, so
+  a change applies from chat's next call. The switch, the address and the key are read on every call: with the
   switch off, a configured gateway answers `503 chat_llm_gateway_disabled` and
   chat never falls back to Anthropic, and the key routes answer `404
   chat_llm_gateway_disabled`. Agent runs on the tools runtime and the personal

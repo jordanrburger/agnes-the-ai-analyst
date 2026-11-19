@@ -1154,16 +1154,6 @@ def _validate_chat_gateway(before: dict, prospective: dict) -> None:
         )
 
 
-def _chat_may_still_run_on_main() -> bool:
-    from app.api.server_config_overview import _restart_state
-    from app.chat.llm_main import CHAT_PROVIDER_KEY, running_route
-
-    running = running_route()
-    if running is not None and running.follows_main:
-        return True
-    return any(change.key == CHAT_PROVIDER_KEY for change in _restart_state().pending)
-
-
 def _validate_chat_main(before: dict, prospective: dict) -> None:
     from app.chat.llm_main import (
         NOT_CLAUDE,
@@ -1185,13 +1175,6 @@ def _validate_chat_main(before: dict, prospective: dict) -> None:
     features = raw_features if isinstance(raw_features, dict) else {}
     was_on = bool(switch_value(SWITCH))
     stays_on = coerce_flag_value(features[SWITCH], False) if SWITCH in features else was_on
-    if was_on and not stays_on and not following and _chat_may_still_run_on_main():
-        raise _ai_routing_refusal(
-            SWITCH_OFF,
-            f"features.{SWITCH}",
-            "A change of chat's provider still waits for a restart, so chat may still run on the main provider, "
-            "which needs this switch on. Restart Agnes first, then turn it off.",
-        )
     if not following:
         return
     before_kind, after_kind = main_kind(_ai_block(before)), main_kind(_ai_block(prospective))
@@ -1202,8 +1185,8 @@ def _validate_chat_main(before: dict, prospective: dict) -> None:
         raise _ai_routing_refusal(
             SWITCH_OFF,
             f"features.{SWITCH}",
-            "Chat uses the main provider, which needs this switch on. Give chat its own provider first, restart "
-            "Agnes, then turn it off.",
+            "Chat uses the main provider, which needs this switch on. Give chat its own provider first, then "
+            "turn it off.",
         )
     if before_llm == after_llm and before_kind == after_kind:
         return
@@ -1217,6 +1200,79 @@ def _validate_chat_main(before: dict, prospective: dict) -> None:
     else:
         field = "chat.llm.provider"
     raise _ai_routing_refusal(code, field, refusal_message(code, after_kind))
+
+
+_CHAT_LLM_PROVIDERS = ("anthropic", "vertex", "gateway", "main")
+
+
+def _validate_chat_llm_route(before: dict, prospective: dict) -> None:
+    from app.api.server_config_overview import _chat_enabled
+    from app.chat.copilot_providers import chat_needs_claude
+    from app.chat.llm_main import claude_credential, dispatcher_set
+    from connectors.llm.vertex_provider import invalid_vertex_setting
+
+    enabled, after = _chat_enabled(prospective)
+    if not enabled:
+        return
+    _, earlier = _chat_enabled(before)
+    keys = ("llm_provider", "llm_auth", "follows_main", "vertex_project_id", "vertex_region")
+    if all(getattr(earlier, key) == getattr(after, key) for key in keys):
+        return
+    provider = _chat_llm_provider(_chat_llm_block(prospective))
+    if provider not in _CHAT_LLM_PROVIDERS:
+        raise _ai_routing_refusal(
+            "chat_llm_provider_invalid",
+            "chat.llm.provider",
+            f"chat.llm.provider takes one of {', '.join(_CHAT_LLM_PROVIDERS)}",
+        )
+    if after.llm_provider == "vertex" and not after.follows_main:
+        if after.llm_auth == "workload_identity":
+            raise _ai_routing_refusal(
+                "chat_llm_vertex_conflict",
+                "chat.llm.auth",
+                "chat.llm.auth: workload_identity signs in to Anthropic itself and cannot be used with Vertex AI",
+            )
+        if dispatcher_set():
+            raise _ai_routing_refusal(
+                "chat_llm_vertex_conflict",
+                "chat.llm.provider",
+                "The server sends chat through an LLM dispatcher, which can't be combined with Vertex AI. Ask "
+                "whoever runs the server to remove it first (LLM_DISPATCHER_URL).",
+            )
+        for leaf, value in (("project_id", after.vertex_project_id), ("region", after.vertex_region)):
+            if not value:
+                raise _ai_routing_refusal(
+                    "chat_llm_vertex_unconfigured",
+                    f"chat.llm.vertex.{leaf}",
+                    f"Chat on Vertex AI needs chat.llm.vertex.{leaf}; set it first.",
+                )
+        bad = invalid_vertex_setting(after.vertex_project_id, after.vertex_region)
+        if bad:
+            raise _ai_routing_refusal(
+                "chat_llm_vertex_unconfigured", f"chat.llm.vertex.{bad}", f"chat.llm.vertex.{bad} is malformed"
+            )
+    if after.llm_provider == "vertex" and os.environ.get("TESTING", "").lower() not in ("1", "true"):
+        from app.auth.vertex_gcp import credentials_resolvable
+
+        ok, _detail = credentials_resolvable()
+        if not ok:
+            raise _ai_routing_refusal(
+                "chat_llm_vertex_no_credentials",
+                "chat.llm.provider" if not after.follows_main else "ai.provider",
+                "The server has no Google Cloud credentials, so chat can't call Vertex AI. Ask whoever runs the "
+                "server to set them up first.",
+            )
+    if after.llm_provider in ("vertex", "gateway") or after.follows_main:
+        return
+    if chat_needs_claude(after) and not claude_credential(after):
+        field = "chat.llm.auth" if after.llm_auth == "workload_identity" else "chat.llm.provider"
+        message = (
+            "Chat signs in to Anthropic with workload identity, but the server's federation settings are missing. "
+            "Ask whoever runs the server to set them up first."
+            if after.llm_auth == "workload_identity"
+            else "Chat's Anthropic key is not stored, so chat would stop answering. Add the chat key first."
+        )
+        raise _ai_routing_refusal("chat_llm_no_credential", field, message)
 
 
 def _chat_claude_needs(config: dict) -> list:
@@ -5406,6 +5462,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
 }
 
 _KEY_EFFECT: dict[tuple[str, ...], str] = {
+    ("chat", "llm"): "live",
     ("chat", "concurrency_per_user"): "live",
     ("chat", "max_message_chars"): "live",
     ("chat", "vertex_background_model"): "live",
@@ -5771,8 +5828,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "Anthropic-compatible LLM gateway the instance's owner runs, at chat.llm.gateway.base_url, with "
                         "the gateway's own key; needs the chat_llm_gateway switch on. main: the main AI provider "
                         "(ai.provider, anthropic or vertex) with its key or its ai.vertex project and region; setting "
-                        "it needs the ai_settings_redesign switch on. Read when Agnes starts, so a change applies "
-                        "after a restart."
+                        "it needs the ai_settings_redesign switch on. Read on every call, so a change applies from "
+                        "the next message."
                     ),
                 },
                 "gateway": {
@@ -15260,6 +15317,7 @@ def update_server_config(
         _validate_ai_providers(before, prospective)
         _validate_chat_gateway(before, prospective)
         _validate_chat_main(before, prospective)
+        _validate_chat_llm_route(before, prospective)
         _validate_chat_claude(before, prospective)
         subprocessors_acknowledged = _gate_new_subprocessors(
             before, prospective, acknowledged=request.acknowledge_subprocessor

@@ -362,9 +362,34 @@ def test_chat_follows_the_main_provider_only_behind_its_switch_and_on_claude(see
     )
     off = {"features": {"ai_settings_redesign": False}}
     assert refused({"chat": {"llm": {"provider": "anthropic"}}}) == (200, "", "")
-    assert refused(off) == (422, "chat_main_provider_switch_off", "features.ai_settings_redesign")
-    assert refused({"chat": {"llm": {"provider": None}}}) == (200, "", "")
     assert refused(off) == (200, "", "")
+
+
+def test_a_live_change_of_chats_provider_is_refused_when_chat_could_not_run_on_it(seeded_app, monkeypatch):
+    monkeypatch.delenv("LLM_DISPATCHER_URL", raising=False)
+
+    def saved(llm: dict) -> tuple[int, str, str]:
+        resp = seeded_app["client"].post(
+            "/api/admin/server-config",
+            json={"sections": {"chat": {"enabled": True, "llm": llm}}},
+            headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+        )
+        detail = resp.json().get("detail") if resp.status_code != 200 else {}
+        return resp.status_code, detail.get("error", ""), detail.get("field", "")
+
+    assert saved({"provider": "bedrock"}) == (422, "chat_llm_provider_invalid", "chat.llm.provider")
+    assert saved({"provider": "vertex", "vertex": {"region": "global"}}) == (
+        422,
+        "chat_llm_vertex_unconfigured",
+        "chat.llm.vertex.project_id",
+    )
+    vertex = {"provider": "vertex", "vertex": {"project_id": "proj-1", "region": "global"}}
+    assert saved({**vertex, "auth": "workload_identity"})[:2] == (422, "chat_llm_vertex_conflict")
+    assert saved(vertex) == (200, "", "")
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    assert saved({"provider": "anthropic"}) == (422, "chat_llm_no_credential", "chat.llm.provider")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-chat-KEY")
+    assert saved({"provider": "anthropic"}) == (200, "", "")
 
 
 _ROUTER = {"provider": "openai_compat", "base_url": "https://llm.example.com/v1", "models": ["open-large"]}

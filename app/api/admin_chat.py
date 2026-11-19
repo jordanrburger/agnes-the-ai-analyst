@@ -13,6 +13,7 @@ from pydantic import BaseModel
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db
 from app.auth.super_admin import can_read_transcripts, require_super_admin, require_transcript_access, super_admin_mode
+from app.chat.llm_main import live_config
 from app.chat.readiness import (
     ENV_ANTHROPIC,
     PROVIDER_KEYS,
@@ -191,7 +192,7 @@ async def chat_readiness(request: Request, _admin: dict = Depends(require_admin)
     when healthy — so the admin banner distinguishes an invalid/expired key, an
     unfunded account, and a provider outage instead of guessing from an opaque
     chat error (#884)."""
-    status = secret_status(getattr(request.app.state, "chat_config", None))
+    status = secret_status(live_config(getattr(request.app.state, "chat_config", None)))
     status["llm_runtime"] = get_llm_runtime_diagnostic(request.app.state)
     from app.secrets import server_env_value
 
@@ -246,7 +247,7 @@ async def set_chat_secrets(
     return {
         "changed": changed,
         "restart_required": True,
-        "status": secret_status(getattr(request.app.state, "chat_config", None)),
+        "status": secret_status(live_config(getattr(request.app.state, "chat_config", None))),
     }
 
 
@@ -305,7 +306,7 @@ async def test_chat_secrets(request: Request, _admin: dict = Depends(require_adm
     backing, and a red row for a credential the instance will never use is
     noise, not a signal.
     """
-    chat_config = getattr(request.app.state, "chat_config", None)
+    chat_config = live_config(getattr(request.app.state, "chat_config", None))
     llm_auth = getattr(chat_config, "llm_auth", "api_key")
     llm_provider = getattr(chat_config, "llm_provider", "anthropic")
     status = secret_status(chat_config)
