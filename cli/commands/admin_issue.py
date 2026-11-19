@@ -85,10 +85,13 @@ def _display_ref(ref: str) -> str:
 def list_queue(
     status: str = typer.Option(issue_status_filter.DEFAULT, "--status", help=issue_status_filter.HELP),
     limit: int = typer.Option(100, "--limit", help="Max rows to show"),
+    search: str | None = typer.Option(
+        None, "--search", help="Only reports whose title, message or reporter holds every word, or #N"
+    ),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """Every issue report, across every reporter (admin only)."""
-    resp = issue_status_filter.get(api_get, _QUEUE_PATH, status, limit)
+    resp = issue_status_filter.get(api_get, _QUEUE_PATH, status, limit, search)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()

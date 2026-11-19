@@ -223,10 +223,13 @@ def report(
 def list_issues(
     status: str = typer.Option(issue_status_filter.DEFAULT, "--status", help=issue_status_filter.HELP),
     limit: int = typer.Option(50, "--limit", help="Max rows to show"),
+    search: str | None = typer.Option(
+        None, "--search", help="Only reports whose title or message holds every word, or #N"
+    ),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """Your own issue reports, most recently active first."""
-    resp = issue_status_filter.get(api_get, _MINE_PATH, status, limit)
+    resp = issue_status_filter.get(api_get, _MINE_PATH, status, limit, search)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()

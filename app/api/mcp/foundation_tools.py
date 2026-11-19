@@ -441,6 +441,10 @@ def _plain_error(detail: Any) -> str | None:
     return " ".join([_code_sentence(error), ", ".join(rest)]) if rest else _code_sentence(error)
 
 
+def _with_q(params: dict[str, Any], q: str) -> dict[str, Any]:
+    return {**params, "q": q.strip()} if q.strip() else params
+
+
 def _with_share_markdown(row: Any) -> Any:
     from src.artifacts.share_markdown import with_share_markdown
 
@@ -13104,7 +13108,7 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True)
-    async def list_my_issues(status: str = ISSUE_STATUS_ACTIVE, limit: int = 50) -> dict:
+    async def list_my_issues(status: str = ISSUE_STATUS_ACTIVE, limit: int = 50, q: str = "") -> dict:
         """List the caller's own issue reports, scoped server-side to the caller.
 
         Args:
@@ -13113,6 +13117,8 @@ def register_foundation_tools(
                 reporter is the one being waited on; ``active`` covers it and ``open``
                 both, which is why it is the default rather than ``open``.
             limit: Max rows to return.
+            q: Only reports whose title or message holds every word, ignoring case and accents; ``#N`` also
+                matches report N.
 
         Mirrors ``GET /api/issues/mine`` and ``agnes issue list``; an admin
         sees every reporter's queue with ``issue_queue_list``.
@@ -13120,7 +13126,7 @@ def register_foundation_tools(
         async with _self_call_client() as c:
             r = await c.get(
                 f"{base_url}/api/issues/mine",
-                params={"status": status, "limit": limit},
+                params=_with_q({"status": status, "limit": limit}, q),
                 headers={**headers_fn(), **_ISSUE_HEADERS},
                 timeout=30,
             )
@@ -13197,12 +13203,14 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True)
-    async def issue_queue_list(status: str = ISSUE_STATUS_ACTIVE, limit: int = 100) -> dict:
+    async def issue_queue_list(status: str = ISSUE_STATUS_ACTIVE, limit: int = 100, q: str = "") -> dict:
         """List every issue report, across every reporter (admin only).
 
         Args:
             status: active (not resolved) | open | awaiting_customer | resolved | all.
             limit: Max rows to return.
+            q: Only reports whose title, message or reporter holds every word, ignoring case and accents;
+                ``#N`` also matches report N.
 
         Mirrors ``GET /api/admin/issues`` and ``agnes admin issue list``.
 
@@ -13211,7 +13219,7 @@ def register_foundation_tools(
         async with _self_call_client() as c:
             r = await c.get(
                 f"{base_url}/api/admin/issues",
-                params={"status": status, "limit": limit},
+                params=_with_q({"status": status, "limit": limit}, q),
                 headers={**headers_fn(), **_ISSUE_HEADERS},
                 timeout=30,
             )

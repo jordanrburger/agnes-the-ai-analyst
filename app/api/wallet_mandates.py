@@ -793,6 +793,7 @@ def list_finance_mandates(
     user_id: str | None = None,
     agent_id: str | None = None,
     mandate_id: str | None = None,
+    q: str | None = Query(default=None, max_length=200),
     cursor: str | None = None,
     limit: int = Query(50, ge=1, le=200),
     _actor: dict = Depends(_wallet_reader),
@@ -806,11 +807,15 @@ def list_finance_mandates(
     purchase within it can still be refused by the allowance, a merchant limit, the per-purchase
     cap, the instance ceiling or the wallet's available balance. A malformed instance ceiling
     answers `422 invalid_wallet_setting`.
-    A cursor reused with other filters answers `422 invalid_cursor`.
+    `q` keeps the mandates whose task, agent or Funding User holds every word, ignoring case and accents.
+    A cursor reused with other filters or another `q` answers `422 invalid_cursor`.
     """
     finance = wallet_finance_repo()
     now = datetime.now(UTC)
-    bound = filters_hash({"status": status, "user_id": user_id, "agent_id": agent_id, "mandate_id": mandate_id})
+    search = " ".join((q or "").split()) or None
+    bound = filters_hash(
+        {"status": status, "user_id": user_id, "agent_id": agent_id, "mandate_id": mandate_id, "q": search}
+    )
     after = None
     if cursor:
         try:
@@ -819,7 +824,7 @@ def list_finance_mandates(
             raise HTTPException(status_code=422, detail={"code": "invalid_cursor"}) from None
     try:
         page = finance.mandate_page(
-            MandateFilter(status=status, user_id=user_id, agent_id=agent_id, mandate_id=mandate_id),
+            MandateFilter(status=status, user_id=user_id, agent_id=agent_id, mandate_id=mandate_id, q=search),
             now=now,
             after=after,
             limit=limit,
