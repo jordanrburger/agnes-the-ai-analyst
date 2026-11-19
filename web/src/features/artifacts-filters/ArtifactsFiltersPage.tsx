@@ -1177,8 +1177,8 @@ export function ArtifactsFiltersPage({
       href = ''
     }
     if (!href) return toast.error('No link to copy')
-    if (addressOnly) void copyText(href, { copied: 'Address copied' })
-    else void copyTitledLink(href, row.title, { copied: 'Link copied' })
+    if (addressOnly) void copyText(href, { copied: 'Link copied' })
+    else void copyTitledLink(href, row.title, { copied: 'Clickable title copied' })
   }
 
   const scopeKey = JSON.stringify([query, selectionOf(search), search.status, place])

@@ -13,9 +13,10 @@
   See [Artifacts: the readable link](/documentation/artifacts).
 
 ### Changed
-- **Copy link copies the artifact's title with its link.** In the artifact
-  viewer and the Artifacts list, **Copy link** puts the readable link on the
-  clipboard as the title linked to the address, so a calendar invite, a
-  document, an email or Slack shows the title, while WhatsApp and other
-  plain-text places get the bare address. **Copy address only** copies just the
-  address. The Copy link in the reader's menu now copies the readable link too.
+- **Copy clickable title copies the artifact's title with its link.** In the
+  artifact viewer, the Artifacts list and the Share dialog, **Copy clickable
+  title** puts the readable link on the clipboard as the title linked to the
+  address, so a calendar invite, a document, an email or Slack shows the title,
+  while WhatsApp and other plain-text places get the bare address. **Copy link**
+  next to it copies just the readable link, as does Copy link in the reader's
+  menu.

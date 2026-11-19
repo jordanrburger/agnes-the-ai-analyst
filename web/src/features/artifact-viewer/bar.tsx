@@ -528,14 +528,15 @@ export function viewerMenu(
   if (live) {
     if (!hides.has('copy_link')) {
       const link = ownLink(artifact, on.shownUrl)
+      if (link.own) {
+        share.push({
+          label: 'Copy clickable title',
+          onSelect: () => on.copy(link.href, 'Clickable title', artifact.title),
+        })
+      }
       share.push({
         label: 'Copy link',
-        onSelect: () =>
-          link.own ? on.copy(link.href, 'Link', artifact.title) : on.copy(link.href, 'Link'),
-      })
-      share.push({
-        label: 'Copy address only',
-        onSelect: () => on.copy(link.href, 'Address'),
+        onSelect: () => on.copy(link.href, 'Link'),
       })
     }
     const more: OverflowMenuItem[] = []

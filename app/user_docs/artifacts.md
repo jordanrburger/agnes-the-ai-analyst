@@ -820,13 +820,13 @@ know, `https://<reader address>/p/<share id>`, keeps working.
   in a moment".
 
 Share messages (email, Slack, Telegram, Google Chat), watch digests and webhooks
-send the readable link, and **Copy link** in the reader's menu copies it.
-**Copy link** in the artifact viewer and in the Artifacts list copies it with
-the title: pasted into a calendar invite, a document, an email, Slack or
-Notion it shows as the title linked to the address, and where only plain text
-fits (WhatsApp, a terminal) the bare address is pasted. **Copy address only**,
-next to it, copies just the address. Before the first published version both
-copy the reader link.
+send the readable link, and **Copy link** copies it, in the reader's menu, the
+artifact viewer, the Artifacts list and the Share dialog.
+**Copy clickable title**, next to it, copies the title linked to the address:
+pasted into a calendar invite, a document, an email, Slack or Notion it shows
+as the title, and where only plain text fits (WhatsApp, a terminal) the bare
+address is pasted. Before the first published version both copy the reader
+link.
 Links to a page, a version, a comment or a passage keep the reader link. The
 command line and agents print it as the artifact's link (`share_url`); agents
 also get it with the title as a Markdown link.
