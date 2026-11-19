@@ -32462,6 +32462,15 @@
       },
       "CertifiedQueryCreateBody": {
         "properties": {
+          "inputs": {
+            "description": "MCP tool calls the SQL reads by name, each an Artifact fetch spec whose string arguments may bind a declared parameter as \"$name\". Needs the certified_query_mcp_inputs switch.",
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Inputs",
+            "type": "array"
+          },
           "metric_id": {
             "anyOf": [
               {
@@ -32561,6 +32570,15 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "inputs": {
+            "description": "The declared MCP inputs the SQL reads by name; empty when none.",
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Inputs",
+            "type": "array"
           },
           "linked_metric_ids": {
             "items": {
@@ -32868,6 +32886,21 @@
       },
       "CertifiedQueryUpdateBody": {
         "properties": {
+          "inputs": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inputs"
+          },
           "metric_id": {
             "anyOf": [
               {
@@ -227576,7 +227609,7 @@
         ]
       },
       "post": {
-        "description": "Create a certified query: a parameterised SELECT with a question it answers.\n\nThe query starts uncertified and without an owner. Placeholders are `$name`\nand are accepted only where a value stands; every one must be declared in\n`parameters` and every declared parameter must be used.",
+        "description": "Create a certified query: a parameterised SELECT with a question it answers.\n\nThe query starts uncertified and without an owner. Placeholders are `$name`\nand are accepted only where a value stands; every one must be declared in\n`parameters` and every declared parameter must be used, in the SQL or as a\n`\"$name\"` argument of an input. Each input is checked as the caller: a read-only\npassthrough tool of a source with per-person sign-in that the caller may call.",
         "operationId": "create_certified_query_api_certified_queries_post",
         "parameters": [
           {
@@ -227761,7 +227794,7 @@
         ]
       },
       "patch": {
-        "description": "Edit a certified query (owner or admin).\n\nA change to the SQL, the parameters or the metric changes the definition hash,\nso the current certification stops being current until the query is certified again.",
+        "description": "Edit a certified query (owner or admin).\n\nA change to the SQL, the parameters, the inputs or the metric changes the definition hash,\nso the current certification stops being current until the query is certified again.\nSending `inputs` checks every input again as the caller.",
         "operationId": "update_certified_query_api_certified_queries__query_id__patch",
         "parameters": [
           {

@@ -3263,6 +3263,15 @@ FIELDS: dict[str, _Field] = {
         "help": "Metric approvals, the Metrics catalog and verified numbers in Artifacts. Off by default.",
         "control": "toggle",
     },
+    "features.certified_query_mcp_inputs": {
+        "label": "MCP inputs in certified queries",
+        "area": "knowledge",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "A certified query may declare read-only MCP tool calls as named inputs its SQL reads. "
+        "They are checked and stored but not run yet. Needs metric governance. Off by default.",
+        "control": "toggle",
+    },
     "features.agnes_features": {
         "label": "Agnes features pages",
         "area": "look",

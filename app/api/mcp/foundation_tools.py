@@ -4203,11 +4203,14 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def certified_query_get(query_id: str) -> dict:
-        """Read one certified query: its SQL template, parameters and certification state.
+        """Read one certified query: its SQL template, parameters, inputs and certification state.
 
         Adapt the SQL by binding its `$name` parameters; use it only as
         certified when `certification.state` is `certified`. The reference
-        result is not returned here.
+        result is not returned here. `inputs` lists the MCP tool calls the SQL
+        reads by name, each with its source, tool, arguments (a `"$name"`
+        argument takes that parameter's value) and the typed columns its rows
+        become; it is empty when the query reads registered tables only.
 
         Args:
             query_id: The query's id or slug as `certified_queries_list` reports it.

@@ -3361,6 +3361,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="certified_query_mcp_inputs",
+        purpose="rollout",
+        issue=7175,
+        introduced="2026-11-19",
+        config_keys=("features", "certified_query_mcp_inputs"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A certified query may declare `inputs`: calls to read-only passthrough tools of MCP sources with "
+            "per-person sign-in, each written like an Artifact fetch, whose rows the query's SQL reads by the "
+            "input's name. Inputs are stored, validated as the editing person and part of the definition hash; "
+            "they are not run yet, so certifying a query with inputs answers `422 inputs_not_executable`. "
+            "Off: creating or editing a query with inputs, and certifying one, answers `422 feature_disabled`. "
+            "Needs `metric_governance` on."
+        ),
+    ),
+    Switch(
         name="agent_profiles",
         purpose="kill",
         config_keys=("agent_profiles", "enabled"),
