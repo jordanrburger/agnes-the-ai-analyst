@@ -629,6 +629,55 @@ def _admin_write_tool_names(mcp_instance: MCPServer) -> set[str]:
         return _admin_hidden_tool_names(None)
 
 
+ADMIN_CHANGE_CARD_NOTE = "Some changes wait for the person on a card in the chat."
+ADMIN_CHANGE_WAIT_TOOL = "admin_change_wait"
+
+
+def _chat_admin_writes_open() -> bool:
+    try:
+        from mcp.server.auth.middleware.auth_context import get_access_token
+
+        from app.auth.admin_gate import chat_admin_change_eligibility
+        from app.auth.jwt import verify_token
+        from app.auth.mcp_oauth import NATIVE_SANDBOX_BROKER_CLIENT_ID
+
+        access = get_access_token()
+        if access is None or not access.token or getattr(access, "client_id", None) != NATIVE_SANDBOX_BROKER_CLIENT_ID:
+            return False
+        return chat_admin_change_eligibility(verify_token(access.token), "POST") == "eligible"
+    except Exception:
+        logger.exception("admin write eligibility failed; listing no admin write tools for a chat")
+        return False
+
+
+def _call_writes_open(admin_writes_open_fn: Optional[Callable[[], bool]]) -> bool:
+    if admin_writes_open_fn is None:
+        return False
+    try:
+        return bool(admin_writes_open_fn())
+    except Exception:
+        logger.exception("admin write eligibility failed; listing no admin write tools for a chat")
+        return False
+
+
+def _policy_listed_admin_write_tool_names() -> set[str]:
+    from src.chat_admin_categories import ADMIN_WRITE_TOOL_CATEGORIES
+    from src.chat_admin_policy import policy_for
+
+    return {
+        name
+        for name, categories in ADMIN_WRITE_TOOL_CATEGORIES.items()
+        if any(policy_for(category) != "deny" for category in categories)
+    }
+
+
+def _with_card_note(tool: Any) -> Any:
+    description = getattr(tool, "description", None) or ""
+    if ADMIN_CHANGE_CARD_NOTE in description or not hasattr(tool, "model_copy"):
+        return tool
+    return tool.model_copy(update={"description": f"{description} {ADMIN_CHANGE_CARD_NOTE}".strip()})
+
+
 def _chat_session_hidden_tool_names(caller_may_remember_fn: Optional[Callable[[], bool]]) -> set[str]:
     from app.api.mcp.foundation_tools import CHAT_SESSION_TOOL_NAMES
 
@@ -802,6 +851,7 @@ def _foundation_hidden(
     caller_has_shared_notes_fn: Optional[Callable[[], bool]] = None,
     caller_is_person_fn: Callable[[], bool] | None = None,
     admin_reads_only_fn: Optional[Callable[[], bool]] = None,
+    admin_writes_open_fn: Optional[Callable[[], bool]] = None,
 ) -> set[str]:
     try:
         caller_user_id = caller_id_fn() if caller_id_fn else None
@@ -830,6 +880,8 @@ def _foundation_hidden(
     hidden |= _person_agent_hidden_tool_names(caller_has_interactive_session_fn, caller_is_person_fn)
     hidden |= _person_parity_hidden_tool_names(caller_is_person_fn)
     hidden |= _agent_computer_hidden_tool_names(caller_is_person_fn)
+    if not _call_writes_open(admin_writes_open_fn):
+        hidden.add(ADMIN_CHANGE_WAIT_TOOL)
     return hidden
 
 
@@ -848,7 +900,9 @@ def install_passthrough(
     caller_has_shared_notes_fn: Optional[Callable[[], bool]] = None,
     caller_is_person_fn: Callable[[], bool] | None = None,
     admin_reads_only_fn: Optional[Callable[[], bool]] = None,
+    admin_writes_open_fn: Optional[Callable[[], bool]] = None,
 ) -> Callable[[], Any]:
+    writes_open_fn = admin_writes_open_fn or _chat_admin_writes_open
     sdk_list_tools = mcp_instance.__dict__.setdefault(_SDK_LIST_TOOLS_ATTR, mcp_instance.list_tools)
     sdk_call_tool = mcp_instance.__dict__.setdefault(
         _SDK_CALL_TOOL_ATTR, mcp_instance.__dict__.get(_UNAUDITED_CALL_TOOL_ATTR, mcp_instance.call_tool)
@@ -908,13 +962,26 @@ def install_passthrough(
             caller_has_shared_notes_fn,
             caller_is_person_fn,
             admin_reads_only_fn,
+            writes_open_fn,
         )
+
+    def _listed_write_names() -> set[str]:
+        if not _admin_gate_reads_only(admin_reads_only_fn) or not _call_writes_open(writes_open_fn):
+            return set()
+        try:
+            return _policy_listed_admin_write_tool_names() & _admin_write_tool_names(mcp_instance)
+        except Exception:
+            logger.exception("admin write tool policy listing failed; listing no admin write tools for a chat")
+            return set()
 
     def _visible(tools: list[Any]) -> list[Any]:
         hidden = _hidden()
+        noted: set[str] = set()
         if _admin_gate_reads_only(admin_reads_only_fn):
-            hidden |= _admin_write_tool_names(mcp_instance)
-        return [tool for tool in tools if tool.name not in hidden] if hidden else tools
+            noted = _listed_write_names()
+            hidden |= _admin_write_tool_names(mcp_instance) - noted
+        kept = [tool for tool in tools if tool.name not in hidden] if hidden else tools
+        return [_with_card_note(tool) if tool.name in noted else tool for tool in kept] if noted else kept
 
     def _edge_visible(tools: list[Any], read_only: frozenset[str]) -> list[Any]:
         permits = _edge_permits(read_only, _hidden())
@@ -996,7 +1063,17 @@ def install_passthrough(
             tool.name
             for tool in await asyncio.to_thread(_hide, [SimpleNamespace(name=entry.get("name")) for entry in listed])
         }
-        return {**result, "tools": [entry for entry in listed if entry.get("name") in keep]}
+        noted = await asyncio.to_thread(_listed_write_names) if read_only is None else set()
+        return {
+            **result,
+            "tools": [
+                {**entry, "description": f"{entry.get('description') or ''} {ADMIN_CHANGE_CARD_NOTE}".strip()}
+                if entry.get("name") in noted
+                else entry
+                for entry in listed
+                if entry.get("name") in keep
+            ],
+        }
 
     async def _add_source_instructions(result: Any) -> Any:
         from src.mcp_source_instructions import with_source_block
@@ -1059,7 +1136,16 @@ def install_tool_call_audit(
     writing one under ``user_id=None``, matching the fallback middleware's
     own unauthenticated-skip rule (Task 2).
     """
-    base_call_tool = mcp_instance.__dict__.setdefault(_UNAUDITED_CALL_TOOL_ATTR, mcp_instance.call_tool)
+    raw_call_tool = mcp_instance.__dict__.setdefault(_UNAUDITED_CALL_TOOL_ATTR, mcp_instance.call_tool)
+
+    async def base_call_tool(name: str, arguments: Dict[str, Any], context: Any = None) -> Any:
+        from app.api.mcp.foundation_tools import current_tool_name
+
+        token = current_tool_name.set(name)
+        try:
+            return await raw_call_tool(name, arguments, context)
+        finally:
+            current_tool_name.reset(token)
 
     async def _audited_call_tool(name: str, arguments: Dict[str, Any], context: Any = None) -> Any:
         from src.audit_context import set_client_kind

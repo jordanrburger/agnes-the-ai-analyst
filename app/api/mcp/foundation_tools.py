@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import contextvars
 import functools
 import hashlib
 import json
@@ -26,6 +27,7 @@ import logging
 import re
 import ssl
 import sys
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -73,8 +75,69 @@ def _self_call_tls() -> ssl.SSLContext:
     return httpx.create_ssl_context()
 
 
+current_tool_name: contextvars.ContextVar[str | None] = contextvars.ContextVar("current_tool_name", default=None)
+
+ADMIN_CHANGE_WAIT_TOTAL_S = 240.0
+ADMIN_CHANGE_POLL_S = 25
+ADMIN_CHANGE_POLL_TIMEOUT_S = 35.0
+_clock = time.monotonic
+
+
+def _is_held_body(response: httpx.Response) -> bool:
+    if response.status_code != 202:
+        return False
+    try:
+        body = response.json()
+    except ValueError:
+        return False
+    return isinstance(body, dict) and body.get("status") == "admin_change_pending"
+
+
+class _AdminChangeWaitTransport(httpx.AsyncBaseTransport):
+    def __init__(self, inner: httpx.AsyncBaseTransport, *, total_s: float = ADMIN_CHANGE_WAIT_TOTAL_S) -> None:
+        self._inner = inner
+        self._total_s = total_s
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        from app.chat.admin_changes import HEADER
+
+        response = await self._inner.handle_async_request(request)
+        change_id = response.headers.get(HEADER)
+        if response.status_code != 202 or not change_id:
+            return response
+        await response.aread()
+        if not _is_held_body(response):
+            return response
+        await response.aclose()
+        auth = request.headers.get("Authorization")
+        poll_headers = {"Authorization": auth} if auth else {}
+        poll_url = request.url.copy_with(
+            path=f"/api/chat/admin-changes/{quote(change_id, safe='')}",
+            query=f"wait={ADMIN_CHANGE_POLL_S}".encode(),
+        )
+        timeout = {k: ADMIN_CHANGE_POLL_TIMEOUT_S for k in ("connect", "read", "write", "pool")}
+        deadline = _clock() + self._total_s
+        while True:
+            poll = httpx.Request("GET", poll_url, headers=poll_headers, extensions={"timeout": timeout})
+            last = await self._inner.handle_async_request(poll)
+            await last.aread()
+            if not _is_held_body(last) or _clock() >= deadline:
+                return last
+            await last.aclose()
+
+    async def aclose(self) -> None:
+        await self._inner.aclose()
+
+
 def _self_call_client() -> httpx.AsyncClient:
-    return httpx.AsyncClient(verify=_self_call_tls())
+    from app.chat.admin_changes import TOOL_HEADER
+
+    name = current_tool_name.get()
+    return httpx.AsyncClient(
+        verify=_self_call_tls(),
+        transport=_AdminChangeWaitTransport(httpx.AsyncHTTPTransport(verify=_self_call_tls())),
+        headers={TOOL_HEADER: name} if name else None,
+    )
 
 
 def _with_paid_fetch_guidance(fn):
@@ -1272,6 +1335,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     # POST /api/admin/register-table + `agnes admin register-table`.
     "admin_register_table",
     "admin_update_table",
+    "admin_change_wait",
     # Why imported metrics are missing — coverage of each Keboola project's
     # semantic layer against the table registry. Triple-surface with
     # /api/admin/semantic-layer/coverage + `agnes admin semantic keboola-import`.
@@ -9700,6 +9764,42 @@ def register_foundation_tools(
             hint="call again with include_tables=False, or one section at a time: "
             "section='unreachable' | 'packages' | 'by_group'",
         )
+
+    @tool(read_only=True, title="Wait For An Admin Change")
+    async def admin_change_wait(request_id: str) -> dict:
+        """Wait up to 25 seconds for an admin change that is waiting for the person on a card in the chat.
+
+        Args:
+            request_id: The ``request_id`` of the held change, from the pending answer of the write tool.
+
+        Returns ``{"state", "status", "body"}``. ``state`` is ``pending`` while the person has not
+        decided (call again), ``executed`` with the real response in ``body`` once it ran,
+        ``declined`` or ``expired`` when it did not run, and ``failed`` otherwise.
+
+        Mirrors ``GET /api/chat/admin-changes/{id}`` and ``agnes chat admin-change wait``.
+        """
+        async with httpx.AsyncClient(verify=_self_call_tls()) as c:
+            r = await c.get(
+                f"{base_url}/api/chat/admin-changes/{_path_segment(request_id)}",
+                params={"wait": ADMIN_CHANGE_POLL_S},
+                headers=headers_fn(),
+                timeout=ADMIN_CHANGE_POLL_TIMEOUT_S,
+            )
+        try:
+            body: Any = r.json()
+        except ValueError:
+            body = r.text
+        if _is_held_body(r):
+            state = "pending"
+        elif r.status_code < 400:
+            state = "executed"
+        elif r.status_code == 403:
+            state = "declined"
+        elif r.status_code == 410:
+            state = "expired"
+        else:
+            state = "failed"
+        return {"state": state, "status": r.status_code, "body": body}
 
     @tool(read_only=False)
     async def admin_register_table(
