@@ -1298,7 +1298,8 @@ def _without_hidden_agents(user_id: str, rows: list[Any]) -> list[Any]:
 
 
 def _without_private_under_view_as(rows: list[Any], user: dict) -> list[Any]:
-    return [s for s in rows if not session_audience.hidden_under_view_as(s, user)]
+    hidden = session_audience.hidden_ids_under_view_as(rows, user)
+    return [s for s in rows if str(getattr(s, "id", "") or "") not in hidden]
 
 
 def _project_sessions(
