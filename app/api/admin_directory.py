@@ -13,6 +13,9 @@ from app.cursor import decode_key_cursor, encode_key_cursor, raise_invalid_curso
 from src.audit_helpers import log_safe
 from src.directory.derive import HIDDEN_FIELD
 from src.directory.import_parse import ImportParseError, validate_columns
+from src.directory.unmatched import Kind as UnmatchedKind
+from src.directory.unmatched import Provider as UnmatchedProvider
+from src.directory.unmatched import Reason as UnmatchedReason
 from src.people.corrections import is_email_address
 from src.repositories import directory_imports_repo, directory_repo, users_repo
 from src.repositories.directory_pg import reserved_source_error
@@ -168,8 +171,9 @@ class DirectoryImportDryRun(BaseModel):
 
 class DirectorySourceRemoved(BaseModel):
     source: str
-    plan_id: str = Field(
-        description="The removal plan, applied at once; revert it with `POST /sources/{source}/imports/{id}/revert`."
+    plan_id: str | None = Field(
+        default=None,
+        description="The removal plan, applied at once; revert it with `POST /sources/{source}/imports/{id}/revert`. `null` for a SCIM source, which is removed for good.",
     )
     removed_count: int
     removed_emails: list[str] = Field(description="Sorted, at most 200.")
@@ -473,13 +477,16 @@ class UnmatchedCandidate(BaseModel):
 
 class UnmatchedRecord(BaseModel):
     id: str = Field(description="Pass it as `unmatched_id` to link this record to a person.")
-    provider: Literal["entra", "okta", "google"]
+    provider: UnmatchedProvider
+    kind: UnmatchedKind = Field(
+        description="What the record comes from: an identity provider (`sync`) or a SCIM push (`scim`)."
+    )
     source: str
     external_id: str = Field(description="The provider's own id for this record.")
     email: str
     name: str | None = None
-    reason: Literal["duplicate_email", "ambiguous", "email_taken", "no_email"] = Field(
-        description="Why it was not paired: another person already holds this email under a different id of the same provider (`duplicate_email`), several people match (`ambiguous`), the new email of a known person belongs to someone else (`email_taken`) or the record has no email (`no_email`)."
+    reason: UnmatchedReason = Field(
+        description="Why it was not paired: another person already holds this email under a different id of the same provider (`duplicate_email`), several people match (`ambiguous`), the new email of a known person belongs to someone else (`email_taken`), the record has no email (`no_email`) or a SCIM record carries an employee number that another record of the same source already holds (`duplicate_employee_id`)."
     )
     title: str | None = None
     unit_path: list[str] | None = None
@@ -544,7 +551,7 @@ def list_unmatched_people(
     _gate: None = Depends(require_directory),
     _people: None = Depends(require_people),
 ) -> DirectoryUnmatched:
-    """The provider records directory sync could not pair with exactly one person, by email, a page of `limit` (at most 200) paged by `cursor` from `next_cursor`. A record is paired by the provider's own id, then its primary email, then an alias; when two people could be meant, or the email belongs to a person the provider already knows under another id, nothing is merged and the record waits here. Each item says why (`reason`), what the provider reported and who it might be (`candidates`). Decide with `POST /api/admin/directory/people/{person}/link` and the item's `id` as `unmatched_id`; undo with `DELETE` on the same path. A record that is paired by a later sweep leaves the list by itself. While the directory is switched off on the instance it answers `409 directory_disabled`. While the People section is off it answers `409 people_disabled`."""
+    """The records directory sync could not pair with exactly one person, from an identity provider or a SCIM push (`kind`), by email, a page of `limit` (at most 200) paged by `cursor` from `next_cursor`. A record is paired by the provider's own id, then its primary email, then an alias; when two people could be meant, or the email belongs to a person the provider already knows under another id, nothing is merged and the record waits here. Each item says why (`reason`), what the provider reported and who it might be (`candidates`). Decide with `POST /api/admin/directory/people/{person}/link` and the item's `id` as `unmatched_id`; undo with `DELETE` on the same path. A record that is paired by a later sweep leaves the list by itself. While the directory is switched off on the instance it answers `409 directory_disabled`. While the People section is off it answers `409 people_disabled`."""
     try:
         after = decode_key_cursor(cursor, parts=2)
     except ValueError:
@@ -568,7 +575,7 @@ def link_directory_person(
     _gate: None = Depends(require_directory),
     _people: None = Depends(require_people),
 ) -> DirectoryPersonOut:
-    """Tell the directory who someone is. `user_id` (an account id or its email) links the Agnes account to this person, whatever email it has; the account's address becomes an alias of the person when nobody holds it. `unmatched_id` pairs a provider record from `GET /unmatched` with this person: the provider's id is bound to the person from now on, its values fill what imports and admin edits leave empty, and a different email of the record becomes an alias instead of renaming the person. Send either or both. `{person}` is an email or a person id (an email nobody in the directory has is accepted when an account has it, otherwise `404 directory_person_not_found`). `404 directory_user_not_found`, `409 directory_user_already_linked` (another person holds that account), `404 directory_unmatched_not_found`, `409 directory_identity_taken` (the provider id belongs to another person), `422 directory_link_nothing_to_set`. Answers the person with their `aliases` and `linked` records. Undo with `DELETE /api/admin/directory/people/{person}/link`. While the directory is switched off on the instance it answers `409 directory_disabled`. While the People section is off it answers `409 people_disabled`."""
+    """Tell the directory who someone is. `user_id` (an account id or its email) links the Agnes account to this person, whatever email it has; the account's address becomes an alias of the person when nobody holds it. `unmatched_id` pairs a provider record from `GET /unmatched` with this person: the provider's id is bound to the person from now on, its values fill what imports and admin edits leave empty, and a different email of the record becomes an alias instead of renaming the person. Send either or both. `{person}` is an email or a person id (an email nobody in the directory has is accepted when an account has it, otherwise `404 directory_person_not_found`). `404 directory_user_not_found`, `409 directory_user_already_linked` (another person holds that account), `404 directory_unmatched_not_found`, `409 directory_identity_taken` (the provider id belongs to another person), `409 directory_person_has_record` (the person already has a record from that source), `409 directory_user_name_taken` (another SCIM user of the source has that user name), `422 directory_link_nothing_to_set`. Answers the person with their `aliases` and `linked` records. Undo with `DELETE /api/admin/directory/people/{person}/link`. While the directory is switched off on the instance it answers `409 directory_disabled`. While the People section is off it answers `409 people_disabled`."""
     if not body.user_id and not body.unmatched_id:
         raise _invalid("directory_link_nothing_to_set", "Send user_id, unmatched_id or both.")
     found = _find_person(person, create=True)
@@ -599,6 +606,22 @@ def link_directory_person(
             detail={
                 "error": "directory_unmatched_not_found",
                 "message": "That record is not waiting in the unmatched list.",
+            },
+        )
+    if outcome == "person_has_record":
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "directory_person_has_record",
+                "message": "That person already has a record from this source; unlink it first.",
+            },
+        )
+    if outcome == "user_name_taken":
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "directory_user_name_taken",
+                "message": "Another SCIM user of this source already has that user name.",
             },
         )
     if outcome == "identity_taken":
@@ -768,7 +791,23 @@ def rank_directory_source(
     user: dict = Depends(require_admin),
     _gate: None = Depends(require_directory),
 ) -> DirectorySources:
-    """Change one imported source. `rank` moves it to a position in the source order (1 is first): the source in front wins a field before the ones behind it, and the other sources close up around it; a position past the last one means last. Per field, an admin edit wins; otherwise the first source in source order that speaks for the field (a column present in its rows, even when a cell is empty) wins; otherwise directory sync fills what is still empty. `columns` saves the map from a file header to a field that uploads without their own map use. `stale_after_hours` (1 to 2160) sets when the source shows as stale in the list, and `mass_removal_threshold` (1 to 100) the percent of the source's people an import may remove before the `mass_removal` guard refuses it (20 when unset). Only the fields present in the body change; a present `null` clears `columns`, `stale_after_hours` or `mass_removal_threshold`. `404 directory_source_not_found` for a source that does not exist or is not an import; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`); `422 import_columns_invalid`, `422 directory_source_nothing_to_set`. A change of settings is audited as `directory.source_settings` with the changed fields, a move as `directory.source_rank`; a request that does both writes both rows. Answers the sources in their new order. While the directory is switched off on the instance it answers `409 directory_disabled`."""
+    """Change one imported source. `rank` moves it to a position in the source order (1 is first): the source in front wins a field before the ones behind it, and the other sources close up around it; a position past the last one means last. Per field, an admin edit wins; otherwise the first source in source order that speaks for the field (a column present in its rows, even when a cell is empty) wins; otherwise directory sync fills what is still empty. `columns` saves the map from a file header to a field that uploads without their own map use. `stale_after_hours` (1 to 2160) sets when the source shows as stale in the list, and `mass_removal_threshold` (1 to 100) the percent of the source's people an import may remove before the `mass_removal` guard refuses it (20 when unset). Only the fields present in the body change; a present `null` clears `columns`, `stale_after_hours` or `mass_removal_threshold`. `404 directory_source_not_found` for a source that does not exist or is not an import; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`); `422 import_columns_invalid`, `422 directory_source_nothing_to_set`. A change of settings is audited as `directory.source_settings` with the changed fields, a move as `directory.source_rank`; a request that does both writes both rows. Answers the sources in their new order. While the directory is switched off on the instance it answers `409 directory_disabled`; the rank of a SCIM source also needs the People section on (`409 people_disabled` otherwise)."""
+    from app.auth.directory_sync import source_admin
+
+    if source_admin.kind_of(source) is not None:
+        from app.api.people_gate import require_people
+
+        require_people()
+        if body.rank is None:
+            raise _invalid("directory_source_nothing_to_set", "Send a rank; a SCIM source has no other setting.")
+        source_admin.update_source(source, body.rank)
+        log_safe(
+            user_id=user.get("id"),
+            action="directory.source_rank",
+            resource=RESOURCE,
+            params={"source": source, "rank": body.rank},
+        )
+        return DirectorySources(sources=current_sources())
     reserved = reserved_source_error(source)
     if reserved:
         raise HTTPException(

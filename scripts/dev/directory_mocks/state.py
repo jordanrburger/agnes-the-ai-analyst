@@ -28,6 +28,7 @@ class Mock:
         self.flags: dict[str, dict[str, Any]] = {vendor: {} for vendor in VENDORS}
         self.tokens: dict[str, set[str]] = {vendor: set() for vendor in VENDORS}
         self.served: dict[str, Any] = {}
+        self.scim_sender: Any = None
 
     def reset(self) -> None:
         with self._lock:

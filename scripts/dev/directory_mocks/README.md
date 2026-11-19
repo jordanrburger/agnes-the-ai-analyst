@@ -1,6 +1,6 @@
 # Directory mocks
 
-Doc-faithful mock servers for the Microsoft Entra (Graph), Okta and Google Workspace directory APIs. They serve one invented company, Lumen Labs (`*.lumen-labs.example`): 65 people, 8 agents, a management tree with departments and sub-teams. Identifiers are cross-referenced: the employee ID (`LL-0001`) is Entra `employeeId`, Okta `employeeNumber` and Google `externalIds[type=organization]`, while each system keeps its own immutable id (Entra GUID, Okta `00u...`, Google numeric). Workday and Personio views can be added on the same `world.py` without changing the people.
+Doc-faithful mock servers for the Microsoft Entra (Graph), Okta and Google Workspace directory APIs. They serve one invented company, Lumen Labs (`*.lumen-labs.example`): 65 people, 8 agents, a management tree with departments and sub-teams. Identifiers are cross-referenced: the employee ID (`LL-0001`) is Entra `employeeId`, Okta `employeeNumber` and Google `externalIds[type=organization]`, while each system keeps its own immutable id (Entra GUID, Okta `00u...`, Google numeric).
 
 Credentials are fake; the mocks check only the shape of token requests. State is held in memory, so run exactly one instance.
 
@@ -63,3 +63,9 @@ mock.scenario("paging")
 ```
 
 `mock_client` returns an `httpx.Client` on an `httpx.MockTransport`. Hosts `graph.microsoft.com`, `login.microsoftonline.com`, `admin.googleapis.com` and `oauth2.googleapis.com` map to their vendors; any host containing `okta` maps to Okta.
+
+## SCIM
+
+| Scenario | Effect | Body parameters |
+|---|---|---|
+| `scim_entra`, `scim_okta` | Replays the Entra or Okta SCIM provisioning sequence against `base_url` with the bearer `token` | `base_url`, `token`, `count` |

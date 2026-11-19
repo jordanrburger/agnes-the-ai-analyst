@@ -158,6 +158,7 @@ def run_due(*, budget_seconds: float = RUN_BUDGET_SECONDS) -> dict[str, Any]:
     from app.auth.directory_sync.resync import provider_configured
     from src.repositories import directory_repo
 
+    directory_repo().expire_departures()
     if not directory_sync_enabled():
         return {"skipped": "directory_sync_off"}
     now = datetime.now(UTC)

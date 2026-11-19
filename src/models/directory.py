@@ -1,13 +1,17 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 
 from typing import Any
 
 from sqlalchemy import (
+    BigInteger,
+    Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     ForeignKey,
+    Identity,
     Index,
     Integer,
     LargeBinary,
@@ -16,7 +20,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
-from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
@@ -46,6 +50,7 @@ class OrgSource(Base):
     sync_cursor: Mapped[str | None] = mapped_column(Text, nullable=True)
     last_sweep_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_error_detail: Mapped[str | None] = mapped_column(String, nullable=True)
+    last_event_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class UserOrgAttributes(Base):
@@ -156,18 +161,37 @@ class DirectoryIdentity(Base):
     __tablename__ = "directory_identities"
     __table_args__ = (
         CheckConstraint(
-            "kind IN ('email','alias','entra','okta','google','employee_id','external')",
+            "kind IN ('email','alias','entra','okta','google','employee_id','external','scim')",
             name="ck_directory_identities_kind",
         ),
-        Index("uq_directory_identities_kind_value", "kind", text("lower(value)"), unique=True),
+        CheckConstraint(
+            "kind <> 'scim' OR source IS NOT NULL",
+            name="ck_directory_identities_vendor_source",
+        ),
+        Index(
+            "uq_directory_identities_kind_value",
+            "kind",
+            text("lower(value)"),
+            unique=True,
+            postgresql_where=text("kind <> 'scim'"),
+        ),
+        Index(
+            "uq_directory_identities_vendor_source_value",
+            "kind",
+            "source",
+            text("lower(value)"),
+            unique=True,
+            postgresql_where=text("kind = 'scim'"),
+        ),
         Index("ix_directory_identities_person_id", "person_id"),
     )
 
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     person_id: Mapped[str] = mapped_column(
-        String, ForeignKey("directory_people.id", ondelete="CASCADE"), primary_key=True
+        String, ForeignKey("directory_people.id", ondelete="CASCADE"), nullable=False
     )
-    kind: Mapped[str] = mapped_column(String, primary_key=True)
-    value: Mapped[str] = mapped_column(String, primary_key=True)
+    kind: Mapped[str] = mapped_column(String, nullable=False)
+    value: Mapped[str] = mapped_column(String, nullable=False)
     source: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
 
@@ -185,6 +209,31 @@ class DirectorySourceRow(Base):
     present_fields: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False)
     generated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     imported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+    external_ids: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    employment_status: Mapped[str | None] = mapped_column(String, nullable=True)
+    end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+
+
+class DirectoryScimResource(Base):
+    __tablename__ = "directory_scim_resources"
+    __table_args__ = (
+        Index("uq_directory_scim_resources_user_name", "source", text("lower(user_name)"), unique=True),
+        Index("ix_directory_scim_resources_person_id", "person_id"),
+        Index("ix_directory_scim_resources_external_id", "source", "external_id"),
+    )
+
+    source: Mapped[str] = mapped_column(String, ForeignKey("org_sources.source", ondelete="CASCADE"), primary_key=True)
+    scim_id: Mapped[Any] = mapped_column(UUID, primary_key=True)
+    person_id: Mapped[str] = mapped_column(
+        String, ForeignKey("directory_people.id", ondelete="CASCADE"), nullable=False
+    )
+    external_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    user_name: Mapped[str] = mapped_column(String, nullable=False)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    meta_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
+    raw: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
 
 
 class DirectoryAdminEdit(Base):

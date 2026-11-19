@@ -23,6 +23,8 @@ NAMES = (
     "bad_permission",
     "token_expired",
     "duplicate_email",
+    "scim_entra",
+    "scim_okta",
 )
 
 TERMINATE_MODES = ("disable", "soft_delete", "hard_delete")
@@ -122,4 +124,9 @@ def apply(mock: Mock, name: str, vendor: str | None, params: dict) -> dict[str, 
         other = world.find(str(params["other"])) if params.get("other") else _target(mock, {}, 0)
         world.duplicate_email(person, other)
         return {"person": person.key, "email": other.email}
+    if name in ("scim_entra", "scim_okta"):
+        from scripts.dev.directory_mocks.scim_driver import ScimDriver, httpx_transport
+
+        send = mock.scim_sender or httpx_transport(str(params["base_url"]), str(params["token"]))
+        return ScimDriver(name.split("_", 1)[1], send, world).run(int(params.get("count", 10)))
     raise ValueError(f"unknown scenario {name}")

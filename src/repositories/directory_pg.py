@@ -26,13 +26,25 @@ from src.directory.derive import row_of as _row
 from src.directory.derive import sync_precedence as _precedence
 from src.directory.pairing import (
     Applied,
+    _holder,
     add_identity,
     apply_user,
     email_holders,
+    has_other_identity,
     listed_from_profile,
     people_referring_to,
     provider_of,
     recompute_departure,
+)
+from src.directory.unmatched import provider_for
+from src.repositories.directory_scim_pg import insert_in, update_in
+from src.directory.hr_pairing import (
+    IDENTITY_KIND,
+    _merged,
+    hr_row_from_profile,
+    pair_person,
+    resolve_manager,
+    write_source_row,
 )
 from src.directory.sync import (
     SYNC_FIELDS,
@@ -53,6 +65,7 @@ _SOURCE_COLUMNS = (
 _SYNC_SOURCE_COLUMNS = _SOURCE_COLUMNS + ", sync_cursor, last_sweep_at, last_error_detail"
 _ATTRIBUTE_COLUMNS = "email, source, unit, unit_path, manager_email, title, name, updated_at"
 _PERSON_COLUMNS = "p.id, p.primary_email, p.user_id, p.status"
+_RANKED_KINDS_SQL = "'import', 'scim'"
 _EDIT_BATCH = 500
 _ACCOUNT_MATCH = "EXISTS (SELECT 1 FROM users u WHERE lower(u.email) = {email})"
 
@@ -299,7 +312,7 @@ def _display_row(name: str, row: dict[str, Any]) -> Any:
 def _renumber_imports(conn: sa.Connection, ordered: list[str]) -> None:
     if ordered:
         conn.execute(
-            sa.text("UPDATE org_sources SET rank = :rank WHERE source = :source AND kind = 'import'"),
+            sa.text(f"UPDATE org_sources SET rank = :rank WHERE source = :source AND kind IN ({_RANKED_KINDS_SQL})"),
             [{"source": s, "rank": i} for i, s in enumerate(ordered, 1)],
         )
 
@@ -308,7 +321,9 @@ def _ranked_imports(conn: sa.Connection) -> list[str]:
     return [
         r[0]
         for r in conn.execute(
-            sa.text("SELECT source FROM org_sources WHERE kind = 'import' ORDER BY rank NULLS LAST, source")
+            sa.text(
+                f"SELECT source FROM org_sources WHERE kind IN ({_RANKED_KINDS_SQL}) ORDER BY rank NULLS LAST, source"
+            )
         ).all()
     ]
 
@@ -329,6 +344,24 @@ def drop_source(conn: sa.Connection, source: str) -> list[str] | None:
     return sorted(r[0] for r in removed)
 
 
+def _due_for_derive(conn: sa.Connection, grace: int) -> set[str]:
+    return {
+        r[0]
+        for r in conn.execute(
+            sa.text(
+                """SELECT p.id FROM directory_people p
+                   WHERE p.status = 'departed' AND p.departed_at IS NOT NULL
+                     AND ((p.departed_at + make_interval(days => :grace) <= now()
+                           AND EXISTS (SELECT 1 FROM user_org_attributes a WHERE a.email = lower(p.primary_email)))
+                       OR (p.departed_at + make_interval(days => :grace) > now()
+                           AND NOT EXISTS (SELECT 1 FROM user_org_attributes a
+                                           WHERE a.email = lower(p.primary_email))))"""
+            ),
+            {"grace": grace},
+        ).all()
+    }
+
+
 def write_source_rows(
     conn: sa.Connection,
     *,
@@ -341,11 +374,11 @@ def write_source_rows(
 ) -> dict[str, Any]:
     conn.execute(
         sa.text(
-            """INSERT INTO org_sources
+            f"""INSERT INTO org_sources
                  (source, generated_at, imported_at, imported_by, row_count, matched_count, unmatched_count,
                   kind, rank, version)
                VALUES (:source, COALESCE(CAST(:generated_at AS timestamptz), now()), now(), :imported_by, 0, 0, 0, 'import',
-                       COALESCE((SELECT max(rank) FROM org_sources WHERE kind = 'import'), 0) + 1, 1)
+                       COALESCE((SELECT max(rank) FROM org_sources WHERE kind IN ({_RANKED_KINDS_SQL})), 0) + 1, 1)
                ON CONFLICT (source) DO UPDATE SET
                  generated_at = COALESCE(CAST(:generated_at AS timestamptz), org_sources.generated_at),
                  imported_at = EXCLUDED.imported_at,
@@ -994,21 +1027,7 @@ class DirectoryPgRepository:
             flips = recompute_departure(conn, touched)
             result["departed"] = [p for p, status in flips.items() if status == "departed"]
             result["returned"] = [p for p, status in flips.items() if status == "active"]
-            due = {
-                r[0]
-                for r in conn.execute(
-                    sa.text(
-                        """SELECT p.id FROM directory_people p
-                           WHERE p.status = 'departed' AND p.departed_at IS NOT NULL
-                             AND ((p.departed_at + make_interval(days => :grace) <= now()
-                                   AND EXISTS (SELECT 1 FROM user_org_attributes a WHERE a.email = lower(p.primary_email)))
-                               OR (p.departed_at + make_interval(days => :grace) > now()
-                                   AND NOT EXISTS (SELECT 1 FROM user_org_attributes a
-                                                   WHERE a.email = lower(p.primary_email))))"""
-                    ),
-                    {"grace": grace},
-                ).all()
-            }
+            due = _due_for_derive(conn, grace)
             result["expired"] = len(due - touched)
             derive(conn, touched | due, locked=True)
             if header:
@@ -1047,6 +1066,14 @@ class DirectoryPgRepository:
             ).first()
         return found[0] if found else None
 
+    def expire_departures(self) -> int:
+        with self._engine.begin() as conn:
+            _lock_all(conn)
+            due = _due_for_derive(conn, departure_grace_days())
+            if due:
+                derive(conn, due, locked=True)
+        return len(due)
+
     def mark_account_gone(self, source: str, email: str) -> bool:
         email = normalize_email(email)
         if source not in SYNC_SOURCES:
@@ -1072,12 +1099,12 @@ class DirectoryPgRepository:
             rows = (
                 conn.execute(
                     sa.text(
-                        """SELECT id, source, external_id, email, name, reason, candidates, profile,
-                                  first_seen_at, last_seen_at
-                           FROM directory_unmatched
-                           WHERE person_id IS NULL
-                             AND (CAST(:email AS text) IS NULL OR (lower(email), id) > (:email, :id))
-                           ORDER BY lower(email), id LIMIT :limit"""
+                        """SELECT u.id, u.source, u.external_id, u.email, u.name, u.reason, u.candidates, u.profile,
+                                  u.first_seen_at, u.last_seen_at, o.kind
+                           FROM directory_unmatched u JOIN org_sources o ON o.source = u.source
+                           WHERE u.person_id IS NULL
+                             AND (CAST(:email AS text) IS NULL OR (lower(u.email), u.id) > (:email, :id))
+                           ORDER BY lower(u.email), u.id LIMIT :limit"""
                     ),
                     {"email": after[0] if after else None, "id": after[1] if after else None, "limit": limit + 1},
                 )
@@ -1100,7 +1127,8 @@ class DirectoryPgRepository:
             items.append(
                 {
                     "id": item["id"],
-                    "provider": provider_of(item["source"]),
+                    "provider": provider_for(item["kind"], item["source"]),
+                    "kind": item["kind"],
                     "source": item["source"],
                     "external_id": item["external_id"],
                     "email": item["email"],
@@ -1176,8 +1204,9 @@ class DirectoryPgRepository:
         held = (
             conn.execute(
                 sa.text(
-                    "SELECT id, source, external_id, profile FROM directory_unmatched "
-                    "WHERE id = :id AND person_id IS NULL FOR UPDATE"
+                    "SELECT u.id, u.source, u.external_id, u.profile, o.kind FROM directory_unmatched u "
+                    "JOIN org_sources o ON o.source = u.source "
+                    "WHERE u.id = :id AND u.person_id IS NULL FOR UPDATE OF u"
                 ),
                 {"id": unmatched_id},
             )
@@ -1186,6 +1215,9 @@ class DirectoryPgRepository:
         )
         if held is None:
             return "unmatched_not_found"
+        profile = held["profile"] if isinstance(held["profile"], dict) else json.loads(held["profile"])
+        if held["kind"] in IDENTITY_KIND:
+            return self._link_hr(conn, person_id, dict(held), profile)
         provider = provider_of(held["source"])
         bound = conn.execute(
             sa.text("SELECT person_id FROM directory_identities WHERE kind = :k AND lower(value) = lower(:v)"),
@@ -1198,8 +1230,57 @@ class DirectoryPgRepository:
             sa.text("UPDATE directory_unmatched SET person_id = :p WHERE id = :id"),
             {"p": person_id, "id": unmatched_id},
         )
-        profile = held["profile"] if isinstance(held["profile"], dict) else json.loads(held["profile"])
         applied = apply_user(conn, held["source"], listed_from_profile(held["external_id"], profile), linked=True)
+        touched = applied.touched | {person_id}
+        recompute_departure(conn, touched)
+        derive(conn, touched, locked=True)
+        return "linked"
+
+    @staticmethod
+    def _link_hr(conn: sa.Connection, person_id: str, held: dict[str, Any], profile: dict[str, Any]) -> str:
+        source, external_id = held["source"], held["external_id"]
+        identity = IDENTITY_KIND[held["kind"]]
+        bound = _holder(conn, identity, external_id, source)
+        if bound and bound != person_id:
+            return "identity_taken"
+        if has_other_identity(conn, person_id, identity, external_id, source):
+            return "person_has_record"
+        scim = profile.get("scim")
+        if held["kind"] == "scim" and isinstance(scim, dict):
+            clash = conn.execute(
+                sa.text(
+                    "SELECT 1 FROM directory_scim_resources WHERE source = :s AND lower(user_name) = lower(:u) "
+                    "AND scim_id <> CAST(:i AS uuid)"
+                ),
+                {"s": source, "u": scim["user_name"], "i": external_id},
+            ).first()
+            if clash:
+                return "user_name_taken"
+        add_identity(conn, person_id, identity, external_id, source)
+        conn.execute(
+            sa.text("UPDATE directory_unmatched SET person_id = :p WHERE id = :id"), {"p": person_id, "id": held["id"]}
+        )
+        row = hr_row_from_profile(external_id, profile)
+        manager = resolve_manager(conn, source, row, {})
+        applied = pair_person(conn, source, held["kind"], row, _merged(row, manager), linked=True)
+        if applied.outcome != "applied" or applied.person_id != person_id:
+            raise ValueError("A record that is linked pairs with the person it is linked to.")
+        write_source_row(conn, source, person_id, row, manager)
+        if held["kind"] == "scim" and isinstance(scim, dict):
+            fields = {
+                "external_id": scim.get("external_id"),
+                "user_name": scim["user_name"],
+                "active": bool(scim.get("active", True)),
+                "raw": scim["raw"],
+            }
+            current = conn.execute(
+                sa.text("SELECT 1 FROM directory_scim_resources WHERE source = :s AND scim_id = CAST(:i AS uuid)"),
+                {"s": source, "i": external_id},
+            ).first()
+            if current:
+                update_in(conn, source, external_id, person_id, **fields)
+            else:
+                insert_in(conn, source, external_id, person_id, **fields)
         touched = applied.touched | {person_id}
         recompute_departure(conn, touched)
         derive(conn, touched, locked=True)
@@ -1211,8 +1292,9 @@ class DirectoryPgRepository:
             held = (
                 conn.execute(
                     sa.text(
-                        "SELECT source, external_id FROM directory_unmatched "
-                        "WHERE id = :id AND person_id = :p FOR UPDATE"
+                        "SELECT u.source, u.external_id, o.kind FROM directory_unmatched u "
+                        "JOIN org_sources o ON o.source = u.source "
+                        "WHERE u.id = :id AND u.person_id = :p FOR UPDATE OF u"
                     ),
                     {"id": unmatched_id, "p": person_id},
                 )
@@ -1221,21 +1303,50 @@ class DirectoryPgRepository:
             )
             if held is None:
                 return False
-            conn.execute(
-                sa.text(
-                    "DELETE FROM directory_identities WHERE person_id = :p AND kind = :k AND lower(value) = lower(:v)"
-                ),
-                {"p": person_id, "k": provider_of(held["source"]), "v": held["external_id"]},
-            )
-            conn.execute(
-                sa.text("DELETE FROM directory_sync_rows WHERE source = :s AND external_id = :e AND person_id = :p"),
-                {"s": held["source"], "e": held["external_id"], "p": person_id},
-            )
+            if held["kind"] in IDENTITY_KIND:
+                identity = IDENTITY_KIND[held["kind"]]
+                conn.execute(
+                    sa.text(
+                        "DELETE FROM directory_identities WHERE person_id = :p AND kind = :k AND source = :s "
+                        "AND lower(value) = lower(:v)"
+                    ),
+                    {"p": person_id, "k": identity, "s": held["source"], "v": held["external_id"]},
+                )
+                conn.execute(
+                    sa.text(
+                        "DELETE FROM directory_source_rows WHERE source = :s AND person_id = :p "
+                        "AND (external_ids ->> 'key') = :e"
+                    ),
+                    {"s": held["source"], "e": held["external_id"], "p": person_id},
+                )
+                if held["kind"] == "scim":
+                    conn.execute(
+                        sa.text(
+                            "DELETE FROM directory_scim_resources WHERE source = :s AND scim_id::text = lower(:e) "
+                            "AND person_id = :p"
+                        ),
+                        {"s": held["source"], "e": held["external_id"], "p": person_id},
+                    )
+            else:
+                conn.execute(
+                    sa.text(
+                        "DELETE FROM directory_identities WHERE person_id = :p AND kind = :k AND lower(value) = lower(:v)"
+                    ),
+                    {"p": person_id, "k": provider_of(held["source"]), "v": held["external_id"]},
+                )
+                conn.execute(
+                    sa.text(
+                        "DELETE FROM directory_sync_rows WHERE source = :s AND external_id = :e AND person_id = :p"
+                    ),
+                    {"s": held["source"], "e": held["external_id"], "p": person_id},
+                )
             conn.execute(
                 sa.text("UPDATE directory_unmatched SET person_id = NULL WHERE id = :id"), {"id": unmatched_id}
             )
             remaining = (
-                conn.execute(
+                []
+                if held["kind"] in IDENTITY_KIND
+                else conn.execute(
                     sa.text(
                         "SELECT u.source, u.external_id, u.profile FROM directory_unmatched u "
                         "WHERE u.person_id = :p AND u.source = :s AND NOT EXISTS "

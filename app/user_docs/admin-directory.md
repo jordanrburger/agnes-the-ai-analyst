@@ -568,6 +568,8 @@ waits in **Unmatched**:
 - `ambiguous`: two people could be meant.
 - `email_taken`: a known person's new email belongs to someone else.
 - `no_email`: the provider gave no email.
+- `duplicate_employee_id`: a SCIM record carries an employee number that
+  another record of the same source already holds. Link it to the person it is.
 
 ```bash
 agnes admin directory unmatched
@@ -582,6 +584,8 @@ and the record returns to the list. `link EMAIL --account USER` links an
 {{ brand }} account (its id or its email) to a person whose email differs
 from the account's. The admin MCP tools are `admin_directory_unmatched`,
 `admin_directory_link` and `admin_directory_unlink`.
+
+The list holds records from SCIM pushes as well as from the identity providers; each item has a `kind` (`sync` or `scim`). Linking a SCIM record binds the SCIM user's id to the person within that source and stores the record in that source, not in an identity provider's rows; unlinking removes both. A person holds one record per SCIM source: linking a second one answers that the person already has a record, so unlink or delete the first. A SCIM id means something only inside its own source, so two SCIM sources may reuse the same id without merging two people.
 
 A person whose email changes in the provider stays the same person: their
 admin edits, Job Description and place in the chart stay, the old address
@@ -657,6 +661,60 @@ The admin MCP tools are `admin_directory_sync_status` and
 Review here and `agnes admin directory decide`: only an admin can do it, and it
 is recorded in the audit log the same way.
 
+## SCIM
+
+An identity provider, or a service that carries an HR system's data, can push
+people to {{ brand }} over SCIM 2.0. A SCIM source is a source like an import:
+it ranks in the [source order](#source-order), the first source that speaks for
+a field decides it, an admin edit always wins, and directory sync only fills
+what is left. A new SCIM source goes **last** in the order. Add one under
+Admin > Directory, or from the CLI:
+
+```bash
+agnes admin directory source add idp-scim
+agnes admin directory source token idp-scim
+agnes admin directory source show idp-scim
+agnes admin directory source update idp-scim --rank 2
+```
+
+A SCIM source does not need **Directory sync** (`directory.sync.enabled`),
+because the pusher sends the changes. Issuing a SCIM token hands out a
+credential, so it is not an MCP tool; use the web page or the CLI.
+
+A SCIM source gives you a connector URL (`<your address>/scim/v2`) and a bearer
+token (`source token`, shown once; a new token replaces the old one). In
+Microsoft Entra choose a non-gallery app with automatic provisioning and enter
+the URL and token; in Okta create an app integration with SCIM 2.0 and the
+bearer-token option. Provision **users only**: groups answer an empty list and
+cannot be created.
+
+- Users are created, found by `userName` or `externalId`, replaced (PUT, as Okta
+  does), patched (operation names in any case, `manager` as an object or as the
+  manager's id) and deleted.
+- A user needs an email, either in `emails` or as `userName`. `employeeNumber`
+  pairs the person with the same employee id from another source;
+  `department` is the unit; `manager` points at another SCIM user.
+- `active: false` marks the person as leaving, and the user still answers a
+  read. DELETE removes the person from this source only; other sources keep them.
+- A second user with the same `userName` answers `409` with `scimType
+  uniqueness`; a user whose email belongs to more than one person also answers
+  `409` and waits under Review.
+- Errors use the SCIM error format. A token is limited to 600 requests a
+  minute (`directory.sources.<name>.rate_limit_per_minute`) and then gets `429`.
+  While the People section is off the endpoint answers `503`.
+
+A person who is deactivated by one source and still active in another stays
+active; they leave when every source that holds them says so, and drop out
+after the grace period like any [departure](#departures).
+
+### Matching SCIM users
+
+A user is paired with an existing person by the SCIM id of its source, then by
+the **employee number** another source holds (Entra `employeeId`, Okta
+`employeeNumber`, Google's organization external id), then by work email, then
+by alias. Two users with one work email are **never** merged: both wait under
+Review > Unmatched until an admin links them.
+
 ## Technical details
 
 The REST calls behind the commands, documented in the
@@ -673,6 +731,10 @@ The REST calls behind the commands, documented in the
 | `PUT /api/directory/sources/{source}` | a service account token with `directory-import:{source}` | The same, for a job; counts only |
 | `DELETE /api/admin/directory/sources/{source}` | admins | Remove an imported source and the people it holds, as a plan applied at once that can be reverted |
 | `GET /api/admin/directory/sources` | admins | The sources, imports first in source order, and their counts |
+| `POST /api/admin/directory/sources` | admins | Add a SCIM source: `name`, `kind` (`scim`) and an optional `rank` |
+| `GET /api/admin/directory/sources/{source}` | admins | One SCIM source: place in the source order, endpoint, users pushed, last push and unmatched records |
+| `POST /api/admin/directory/sources/{source}/scim-token` | admins | Issue the SCIM bearer token, shown once |
+| `/scim/v2/Users`, `/ServiceProviderConfig`, `/Schemas`, `/ResourceTypes`, `/Groups` | an identity provider with a SCIM token | SCIM 2.0 (RFC 7644) |
 | `PATCH /api/admin/directory/sources/{source}` | admins | Move an imported source in the source order (`rank`), save its `columns` map, set `stale_after_hours` and `mass_removal_threshold` |
 | `GET /api/admin/directory/people/{person}` | admins | Read one person's record, edits, aliases and linked records |
 | `PATCH /api/admin/directory/people/{person}` | admins | Set admin edits for a person by email or id |

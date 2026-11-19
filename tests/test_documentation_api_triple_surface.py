@@ -1684,7 +1684,13 @@ _COLLAB_SESSIONS_REASON = (
     "tools; the approvals are not, by design: accepting an invitation and its guard rails, or answering a "
     "guard-rail question, is the lender's approval, which an agent must never give for its person"
 )
+_DIRECTORY_SOURCE_SECRETS_REASON = (
+    "issuing a SCIM token hands out a credential, so it is never MCP-exposed (CONTRIBUTING.md's 'admin "
+    "credential-provisioning writes' standing exemption); the CLI reaches it through `agnes admin directory "
+    "source token`"
+)
 _EXEMPT: dict[str, str] = {
+    "/api/admin/directory/sources/{source}/scim-token": _DIRECTORY_SOURCE_SECRETS_REASON,
     "/api/directory/sources/{source}": (
         "Directory import job route — CLI-reachable via `agnes directory import`, deliberately never "
         "MCP-exposed: it answers only to a service account token scoped `directory-import:<source>`, which an "
@@ -6047,3 +6053,17 @@ def test_data_app_secret_writes_have_no_mcp_tool():
     assert setters <= {"data_app_secret_unset"}, (
         f"vault writes are never MCP-exposed - {sorted(_VAULT_WRITE_PUT_ROUTES)}: {_DATA_APPS_SECRETS_REASON}"
     )
+
+
+def test_directory_source_credential_actions_have_no_mcp_tool():
+    import asyncio
+
+    from app.api.mcp_http import mcp
+
+    names = {t.name for t in asyncio.run(mcp.list_tools())}
+    credential_tools = {
+        n
+        for n in names
+        if n.startswith("admin_directory_source_") and any(w in n for w in ("add", "create", "secret", "token"))
+    }
+    assert not credential_tools, f"{sorted(credential_tools)}: {_DIRECTORY_SOURCE_SECRETS_REASON}"

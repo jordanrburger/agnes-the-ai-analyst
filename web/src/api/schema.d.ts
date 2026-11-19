@@ -2152,7 +2152,7 @@ export interface paths {
         };
         get: operations["list_directory_sources_api_admin_directory_sources_get"];
         put?: never;
-        post?: never;
+        post: operations["add_directory_source_api_admin_directory_sources_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2166,7 +2166,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        get: operations["get_directory_source_api_admin_directory_sources__source__get"];
         put: operations["replace_directory_source_api_admin_directory_sources__source__put"];
         post?: never;
         delete: operations["remove_directory_source_api_admin_directory_sources__source__delete"];
@@ -2233,6 +2233,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["revert_import_api_admin_directory_sources__source__imports__import_id__revert_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/directory/sources/{source}/scim-token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["issue_scim_token_api_admin_directory_sources__source__scim_token_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -35531,6 +35547,21 @@ export interface components {
             unmatched_count: number;
             version: number;
         };
+        DirectorySourceConfig: {
+            kind: string;
+            last_event_at?: string | null;
+            name: string;
+            rank?: number | null;
+            row_count: number;
+            scim_endpoint: string;
+            scim_users: number;
+            unmatched: number;
+        };
+        DirectorySourceCreate: {
+            kind: "scim";
+            name: string;
+            rank?: number | null;
+        };
         DirectorySourcePatch: {
             columns?: {
                 [key: string]: string | null;
@@ -35540,7 +35571,7 @@ export interface components {
             stale_after_hours?: number | null;
         };
         DirectorySourceRemoved: {
-            plan_id: string;
+            plan_id?: string | null;
             removed_count: number;
             removed_emails: string[];
             removed_truncated: boolean;
@@ -45569,6 +45600,18 @@ export interface components {
             schedule_label?: string | null;
             timezone: string;
         };
+        ScimTokenIn: {
+            expires_in_days: number;
+        };
+        ScimTokenOut: {
+            expires_at: string;
+            note: string;
+            scim_endpoint: string;
+            scope: string;
+            source: string;
+            token: string;
+            token_id: string;
+        };
         ScopeCollectionRef: {
             id: string;
             name: string;
@@ -50070,11 +50113,12 @@ export interface components {
             external_id: string;
             first_seen_at: string;
             id: string;
+            kind: "sync" | "idp:entra" | "idp:okta" | "idp:google" | "scim";
             last_seen_at: string;
             manager_email?: string | null;
             name?: string | null;
-            provider: "entra" | "okta" | "google";
-            reason: "duplicate_email" | "ambiguous" | "email_taken" | "no_email";
+            provider: "entra" | "okta" | "google" | "scim";
+            reason: "duplicate_email" | "ambiguous" | "email_taken" | "no_email" | "duplicate_employee_id";
             source: string;
             title?: string | null;
             unit_path?: string[] | null;
@@ -58334,6 +58378,94 @@ export interface operations {
             };
         };
     };
+    add_directory_source_api_admin_directory_sources_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DirectorySourceCreate"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectorySourceConfig"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_directory_source_api_admin_directory_sources__source__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectorySourceConfig"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     replace_directory_source_api_admin_directory_sources__source__put: {
         parameters: {
             query?: never;
@@ -58687,6 +58819,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ImportPlanOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    issue_scim_token_api_admin_directory_sources__source__scim_token_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ScimTokenIn"] | null;
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScimTokenOut"];
                 };
             };
             401: {
