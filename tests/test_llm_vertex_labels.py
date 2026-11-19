@@ -227,6 +227,13 @@ def test_a_label_failure_never_fails_the_call_and_a_caller_cannot_set_labels(mon
         assert HEADER not in sent[-1]
         assert f"{OBSERVABILITY_HEADER_PREFIX}agnes_instance" not in sent[-1]
         monkeypatch.undo()
+    monkeypatch.setattr(vertex_labels, "label_headers", broken)
+    assert client.post("https://vertex.invalid/v1", headers=spoofed).status_code == 200
+    assert sent[-1]["x-other"] == "kept" and HEADER not in sent[-1]
+    monkeypatch.undo()
+    monkeypatch.setattr(vertex_labels, "request_labels", broken)
+    assert vertex_labels.labelled_google_settings({"temperature": 0}) == {"temperature": 0}
+    monkeypatch.undo()
     monkeypatch.setattr(vertex_labels, "build_labels", broken)
     assert vertex_labels.label_headers("chat") == {}
     assert vertex_labels.labelled_google_settings({"temperature": 0}) == {"temperature": 0}
