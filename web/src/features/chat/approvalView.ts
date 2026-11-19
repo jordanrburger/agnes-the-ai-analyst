@@ -145,16 +145,24 @@ const oneInvocation = (command: string) => {
 
 const WRITES = /\b(insert|update|delete|create|drop|alter|truncate|copy|attach|merge|replace)\b/i
 
-const COMMAND_START =
-  '(?:^|[;&|({`]|(?:^|[\\s;&|({`])(?:then|do|else|-exec|-execdir|xargs(?:\\s+-\\S+)*)\\s)\\s*(?:sudo\\s+)?(?:\\S*/)?'
+const WRAPPERS =
+  '(?:(?:sudo|doas|env|command|nice|nohup|time|exec|eval|timeout|stdbuf)(?:\\s+-\\S+(?:\\s+[\\w.-]+)?|\\s+\\d\\S*|\\s+\\w+=\\S*)*\\s+)*'
 
-const DANGEROUS: readonly (readonly [RegExp, string])[] = [
-  [
-    new RegExp(`${COMMAND_START}(?:rm|rmdir|shred|truncate)\\s|\\s-delete\\b`, 'm'),
-    'Delete files?',
-  ],
-  [/\b(drop|truncate)\s+table\b|\bdelete\s+from\b/i, 'Delete data?'],
-]
+const COMMAND_START = `(?:^|[;&|(){!\`]|(?:^|[\\s;&|({\`])(?:then|do|else|-exec|-execdir|xargs(?:\\s+-\\S+)*)\\s)\\s*(?:\\w+=\\S*\\s+)*${WRAPPERS}(?:\\S*/)?`
+
+const DELETES_FILES = new RegExp(
+  `${COMMAND_START}(?:rm|rmdir|shred|truncate)\\s|\\s-delete\\b`,
+  'm',
+)
+
+const DELETES_DATA = /\b(drop|truncate)\s+table\b|\bdelete\s+from\b/i
+
+const QUOTING = /["'\\]/g
+
+const deleteTitle = (command: string) => {
+  if (DELETES_FILES.test(command.replace(QUOTING, ''))) return 'Delete files?'
+  return DELETES_DATA.test(command) ? 'Delete data?' : null
+}
 
 const SENDS =
   /\s(?:-d|--data\S*|--json|-F|--form\S*|-T|--upload-file|--post-\S+|--body-\S+)(?=[\s=]|$)/
@@ -206,10 +214,10 @@ export const commandMeaning = (command: string, description = ''): CommandMeanin
   const described = description.trim().replace(/[.:]+$/, '')
   const own = described ? `${capitalized(described)}?` : null
   const one = oneInvocation(command)
-  const dangerous = DANGEROUS.find(([pattern]) => pattern.test(command))
-  if (dangerous) {
+  const deletes = deleteTitle(command)
+  if (deletes) {
     return {
-      title: (one ? removeTitle(command) : null) ?? dangerous[1],
+      title: (one ? removeTitle(command) : null) ?? deletes,
       consequence: CANT_UNDO,
       danger: true,
       open: true,

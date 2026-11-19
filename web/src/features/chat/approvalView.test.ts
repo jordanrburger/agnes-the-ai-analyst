@@ -280,6 +280,13 @@ describe('approvalView in plain words', () => {
     ['through xargs', "find /data -name '*.tmp' | xargs -0 rm -f"],
     ['through find', 'find /data -name x -exec rm {} +'],
     ['by path', 'echo start; /bin/rm -rf /data/exports'],
+    ['after an assignment', 'FORCE=1 rm -rf /data/exports'],
+    ['behind a wrapper', 'env -i nohup rm -rf /data/exports'],
+    ['as another user', 'sudo -u root rm -rf /data/exports'],
+    ['under a timeout', 'timeout 5 rm -rf /data/exports'],
+    ['in quotes', '"rm" -rf /data/exports'],
+    ['with an escape', 'r\\m -rf /data/exports'],
+    ['after a negation', '! rm -rf /data/exports'],
   ])('calls a delete a delete %s, whatever the agent says it is', (_, command) => {
     expect(bash(command, 'Print a greeting')).toMatchObject({
       question: 'Delete files?',
