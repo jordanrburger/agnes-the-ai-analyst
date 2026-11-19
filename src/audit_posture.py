@@ -737,6 +737,8 @@ POSTURE: dict[str, str] = {
     "DELETE /api/chat/sessions/{chat_id}": "chat.session.archive",
     "DELETE /api/chat/sessions/{chat_id}/permanent": "chat.session.delete",
     "POST /api/chat/sessions": "chat.session.create",
+    "POST /api/chat/admin-changes/{change_id}/decision": "chat.admin_change.approve",
+    "POST /api/chat/sessions/{chat_id}/outside-content/clear": "chat.outside_content.clear",
     "POST /api/chat/sessions/{chat_id}/feedback": "chat.feedback",
     "POST /api/chat/sessions/{chat_id}/next-actions/accept": "exempt:noise",
     # Handler-written (the resource is the NEW session, which the middleware
@@ -2198,6 +2200,10 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/chat/agents/{agent_ref}/runs/{run_id}": "exempt:self",
     "GET /api/chat/agents/{agent_ref}/runs/{run_id}/conversation": "exempt:self",
     "GET /api/chat/sessions": "exempt:self",
+    "GET /api/chat/admin-changes/{change_id}": "chat.admin_change.read",
+    "GET /api/chat/sessions/{chat_id}/admin-changes": "exempt:self",
+    "GET /api/chat/sessions/{chat_id}/outside-content": "exempt:self",
+    "GET /api/me/admin-changes": "exempt:self",
     "GET /api/chat/models": "exempt:ui_support",
     "GET /api/chat/overview": "exempt:self",
     # A self-service read of the caller's OWN session's measured cost
@@ -3041,6 +3047,7 @@ READ_POSTURE: dict[str, str] = {
 # ---------------------------------------------------------------------------
 READ_SELF_AUDITING: frozenset[str] = frozenset(
     {
+        "GET /api/chat/admin-changes/{change_id}",
         "GET /api/v1/computers/{computer_id}/login-store/extension/values",
         "GET /api/me/knowledge-repository/search",
         "GET /api/v2/marketplace/skill",

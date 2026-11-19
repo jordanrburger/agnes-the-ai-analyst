@@ -939,6 +939,7 @@ from app.api.certification_requests import router as certification_requests_rout
 from app.api.certified_queries import admin_router as certified_queries_admin_router
 from app.api.certified_queries import router as certified_queries_router
 from app.api.chat import router as chat_router
+from app.api.chat_admin_changes import router as chat_admin_changes_router
 from app.api.chat_channel_contributions import router as chat_channel_contributions_router
 from app.api.chat_channels import admin_router as chat_channels_admin_router
 from app.api.chat_channels import agent_router as chat_channels_agent_router
@@ -4462,6 +4463,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_analytics_router)
     app.include_router(marketplace_server_router)
     app.include_router(chat_router)
+    app.include_router(chat_admin_changes_router)
     app.include_router(chat_uploads_router)
     app.include_router(chat_session_files_router)
     app.include_router(chat_citation_router)
