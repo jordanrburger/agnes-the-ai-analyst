@@ -107,6 +107,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.api.admin_sharepoint import _require_sharepoint_enabled
 from app.auth.access import require_admin, require_graph_enabled
 from connectors.sharepoint.run_liveness import STALL_AFTER_S as _STALL_AFTER_S
+from connectors.sharepoint.run_liveness import is_stalled
 from connectors.sharepoint.run_liveness import stall_after_s as _stall_after_s
 from src.audit_helpers import log_safe
 
@@ -266,7 +267,7 @@ def _derived_outcome(run: Dict[str, Any], *, now: Optional[datetime] = None) -> 
         }
 
     stale_s = _age_s(run.get("checkpoint_at"), now=now)
-    if stale_s is not None and stale_s > _stall_after_s():
+    if is_stalled(stale_s):
         return {
             "outcome": "stalled",
             "stored_status": stored,

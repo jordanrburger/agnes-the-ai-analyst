@@ -11,6 +11,7 @@ from app.api.v2_cache import TTLCache
 from connectors.sharepoint import content_delta, crawler, graph_client
 from connectors.sharepoint.access.http import AccessHttp
 from connectors.sharepoint.drive_paths import ITEM_REL_PATH_SELECT
+from connectors.sharepoint.run_liveness import STALL_AFTER_S
 from connectors.sharepoint.settings import SharePointSettings
 from src.repositories import (
     corpus_file_sources_repo,
@@ -240,19 +241,28 @@ def test_a_run_and_a_deferral_are_logged_without_item_names(env, pg_env, caplog)
     assert not any("item-new" in m or "folder-a" in m for m in events)
 
 
-def test_a_crawl_with_no_checkpoint_past_the_stall_threshold_no_longer_defers_the_content_delta(env, pg_env, caplog):  # noqa: F811
+def test_a_crawl_whose_last_checkpoint_is_older_than_the_stall_threshold_no_longer_defers_the_content_delta(
+    env,  # noqa: F811
+    pg_env,  # noqa: F811
+    caplog,
+):
     run_id = extraction_runs_repo().start(connection_id="conn1", phase="crawl")
     env.page = [_file("item-new", "folder-a")]
     assert content_delta.run_content_delta("conn1", DRIVE)["status"] == "deferred"
     with pg_env.begin() as conn:
+        conn.execute(sa.text("UPDATE extraction_runs SET checkpoint_at = NULL WHERE id = :id"), {"id": run_id})
+    assert content_delta.run_content_delta("conn1", DRIVE)["status"] == "deferred"
+    with pg_env.begin() as conn:
         conn.execute(
-            sa.text("UPDATE extraction_runs SET checkpoint_at = now() - interval '2 hours' WHERE id = :id"),
-            {"id": run_id},
+            sa.text("UPDATE extraction_runs SET checkpoint_at = now() - make_interval(secs => :s) WHERE id = :id"),
+            {"s": STALL_AFTER_S + 600, "id": run_id},
         )
     with caplog.at_level("WARNING", logger="connectors.sharepoint"):
         result = content_delta.run_content_delta("conn1", DRIVE)
     assert result["status"] == "done" and env.downloads == ["item-new"]
-    assert any(f": stalled crawl ignored connection=conn1 drive={DRIVE} crawl_run={run_id} " in m for m in caplog.messages)
+    assert any(
+        f": stalled crawl ignored connection=conn1 drive={DRIVE} crawl_run={run_id} " in m for m in caplog.messages
+    )
 
 
 def test_scope_routes_are_resolved_once_and_again_after_the_scope_changes(env, pg_env):  # noqa: F811
