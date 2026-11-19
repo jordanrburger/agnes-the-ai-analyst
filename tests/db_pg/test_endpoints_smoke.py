@@ -4646,7 +4646,6 @@ class TestIssueReportsSmoke:
             "categorizes",
             "mirror_gap",
             "responder_queue",
-            "shared_with_me",
         }
         assert isinstance(body["categorizes"], bool)
         assert any(x["id"] == row["id"] for x in body["data"])
@@ -4673,12 +4672,8 @@ class TestIssueReportsSmoke:
         reply = s["client"].post(f"/api/issues/{row['id']}/comments", json={"body": "on it"}, headers=_admin_headers(s))
         assert reply.status_code == 201 and reply.json()["author_kind"] == "admin", reply.text
 
-    def test_participants(self, seeded_app_both, monkeypatch):
-        from app import switches
-
+    def test_participants(self, seeded_app_both):
         s = seeded_app_both
-        real = switches.switch_value
-        monkeypatch.setattr(switches, "switch_value", lambda name: name == "issue_participants" or real(name))
         h = _analyst_headers(s)
         if s["backend"] != "pg":
             _assert_issue_501(s["client"].get("/api/issues/shared", headers=h))
@@ -4693,13 +4688,8 @@ class TestIssueReportsSmoke:
         gone = s["client"].delete(f"/api/issues/{row['id']}/participants/admin@test.com", headers=h)
         assert gone.status_code == 204, gone.text
 
-    def test_duplicate(self, seeded_app_both, monkeypatch):
-        from app import switches
-
+    def test_duplicate(self, seeded_app_both):
         s = seeded_app_both
-        real = switches.switch_value
-        on = {"issue_participants", "issue_duplicates"}
-        monkeypatch.setattr(switches, "switch_value", lambda name: name in on or real(name))
         body = {"of": "1", "reason": "same", "version": 1}
         r = s["client"].post("/api/issues/iss_x/duplicate", json=body, headers=_admin_headers(s))
         if s["backend"] != "pg":
@@ -4707,12 +4697,8 @@ class TestIssueReportsSmoke:
             return
         assert r.status_code == 404 and r.json()["detail"]["error"] == "not_found", r.text
 
-    def test_awaiting_reporter(self, seeded_app_both, monkeypatch):
-        from app import switches
-
+    def test_awaiting_reporter(self, seeded_app_both):
         s = seeded_app_both
-        real = switches.switch_value
-        monkeypatch.setattr(switches, "switch_value", lambda name: name == "issue_awaiting_reporter" or real(name))
         h = _admin_headers(s)
         assigned = s["client"].post("/api/issues/iss_x/awaiting-reporter", json={"version": 1}, headers=h)
         if s["backend"] != "pg":

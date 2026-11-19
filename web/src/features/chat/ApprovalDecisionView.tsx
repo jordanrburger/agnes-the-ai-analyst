@@ -49,7 +49,8 @@ const notices = (
   ...warnings.map((content): ToolCallApprovalNoticeItem => ({ tone: 'warning', content })),
 ]
 
-const shownCode = (view: ApprovalView) => (view.danger || view.codeOpen) && Boolean(view.code)
+const shownCode = (view: ApprovalView) =>
+  (view.danger || view.codeOpen || view.cut) && Boolean(view.code)
 
 const hasDetails = (view: ApprovalView) =>
   Boolean(view.message) ||
@@ -126,7 +127,7 @@ export const ApprovalDecisionView = ({
       />
     )
   }
-  const sessionOffered = quick && card.sessionAllowed === true && !view.danger
+  const sessionOffered = quick && card.sessionAllowed === true && !view.danger && !view.cut
   const sessionLabel = sessionOffered ? SESSION_LABEL : undefined
   const pending = (
     <ToolCallApproval

@@ -36,8 +36,9 @@ replies carry the team's name. A report the support team resolved shows who
 resolved it, or **Automation** when their system closed it automatically.
 
 A report marked **Waiting for your reply** needs an answer from you. The
-support team can mark it, and so, if your admin has turned this on, can your
-admins, the team that answers it or an automated answer. You and everyone added to the report get a
+support team can mark it, and so can your admins. If your admin sends some
+reports to teams, the team that answers it or an automated answer can mark it
+too. You and everyone added to the report get a
 notification with the same words, under **Needs you** in the [Inbox](/inbox),
 until one of you replies or the report stops waiting. When the team or an admin
 asked, a reply from any of you sets it back to Open.
@@ -56,15 +57,13 @@ from support shows **On its way** until it arrives and **Removed by support**
 if they took it down. If it shows **Not available**, ask support to attach it
 again.
 
-When support closes a report for good, it shows **Replies closed** and a
-**Report a new problem** button. If your admin has turned on follow-up
-tickets, neither shows: the reply box stays, and your reply opens a follow-up
-ticket. The notification then says **Ticket closed. A reply opens a follow-up
-ticket** instead of **Replies closed**.
+When support closes a report for good, the reply box stays, and your reply
+opens a follow-up ticket. The notification says **Ticket closed. A reply opens
+a follow-up ticket**.
 
 ## Duplicates
 
-If your admin has turned on duplicates, the team that answers your report or
+If your admin sends some reports to teams, the team that answers your report or
 an admin can mark it a duplicate of another one about the same problem. Your
 report is then Resolved, shows **Replies closed** and a note naming the
 original, and **Open #N** opens the original. You are added to the original, so
@@ -74,8 +73,8 @@ note says so: report a new problem if you still need help.
 
 ## Bringing colleagues in
 
-If your admin has turned this on, the reporter, the team that answers a
-report and admins can add colleagues who use {{ brand }} under
+The reporter and admins, and the team that answers a report if your admin sends
+some reports to teams, can add colleagues who use {{ brand }} under
 **Participants**, up to 20 per report. **Add a participant** searches by name
 or email. Someone who can't open the page the report came from can't be
 added. Added people get a notification, see the report as the reporter does,
@@ -94,18 +93,17 @@ reporter doesn't see who had it or why it moved. You get a notification in your
 such as session transcripts or the audit log, goes to the coordinators, and
 can't be reassigned to a team where nobody holds that right.
 
-If your admin has turned this on, **Mark waiting on reporter** beside
+**Mark waiting on reporter** beside
 **Resolve** says you need an answer from the reporter: they get a notification,
 and their reply, or **Back to open**, sets the report back to Open. It is not
 offered for a report a support team handles, because support sets its status.
 
-If your admin has turned on duplicates, use **Mark as duplicate** on a report
+Use **Mark as duplicate** on a report
 about the same problem as another one. It is resolved, points to the original,
 and its reporter and participants join the original.
 
-Coordinators answer the reports no other team takes. If your admin has turned
-on withdrawing reports from support, coordinators and admins can withdraw one
-by reassigning it to a team.
+Coordinators answer the reports no other team takes. Coordinators and admins
+can withdraw a report from support by reassigning it to a team.
 
 For admins, which of these settings to turn on is in
 [Admin guide: setting up issue reporting](/documentation/admin-issue-reporting).

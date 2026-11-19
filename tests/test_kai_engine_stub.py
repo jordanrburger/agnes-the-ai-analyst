@@ -209,6 +209,7 @@ def test_every_non_blocking_scenario_completes_a_turn(stub_env, monkeypatch):
             "criticalcard",
             "slackcard",
             "describedbash",
+            "longcommand",
             "agnesdelete",
             "agenttitle",
             "chainedquery",

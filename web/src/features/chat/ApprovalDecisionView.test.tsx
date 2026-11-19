@@ -2,6 +2,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { ApprovalDecisionView } from './ApprovalDecisionView'
+import { cutNotice } from './approvalView'
 import { questionEyebrow } from './clarifyCopy'
 import type { ApprovalCard } from './model'
 
@@ -64,6 +65,22 @@ describe('ApprovalDecisionView in plain words', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Show message' }))
     expect(screen.getByText(text)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Post' })).toBeInTheDocument()
+  })
+
+  it('shows a cut command on the card with the notice and no way to remember it', () => {
+    const command = `agnes query "select 1 as ${'x'.repeat(1970)}`
+    render(
+      <ApprovalDecisionView
+        card={{ ...card('Bash', command), commandCut: true, sessionAllowed: true }}
+        brand="Agnes"
+        quick
+        onDecide={vi.fn()}
+      />,
+    )
+    expect(screen.getByText(cutNotice(true))).toBeInTheDocument()
+    expect(screen.getByText(command)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Show command' })).not.toBeInTheDocument()
+    expect(screen.queryByText('Allow for this chat')).not.toBeInTheDocument()
   })
 })
 

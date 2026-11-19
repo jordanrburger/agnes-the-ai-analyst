@@ -2708,6 +2708,7 @@ _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
         "max_concurrent_asset_uploads",
         "asset_delete_grace_days",
         "draft_retention_days",
+        "response_receipt_retention_days",
         "max_sections_per_revision",
         "max_media_conversions_per_call",
         "max_concurrent_media_conversions",
@@ -2768,6 +2769,7 @@ _ARTIFACTS_WORKING_COPY_LIMIT_RANGES: dict[str, tuple[int, int]] = {
     "max_concurrent_asset_uploads": (1, 64),
     "asset_delete_grace_days": (1, 365),
     "draft_retention_days": (1, 365),
+    "response_receipt_retention_days": (1, 3650),
     "max_sections_per_revision": (1, 20000),
     "max_media_conversions_per_call": (1, 200),
     "max_concurrent_media_conversions": (1, 16),
@@ -3899,18 +3901,6 @@ def _validate_support_section(sections: dict[str, dict[str, Any]]) -> None:
                     f"scheduler runs on whole minutes, got {interval!r}"
                 ),
             )
-
-    features = sections.get("features")
-    rollout = features.get("support_pull_inbound") if isinstance(features, dict) else None
-    if (
-        str(patch.get("inbound") or "").strip().lower() == "pull"
-        and switch_value("support_inbound") != "pull"
-        and not (switch_value("support_pull_inbound") if rollout is None else rollout is True)
-    ):
-        raise HTTPException(
-            status_code=422,
-            detail="support.inbound can be pull only while the support_pull_inbound switch is on",
-        )
 
 
 def _validate_sharepoint_access(patch: dict[str, Any]) -> None:
@@ -5213,6 +5203,7 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "artifacts.limits.max_links_per_revision (the page link cap of one revision) and "
         "artifacts.limits.max_asset_bytes, max_asset_bytes_per_artifact, max_assets_per_artifact, max_concurrent_asset_uploads and asset_delete_grace_days (artifact asset uploads and cleanup) and "
         "artifacts.limits.draft_retention_days (how long a reader's unsent form answers are kept) and "
+        "artifacts.limits.response_receipt_retention_days (how long a saved form answer's receipt is kept) and "
         "artifacts.limits.max_comment_image_bytes (the largest image attached to a comment) and "
         "artifacts.limits.max_sections_per_revision (the section cap of one Markdown revision) and "
         "artifacts.limits.max_media_conversions_per_call and max_concurrent_media_conversions (inline media conversion) and "
@@ -5304,6 +5295,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("limits", "max_concurrent_asset_uploads"),
         ("limits", "asset_delete_grace_days"),
         ("limits", "draft_retention_days"),
+        ("limits", "response_receipt_retention_days"),
         ("limits", "max_sections_per_revision"),
         ("limits", "max_media_conversions_per_call"),
         ("limits", "max_concurrent_media_conversions"),
@@ -6556,7 +6548,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "How tracker changes reach this instance. push: the tracker calls this instance, "
                 "authenticated with the push secret. pull: this instance asks the tracker for them "
                 "every pull_interval seconds with the intake secret, for an instance the tracker "
-                "cannot reach; no push secret is needed. pull needs the support_pull_inbound switch."
+                "cannot reach; no push secret is needed."
             ),
         },
         "pull_interval": {
@@ -8741,6 +8733,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "(1 to 365). Read per call."
                     ),
                 },
+                "response_receipt_retention_days": {
+                    "kind": "int",
+                    "default": 90,
+                    "hint": (
+                        "Days the receipt of a saved form answer is kept (1 to 3650). Within it a resent answer "
+                        "is recognised and not saved twice, and its fields count as sent. Read per call."
+                    ),
+                },
                 "max_sections_per_revision": {
                     "kind": "int",
                     "default": 2000,
@@ -10309,7 +10309,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Exact counts, sums, averages and medians over what each caller can read, through REST, the CLI and the "
                 "graph_aggregate tool. OFF: all three answer as if they don't exist. Refused while "
-                "sharepoint.read_model is document."
+                "sharepoint.read_model is document, unless graph.exact_answers_document_mode is on too."
+            ),
+        },
+        "exact_answers_document_mode": {
+            "kind": "bool",
+            "default": _flag_default("graph", "exact_answers_document_mode", False),
+            "hint": (
+                "Lets exact answers run while sharepoint.read_model is document, over what each caller's files allow. "
+                "Needs graph.exact_answers on. Answers only while graph.visibility_mode is any_evidence; refused "
+                "under all_evidence. OFF: refused in document mode."
             ),
         },
         "typed_values": {
@@ -10756,6 +10765,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "Treats a reply with no facts on a long document as a failure: the document keeps its "
                         "facts, the reply is not cached and the document is read once more in sections (the "
                         "extraction_facts_empty_reply_guard switch). Off: the empty reply replaces its facts."
+                    ),
+                },
+                "canonical_id_prefix_enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("extraction", "facts", "canonical_id_prefix_enabled"), False),
+                    "hint": (
+                        "Keeps a node whose id prefix spells its ontology type with other separators or case, "
+                        "rewriting the id to the type (the extraction_facts_canonical_id_prefix switch). Off: "
+                        "such a node and its relationships are dropped as off-ontology."
                     ),
                 },
                 "empty_reply_min_chars": {
@@ -11924,14 +11942,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "OFF by default. Needs product events turned on. Takes effect on the next refusal."
             ),
         },
-        "admin_queue_skips_linked_reports": {
-            "kind": "bool",
-            "default": _flag_default("features", "admin_queue_skips_linked_reports", False),
-            "hint": (
-                "A report that reached the support tracker no longer waits in the admins' Needs you or the "
-                "Admin count. OFF by default. Takes effect on the next queue check."
-            ),
-        },
         "keboola_precision_notice": {
             "kind": "bool",
             "default": _flag_default("features", "keboola_precision_notice", False),
@@ -12115,71 +12125,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "issue_triage", False),
             "hint": (
                 "Issue reports wait for triage and only those assigned to the support tracker are sent there, "
-                "once an admin switches a rubric on with `agnes admin issue rubric set`. OFF by default. "
-                "Takes effect on the next report."
-            ),
-        },
-        "issue_responders": {
-            "kind": "bool",
-            "default": _flag_default("features", "issue_responders", False),
-            "hint": (
-                "With issue triage and its rubric on, members of a responder group work the reports assigned to "
-                "their group on My reports and can reassign them. OFF by default. Takes effect on the next request."
-            ),
-        },
-        "issue_withdraw": {
-            "kind": "bool",
-            "default": _flag_default("features", "issue_withdraw", False),
-            "hint": (
-                "With responder queues on, reassigning a report the support tracker holds to a group or the "
-                "coordinators withdraws it from the tracker, and coordinators see and reply to the tracker's "
-                "reports. Needs a support intake that answers op withdraw. OFF by default. Takes effect on the next "
-                "request."
-            ),
-        },
-        "issue_relink": {
-            "kind": "bool",
-            "default": _flag_default("features", "issue_relink", False),
-            "hint": (
-                "With responder queues on, reassigning a report support declined, or one withdrawn here, to the "
-                "support tracker sends it there again: support reopens its ticket, or opens a new one. Needs a "
-                "support intake that takes relinks. OFF by default. Takes effect on the next request."
-            ),
-        },
-        "issue_participants": {
-            "kind": "bool",
-            "default": _flag_default("features", "issue_participants", False),
-            "hint": (
-                "The reporter, a responder or an admin adds other users to an issue report as participants: they "
-                "see it, reply on it and get its notifications, under Shared with me on My reports. At most 20 per "
-                "report. OFF by default. Takes effect on the next request."
-            ),
-        },
-        "issue_awaiting_reporter": {
-            "kind": "bool",
-            "default": _flag_default("features", "issue_awaiting_reporter", False),
-            "hint": (
-                "An admin, or a responder of the report, marks an open report as waiting on its reporter, who is "
-                "notified; a reply from the reporter returns it to open. Not offered for a report the support "
-                "tracker holds. OFF by default. Takes effect on the next request."
-            ),
-        },
-        "issue_responder_reply_items": {
-            "kind": "bool",
-            "default": _flag_default("features", "issue_responder_reply_items", False),
-            "hint": (
-                "With responder queues on, a reply by the reporter or a participant gives the responder group a "
-                "Needs you item until someone in the group or an admin answers, or the report is resolved or reassigned. OFF by "
-                "default. Takes effect on the next request."
-            ),
-        },
-        "issue_duplicates": {
-            "kind": "bool",
-            "default": _flag_default("features", "issue_duplicates", False),
-            "hint": (
-                "With responder queues and participants on, a responder or an admin marks a report a duplicate of "
-                "another: it is resolved, its people join the original as participants, and a duplicate the support "
-                "tracker holds is withdrawn from it. OFF by default. Takes effect on the next request."
+                "once an admin switches a rubric on with `agnes admin issue rubric set`. With the rubric on, "
+                "members of a responder group work the reports assigned to their group on My reports, get a Needs "
+                "you item when one is assigned or its reporter replies, and can reassign them and mark them "
+                "duplicates. OFF by default. Takes effect on the next report."
             ),
         },
         "issue_connectors": {
@@ -12196,24 +12145,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Automated answers: with Issue Connectors and triage on, a triaged report waits for the answer-first "
                 "connector before it reaches its responder. OFF by default. Takes effect on the next request."
-            ),
-        },
-        "support_pull_inbound": {
-            "kind": "bool",
-            "default": _flag_default("features", "support_pull_inbound", False),
-            "hint": (
-                "Lets support.inbound be pull: an instance the support tracker cannot reach fetches its "
-                "changes instead of receiving them. OFF by default. Turn it on only once the support intake "
-                "answers op changes. Takes effect within a minute."
-            ),
-        },
-        "issue_reply_follow_up": {
-            "kind": "bool",
-            "default": _flag_default("features", "issue_reply_follow_up", False),
-            "hint": (
-                "A reply on an issue report whose support ticket was closed opens a follow-up ticket "
-                "instead of being refused. OFF by default. Turn it on only once the support intake "
-                "answers op rebind. Takes effect on the next reply."
             ),
         },
         "memory_defined_term_guard": {
@@ -12250,6 +12181,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "A re-read of a conversation keeps proposal evidence whose quote is still in the conversation, "
                 "instead of withdrawing it because the new read missed the lesson. OFF by default. Takes effect "
                 "on the next capture."
+            ),
+        },
+        "memory_reconcile_earlier_captures": {
+            "kind": "bool",
+            "default": _flag_default("features", "memory_reconcile_earlier_captures", False),
+            "hint": (
+                "When a conversation is captured again after the person kept working, proposal evidence from the "
+                "earlier capture is re-pointed, kept by its quote, or withdrawn, and one conversation never leaves "
+                "two evidence rows on a proposal. OFF by default. Takes effect on the next capture."
             ),
         },
         "memory_group_scoped_knowledge": {
@@ -13283,8 +13223,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "default": 5000000,
                     "hint": (
                         "Registering an unfiltered full_refresh Keboola table in query_mode='local' whose row count "
-                        "is above this number returns a warning suggesting query_mode='materialized', unless the "
-                        "keboola_export_full_refresh switch is on. 0 turns the warning off. Read on every registration."
+                        "is above this number returns a warning suggesting query_mode='materialized'. 0 turns the warning off. Read on every registration."
                     ),
                 },
             },
@@ -15254,6 +15193,7 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
     ("features", "memory_curator_tools"): (
         "it is ignored; domain curators have their review tools on every instance. Send null to remove a leftover value."
     ),
+    ("features", "keboola_export_full_refresh"): ("it is ignored. Send null to remove a leftover value."),
     ("features", "vertex_request_labels"): (
         "it is ignored; Vertex calls carry billing labels on every instance. Send null to remove a leftover value."
     ),
@@ -15284,6 +15224,44 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
     ),
     ("features", "artifact_reader_parameters"): (
         "it is ignored; readers of an artifact can always change the parameters its SQL live-data queries declare. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "admin_queue_skips_linked_reports"): (
+        "it is ignored; a report sent to the support tracker never waits in the admins' Needs you. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "issue_reply_follow_up"): (
+        "it is ignored; a reply on a report whose support ticket was closed always opens a follow-up ticket. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "issue_withdraw"): (
+        "it is ignored; moving a report the support tracker holds to a group or the coordinators always "
+        "withdraws it. Send null to remove a leftover value."
+    ),
+    ("features", "issue_relink"): (
+        "it is ignored; moving a report support declined, or one withdrawn here, to the support tracker always "
+        "sends it there again. Send null to remove a leftover value."
+    ),
+    ("features", "support_pull_inbound"): (
+        "it is ignored; support.inbound: pull alone turns pulling on. Send null to remove a leftover value."
+    ),
+    ("features", "issue_responders"): (
+        "it is ignored; responder queues are part of issue triage and on wherever features.issue_triage and its "
+        "rubric are on. Send null to remove a leftover value."
+    ),
+    ("features", "issue_responder_reply_items"): (
+        "it is ignored; a responder group gets a Needs you item for a reply wherever features.issue_triage and its "
+        "rubric are on. Send null to remove a leftover value."
+    ),
+    ("features", "issue_duplicates"): (
+        "it is ignored; marking issue reports as duplicates is part of issue triage and on wherever "
+        "features.issue_triage and its rubric are on. Send null to remove a leftover value."
+    ),
+    ("features", "issue_participants"): (
+        "it is ignored; participants on issue reports are on every instance. Send null to remove a leftover value."
+    ),
+    ("features", "issue_awaiting_reporter"): (
+        "it is ignored; marking an issue report as waiting on its reporter is on every instance. "
         "Send null to remove a leftover value."
     ),
 }
@@ -15983,15 +15961,6 @@ def _validate_keboola_filter_spec(sq: str) -> None:
         raise ValueError(str(e)) from e
 
 
-def _has_where_filters(raw: Any) -> bool:
-    from connectors.keboola.where_filters import InvalidFilterError, parse_filters
-
-    try:
-        return bool(parse_filters(raw))
-    except InvalidFilterError:
-        return True
-
-
 MAX_HISTORY_DAYS = 36500
 
 
@@ -16113,23 +16082,6 @@ class RegisterTableRequest(BaseModel):
             "app-state backend a value other than 'inherit' answers 501."
         ),
     )
-
-    @model_validator(mode="before")
-    @classmethod
-    def _default_keboola_query_mode(cls, data: Any) -> Any:
-        if not isinstance(data, dict) or data.get("query_mode") not in (None, ""):
-            return data
-        if (
-            data.get("source_type") == "keboola"
-            and (data.get("sync_strategy") or "full_refresh") == "full_refresh"
-            and not _has_where_filters(data.get("where_filters"))
-            and str(data.get("bucket") or "").strip()
-        ):
-            from app.switches import switch_value
-
-            if switch_value("keboola_export_full_refresh"):
-                return {**data, "query_mode": "materialized"}
-        return data
 
     @model_validator(mode="after")
     def _check_server_only_query_mode(self):
@@ -16461,10 +16413,7 @@ def _verify_keboola_source_table(request: "RegisterTableRequest") -> list[str]:
         logger.warning("keboola source-table check for %s failed: %s", table_id, type(exc).__name__)
         return [f"Keboola table '{table_id}' could not be verified ({type(exc).__name__}); registered anyway."]
     if request.query_mode == "local" and request.sync_strategy == "full_refresh" and not request.where_filters:
-        from app.switches import switch_value
-
-        if not switch_value("keboola_export_full_refresh"):
-            return _keboola_large_local_table_warnings(table_id, table_info)
+        return _keboola_large_local_table_warnings(table_id, table_info)
     return []
 
 

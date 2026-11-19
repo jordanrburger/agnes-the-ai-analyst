@@ -3288,9 +3288,9 @@ Surfaces: the **Watch this artifact** section on a shared artifact's page
 and every watched artifact), REST (`/api/me/artifact-watch-channels` CRUD + `/test`,
 `/api/artifacts/{id}/watches`, `/api/me/artifact-watches`; see
 `docs/api-reference.md`), `agnes artifact channel add|list|update|remove|test`
-and `agnes artifact watch add|list|remove`, and the MCP tools
+and `agnes artifact watch add|list|update|remove`, and the MCP tools
 `artifact_watch_channel_add|list|update|remove|test` and
-`artifact_watch_add|list|remove`. An agent's own in-sandbox credential cannot
+`artifact_watch_add|list|update|remove`. An agent's own in-sandbox credential cannot
 create a channel or a watch (`403 watch_requires_user_credential`): a standing
 subscription is set up by a person. An admin may list every user's watches on
 an artifact (`GET /api/artifacts/{id}/watches?all=true`, audited) for support.
@@ -3993,8 +3993,11 @@ handle (the review page's `Cross-Origin-Opener-Policy` severs the opener of a
 window opened from the sandboxed frame), and rejects with `error.code`
 `popup_blocked` only when no user gesture was active, `too_large`
 (the encoded answer would not fit in a URL), `not_enabled` or `invalid_body`
-(missing or blank `body`). The document learns nothing else: it never
-sees whether the reader pressed Save.
+(missing or blank `body`). In the guest chrome it resolves `{opened: true,
+ref}` and, once the server has saved that answer, fires
+`agnes:response-saved` on `document` with `detail.ref` (see *Sent answers*
+below); elsewhere the document learns nothing else and never sees whether the
+reader pressed Save.
 
 **A `<form>` with a submit button works too.** The sandbox has no
 `allow-forms`, and a browser refuses a sandboxed form submission *before* it
@@ -4121,7 +4124,7 @@ Anonymous readers keep nothing. The store is `guest-drafts.js`
   binds again, and the helper takes only a `draft-bind` that echoes its
   own id. From then on every draft message in both directions
   (`draft-restore`, `draft-set`, `draft-clear`, `draft-skip`,
-  `respond-opened`, `draft-state`) travels only over that port; the chrome
+  `respond-opened`, `draft-state`, `response-saved`) travels only over that port; the chrome
   ignores draft messages posted to its window. The port dies with the document, so a document the
   frame navigates to afterwards, or before its first load, has neither the
   port nor the token and gets nothing, whatever the order of `load` and
@@ -4131,10 +4134,16 @@ Anonymous readers keep nothing. The store is `guest-drafts.js`
   sees everything typed into its form.
 - *Storage.* One key per reader, artifact, version and page:
   `agnes.draft.v1:{share}:{version}:{page}:{reader}` (`g:<guest_id>` or
-  `u:<user_id>`), each field `{v, rev, at, deleted}`, plus `opened` and
-  `acked` revisions only for fields that exist. Writes are debounced 300 ms
+  `u:<user_id>`), each field `{v, rev, at, deleted}`, plus `acked`
+  revisions only for fields that exist, and the refs of answers sent from
+  the page: `pending` (at most 5, waiting for the server to confirm them)
+  and `done` (the last 20 confirmed, so another tab does not bring one
+  back), and `sent`, the last sent hashes any tab wrote (`{map}`, only for
+  fields the record holds), used only before a tab's own first read and for
+  the sign-out prompt of other stored pages. Writes are debounced 300 ms
   and flushed on `pagehide`. Each write re-reads the stored record and
-  merges it per field (higher `rev`, then later `at`, wins; tombstones
+  merges it per field (later `at`, then higher `rev`, wins, the same order
+  the server uses; tombstones
   count; a field's `acked` revision goes with the value that wins), and
   every tab merges the record again on a `storage` event and
   writes again when it holds a field storage lacks, so two tabs of the same
@@ -4152,15 +4161,72 @@ Anonymous readers keep nothing. The store is `guest-drafts.js`
   page) holds unsent answers, then removes every key of that reader on the device and writes a
   sign-out marker (`agnes.draft.signout.v1:{reader}`); any other open tab of
   that reader drops its answers and stops writing when it sees the marker.
-- *Leaving.* While a field changed after it was last sent, or an answer
+- *Leaving.* While a non-empty field is not sent (below), or an answer
   could not be kept at all, the chrome holds
   a `beforeunload` warning, and its own navigation (a document link to
-  another version or page) asks first. A form sent through its submit button
-  (the bridged `submit`) marks that form's fields as sent when `respond()`
-  opens the confirmation window; a direct `respond()` call from a click
-  handler marks nothing, because the helper cannot tell which fields it
-  carried. The answers themselves stay until the reader edits or clears
-  them, since the document never learns whether Save was pressed.
+  another version or page) asks first. Opening the confirmation window no
+  longer counts as sent. The answers themselves stay in the form and in the
+  kept copy after they were sent, so a reload still shows what was sent.
+- *Sent answers.* In the guest chrome each `Agnes.respond()` call makes a
+  `ref`, 32 lowercase hex characters from `crypto.getRandomValues`; the
+  respond window's retries reuse it, and a second call is a second answer.
+  A form sent through its submit button (the bridged `submit`) also carries
+  `fields`, `{key: hash}` for every kept field of that form (the drafts' own
+  keys, at most 200), where the hash is the first 32 hex characters of the
+  SHA-256 of the field's UTF-8 value; a direct `respond()` call carries no
+  fields. The ref, the version the page was rendered for, the page and the
+  fields travel in the respond window's fragment; when the window address
+  would pass its 60,000-character limit, `respond()` rejects with `too_large`
+  and opens nothing, so no answer is saved without its hashes. The respond
+  window sends them with `POST /p/{share_id}/responses` and the reader in
+  `X-Agnes-Draft-Reader`, which the window was rendered for; a window that
+  was rendered with no reader (the sign-in ended, or the guest switches went
+  off) shows that the reader must sign in again and sends nothing, rather
+  than an answer without its ref. The thread and
+  its receipt in `artifact_response_receipts` (Postgres only, one row per
+  artifact, reader and ref: version, page, thread, the field hashes and a
+  SHA-256 fingerprint of the body, title, version, page and fields) are
+  written in one transaction, which locks the artifact, the guest or user,
+  the version and then inserts the receipt with `ON CONFLICT DO NOTHING`;
+  of two requests with one ref, the one that finds the receipt taken rolls
+  back its thread and events and answers the other's thread. A request with
+  a ref first looks the receipt up: the same fingerprint answers `200` with
+  the saved thread and creates nothing; another fingerprint answers `409
+  ref_conflict`. Only then must the version (and page) be live, not
+  necessarily the latest, else `409 version_unavailable` and nothing is
+  created. A request without a ref behaves as before. A ref is a lookup key
+  and never authorization; a receipt answers for
+  `artifacts.limits.response_receipt_retention_days` (default 90), after
+  which a replayed ref creates a new answer. The helper posts `respond-opened
+  {ref}`; the chrome keeps the ref as pending and, while the tab is visible,
+  asks `GET /p/{share_id}/receipts/{ref}` for each pending ref younger than
+  10 minutes, one round every 2 seconds times the number of those refs (one
+  lookup per 2 seconds whatever the count); older refs are asked once each
+  time the tab gets focus or becomes visible again, and so are all of them
+  when the page loads. A network failure is retried on the next round; only
+  a refused sign-in (`401`, `403`, `409 reader_mismatch`) or `501` stops the
+  checks. A receipt makes the chrome read the sent hashes
+  again, drop the ref and post `response-saved {ref}` to the document, whose
+  helper fires `agnes:response-saved`; another tab that sees the ref settled
+  through `storage` reads the sent hashes from the server too. Within a tab
+  each read of the sent hashes gets the next number of a counter, and only a
+  higher number than the last one applied replaces them; a tab never lets
+  another tab's stored map replace one it read itself, so another tab picks
+  up a new save on its next read (page load, focus or visibility, a receipt,
+  or a ref settled elsewhere). A field is sent when the hash of its
+  current value equals the hash the reader's latest receipt holds for that
+  key on that version and page; the server derives it, so a closed tab or
+  another device sees the same. An edit after Save makes that field unsent
+  again; changing it back to exactly what was sent counts as sent. The bar
+  says "Answers sent" once every non-empty kept field is sent, whatever refs
+  are still pending; those refs stay pending and are still checked until
+  their receipt arrives, since a window left open can still save other
+  values. It says "Answers not confirmed as sent yet" only while a ref is
+  pending and not everything is sent. A receipt clears a field the browser could not keep only when it
+  holds the hash of that rejected value, so an edit too large to keep made
+  after the window opened still warns. Sign-out asks first only when a
+  stored page of the reader holds a non-empty field whose value is not in
+  that page's stored `sent` hashes.
 - *On the server.* The chrome also keeps the answers for the reader's account
   in `artifact_reader_drafts` (Postgres only), one row per artifact, version,
   page and reader (`g` + guest id or `u` + user id), `fields` holding the same
@@ -4248,21 +4314,32 @@ Anonymous readers keep nothing. The store is `guest-drafts.js`
   always the signed-in one, never a parameter. The version must be live (or,
   with `page`, a live revision of that page), else `409 version_unavailable`.
   `GET /p/{share_id}/drafts` answers `{"data": [{"version", "page",
-  "fields", "updated_at"}], "has_more", "next_cursor"}` with counts only; `GET
+  "fields", "updated_at"}], "has_more", "next_cursor"}` with counts of the
+  non-empty fields that are not sent; `GET
   /p/{share_id}/drafts/{version}` answers `{"version", "page", "fields",
-  "updated_at"}`; `PUT` answers `{"acked": {key: rev}}`;
+  "sent", "updated_at"}`, `sent` holding the latest saved hash per key; `PUT` answers `{"acked": {key: rev}}`;
   `DELETE` answers `204`. A write re-checks in its transaction that the guest
   is still live (or the user still active) and the artifact still takes
   answers, so a revocation during a request stores nothing. The audit records
   `artifact.reader_draft.save` (counts) and `artifact.reader_draft.discard`,
   never the text. Nobody but that reader can read a row: no admin, owner,
-  export, CLI, MCP, webhook or search access.
+  export, CLI, MCP, webhook or search access. `GET
+  /p/{share_id}/receipts/{ref}` has the same gates and answers `{"ref",
+  "version", "page", "created_at"}` with `Cache-Control: no-store` only to
+  the reader who sent it; an unknown ref and another reader's ref get the
+  same `404`, a ref of another shape `422 invalid_ref`. It has its own
+  budget of 120 requests a minute per reader and artifact; a `POST` with a
+  ref does not spend it, and creating answers stays under the hourly comment
+  limit. A replayed answer is audited as `artifact.form_response.replay`.
 - *Retention.* A row goes when the guest is revoked (in the same
   transaction), when the user is deactivated or deleted, when the artifact is
   purged, when the reader discards it, and otherwise
   `artifacts.limits.draft_retention_days` (default 30) after its last change,
   in the daily `artifacts-reserved-expire` job, which skips this step on a
-  DuckDB-backed instance.
+  DuckDB-backed instance. A receipt goes with its reader's drafts (guest
+  revocation, user deactivation or deletion), with the artifact, and
+  `artifacts.limits.response_receipt_retention_days` (default 90, held to 1
+  to 3650, read on every run) after it was written, in the same job.
 
 Limits: copies stay in a browser after the guest's access ends until that
 guest signs out there or the server answers that browser `access_ended`; only the same
@@ -8158,6 +8235,7 @@ agnes artifact channel add hook --url https://example.com/hook      # prints the
 agnes artifact channel list | update <name> [--inactive|--active] [--url URL] | test <name> | remove <name>
 agnes artifact watch add <id|link> --channel "Policy watcher" [--events version,comment,read,expiry]
 agnes artifact watch list [<id|link>]
+agnes artifact watch update <id|link> <watch_id> --events comment
 agnes artifact watch remove <id|link> <watch_id>
 
 agnes admin artifacts audience <service-account-id> [--groups <a>,<b> | --clear]   # no flag = show
@@ -9368,6 +9446,7 @@ the table below except the form response cap, are set in
 | asset uploads at once per process (`max_concurrent_asset_uploads`) | 8 |
 | days an unused asset is kept (`asset_delete_grace_days`) | 7 |
 | days a reader's unsent form answers are kept on the server (`draft_retention_days`) | 30 |
+| days the receipt of a saved form answer is kept (`response_receipt_retention_days`) | 90 |
 | sections outlined per Markdown revision (`max_sections_per_revision`) | 2000 |
 | inline media replaced by one conversion (`max_media_conversions_per_call`) | 200 |
 | inline media conversions at once per process (`max_concurrent_media_conversions`) | 2 |

@@ -524,7 +524,7 @@ async def mint_service_account_token(
         action="token.create",
         resource=f"token:{result.id}",
         params={
-            "name": payload.name,
+            "name": result.name,
             "surface": payload.surface,
             "scope": payload.scope,
             "scopes": scopes,

@@ -111,18 +111,14 @@ three kinds of table:
   or server-only table.
 
 A Keboola **Whole table (Storage API export)** (`materialized`) is exported
-by Keboola to parquet on every sync, which stays fast for tables of tens of
+by Keboola and written to a local parquet file each time it is refreshed, which stays fast for tables of tens of
 millions of rows; the Add source flow and the Register panel pick it by
 default. **Direct extract
 (extension)** (`local`) is for incremental, partitioned and filtered tables; a
 plain full refresh there reads the table row by row through the DuckDB Keboola
 extension, so registering a large table that way returns a warning. The row
 count that triggers it is the `Warn when a large Keboola table is registered as
-Direct extract` setting on [Instance settings](/admin/server-config). With the
-`Read Keboola Direct extract tables through the Storage API export` setting on,
-a Direct extract full refresh uses the export as well, so there is no warning,
-and a full-refresh table with a bucket and no row filters registered through the
-API or `agnes admin register-table` without a query mode becomes a Whole table.
+Direct extract` setting on [Instance settings](/admin/server-config); 0 turns the warning off.
 
 The day settings of an incremental or partitioned table have ranges: the
 incremental window from 0 days, the first-sync history from 1 to 36500 days
@@ -280,6 +276,12 @@ who should get in, and password sign-in is on, choose **Send reset link** on
 account managed through Google groups or an address that SSO applies to, so fix
 their access at the identity provider instead. A reset link you sent before this
 change has to be sent again.
+
+A reset link you send stays valid for 24 hours or until it is used, and it
+cancels any earlier reset or sign-in link for that person. On an
+instance that keeps its state in Postgres, a reset someone asks for with
+**Forgot Password?** sends a link of its own and does not cancel yours; the
+first of the two links the person uses sets the password and cancels the other.
 
 Every account joins the **Everyone** group automatically. Everything else
 reaches a person only through the groups they belong to.

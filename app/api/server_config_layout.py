@@ -615,8 +615,7 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Support",
         "tier": "advanced",
-        "help": "Pull is for an instance the support tracker cannot reach. It needs the switch to pull "
-        "changes from the support tracker.",
+        "help": "Pull is for an instance the support tracker cannot reach.",
         "control": "radio",
         "option_labels": {
             "push": ["The tracker sends them", "The support tracker calls this instance, with the push secret"],
@@ -1574,6 +1573,14 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How many days a reader's unsent form answers are kept on the server after their last change, "
         "1 to 365.",
+    },
+    "artifacts.limits.response_receipt_retention_days": {
+        "label": "Form answer receipt retention",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many days the receipt of a saved form answer is kept, 1 to 3,650. Within it a resent "
+        "answer is not saved twice and its fields count as sent.",
     },
     "artifacts.limits.max_sections_per_revision": {
         "label": "Sections per page revision",
@@ -2777,7 +2784,18 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Exact counts, sums, averages and medians, worked out only over what each person can read. Off, the "
         "REST route, the CLI command and the agent tool answer as if they don't exist. Refused while SharePoint "
-        "permissions are read per document, because that mode's timing hasn't been measured.",
+        "permissions are read per document, unless exact answers in document mode are on too.",
+        "control": "toggle",
+    },
+    "graph.exact_answers_document_mode": {
+        "label": "Exact answers when permissions are read per document",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "Lets exact answers work while SharePoint permissions are read per document, each number worked out "
+        "over the files that person can open. Needs exact answers from the graph on. They're still refused while "
+        "the graph's visibility mode is all evidence, because that check doesn't finish in time. A first answer "
+        "about a large subject can take too long and work on a retry. Off, exact answers are refused in this mode.",
         "control": "toggle",
     },
     "graph.typed_values": {
@@ -3303,6 +3321,15 @@ FIELDS: dict[str, _Field] = {
         "documents that changed. A connection stays on rows once it has moved.",
         "control": "toggle",
     },
+    "extraction.facts.canonical_id_prefix_enabled": {
+        "label": "Keep ids spelled differently",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "help": "Keeps a fact whose id spells its type with a hyphen, space or other case, "
+        "such as product-category for product_category, instead of dropping it.",
+        "control": "toggle",
+    },
     "extraction.facts.empty_reply_guard_enabled": {
         "label": "Retry empty replies",
         "area": "knowledge",
@@ -3825,15 +3852,6 @@ FIELDS: dict[str, _Field] = {
         "where people are blocked. Needs product events turned on. Off by default.",
         "control": "toggle",
     },
-    "features.admin_queue_skips_linked_reports": {
-        "label": "Leave reports sent to the support tracker out of Needs you",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "A report that reached the support tracker is handled there, so it no longer waits in the "
-        "admins' Needs you or the Admin count. Clearing its tracker link brings it back. Off by default.",
-        "control": "toggle",
-    },
     "features.keboola_precision_notice": {
         "label": "Mark partitioned Keboola tables whose numbers lose precision",
         "area": "data",
@@ -3841,18 +3859,6 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A partitioned Keboola table keeps NUMERIC columns as floating point. This shows a notice on its "
         "row in Tables naming those columns. Off by default.",
-        "control": "toggle",
-    },
-    "features.keboola_export_full_refresh": {
-        "label": "Read Keboola Direct extract tables through the Storage API export",
-        "area": "data",
-        "group": "Keboola",
-        "tier": "advanced",
-        "help": "A full refresh of a Direct extract (local) Keboola table downloads it as a parquet export, as "
-        "Whole table does, instead of reading it row by row through the DuckDB Keboola extension, so large "
-        "tables finish in minutes. The extension is used only when the export fails. A Keboola full-refresh table "
-        "with a bucket and no row filters registered without a query mode through the API, CLI or MCP becomes Whole table. "
-        "Off by default.",
         "control": "toggle",
     },
     "features.native_table_definition_push": {
@@ -3871,76 +3877,8 @@ FIELDS: dict[str, _Field] = {
         "group": "Support",
         "tier": "advanced",
         "help": "While a rubric is on, a new issue report waits until it is assigned a responder, and only a "
-        "report assigned to the support tracker is sent there. Set the rubric with agnes admin issue rubric set. "
-        "Off by default.",
-        "control": "toggle",
-    },
-    "features.issue_responders": {
-        "label": "Responder queues for issue reports",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "With issue triage and its rubric on, members of a responder group work the reports assigned "
-        "to their group on My reports, and can reassign them. Off by default.",
-        "control": "toggle",
-    },
-    "features.issue_withdraw": {
-        "label": "Withdraw issue reports from the support tracker",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "With responder queues on, moving a report the support tracker holds to a group or the "
-        "coordinators withdraws it: support's ticket is closed as withdrawn and nothing more is sent to it. "
-        "Coordinators also see the tracker's reports. Needs a support intake that answers withdraw. Off by default.",
-        "control": "toggle",
-    },
-    "features.issue_relink": {
-        "label": "Send released issue reports back to the support tracker",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "With responder queues on, moving a report support declined, or one withdrawn here, back to the "
-        "support tracker sends it there again: support reopens its ticket, or opens a new one. Needs a support "
-        "intake that takes relinks. Off by default.",
-        "control": "toggle",
-    },
-    "features.issue_participants": {
-        "label": "Participants on issue reports",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "The reporter, a responder or an admin adds other users to an issue report: they see it as the "
-        "reporter does, reply on it and get its notifications, under Shared with me. At most 20 per report. "
-        "Off by default.",
-        "control": "toggle",
-    },
-    "features.issue_awaiting_reporter": {
-        "label": "Mark issue reports as waiting on the reporter",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "An admin, or a responder of the report, marks an open report as waiting on its reporter, who is "
-        "notified. A reply from the reporter returns it to open. Not offered for a report the support tracker holds. "
-        "Off by default.",
-        "control": "toggle",
-    },
-    "features.issue_responder_reply_items": {
-        "label": "Tell responder groups when a reporter replies",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "With responder queues on, a reply by the reporter or a participant gives the responder group a "
-        "Needs you item until someone in the group or an admin answers, or the report is resolved or reassigned. Off by default.",
-        "control": "toggle",
-    },
-    "features.issue_duplicates": {
-        "label": "Mark issue reports as duplicates",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "With responder queues and participants on, a responder or an admin marks a report a duplicate of "
-        "another: it is resolved here, its reporter and participants join the original, and a duplicate the support "
-        "tracker holds is withdrawn from it (needs withdraw on). Off by default.",
+        "report assigned to the support tracker is sent there, and members of a responder group work the reports "
+        "assigned to their group on My reports. Set the rubric with agnes admin issue rubric set. Off by default.",
         "control": "toggle",
     },
     "features.issue_connectors": {
@@ -3986,24 +3924,6 @@ FIELDS: dict[str, _Field] = {
         "group": "Support",
         "tier": "advanced",
         "help": "Between 0 and 1. A report triage is less sure of than this goes to the coordinators. Default 0.6.",
-    },
-    "features.support_pull_inbound": {
-        "label": "Pull changes from the support tracker",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "Lets support tracker changes be pulled, for an instance the support tracker cannot reach. "
-        "Off by default. Turn it on only once the support intake answers changes.",
-        "control": "toggle",
-    },
-    "features.issue_reply_follow_up": {
-        "label": "Open a follow-up ticket on a reply to a closed report",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "A reply on a report whose support ticket was closed opens a follow-up ticket instead "
-        "of being refused. Off by default. Turn it on only once the support intake answers rebind.",
-        "control": "toggle",
     },
     "features.maintainer_ops": {
         "label": "Maintainer operating numbers",
@@ -4745,8 +4665,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "rows",
         "help": "Registering an unfiltered full-refresh Keboola table as Direct extract (local) with more rows "
-        "than this warns and suggests Whole table (Storage API export), unless Direct extract tables already "
-        "read through the export. "
+        "than this warns and suggests Whole table (Storage API export). "
         "0 turns the warning off. Default 5,000,000.",
     },
     "data_source.databricks.host": {
@@ -5103,6 +5022,16 @@ FIELDS: dict[str, _Field] = {
         "help": "When a conversation is re-read and the new read misses a lesson, its evidence stays if the quote is "
         "still in the conversation word for word, so an applied item is not proposed for retirement over a missed "
         "read. Off by default.",
+        "control": "toggle",
+    },
+    "features.memory_reconcile_earlier_captures": {
+        "label": "Reconcile evidence when a conversation is captured again later",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "When someone keeps working in a conversation and it is captured again, proposal evidence from the "
+        "earlier capture is re-pointed to the new capture, kept if its quote is still there, or withdrawn, so a "
+        "proposal never shows evidence nothing backs. Off by default.",
         "control": "toggle",
     },
     "features.memory_group_scoped_knowledge": {

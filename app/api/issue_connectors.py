@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import IntegrityError
 from starlette.concurrency import run_in_threadpool
 
-from app.api.tokens import MAX_PAT_TTL_DAYS, CreateTokenRequest, mint_pat
+from app.api.tokens import MAX_PAT_TTL_DAYS, CreateTokenRequest, mint_pat, server_token_name
 from app.auth.access import require_admin
 from app.auth.admin_gate import open_capped_for_request, reset_capped_for_request
 from app.auth.dependencies import require_session_token
@@ -292,7 +292,7 @@ def _clean_domains(domains: list[str]) -> list[str]:
 
 def _mint(connector: dict[str, Any], expires_in_days: int | None) -> IssueConnectorToken:
     request = CreateTokenRequest(
-        name=f"Issue Connector {connector['name']}",
+        name=server_token_name(f"Issue Connector {connector['name']}"),
         expires_in_days=expires_in_days or default_token_ttl_days(),
     )
     minted = mint_pat(
@@ -788,9 +788,9 @@ def _comment_author(
 
 
 def _may_join(row: dict[str, Any], matched: dict[str, Any] | None, kind: str) -> bool:
-    from src.issue_participants import may_see, participants_on
+    from src.issue_participants import may_see
 
-    return matched is not None and kind == "participant" and participants_on() and may_see(row, matched["id"])
+    return matched is not None and kind == "participant" and may_see(row, matched["id"])
 
 
 def _message_id_taken() -> HTTPException:

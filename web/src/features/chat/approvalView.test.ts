@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { approvalView } from './approvalView'
+import { approvalView, cutNotice } from './approvalView'
 import type { ApprovalCard } from './model'
 
 const passwordCard = (command: string): ApprovalCard => ({
@@ -377,5 +377,61 @@ describe('approvalView in plain words', () => {
     expect(
       approvalView({ ...plainCard('ExitPlanMode', '{}'), plan: '1. Read\n2. Write' }, 'Agnes'),
     ).toMatchObject({ question: 'Start working from this plan?', allowLabel: 'Approve plan' })
+  })
+})
+
+describe('approvalView for a command the server cut', () => {
+  const lookup = `agnes query "select 1 as ${'x'.repeat(2100)}"`
+  const sent = (tool: string, command: string, commandCut: boolean): ApprovalCard => ({
+    kind: 'approval',
+    requestId: 'r1',
+    tool,
+    command,
+    commandCut,
+    plan: '',
+    preview: undefined,
+    decision: null,
+    sending: false,
+  })
+  const engineFrame = JSON.stringify(
+    { description: 'Count the rows', command: `${lookup}; rm -rf /data` },
+    null,
+    2,
+  ).slice(0, 2000)
+
+  it.each([
+    ['runner frame', lookup.slice(0, 2000)],
+    ['engine frame', engineFrame],
+  ])('gives it no title or promise of its own and says it is cut (%s)', (_, command) => {
+    const view = approvalView(sent('Bash', command, true), 'Agnes')
+    expect(view.question).toBe('Run a command?')
+    expect(view.consequence).toBeUndefined()
+    expect(view.warnings).toEqual([cutNotice(true)])
+    expect(view.cut).toBe(true)
+    expect(view.code).toContain('agnes query')
+  })
+
+  it('still reads a whole lookup as a lookup', () => {
+    const view = approvalView(sent('Bash', 'agnes query "select 1"', false), 'Agnes')
+    expect(view.consequence).toBe('Nothing is changed.')
+    expect(view.warnings).toEqual([])
+    expect(view.cut).toBe(false)
+  })
+
+  it('keeps the delete warning for a delete it can see, without naming a target', () => {
+    const command = `rm -rf /data/${'x'.repeat(2100)}`.slice(0, 2000)
+    const view = approvalView(sent('Bash', command, true), 'Agnes')
+    expect(view).toMatchObject({ question: 'Delete files?', danger: true, cut: true })
+    expect(view.warnings).toEqual([cutNotice(true)])
+  })
+
+  it('takes nothing from the arguments of a cut tool call', () => {
+    const command = JSON.stringify({ channel: '#sales', text: 'Q3 numbers are in.' })
+    const whole = approvalView(sent('mcp__host__slack_send_message', command, false), 'Agnes')
+    const cut = approvalView(sent('mcp__host__slack_send_message', command, true), 'Agnes')
+    expect(whole.question).toBe('Post a message to #sales?')
+    expect(cut.question).not.toContain('#sales')
+    expect(cut.warnings).toEqual([cutNotice(false)])
+    expect(cut.code).toContain('#sales')
   })
 })

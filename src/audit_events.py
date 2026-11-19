@@ -3330,8 +3330,9 @@ CATALOG: dict[str, AuditEvent] = {
     "memory.evidence_superseded": AuditEvent(
         "memory.evidence_superseded",
         "mutation",
-        "A conversation re-read at a newer signal prompt version withdrew the proposal evidence it no longer "
-        "supports and re-pointed the rest to the new signals.",
+        "A conversation re-read at a newer signal prompt version, or a later capture of a conversation that kept "
+        "going, withdrew the proposal evidence it no longer supports and re-pointed the rest to the new signals; "
+        "or evidence kept by its quote gave way to evidence from the same conversation that a stored signal backs.",
     ),
     "memory.evidence_kept": AuditEvent(
         "memory.evidence_kept",
@@ -4689,6 +4690,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A reader removed their unsent answers to an artifact form for one version from the server.",
     ),
+    "artifact.form_response.replay": AuditEvent(
+        "artifact.form_response.replay",
+        "mutation",
+        "A reader sent again a form answer that was already saved under the same ref; nothing new was created.",
+    ),
     "artifact.guest.invite": AuditEvent(
         "artifact.guest.invite",
         "mutation",
@@ -4858,6 +4864,9 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "artifact.watch.create": AuditEvent(
         "artifact.watch.create", "mutation", "A user started watching an artifact through one of their channels."
+    ),
+    "artifact.watch.update": AuditEvent(
+        "artifact.watch.update", "mutation", "A user changed which kinds of change one of their watches delivers."
     ),
     "artifact.watch.delete": AuditEvent(
         "artifact.watch.delete", "mutation", "A user stopped watching an artifact through one of their channels."
