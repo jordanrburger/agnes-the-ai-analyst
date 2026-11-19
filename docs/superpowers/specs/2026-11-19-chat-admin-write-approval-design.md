@@ -14,7 +14,8 @@ not just approve everything." His standing principle applies: operating Agnes
 through your own AI agent is the core value, and restrictions on the agent
 channel must be configurable, not hard-coded. This version is that rework. It
 keeps the server-side mechanics of the first version for the cases that still
-ask a person.
+ask a person. The owner's answers to the rework's open questions, also from
+19 November, are folded in, and all of them are listed in section 10.
 
 ## 1. Summary
 
@@ -46,12 +47,21 @@ A small **fixed deny core** that no policy can open sits below the categories:
 - anything that would let a chat widen its own delegation or this feature's
   settings.
 
-When the conversation has read **outside content** (web fetch or search, a
-connected system, a mailbox), every `allow` becomes `ask` until the context is
-cleared. In v2 an admin can also **delegate** categories to a specific agent
-they own, optionally for a limited time, and narrow their own chat's share.
-The instance policy is the ceiling, and a delegation can only match or narrow
-it.
+Outside content is handled by **where it came from**. Sources an admin marks
+**trusted** do not taint: Agnes's own data and tools, the organization's own
+connectors, and email from the organization's own domains. Reading
+**untrusted** content taints the conversation: the public web, mail from
+other domains, and anything not classified. From then on every `allow`
+becomes `ask`, until the person clicks **I have checked the content** in
+their own browser.
+
+Independently, a **value check** sends a request to the card when it uses a
+value that first appeared in untrusted content: an email address, a host, an
+identifier.
+
+In v2 an admin can also **delegate** categories to a specific agent they own,
+optionally for a limited time, and narrow their own chat's share. The
+instance policy is the ceiling, and a delegation can only match or narrow it.
 
 Enforcement is on the server, at one choke point that every docker chat path
 reaches: the `agnes` CLI through the broker, the `agnes-foundation` tools'
@@ -59,10 +69,20 @@ REST self-calls, and data-app authoring, on the Claude Code and Copilot
 harnesses alike. The agent's own guardrails decide nothing. Kai engine chats
 are out of scope (5.12).
 
-v1 is useful on its own: categories, configurable policy, defaults, the fixed
-core, taint, `allow` with a visible trace, and `ask` through the server card.
-v2 adds per-agent and time-bound delegations, narrowing of one's own chat,
-and undo.
+**v1** contains:
+
+- categories, and the configurable policy with defaults;
+- the fixed deny core and the `ask` floor;
+- trusted-source taint, the value check, and clearing it;
+- `allow` with its visible trace;
+- `ask` through the server card.
+
+**v2** adds:
+
+- agent and time-bound delegations;
+- narrowing one's own chat;
+- undo;
+- unattended `ask`.
 
 ## 2. Background
 
@@ -139,7 +159,10 @@ Goals:
   their own browser session, bound to the exact request.
 - A small fixed core stays closed whatever the configuration, so a chat can
   never widen its own delegation.
-- Outside content read by the conversation turns `allow` into `ask`.
+- Untrusted content read by the conversation turns `allow` into `ask` until
+  the person says they have checked it. A value taken from untrusted content
+  always goes to the card. Trusted sources of the organization do not get in
+  the way.
 - One mechanism covers the CLI, scripts, the foundation tools, data-app
   authoring, and both docker harnesses. The agent's own guardrails are not
   part of enforcement.
@@ -170,8 +193,13 @@ These go into `GLOSSARY.md` in the implementing PR (rule 17).
 - **Delegation** (v2): what one admin gives one target, either their own chat
   or one agent they own. It is per category, optionally time-bound, and never
   above the policy.
-- **Outside content**: anything the conversation read from outside Agnes: a
-  web page, a web search, a connected system's tool, a mailbox.
+- **Trusted source**: a source whose content does not taint a conversation.
+  Agnes's own data and tools always count. The connectors, email domains and
+  web prefixes an admin lists in `chat_admin_trust` count as well.
+- **Untrusted content**: content from any other source, including anything
+  not classified. Reading it **taints** the conversation.
+- **Outside value**: an email address, host or identifier that first appeared
+  in untrusted content the conversation read.
 
 ## 5. Design
 
@@ -315,14 +343,17 @@ member is argued:
    behind `require_human_credential` or `require_own_person_credential`. That
    covers confirming agent-settings proposals, schedule proposals, agent
    questions and exchanges, wallet mandates and finance, standing
-   instructions and agent pause, plus this feature's own decision route. Each
-   was made human-only because an agent must not do it for itself. Approving
-   one's own request is no approval, and money is not admin work. Opening one
+   instructions and agent pause. It also covers this feature's own person
+   decisions: the card's decision route and the **I have checked the
+   content** route. Each was made human-only because an agent must not do it
+   for itself. Approving one's own request is no approval, a chat vouching
+   for content it read is no check, and money is not admin work. Opening one
    of them is a separate, per-route decision, not something a delegation
    setting should do silently.
 4. **No self-escalation.** A chat must never widen its own delegation. That
    means writes to:
-   - this feature's policy (`chat_admin_policy.*`) and delegations;
+   - this feature's policy (`chat_admin_policy.*`), its trust list
+     (`chat_admin_trust.*`) and delegations;
    - the switches it depends on: `chat_admin_writes`, `chat_admin_reads`,
      `chat_broker_admin_reads`;
    - `data_apps.allow_same_origin` (turning it on lets app code act in the
@@ -338,10 +369,11 @@ Not part of admin delegation, so unchanged: `require_admin_all_surface`
 routes stay refused, because the chat's data surface is `stack`, a property
 of the credential and not of admin rights.
 
-**Fixed `ask` floor.** Two things can never be `allow`, whatever the
+**Fixed `ask` floor.** Three things can never be `allow`, whatever the
 configuration:
 
 - any change while the conversation is tainted (5.4);
+- a change that uses an outside value (5.4);
 - a change that widens what the calling chat itself can reach: a grant to a
   group the person belongs to, adding the person to a group, or, in v2,
   widening the calling agent's scope.
@@ -349,7 +381,7 @@ configuration:
 The person can still run these on a card.
 
 **Guard** (`tests/test_chat_admin_categories.py`, a whole-surface sweep). It
-checks five things:
+checks six things:
 
 1. Every admin-gated mutating route resolves to exactly one category or the
    fixed core, so a new admin route fails CI until someone categorizes it.
@@ -357,6 +389,8 @@ checks five things:
 3. Every registered job kind declares `chat_category`.
 4. Every rule matches a live route.
 5. Every `admin_on_refusal` route takes a JSON body.
+6. Every foundation tool declares its content origin (5.4), so a new tool
+   that brings in outside content cannot slip in as Agnes's own.
 
 ### 5.3 Policy storage and evaluation
 
@@ -369,6 +403,11 @@ server settings layout (`app/api/server_config_layout.py`) next to the
 rollout switch, without a new page. It is read live with `switch_value`, and
 changed through the existing `POST /api/admin/server-config` with its
 existing audit.
+
+Whoever may edit server settings today may edit the policy and the trust list
+(5.4). That is any admin, or only super admins while super-admin mode is on.
+No new rule is added. A chat can never edit either: both sections are in the
+fixed core.
 
 Postgres was considered for the policy and rejected. The policy is one value
 per category for the whole instance, which is exactly what config is: it is
@@ -391,7 +430,9 @@ effective(request):
                                                                  #     an agent needs an explicit grant, else deny
   p        = min(ceiling, share)                                 # deny < ask < allow
   if p == deny: DENY(policy, c)
-  if p == allow and (tainted(conversation) or widens_own_reach(request)): p = ask
+  if p == allow and (tainted(conversation)                       # untrusted content read, not cleared
+                     or outside_values(conversation, request)    # value check
+                     or widens_own_reach(request)): p = ask
   return p
 ```
 
@@ -402,37 +443,192 @@ The refusal wording names the reason without suggesting a workaround:
 - `policy`: "Your administrator does not let a chat make `<category>`
   changes. Make the change yourself in the web app."
 
-### 5.4 Outside-content taint
+### 5.4 Outside content: trusted sources, taint and the value check
 
-A conversation that has read outside content may carry injected
-instructions, so its `allow` decisions become `ask`, and the card says why.
-`app/chat/outside_content.py` keeps a Postgres-only mark per conversation:
-`chat_outside_content(session_id, source, first_seen_at, turn_id)`. The
-manager's `clear_context` clears it.
+The owner's question was: "can't we tell where a message came from and work
+with that?" We can. Everything the model reads arrives either as the person's
+own message or as the result of a tool call, and the server can name the
+origin of each. Each origin is classified as trusted or untrusted. Reading
+untrusted content taints the conversation, and values from untrusted content
+are remembered for the value check. Trusted sources of the organization never
+get in the way.
 
-**Sources**, observed on the server wherever possible:
+#### 5.4.1 The trust list
 
-| Source | Where it is observed | Trust |
+The trust list is a live `instance.yaml` section, `chat_admin_trust`, next to
+`chat_admin_policy`:
+
+- It is read on every call through an accessor in `app/instance_config.py`.
+- It is documented in `docs/CONFIGURATION.md`.
+- It is edited in the same server-settings section, with connectors picked
+  from the registered MCP sources.
+- It is in the fixed core: a chat can never edit it.
+
+| Key | Meaning | Default |
 |---|---|---|
-| Connected-system tools (MCP passthrough sources), mailbox and channel-reading tools, `wallet_paid_fetch` | `install_tool_call_audit`'s wrapper, server side, keyed by the token's `chat_session_id` | server |
-| Anthropic server tools (`web_search`, `web_fetch` result blocks in a completion) | the broker's `anthropic_proxy` | server |
-| `WebFetch`, `WebSearch`, Copilot's fetch tool | the manager, as it relays the runner's `tool_call` frames | harness-reported |
-| `Bash` commands reaching a host outside the Agnes allowlist | the manager, using the workspace hook's own host parser on the relayed command | harness-reported, best-effort |
-| A run started by an external trigger (`src/agent_triggers.py`, `untrusted_external_content`) | at session start (relevant for v2 agent runs) | server |
+| `trusted_connectors` | MCP source ids whose tool results are trusted: the organization's own CRM, Jira, Confluence and so on | `[]`: every connector is untrusted until an admin marks it |
+| `mail_connectors` | MCP source ids that return mail. Each message is classified by its sender's domain; the connector as a whole is never trusted | `[]`: mail through an unlisted connector is untrusted |
+| `trusted_email_domains` | sender domains whose mail is trusted | the instance's sign-in domains (`auth.allowed_domain`, `get_allowed_domains()`) |
+| `trusted_web_prefixes` | hosts or host/path prefixes whose pages and repositories are trusted, for example an intranet or `github.com/<org>/` | `[]` |
 
-**Scope:** the mark is sticky for the rest of the conversation until its
-context is cleared, not just the turn. The brief said "the turn", but the
-injected text stays in the model's context. "When the person next writes
-anything, do X" would otherwise turn into an `allow` one turn later. This is
-open question 1.
+Agnes's own data and tools are trusted by construction and need no entry:
 
-**Limits, stated plainly:**
+- foundation tools whose content origin is `agnes`;
+- the `agnes` CLI through the relay, and the stdio `agnes` MCP;
+- the knowledge-repository leg;
+- the person's own messages and uploads.
 
-- The person's own uploads and Agnes's synced tables are not counted. The
-  person chose them, and counting tables would taint nearly every analysis.
-- A script can fetch through an allowlisted host in a way its command text
-  hides. Taint lowers the risk of `allow`, and `allow` stays a trust decision
-  the admin made.
+#### 5.4.2 Classifying what the model reads
+
+Every piece of content the model reads reaches it inside a completion request
+that passes the broker: `anthropic_proxy` for the Claude harness, and the
+OpenAI-compatible leg for Copilot. The broker is the one server-side point
+that sees exactly what the model sees, and sees it before the model can act
+on it.
+
+On each completion request, the observer in `app/chat/outside_content.py`:
+
+1. takes the tool results it has not seen yet in this conversation (tracked
+   by `tool_use_id`, in both request formats);
+2. pairs each with the tool call that produced it;
+3. classifies it by the rules below.
+
+| Tool call | Classification |
+|---|---|
+| A foundation tool (`mcp__agnes-foundation__…`) with content origin `agnes` | trusted |
+| A foundation tool with content origin `web` (`wallet_paid_fetch`, agent-computer browsing) or `exchange` (answers from other people's agents, whose own sources this conversation cannot see) | untrusted |
+| A connector tool (a passthrough tool; its name maps to an MCP source id through the passthrough catalog) | trusted if the source id is in `trusted_connectors`. Results of a `mail_connectors` source are classified per message (next row). Anything else is untrusted |
+| A mail message | trusted only if every sender domain extracted from it (`from`, `sender`, a `From:` header) is in `trusted_email_domains`. If no sender is found, it is untrusted |
+| `WebFetch`, or Copilot's fetch tool | trusted if the URL matches `trusted_web_prefixes`, otherwise untrusted |
+| `WebSearch`, or Anthropic's `web_search` / `web_fetch` server-tool result blocks | untrusted: results aggregate the public web |
+| `Bash` | untrusted if the command names any host other than the local relay (by the workspace hook's own host parser), unless the host matches `trusted_web_prefixes`. Otherwise trusted |
+| The git broker leg | by repository URL against `trusted_web_prefixes` |
+| Agnes's local tools: `Read`, `Write`, `Edit`, `Glob`, `Grep`, `Task`, `Skill`, `TodoWrite`, the plan and question tools, the stdio `agnes` MCP | trusted |
+| Anything else, such as a plugin's own MCP server or an unknown tool | untrusted (fail closed) |
+
+The model boundary misses one case: a `Bash` or `WebFetch` call whose script
+both reads outside content and acts on it in one invocation. The manager
+therefore also classifies the runner's `tool_call` frames for those two
+tools as it relays them, before the call runs, with the same rules.
+
+A foundation tool declares its content origin through the tool decorator
+(`progressive_tool`). The default is `agnes`. The guard (5.2, check 6) fails
+when a tool from an outside-content family is declared `agnes`: fetch,
+computer, exchanges, connector passthrough.
+
+A run started by an external trigger (`src/agent_triggers.py`,
+`untrusted_external_content`) is tainted from its start. This matters for v2
+agent runs.
+
+#### 5.4.3 Taint
+
+Reading untrusted content writes a mark, stored Postgres-only:
+`chat_outside_content(session_id, source_kind, source_label, first_seen_at,
+turn_id, cleared_at, cleared_by_user_id)`.
+
+While an uncleared mark exists, every `allow` becomes `ask`. That lasts for
+the rest of the conversation, not only the turn, because the injected text
+stays in the model's context. Otherwise "after the person's next message, do
+X" would succeed one turn later. Trusted reads never taint.
+
+The conversation shows a banner naming the sources, for example "This
+conversation read content from outside Agnes: a web page on example.com at
+14:02. Changes your administrator allows will wait for you", with the button
+**I have checked the content**.
+
+#### 5.4.4 The value check
+
+Taint asks whether the conversation has read anything untrusted. The value
+check asks whether this request uses something that came from there. It
+applies even when the conversation is not tainted: after the person cleared
+the taint, or when the value came from content read before the clearing.
+
+**What is recorded.** From each untrusted tool result (the first 256 KiB of
+its text), the observer extracts:
+
+- email addresses;
+- hosts, from URLs and from bare host names;
+- identifiers: tokens of 6 to 200 characters made of letters, digits, `_`,
+  `.`, `-`, `:` and `/` that contain at least one non-letter (ids, slugs,
+  `schema.table`, paths);
+- UUIDs.
+
+**Normalization.** Everything is lowercased and URL-decoded once. Then, by
+kind:
+
+- emails: strip `mailto:`, and convert the domain to IDNA (punycode);
+- hosts: IDNA, no trailing dot, no default port, no leading `www.`;
+- identifiers: trim surrounding punctuation and quotes.
+
+**Storage.** Only 8-byte truncated SHA-256 hashes are stored, never the text,
+in `chat_outside_values(session_id, value_hash, kind, source_kind,
+first_seen_at)`. The primary key is `(session_id, value_hash)`. A
+conversation holds at most 20,000 rows. Reaching the cap fails closed: from
+then on, every request in that conversation with any extracted value goes to
+the card.
+
+**Matching.** The evaluation extracts the same kinds of value from the admin
+request: path parameters, query values and JSON string leaves. Free-text
+fields such as names and descriptions are not checked. Each value is
+normalized and its hash looked up. A hit is an **outside value** unless the
+person wrote that value in their own messages in this conversation, because
+then it is the person's own intent. That check is a bounded search of the
+person's messages for at most 50 candidate values.
+
+**On the card**, for example: "These values first appeared in content from
+outside Agnes: `dana@outside.example` (web page, 14:02)". The value shown is
+the request's own; the source and the time come from the record.
+
+**Limits, stated plainly.**
+
+- A paraphrased or re-encoded value evades the check: "dana at outside dot
+  example", base64, a shortened URL, a value split across lines, or a
+  lookalike character that IDNA does not fold.
+- Some values are never recorded: a value the model assembles from pieces,
+  or text read from an image (or a PDF rendered as one).
+- Values shorter than six characters, and free text, are not checked.
+- Content a script reads without passing it to the model is not seen.
+  Call-time taint covers the commands that name a host.
+
+The value check catches the common case, an injected address, link or id
+reused verbatim. It does not stop a determined attacker. That is why the
+sensitive categories default to `ask` and untrusted reads taint.
+
+#### 5.4.5 Clearing
+
+**I have checked the content** is a person decision, like the card. It is
+`POST /api/chat/sessions/{id}/outside-content/clear`, with the same
+requirements as the card's decision route:
+
+- `require_session_token`;
+- the browser user is the conversation's person;
+- a JSON body and an `Origin` check;
+- an audit row, `chat.outside_content.clear`.
+
+What clearing does:
+
+- It clears the taint for everything read up to that moment (`cleared_at`).
+  A later untrusted read taints again.
+- It does not clear the value records. The value check keeps sending to the
+  card any request that uses an outside value, which is exactly when a second
+  look is needed.
+- A chat can never clear it. This is fixed core 3: the route is browser-only,
+  and the broker refuses it before replay.
+- The person clearing the conversation's context (`clear_context`) also
+  clears the taint and the values, because the content leaves the model's
+  context. Automatic compaction does not, because a summary can carry
+  injected text.
+
+**Limits of the source classification**, stated plainly:
+
+- "Agnes's own data" includes synced tables whose rows came from outside, for
+  example a CRM note quoting a customer's email. The owner chose to trust
+  them: counting them would taint nearly every analysis, and the value check
+  does not read them either.
+- `Bash` is classified by the hosts its command names. A script that hides
+  its host can read outside content without tainting, within whatever network
+  egress the sandbox allows.
+- The person's uploads are trusted, because the person chose them.
 
 ### 5.5 The `allow` path
 
@@ -454,15 +650,19 @@ open question 1.
   no identity to open. The buffered request is re-dispatched in-process under
   the single-use owner credential described in 5.7, which also carries
   `acting_agent_id`.
-- **Visible trace.** Every `allow` writes a `chat_admin_changes` row (state
-  `executed` or `failed`, no stored body). It writes
-  `chat.admin_change.run` with `policy=allow` and `category`, and adds
+- **Visible trace** (decision 7). Every `allow` writes a
+  `chat_admin_changes` row (state `executed` or `failed`, no stored body). It
+  writes `chat.admin_change.run` with `policy=allow` and `category`, and adds
   `params.admin_change_id` and `params.chat_session_id` to the domain rows
-  the route writes, through `apply_broker_replay_attribution`. It also emits
-  an `admin_change_done` frame, a compact row in the conversation: "Changed
-  with your admin rights: created data app *Churn explorer* · details". One
-  notification per turn that made such changes ("Your chat made 2 admin
-  changes") links to the person's list of admin changes by their chats.
+  the route writes, through `apply_broker_replay_attribution`. The person
+  sees it in three places:
+  - an `admin_change_done` frame, a compact row in the conversation:
+    "Changed with your admin rights: created data app *Churn explorer* ·
+    details";
+  - one notification per turn that made such changes ("Your chat made 2
+    admin changes");
+  - the person's list of admin changes by their chats, which that
+    notification links to, next to the audit log.
 - **Undo** where the route has an inverse is v2 (5.8).
 
 ### 5.6 Delegations (v2)
@@ -476,6 +676,7 @@ The table `chat_admin_delegations` is Postgres-only:
 | `agent_id` null | an agent the owner owns; managed copies excluded |
 | `categories` jsonb | `{category: allow, ask or deny}`. A missing key means the ceiling for `own_chat` and `deny` for an agent |
 | `expires_at` null | presets of 1 hour, 8 hours, 24 hours or 7 days, or until revoked |
+| `ask_wait_minutes` | how long an agent's `ask` waits for the owner: 5 to 60, default 5. Ignored for `own_chat` |
 | `created_at`, `revoked_at`, `revoked_by_user_id`, `note` | |
 
 A partial unique index allows one active row per `(owner_user_id, target,
@@ -518,8 +719,11 @@ becomes `ask`.
 
 **Unattended `ask`** works asynchronously, the way client-initiated
 backchannel authentication does. The card waits in A's conversation, and a
-notification takes the owner to it from any device. The expiry is open
-question 4.
+notification takes the owner to it from any device. Its expiry is set per
+agent delegation (`ask_wait_minutes`, from 5 up to 60; decision 9), because
+five minutes fits a person at the screen, not an agent working while its
+owner is away. The owner's own chat stays at five minutes
+(`chat.approval_timeout_seconds`).
 
 ### 5.7 The `ask` path: pending record, card and execution
 
@@ -535,14 +739,14 @@ revision (the next free number) and the repository
 | `id`, `chat_session_id`, `user_id`, `turn_id` | |
 | `acting_agent_id` null | v2 |
 | `category`, `policy` | `policy` is `allow` or `ask` |
-| `tainted`, `taint_sources` | why an `allow` became `ask` |
+| `ask_reason` | why it asks: `policy`, `taint` (with the sources), `outside_values` (with the matched values' kinds and sources) or `own_reach` |
 | `initiator`, `tool_name` | `command` for a broker replay, `tool` for a foundation self-call. Derived from the credential (`broker_replay` context or the foundation OAuth client), never from a header the sandbox sets. `tool_name` comes from a server-set header that `_self_call_client` adds from a contextvar set in `install_tool_call_audit` |
 | `method`, `path`, `route_template`, `content_type` | |
 | `request_digest` | `sha256:` over canonical `{method, path, raw_query, content_type, body_sha256}` (`digest_of` style) |
 | `request_encrypted` | `ask` only: `secrets_vault.encrypt_secret` of `{raw_query, body_b64}`, nulled at the terminal state |
 | `preview` jsonb | the server-rendered summary, secrets masked |
 | `state`, `state_reason` | `pending`, `approved`, `executed`, `failed`, `declined`, `expired` |
-| `created_at`, `expires_at` | `expires_at` is creation plus `chat.approval_timeout_seconds` (5 minutes) |
+| `created_at`, `expires_at` | `expires_at` is creation plus `chat.approval_timeout_seconds` (5 minutes), or the agent delegation's `ask_wait_minutes` in v2 |
 | `decided_at`, `decided_by_user_id` | |
 | `execution_jti`, `execution_started_at`, `executed_at` | |
 | `result_status`, `result_content_type`, `result_encrypted` | `ask` only, capped at 1 MiB, purged an hour after the terminal state |
@@ -586,11 +790,12 @@ with no model text:
 ```text
 ┌ Your chat asks to make an admin change ─────────────────────────────┐
 │ Move the agent "Pipeline watcher" to Dana Novak (dana@…).           │  ← describe(), names resolved on the server
-│ Category: ownership transfers. Your administrator asks for          │  ← category and why it asks
+│ Category: ownership transfers. Your administrator asks for          │  ← category and why it asks (ask_reason)
 │ confirmation for this kind of change.                               │
-│ ⚠ This conversation read content from outside Agnes: a web page,    │  ← taint warning (decision 4)
-│   the CRM connector. Changes are asked for until its context is     │
-│   cleared.                                                          │
+│ ⚠ dana@outside.example first appeared in content from outside       │  ← value check (5.4.4)
+│   Agnes (web page, 14:02).                                          │
+│ ⚠ This conversation read content from outside Agnes: a web page on  │  ← taint warning, until the person clears it
+│   example.com.                                                      │
 │ Asked by: the chat's admin_agents_transfer tool · Expires 14:05     │
 │ POST /api/admin/agents/…/transfer-ownership                         │
 │ ▸ Request body (1 field, 0 hidden)   ▸ Technical details (digest)   │
@@ -709,7 +914,8 @@ applies. Routes without an inverse show "No undo: open it in Admin".
 
 | Threat | Containment |
 |---|---|
-| Injected content drives an admin write from a script | Every chat request passes the server choke point. Routine work runs only within the admin's configured categories, and outside content turns it into `ask` |
+| Injected content drives an admin write from a script | Every chat request passes the server choke point. Routine work runs only within the admin's configured categories. Untrusted content turns it into `ask` until the person has checked it, and an outside value always goes to the card |
+| The chat vouches for its own content | Clearing the taint is a browser-only person decision (fixed core 3). The trust list is in fixed core 4 |
 | Silent drift through many small `allow`s | A visible trace: a row in the conversation, a per-turn notification, the list, full audit |
 | Self-escalation | Fixed core 4, the `ask` floor for widening the chat's own reach, and delegations editable only from the owner's browser |
 | The card misdescribes the change | Rendered on the server from the held bytes, names resolved on the server, no model text |
@@ -721,12 +927,15 @@ applies. Routes without an inverse show "No undo: open it in Admin".
 
 **Audit** (new `src/audit_events.py` actions):
 
-- `chat.admin_change.run`: params `policy`, `category`, `status`, `tainted`,
-  `session_id`, `request_id`, `initiator`, `tool`, and `acting_agent_id` in
-  v2.
+- `chat.admin_change.run`: params `policy`, `category`, `status`,
+  `ask_reason`, `session_id`, `request_id`, `initiator`, `tool`, and
+  `acting_agent_id` in v2.
 - `chat.admin_change.request` (`ask` held), `approve`, `decline`, `expire`.
 - `chat.admin_change.refuse`: params `fixed:<reason>`, `policy:<category>`,
   `rate_limited`, `body_not_holdable`.
+- `chat.outside_content.taint`, once per conversation and source: the source
+  kind and label, never content.
+- `chat.outside_content.clear`.
 - `chat.admin_delegation.create`, `update`, `revoke`, `expire` (v2).
 
 The route's own rows carry `client_kind` `broker`, `broker_session_id` and
@@ -738,10 +947,15 @@ writes its own row; the wait route is `READ_SELF_AUDITING`; the lists are
 
 - **Read-then-leak is unchanged.** Reads are not delegated or held.
 - **`allow` is trust.** An admin who sets `authority_graph` to `allow` lets a
-  chat change grants without asking. Taint, the self-reach floor and the
-  visible trace reduce the risk; they do not remove it. The defaults keep
-  every sensitive category at `ask`.
-- **Taint is best-effort** for harness-reported sources (5.4).
+  chat change grants without asking. Taint, the value check, the self-reach
+  floor and the visible trace reduce the risk; they do not remove it. The
+  defaults keep every sensitive category at `ask`.
+- **A trusted source can still carry injected text.** A CRM note or a Jira
+  comment written from an outsider's email is trusted once the admin trusts
+  the connector. The trust list is the admin's statement about whose content
+  is safe enough for `allow`.
+- **The value check evades easily** (5.4.4), and the source classification
+  of `Bash` is best-effort (5.4.5).
 - **A first run of an `admin_on_refusal` route may have side effects.** It
   runs once with the gate closed, so a handler that writes before its access
   check leaves a partial write, as for any non-admin today.
@@ -758,8 +972,11 @@ admin write with no card. To join:
 2. Accept Kai's surface in the eligibility rule.
 3. Pass the `admin_change_*` frames through `kai_engine_provider`.
 
-Categories, policy, delegations, taint (Kai's connector tools go through the
-same MCP wrapper), the card and the audit stay unchanged.
+4. Feed Kai's completions to the outside-content observer. Kai's model calls
+   go through the `llm` ticket on the same broker leg.
+
+Categories, policy, delegations, the trust list, the card and the audit stay
+unchanged.
 
 ## 6. Rollout
 
@@ -783,7 +1000,10 @@ same MCP wrapper), the card and the audit stay unchanged.
   (`purpose="config"`, defaults from the table, live, editable), in a "Chat
   admin rights" section of the server settings layout. They are themselves
   in the fixed core for chats.
-- **No new environment variables or other settings.** The `ask` expiry reuses
+- **Trust list:** the `chat_admin_trust` section (5.4.1), in the same
+  settings section, with the defaults from that table. It is also in the
+  fixed core for chats.
+- **No environment variables.** The `ask` expiry reuses
   `chat.approval_timeout_seconds`, and the limits are constants.
 - **v2 is not behind a second rollout switch.** Delegations only narrow or
   extend within the ceiling, and they need a person to create them in the
@@ -792,24 +1012,29 @@ same MCP wrapper), the card and the audit stay unchanged.
   - A new ADR, `docs/adr/0019-chat-admin-delegation.md` (the next free
     number), and an amended ADR 0012 consequence.
   - `docs/RBAC.md#admin-rights-in-a-chat`: categories, the fixed core,
-    evaluation, taint, delegations.
+    evaluation, trusted sources, taint, the value check, delegations.
   - `docs/cloud-chat.md` → *Security model*: server policy versus the
     runner's gate, and the broker paragraph.
   - `docs/feature-flags.md`: the new rows, and the `chat_broker_admin_reads`
     row's "Admin MUTATIONS are always refused" corrected.
-  - `docs/CONFIGURATION.md`: the `chat_admin_policy` section.
+  - `docs/CONFIGURATION.md`: the `chat_admin_policy` and `chat_admin_trust`
+    sections.
   - `docs/api-reference.md`: the new routes.
   - `docs/agents.md`: agent delegations (v2).
   - No C4 change.
-- **User docs:** `app/user_docs/admin-access.md` covers what your chat may do
-  with your admin rights, the categories, the card, the trace, and what never
-  works. A new section covers delegating to an agent (v2).
+- **User docs:** `app/user_docs/admin-access.md` covers:
+  - what your chat may do with your admin rights, and the categories;
+  - the card, the trace, and what never works;
+  - which sources count as trusted, what the outside-content banner means,
+    and what **I have checked the content** does.
+
+  A new section covers delegating to an agent (v2).
 - **Glossary:** the terms in section 4.
 - **Changelog:** `changelog.d/teag-2262-chat-admin-delegation.md` under
   "Added", naming the switch and the defaults.
 - **Surfaces:** `tests/snapshots/openapi.json` and the triple-surface test.
-  The decision route and delegation create/update are `_EXEMPT` as
-  browser-only. The wait route maps to `agnes chat admin-change wait` and
+  The decision route, the clearing route and delegation create/update are
+  `_EXEMPT` as browser-only. The wait route maps to `agnes chat admin-change wait` and
   `admin_change_wait`. Delegation list and revoke map to `agnes admin
   delegations list|revoke` and matching read-only and revoke tools, because
   revoking is safe from anywhere.
@@ -821,7 +1046,7 @@ same MCP wrapper), the card and the audit stay unchanged.
 | Option | Verdict |
 |---|---|
 | M1. Approve every admin write (the 19 November version) | Rejected by the owner as too closed. Approval fatigue makes the click meaningless, and an agent working unattended cannot be served |
-| **M2. Delegation by category with `allow` / `ask` / `deny`, a fixed core, taint, and server enforcement (this design)** | Recommended |
+| **M2. Delegation by category with `allow` / `ask` / `deny`, a fixed core, trusted-source taint with a value check, and server enforcement (this design)** | Chosen |
 | M3. A policy per route | Too fine to configure; an admin thinks in kinds of work. Kept internally as the route-to-category table, and could later allow per-route overrides |
 | M4. The agent as its own standing admin account (a service account in the Admin group) | Rejected. It is standing authority with no person behind each act, it does not narrow by category, it does not end when the person stops being an admin, and it cannot be tainted. Its good part, a separate identity in audit, is kept as the chat session and `acting_agent_id` |
 | M5. Time-bound full admin on request (just-in-time elevation only) | Too broad as the only mechanism, because eight hours of full admin is more than any category set. Adopted as the optional expiry of a delegation |
@@ -855,6 +1080,42 @@ same MCP wrapper), the card and the audit stay unchanged.
   gives the single middleware choke point. The in-sandbox card and hook are
   conveniences, not boundaries (2.2).
 
+**Outside content: from a blanket taint to sources and values, and where it
+should go next.**
+
+| Option | Verdict |
+|---|---|
+| T1. Taint on any outside read | Rejected by the owner. The organization's own CRM, Jira and mail would turn every `allow` into `ask`, which defeats delegation |
+| **T2. Trusted sources plus a value check (5.4)** | Chosen for v1. It works with today's chat runtime: one observer at the broker's model leg, one classification table, two small Postgres tables |
+| T3. Capability and information-flow control: **CaMeL** (Google DeepMind and ETH Zurich, arXiv 2503.18813) and **FIDES** (Microsoft, arXiv 2505.23643) | The future direction |
+
+How the two papers relate to T2:
+
+- **CaMeL** splits the agent into a privileged planner that sees only the
+  person's request and writes the plan as code, and a quarantined model that
+  reads untrusted data but cannot call tools. Every value carries its
+  provenance, and policies run at each tool call: "this address came from an
+  untrusted email, so sending to it needs approval". It solved 77% of
+  AgentDojo tasks with provable security, against 84% for the undefended
+  agent.
+- **FIDES** applies information-flow control with typed confidentiality and
+  integrity labels that propagate through the agent's steps. A policy checks
+  the labels at each action.
+
+Both enforce, at the point of action, exactly what T2 approximates: whether
+this value or this decision depends on untrusted input. T2's value check is a
+coarse, evadable stand-in for CaMeL's provenance-tagged values, and its taint
+is a one-bit version of FIDES's labels.
+
+They are not v1 because both need a different chat runtime. The planner and
+quarantine split, or label propagation through every step, replaces the
+Claude Code and Copilot harnesses' single loop over tools, Bash and scripts.
+A script in the sandbox has no labels at all. Agnes would have to own the
+agent loop and its interpreter, and accept the task-success cost. T2 keeps
+the server-side contract that a later runtime with real provenance can feed
+more precisely: the trust list, the categories, the card, and the person's
+decision.
+
 **The `ask` mechanism** (unchanged from the first version):
 
 - **A. Hold the exact request on the server and replay it on approval:**
@@ -886,98 +1147,142 @@ v1 basic coverage (new feature):
 3. **Configured `deny`:** a category set to `deny` gives `403` with the policy
    wording and no record. Flipping it back takes effect on the next request,
    without a restart.
-4. **Taint:** after a connector tool call in the conversation, a `data_apps`
-   request is held with the warning. After the context is cleared, it runs at
-   once.
+4. **Trusted and untrusted sources:** after a tool call to a connector listed
+   in `trusted_connectors`, a `data_apps` request runs at once. After an
+   untrusted web read (a completion through the broker carrying a `WebFetch`
+   result), the same request is held with the taint warning. After the
+   person clears it from the browser, it runs at once again.
+5. **Value check:** in a conversation the person has cleared, a request whose
+   body carries an email address that appeared in an earlier untrusted web
+   result goes to the card naming it. The same address typed by the person in
+   their own message does not.
 
 Security and adversarial properties (exception 2):
 
-5. **The fixed core holds with every category set to `allow`:** PAT minting,
-   a `require_human_credential` route, a `chat_admin_policy` patch to server
-   config, and a transcript-access route with super-admin mode on are all
-   refused, with no card.
-6. **Self-reach floor:** with `authority_graph=allow`, a grant to a group the
+6. **The fixed core holds with every category set to `allow`.** These are all
+   refused, with no card:
+   - PAT minting;
+   - a `require_human_credential` route;
+   - a `chat_admin_policy` or `chat_admin_trust` patch to server config;
+   - a transcript-access route with super-admin mode on.
+7. **Self-reach floor:** with `authority_graph=allow`, a grant to a group the
    person is in gives a card, not a change.
-7. **The decision route** refuses the chat credential, a foundation token, a
-   PAT and another person's browser (403, 403, 403, 404). A digest mismatch
-   gives `409`. A reused or altered replay credential is refused, and so is
-   a token carrying `admin_change` outside the verified request.
-8. **`refuse_agent_surface_credential`** lets through only a request carrying
-   the middleware's verified mark.
-9. **Not eligible** means today's 403 and no record: switch off,
-   same-origin on, a non-admin, a co-session, a scoped agent without a
-   delegation.
+8. **The decision route and the clearing route** refuse the chat credential,
+   a foundation token, a PAT and another person's browser (403, 403, 403,
+   404). A digest mismatch gives `409`. A reused or altered replay credential
+   is refused, and so is a token carrying `admin_change` outside the verified
+   request.
+9. **An unclassified tool taints** (fail closed). So does a mail message
+   whose sender is outside `trusted_email_domains`, or which has no sender.
+10. **`refuse_agent_surface_credential`** lets through only a request carrying
+    the middleware's verified mark.
+11. **Not eligible** means today's 403 and no record: switch off,
+    same-origin on, a non-admin, a co-session, a scoped agent without a
+    delegation.
 
 Concurrency (exception 3):
 
-10. Two concurrent `run` decisions run the request once.
+12. Two concurrent `run` decisions run the request once.
+
+Non-obvious logic (exception 3):
+
+13. Value extraction and normalization: an email with a mixed-case IDN
+    domain, a URL host with port and trailing dot, and a `schema.table`
+    identifier each match their request-side form.
 
 Guards (exception 5):
 
-11. `tests/test_chat_admin_categories.py`: the five checks in 5.2.
+14. `tests/test_chat_admin_categories.py`: the six checks in 5.2.
 
 v2:
 
-12. A delegation is clamped to the ceiling.
-13. An agent without a delegation gets no admin rights. An expired or revoked
+15. A delegation is clamped to the ceiling.
+16. An agent without a delegation gets no admin rights. An expired or revoked
     delegation, or an owner who is no longer an admin, makes it inert
     immediately.
-14. Creating or widening a delegation from a chat credential is refused.
-15. Undo of an `allow` runs the inverse from the browser.
+17. Creating or widening a delegation from a chat credential is refused.
+18. An agent delegation's `ask` waits its `ask_wait_minutes`, and the
+    owner's own chat waits five minutes.
+19. Undo of an `allow` runs the inverse from the browser.
 
 Migrations are covered by the existing migration tests. There are no copy or
 markup assertions. Live proof uses `verify-agnes-app` in a real docker chat on
-both harnesses: an `allow` (data app), an `ask` (transfer), taint after a web
-fetch, a `curl` from `Bash`, decline and expiry, and phone width.
+both harnesses:
+
+- an `allow` (data app);
+- an `ask` (transfer);
+- a trusted connector read with no taint;
+- taint after a web fetch, and clearing it;
+- an outside email reused in a request;
+- a `curl` from `Bash`;
+- decline and expiry;
+- phone width.
 
 ## 9. Phasing and tasks
 
 Sizes: S is up to half a day, M one to two days, L three to four days.
 
-**v1: useful alone.** An admin's own chat does routine admin work at once,
-asks for sensitive work on a server card, refuses what the admin set to
-`deny`, and never touches the fixed core.
+**v1: useful alone.** v1 contains:
+
+- categories, and the configurable policy with its defaults;
+- the fixed deny core and the `ask` floor;
+- trusted-source taint, the value check, and clearing;
+- `allow` with its visible trace;
+- `ask` through the server card.
+
+With that, an admin's own chat does routine admin work at once and reads the
+organization's own sources freely. Sensitive work, work after untrusted
+reads, and work with outside values wait on a server card. It refuses what
+the admin set to `deny`, and it never touches the fixed core.
 
 | # | Task | Main files | Size |
 |---|---|---|---|
 | 1 | Categories, route rules, job-kind categories, fixed-core detection, guard | `src/chat_admin_categories.py`, `app/auth/admin_routes.py`, `app/worker/registry.py`, guard test | L |
-| 2 | Policy switches, settings section, same-origin lock, protected-section refusal in the config service | `app/switches.py`, `app/api/server_config_layout.py`, `app/api/admin.py` | S |
-| 3 | Migration and repository for `chat_admin_changes` and `chat_outside_content` | `migrations/versions/…`, `src/repositories/chat_admin_changes_pg.py` | M |
+| 2 | Policy switches, the `chat_admin_trust` section and accessor, settings section, same-origin lock, protected-section refusal in the config service | `app/switches.py`, `app/instance_config.py`, `app/api/server_config_layout.py`, `app/api/admin.py` | M |
+| 3 | Migration and repositories: `chat_admin_changes`, `chat_outside_content`, `chat_outside_values` | `migrations/versions/…`, `src/repositories/chat_admin_changes_pg.py`, `src/repositories/chat_outside_content_pg.py` | M |
 | 4 | Withheld-admin box | `app/auth/admin_gate.py`, `app/auth/access.py`, `app/auth/elevation.py` | S |
-| 5 | Taint sources and the clear-context reset | `app/chat/outside_content.py`, `app/api/mcp/tools_generator.py`, `app/api/broker.py` (`anthropic_proxy`), `app/chat/manager.py` | M |
-| 6 | Middleware: eligibility, evaluation, `allow` in place and retry, `ask` hold, replay verification; mark consumers (resolver, `refuse_agent_surface_credential`, `require_person_ok`) | `app/middleware/chat_admin_change.py`, `app/main.py`, `app/auth/pat_resolver.py`, `app/auth/dependencies.py`, `app/auth/critical_actions.py` | L |
-| 7 | Broker: admin-route writes on `main` replayed closed | `app/api/broker.py` | S |
-| 8 | Decide-and-execute service: replay, reaper, expiry sweep, wake, notifications | `app/chat/admin_changes.py` | L |
-| 9 | API routes, audit catalog and posture, OpenAPI, API reference | `app/api/chat_admin_changes.py`, `src/audit_events.py`, `src/audit_posture.py` | M |
-| 10 | Manager frames (card, done row), control delivery, attach replay, auto-allow of the in-sandbox tool card | `app/chat/frames.py`, `app/chat/manager.py` | M |
-| 11 | Web: card, done row, list of admin changes | `web/src/features/chat/…` | M |
-| 12 | Clients: CLI wait, tool wait transport, `admin_change_wait`, tool listing | `cli/client.py`, `app/api/mcp/…` | M |
-| 13 | Docs, user docs, glossary, ADR, changelog | section 6 | M |
-| 14 | Tests 1–11 and live verification | section 8 | M |
+| 5 | Source classification: the classification table, the content origin on foundation tools, connector and mail classification, web prefixes | `app/chat/outside_content.py`, `app/api/mcp/foundation_tools.py` (decorator), `app/api/mcp/tools_generator.py` | M |
+| 6 | Model-boundary observer (Anthropic and OpenAI-compatible request formats, new tool results by `tool_use_id`), call-time classification of `Bash` and `WebFetch` frames, taint marks, trigger-origin taint | `app/api/broker.py` (model legs), `app/chat/manager.py`, `app/chat/outside_content.py` | L |
+| 7 | Value check: extraction and normalization on both sides, hashed storage with the cap, lookup, the person's-own-message exemption | `app/chat/outside_values.py` | M |
+| 8 | Clearing route and banner state; the context-clear reset | `app/api/chat_outside_content.py`, `app/chat/manager.py` | S |
+| 9 | Middleware: eligibility, evaluation (policy, taint, values, floor), `allow` in place and retry, `ask` hold, replay verification; mark consumers (resolver, `refuse_agent_surface_credential`, `require_person_ok`) | `app/middleware/chat_admin_change.py`, `app/main.py`, `app/auth/pat_resolver.py`, `app/auth/dependencies.py`, `app/auth/critical_actions.py` | L |
+| 10 | Broker: admin-route writes on `main` replayed closed | `app/api/broker.py` | S |
+| 11 | Decide-and-execute service: replay, reaper, expiry sweep, wake, notifications | `app/chat/admin_changes.py` | L |
+| 12 | API routes, audit catalog and posture, OpenAPI, API reference | `app/api/chat_admin_changes.py`, `src/audit_events.py`, `src/audit_posture.py` | M |
+| 13 | Manager frames (card, done row), control delivery, attach replay, auto-allow of the in-sandbox tool card, per-turn notification | `app/chat/frames.py`, `app/chat/manager.py` | M |
+| 14 | Web: card, done row, outside-content banner with **I have checked the content**, the list of admin changes | `web/src/features/chat/…` | M |
+| 15 | Clients: CLI wait, tool wait transport, `admin_change_wait`, tool listing | `cli/client.py`, `app/api/mcp/…` | M |
+| 16 | Docs, user docs, glossary, ADR, changelog | section 6 | M |
+| 17 | Tests 1–14 and live verification | section 8 | M |
 
-That is about three weeks for one developer, or about 1.5 weeks with tasks
-4–12 in parallel after 1–3.
+That is about four weeks for one developer, a week more than before because
+of the source and value work (tasks 5–8). With tasks 4–15 in parallel after
+1–3, it is about two weeks.
 
-**v2: delegation to agents.**
+**v2: delegation to agents.** v2 contains agent and time-bound delegations,
+narrowing one's own chat, undo, and unattended `ask`.
 
 | # | Task | Size |
 |---|---|---|
-| 15 | `chat_admin_delegations` migration, repository and API (browser-only create and update; revoke from anywhere), audit | M |
-| 16 | Evaluation with delegations; owner-driven agent sessions eligible; `AgentPrincipal` re-dispatch under the owner credential with `acting_agent_id` | L |
-| 17 | Admin "Delegations" view, agent-page section, narrowing of one's own chat in settings | M |
-| 18 | Undo builders for routes with an inverse | M |
-| 19 | Unattended `ask`: notification wording and deep links for agent runs | S |
-| 20 | Tests 12–15 | M |
+| 18 | `chat_admin_delegations` migration, repository and API (browser-only create and update; revoke from anywhere; `ask_wait_minutes`), audit | M |
+| 19 | Evaluation with delegations; owner-driven agent sessions eligible; `AgentPrincipal` re-dispatch under the owner credential with `acting_agent_id` | L |
+| 20 | Admin "Delegations" view, agent-page section, narrowing of one's own chat in settings | M |
+| 21 | Undo builders for routes with an inverse | M |
+| 22 | Unattended `ask`: per-delegation expiry, notification wording and deep links for agent runs | S |
+| 23 | Tests 15–19 | M |
 
 That is about two weeks.
 
-## 10. Decisions and open questions
+## 10. Decisions
 
-**Still valid from 19 November 2026:**
+All questions are answered. These bind the build.
 
-1. `ask` expires after five minutes (`chat.approval_timeout_seconds`).
-2. The card shows the outside-content warning. It now also turns `allow` into
-   `ask` (5.4).
+**From 19 November 2026, still valid:**
+
+1. `ask` in a person's own chat expires after five minutes
+   (`chat.approval_timeout_seconds`).
+2. The card shows the outside-content warning. Untrusted content also turns
+   `allow` into `ask` (5.4).
 3. `chat_admin_writes` refuses to turn on while `data_apps.allow_same_origin`
    is on, and a request arriving while both are on is refused. The
    same-origin key is also in the fixed core.
@@ -985,41 +1290,29 @@ That is about two weeks.
 5. Ownership transfers are in v1, as a category that defaults to `ask`
    (instead of never).
 
-**Superseded by the rework:**
+**Superseded by the delegation rework:**
 
 - The confirmed `never` list (old decision 1) is replaced by categories that
   default to `ask`, plus the fixed core.
 - "Hold every other admin write" (old decision 2) is replaced by routine
   categories that default to `allow`.
 
-**Open questions** (each with a recommendation):
+**Owner's answers on the delegation design (19 November 2026):**
 
-1. **Taint scope.**
-   - (a) The turn, as briefed.
-   - (b) The rest of the conversation until its context is cleared.
-
-   Recommend (b). Injected text stays in the model's context, and a
-   turn-scoped taint is bypassed by "do it after the person's next message".
-2. **How visible `allow` is.**
-   - (a) A notification per change.
-   - (b) A row in the conversation, one notification per turn that made
-     changes, and the list.
-   - (c) A row in the conversation plus a daily digest.
-
-   Recommend (b). The person sees each change where it happened without being
-   flooded.
-3. **Who edits the instance policy.**
-   - (a) Whoever may edit server settings today: any admin, or only super
-     admins while super-admin mode is on.
-   - (b) Super admins only, always.
-
-   Recommend (a): no new rule. The policy is never editable from a chat
-   either way.
-4. **(v2) `ask` expiry for unattended agent runs.**
-   - (a) The same five minutes.
-   - (b) Per delegation, up to 60 minutes, for agent delegations only.
-   - (c) Until the run's own deadline.
-
-   Recommend (b). Five minutes fits a person at the screen, not an agent
-   working while its owner is away. The owner's own chat stays at five
-   minutes.
+6. **Outside content is handled by trusted sources plus a value check, not a
+   blanket taint** (5.4).
+   - Sources an admin marks trusted do not taint: Agnes's own data and tools,
+     the organization's own connectors, and mail from the organization's own
+     domains.
+   - Untrusted content means the public web, mail from other domains, and
+     anything not classified. Reading it taints the conversation until the
+     person clears it from their browser.
+   - Independently, a value that first appeared in untrusted content sends
+     the request to the card.
+   - CaMeL and FIDES are the future direction (section 7).
+7. **`allow` is visible** as a row in the conversation, one notification per
+   turn that made changes, the list of admin changes, and the audit (5.5).
+8. **Whoever edits server settings today edits the policy and the trust
+   list.** A chat never can (5.3).
+9. **(v2) Unattended `ask` waits up to 60 minutes per agent delegation**
+   (`ask_wait_minutes`). The person's own chat stays at five minutes (5.6).
