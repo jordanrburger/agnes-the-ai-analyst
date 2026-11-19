@@ -484,6 +484,11 @@ POSTURE: dict[str, str] = {
     "DELETE /api/admin/group-sources/okta/bindings/{user_id}": "group_source.binding_unlink",
     "PUT /api/admin/group-sources/okta/state": "group_source.state_change",
     "PUT /api/admin/directory/sources/{source}": "directory.import",
+    "DELETE /api/admin/directory/sources/{source}": "directory.source_remove",
+    "PUT /api/directory/me/job-description": "directory.job_description_update",
+    "POST /api/directory/corrections": "directory.correction_report",
+    "POST /api/admin/directory/corrections/{correction_id}/decide": "directory.correction_decide",
+    "POST /api/admin/directory/sync/run": "directory.sync_run",
     "POST /api/admin/group-sources/okta/key": "group_source.key_rotate",
     "POST /api/admin/group-sources/okta/test": "group_source.test",
     "PUT /api/admin/group-sources/okta/config": "group_source.config_update",
@@ -1581,6 +1586,13 @@ POSTURE: dict[str, str] = {
     "PUT /api/admin/kai/e2b-key": "kai.e2b_key.set",
     "DELETE /api/admin/kai/e2b-key": "kai.e2b_key.clear",
     "PUT /api/admin/kai/e2b-domain": "instance_config.update",
+    "POST /api/v1/help-records": "help_record.record",
+    "POST /api/v1/help-records/{record_id}/decide": "help_record.decide",
+    "POST /api/directory/me/capabilities": "capability.declare",
+    "PUT /api/directory/me/capabilities/{capability_id}": "capability.update",
+    "DELETE /api/directory/me/capabilities/{capability_id}": "capability.retire",
+    "POST /api/v1/capability-evidence/{evidence_key}/confirm": "capability_evidence.confirm",
+    "POST /api/v1/capability-evidence/{evidence_key}/decline": "capability_evidence.decline",
 }
 
 
@@ -1978,6 +1990,13 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/directory/sources": "directory.sources_read",
     "GET /api/directory/person": "directory.person_read",
     "GET /api/directory/unit": "directory.unit_read",
+    "GET /api/directory/people": "directory.people_read",
+    "GET /api/directory/units": "directory.units_read",
+    "GET /api/directory/reporting-lines": "directory.reporting_lines_read",
+    "GET /api/directory/me/job-description": "directory.job_description_read",
+    "GET /api/admin/directory/corrections": "directory.corrections_read",
+    "GET /api/admin/directory/orphans": "directory.orphans_read",
+    "GET /api/admin/directory/sync": "directory.sync_status_read",
     "GET /api/admin/group-sources/okta/bindings": "group_source.bindings_read",
     "GET /api/admin/group-sources/entra": "group_source.read",
     "GET /api/admin/group-sources/google": "group_source.read",
@@ -3022,6 +3041,10 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/telemetry/worker-load": "telemetry.worker_load.read",
     "GET /api/me/telemetry": "exempt:self",
     "GET /{full_path:path}": "exempt:ui_support",
+    "GET /api/v1/help-records": "help_record.list_read",
+    "GET /api/directory/capabilities": "capability.list_read",
+    "GET /api/directory/me/capabilities": "capability.mine_read",
+    "GET /api/v1/capability-evidence/{evidence_key}": "capability_evidence.read",
 }
 
 
@@ -3419,6 +3442,7 @@ JOB_POSTURE: dict[str, str] = {
     "push-deliver": "job.run",
     "push-maintenance": "job.run",
     "knowledge-repository-relabel-sweep": "job.run",
+    "capability-evidence": "job.run",
     "knowledge-repository-share-writeback": "job.run",
 }
 
@@ -3660,6 +3684,17 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "documentation_get": "exempt:static",  # GET /api/documentation/{slug}
     "directory_person": "directory.person_read",
     "directory_unit": "directory.unit_read",
+    "admin_directory_sync_status": "directory.sync_status_read",
+    "admin_directory_sync_run": "directory.sync_run",
+    "directory_search": "directory.people_read",
+    "directory_units": "directory.units_read",
+    "directory_reporting_lines": "directory.reporting_lines_read",
+    "directory_job_description": "directory.job_description_read",
+    "directory_job_description_set": "directory.job_description_update",
+    "directory_correction_report": "directory.correction_report",
+    "admin_directory_corrections": "directory.corrections_read",
+    "admin_directory_correction_decide": "directory.correction_decide",
+    "admin_directory_orphans": "directory.orphans_read",
     "tool_docs": "exempt:static",  # reads TOOL_DOCS in-process, no self-call
     "list_contributed_skills": "exempt:ui_support",
     "contribute_skill": "contributed_skill.create",
@@ -4056,6 +4091,13 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "collaborative_session_get": "collaborative_session.read",
     "collaborative_session_guard_rails_get": "exempt:self",
     "collaborative_session_questions": "collaborative_session.questions_read",
+    "record_help": "help_record.record",
+    "help_records_list": "help_record.list_read",
+    "help_record_decide": "help_record.decide",
+    "find_capability": "capability.list_read",
+    "capabilities_list": "capability.mine_read",
+    "capability_declare": "capability.declare",
+    "capability_confirm": "capability_evidence.confirm",
 }
 
 # Slack (`/agnes`, `/agnes-new`, `/agnes-status`) and Telegram (`/start`,
