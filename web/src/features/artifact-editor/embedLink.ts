@@ -4,7 +4,7 @@ import type { Node as PmNode } from '@tiptap/pm/model'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { Lexer } from 'marked'
-import { EMBED_CHIP_STYLE } from './editorStyle'
+import { EMBED_CHIP_SELECTED_STYLE, EMBED_CHIP_STYLE } from './editorStyle'
 import { ESCAPE_MARK } from './resizableImage'
 
 export const EMBED_SUFFIX = '{embed}'
@@ -15,27 +15,54 @@ const LINK_RULES = [
 ]
 let checking = false
 
-function chip(): HTMLElement {
+function chip(selected: boolean): HTMLElement {
   const el = document.createElement('span')
   el.contentEditable = 'false'
-  el.textContent = 'embed'
+  el.textContent = 'EMBED'
   el.title = 'Shown as an embed'
-  el.style.cssText = EMBED_CHIP_STYLE
+  el.dataset.selected = String(selected)
+  el.style.cssText = selected ? EMBED_CHIP_SELECTED_STYLE : EMBED_CHIP_STYLE
   return el
 }
 
-function chips(doc: PmNode): DecorationSet {
-  const found: Decoration[] = []
+interface EmbedRange {
+  start: number
+  end: number
+}
+
+function embedRanges(doc: PmNode): EmbedRange[] {
+  const found: EmbedRange[] = []
+  let start = 0
   doc.descendants((node, pos) => {
     if (!node.isText) return
     const mark = node.marks.find((m) => m.type.name === 'link' && m.attrs.embed === true)
     if (!mark) return
+    const before = doc.resolve(pos).nodeBefore
+    if (!before || !mark.isInSet(before.marks)) start = pos
     const end = pos + node.nodeSize
     const next = doc.resolve(end).nodeAfter
     if (next && mark.isInSet(next.marks)) return
-    found.push(Decoration.widget(end, chip, { side: -1, key: 'embed-chip', marks: [] }))
+    found.push({ start, end })
   })
-  return DecorationSet.create(doc, found)
+  return found
+}
+
+function touches(range: EmbedRange, from: number, to: number): boolean {
+  return from <= range.end && to >= range.start
+}
+
+function chips(doc: PmNode, ranges: EmbedRange[], from: number, to: number): DecorationSet {
+  return DecorationSet.create(
+    doc,
+    ranges.map((range) => {
+      const selected = touches(range, from, to)
+      return Decoration.widget(range.end, () => chip(selected), {
+        side: -1,
+        key: selected ? 'embed-chip-selected' : 'embed-chip',
+        marks: [],
+      })
+    }),
+  )
 }
 
 const chipKey = new PluginKey<DecorationSet>('embedLinkChips')
@@ -93,14 +120,21 @@ export const EmbedLink = Link.extend({
   },
 
   addProseMirrorPlugins() {
-    let cache: { doc: PmNode; set: DecorationSet } | null = null
+    let ranges: { doc: PmNode; found: EmbedRange[] } | null = null
+    let cache: { doc: PmNode; picked: string; set: DecorationSet } | null = null
     return [
       ...(this.parent?.() ?? []),
       new Plugin<DecorationSet>({
         key: chipKey,
         props: {
           decorations(state) {
-            if (cache?.doc !== state.doc) cache = { doc: state.doc, set: chips(state.doc) }
+            if (ranges?.doc !== state.doc)
+              ranges = { doc: state.doc, found: embedRanges(state.doc) }
+            const { from, to } = state.selection
+            const picked = ranges.found.map((range) => (touches(range, from, to) ? 1 : 0)).join('')
+            if (cache?.doc !== state.doc || cache.picked !== picked) {
+              cache = { doc: state.doc, picked, set: chips(state.doc, ranges.found, from, to) }
+            }
             return cache.set
           },
         },

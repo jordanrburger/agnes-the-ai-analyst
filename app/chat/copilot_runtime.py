@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import re
+import shlex
 import signal
 import sys
 import time
@@ -16,7 +17,19 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from app.chat.copilot_instructions import (
+    Delivery,
+    WorkspaceInstructions,
+    command_paths,
+    context_exhausted,
+    context_roots,
+    context_signal,
+    load_instructions,
+    project_mcp_servers,
+)
+from app.chat.copilot_plugin_hooks import PluginHookRunner, load_plugin_hooks
 from app.chat.copilot_view_image import capabilities, harness_text
+from src.llm_context_windows import context_window
 from src.llm_pricing import resolve_price
 
 _MODELS = frozenset({"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"})
@@ -61,11 +74,69 @@ _NATIVE_TOOLS = {
     "view_image": "Read",
     "ask_user": "AskUserQuestion",
     "skill": "Skill",
+    "task": "Task",
     "tool_search_tool": "ToolSearch",
     "agnes_tools_search": "ToolSearch",
     "agnes_background_run": "BackgroundRun",
     "agnes_background_update": "BackgroundRunUpdate",
+    "EnterPlanMode": "EnterPlanMode",
+    "ExitPlanMode": "ExitPlanMode",
 }
+_PLAN_TOOLS = frozenset({"EnterPlanMode", "ExitPlanMode"})
+_ENTER_PLAN_DESCRIPTION = (
+    "Use this tool proactively when you are about to start a non-trivial task that changes something, such as "
+    "building or changing an app, an agent, a pipeline, several artifacts or files, where the approach has real "
+    "choices and the user's sign-off first prevents wasted work. It moves you into plan mode: you explore and "
+    "design without changing anything, then present the plan with ExitPlanMode, and the user approves it, asks "
+    "for changes or rejects it on the approval card. Do not use it for simple or single-step tasks, for "
+    "questions, or for research and analysis with nothing to implement."
+)
+_EXIT_PLAN_DESCRIPTION = (
+    "Present your finished plan to the user for approval and leave plan mode. Call it only in plan mode, once "
+    "the plan is complete, with the whole plan as markdown in plan. The user approves it, asks for changes or "
+    "rejects it on the approval card, so do not ask in text whether the plan is fine. If they ask for changes "
+    "you stay in plan mode: revise the plan and call ExitPlanMode again. If they reject it you leave plan mode "
+    "without carrying the plan out."
+)
+_PLAN_ENTERED = (
+    "Entered plan mode. Explore and design without changing anything: read files and data, compare approaches "
+    "and their trade-offs, and use ask_user if you need the user's decision on the approach. Do not create, "
+    "change, deploy or share anything yet and do not start background runs. When the plan is ready, present it "
+    "with ExitPlanMode."
+)
+_PLAN_APPROVED = (
+    "The user approved your plan and you have left plan mode. Carry it out now; steps that need the user's "
+    "approval still ask for it."
+)
+_PLAN_REJECTED = (
+    "The user rejected this plan and you have left plan mode. Do not carry out the plan or any part of it. "
+    "Tell the user briefly that the plan was cancelled and wait for what they want next; you may plan again only "
+    "when they ask for something new."
+)
+_PLAN_MODE_REFUSAL = (
+    "You are in plan mode: do not hand work to a background run until the user approves your plan with ExitPlanMode."
+)
+
+
+def _deny(reason: str, text: str | None = None) -> dict[str, Any]:
+    verdict: dict[str, Any] = {"permissionDecision": "deny", "denial": reason}
+    if text is not None:
+        verdict["permissionDecisionReason"] = text
+    return verdict
+
+
+_BUILTIN_SUBAGENTS = frozenset({"general-purpose", "explore"})
+_EXCLUDED_BUILTIN_SUBAGENTS = ["task", "code-review", "research", "security-review"]
+_SUBAGENT_TOOLS = {
+    "Bash": "bash",
+    "Read": "view_image",
+    "AskUserQuestion": "ask_user",
+    "Skill": "skill",
+    "ToolSearch": "tool_search_tool",
+}
+_PLUGIN_AGENT_PART = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+_MAX_PLUGIN_AGENTS = 64
+_MAX_PLUGIN_AGENT_PROMPT = 100_000
 _BUDGET_REFUSAL_MESSAGES = {
     "budget_exhausted": (
         "This agent has used up its monthly token budget, so it cannot answer until the next month. "
@@ -93,6 +164,18 @@ def canonical_tool(
             if name.startswith(prefix):
                 return canonical_tool("", source, name[len(prefix) :], servers=known)
     return None
+
+
+def mcp_tool_candidates(name: str, *, servers: Iterable[str]) -> list[str]:
+    known = frozenset(servers)
+    candidates: list[str] = []
+    for source in sorted(known, key=len, reverse=True):
+        for prefix in (f"mcp__{source}__", f"{source}-"):
+            if name.startswith(prefix):
+                candidate = canonical_tool("", source, name[len(prefix) :], servers=known)
+                if candidate is not None and candidate not in candidates:
+                    candidates.append(candidate)
+    return candidates
 
 
 def _questions(value: Any) -> list[dict]:
@@ -163,7 +246,7 @@ def _policy(value: dict, *, fast_conversation: bool = False) -> tuple[str, str |
     return model, effort
 
 
-def _provider(wire: str = _ANTHROPIC_WIRE) -> dict:
+def _provider(wire: str = _ANTHROPIC_WIRE, model: str | None = None) -> dict:
     base = os.environ.get("ANTHROPIC_BASE_URL", "")
     parsed = urlsplit(base)
     if parsed.scheme != "http" or parsed.hostname != "127.0.0.1" or parsed.path != "/anthropic" or not parsed.port:
@@ -177,7 +260,13 @@ def _provider(wire: str = _ANTHROPIC_WIRE) -> dict:
             "base_url": base[: -len("/anthropic")] + "/openai",
             "api_key": "sk-dummy-broker",
         }
-    return {"type": "anthropic", "base_url": base, "api_key": "sk-dummy-broker"}
+    window = context_window(model.strip().lower().rsplit("/", 1)[-1]) if model else None
+    return {
+        "type": "anthropic",
+        "base_url": base,
+        "api_key": "sk-dummy-broker",
+        **({"max_prompt_tokens": window} if window else {}),
+    }
 
 
 def _read_context(path: Path, base: Path, limit: int = 100_000) -> str:
@@ -190,30 +279,7 @@ def _read_context(path: Path, base: Path, limit: int = 100_000) -> str:
 
 
 def _context_roots(workdir: Path) -> list[Path]:
-    roots = [workdir.resolve()]
-    for name in ("CLAUDE.md", ".claude"):
-        path = workdir / name
-        target = path.resolve()
-        if path.is_symlink() and target.name == name and target.parent.name == "workspace":
-            roots.append(target.parent)
-    return roots
-
-
-def _session_instructions(workdir: Path) -> str:
-    paths = [workdir / "CLAUDE.md", workdir / "CLAUDE.local.md", workdir / ".claude" / "CLAUDE.local.md"]
-    paths.extend(sorted((workdir / ".claude" / "rules").glob("*.md")))
-    parts: list[str] = []
-    remaining = 200_000
-    roots = _context_roots(workdir)
-    for path in paths:
-        for root in roots:
-            if content := _read_context(path, root, remaining):
-                parts.append(content)
-                remaining -= len(content)
-                break
-        if remaining <= 0:
-            break
-    return "\n\n".join(parts)
+    return context_roots(workdir)
 
 
 def _reap_process_group(group_id: int) -> None:
@@ -283,15 +349,28 @@ def _model_request_handler(bridge: Any) -> Any:
             error_type = "permission_error"
             message = "The model request is outside this turn's authorized provider and model"
             if allowed and ((inference and bridge.routing_enabled) or bridge.fast_conversation):
+                child = (
+                    context is not None
+                    and getattr(context, "parent_agent_id", None) is not None
+                    and bool(bridge.subagent_types)
+                    and context.parent_agent_id == bridge.native_session_id
+                )
                 allowed = (
-                    context is not None and hasattr(context, "parent_agent_id") and context.parent_agent_id is None
+                    context is not None
+                    and hasattr(context, "parent_agent_id")
+                    and (context.parent_agent_id is None or child)
                 )
                 allowed = allowed and bridge.native_session_id is not None
                 allowed = allowed and getattr(context, "session_id", None) == bridge.native_session_id
                 if bridge.fast_conversation:
+                    agent_id = getattr(context, "agent_id", None)
                     allowed = (
                         allowed
-                        and getattr(context, "agent_id", None) == bridge.native_session_id
+                        and (
+                            isinstance(agent_id, str) and bool(agent_id) and agent_id != bridge.native_session_id
+                            if child
+                            else agent_id == bridge.native_session_id
+                        )
                         and getattr(context, "cancel_event", None) is not None
                         and not context.cancel_event.is_set()
                         and not bridge.stop_signal.stop_requested.is_set()
@@ -357,7 +436,7 @@ def _model_request_handler(bridge: Any) -> Any:
                     and bridge.native_session_id == native_session_id
                     and getattr(context, "session_id", None) == native_session_id
                     and hasattr(context, "parent_agent_id")
-                    and context.parent_agent_id is None
+                    and context.parent_agent_id in (None, native_session_id)
                     and cancel_event is not None
                     and not cancel_event.is_set()
                     and not bridge.stop_signal.stop_requested.is_set()
@@ -396,6 +475,10 @@ class CopilotBridge:
     ):
         self.emit = emit
         self.workdir = workdir
+        self.plugin_servers = _plugin_servers(workdir)
+        self.project_servers = _project_servers(workdir, self.plugin_servers)
+        self.instructions: WorkspaceInstructions | None = None
+        self.loaded_instructions: dict[str, Delivery] = {}
         self.gate = gate
         self.question_gate = question_gate
         self.stop_signal = stop_signal
@@ -403,6 +486,9 @@ class CopilotBridge:
         self.fast_conversation = fast_conversation
         self.context_fingerprint = ""
         self.background_runs = False
+        self.plan_mode = False
+        self.subagent_types: frozenset[str] = frozenset()
+        self.subagent_denials: dict[str, frozenset[str]] = {}
         self.lazy_tools: Any = None
         self.finished = asyncio.Event()
         self.active = False
@@ -415,7 +501,8 @@ class CopilotBridge:
         self.cancelled = False
         self.cause: str | None = None
         self.budget_refusal: str | None = None
-        self.failed = False
+        self.failed = self.context_exhausted = False
+        self.context_signals: set[str] = set()
         self.model_calls = 0
         self.max_model_calls: int | None = None
         self.last_activity = time.monotonic()
@@ -424,6 +511,7 @@ class CopilotBridge:
         self.wire = _ANTHROPIC_WIRE
         self.effort = ""
         self.mcp_servers: frozenset[str] = frozenset()
+        self.native_servers: frozenset[str] = frozenset()
         self.tools: dict[str, str] = {}
         self.completed_tools: set[str] = set()
         self.call_inputs: dict[str, str] = {}
@@ -454,6 +542,9 @@ class CopilotBridge:
         self.merge_group: Any = None
         self.follow_ups: list[dict] = []
         self.seen_user_messages: dict[str, tuple[int, int]] = {}
+        self.hook_processes: set[asyncio.subprocess.Process] = set()
+        self.plugin_hooks = PluginHookRunner(workdir, processes=self.hook_processes)
+        self.hook_env_file = workdir / ".agnes-runtime" / "copilot" / "hook-env.sh"
 
     def provider_config(self) -> dict:
         return _provider(self.wire)
@@ -461,10 +552,14 @@ class CopilotBridge:
     def configured_servers(self) -> dict:
         from app.chat import runner
 
-        return runner._agnes_mcp_servers()
+        return {**self.plugin_servers, **self.project_servers, **runner._agnes_mcp_servers()}
 
     def known_servers(self) -> frozenset[str]:
-        return self.mcp_servers | ({"agnes-foundation"} if self.lazy_tools is not None else frozenset())
+        return (
+            self.mcp_servers
+            | self.native_servers
+            | ({"agnes-foundation"} if self.lazy_tools is not None else frozenset())
+        )
 
     def action_mode(self) -> bool:
         from app.chat import runner
@@ -526,6 +621,7 @@ class CopilotBridge:
             "maintenance_uncertainties",
             "executor_retired",
             "unpaired_tool_calls",
+            "tool_denials",
         ):
             self.diagnostics[key] = 0
         self.turn_id, self.model, self.effort, self.wire = turn_id, model, effort, wire
@@ -540,7 +636,8 @@ class CopilotBridge:
         self.finalized = False
         self.cancelled = False
         self.terminal = False
-        self.failed = False
+        self.failed = self.context_exhausted = False
+        self.context_signals.clear()
         self.cause = None
         self.budget_refusal = None
         self.messages: list[str] = []
@@ -638,28 +735,76 @@ class CopilotBridge:
         )
 
     async def pre_tool(self, data: dict, context: dict) -> dict:
-        from app.chat import runner
+        verdict = await self.decide_pre_tool(data, context)
+        reason = verdict.pop("denial", None)
+        if verdict.get("permissionDecision") == "deny":
+            self.record_denial(str(data.get("toolName", "")), reason or "not_authorized")
+        return verdict
+
+    def record_denial(self, tool: str, reason: str) -> None:
+        from app.chat.types import COPILOT_TOOL_DENIAL_FRAMES_PER_TURN
+
+        count = min(100_000, int(self.diagnostics.get("tool_denials", 0)) + 1)
+        self.diagnostics["tool_denials"] = count
+        if count <= COPILOT_TOOL_DENIAL_FRAMES_PER_TURN:
+            self.emit({"type": "tool_denied", "turn_id": self.turn_id, "tool": tool[:128], "reason": reason})
+
+    async def decide_pre_tool(self, data: dict, context: dict) -> dict:
+        from app.chat import copilot_native_tools, runner
 
         if data.get("toolName") == _ROUTING_TOOL:
             root = isinstance(context, dict) and context.get("agent_id", context.get("agentId")) is None
             root = root and not data.get("agentId") and not data.get("parentAgentId")
             root = root and self.native_session_id is not None and data.get("sessionId") == self.native_session_id
-            return {"permissionDecision": "allow" if self.routing_active() and root else "deny"}
-        name = canonical_tool(str(data.get("toolName", "")), servers=self.known_servers())
-        if name in {"BackgroundRun", "BackgroundRunUpdate"}:
+            return {"permissionDecision": "allow"} if self.routing_active() and root else _deny("routing_unavailable")
+        candidates = mcp_tool_candidates(str(data.get("toolName", "")), servers=self.known_servers())
+        name = canonical_tool(str(data.get("toolName", "")), servers=self.known_servers()) or next(
+            iter(candidates), None
+        )
+        if name in _PLAN_TOOLS:
             root = isinstance(context, dict) and context.get("agent_id", context.get("agentId")) is None
             if (
-                not self.fast_conversation
-                or not self.background_runs
+                not root
+                or data.get("agentId")
+                or data.get("parentAgentId")
+                or self.native_session_id is None
+                or data.get("sessionId") != self.native_session_id
+            ):
+                return _deny("plan_mode", "Plan mode belongs to the conversation")
+            if name == "ExitPlanMode" and not self.plan_mode:
+                return _deny("plan_mode", "You are not in plan mode. Carry out the task, or enter plan mode first.")
+        if name in {"BackgroundRun", "BackgroundRunUpdate"}:
+            if self.plan_mode:
+                return _deny("plan_mode", _PLAN_MODE_REFUSAL)
+            root = isinstance(context, dict) and context.get("agent_id", context.get("agentId")) is None
+            if (
+                not self.background_runs
                 or not root
                 or data.get("agentId")
                 or data.get("parentAgentId")
                 or self.native_session_id is None
                 or data.get("sessionId") != self.native_session_id
             ):
-                return {"permissionDecision": "deny", "permissionDecisionReason": "The bound conversation is required"}
+                return _deny("bound_conversation_required", "The bound conversation is required")
+        if name == "Task":
+            refusal = self.subagent_refusal(data)
+            if refusal:
+                return _deny("subagent_refused", refusal)
+        child = bool(data.get("agentId") or data.get("parentAgentId"))
+        rules = self.subagent_denials.get(str(data.get("agentType"))) if child else None
+        if (
+            name is not None
+            and child
+            and (
+                data.get("agentType") not in self.subagent_types
+                or (not name.startswith("mcp__") and _disallowed(name, rules))
+            )
+        ):
+            return _deny("subagent_disallowed", "This subagent may not use this tool")
+        if child and str(data.get("toolName", "")).startswith(copilot_native_tools.PREFIXES):
+            return _deny("root_session_required", "The root session is required")
         if data.get("toolName") == "agnes_tools_search" and self.lazy_tools is None:
-            return {"permissionDecision": "deny", "permissionDecisionReason": "Tool discovery is unavailable"}
+            return _deny("tool_discovery_unavailable", "Tool discovery is unavailable")
         if self.lazy_tools is not None and (
             data.get("toolName") == "agnes_tools_search"
             or str(data.get("toolName", "")).startswith("agnes-foundation-")
@@ -667,54 +812,138 @@ class CopilotBridge:
             root = isinstance(context, dict) and context.get("agent_id", context.get("agentId")) is None
             root = root and not data.get("agentId") and not data.get("parentAgentId")
             root = root and self.native_session_id is not None and data.get("sessionId") == self.native_session_id
-            if not root:
-                return {"permissionDecision": "deny", "permissionDecisionReason": "The root session is required"}
+            direct_child = (
+                child
+                and data.get("toolName") != "agnes_tools_search"
+                and self.native_session_id is not None
+                and data.get("parentAgentId") == self.native_session_id
+            )
+            if not root and not direct_child:
+                return _deny("root_session_required", "The root session is required")
         confined = self.action_mode() and not runner._action_mode_tool_allowed(name)
         if self.halted() or name is None or confined:
-            return {"permissionDecision": "deny", "permissionDecisionReason": "Tool is not authorized for this session"}
+            return _deny("not_authorized", "Tool is not authorized for this session")
         self.tool_count += 1
         if self.tool_count > self.budget:
             self.cause = "tool_call_budget"
             self.emit({"type": "confirmation_required", "reason": self.cause, "budget": self.budget})
             self.stop_signal.request_stop()
-            return {"permissionDecision": "deny", "permissionDecisionReason": "Tool call budget reached"}
+            return _deny("tool_call_budget", "Tool call budget reached")
         args = data.get("toolArgs")
         args = args if isinstance(args, dict) else {}
         if self.gate is None:
-            return {"permissionDecision": "deny", "permissionDecisionReason": "Approval gate is unavailable"}
+            return _deny("approval_gate_unavailable", "Approval gate is unavailable")
         if name == "Bash":
-            return {"permissionDecision": "allow"}
+            return await self.pre_tool_hooks(name, args)
         tool_id = ""
         if (
             name.startswith("mcp__")
-            or name in {"BackgroundRun", "BackgroundRunUpdate"}
+            or name in {"BackgroundRun", "BackgroundRunUpdate", "ExitPlanMode"}
             or (self.fast_conversation and data.get("toolName") == "agnes_tools_search")
         ):
-            tool_id = await self.paired_call(self.permission_key(name, args))
-            if self.halted():
-                return {
-                    "permissionDecision": "deny",
-                    "permissionDecisionReason": "Tool is not authorized for this session",
-                }
+            keys = [self.permission_key(candidate, args) for candidate in candidates or [name]]
+            tool_id = await self.paired_call(*(keys if name.startswith("mcp__") else [self.permission_key(name, args)]))
+            if tool_id and name.startswith("mcp__"):
+                name = self.tools.get(tool_id, "")
+            if self.halted() or (self.action_mode() and not runner._action_mode_tool_allowed(name)):
+                return _deny("not_authorized", "Tool is not authorized for this session")
             if not tool_id:
                 self.diagnostics["unpaired_tool_calls"] = min(
                     100_000, int(self.diagnostics.get("unpaired_tool_calls", 0)) + 1
                 )
-                return {
-                    "permissionDecision": "deny",
-                    "permissionDecisionReason": "The tool call cannot be uniquely paired with its registered execution",
-                }
+                return _deny("unpaired", "The tool call cannot be uniquely paired with its registered execution")
             self.claimed_calls.add(tool_id)
+            if _disallowed(name, rules):
+                return _deny("subagent_disallowed", "This subagent may not use this tool")
+        allowed = await self.pre_tool_hooks(name, args)
+        if allowed["permissionDecision"] == "deny":
+            return allowed
         result = await self.gate.check({"tool_name": name, "tool_input": args}, tool_id, {})
         verdict = result.get("hookSpecificOutput", {})
         if verdict.get("permissionDecision") == "deny":
-            return {
-                "permissionDecision": "deny",
-                "permissionDecisionReason": verdict.get("permissionDecisionReason", "Denied"),
-            }
+            if name == "ExitPlanMode" and verdict.get("permissionDecisionReason") == runner._PLAN_COPY.denied:
+                self.plan_mode = False
+                return _deny("approval_denied", _PLAN_REJECTED)
+            return _deny("approval_denied", verdict.get("permissionDecisionReason", "Denied"))
         if tool_id:
             self.approved_calls.add(tool_id)
-        return {"permissionDecision": "allow"}
+        return allowed
+
+    async def pre_tool_hooks(self, name: str, args: dict) -> dict[str, Any]:
+        hooked = await self.plugin_hooks.run("PreToolUse", name, self.hook_fields(tool_name=name, tool_input=args))
+        if hooked.blocked:
+            return _deny("plugin_hook", hooked.reason)
+        allowed: dict[str, Any] = {"permissionDecision": "allow"}
+        if hooked.context:
+            allowed["additionalContext"] = hooked.context
+        return allowed
+
+    def hook_fields(self, **fields: Any) -> dict:
+        return {"session_id": self.native_session_id or "", **fields}
+
+    async def post_tool(self, data: dict, context: dict) -> dict | None:
+        name = canonical_tool(str(data.get("toolName", "")), servers=self.known_servers())
+        if name is None or self.cancelled:
+            return None
+        args = data.get("toolArgs") if isinstance(data.get("toolArgs"), dict) else {}
+        failed = "error" in data and "toolResult" not in data
+        event = "PostToolUseFailure" if failed else "PostToolUse"
+        outcome = data.get("error") if failed else data.get("toolResult")
+        fields = {"tool_name": name, "tool_input": args, ("error" if failed else "tool_response"): outcome}
+        hooked = await self.plugin_hooks.run(event, name, self.hook_fields(**fields))
+        added = "\n\n".join(part for part in (hooked.context, self.instructions_for(name, args or {}, data)) if part)
+        return {"additionalContext": added} if added else None
+
+    def instructions_for(self, name: str, args: dict, data: dict) -> str:
+        if self.instructions is None:
+            return ""
+        path = args.get("path")
+        if name == "Bash":
+            paths = command_paths(args.get("command"), self.workdir)
+        elif name == "Read" and isinstance(path, str) and path:
+            paths = [Path(os.path.normpath(self.workdir / path))]
+        else:
+            paths = []
+        state = self.loaded_instructions.setdefault(str(data.get("agentId") or ""), Delivery())
+        return self.instructions.context_for(paths, state)
+
+    async def prompt_submitted(self, data: dict, context: dict) -> dict | None:
+        hooked = await self.plugin_hooks.run(
+            "UserPromptSubmit", None, self.hook_fields(prompt=str(data.get("prompt", "")))
+        )
+        if hooked.blocked:
+            self.messages.append(hooked.reason)
+            self.emit({"type": "token", "text": hooked.reason})
+            return {"decision": "block", "reason": hooked.reason}
+        return {"additionalContext": hooked.context} if hooked.context else None
+
+    async def session_started(self, data: dict, context: dict) -> dict | None:
+        source = {"new": "startup"}.get(str(data.get("source")), str(data.get("source") or "startup"))
+        env: dict[str, str] = {}
+        try:
+            self.hook_env_file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            with self.hook_env_file.open("w" if source == "startup" else "a", encoding="utf-8"):
+                pass
+            env["CLAUDE_ENV_FILE"] = str(self.hook_env_file)
+        except OSError:
+            env = {}
+        hooked = await self.plugin_hooks.run("SessionStart", source, self.hook_fields(source=source), env)
+        return {"additionalContext": hooked.context} if hooked.context else None
+
+    def subagent_refusal(self, data: dict) -> str:
+        args = data.get("toolArgs")
+        args = args if isinstance(args, dict) else {}
+        if data.get("agentId") or data.get("parentAgentId") or data.get("sessionId") != self.native_session_id:
+            return "A subagent cannot start another subagent"
+        if args.get("agent_type") not in self.subagent_types:
+            return "This subagent is not available in this session"
+        if args.get("mode", "sync") != "sync":
+            return "Subagents run in sync mode only"
+        if args.get("model", self.model) != self.model or args.get("reasoning_effort", self.effort) != self.effort:
+            return "A subagent runs on this conversation's model"
+        if args.get("context_tier", "default") != "default":
+            return "A subagent runs on this conversation's model"
+        return ""
 
     def permission_key(self, name: str, args: dict) -> str:
         return name + ":" + json.dumps(args, sort_keys=True, separators=(",", ":"))
@@ -732,17 +961,17 @@ class CopilotBridge:
         self.call_registered.set()
         self.call_registered = asyncio.Event()
 
-    async def paired_call(self, key: str) -> str:
+    async def paired_call(self, *keys: str) -> str:
         deadline = time.monotonic() + _PAIRING_WAIT_SECONDS
         while not self.halted():
-            ident = next(
-                (
-                    ident
-                    for ident, value in self.call_inputs.items()
-                    if value == key and ident not in self.claimed_calls
-                ),
-                "",
-            )
+            matches = [
+                (ident, value)
+                for ident, value in self.call_inputs.items()
+                if value in keys and ident not in self.claimed_calls
+            ]
+            if len({value for _ident, value in matches}) > 1:
+                return ""
+            ident = matches[0][0] if matches else ""
             remaining = deadline - time.monotonic()
             if ident or remaining <= 0:
                 return ident
@@ -761,6 +990,34 @@ class CopilotBridge:
         from copilot.generated.rpc import PermissionDecisionReject
 
         return PermissionDecisionReject(feedback="Only explicitly gated tools are authorized")
+
+    def root_invocation(self, invocation: Any) -> bool:
+        return (
+            getattr(invocation, "agent_id", None) is None
+            and self.native_session_id is not None
+            and invocation.session_id == self.native_session_id
+        )
+
+    async def enter_plan_mode(self, invocation: Any) -> Any:
+        from copilot import ToolResult
+
+        if self.halted() or self.action_mode() or not self.root_invocation(invocation):
+            return ToolResult(result_type="denied", text_result_for_llm="Plan mode belongs to the conversation")
+        self.plan_mode = True
+        return ToolResult(text_result_for_llm=_PLAN_ENTERED)
+
+    async def exit_plan_mode(self, invocation: Any) -> Any:
+        from copilot import ToolResult
+
+        if (
+            self.halted()
+            or not self.plan_mode
+            or not self.root_invocation(invocation)
+            or invocation.tool_call_id not in self.approved_calls
+        ):
+            return ToolResult(result_type="denied", text_result_for_llm="The plan was not approved")
+        self.plan_mode = False
+        return ToolResult(text_result_for_llm=_PLAN_APPROVED)
 
     async def ask(self, invocation: Any) -> Any:
         from copilot import ToolResult
@@ -930,6 +1187,7 @@ class CopilotBridge:
             return ToolResult(result_type="denied", text_result_for_llm="Turn is stopped or approval gate unavailable")
         verdict = await self.gate.check({"tool_name": "Bash", "tool_input": args}, invocation.tool_call_id, {})
         if verdict.get("hookSpecificOutput", {}).get("permissionDecision") == "deny":
+            self.record_denial("bash", "approval_denied")
             return ToolResult(
                 result_type="denied",
                 text_result_for_llm=verdict["hookSpecificOutput"].get("permissionDecisionReason", "Denied"),
@@ -982,11 +1240,19 @@ class CopilotBridge:
         finally:
             self.processes.discard(proc)
 
+    def hook_env_prefix(self) -> str:
+        try:
+            if self.hook_env_file.is_file() and self.hook_env_file.stat().st_size:
+                return f". {shlex.quote(str(self.hook_env_file))}\n"
+        except OSError:
+            pass
+        return ""
+
     async def spawn_shell(self, command: str) -> asyncio.subprocess.Process:
         proc = await asyncio.create_subprocess_exec(
             "bash",
             "-c",
-            command,
+            self.hook_env_prefix() + command,
             cwd=self.workdir,
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
@@ -1029,6 +1295,7 @@ class CopilotBridge:
                 await asyncio.gather(*tuple(self.spawning), return_exceptions=True)
         for proc in tuple(self.process_groups.values()):
             await self.kill_process(proc)
+        await self.plugin_hooks.cleanup()
 
     async def stop(self, session: Any, cause: str) -> None:
         if not self.active or self.finalized or self.finished.is_set():
@@ -1136,6 +1403,11 @@ class CopilotBridge:
             return
         self.last_activity = time.monotonic()
         child = bool(value.get("agentId") or data.get("agentId") or data.get("parentToolCallId"))
+        signal = None if child else context_signal(kind, data)
+        if signal == "within_budget":
+            self.context_signals.discard("prompt_budget")
+        elif signal is not None:
+            self.context_signals.add(signal)
         if kind in {"session.compaction_start", "session.compaction_complete"}:
             if child or value.get("sessionId", data.get("sessionId", self.native_session_id)) != self.native_session_id:
                 return
@@ -1171,6 +1443,8 @@ class CopilotBridge:
                 return
             self.compaction_attempts[ident] = outcome
             self.compactions += int(outcome)
+            if outcome:
+                self.loaded_instructions.clear()
             self.diagnostics["maintenance_failures"] = min(
                 100_000, int(self.diagnostics["maintenance_failures"]) + int(not outcome)
             )
@@ -1206,12 +1480,19 @@ class CopilotBridge:
             if tool_id and name != "unauthorized_tool":
                 self.call_inputs[tool_id] = self.permission_key(name, data.get("arguments") or {})
                 self.wake_pairing()
+            args = data.get("arguments", {})
+            if name == "Task" and isinstance(args, dict):
+                args = {
+                    "subagent_type": args.get("agent_type"),
+                    "description": args.get("description"),
+                    "prompt": args.get("prompt"),
+                }
             self.emit(
                 {
                     "type": "tool_call",
                     "tool_use_id": tool_id,
                     "tool": name,
-                    "args": data.get("arguments", {}),
+                    "args": args,
                     "emitted_at": time.monotonic(),
                 }
             )
@@ -1250,6 +1531,7 @@ class CopilotBridge:
             if text:
                 self.emit({"type": "token", "text": text})
         elif kind == "assistant.message":
+            self.context_signals.clear()
             if data.get("content"):
                 self.messages.append(data["content"])
                 if not self.deltas:
@@ -1260,13 +1542,20 @@ class CopilotBridge:
             if self.terminal:
                 self.uncertain_maintenance()
                 return
+            from app.chat.runner import CONTEXT_EXHAUSTED_MESSAGE
+
             self.failed = True
+            self.context_exhausted = self.context_exhausted or (
+                not child and (bool(self.context_signals) or context_exhausted(data))
+            )
             self.emit(
                 {
                     "type": "error",
-                    "kind": self.budget_refusal or "copilot_error",
+                    "kind": self.budget_refusal or ("context_exhausted" if self.context_exhausted else "copilot_error"),
                     "message": _BUDGET_REFUSAL_MESSAGES[self.budget_refusal]
                     if self.budget_refusal
+                    else CONTEXT_EXHAUSTED_MESSAGE
+                    if self.context_exhausted
                     else data.get("message", "Copilot turn failed"),
                 }
             )
@@ -1342,13 +1631,41 @@ class CopilotBridge:
                         ),
                         "num_turns": self.model_calls,
                         "is_error": self.failed,
-                        "context_exhausted": False,
+                        "context_exhausted": self.context_exhausted,
                     },
                 }
             )
         self.emit({"type": "done"})
         self.active = False
         self.emit_turn_timing()
+
+
+def _plan_tools(bridge: CopilotBridge) -> list[Any]:
+    from copilot import Tool
+
+    return [
+        Tool(
+            name="EnterPlanMode",
+            description=_ENTER_PLAN_DESCRIPTION,
+            handler=bridge.enter_plan_mode,
+            skip_permission=True,
+            defer="never",
+            parameters={"type": "object", "properties": {}, "additionalProperties": False},
+        ),
+        Tool(
+            name="ExitPlanMode",
+            description=_EXIT_PLAN_DESCRIPTION,
+            handler=bridge.exit_plan_mode,
+            skip_permission=True,
+            defer="never",
+            parameters={
+                "type": "object",
+                "properties": {"plan": {"type": "string", "minLength": 1}},
+                "required": ["plan"],
+                "additionalProperties": False,
+            },
+        ),
+    ]
 
 
 async def _context_info(session: Any, model: str) -> dict[str, int] | None:
@@ -1409,11 +1726,12 @@ def _session_options(
     background_fraction: float = _DEFAULT_BACKGROUND_FRACTION,
     background_runs: bool = False,
     context_files: tuple[str, str, list[str]] | None = None,
+    agent_files: list[dict] | None = None,
     wire: str = _ANTHROPIC_WIRE,
 ) -> tuple[dict[str, Any], str]:
     from copilot import Tool
 
-    from app.chat import copilot_view_image, runner
+    from app.chat import copilot_native_tools, copilot_view_image, runner
 
     if bridge.fast_conversation:
         _policy(
@@ -1428,6 +1746,9 @@ def _session_options(
     action_mode = bridge.action_mode()
     instructions, restored, skill_directories = context_files or _session_context_files(
         bridge, workdir, include_restore=include_restore
+    )
+    bridge.plugin_hooks = PluginHookRunner(
+        workdir, None if action_mode else load_plugin_hooks(workdir), processes=bridge.hook_processes
     )
     configured_servers = bridge.configured_servers()
     if action_mode:
@@ -1527,10 +1848,18 @@ def _session_options(
     options: dict[str, Any] = {
         "model": policy[0],
         "reasoning_effort": policy[1],
-        "provider": _provider(wire),
+        "provider": _provider(wire, policy[0]),
         "streaming": True,
         "on_event": bridge.observe,
-        "hooks": {"on_pre_tool_use": bridge.pre_tool},
+        "hooks": {"on_pre_tool_use": bridge.pre_tool}
+        if action_mode
+        else {
+            "on_pre_tool_use": bridge.pre_tool,
+            "on_post_tool_use": bridge.post_tool,
+            "on_post_tool_use_failure": bridge.post_tool,
+            "on_user_prompt_submitted": bridge.prompt_submitted,
+            "on_session_start": bridge.session_started,
+        },
         "on_permission_request": bridge.permission,
         "tools": [] if action_mode else [bash, ask, copilot_view_image.definition(bridge.view_image)],
         "available_tools": ["mcp:*"]
@@ -1557,6 +1886,7 @@ def _session_options(
         "coauthor_enabled": False,
         "manage_schedule_enabled": False,
         "custom_agents": [],
+        "excluded_builtin_agents": list(_EXCLUDED_BUILTIN_SUBAGENTS),
         "agent_directories": [],
         "plugin_directories": [],
         "instruction_directories": [],
@@ -1570,11 +1900,19 @@ def _session_options(
     if routing is not None:
         options["tools"].append(routing_tool)
         options["available_tools"].append("custom:" + _ROUTING_TOOL)
-    bridge.background_runs = bridge.fast_conversation and background_runs and not action_mode
+    bridge.native_servers = frozenset() if action_mode else copilot_native_tools.SERVERS
+    if not action_mode:
+        native_tools = copilot_native_tools.definitions(bridge)
+        options["tools"].extend(native_tools)
+        options["available_tools"].extend("custom:" + tool.name for tool in native_tools)
+        plan_tools = _plan_tools(bridge)
+        options["tools"].extend(plan_tools)
+        options["available_tools"].extend("custom:" + tool.name for tool in plan_tools)
+    bridge.background_runs = background_runs and not action_mode
     if bridge.background_runs:
         from app.chat.copilot_background_tools import definitions
 
-        background_tools = definitions(bridge, bridge.provider_config()["base_url"])
+        background_tools = definitions(bridge, _provider()["base_url"])
         options["tools"].extend(background_tools)
         options["available_tools"].extend("custom:" + tool.name for tool in background_tools)
     lazy = (
@@ -1602,6 +1940,14 @@ def _session_options(
             options["available_tools"].append("mcp:*")
         options["tool_search"] = {"enabled": False}
     bridge.mcp_servers = frozenset(options["mcp_servers"])
+    bridge.subagent_types = frozenset()
+    bridge.subagent_denials = {}
+    if not action_mode:
+        files = _marketplace_agent_files(workdir) if agent_files is None else agent_files
+        bridge.subagent_denials = {entry["name"]: _disallowed_rules(entry.get("disallowed_tools")) for entry in files}
+        options["custom_agents"] = _custom_agents(files, bridge.subagent_denials, bridge.known_servers())
+        options["available_tools"].append("builtin:task")
+        bridge.subagent_types = _BUILTIN_SUBAGENTS | {agent["name"] for agent in options["custom_agents"]}
     prompt = [
         runner._NEXT_ACTIONS_CONTRACT,
         (
@@ -1655,7 +2001,14 @@ def _session_options(
                 "system": options["system_message"],
                 "servers": servers,
                 "skills": options["skill_directories"],
+                "agents": options["custom_agents"],
+                "agent_denials": {name: sorted(rules) for name, rules in bridge.subagent_denials.items()},
                 **({"wire": wire} if wire != _ANTHROPIC_WIRE else {}),
+                **(
+                    {"max_prompt_tokens": options["provider"]["max_prompt_tokens"]}
+                    if "max_prompt_tokens" in options["provider"]
+                    else {}
+                ),
             },
             sort_keys=True,
         ).encode()
@@ -1676,8 +2029,9 @@ def _session_context_files(
         workdir / ".claude" / "skills",
         workdir / ".agents" / "skills",
     ]
+    bridge.instructions = load_instructions(workdir)
     return (
-        _session_instructions(workdir),
+        bridge.instructions.text,
         _read_context(restore_path, restore_root) if include_restore else "",
         [
             str(path)
@@ -1685,6 +2039,36 @@ def _session_context_files(
             if path.is_dir() and any(path.resolve().is_relative_to(root) for root in roots)
         ],
     )
+
+
+def _plugin_servers(workdir: Path) -> dict[str, dict]:
+    from app.chat.marketplace_payload import MARKETPLACE_TREE_SUBDIR, plugin_mcp_servers
+
+    defaults = {
+        "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
+        "HOME": os.environ.get("HOME", "/home/user"),
+    }
+    return {
+        name: {**config, "env": {**defaults, **config["env"]}} if config["type"] == "stdio" else config
+        for name, config in plugin_mcp_servers(workdir / MARKETPLACE_TREE_SUBDIR).items()
+    }
+
+
+def _project_servers(workdir: Path, taken: dict[str, dict]) -> dict[str, dict]:
+    from app.chat import runner
+    from app.chat.marketplace_payload import RESERVED_MCP_SERVER_NAMES
+
+    defaults = {
+        "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
+        "HOME": os.environ.get("HOME", "/home/user"),
+    }
+    reserved = {*RESERVED_MCP_SERVER_NAMES, *runner._reserved_mcp_server_names(), *_AGNES_SERVERS, *taken}
+    return {
+        name: {**config, "env": {**defaults, **config["env"]}, "working_directory": str(workdir)}
+        if config["type"] == "stdio"
+        else config
+        for name, config in project_mcp_servers(workdir, reserved).items()
+    }
 
 
 def _marketplace_skill_roots(workdir: Path) -> list[Path]:
@@ -1698,13 +2082,107 @@ def _marketplace_skill_roots(workdir: Path) -> list[Path]:
     )
 
 
+def _marketplace_agent_files(workdir: Path) -> list[dict]:
+    from app.chat.marketplace_payload import MARKETPLACE_TREE_SUBDIR, PLUGIN_ROOT_TOKEN
+    from src.frontmatter import frontmatter_body_offset, parse_frontmatter
+    from src.plugin_components import plugin_agent_entries
+
+    plugins = workdir / MARKETPLACE_TREE_SUBDIR / "plugins"
+    roots = _context_roots(workdir)
+    if (
+        not plugins.is_dir()
+        or plugins.is_symlink()
+        or not any(plugins.resolve().is_relative_to(root) for root in roots)
+    ):
+        return []
+    tree = plugins.parent
+    try:
+        listed = json.loads(_read_context(tree / ".claude-plugin" / "marketplace.json", tree) or "{}")
+    except ValueError:
+        return []
+    entries = listed.get("plugins") if isinstance(listed, dict) else None
+    names = {
+        entry["source"].removeprefix("./plugins/"): entry["name"]
+        for entry in (entries if isinstance(entries, list) else [])
+        if isinstance(entry, dict) and isinstance(entry.get("source"), str) and isinstance(entry.get("name"), str)
+    }
+    agents: dict[str, dict] = {}
+    for plugin_dir in sorted(path for path in plugins.iterdir() if path.is_dir() and not path.is_symlink()):
+        plugin = names.get(plugin_dir.name)
+        if not isinstance(plugin, str) or not _PLUGIN_AGENT_PART.fullmatch(plugin):
+            continue
+        for name, agent_md in plugin_agent_entries(plugin_dir):
+            if agent_md.is_symlink() or not _PLUGIN_AGENT_PART.fullmatch(name):
+                continue
+            text = _read_context(agent_md, plugin_dir, _MAX_PLUGIN_AGENT_PROMPT)
+            body = text[frontmatter_body_offset(text) :].strip()
+            if not body:
+                continue
+            front = parse_frontmatter(text)
+            root = f"{MARKETPLACE_TREE_SUBDIR}/plugins/{plugin_dir.name}"
+            qualified = f"{plugin}:{name}"
+            agents.pop(qualified, None)
+            agents[qualified] = {
+                "name": qualified,
+                "description": (front.get("description") or "").strip() or qualified,
+                "prompt": body.replace(PLUGIN_ROOT_TOKEN, root),
+                "tools": front.get("tools"),
+                "disallowed_tools": front.get("disallowedTools"),
+            }
+    return list(agents.values())[:_MAX_PLUGIN_AGENTS]
+
+
+def _tool_names(value: Any) -> list[str]:
+    if not isinstance(value, str):
+        return []
+    return [part for part in re.split(r"[\s,\[\]'\"]+", re.sub(r"\([^)]*\)", "", value)) if part]
+
+
+def _disallowed_rules(value: Any) -> frozenset[str]:
+    rules = frozenset(_tool_names(value))
+    return frozenset() if "*" in rules else rules
+
+
+def _disallowed(name: str, rules: frozenset[str] | None) -> bool:
+    if not rules:
+        return False
+    if name in rules:
+        return True
+    server = name.split("__")[1] if name.startswith("mcp__") else None
+    return server is not None and bool({"mcp__*", f"mcp__{server}", f"mcp__{server}__*"} & rules)
+
+
+def _subagent_tool(name: str, servers: frozenset[str]) -> str | None:
+    if name in _SUBAGENT_TOOLS:
+        return _SUBAGENT_TOOLS[name]
+    server, _, tool = name.removeprefix("mcp__").partition("__")
+    if name.startswith("mcp__") and server in servers and re.fullmatch(r"[A-Za-z0-9_-]+", tool):
+        return f"{server}-{tool}"
+    return None
+
+
+def _custom_agents(files: list[dict], denials: dict[str, frozenset[str]], servers: frozenset[str]) -> list[dict]:
+    agents = []
+    for entry in files:
+        agent = {"name": entry["name"], "description": entry["description"], "prompt": entry["prompt"]}
+        allowed = _tool_names(entry.get("tools"))
+        if entry.get("tools") is not None and "*" not in allowed:
+            tools = {
+                _subagent_tool(name, servers) for name in allowed if not _disallowed(name, denials.get(entry["name"]))
+            }
+            agent["tools"] = sorted(name for name in tools if name is not None)
+        agents.append(agent)
+    return agents
+
+
 async def _async_session_options(
     bridge: CopilotBridge, workdir: Path, policy: tuple[str, str | None], **options: Any
 ) -> tuple[dict[str, Any], str]:
     context_files = await asyncio.to_thread(
         _session_context_files, bridge, workdir, include_restore=options["include_restore"]
     )
-    return _session_options(bridge, workdir, policy, context_files=context_files, **options)
+    agent_files = await asyncio.to_thread(_marketplace_agent_files, workdir)
+    return _session_options(bridge, workdir, policy, context_files=context_files, agent_files=agent_files, **options)
 
 
 def _control(frame: dict, gate: Any, question_gate: Any) -> bool:

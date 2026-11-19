@@ -76,6 +76,13 @@ def workflow_test_run(
     input_text: str | None = typer.Option(
         None, "--input", help="For a workflow that starts from a form: the answers as JSON, @FILE or - for stdin."
     ),
+    version: int | None = typer.Option(
+        None,
+        "--version",
+        min=1,
+        help="Test this saved version instead of the active one. An Editor may test only a version the owner saved "
+        "or one that was activated.",
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Start a test run: reads run live, writes are simulated."""
@@ -87,6 +94,7 @@ def workflow_test_run(
             "idempotency_key": key,
             "replay_run_id": replay,
             "expected_activation_id": expect_activation,
+            "version": version,
         }.items()
         if v
     }
@@ -160,10 +168,10 @@ def workflow_runs_summary(
     if as_json:
         typer.echo(json.dumps(body, indent=2, default=str))
         return
-    reserved = " (incl. reserved)" if body["includes_reserved"] else ""
+    pending = "" if body.get("cost_final", True) else " (not final: steps still running or not known yet)"
     average = body["average_usd"] if body["average_usd"] is not None else "-"
     typer.echo(f"Runs {body['runs']}  Steps executed {body['steps_executed']}")
-    typer.echo(f"Total cost ${body['total_usd']}{reserved}  Average per run ${average}")
+    typer.echo(f"Total cost ${body['total_usd']}{pending}  Average per run ${average}")
     typer.echo(f"From {body['since']} to {body['until']}")
 
 

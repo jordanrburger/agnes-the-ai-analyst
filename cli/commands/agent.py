@@ -165,6 +165,10 @@ from cli.commands.agent_handoff import handoff_app  # noqa: E402
 
 agent_app.add_typer(handoff_app, name="handoff", rich_help_panel=_SECTION_RUNS)
 
+from cli.commands.agent_handoff_permission import handoff_permission_app  # noqa: E402
+
+agent_app.add_typer(handoff_permission_app, name="handoff-permission", rich_help_panel=_SECTION_ACCESS)
+
 from cli.commands.agent_approval_level import approval_level_app  # noqa: E402
 
 agent_app.add_typer(approval_level_app, name="approval-level", rich_help_panel=_SECTION_ACCESS)

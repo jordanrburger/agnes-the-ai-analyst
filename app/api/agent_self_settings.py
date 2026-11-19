@@ -281,10 +281,8 @@ def _apply_keeping_undo(
     *,
     reason: str,
 ) -> None:
-    repo = agent_settings_versions_repo()
-    kept = repo.get_latest(agent["id"])
     before = _snapshot(agent)
-    saved = repo.save(agent["id"], before, by_user_id=owner_id, reason=reason)
+    version = _save_version(agent, before, owner_id, reason)
     try:
         _apply(agent, fields, schedules, now)
     except Exception as exc:
@@ -292,10 +290,7 @@ def _apply_keeping_undo(
             _restore_if_unchanged(str(agent["id"]), before, fields, schedules)
         except Exception:
             logger.exception("own settings: could not restore agent %s after a failed change", agent["id"])
-        try:
-            repo.restore_version_if_unchanged(str(agent["id"]), str(saved["id"]), kept)
-        except Exception:
-            logger.exception("own settings: could not restore the undo version of agent %s", agent["id"])
+        forget_saved_version(str(agent["id"]), version)
         if isinstance(exc, ScheduleConflict | sa_exc.IntegrityError):
             raise _err(
                 409,
@@ -303,6 +298,38 @@ def _apply_keeping_undo(
                 "Another change to this agent's routines ran at the same moment; read the setup again and retry",
             ) from exc
         raise
+
+
+def _save_version(
+    agent: dict[str, Any], snapshot: dict[str, Any], owner_id: str, reason: str
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    repo = agent_settings_versions_repo()
+    kept = repo.get_latest(agent["id"])
+    return repo.save(agent["id"], snapshot, by_user_id=owner_id, reason=reason), kept
+
+
+def keep_previous_version(
+    agent: dict[str, Any], owner_id: str, reason: str
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    return _save_version(agent, _snapshot(_with_priorities(agent)), owner_id, reason)
+
+
+def forget_saved_version(agent_id: str, version: tuple[dict[str, Any], dict[str, Any] | None]) -> None:
+    saved, kept = version
+    try:
+        agent_settings_versions_repo().restore_version_if_unchanged(agent_id, str(saved["id"]), kept)
+    except Exception:
+        logger.exception("own settings: could not restore the undo version of agent %s", agent_id)
+
+
+def _keeping_check(agent: dict[str, Any], fields: dict[str, Any]) -> dict[str, Any]:
+    from app.api.agent_settings_level import enabled as follows_level
+    from src.agent_chat_setup.check_before import check_before_of, with_check_before
+
+    held = check_before_of(str(agent.get("system_prompt") or ""))
+    if not follows_level() or held is None or "system_prompt" not in fields:
+        return fields
+    return {**fields, "system_prompt": with_check_before(str(fields["system_prompt"] or ""), held)}
 
 
 def _restore_if_unchanged(
@@ -349,14 +376,27 @@ def _proposal(
     owner_id: str,
     fields: dict[str, Any],
     schedules: list[dict[str, Any]] | None,
+    intent: str = "update",
 ) -> JSONResponse | None:
     from app.api.agent_settings_changes import own_setup_proposal
 
     values = {"instructions" if key == "system_prompt" else key: value for key, value in fields.items()}
     if schedules is not None:
         values["schedules"] = schedules
-    view = own_setup_proposal(session_id, agent, owner_id, values)
+    view = own_setup_proposal(session_id, agent, owner_id, values, intent)
     return None if view is None else JSONResponse(status_code=202, content=view)
+
+
+def _undo_proposal(
+    session_id: str, agent: dict[str, Any], owner_id: str, snapshot: dict[str, Any]
+) -> JSONResponse | None:
+    from app.api.agent_settings_level import enabled as follows_level
+
+    if not follows_level():
+        return None
+    return _proposal(
+        session_id, agent, owner_id, _snapshot_fields(snapshot), list(snapshot.get("schedules") or []), "undo"
+    )
 
 
 @router.get("", response_model=OwnSettingsOut)
@@ -387,6 +427,7 @@ def patch_own_settings(payload: OwnSettingsPatch, principal: tuple[str, str, str
     schedules = _validated_schedules(payload, owner_id, now)
     if not fields and schedules is None:
         raise _err(400, "nothing_to_change", "give at least one of instructions, tone, priorities or schedules")
+    fields = _keeping_check(agent, fields)
     proposal = _proposal(principal[0], agent, owner_id, fields, schedules)
     if proposal is not None:
         return proposal
@@ -407,9 +448,9 @@ def patch_own_settings(payload: OwnSettingsPatch, principal: tuple[str, str, str
     return {**settings_view(fresh, owner_id), "changed": changed}
 
 
-@router.post("/undo", response_model=OwnSettingsOut)
+@router.post("/undo", response_model=OwnSettingsOut, responses={202: {"model": AgentSettingsChangeOut}})
 def undo_own_settings(principal: tuple[str, str, str] = Depends(require_posting_session)):
-    """Take the last change to the agent's setup back: instructions, tone, priorities and schedules return to the kept previous version, and the state before the undo becomes the new previous version. `404 own_settings_no_previous_version` when nothing was changed yet. Only a session of the agent's owner (`403 own_settings_owner_only`, `409 own_settings_require_agent_session`, `409 own_setup_requires_live_chat` from an unattended run, `409 own_settings_conflict` when another change to its routines ran at the same moment)."""
+    """Take the last change to the agent's setup back: instructions, tone, priorities and schedules return to the kept previous version, and the state before the undo becomes the new previous version. With `settings_follow_approval_level` on, an undo the owner's approval level does not let through at once (it brings a schedule back, changes the check line, or the owner approves every change) changes nothing and answers `202` with a settings-change proposal the owner confirms. `404 own_settings_no_previous_version` when nothing was changed yet. Only a session of the agent's owner (`403 own_settings_owner_only`, `409 own_settings_require_agent_session`, `409 own_setup_requires_live_chat` from an unattended run, `409 own_settings_conflict` when another change to its routines ran at the same moment)."""
     agent, owner_id = _own_agent(principal)
     require_live_chat(principal[0])
     repo = agent_settings_versions_repo()
@@ -420,8 +461,16 @@ def undo_own_settings(principal: tuple[str, str, str] = Depends(require_posting_
         )
     now = datetime.now(UTC)
     snapshot = previous["snapshot"]
+    proposal = _undo_proposal(principal[0], agent, owner_id, snapshot)
+    if proposal is not None:
+        return proposal
     _apply_keeping_undo(
-        agent, owner_id, _snapshot_fields(snapshot), list(snapshot.get("schedules") or []), now, reason="undo"
+        agent,
+        owner_id,
+        _keeping_check(agent, _snapshot_fields(snapshot)),
+        list(snapshot.get("schedules") or []),
+        now,
+        reason="undo",
     )
     log_safe(
         user_id=owner_id,
@@ -496,7 +545,9 @@ def own_settings_turn_note(agent_id: str) -> str:
     note = "[Your setup changed. This replaces every earlier description of your setup.]\n" + summary + "\n"
     instructions = _own_instructions(agent_id)
     if instructions:
-        note += "[Your instructions now read as follows; they replace your earlier instructions.]\n" + instructions + "\n"
+        note += (
+            "[Your instructions now read as follows; they replace your earlier instructions.]\n" + instructions + "\n"
+        )
     else:
         note += "[You have no instructions now; your earlier instructions no longer apply.]\n"
     return note

@@ -38,7 +38,8 @@ tries again your way, asking you again for anything that needs your OK.
 **A plan.** The card lists the plan's steps. Press **1** to start, **2** to change the plan or
 **3** or **Esc** to cancel it. **Change the plan** opens a box under the steps: write what should
 change and press **Enter**, and the agent revises the plan and shows it again. **Esc** in the box
-takes you back to the plan.
+takes you back to the plan. A cancelled plan is not carried out, and you can go on to ask the agent
+for something else.
 
 **A bad answer.** After you click the thumbs-down, a card asks what was wrong. Press **1** to **4**
 to tick a reason, write anything else in the box, and press **5** to also report the answer to
