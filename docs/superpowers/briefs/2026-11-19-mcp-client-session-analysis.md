@@ -50,8 +50,9 @@ against `main` at `31b202e31e`. Nothing here is built yet.
   and Cowork monitoring pages, and Cursor's hooks page.
 - **Not done:** no read of any instance's traffic, logs or audit rows. Every
   claim about claude.ai, Claude Desktop, Cowork and Cursor wire traffic below
-  is marked *not verified*. §7 lists the one aggregate read that would close
-  most of those gaps.
+  is marked *not verified*. A counts-only read of the dev instance was
+  approved but could not run, because no read-only aggregate route reaches
+  the data. See the measurement gap note in §7.
 
 ## 1. What reaches Agnes on each tool call
 
@@ -82,10 +83,10 @@ identifies *an installation of a connector*, not a conversation.
 |---|---|---|---|---|---|---|
 | **Claude Code over MCP** (CLI, desktop Code tab) | streamable HTTP from the laptop | PAT header or OAuth | none: Agnes is stateless and the client speaks `2026-07-28` | `_meta["io.modelcontextprotocol/clientInfo"]` on every request (`claude-code`, version); UA `claude-code/<ver> (...)` | `_meta["claudecode/toolUseId"]` per call, equal to the tool-use id in Claude Code's own OTLP and transcript | **verified locally** (2.1.326) |
 | Claude Code, older protocol (a server without `server/discover`) | same | same | one per process when the server is stateful. Same across all calls of one process; new on `--resume` (same conversation id, new MCP session) | `clientInfo` in `initialize` | the MCP session approximates the process, not the conversation | **verified locally** |
-| **Claude Desktop chat, claude.ai** (custom connector) | streamable HTTP **from Anthropic's cloud**, not the user's machine | OAuth, one registration per connector | not sent today (Agnes is stateless). Unknown whether Anthropic's client would echo one per conversation if Agnes issued it | not verified; UA is Anthropic's backend client | none known. Every conversation of that user through that connector shares one credential and one user agent | code + vendor docs; **wire traffic not verified** |
-| **Cowork**, connector tools | the same org connectors, brokered from Anthropic's cloud | OAuth | as above | not verified | none on the MCP side. Cowork's own OTLP has `session.id` and `tool_use_id` (§4) | vendor docs; **not verified** |
+| **Claude Desktop chat, claude.ai** (custom connector) | streamable HTTP **from Anthropic's cloud**, not the user's machine | OAuth, one registration per connector | not sent today (Agnes is stateless). Unknown whether Anthropic's client would echo one per conversation if Agnes issued it | not verified: no read-only aggregate route on the instance; UA is presumably Anthropic's backend client | none known. Every conversation of that user through that connector shares one credential and one user agent | code + vendor docs; **wire traffic not verified** |
+| **Cowork**, connector tools | the same org connectors, brokered from Anthropic's cloud | OAuth | as above | not verified: no read-only aggregate route on the instance | none on the MCP side. Cowork's own OTLP has `session.id` and `tool_use_id` (§4) | vendor docs; **not verified** |
 | Cowork, Agnes setup bundle | the bundle's stdio proxy (`mcp_server.py`) or `agnes.py`, calling Agnes **REST**, not MCP | PAT | n/a | none (REST calls) | none | code |
-| **Cursor** | HTTP/SSE from the laptop (`~/.cursor/mcp.json`) | PAT header or OAuth | not verified | not verified | none on the MCP side. Cursor hooks carry `conversation_id` and `generation_id` (§4) | vendor docs; **not verified** |
+| **Cursor** | HTTP/SSE from the laptop (`~/.cursor/mcp.json`) | PAT header or OAuth | not verified | not verified: no read-only aggregate route on the instance | none on the MCP side. Cursor hooks carry `conversation_id` and `generation_id` (§4) | vendor docs; **not verified** |
 | Agnes web chat, Slack, agent runs (kai engine via `/api/kai/mcp`, sandbox foundation) | brokered by Agnes | session JWT with a `chat_session_id` claim | — | — | `chat_session_id` and `turn_id`: **already in the `chat` corpus** | code |
 | Legacy SSE (`/api/mcp/sse`) | SSE | PAT or session JWT | the SDK's per-connection `session_id` query parameter, not recorded | from `initialize` | per connection, not recorded | code |
 
@@ -102,8 +103,11 @@ credential's client name is never written for such clients. Their `mcp.tool_call
 rows get no `client`, and `tool.called` gets `client_name = null`. The
 user-agent fallback inside the capture is also behind the `initialize` check.
 
-Confirm on dev: the share of `mcp.tool_call` rows with no `client` should have
-risen when clients moved to `2026-07-28`. The fix (§6, slice 0) is small: read
+This is verified from the code and from the local capture of Claude Code
+2.1.326. It is **not verified** on an instance, because no read-only aggregate
+route reaches the data (§7). The check comes after the fix instead: client
+names should then appear on dev's `mcp.tool_call` rows for current clients. The
+fix (§6, slice 0) is small: read
 `_meta` clientInfo, or the user agent, on any request. It also matters on its
 own, because product-event client reports depend on it.
 
@@ -173,8 +177,10 @@ sends OTLP*. No grouping guesswork is needed there.
 **Reliability, in words:** for Claude Code the idle-gap key gives approximately
 one session per terminal sitting. For claude.ai, Desktop and Cowork it gives one
 session per person per stretch of activity. It does not give conversations, and
-nothing in the traffic can make it give them. The aggregate read in §7 would put
-numbers on how often gaps fall in the ambiguous 5–60 minute range.
+nothing in the traffic can make it give them. How often real gaps fall in the
+ambiguous 5–60 minute range is **not verified**: no read-only aggregate route
+reaches the data (§7). Slice 4 can measure it from its own grouped activity
+before the idle gap is fixed.
 
 ## 3. What a tool-call-only session would contain
 
@@ -262,7 +268,7 @@ switch is named per slice.
 
 | # | Slice | What | Switch | Notes |
 |---|---|---|---|---|
-| 0 | **Client name for `2026-07-28` clients** | `McpClientNameCapture` (or the tool-call audit) reads `_meta["io.modelcontextprotocol/clientInfo"]`, falling back to the user agent, on any MCP request, not only `initialize` | none: a bug fix to existing behavior | confirm on dev first (§7). Reach Matyáš and TEAG-553's owner |
+| 0 | **Client name for `2026-07-28` clients** | `McpClientNameCapture` (or the tool-call audit) reads `_meta["io.modelcontextprotocol/clientInfo"]`, falling back to the user agent, on any MCP request, not only `initialize` | none: a bug fix to existing behavior | verify after merge: client names appear on dev's `mcp.tool_call` rows. Could also add the client name to `usage_events` or an admin count by client (§7) |
 | 1 | **Cowork telemetry ingest** | accept `service.name = cowork` in the OTLP ingest as client `cowork`, mapping `user_prompt`, `assistant_response`, `tool_result`, `tool_decision` and `api_request` like Claude Code. Extend `not_held_sql` and `not_private_only_sql` to the new client. Admin docs for Claude admin console settings (endpoint, bearer header with a service-account telemetry token, `agnes.user` resource attribute) | **rollout switch** `cowork_telemetry_ingest`, off, issue + introduced date | the largest gain: full Cowork conversations, MCP calls included. Needs one real Cowork export to a test collector before merge (Team or Enterprise org) |
 | 2 | **Cursor hook capture** | an `agnes` Cursor hooks bundle (`sessionStart`, `beforeSubmitPrompt`, `afterAgentResponse`, `afterMCPExecution`, `stop`) posting to an Agnes ingest endpoint. Stored as `client_sessions` client `cursor`, keyed by `conversation_id`. Gate extension as slice 1. `agnes telemetry enable --client cursor` | **rollout switch** `cursor_session_capture`, off | a new route needs RBAC, audit posture, CLI and MCP parity; the endpoint can reuse the telemetry token scope |
 | 3 | **Join Claude Code MCP calls to their OTLP session** | store `claudecode/toolUseId` (and the `_meta` client name) on the `tool.called` event; link to the `client_sessions` row by `tool_use_id`. Session views then show which Agnes tools a Claude Code session used | none if it only adds an attribute to an existing event; **kill switch** only if it grows a new job | removes double counting once slice 4 exists |
@@ -274,18 +280,28 @@ Code calls are not counted twice.
 
 ## 7. Open questions and what would close them
 
-1. **Real client traffic on dev (needs Jordan's OK; asked through the
-   coordinator).** Aggregate-only, last 14 days, no identities:
-   - `mcp.tool_call` counts by `client` (null included), user-agent family and
-     credential kind;
-   - per client family, the percentiles of the gap between consecutive calls
-     of one user and client, and the share of gaps over 5, 15, 30 and 60
-     minutes;
-   - how often one user and client has calls under 2 s apart from different
-     user agents.
+**Measurement gap.** Jordan approved a counts-only read of dev's MCP traffic:
+calls by client, gaps between calls, and near-simultaneous calls. It could not
+run, for three reasons:
 
-   This confirms §1.3, fills in the claude.ai, Desktop, Cowork and Cursor cells
-   of §1.2, and sizes the idle gap.
+- No admin endpoint aggregates `mcp.tool_call` by client. The
+  `/api/admin/telemetry/*` endpoints read `usage_events`, which has no client
+  name.
+- The read-only debug login (`agnes_debug`) has no view on `audit_log` or
+  `product_events`.
+- Per-call credential kind (OAuth or PAT) is not recorded anywhere.
+
+The only other routes are shell access to the VM as the app role, or a
+raw-row export. Neither fits a counts-only approval, so neither was used. The
+cells that depended on the read are marked **not verified: no read-only
+aggregate route on the instance**. Slice 0 could close part of the gap by
+adding the client name to `usage_events`, or by adding an admin count of tool
+calls by client.
+
+1. Real client traffic for claude.ai, Desktop, Cowork and Cursor: client names,
+   user agents, gaps between calls. Not verified: no read-only aggregate route
+   on the instance. It becomes measurable after slice 0 (client names) and
+   slice 4 (grouped activity).
 2. Does Anthropic's connector client send anything per conversation, such as a
    `_meta` value, a header, or one `mcp-session-id` per chat if Agnes issued
    one? This decides Matyáš's idea for Desktop and claude.ai (§2). It needs a
