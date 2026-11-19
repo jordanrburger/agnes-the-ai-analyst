@@ -1119,8 +1119,7 @@ whether that look-back is wide enough.
 The Support mirror card in `/admin/server-config` shows, in pull mode, when
 the instance last pulled changes and the last error (cleared by the next
 success), and warns while that error stands; the support bundle and
-`agnes doctor` carry the same. Saving `support.inbound: pull` is refused while
-the switch is off.
+`agnes doctor` carry the same.
 
 ## Issue connectors
 
