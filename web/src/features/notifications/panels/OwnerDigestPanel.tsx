@@ -6,6 +6,7 @@ import { unwrap } from '../../../api/errors'
 import type { ApiClient } from '../../../api/client'
 import type { components } from '../../../api/schema'
 import {
+  ConfirmAction,
   KindTile,
   ListRow,
   OutcomeView,
@@ -37,6 +38,8 @@ function sub(entry: DigestItem): string {
 export function OwnerDigestPanel({ api, item, now, onOpenPage }: OwnerDigestPanelProps) {
   const query = (useSearch({ strict: false }) as { find?: string }).find ?? ''
   const [askId, setAskId] = useState<string | null>(null)
+  const [draft, setDraft] = useState(false)
+  const [confirmBack, setConfirmBack] = useState(false)
   const navigate = useNavigate()
   const setQuery = (find: string) =>
     void navigate({
@@ -48,6 +51,12 @@ export function OwnerDigestPanel({ api, item, now, onOpenPage }: OwnerDigestPane
     queryKey: ['owner-digest'],
     queryFn: () => unwrap(api.GET('/api/memory/owner-digest')),
   })
+  const back = () => {
+    setConfirmBack(false)
+    setDraft(false)
+    setAskId(null)
+    void digest.refetch()
+  }
   if (digest.isPending) return <StateView state="loading" message="Loading what waits on you" />
   if (digest.isError)
     return (
@@ -64,10 +73,30 @@ export function OwnerDigestPanel({ api, item, now, onOpenPage }: OwnerDigestPane
   if (askId)
     return (
       <>
-        <Button variant="invisible" size="small" onClick={() => setAskId(null)}>
+        <Button
+          variant="invisible"
+          size="small"
+          onClick={() => (draft ? setConfirmBack(true) : back())}
+        >
           Back to what waits on you
         </Button>
-        <QuestionAskPanel key={askId} api={api} item={item} askId={askId} now={now} />
+        <ConfirmAction
+          open={confirmBack}
+          title="Discard your answer?"
+          body="Your answer to this question has not been sent. Going back discards it."
+          confirmLabel="Discard answer"
+          busy={false}
+          onCancel={() => setConfirmBack(false)}
+          onConfirm={back}
+        />
+        <QuestionAskPanel
+          key={askId}
+          api={api}
+          item={item}
+          askId={askId}
+          now={now}
+          onDirtyChange={setDraft}
+        />
       </>
     )
   const items = digest.data.data

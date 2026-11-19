@@ -1,6 +1,6 @@
 import { Button, Checkbox, Label, Textarea } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { ApiClient } from '../../../api/client'
 import { ApiError } from '../../../api/errors'
 import {
@@ -29,6 +29,7 @@ export interface QuestionAskPanelProps {
   item: NotificationItem
   askId: string
   now: Date
+  onDirtyChange?: (dirty: boolean) => void
 }
 
 type Settle =
@@ -50,7 +51,7 @@ function askedBy(count: number | null | undefined): string {
   return `${pluralize(count, 'person', 'people')} asked this in conversations with Agnes.`
 }
 
-export function QuestionAskPanel({ api, item, askId, now }: QuestionAskPanelProps) {
+export function QuestionAskPanel({ api, item, askId, now, onDirtyChange }: QuestionAskPanelProps) {
   const client = useMemo(() => questionAskApi(api), [api])
   const queryClient = useQueryClient()
   const [text, setText] = useState('')
@@ -74,6 +75,10 @@ export function QuestionAskPanel({ api, item, askId, now }: QuestionAskPanelProp
     onSettled: () => void queryClient.invalidateQueries({ queryKey: ASK_KEYS.ask(askId) }),
     meta: { success: { inPlace: true } },
   })
+  const dirty = text.trim() !== '' && !settle.isSuccess
+  useEffect(() => {
+    onDirtyChange?.(dirty)
+  }, [dirty, onDirtyChange])
   const mark = (
     <InboxMark
       kind={item.kind}
@@ -169,7 +174,7 @@ export function QuestionAskPanel({ api, item, askId, now }: QuestionAskPanelProp
           : 'Your answer is checked before it reaches anyone else. Not me passes the question to the next person likely to know. Dismiss closes it for everyone.'
       }
     >
-      <LeaveGuard dirty={text.trim() !== '' && !settle.isSuccess} />
+      <LeaveGuard dirty={dirty} />
       <PassToOwnersDialog
         open={passing}
         busy={busy && step === 'ask_owners'}
