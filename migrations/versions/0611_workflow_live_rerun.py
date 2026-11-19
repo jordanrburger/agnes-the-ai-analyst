@@ -1,7 +1,7 @@
 """A failed live workflow run can be run again from its failed step
 
-Revision ID: 0610_workflow_live_rerun
-Revises: 0609_directory_source_kinds
+Revision ID: 0611_workflow_live_rerun
+Revises: 0610_artifact_thumbs
 Create Date: 2026-11-17
 """
 
@@ -13,8 +13,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0610_workflow_live_rerun"
-down_revision: str | Sequence[str] | None = "0609_directory_source_kinds"
+revision: str = "0611_workflow_live_rerun"
+down_revision: str | Sequence[str] | None = "0610_artifact_thumbs"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
