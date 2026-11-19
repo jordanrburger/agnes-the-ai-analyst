@@ -13,12 +13,6 @@ export interface StandingEvent {
   undoable: boolean
 }
 
-export const STANDING_LABEL: Readonly<Record<StandingAction, string>> = {
-  add: 'Remembered: ',
-  update: 'Updated: ',
-  remove: 'Removed: ',
-}
-
 const FAILURES: Readonly<Record<string, string>> = {
   instruction_empty: 'Write the instruction first.',
   instruction_too_long: 'That instruction is too long. Shorten it.',

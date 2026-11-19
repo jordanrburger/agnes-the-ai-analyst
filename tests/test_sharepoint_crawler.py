@@ -11115,18 +11115,29 @@ class TestIngestorDatabaseBound:
 
         assert seen == [9000]
 
-    def test_a_database_wait_past_the_bound_is_retried_every_run_and_never_doomed(self, crawl_env, monkeypatch):
+    @pytest.mark.parametrize("rejected_by_ingest_file", [False, True])
+    def test_a_database_wait_past_the_bound_is_retried_every_run_and_never_doomed(
+        self, crawl_env, monkeypatch, rejected_by_ingest_file
+    ):
         import sqlalchemy as sa
+
+        from connectors.sharepoint import failure_class
 
         class _Cancelled(Exception):
             sqlstate = "57014"
 
         outcome = {"fail": True}
 
+        def cancelled() -> Exception:
+            if rejected_by_ingest_file:
+                reason = "ingest_error: (psycopg.errors.QueryCanceled) canceling statement due to statement timeout"
+                return failure_class.IngestRejected("Book.md", {"reason": reason, "database_bound": True})
+            return sa.exc.OperationalError("UPDATE corpus_files", {}, _Cancelled("canceling statement"))
+
         class _BlockedIngestor(FakeIngestor):
             def ingest(self, **kwargs):
                 if outcome["fail"]:
-                    raise sa.exc.OperationalError("UPDATE corpus_files", {}, _Cancelled("canceling statement"))
+                    raise cancelled()
                 return super().ingest(**kwargs)
 
         def handler(request: httpx.Request) -> httpx.Response:

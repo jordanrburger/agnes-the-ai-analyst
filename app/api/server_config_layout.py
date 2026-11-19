@@ -3263,6 +3263,15 @@ FIELDS: dict[str, _Field] = {
         "help": "Metric approvals, the Metrics catalog and verified numbers in Artifacts. Off by default.",
         "control": "toggle",
     },
+    "features.certified_query_mcp_inputs": {
+        "label": "MCP inputs in certified queries",
+        "area": "knowledge",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "A certified query may declare read-only MCP tool calls as named inputs its SQL reads. "
+        "They are checked and stored but not run yet. Needs metric governance. Off by default.",
+        "control": "toggle",
+    },
     "features.agnes_features": {
         "label": "Agnes features pages",
         "area": "look",
@@ -4337,6 +4346,42 @@ FIELDS: dict[str, _Field] = {
         "whom they helped, and opens the Directory too.",
         "control": "toggle",
     },
+    "capabilities.help_counts": {
+        "label": "Show helped counts on cards",
+        "area": "privacy",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Off hides how many people someone helped on every card. The Help Records stay.",
+        "control": "toggle",
+    },
+    "capabilities.propose_after": {
+        "label": "Evidence before a Capability is proposed",
+        "area": "privacy",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "How many confirmed pieces of work in one Conversation Topic before Agnes proposes a Capability "
+        "to the person or agent who did them.",
+        "unit": "pieces of evidence",
+        "control": "number",
+    },
+    "capabilities.stale_after_days": {
+        "label": "Days before a Capability goes stale",
+        "area": "privacy",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Days without new confirmed evidence before a Capability shows as stale. Twice that and it retires.",
+        "unit": "days",
+        "control": "number",
+    },
+    "people.hidden_groups": {
+        "label": "Groups left out of the People section",
+        "area": "privacy",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Members of these groups, external guests for example, are not listed or found by others. "
+        "Their own card tells them.",
+        "control": "chips",
+    },
     "features.open_counts": {
         "label": "Count opens of artifacts and apps",
         "area": "privacy",
@@ -4971,6 +5016,16 @@ FIELDS: dict[str, _Field] = {
         "help": "Lets admins set up Google Workspace group sync in the Group sync card or with the CLI, "
         "store a service-account key for instances off GCP, and clears the groups of a person deleted from "
         "Workspace. Off by default: group sync keeps running from the environment variables.",
+        "control": "toggle",
+    },
+    "features.okta_groups_upfront": {
+        "label": "Create Okta groups before their members sign in",
+        "area": "access",
+        "group": "Group sync",
+        "tier": "advanced",
+        "help": "With Okta reading memberships per group, every group the prefix finds is created right away, "
+        "with no members yet, so it can be given access before anyone from it signs in. Members join on their "
+        "next group sync. Off by default: a group appears when its first member is synced.",
         "control": "toggle",
     },
     "features.inline_agent_output": {

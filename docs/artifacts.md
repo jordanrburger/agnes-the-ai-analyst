@@ -3506,10 +3506,13 @@ model pin, so a chat with it uses the instance default; a model the owner pins
 later applies to chat only and never blocks a wake. At most `max_model_calls`
 model calls, `max_tool_calls` tool calls and `wake_deadline_seconds` seconds;
 what is left over is `unfinished` and the batch is deferred with a `retry_at`.
+When a tool result would push the next request over `max_input_tokens`, the
+latest results are cut (halved up to four times, each request re-counted) with a
+note to read a smaller part, before the wake gives up on the cap.
 A wake that defers this way without deciding any further member is undecided
 (`undecided_wakes`, reset by a wake that decides something); the second
 consecutive undecided wake records what is still `unfinished` as `unimportant`
-and closes the batch, so one batch the model cannot decide never blocks newer
+(its agent run counts them as `not_judged`) and closes the batch, so one batch the model cannot decide never blocks newer
 events, and the person sees those changes counted in the digest, where a missed
 one can be reported. The prompt also lists the agent's own messages to the owner
 from the last seven days (at most ten, newest first: artifact title, text, event
