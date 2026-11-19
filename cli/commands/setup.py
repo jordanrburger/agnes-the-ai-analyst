@@ -92,8 +92,7 @@ def bootstrap(
             typer.echo(f"Could not save the token locally: {e}", err=True)
             server = canonical_server_url(str(resp.request.url).removesuffix("/auth/bootstrap"))
             typer.echo(
-                f"The admin exists on {server}. Fix the CLI config directory, then run "
-                "agnes auth login with the same server and profile as this command."
+                f"The admin exists on {server}; do not bootstrap again. Fix the CLI config directory, then sign in."
             )
             raise typer.Exit(1)
         typer.echo("Token saved — you are now logged in as admin.")
