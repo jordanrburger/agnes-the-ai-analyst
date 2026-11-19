@@ -92,12 +92,13 @@ def _spelling_key(name: str) -> str:
 def canonicalise_id_prefixes(result: Any, node_types: Set[str]) -> int:
     renamed: Dict[str, str] = {}
     for node in result.nodes:
-        declared = node.get("type")
-        node_id = str(node.get("id") or "")
+        declared, node_id = node.get("type"), node.get("id")
+        if not isinstance(declared, str) or not isinstance(node_id, str):
+            continue
         prefix, sep, rest = node_id.partition(":")
         if not sep or declared not in node_types or prefix == declared or prefix in node_types:
             continue
-        if _spelling_key(prefix) != _spelling_key(str(declared)):
+        if _spelling_key(prefix) != _spelling_key(declared):
             continue
         node["id"] = f"{declared}:{rest}"
         renamed[node_id] = node["id"]
@@ -105,26 +106,49 @@ def canonicalise_id_prefixes(result: Any, node_types: Set[str]) -> int:
         return 0
     for edge in result.edges:
         for end in ("src", "dst"):
-            if edge.get(end) in renamed:
-                edge[end] = renamed[edge[end]]
+            endpoint = edge.get(end)
+            if isinstance(endpoint, str) and endpoint in renamed:
+                edge[end] = renamed[endpoint]
     canonical = set(renamed.values())
     result.nodes[:] = _merge_touching(result.nodes, canonical)
     result.edges[:] = _merge_touching(result.edges, canonical)
     return len(renamed)
 
 
+def _touches(fact: Dict[str, Any], ids: Set[str]) -> bool:
+    return any(isinstance(fact.get(key), str) and fact[key] in ids for key in ("id", "src", "dst"))
+
+
+def _merged_pair(first: Dict[str, Any], other: Dict[str, Any]) -> Dict[str, Any]:
+    from connectors.sharepoint.facts_quotes import merged_fact
+
+    filled = []
+    for fact in (first, other):
+        fact = dict(fact)
+        if not isinstance(fact.get("evidence"), list):
+            fact["evidence"] = []
+        if not isinstance(fact.get("attrs"), dict):
+            fact["attrs"] = {}
+        filled.append(fact)
+    combined = merged_fact(filled[0], filled[1])
+    for key in ("evidence", "attrs"):
+        if key not in first and key not in other:
+            combined.pop(key, None)
+    return combined
+
+
 def _merge_touching(facts: List[Dict[str, Any]], ids: Set[str]) -> List[Dict[str, Any]]:
-    from connectors.sharepoint.facts_quotes import fact_identity, merged_fact
+    from connectors.sharepoint.facts_quotes import fact_identity
 
     merged: List[Dict[str, Any]] = []
     position: Dict[str, int] = {}
     for fact in facts:
-        if not ids & {fact.get("id"), fact.get("src"), fact.get("dst")}:
+        if not _touches(fact, ids):
             merged.append(fact)
             continue
         key = fact_identity(fact)
         if key in position:
-            merged[position[key]] = merged_fact(merged[position[key]], fact)
+            merged[position[key]] = _merged_pair(merged[position[key]], fact)
         else:
             position[key] = len(merged)
             merged.append(fact)

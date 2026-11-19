@@ -392,6 +392,13 @@ def canonical_id_prefix(lock: Lock) -> bool:
     return _lock_flag(lock, CANONICAL_ID_PREFIX_KEY)
 
 
+def ontology_gate(result: Any, vocabulary: tuple[set[str], set[str]], canonical_ids: bool) -> tuple[int, int]:
+    from connectors.sharepoint.facts_ontology import canonicalise_id_prefixes, drop_off_ontology
+
+    canonicalised = canonicalise_id_prefixes(result, vocabulary[0]) if canonical_ids else 0
+    return canonicalised, drop_off_ontology(result, vocabulary)
+
+
 def extraction_system_prompt(prompt_text: str, ontology_text: str, relationships: bool, row_edges: bool = False) -> str:
     from connectors.sharepoint.facts_extraction import build_system_prompt
 
@@ -1324,12 +1331,7 @@ def extract_all(
     log: Callable[[str], None],
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     from connectors.sharepoint.facts_extraction import _Extractor, extract_one
-    from connectors.sharepoint.facts_ontology import (
-        canonicalise_id_prefixes,
-        drop_off_ontology,
-        ontology_vocabulary,
-        render_ontology,
-    )
+    from connectors.sharepoint.facts_ontology import ontology_vocabulary, render_ontology
     from connectors.sharepoint.facts_prompt import PROMPT_VERSION, prompt_fingerprint, resolve_extraction_prompt
 
     prompt_text, origin = resolve_extraction_prompt()
@@ -1384,8 +1386,7 @@ def extract_all(
                     cache_creation_tokens=after["cache_creation_input_tokens"] - before["cache_creation_input_tokens"],
                 )
                 budget.settle("extract", estimate, cost)
-            canonicalised = canonicalise_id_prefixes(result, vocabulary[0]) if canonical_ids else 0
-            off_ontology = drop_off_ontology(result, vocabulary)
+            canonicalised, off_ontology = ontology_gate(result, vocabulary, canonical_ids)
             saved = {
                 "doc_id": document.id,
                 "nodes": result.nodes,

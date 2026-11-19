@@ -278,6 +278,13 @@ def test_an_id_prefix_spelled_with_other_separators_is_kept_with_its_edges():
             {"id": "product_category:rain-shell", "type": "product_category", "evidence": [{"quote": "a"}]},
             {"id": "product-category:rain-shell", "type": "product_category", "evidence": [{"quote": "b"}]},
             {"id": "Product Category:fleece", "type": "product_category"},
+            {
+                "id": "product_category:fleece",
+                "type": "product_category",
+                "attrs": {"name": "Fleece"},
+                "evidence": [{"quote": "c"}],
+            },
+            {"id": ["malformed"], "type": "supplier"},
         ],
         edges=[
             {"src": "product:eskmere-shell", "type": "belongs_to_category", "dst": "product-category:rain-shell"},
@@ -286,13 +293,15 @@ def test_an_id_prefix_spelled_with_other_separators_is_kept_with_its_edges():
     )
 
     assert canonicalise_id_prefixes(result, vocabulary[0]) == 2
-    assert drop_off_ontology(result, vocabulary) == 0
+    assert drop_off_ontology(result, vocabulary) == 1
     assert [n["id"] for n in result.nodes] == [
         "product:eskmere-shell",
         "product_category:rain-shell",
         "product_category:fleece",
     ]
     assert [q["quote"] for q in result.nodes[1]["evidence"]] == ["a", "b"]
+    assert result.nodes[2]["attrs"] == {"name": "Fleece"}
+    assert [q["quote"] for q in result.nodes[2]["evidence"]] == ["c"]
     assert [e["dst"] for e in result.edges] == ["product_category:rain-shell", "product_category:fleece"]
 
 
