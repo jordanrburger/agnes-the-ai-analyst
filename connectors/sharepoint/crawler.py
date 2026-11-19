@@ -5233,24 +5233,6 @@ def _clear_empty(state: Dict[str, Any], stable_id: str) -> bool:
 
 
 def _doomed_classification(entry: Dict[str, Any]) -> Optional[str]:
-    """Whether a failed-item entry's recorded history ALONE — no cTag, no
-    ``force_reprocess`` — is trusted doomed, and under which rule.
-
-    Returns a ``reason_type`` (``"doomed"`` for a
-    ``src.ingest.convert.DETERMINISTIC_ERROR_CLASSES`` member at
-    :data:`_DOOMED_SKIP_MIN_ATTEMPTS`, or ``"doomed_after_repeated_<class>"``
-    for a :data:`_REPEATED_FAILURE_ERROR_CLASSES` member — ``timeout``,
-    ``memory_kill``, ``worker_crash`` — at
-    :data:`_DOOMED_SKIP_MIN_ATTEMPTS_REPEATED`, TCRD-296 gap #74), or
-    ``None`` when neither threshold is met yet.
-
-    Shared by :func:`_doomed_skip_reason` (which adds the cTag and
-    ``force_reprocess`` gate before turning this into a live skip decision)
-    and :func:`_retry_backlog_snapshot` (the STANDING backlog view, which is
-    deliberately cTag-blind — see its own docstring): one place decides
-    "is this entry's history enough to trust", so the live skip and the
-    reported backlog count can never silently drift apart.
-    """
     from src.ingest.convert import DETERMINISTIC_ERROR_CLASSES
 
     error_class, attempts = failure_class.effective_error_class(entry), int(entry.get("attempts", 0))
