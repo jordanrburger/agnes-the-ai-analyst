@@ -24,9 +24,140 @@
 
   var passageUrl = root.getAttribute("data-passage-url") || "";
 
+  var DRAFT_WORDS = {
+    kept: "Answers kept on this device",
+    full: "Answers not kept on this device: too much text",
+    refused: "Answers not kept on this device: a field cannot be kept",
+    quota: "Answers not kept on this device: the browser has no room left",
+    blocked: "Answers not kept on this device: this browser does not allow it"
+  };
+  var draftApi = window.AgnesDrafts || null;
+  var draftReader = root.getAttribute("data-draft-reader") || "";
+  var draftVersion = root.getAttribute("data-draft-version") || "";
+  var draftPage = root.getAttribute("data-draft-page") || "";
+  var draftLoad = root.getAttribute("data-draft-load") || "";
+  var draftStatus = document.getElementById("gr-draft");
+  var drafts = draftApi && draftReader && frame && /^[0-9a-f]{32}$/.test(draftLoad) ?
+    draftApi.store(draftApi.PREFIX + share + ":" + draftVersion + ":" + draftPage + ":" + draftReader, draftReader, showDraft) : null;
+  var draftPort = null;
+  var draftDoc = "";
+  var draftState = "";
+  var leaving = false;
+  var warning = false;
+
+  function warnOnLeave(event) {
+    if (drafts) { drafts.flush(); }
+    event.preventDefault();
+    event.returnValue = "";
+    return "";
+  }
+
+  function stopWarning() {
+    if (warning) { window.removeEventListener("beforeunload", warnOnLeave); }
+    warning = false;
+  }
+
+  function toDocument(message) {
+    if (draftPort) { draftPort.postMessage(message); }
+  }
+
+  function showDraft() {
+    if (!drafts) { return; }
+    var state = drafts.gone() ? "" : drafts.status();
+    if (state === "pending") { state = draftState; }
+    var text = DRAFT_WORDS[state] || "";
+    if (draftStatus && draftStatus.textContent !== text) {
+      draftStatus.textContent = text;
+      draftStatus.className = "gr-draft" + (text && state !== "kept" ? " gr-draft--warn" : "");
+      draftStatus.setAttribute("data-state", text ? state : "");
+    }
+    if (state && state !== draftState && draftPort) {
+      toDocument({ type: "draft-state", state: state });
+    }
+    draftState = state;
+    var unsent = !leaving && !drafts.gone() && drafts.unsent();
+    if (unsent && !warning) { window.addEventListener("beforeunload", warnOnLeave); warning = true; }
+    if (!unsent) { stopWarning(); }
+  }
+
+  function sameDocument(data) {
+    return data.share === share && data.version === draftVersion && (data.page || "") === draftPage;
+  }
+
+  function draftMessage(data) {
+    if (!drafts || leaving || drafts.gone() || data.load !== draftLoad || !sameDocument(data)) { return; }
+    if (typeof data.doc !== "string" || !/^[0-9a-f]{32}$/.test(data.doc) || data.doc === draftDoc) { return; }
+    if (typeof MessageChannel !== "function" || !frame.contentWindow) { return; }
+    if (draftPort) {
+      draftPort.onmessage = null;
+      draftPort.close();
+    }
+    var channel = new MessageChannel();
+    draftPort = channel.port1;
+    draftPort.onmessage = portMessage;
+    draftDoc = data.doc;
+    frame.contentWindow.postMessage({ type: "draft-bind", doc: draftDoc }, "*", [channel.port2]);
+    draftState = "";
+    toDocument({ type: "draft-restore", fields: drafts.values() });
+    showDraft();
+  }
+
+  function portMessage(event) {
+    var data = event && event.data;
+    if (!drafts || leaving || drafts.gone() || !data || typeof data !== "object") { return; }
+    if (data.type === "draft-set" && typeof data.key === "string" && typeof data.value === "string") {
+      drafts.set(data.key, data.value);
+    } else if (data.type === "draft-clear" && typeof data.key === "string") {
+      drafts.clear(data.key);
+    } else if (data.type === "draft-skip" && typeof data.key === "string") {
+      drafts.skip(data.key);
+    } else if (data.type === "respond-opened") {
+      drafts.markOpened(data.keys);
+    } else {
+      return;
+    }
+    showDraft();
+  }
+
+  function mayLeave() {
+    if (leaving) { return true; }
+    if (drafts) { drafts.flush(); }
+    if (drafts && !drafts.gone() && drafts.unsent() &&
+        !window.confirm(drafts.status() === "kept" ? draftApi.PROMPTS.kept : draftApi.PROMPTS.unkept)) {
+      return false;
+    }
+    leaving = true;
+    stopWarning();
+    return true;
+  }
+
+  window.AgnesGuestDrafts = { mayLeave: mayLeave };
+
+  if (drafts) {
+    window.addEventListener("pagehide", function () { drafts.flush(); });
+    showDraft();
+  }
+
+  root.addEventListener("submit", function (event) {
+    var form = event.target;
+    if (!form || !form.hasAttribute || !form.hasAttribute("data-guest-signout")) { return; }
+    var reader = form.getAttribute("data-draft-reader") || draftReader;
+    if (!draftApi || !reader) { return; }
+    if (drafts) { drafts.flush(); }
+    if (!draftApi.confirmSignOut(reader, drafts && !drafts.gone() ? drafts : null)) {
+      event.preventDefault();
+      return;
+    }
+    leaving = true;
+    stopWarning();
+    if (drafts) { drafts.wipe(); }
+    draftApi.wipe(reader);
+  });
+
   function sendConfig() {
     if (frame && frame.contentWindow) {
-      frame.contentWindow.postMessage({ type: "guest-config", link: !!passageUrl }, "*");
+      var config = { type: "guest-config", link: !!passageUrl };
+      frame.contentWindow.postMessage(config, "*");
     }
   }
 
@@ -180,6 +311,10 @@
       return;
     }
     if (data.type === "guest-ready") { sendConfig(); return; }
+    if (data.type === "draft-hello") {
+      draftMessage(data);
+      return;
+    }
     if (data.type === "guest-passage-link" && typeof data.fragment === "string") {
       var hash = passageHash(data.fragment);
       if (passageUrl && hash) { copyPassage(passageUrl + hash); }
@@ -191,7 +326,7 @@
       var prefix = "/p/" + encodeURIComponent(share);
       var path = url.pathname;
       if (url.origin === window.location.origin &&
-          (path === prefix || path.indexOf(prefix + "/pages/") === 0 || path.indexOf(prefix + "/v/") === 0)) {
+          (path === prefix || path.indexOf(prefix + "/pages/") === 0 || path.indexOf(prefix + "/v/") === 0) && mayLeave()) {
         window.location.assign(path + url.search);
       }
     }

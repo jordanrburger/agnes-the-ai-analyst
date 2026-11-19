@@ -3,15 +3,8 @@ from __future__ import annotations
 from collections.abc import Collection
 from dataclasses import dataclass
 
-SWITCH = "improvement_review_counts"
 MEMORY_KEY = "review_waiting:memory"
 SEMANTIC_KEY = "review_waiting:semantic_model"
-
-
-def one_count_on() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value(SWITCH))
 
 
 def _counted(count: int, one: str, many: str) -> str:

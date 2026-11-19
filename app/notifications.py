@@ -111,6 +111,7 @@ _REASONS: dict[str, str] = {
     "semantic_sync_prune_skipped": "You are an admin on this instance",
     "memory_curator": "You curate this memory area",
     "memory_question_ask": "You may know the answer to a question people asked",
+    "open_question_resolved": "You asked this question",
     "memory_curator_role": "Your group was given curation of this memory area",
     "issue_responder": "Your group responds to this report",
     "issue_responder_reply": "Your group responds to this report",

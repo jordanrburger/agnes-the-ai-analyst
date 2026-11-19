@@ -131,3 +131,129 @@ def test_use_report_without_transcript_access_withholds_transcript_derived_count
     assert (item["loaded"], item["retrieved"]) == (2, 2)
     assert (item["searched"], item["cited"], item["candidate_misses"]) == (None, None, None)
     assert body["totals"]["candidate_misses"] is None
+
+
+class _Judge:
+    model = "claude-haiku-5-5"
+
+    def __init__(self):
+        self.prompts = []
+        self.last_usage = None
+
+    def extract_json(self, *, prompt, max_tokens, json_schema, schema_name, system, max_attempts, before_attempt):
+        assert max_attempts == 1
+        before_attempt()
+        self.prompts.append(prompt)
+        self.last_usage = {"input_tokens": 500, "output_tokens": 50}
+        return {"judgements": [{"item_id": "m_vat", "applies": True, "used": False}]}
+
+
+def test_use_judge_prices_without_calling_and_stops_at_its_cap(engine):
+    from src.corporate_memory import use_judge
+
+    _seed(engine)
+    judge = _Judge()
+    estimate = use_judge.estimate(30, NOW, 2.0, extractor=judge)
+    assert (estimate["conversations"], estimate["calls"], estimate["pairs"]) == (3, 3, 3)
+    assert estimate["fits_cap"] and judge.prompts == []
+    body = use_judge.run(30, NOW, 2.0, extractor=judge)
+    item = body["items"][0]
+    assert (body["calls_made"], body["stopped"], body["calls_priced_by_estimate"]) == (3, None, 0)
+    assert (item["judged_loaded"], item["applied_when_loaded"], item["used_when_loaded"]) == (1, 1, 0)
+    assert (item["judged_candidates"], item["confirmed_misses"]) == (2, 2)
+    assert all("```sources" not in prompt for prompt in judge.prompts)
+    capped = use_judge.run(30, NOW, 0.000001, extractor=_Judge())
+    assert (capped["calls_made"], capped["stopped"]) == (0, "max_usd")
+
+
+def _task():
+    from src.corporate_memory import use_judge
+
+    item = {"id": "m_vat", "title": "VAT", "statement": "net"}
+    return use_judge.Task("t1", "summary", "answer", (item,), {"m_vat": use_judge.ROLE_LOADED})
+
+
+def test_use_judge_counts_actual_cost_and_stops_before_the_next_call_would_pass_the_cap():
+    from src.corporate_memory import use_judge
+
+    task = _task()
+    ceiling = use_judge.attempt_ceiling_usd("claude-haiku-5-5", task)
+    calls = []
+
+    def call(task, reservation):
+        reservation()
+        calls.append(task)
+        return {"judgements": []}
+
+    body = use_judge.judge(
+        [task, task, task],
+        [{"id": "m_vat", "title": "VAT"}],
+        model="claude-haiku-5-5",
+        max_usd=1.0,
+        call=call,
+        actual_cost=lambda: 1.0 - ceiling / 2,
+    )
+    assert (len(calls), body["calls_made"], body["stopped"]) == (1, 1, "max_usd")
+    assert body["spent_usd"] == round(1.0 - ceiling / 2, 6)
+
+
+def test_use_judge_makes_one_attempt_on_one_model():
+    from connectors.llm.exceptions import LLMTruncatedError
+    from src.corporate_memory import use_judge
+
+    task = _task()
+    attempts = []
+
+    def truncated(task, reservation):
+        reservation()
+        attempts.append("truncated")
+        raise LLMTruncatedError("cut off")
+
+    def escalating(task, reservation):
+        reservation()
+        attempts.append("primary")
+        reservation()
+        attempts.append("secondary")
+        return {"judgements": []}
+
+    for call, failed_at in ((truncated, "truncated"), (escalating, "primary")):
+        attempts.clear()
+        body = use_judge.judge(
+            [task],
+            [{"id": "m_vat", "title": "VAT"}],
+            model="claude-haiku-5-5",
+            max_usd=2.0,
+            call=call,
+            actual_cost=lambda: None,
+        )
+        assert attempts == [failed_at]
+        assert (body["calls_made"], body["calls_failed"], body["stopped"]) == (1, 1, None)
+        assert body["calls_priced_by_estimate"] == 1
+
+
+def test_use_judge_keeps_the_ceiling_when_the_model_reports_zero_tokens():
+    from src.corporate_memory import use_judge
+
+    task = _task()
+    ceiling = use_judge.attempt_ceiling_usd("claude-haiku-5-5", task)
+    zero_filled = {
+        "claude-haiku-5-5": dict.fromkeys(
+            ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"), 0
+        )
+    }
+    assert use_judge.usage_cost_usd(zero_filled) is None
+
+    def call(task, reservation):
+        reservation()
+        return {"judgements": []}
+
+    body = use_judge.judge(
+        [task, task],
+        [{"id": "m_vat", "title": "VAT"}],
+        model="claude-haiku-5-5",
+        max_usd=ceiling * 1.5,
+        call=call,
+        actual_cost=lambda: use_judge.usage_cost_usd(zero_filled),
+    )
+    assert (body["calls_made"], body["stopped"], body["calls_priced_by_estimate"]) == (1, "max_usd", 1)
+    assert body["spent_usd"] == round(ceiling, 6)
