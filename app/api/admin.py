@@ -11918,14 +11918,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "cache warmup) confirms with a short success message. OFF: no message, as before."
             ),
         },
-        "new_version_notice": {
-            "kind": "bool",
-            "default": _flag_default("features", "new_version_notice", False),
-            "hint": (
-                "A browser tab left open across an upgrade says a new version is live and offers "
-                "Reload. OFF: the tab keeps the version it loaded until the person reloads it."
-            ),
-        },
         "product_events_unfinished_turns": {
             "kind": "bool",
             "default": _flag_default("features", "product_events_unfinished_turns", False),
@@ -15263,6 +15255,10 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
     ("features", "issue_awaiting_reporter"): (
         "it is ignored; marking an issue report as waiting on its reporter is on every instance. "
         "Send null to remove a leftover value."
+    ),
+    ("features", "new_version_notice"): (
+        "it is ignored; telling a tab left open across an upgrade that a new version is live is on "
+        "every instance. Send null to remove a leftover value."
     ),
 }
 
