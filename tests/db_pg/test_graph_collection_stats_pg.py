@@ -1561,6 +1561,10 @@ def test_a_scoped_rebuild_changes_no_read_while_stats_are_unbuilt(pg_env, repo):
     assert _stats_row(pg_env, CORPUS_A) is None
     assert _all_reads(repo) == before
 
+    assert repo.rebuild_collection_stats(corpus_ids=[CORPUS_A, CORPUS_B]) == {"collections_rebuilt": 2}
+    assert _stats_row(pg_env, CORPUS_A) is not None
+    assert _all_reads(repo) == before
+
 
 def test_after_a_rebuild_new_claims_keep_stats_current(pg_env, repo):
     _seed_unbuilt(pg_env, repo, "emptied_by_hand")

@@ -1541,7 +1541,7 @@ class GraphPgRepository:
                 stale = conn.execute(sa.text("SELECT corpus_id FROM graph_collection_stats")).scalars().all()
             targets = sorted({*touched, *stale})
         else:
-            if collection_stats_unbuilt(self._engine):
+            if collection_stats_unbuilt(self._engine, outside=corpus_ids):
                 return {"collections_rebuilt": 0}
             targets = sorted(set(corpus_ids))
 
