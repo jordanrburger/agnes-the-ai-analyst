@@ -1,7 +1,7 @@
 """business-owner routing: Decision Owner asks, asks passed on, passed-on Decision Requests
 
-Revision ID: 0587_business_owner_routing
-Revises: 0586_session_analysis_snapshots
+Revision ID: 0594_business_owner_routing
+Revises: 0593_directory_names
 Create Date: 2026-11-18
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0587_business_owner_routing"
-down_revision: str | Sequence[str] | None = "0586_session_analysis_snapshots"
+revision: str = "0594_business_owner_routing"
+down_revision: str | Sequence[str] | None = "0593_directory_names"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

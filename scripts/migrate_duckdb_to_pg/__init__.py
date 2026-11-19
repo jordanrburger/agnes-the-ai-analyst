@@ -296,6 +296,8 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "google_group_sync_state": ["user_id"],
     "org_sources": ["source"],
     "user_org_attributes": ["email"],
+    "directory_sync_rows": ["source", "email"],
+    "job_descriptions": ["user_id"],
     "source_user_credentials": ["connection_key", "user_id"],
     "source_oauth_flows": ["nonce"],
     "group_sync_state": ["user_id", "source"],
