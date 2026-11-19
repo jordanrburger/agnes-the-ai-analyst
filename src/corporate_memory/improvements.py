@@ -6,6 +6,7 @@ from typing import Any
 
 from src.corporate_memory.open_questions import closed_groups
 from src.corporate_memory.scope import MemoryReader
+from src.corporate_memory.open_questions import QUESTION_OPEN
 from src.repositories.memory_open_questions_pg import QUESTION_DECIDED
 
 DEFAULT_PERIOD = timedelta(days=7)
@@ -28,6 +29,7 @@ class ImprovedQuestion:
     conversations: int
     closed_at: datetime
     decision_title: str | None = None
+    reopened: bool = False
 
 
 @dataclass
@@ -95,6 +97,7 @@ def improvements(since: datetime, until: datetime) -> Improvements:
                 conversations=group.conversations,
                 closed_at=group.decided_at,
                 decision_title=titles.get(group.decision_id or ""),
+                reopened=group.status == QUESTION_OPEN,
             )
         )
     listed.sort(key=lambda q: (-q.people, -q.conversations, q.question_id))
@@ -124,7 +127,8 @@ def to_markdown(found: Improvements) -> str:
             how = "decided" if q.status == QUESTION_DECIDED else "answered"
             asked = f"asked by {q.people} {'person' if q.people == 1 else 'people'}"
             decision = f": {_line(q.decision_title)}" if q.decision_title else ""
-            lines.append(f"- {_line(q.subject)} ({asked}, {how}{decision})")
+            again = ", reopened since" if q.reopened else ""
+            lines.append(f"- {_line(q.subject)} ({asked}, {how}{decision}{again})")
         if found.questions_not_listed:
             lines.append(f"- and {found.questions_not_listed} more not listed here")
         lines.append("")
@@ -132,6 +136,7 @@ def to_markdown(found: Improvements) -> str:
         lines += ["## Decisions made", ""]
         for row in found.decisions:
             area = f" ({_line(row['domain_name'])})" if row.get("domain_name") else ""
+            area += " (retired since)" if row.get("status") == "retired" else ""
             lines.append(f"- **{_line(row['title'])}**{area}: {_line(row['statement'])}")
         lines.append("")
     if found.items:
