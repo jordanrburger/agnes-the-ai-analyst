@@ -522,7 +522,9 @@ class OwnerDigestItemOut(BaseModel):
 
 
 class OwnerDigestOut(BaseModel):
-    items: list[OwnerDigestItemOut]
+    data: list[OwnerDigestItemOut]
+    has_more: bool = Field(False, description="Always false: the whole list is returned.")
+    next_cursor: str | None = Field(None, description="Always null: the whole list is returned.")
 
 
 @router.get("/owner-digest", response_model=OwnerDigestOut)
@@ -537,7 +539,7 @@ def get_my_owner_digest(user: dict = Depends(require_person_credential)) -> Owne
     if not owners_on():
         raise HTTPException(status_code=404, detail={"error": "not_found"})
     return OwnerDigestOut(
-        items=[OwnerDigestItemOut.model_validate(item, from_attributes=True) for item in waiting_for(str(user["id"]))]
+        data=[OwnerDigestItemOut.model_validate(item, from_attributes=True) for item in waiting_for(str(user["id"]))]
     )
 
 

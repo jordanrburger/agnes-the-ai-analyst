@@ -1353,7 +1353,10 @@ class TestMemoryOwnerDigestSmoke:
         if seeded_app_both["backend"] == "duckdb":
             assert response.status_code == 501, response.text
             return
-        assert (response.status_code, response.json()) == (200, {"items": []}), response.text
+        assert (response.status_code, response.json()) == (
+            200,
+            {"data": [], "has_more": False, "next_cursor": None},
+        ), response.text
 
 
 class TestMemorySourceGapsSmoke:

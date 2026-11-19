@@ -103122,16 +103122,34 @@
       },
       "OwnerDigestOut": {
         "properties": {
-          "items": {
+          "data": {
             "items": {
               "$ref": "#/components/schemas/OwnerDigestItemOut"
             },
-            "title": "Items",
+            "title": "Data",
             "type": "array"
+          },
+          "has_more": {
+            "default": false,
+            "description": "Always false: the whole list is returned.",
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Always null: the whole list is returned.",
+            "title": "Next Cursor"
           }
         },
         "required": [
-          "items"
+          "data"
         ],
         "title": "OwnerDigestOut",
         "type": "object"

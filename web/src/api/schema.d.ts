@@ -41683,7 +41683,9 @@ export interface components {
             url: string;
         };
         OwnerDigestOut: {
-            items: components["schemas"]["OwnerDigestItemOut"][];
+            data: components["schemas"]["OwnerDigestItemOut"][];
+            has_more: boolean;
+            next_cursor?: string | null;
         };
         OwnerOption: {
             display_name: string;

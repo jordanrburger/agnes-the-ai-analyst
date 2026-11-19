@@ -89,7 +89,6 @@ def payload(items: Sequence[Waiting], index: int) -> dict[str, Any]:
 def _question_items(only: str | None = None) -> dict[str, list[Waiting]]:
     from src.corporate_memory.open_questions import OpenQuestion, routed_open_groups
     from src.corporate_memory.question_asks import INBOX, meant_for_ids
-    from src.corporate_memory.question_inbox import inbox_path
     from src.repositories import memory_question_asks_repo, users_repo
 
     repo = memory_question_asks_repo()
@@ -118,10 +117,18 @@ def _question_items(only: str | None = None) -> dict[str, list[Waiting]]:
                     title=group.subject,
                     people=group.distinct_users,
                     since=group.first_seen_at or row["asked_at"],
-                    url=inbox_path(),
+                    url=ask_path(user_id, str(row["id"])),
                 )
             )
     return found
+
+
+def ask_path(user_id: str, ask_id: str) -> str:
+    from src.corporate_memory.question_inbox import KIND, TARGET_TYPE, inbox_path
+    from src.repositories import notifications_inbox_repo
+
+    found = notifications_inbox_repo().open_for_target(user_id, KIND, TARGET_TYPE, ask_id)
+    return f"/inbox?tab=needs_you&item={quote(str(found[0]['id']), safe='')}" if found else inbox_path()
 
 
 def proposal_path(proposal_id: str) -> str:

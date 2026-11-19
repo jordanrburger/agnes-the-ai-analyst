@@ -1,10 +1,21 @@
 import { Button } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
+import { useNavigate, useSearch } from '@tanstack/react-router'
 import type { MouseEvent } from 'react'
 import { unwrap } from '../../../api/errors'
 import type { ApiClient } from '../../../api/client'
 import type { components } from '../../../api/schema'
-import { KindTile, ListRow, OutcomeView, StateView, pluralize, shortDate } from '../../../patterns'
+import {
+  KindTile,
+  ListRow,
+  OutcomeView,
+  PanelFilter,
+  QUICK_FILTER_THRESHOLD,
+  StateView,
+  Timestamp,
+  matchesAllTerms,
+  pluralize,
+} from '../../../patterns'
 import type { NotificationItem } from '../api'
 
 type DigestItem = components['schemas']['OwnerDigestItemOut']
@@ -16,14 +27,21 @@ export interface OwnerDigestPanelProps {
   onOpenPage: (item: NotificationItem, href: string) => void
 }
 
-function sub(entry: DigestItem, now: Date): string {
+function sub(entry: DigestItem): string {
   const parts = [pluralize(entry.people, 'person asked', 'people asked')]
-  if (entry.since) parts.push(`since ${shortDate(new Date(entry.since), now)}`)
   if (entry.passed_on) parts.unshift('Passed to the Decision Owners')
   return parts.join(' · ')
 }
 
 export function OwnerDigestPanel({ api, item, now, onOpenPage }: OwnerDigestPanelProps) {
+  const query = (useSearch({ strict: false }) as { find?: string }).find ?? ''
+  const navigate = useNavigate()
+  const setQuery = (find: string) =>
+    void navigate({
+      to: '.',
+      search: (prev: Record<string, unknown>) => ({ ...prev, find: find || undefined }),
+      replace: true,
+    })
   const digest = useQuery({
     queryKey: ['owner-digest'],
     queryFn: () => unwrap(api.GET('/api/memory/owner-digest')),
@@ -41,7 +59,10 @@ export function OwnerDigestPanel({ api, item, now, onOpenPage }: OwnerDigestPane
         }
       />
     )
-  const items = digest.data.items
+  const items = digest.data.data
+  const shown = query.trim()
+    ? items.filter((entry) => matchesAllTerms([entry.title, entry.reason ?? ''], query))
+    : items
   return (
     <OutcomeView
       mark={<KindTile kind="memory" size={44} />}
@@ -56,12 +77,27 @@ export function OwnerDigestPanel({ api, item, now, onOpenPage }: OwnerDigestPane
           : 'Everything in this digest has been settled since it was sent.'
       }
     >
-      {items.map((entry) => (
+      {items.length > QUICK_FILTER_THRESHOLD && (
+        <PanelFilter search={{ label: 'Find an item', value: query, onChange: setQuery }} />
+      )}
+      {shown.length === 0 && items.length > 0 && (
+        <StateView
+          state="nothing_found"
+          message="Nothing matches that search."
+          action={
+            <Button size="small" variant="secondary" onClick={() => setQuery('')}>
+              Clear search
+            </Button>
+          }
+        />
+      )}
+      {shown.map((entry) => (
         <ListRow
           key={`${entry.kind}:${entry.item_id}`}
           href={entry.url}
           title={entry.title}
-          sub={sub(entry, now)}
+          sub={sub(entry)}
+          meta={entry.since ? <Timestamp value={entry.since} now={now} /> : undefined}
           onClick={(event: MouseEvent<HTMLAnchorElement>) => {
             if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
             event.preventDefault()

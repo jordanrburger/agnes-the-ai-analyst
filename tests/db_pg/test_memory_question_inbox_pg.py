@@ -482,3 +482,45 @@ def test_passing_on_moves_an_open_domainless_request_to_the_curators_domain(ask_
         "A partner decides this",
         "curator",
     )
+
+
+def test_a_hand_off_reads_the_request_under_its_lock(ask_world):
+    from src.repositories import decision_requests_repo, memory_domains_repo
+    from src.repositories.decision_requests_pg import ORIGIN_OPEN_QUESTION, RequestStateError, new_request_id
+
+    for domain_id, slug in (("md_fin", "finance"), ("md_ops", "operations")):
+        memory_domains_repo().ensure_seed(domain_id=domain_id, slug=slug, name=slug.title())
+    repo = decision_requests_repo()
+
+    def filed(key: str) -> dict:
+        row, _created, _voted = repo.file_open(
+            {
+                "id": new_request_id(),
+                "question": key,
+                "question_key": key,
+                "context": "Initial notes",
+                "readings": [],
+                "domain_id": None,
+                "origin": ORIGIN_OPEN_QUESTION,
+                "origin_ref": None,
+                "requested_by": "admin",
+                "requested_via": "web",
+            }
+        )
+        return row
+
+    edited = filed("k-edited")
+    repo.update_text(edited["id"], {"context": "Corrected notes"})
+    handed, moved = repo.hand_off(edited["id"], domain_id="md_fin", user_id="curator", reason="A partner decides this")
+    assert (moved, handed["domain_id"], handed["context"]) == (
+        True,
+        "md_fin",
+        "Corrected notes\n\nA partner decides this",
+    )
+
+    rerouted = filed("k-rerouted")
+    repo.move(rerouted["id"], "md_ops")
+    with pytest.raises(RequestStateError) as refused:
+        repo.hand_off(rerouted["id"], domain_id="md_fin", user_id="curator", reason="A partner decides this")
+    assert refused.value.code == "request_routed_elsewhere"
+    assert repo.get(rerouted["id"])["domain_id"] == "md_ops"

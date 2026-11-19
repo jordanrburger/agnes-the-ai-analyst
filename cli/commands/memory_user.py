@@ -303,22 +303,25 @@ def asks_not_me(ask_id: str = typer.Argument(..., help="Ask id"), as_json: bool 
 def waiting(as_json: bool = typer.Option(False, "--json")):
     """List what waits on you as a curator or Decision Owner.
 
-    Questions you were asked, proposals you may decide and decision requests for your domains.
+    Questions you were asked, proposals you may decide and decision requests for your domains. Server only:
+    review assignments live on the server and are never pulled locally, so there is no --scope.
     """
+    from cli.config import conversation_link
+
     resp = api_get("/api/memory/owner-digest")
     if resp.status_code != 200:
         _ask_fail(resp, "list what waits on you")
     data = resp.json()
     if as_json:
-        typer.echo(_json.dumps(data, indent=2))
+        typer.echo(_json.dumps({**data, "origin": "server"}, indent=2))
         return
-    items = data.get("items") or []
+    items = data.get("data") or []
     if not items:
         typer.echo("Nothing waits on you.")
-        return
     for item in items:
         mark = "passed on · " if item.get("passed_on") else ""
-        typer.echo(f"{mark}{item['title']} ({item['people']} asked) {item['url']}")
+        typer.echo(f"{mark}{item['title']} ({item['people']} asked) {conversation_link(item['url'], None) or ''}")
+    typer.echo("source: server")
 
 
 @asks_app.command("ask-owners")

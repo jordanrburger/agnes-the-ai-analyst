@@ -27,6 +27,7 @@ ORIGIN_DECISION_REVIEW = "decision_review"
 ORIGIN_MEMORY_CONFLICT = "memory_conflict"
 VIAS = ("web", "cli", "mcp", "chat")
 TEXT_FIELDS = frozenset({"context", "readings"})
+CONTEXT_MAX = 4000
 SCOPES = ("mine", "routed", "all")
 _FILE_RETRIES = 3
 
@@ -267,12 +268,23 @@ class DecisionRequestsPgRepository:
             row = self._require(conn, request_id, OPEN)
             return self._update(conn, request_id, **values) if values else row
 
-    def mark_passed(self, request_id: str, user_id: str) -> dict[str, Any]:
+    def hand_off(self, request_id: str, *, domain_id: str, user_id: str, reason: str) -> tuple[dict[str, Any], bool]:
         with self._engine.begin() as conn:
             request = self._require(conn, request_id, OPEN)
-            if request["passed_at"] is not None:
-                return request
-            return self._update(conn, request_id, passed_by=user_id, passed_at=sa.func.now())
+            values: dict[str, Any] = {}
+            moved = request["domain_id"] is None
+            if moved:
+                if request["pending_decision_id"] is not None:
+                    raise RequestStateError("decision_pending")
+                values["domain_id"] = domain_id
+            elif request["domain_id"] != domain_id:
+                raise RequestStateError("request_routed_elsewhere")
+            context = request["context"] or ""
+            if reason not in context:
+                values["context"] = (f"{context}\n\n{reason}" if context else reason)[:CONTEXT_MAX]
+            if request["passed_at"] is None:
+                values.update(passed_by=user_id, passed_at=sa.func.now())
+            return (self._update(conn, request_id, **values) if values else request), moved
 
     def passed_question_keys(self) -> set[str]:
         t = self._t
