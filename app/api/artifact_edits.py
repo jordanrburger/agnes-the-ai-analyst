@@ -183,6 +183,7 @@ class WorkingCopyRead(BaseModel):
     updated_at: datetime | None = None
     revisions: list[WorkingCopyRevision]
     turns: list[WorkingCopyTurn] = []
+    has_changes: bool = True
 
 
 class WorkingCopyPublishRequest(BaseModel):
@@ -577,7 +578,8 @@ def get_working_copy(ctx: Any = Depends(_require_working_copy_manager), svc: Any
     answer carries `revision` (the number to send as `expected_revision`), `base_version` (the version it started
     from), `head_version` (the newest version now),
     `head_pinned` (true when readers see a pinned version, not the newest), `readers_see_version` (the version
-    readers see now), `stale` (true when `base_version` and `head_version` differ), `kind` (`html`,
+    readers see now), `stale` (true when `base_version` and `head_version` differ), `has_changes` (false when its
+    content is again what it started from, as after undoing every change), `kind` (`html`,
     `composed` or `markdown`), `updated_at` and `revisions`, newest first, each with `revision`, `created_at`,
     `chat_session_id`, `turn_id`, `restored_from`, `text_changes` and the receipt `summary`. Someone without
     manage access, and a caller with no working copy, get `404`. Answers `404 artifact_agnes_panel_disabled` while

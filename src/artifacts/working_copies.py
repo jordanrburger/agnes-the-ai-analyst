@@ -455,7 +455,10 @@ class WorkingCopies:
         existing = self.repo.get_for_artifact(artifact["id"], user_id, page_id)
         if existing is not None:
             route, reason = self._route_for(str(existing.get("markdown") or ""))
-            return route, reason, self._unpublished_at(existing)
+            at = self._unpublished_at(existing)
+            if at is not None and page_id is None and self._matches_base(artifact["id"], existing):
+                at = None
+            return route, reason, at
         if page_id is not None:
             return (*self._page_edit_route(artifact["id"], page_id), None)
         try:
@@ -468,6 +471,16 @@ class WorkingCopies:
         if stored is None:
             return "agnes", None, None
         return (*self._route_for(stored[1]), None)
+
+    def _matches_base(self, artifact_id: str, row: dict) -> bool:
+        base = row.get("base_version")
+        if base is None:
+            return False
+        try:
+            stored = self.artifacts.read_source(artifact_id, int(base))
+        except (ArtifactError, OSError):
+            return False
+        return stored is not None and stored[1] == str(row.get("markdown") or "")
 
     @staticmethod
     def _unpublished_at(row: dict) -> Any:

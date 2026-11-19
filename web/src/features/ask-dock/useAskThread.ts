@@ -17,6 +17,7 @@ export type AskAnswerStatus = 'starting' | 'working' | 'writing' | 'done' | 'fai
 
 export interface AskAnswer {
   question: string
+  quote?: string | null
   text: string
   status: AskAnswerStatus
   note: string
@@ -57,8 +58,10 @@ const finished = (
   text: string,
   chatId: string,
   turnId: string | null,
+  quote: string | null = null,
 ): AskAnswer => ({
   question,
+  quote,
   text,
   status: 'done',
   note: '',
@@ -75,7 +78,8 @@ export function answersFrom(chatId: string, messages: readonly HistoryMessage[])
     const content = typeof message.content === 'string' ? message.content : ''
     if (message.role === 'user') {
       if (open?.text) out.push(open)
-      open = finished(userBlocks(content).question, '', chatId, message.turn_id ?? null)
+      const blocks = userBlocks(content)
+      open = finished(blocks.question, '', chatId, message.turn_id ?? null, blocks.quote)
     } else if (message.role === 'assistant' && open) {
       open.text = open.text ? `${open.text}\n\n${content}` : content
       open.turnId = open.turnId ?? message.turn_id ?? null
@@ -189,8 +193,10 @@ export function useAskThread(
       before.text
     )
       setHistory((h) => [...h, before])
+    const exact = context?.selection?.exact
     setAnswer({
       question,
+      quote: typeof exact === 'string' && exact ? exact : null,
       text: '',
       status: 'starting',
       note: 'Getting Agnes ready',

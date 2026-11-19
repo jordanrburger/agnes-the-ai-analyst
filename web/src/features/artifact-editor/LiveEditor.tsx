@@ -1614,7 +1614,7 @@ export function LiveEditor({
       <TopBar
         title={title}
         onTitle={onTitle}
-        status={status}
+        status={agnes.held && status.state === 'unsaved' ? { state: 'saved' } : status}
         mode={mode}
         onMode={changeMode}
         busy={busy || switchBusy || !ready || frozen}

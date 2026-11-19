@@ -2013,6 +2013,7 @@ def _working_copy_publish(ctx: _Ctx) -> None:
     ctx.target()
     revision = _int(ctx.get("expected_revision"))
     ctx.fact("Working copy revision", str(revision) if revision is not None else None)
+    ctx.fact("Working copy", _str(ctx.get("working_copy_id")))
     ctx.fact("Version note", _str(ctx.get("note")))
     if ctx.get("overwrite") is True:
         ctx.warn("A newer version was published meanwhile; this replaces what it shows with your copy.")

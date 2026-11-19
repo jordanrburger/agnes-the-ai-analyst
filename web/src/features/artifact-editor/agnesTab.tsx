@@ -65,7 +65,7 @@ export function useEditorAgnes(
     answerExtra: (answer) => (
       <AnswerEdits
         answer={answer}
-        copy={wc.copy}
+        copy={wc.kept}
         client={wc.client}
         brand={brand}
         onRestored={() => void wc.query.refetch()}

@@ -878,9 +878,15 @@ SCENARIOS: dict[str, list[dict]] = {
         {"type": "finish"},
     ],
     "charts": [
-        _text("Revenue grew in every region:\n\n```flint\n{\"data\": {\"values\": [{\"month\": \"Jun\", \"region\": \"CZ\", \"revenue\": 80}, {\"month\": \"Jun\", \"region\": \"DE\", \"revenue\": 60}, {\"month\": \"Jun\", \"region\": \"US\", \"revenue\": 40}, {\"month\": \"Jul\", \"region\": \"CZ\", \"revenue\": 95}, {\"month\": \"Jul\", \"region\": \"DE\", \"revenue\": 70}, {\"month\": \"Jul\", \"region\": \"US\", \"revenue\": 38}, {\"month\": \"Aug\", \"region\": \"CZ\", \"revenue\": 88}, {\"month\": \"Aug\", \"region\": \"DE\", \"revenue\": 74}, {\"month\": \"Aug\", \"region\": \"US\", \"revenue\": 45}, {\"month\": \"Sep\", \"region\": \"CZ\", \"revenue\": 110}, {\"month\": \"Sep\", \"region\": \"DE\", \"revenue\": 81}, {\"month\": \"Sep\", \"region\": \"US\", \"revenue\": 52}]}, \"semantic_types\": {\"month\": \"Month\", \"region\": \"Category\", \"revenue\": \"Amount\"}, \"chart_spec\": {\"chartType\": \"Line Chart\", \"title\": \"Revenue by region\", \"encodings\": {\"x\": {\"field\": \"month\"}, \"y\": {\"field\": \"revenue\"}, \"color\": {\"field\": \"region\"}}}}\n```\n\n"),
-        _text("Renewals are a steady third of deals:\n\n```flint\n{\"data\": {\"values\": [{\"quarter\": \"Q1\", \"segment\": \"New\", \"deals\": 12}, {\"quarter\": \"Q1\", \"segment\": \"Renewal\", \"deals\": 7}, {\"quarter\": \"Q2\", \"segment\": \"New\", \"deals\": 15}, {\"quarter\": \"Q2\", \"segment\": \"Renewal\", \"deals\": 9}, {\"quarter\": \"Q3\", \"segment\": \"New\", \"deals\": 18}, {\"quarter\": \"Q3\", \"segment\": \"Renewal\", \"deals\": 11}]}, \"semantic_types\": {\"deals\": \"Count\"}, \"chart_spec\": {\"chartType\": \"Stacked Bar Chart\", \"title\": \"Deals won by quarter\", \"encodings\": {\"x\": {\"field\": \"quarter\"}, \"y\": {\"field\": \"deals\"}, \"color\": {\"field\": \"segment\"}}}}\n```\n\n"),
-        _text("Most data sits in Snowflake:\n\n```flint\n{\"data\": {\"values\": [{\"engine\": \"Snowflake\", \"share\": 62}, {\"engine\": \"BigQuery\", \"share\": 25}, {\"engine\": \"Postgres\", \"share\": 13}]}, \"semantic_types\": {\"share\": \"Percentage\"}, \"chart_spec\": {\"chartType\": \"Pie Chart\", \"title\": \"Storage by engine\", \"encodings\": {\"size\": {\"field\": \"share\"}, \"color\": {\"field\": \"engine\"}}}}\n```\n\n"),
+        _text(
+            'Revenue grew in every region:\n\n```flint\n{"data": {"values": [{"month": "Jun", "region": "CZ", "revenue": 80}, {"month": "Jun", "region": "DE", "revenue": 60}, {"month": "Jun", "region": "US", "revenue": 40}, {"month": "Jul", "region": "CZ", "revenue": 95}, {"month": "Jul", "region": "DE", "revenue": 70}, {"month": "Jul", "region": "US", "revenue": 38}, {"month": "Aug", "region": "CZ", "revenue": 88}, {"month": "Aug", "region": "DE", "revenue": 74}, {"month": "Aug", "region": "US", "revenue": 45}, {"month": "Sep", "region": "CZ", "revenue": 110}, {"month": "Sep", "region": "DE", "revenue": 81}, {"month": "Sep", "region": "US", "revenue": 52}]}, "semantic_types": {"month": "Month", "region": "Category", "revenue": "Amount"}, "chart_spec": {"chartType": "Line Chart", "title": "Revenue by region", "encodings": {"x": {"field": "month"}, "y": {"field": "revenue"}, "color": {"field": "region"}}}}\n```\n\n'
+        ),
+        _text(
+            'Renewals are a steady third of deals:\n\n```flint\n{"data": {"values": [{"quarter": "Q1", "segment": "New", "deals": 12}, {"quarter": "Q1", "segment": "Renewal", "deals": 7}, {"quarter": "Q2", "segment": "New", "deals": 15}, {"quarter": "Q2", "segment": "Renewal", "deals": 9}, {"quarter": "Q3", "segment": "New", "deals": 18}, {"quarter": "Q3", "segment": "Renewal", "deals": 11}]}, "semantic_types": {"deals": "Count"}, "chart_spec": {"chartType": "Stacked Bar Chart", "title": "Deals won by quarter", "encodings": {"x": {"field": "quarter"}, "y": {"field": "deals"}, "color": {"field": "segment"}}}}\n```\n\n'
+        ),
+        _text(
+            'Most data sits in Snowflake:\n\n```flint\n{"data": {"values": [{"engine": "Snowflake", "share": 62}, {"engine": "BigQuery", "share": 25}, {"engine": "Postgres", "share": 13}]}, "semantic_types": {"share": "Percentage"}, "chart_spec": {"chartType": "Pie Chart", "title": "Storage by engine", "encodings": {"size": {"field": "share"}, "color": {"field": "engine"}}}}\n```\n\n'
+        ),
         _text("CZ leads and is still growing."),
         {"type": "finish"},
     ],
@@ -1253,7 +1259,35 @@ def _edit_request(message: str) -> tuple[str, str] | None:
     exact = _SELECTION_EXACT.search(text)
     if selected and exact:
         return json.loads(f'"{exact.group("exact")}"'), selected.group("new")
+    quick = _QUICK_ACTION.search(question)
+    if quick and exact:
+        old = json.loads(f'"{exact.group("exact")}"').strip()
+        new = _quick_rewrite(quick.group(1).lower(), old)
+        if new and new != old:
+            return old, new
     return None
+
+
+_QUICK_ACTION = re.compile(r"\b(rewrite|shorten|make)\b this passage", re.I)
+_FORMAL_WORDS = {
+    "may": "might",
+    "slipped": "delayed",
+    "Ship": "Launch",
+    "make": "render",
+    "big": "significant",
+    "two": "both",
+}
+
+
+def _quick_rewrite(action: str, text: str) -> str:
+    if action == "shorten":
+        head, sep, _tail = text.rpartition(", ")
+        if sep:
+            return head.rstrip() + ("." if text.endswith(".") else "")
+        words = text.split(" ")
+        return " ".join(words[: max(1, len(words) - 2)]) + ("." if text.endswith(".") else "")
+    changed = " ".join(_FORMAL_WORDS.get(word, word) for word in text.split(" "))
+    return changed if changed != text else f"{text.rstrip('.')}, as agreed."
 
 
 class _HostError(Exception):

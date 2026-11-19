@@ -75,7 +75,8 @@ export function useWorkingCopy(api: ApiClient, id: string, enabled: boolean) {
     refetchOnWindowFocus: true,
     refetchInterval: (q) => (q.state.data ? WATCH_MS : false),
   })
-  return { client, query, copy: enabled ? (query.data ?? null) : null }
+  const kept = enabled ? (query.data ?? null) : null
+  return { client, query, kept, copy: kept?.has_changes === false ? null : kept }
 }
 
 const WATCH_MS = 45_000

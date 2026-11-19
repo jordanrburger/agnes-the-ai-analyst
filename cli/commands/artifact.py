@@ -998,6 +998,8 @@ def working_copy_show(artifact_id: str = _ARTIFACT_REF, as_json: bool = typer.Op
         typer.echo(json.dumps({**body, "source": "server"}, indent=2, default=str))
         return
     stale = " (a newer version exists)" if body["stale"] else ""
+    if body.get("has_changes") is False:
+        stale += "; no changes left to publish"
     typer.echo(
         f"revision {body['revision']}, started from version {body['base_version']}, "
         f"newest version {body['head_version']}{stale}, readers see version {body['readers_see_version']}"

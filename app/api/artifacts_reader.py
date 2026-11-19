@@ -4193,11 +4193,17 @@ def _markdown_working_copy_preview(request: Request, working_copy_id: str, redee
     parent = main_origin()
     after_html = page_links.rewrite_text(build(after), page_links.resolver_for(artifact, svc))
     plan = _embed_plan(request, artifact, mode=embed_support.FRAMED, parent_origin=parent)
-    page = after_html
+    page = b"".join(_with_head_snippet(iter([after_html.encode("utf-8")]), b"", paper=True)).decode("utf-8")
     if before is not None:
         before_html = page_links.rewrite_text(build(before), page_links.resolver_for(artifact, svc))
         page += _diff_island(after_html, before_html, revision > (vs or 0), inline=True).decode("utf-8")
-    page += "\n" + pages.present_script_tag(str(copy["id"]), presentation="available") + plan.tail.decode("utf-8")
+    page += (
+        "\n"
+        + pages.present_script_tag(str(copy["id"]), presentation="available")
+        + plan.tail.decode("utf-8")
+        + "\n"
+        + pages.review_helper_script_tag(parent)
+    )
     response = Response(content=page, media_type="text/html; charset=utf-8")
     apply_content_headers(response, asset_origin=asset_origin_for(request), google_frames=plan.google_frames)
     apply_embed_headers(

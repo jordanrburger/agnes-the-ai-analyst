@@ -166224,6 +166224,11 @@
             ],
             "title": "Created At"
           },
+          "has_changes": {
+            "default": true,
+            "title": "Has Changes",
+            "type": "boolean"
+          },
           "head_pinned": {
             "title": "Head Pinned",
             "type": "boolean"
@@ -227803,7 +227808,7 @@
         ]
       },
       "get": {
-        "description": "The caller's own working copy of this artifact, with its kept revisions; the owner of the copy with manage access.\n\nA working copy is the private page that edits with `to: \"working_copy\"` build up; readers never see it. The\nanswer carries `revision` (the number to send as `expected_revision`), `base_version` (the version it started\nfrom), `head_version` (the newest version now),\n`head_pinned` (true when readers see a pinned version, not the newest), `readers_see_version` (the version\nreaders see now), `stale` (true when `base_version` and `head_version` differ), `kind` (`html`,\n`composed` or `markdown`), `updated_at` and `revisions`, newest first, each with `revision`, `created_at`,\n`chat_session_id`, `turn_id`, `restored_from`, `text_changes` and the receipt `summary`. Someone without\nmanage access, and a caller with no working copy, get `404`. Answers `404 artifact_agnes_panel_disabled` while\nthe switch is off.",
+        "description": "The caller's own working copy of this artifact, with its kept revisions; the owner of the copy with manage access.\n\nA working copy is the private page that edits with `to: \"working_copy\"` build up; readers never see it. The\nanswer carries `revision` (the number to send as `expected_revision`), `base_version` (the version it started\nfrom), `head_version` (the newest version now),\n`head_pinned` (true when readers see a pinned version, not the newest), `readers_see_version` (the version\nreaders see now), `stale` (true when `base_version` and `head_version` differ), `has_changes` (false when its\ncontent is again what it started from, as after undoing every change), `kind` (`html`,\n`composed` or `markdown`), `updated_at` and `revisions`, newest first, each with `revision`, `created_at`,\n`chat_session_id`, `turn_id`, `restored_from`, `text_changes` and the receipt `summary`. Someone without\nmanage access, and a caller with no working copy, get `404`. Answers `404 artifact_agnes_panel_disabled` while\nthe switch is off.",
         "operationId": "get_working_copy_api_artifacts__artifact_id__working_copy_get",
         "parameters": [
           {

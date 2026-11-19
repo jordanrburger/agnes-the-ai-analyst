@@ -177,6 +177,8 @@ class HtmlWorkingCopies:
         view = self._view(copy, self._head(artifact_id))
         view["revisions"] = [self._revision_view(row) for row in _repo().list_revisions(copy["id"])]
         view["turns"] = turn_spans(view["revisions"])
+        shas = {r["revision"]: r["html_sha256"] for r in view["revisions"]}
+        view["has_changes"] = 0 not in shas or shas.get(int(copy["revision"])) != shas[0]
         if content:
             row = _repo().revision(copy["id"], copy["revision"] if revision is None else revision)
             if row is None:

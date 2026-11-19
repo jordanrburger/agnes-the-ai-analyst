@@ -25,6 +25,7 @@ export function AskAnswerCard({ thread, brand, earlier, components, extra }: Ask
   if (!answer) return null
   return (
     <section className="ask-answer" aria-label={`${brand}’s answer`}>
+      {answer.quote && <blockquote className="ask-answer__quote">{answer.quote}</blockquote>}
       <p className="ask-answer__question">{answer.question}</p>
       <AskAnswerBody thread={thread} answer={answer} components={components} />
       {!earlier && answer.approval && (

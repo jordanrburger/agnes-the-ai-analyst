@@ -142,6 +142,7 @@ class MarkdownAgnesEdits:
         view = self._view(copy, self.html._head(artifact_id))
         view["revisions"] = [self._edit_view(row) for row in _repo().list_edits(copy["id"])]
         view["turns"] = turn_spans(view["revisions"])
+        view["has_changes"] = self.markdown_at(copy, 0) != str(copy["markdown"])
         if content:
             text = self.markdown_at(copy, copy["revision"] if revision is None else revision)
             if text is None:
@@ -149,8 +150,10 @@ class MarkdownAgnesEdits:
             view["content"] = {"markdown": text}
         return view
 
-    @staticmethod
-    def markdown_at(copy: dict, revision: int) -> str | None:
+    def markdown_at(self, copy: dict, revision: int) -> str | None:
+        if int(revision) == 0:
+            stored = self.artifacts.read_source(copy["artifact_id"], int(copy["base_version"]))
+            return None if stored is None else str(stored[1])
         if int(revision) == int(copy["revision"]):
             return str(copy["markdown"])
         repo = _repo()

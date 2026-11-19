@@ -51548,6 +51548,7 @@ export interface components {
             artifact_id: string;
             base_version: number;
             created_at?: string | null;
+            has_changes: boolean;
             head_pinned: boolean;
             head_version?: number | null;
             id: string;

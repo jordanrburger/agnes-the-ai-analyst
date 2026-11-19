@@ -722,7 +722,7 @@ export function useArtifactViewer(
     answerExtra: (answer) => (
       <AnswerEdits
         answer={answer}
-        copy={wc.copy}
+        copy={wc.kept}
         client={wc.client}
         brand={brand}
         onRestored={() => void wc.query.refetch()}
@@ -1744,7 +1744,7 @@ export function useArtifactViewer(
                 requests: requests.data ?? [],
                 onDecide: (rid, decision) => decide.mutate({ id: rid, decision }),
                 draftSavedAt:
-                  !trashed && !onPage && a.viewer?.edit?.state === 'edit'
+                  !trashed && !onPage && !copyOnScreen && a.viewer?.edit?.state === 'edit'
                     ? a.viewer.edit.draft_saved_at
                     : null,
                 pageDraft:

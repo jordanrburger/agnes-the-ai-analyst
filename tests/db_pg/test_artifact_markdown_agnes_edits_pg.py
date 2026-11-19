@@ -119,6 +119,8 @@ def test_undo_returns_to_the_text_before_the_edit_unless_the_draft_moved_on(env)
     assert (stale.status_code, stale.json()["detail"]["error"]) == (409, "working_copy_revision_mismatch")
     assert undone.status_code == 200, undone.text
     assert _copies().get(actor=OWNER, artifact_id=aid, content=True)["content"]["markdown"] == MARKDOWN
+    assert copy["has_changes"] is True
+    assert c.get(f"{url}/working-copy", headers=tok).json()["has_changes"] is False
 
 
 def test_a_markdown_draft_needs_manage_access_and_belongs_to_its_owner(env):

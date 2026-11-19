@@ -14,6 +14,18 @@
   min-width: 0;
 }
 
+.ask-answer__quote {
+  margin: 0;
+  padding-left: var(--space-2);
+  border-left: 2px solid var(--ds-border);
+  color: var(--ds-text-muted);
+  font-size: 13px;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
 .ask-answer__question {
   margin: 0;
   color: var(--ds-text-secondary);
