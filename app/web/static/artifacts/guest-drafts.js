@@ -86,12 +86,22 @@
     delete record.opened[key];
   }
 
+  function same(a, b) {
+    return !!a && !!b && a.rev === b.rev && a.at === b.at && a.deleted === b.deleted && a.v === b.v;
+  }
+
   function merge(mine, theirs) {
     var fields = {};
+    var acked = {};
     Object.keys(mine.fields).concat(Object.keys(theirs.fields)).forEach(function (key) {
-      fields[key] = pick(mine.fields[key], theirs.fields[key]);
+      var a = mine.fields[key];
+      var b = theirs.fields[key];
+      fields[key] = pick(a, b);
+      var confirmed = same(a, b) ? Math.max(mine.acked[key] || 0, theirs.acked[key] || 0) :
+        (fields[key] === a ? mine.acked[key] : theirs.acked[key]) || 0;
+      if (confirmed) { acked[key] = confirmed; }
     });
-    return prune({ fields: fields, acked: highest(mine.acked, theirs.acked), opened: highest(mine.opened, theirs.opened) });
+    return prune({ fields: fields, acked: acked, opened: highest(mine.opened, theirs.opened) });
   }
 
   function oldestTombstone(record) {
@@ -210,7 +220,7 @@
     function put(key, value, deleted) {
       dirty = true;
       var entry = record.fields[key];
-      record.fields[key] = { v: value, rev: (entry ? entry.rev : 0) + 1, at: Date.now(), deleted: deleted };
+      record.fields[key] = { v: value, rev: (entry ? entry.rev : 0) + 1, at: Math.max(Date.now(), entry ? entry.at + 1 : 0), deleted: deleted };
       delete sizes[key];
       delete failed[key];
       schedule();
@@ -284,9 +294,61 @@
         });
         return out;
       },
-      ack: function (revs) {
+      since: function () {
+        var out = {};
+        Object.keys(record.fields).forEach(function (key) { out[key] = [record.fields[key].rev, record.acked[key] || 0]; });
+        return out;
+      },
+      load: function (incoming, since) {
+        if (gone || !incoming || typeof incoming !== "object") { return null; }
+        if (signedOut()) { drop(); return null; }
+        var place = storage();
+        if (place) { record = merge(record, parse(read())); }
+        var before = since && typeof since === "object" ? since : null;
+        var shown = {};
+        var timed = false;
+        Object.keys(record.fields).concat(Object.keys(incoming)).forEach(function (key) {
+          if (key.length > KEY_CHARS || Object.prototype.hasOwnProperty.call(shown, key)) { return; }
+          var mine = record.fields[key];
+          var acked = record.acked[key] || 0;
+          if (mine && mine.rev > acked) { return; }
+          if (before) {
+            var then = Object.prototype.hasOwnProperty.call(before, key) ? before[key] : [0, 0];
+            if (then[0] !== (mine ? mine.rev : 0) || then[1] !== acked) { return; }
+          }
+          var raw = Object.prototype.hasOwnProperty.call(incoming, key) ? incoming[key] : null;
+          if (!raw || typeof raw.v !== "string" || typeof raw.rev !== "number" || !isFinite(raw.rev)) {
+            if (!mine || mine.deleted) { return; }
+            record.fields[key] = { v: "", rev: mine.rev + 1, at: Math.max(Date.now(), mine.at + 1), deleted: true };
+            record.acked[key] = mine.rev + 1;
+            shown[key] = "";
+            return;
+          }
+          var deleted = raw.deleted === true;
+          var value = deleted ? "" : raw.v;
+          if (mine && mine.v === value && mine.deleted === deleted) {
+            if ((Number(raw.at) || 0) > mine.at) { mine.at = Number(raw.at); timed = true; }
+            return;
+          }
+          var rev = mine ? Math.max(raw.rev, mine.rev + 1) : raw.rev;
+          record.fields[key] = { v: value, rev: rev, at: Number(raw.at) || 0, deleted: deleted };
+          record.acked[key] = rev;
+          shown[key] = value;
+        });
+        sizes = {};
+        prune(record);
+        if (Object.keys(shown).length || timed) {
+          dirty = true;
+          save();
+        }
+        return Object.keys(shown).length ? shown : null;
+      },
+      ack: function (revs, sent) {
         Object.keys(revs || {}).forEach(function (key) {
-          if (record.fields[key] && typeof revs[key] === "number" && revs[key] > (record.acked[key] || 0)) { record.acked[key] = revs[key]; }
+          var entry = record.fields[key];
+          var mine = sent && Object.prototype.hasOwnProperty.call(sent, key) ? sent[key] : null;
+          if (!entry || !mine || typeof revs[key] !== "number" || revs[key] !== mine.rev || !same(entry, mine)) { return; }
+          if (revs[key] > (record.acked[key] || 0)) { record.acked[key] = revs[key]; }
         });
         schedule();
       },

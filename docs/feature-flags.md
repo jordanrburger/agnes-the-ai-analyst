@@ -749,6 +749,7 @@ data*.
 | `max_comment_image_bytes` (comment images) | 10 MiB (`10485760`) |
 | `max_concurrent_asset_uploads` | 8 |
 | `asset_delete_grace_days` | 7 |
+| `draft_retention_days` (unsent form answers) | 30 |
 | `max_sections_per_revision` (section editing) | 2000 |
 | `max_media_conversions_per_call` (inline media conversion) | 200 |
 | `max_concurrent_media_conversions` | 2 |
