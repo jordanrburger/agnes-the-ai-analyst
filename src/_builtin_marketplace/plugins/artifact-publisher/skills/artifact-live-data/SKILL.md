@@ -502,9 +502,11 @@ publish:
   before choosing a table that only resembles it.
 - **Viewer mode.** You cannot see the readers' rows, so run the same SQL
   with the same parameters through `agnes query` (or the `query` tool) under
-  your own access and do these checks on that result. It checks your rows
-  only: tell the user a reader's may differ, and never put your validation
-  totals into the page.
+  your own access and do these checks on that result. A query `over:
+  "fetches"` reads tables that exist only inside the artifact, so for it call
+  the same MCP tool yourself and check the figures on its answer. Either way
+  it checks your rows only: tell the user a reader's may differ, and never
+  put your validation totals into the page.
 
 Fix an unexplained difference before you publish. Only a difference that
 is intended may stay, labelled next to the number with what each side
