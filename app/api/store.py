@@ -937,6 +937,7 @@ def _submission_plugin_dir(
 # deployment this closes the race; the publish-gate model is already
 # defense-in-depth (LLM tier won't approve duplicate bytes anyway).
 _entity_write_locks: dict[str, asyncio.Lock] = {}
+_entity_write_lock_users: dict[str, int] = {}
 _entity_write_locks_guard = asyncio.Lock()
 
 
@@ -954,8 +955,17 @@ async def _hold_entity_write_lock(entity_id: str):
         if lock is None:
             lock = asyncio.Lock()
             _entity_write_locks[entity_id] = lock
-    async with lock:
-        yield
+        _entity_write_lock_users[entity_id] = _entity_write_lock_users.get(entity_id, 0) + 1
+    try:
+        async with lock:
+            yield
+    finally:
+        remaining = _entity_write_lock_users[entity_id] - 1
+        if remaining:
+            _entity_write_lock_users[entity_id] = remaining
+        else:
+            del _entity_write_lock_users[entity_id]
+            del _entity_write_locks[entity_id]
 
 
 def _find_reusable_approved_verdict(

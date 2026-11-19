@@ -25666,12 +25666,14 @@ async def admin_delete_store_submission(
     # Within the bound the reach IS the item: a rejected first upload has no
     # other home to be removed from, and leaving it would strand the bundle on
     # disk with no queue row pointing at it.
-    #
-    # The cleanup is not open-coded here — it goes through
-    # `app.api.store._purge_entity`, the same path the entity hard-delete
-    # uses, so this route cannot leave the orphan votes, lint findings and
-    # dangling sibling `entity_id` pointers it used to.
-    from app.api.store import _hold_entity_write_lock, _notify_submitter, _purge_entity
+    from app.api.store import (
+        _entity_dir,
+        _hold_entity_write_lock,
+        _invalidate_etag,
+        _notify_submitter,
+        _remove_trees_off_loop,
+    )
+    from src.store_purge import purge_entity_records
 
     subs = store_submissions_repo()
     sub = subs.get(submission_id)
@@ -25698,7 +25700,9 @@ async def admin_delete_store_submission(
                         "where the confirm covers every version and install.",
                     },
                 )
-            removed = await run_in_threadpool(_purge_entity, entity_id)
+            removed = purge_entity_records(entity_id)
+            await _remove_trees_off_loop(_entity_dir(entity_id))
+            _invalidate_etag()
     else:
         subs.delete(submission_id)
         removed = {
