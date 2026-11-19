@@ -99,7 +99,9 @@ def person(email: str) -> dict[str, Any] | None:
     attrs = repo.get(normalized)
     account = _account(normalized)
     if attrs is None and account is None:
-        return None
+        held = repo.resolve_person(normalized)
+        primary = normalize_email(held["primary_email"]) if held else ""
+        return person(primary) if primary and primary != normalized else None
     reports = repo.reports_of(normalized)
     manager_email = (attrs or {}).get("manager_email")
     stale = not_reported_by_email([normalized, manager_email or "", *(r["email"] for r in reports)])

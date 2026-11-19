@@ -56,6 +56,16 @@ def _seed(engine) -> None:
         )
 
 
+def _migration():
+    import importlib.util
+
+    path = REPO_ROOT / "migrations" / "versions" / f"{_THIS}.py"
+    spec = importlib.util.spec_from_file_location("migration_0567_directory_source_rows", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def _scalar(engine, sql: str):
     with engine.connect() as conn:
         return conn.execute(sa.text(sql)).all()
@@ -133,10 +143,10 @@ def test_backfill_builds_source_rows_edits_and_ranks_and_a_round_trip_keeps_them
         conn.execute(sa.text("UPDATE org_sources SET rank = 2 WHERE source = 'lms'"))
         conn.execute(sa.text("UPDATE org_sources SET mass_removal_threshold = 7 WHERE source = 'hr'"))
 
-    from src.directory.derive import derive
-
     with pg_engine.begin() as conn:
-        derive(conn, [r[0] for r in conn.execute(sa.text("SELECT id FROM directory_people")).all()], locked=True)
+        _migration()._rederive(
+            conn, [r[0] for r in conn.execute(sa.text("SELECT lower(primary_email) FROM directory_people")).all()]
+        )
     before = _scalar(pg_engine, "SELECT email, source, unit, title, filled_from FROM user_org_attributes ORDER BY email")
     person_ids = dict(_scalar(pg_engine, "SELECT primary_email, id FROM directory_people"))
     command.downgrade(cfg, _PREV)

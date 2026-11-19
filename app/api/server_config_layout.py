@@ -4573,6 +4573,33 @@ FIELDS: dict[str, _Field] = {
         "whom they helped, and opens the Directory too.",
         "control": "toggle",
     },
+    "directory.sync.enabled": {
+        "label": "Directory sync",
+        "area": "privacy",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Sweeps your identity provider (Microsoft Entra ID, Okta or Google Workspace, the one whose group "
+        "source you already connected) on a schedule: it lists everyone, adds people who never signed in, follows "
+        "renames and departures, and fills the manager, title and unit that an import or an admin edit leaves empty. "
+        "Off reads nothing from any provider.",
+        "control": "toggle",
+    },
+    "directory.sync.departure_grace_days": {
+        "label": "Days a leaver stays",
+        "area": "privacy",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "How many days a person the identity provider reports as having left stays in the chart, counts and "
+        "search before they drop out of them. 0 removes them on the next sweep. Their records are kept either way.",
+    },
+    "directory.sources": {
+        "label": "Directory sync providers",
+        "area": "privacy",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Per provider (entra, okta or google): the web address of its API when it is not the public one, "
+        "minutes between sweeps (60, or 360 for Google) and its rank. Leave empty to use the defaults.",
+    },
     "capabilities.help_counts": {
         "label": "Show helped counts on cards",
         "area": "privacy",
@@ -8588,6 +8615,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     ),
     (("capabilities.",), {"key": "features.people", "values": [True]}),
     (("people.hidden_groups",), {"key": "features.people", "values": [True]}),
+    (("directory.sync.", "directory.sources"), {"key": "features.people", "values": [True]}),
 ]
 
 

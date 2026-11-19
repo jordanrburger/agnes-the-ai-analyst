@@ -126,6 +126,7 @@ class TestRegisterAllKinds:
         "personal-agent-deliver",
         "artifacts-expiry-reminders",
         "capability-evidence",
+        "directory-sweep",
         "computers-idle-sweep",
         "render-sweep",
         "artifacts-access-ends",

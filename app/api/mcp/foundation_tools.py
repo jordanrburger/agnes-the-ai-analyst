@@ -78,6 +78,13 @@ def _self_call_client() -> httpx.AsyncClient:
     return httpx.AsyncClient(verify=_self_call_tls())
 
 
+def _with_unmatched_reasons(fn):
+    from src.directory.unmatched import REASONS, words
+
+    fn.__doc__ = (fn.__doc__ or "").replace("{UNMATCHED_REASONS}", words(REASONS))
+    return fn
+
+
 def _with_paid_fetch_guidance(fn):
     from app.chat.runner import PAID_FETCH_GUIDANCE
 
@@ -1279,7 +1286,14 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "admin_directory_orphans",
     "admin_directory_person_set",
     "admin_directory_person_release",
+    "admin_directory_person_get",
     "admin_directory_differences",
+    "admin_directory_unmatched",
+    "admin_directory_link",
+    "admin_directory_unlink",
+    "admin_directory_alias_add",
+    "admin_directory_alias_remove",
+    "admin_directory_departed",
     "admin_directory_source_rank",
     "admin_directory_source_update",
     "admin_directory_import_plan",
@@ -2349,6 +2363,13 @@ PEOPLE_TOOL_NAMES = frozenset(
         "admin_directory_corrections",
         "admin_directory_correction_decide",
         "admin_directory_orphans",
+        "admin_directory_person_get",
+        "admin_directory_unmatched",
+        "admin_directory_link",
+        "admin_directory_unlink",
+        "admin_directory_alias_add",
+        "admin_directory_alias_remove",
+        "admin_directory_departed",
     }
 )
 DIRECTORY_TOOL_NAMES = frozenset(
@@ -9694,11 +9715,11 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def admin_directory_sync_status() -> dict:
-        """The state of directory sync per identity provider (admin only): whether its Group Source is configured, whether the read permission is granted and which one to grant, the last read and its counts.
+        """The state of directory sync per identity provider (admin only): whether its Group Source is configured, whether the read permission is granted and which one to grant, the last sweep and its counts.
 
-        Each provider lists ``configured``, ``scope`` (``ok``, ``missing`` or ``unknown``), ``missing_scope`` and ``hint``, ``last_run_at``, ``last_success_at``, ``last_error`` and ``counts`` (``people``, ``stale``, ``owned``, ``filled``, ``shadowed``).
+        Each provider lists ``configured``, ``scope`` (``ok``, ``missing`` or ``unknown``), ``missing_scope`` and ``hint``, ``last_run_at``, ``last_success_at``, ``last_sweep_at``, ``interval_minutes``, ``cursor_age_seconds``, ``last_error`` with ``last_error_message`` (the provider's own words) and ``counts`` (``people``, ``stale``, ``owned``, ``filled``, ``shadowed``, ``departures_pending``, ``unmatched``).
 
-        Mirrors ``GET /api/admin/directory/sync`` and ``agnes admin directory sync status``. 409 ``people_disabled`` while the People section is off, 409 ``directory_sync_unavailable`` until reading from an identity provider is released.
+        Mirrors ``GET /api/admin/directory/sync`` and ``agnes admin directory sync status``. 409 ``people_disabled`` while the People section is off, 409 ``directory_sync_off`` while ``directory.sync.enabled`` is off.
         """
         async with _self_call_client() as c:
             r = await c.get(f"{base_url}/api/admin/directory/sync", headers=headers_fn(), timeout=30)
@@ -9707,14 +9728,14 @@ def register_foundation_tools(
 
     @tool(read_only=False)
     async def admin_directory_sync_run(provider: str = "", limit: int = 100, email: str = "") -> dict:
-        """Read up to ``limit`` signed-in people's name, manager, title and unit from the identity provider now (admin only). It never overwrites what an admin edit or an import holds; it fills only empty fields.
+        """Sweep the identity provider now (admin only): every person it lists is read, new people are added, renames and departures are followed and people are paired by the provider's id, then email, then alias. It never overwrites what an admin edit or an import holds; it fills only empty fields.
 
         Args:
             provider: ``entra``, ``okta`` or ``google``; empty for every configured one.
-            limit: How many people to read per provider, 1 to 500.
-            email: Re-read this one person now, even when they were read in the last fifteen minutes; empty reads whoever is due.
+            limit: Accepted for older callers; it no longer limits anything.
+            email: Re-read this one person now; empty sweeps the whole provider.
 
-        Each provider answers ``read``, ``updated``, ``unchanged``, ``gone``, ``failed``, ``not_eligible``, ``remaining``, ``blocked`` (people whose read failed on a missing permission, not counted as remaining), ``recently_read`` (people skipped because they were read in the last fifteen minutes), ``missing_scope`` (the permission to grant) and ``message`` (the next step, for example how to connect a provider that is not configured); run it again while ``remaining`` is above zero. 404 ``directory_sync_person_unknown`` for an ``email`` no active account has. Mirrors ``POST /api/admin/directory/sync/run`` and ``agnes admin directory sync run``.
+        Each provider answers ``read``, ``updated``, ``unchanged``, ``gone``, ``failed``, ``blocked`` (the sweep failed on a missing permission), ``missing_scope`` (the permission to grant) and ``message`` (the provider's words or the next step, for example how to connect a provider that is not configured). 404 ``directory_sync_person_unknown`` for an ``email`` that no active account and no directory person has; 409 ``directory_sync_off`` while ``directory.sync.enabled`` is off. Mirrors ``POST /api/admin/directory/sync/run`` and ``agnes admin directory sync run``.
         """
         body = {"provider": provider.strip() or None, "limit": limit, "email": email.strip() or None}
         async with _self_call_client() as c:
@@ -9860,6 +9881,22 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True)
+    async def admin_directory_person_get(email: str) -> dict:
+        """One person's directory record (admin only): the ``record`` the directory shows now, their admin ``edits``, their ``aliases`` and the provider records linked to them in ``linked`` (``id``, ``source``, ``external_id``, ``email``).
+
+        Args:
+            email: The person's email, or their directory person id.
+
+        Mirrors ``GET /api/admin/directory/people/{person}`` and ``agnes admin directory person show``. 404 ``directory_person_not_found``.
+        """
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/directory/people/{_path_segment(email)}", headers=headers_fn(), timeout=30
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
     async def admin_directory_differences(limit: int = 100, cursor: str = "") -> dict:
         """The admin edits whose value differs from what the sources alone would give (admin only), by email and field. Each item has the person, the ``field``, the ``admin_value``, the ``source_value`` (``null`` when the sources give no value) and the ``source`` that gives it (``null`` when no source speaks for the field). Release an edit with ``admin_directory_person_release`` to take the source value.
 
@@ -9876,6 +9913,127 @@ def register_foundation_tools(
             r = await c.get(
                 f"{base_url}/api/admin/directory/differences", headers=headers_fn(), params=params, timeout=30
             )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    @_with_unmatched_reasons
+    async def admin_directory_unmatched(limit: int = 100, cursor: str = "") -> dict:
+        """The provider records directory sync could not pair with exactly one person (admin only). A record is paired by the provider's id, then its email, then an alias; when two people could be meant, or the email belongs to a person the provider already knows under another id, nothing is merged and the record waits here.
+
+        Args:
+            limit: Items per page, 1 to 200.
+            cursor: ``next_cursor`` of the previous page.
+
+        Each item has ``id``, ``provider``, ``kind`` (``sync`` for an identity provider or ``scim``), ``email``, ``reason`` ({UNMATCHED_REASONS}), what the provider reported and the ``candidates`` it might be. Decide with ``admin_directory_link`` and the item's ``id`` as ``unmatched_id``. Mirrors ``GET /api/admin/directory/unmatched`` and ``agnes admin directory unmatched``.
+        """
+        params: dict[str, str | int] = {"limit": limit}
+        if cursor.strip():
+            params["cursor"] = cursor.strip()
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/directory/unmatched", headers=headers_fn(), params=params, timeout=30
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def admin_directory_link(email: str, user_id: str = "", unmatched_id: str = "") -> dict:
+        """Tell the directory who someone is (admin only): link an Agnes account, or an unmatched provider record, to a person. This is a write to the directory, gated and audited like ``POST /api/admin/directory/people/{person}/link``, so do it only when the admin you work for says so.
+
+        Args:
+            email: The person's email, or their directory person id.
+            user_id: The Agnes account that is this person, by account id or email.
+            unmatched_id: An item's ``id`` from ``admin_directory_unmatched``: the provider's id is bound to the person and its values fill what imports and admin edits leave empty.
+
+        Pass either or both. Answers the person with their ``aliases`` and ``linked`` records. Undo with ``admin_directory_unlink``. Mirrors ``POST /api/admin/directory/people/{person}/link`` and ``agnes admin directory link``. 404 ``directory_person_not_found``, ``directory_user_not_found``, ``directory_unmatched_not_found``; 409 ``directory_user_already_linked``, ``directory_identity_taken``; 422 ``directory_link_nothing_to_set``.
+        """
+        body = {"user_id": user_id.strip() or None, "unmatched_id": unmatched_id.strip() or None}
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/admin/directory/people/{_path_segment(email)}/link",
+                headers=headers_fn(),
+                json=body,
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, destructive=True, idempotent=True)
+    async def admin_directory_unlink(email: str, unmatched_id: str = "") -> dict:
+        """Undo a link (admin only): the Agnes account of a person, or with ``unmatched_id`` a provider record, which goes back to ``admin_directory_unmatched``. Gated and audited like ``DELETE /api/admin/directory/people/{person}/link``.
+
+        Args:
+            email: The person's email, or their directory person id.
+            unmatched_id: The provider record to unlink; empty unlinks the account.
+
+        Answers the person. Mirrors ``DELETE /api/admin/directory/people/{person}/link`` and ``agnes admin directory unlink``. 404 ``directory_person_not_found`` and ``directory_link_not_found``.
+        """
+        params = {"unmatched_id": unmatched_id.strip()} if unmatched_id.strip() else None
+        async with _self_call_client() as c:
+            r = await c.delete(
+                f"{base_url}/api/admin/directory/people/{_path_segment(email)}/link",
+                headers=headers_fn(),
+                params=params,
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def admin_directory_alias_add(email: str, alias: str) -> dict:
+        """Add an address that reaches a person (admin only): a former email, or a second address an HR file or a provider uses. Pairing falls back to aliases, and a manager given by an alias resolves to the person. Gated and audited like ``POST /api/admin/directory/people/{person}/aliases``.
+
+        Args:
+            email: The person's email, or their directory person id.
+            alias: The address to add.
+
+        Answers the person with their ``aliases``. Mirrors ``POST /api/admin/directory/people/{person}/aliases`` and ``agnes admin directory alias add``. 404 ``directory_person_not_found``; 409 ``directory_alias_taken``; 422 ``directory_alias_invalid``.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/admin/directory/people/{_path_segment(email)}/aliases",
+                headers=headers_fn(),
+                json={"email": alias.strip()},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, destructive=True, idempotent=True)
+    async def admin_directory_alias_remove(email: str, alias: str) -> dict:
+        """Remove one alias address of a person (admin only). The primary email stays. Gated and audited like ``DELETE /api/admin/directory/people/{person}/aliases/{email}``.
+
+        Args:
+            email: The person's email, or their directory person id.
+            alias: The alias to remove.
+
+        Answers the person with their remaining ``aliases``. Mirrors ``DELETE /api/admin/directory/people/{person}/aliases/{email}`` and ``agnes admin directory alias remove``. 404 ``directory_person_not_found`` and ``directory_alias_not_found``.
+        """
+        async with _self_call_client() as c:
+            r = await c.delete(
+                f"{base_url}/api/admin/directory/people/{_path_segment(email)}/aliases/{_path_segment(alias)}",
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def admin_directory_departed(limit: int = 100, cursor: str = "") -> dict:
+        """The people the identity providers report as having left (admin only), newest first: those still inside the grace period (``past_grace`` false, still in the chart) and those past it (out of the chart, counts and search). Nothing is deleted.
+
+        Args:
+            limit: Items per page, 1 to 200.
+            cursor: ``next_cursor`` of the previous page.
+
+        Each item has the person, ``departed_at``, ``grace_ends_at``, ``past_grace`` and what each provider says in ``providers``. Mirrors ``GET /api/admin/directory/departed`` and ``agnes admin directory departed``.
+        """
+        params: dict[str, str | int] = {"limit": limit}
+        if cursor.strip():
+            params["cursor"] = cursor.strip()
+        async with _self_call_client() as c:
+            r = await c.get(f"{base_url}/api/admin/directory/departed", headers=headers_fn(), params=params, timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
 
@@ -10151,7 +10309,7 @@ def register_foundation_tools(
         include_agents: bool = False,
         roots_offset: int = 0,
     ) -> dict:
-        """Who reports to whom, as one tree from the top of the company, a branch at a time. Use it to answer "where does this person sit", "who is in this person's line" or "who is above them"; it describes the organization and grants nothing. Every node has an ``id`` (``person:<email>`` or ``agent:<id>``), ``name`` (null when neither the account nor the directory names the person; use the email), ``title``, ``parent_id``, ``children_count``, ``descendants_count`` and ``children_included``, and a person node has ``status`` (``active``, ``deactivated`` or ``not_reported``, with ``not_reported_by`` and ``not_reported_since``); ``root_reason`` says why a node is at the top (no manager, a manager the directory does not list, a manager loop including a person who is their own manager, an agent whose accountable person is not in the directory). The tree holds only people in the directory: ``outside_directory_count`` is how many people have an account but no directory row. ``directory_empty`` is true, with no nodes, when the directory has no rows; ``viewer_outside_directory`` is true when the person you work for is not in the tree, and a ``focus`` on them then starts at the top. The top of the company comes 50 at a time, largest branch first; ``roots_total`` says how many there are.
+        """Who reports to whom, as one tree from the top of the company, a branch at a time. Use it to answer "where does this person sit", "who is in this person's line" or "who is above them"; it describes the organization and grants nothing. Every node has an ``id`` (``person:<email>`` or ``agent:<id>``), ``name`` (null when neither the account nor the directory names the person; use the email), ``title``, ``parent_id``, ``children_count``, ``descendants_count`` and ``children_included``, and a person node has ``status`` (``active``, ``deactivated`` or ``not_reported``, with ``not_reported_by`` and ``not_reported_since``) and ``has_photo`` (true when a photo can exist for them); ``root_reason`` says why a node is at the top (no manager, a manager the directory does not list, a manager loop including a person who is their own manager, an agent whose accountable person is not in the directory). The tree holds only people in the directory: ``outside_directory_count`` is how many people have an account but no directory row. ``directory_empty`` is true, with no nodes, when the directory has no rows; ``viewer_outside_directory`` is true when the person you work for is not in the tree, and a ``focus`` on them then starts at the top. The top of the company comes 50 at a time, largest branch first; ``roots_total`` says how many there are.
 
         Args:
             focus: A person's email (or a node id): adds the chain from the top down to them, their peers and their direct reports. Empty for none.
