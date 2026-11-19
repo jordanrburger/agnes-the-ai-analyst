@@ -10,12 +10,13 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Engine
 
-from src.models.chat import ChatMessage
+from src.models.chat import ChatMessage, ChatSession
 from src.models.chat_admin_changes import ChatOutsideContent, ChatOutsideValue
 
 _MARKS = ChatOutsideContent.__table__
 _VALUES = ChatOutsideValue.__table__
 _MESSAGES = ChatMessage.__table__
+_SESSIONS = ChatSession.__table__
 
 VALUE_CAP = 20_000
 CAP_SENTINEL = b"\x00" * 8
@@ -79,6 +80,13 @@ class ChatOutsideContentPgRepository:
         with self._engine.begin() as conn:
             conn.execute(sa.delete(_MARKS).where(_MARKS.c.session_id == session_id))
             conn.execute(sa.delete(_VALUES).where(_VALUES.c.session_id == session_id))
+
+    def purge_orphans(self) -> int:
+        live = sa.select(_SESSIONS.c.id)
+        with self._engine.begin() as conn:
+            marks = conn.execute(sa.delete(_MARKS).where(_MARKS.c.session_id.not_in(live))).rowcount
+            values = conn.execute(sa.delete(_VALUES).where(_VALUES.c.session_id.not_in(live))).rowcount
+        return marks + values
 
     def add_values(self, session_id: str, rows: list[tuple[bytes, str, str, str]], now: datetime) -> None:
         if not rows:
