@@ -6166,7 +6166,7 @@ async def _retry_failed_items(
     failed_items: Dict[str, Any] = state.setdefault("failed_items", {})
     pending = [
         (stable_id, entry)
-        for stable_id, entry in failed_items.items()
+        for stable_id, entry in sorted(failed_items.items(), key=lambda pair: pair[1].get("last_failed_at") or "")
         if entry.get("state_key") == target.state_key
         and isinstance(entry.get("item"), dict)
         and (include_given_up or not entry.get("given_up"))

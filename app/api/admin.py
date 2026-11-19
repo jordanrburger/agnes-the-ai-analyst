@@ -4652,6 +4652,19 @@ def _validate_extraction_section(sections: dict[str, dict[str, Any]]) -> None:
                 ),
             )
 
+    retry_replay_budget_s = patch.get("retry_replay_budget_s")
+    if retry_replay_budget_s is not None:
+        if not isinstance(retry_replay_budget_s, int) or isinstance(retry_replay_budget_s, bool):
+            raise HTTPException(status_code=422, detail="extraction.retry_replay_budget_s must be an integer")
+        if not (_EXTRACTION_TIMEOUT_MIN <= retry_replay_budget_s <= _EXTRACTION_TIMEOUT_MAX):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"extraction.retry_replay_budget_s must be between {_EXTRACTION_TIMEOUT_MIN} and "
+                    f"{_EXTRACTION_TIMEOUT_MAX} (got {retry_replay_budget_s})"
+                ),
+            )
+
     overdue_hours = patch.get("crawl_overdue_alert_hours")
     if overdue_hours is not None:
         if not isinstance(overdue_hours, int) or isinstance(overdue_hours, bool):
@@ -10186,6 +10199,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "in every other number this dashboard shows. Must be between 60 and 86400 "
                 "(24h). A `stalled` run can be force-cancelled from either surface — see "
                 "POST /api/admin/sharepoint/extraction/runs/{run_id}/cancel."
+            ),
+        },
+        "retry_replay_budget_s": {
+            "kind": "int",
+            "default": 900,
+            "hint": (
+                "The longest one SharePoint content-delta run spends replaying previously failed "
+                "files before it reads the change feed, in seconds. The replay starts with the "
+                "files that were tried longest ago, so a backlog larger than the budget is worked "
+                "through over several runs instead of holding up new changes. Must be between 60 "
+                "and 86400 (24h). Read on every run."
             ),
         },
         "crawl_overdue_alert_hours": {
