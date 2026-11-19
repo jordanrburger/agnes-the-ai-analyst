@@ -18,7 +18,9 @@ it runs as the Agnes identity, and admins operate it.
 - **Whose rights the job has.** The job runs with its service account's
   rights at the moment it starts, never with yours.
 - **Who operates it.** Every admin can activate, pause, resume and deactivate
-  it and save new versions. A person who is not an admin does not see it.
+  it, save new versions and settle a run whose result is not known. A person
+  who is not an admin does not see it. Activating it checks its job grant,
+  the job and the service account first.
 - **What is recorded.** The workflow runs as Agnes. Its activation records
   the admin who activated it, and the audit log records every admin who
   changed it later.
@@ -37,7 +39,10 @@ it runs as the Agnes identity, and admins operate it.
 ## Set one up (technical)
 
 1. Bind the service app to its service account and deploy it, so its job
-   exists.
+   exists. Set the job's `schedule` to `manual` in the app's
+   `agnes-config/jobs.json` first: the workflow is now what starts it, and
+   {{ brand }} refuses to grant, or start, a job that also runs on its own
+   schedule, because it would run twice.
 2. Write the definition, for example:
 
    ```yaml
@@ -66,7 +71,12 @@ it runs as the Agnes identity, and admins operate it.
    ```
 
 `agnes workflow pause`, `resume`, `deactivate` and `revoke-job` work the same
-way. You cannot hand an instance workflow to a person, name deputies or lend
+way. On the workflow's page under **Workflows** an admin has the same
+controls: **Activate**, **Run now**, **Start test run** on the Runs tab,
+**Pause** and **Deactivate** in the header menu, and **Resume** on a paused
+workflow. Granting and revoking its job stay in the CLI. With the
+`agent_workflows_engine` switch off the page offers only Pause and Deactivate.
+You cannot hand an instance workflow to a person, name deputies or lend
 it a connection, and you cannot hand a person's workflow to Agnes: create a
 new instance workflow instead.
 

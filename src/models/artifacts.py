@@ -156,6 +156,7 @@ class Artifact(Base):
     # 'available' (today's behaviour, the default), 'start' (the reader head
     # opens straight into presentation mode).
     presentation: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'available'"))
+    open_as: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'viewer'"))
     # -- migration 0168 -- expiry-reminder settings. ``expiry_reminder_days``
     # NULL means the instance default applies, 0 turns the reminder off; ``expiry_revision`` is bumped by
     # ArtifactService whenever ``expires_at`` or ``expiry_reminder_days``
@@ -237,6 +238,7 @@ class Artifact(Base):
             postgresql_where=text("import_digest IS NOT NULL AND (import_state IS NULL OR import_state = 'importing')"),
         ),
         CheckConstraint("presentation IN ('off', 'available', 'start')", name="ck_artifacts_presentation"),
+        CheckConstraint("open_as IN ('viewer', 'full_page')", name="ck_artifacts_open_as"),
         CheckConstraint("content_kind IN ('document', 'sheet')", name="ck_artifacts_content_kind"),
         CheckConstraint(
             "expiry_reminder_days IS NULL OR (expiry_reminder_days >= 0 AND expiry_reminder_days <= 365)",

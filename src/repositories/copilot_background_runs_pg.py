@@ -204,7 +204,7 @@ def _parent_on(conn: Connection, authority: dict[str, Any], *, admission: bool) 
     row = (
         conn.execute(
             sa.text(
-                "SELECT s.*, a.owner_user_id, a.model AS pinned_model, a.deleted_at, u.id AS actor_id, "
+                "SELECT s.*, a.owner_user_id, a.deleted_at, u.id AS actor_id, "
                 "u.active AS actor_active FROM chat_sessions s JOIN agents a ON a.id=s.agent_id "
                 "JOIN users u ON lower(u.email)=lower(s.user_email) WHERE s.id=:parent"
             ),
@@ -233,7 +233,6 @@ def _parent_on(conn: Connection, authority: dict[str, Any], *, admission: bool) 
             row["actor_id"] != authority["actor_user_id"],
             not row["actor_active"],
             row["deleted_at"] is not None,
-            bool(row["pinned_model"]),
         )
     ):
         raise BackgroundRunRefused("background_parent_inactive")
@@ -266,7 +265,7 @@ def _parent_on(conn: Connection, authority: dict[str, Any], *, admission: bool) 
                 owner["quiesce_generation"] is not None,
                 row["sandbox_id"] != authority["sandbox_id"],
                 row["runner_pid"] != authority["runner_pid"],
-                row["relay_protocol_version"] != 4,
+                row["relay_protocol_version"] not in (2, 3, 4),
                 turn["generation"] != authority["owner_generation"],
                 turn["sandbox_id"] != authority["sandbox_id"],
                 turn["exec_state"] not in ("reserved", "delivered"),
@@ -399,13 +398,13 @@ class CopilotBackgroundRunsPgRepository:
             },
         )
 
-    def hold_root(self, binding: dict[str, Any]) -> BackgroundRootClaim:
+    def hold_root(self, binding: dict[str, Any], idle_timeout_ms: int = 60000) -> BackgroundRootClaim:
         conn = self._engine.connect()
         tx = conn.begin()
         try:
             conn.execute(sa.text("SET LOCAL lock_timeout=2000"))
             conn.execute(sa.text("SET LOCAL statement_timeout=2000"))
-            conn.execute(sa.text("SET LOCAL idle_in_transaction_session_timeout=60000"))
+            conn.execute(sa.text(f"SET LOCAL idle_in_transaction_session_timeout={int(idle_timeout_ms)}"))
             row = _binding_on(conn, binding["job_id"])
             if row is None or row["run_id"] != binding["run_id"]:
                 raise BackgroundRunRefused("background_binding_changed")
@@ -428,13 +427,13 @@ class CopilotBackgroundRunsPgRepository:
             conn.close()
             raise
 
-    def hold_parent_root(self, session_id: str) -> BackgroundRootClaim:
+    def hold_parent_root(self, session_id: str, idle_timeout_ms: int = 60000) -> BackgroundRootClaim:
         conn = self._engine.connect()
         tx = conn.begin()
         try:
             conn.execute(sa.text("SET LOCAL lock_timeout=2000"))
             conn.execute(sa.text("SET LOCAL statement_timeout=2000"))
-            conn.execute(sa.text("SET LOCAL idle_in_transaction_session_timeout=60000"))
+            conn.execute(sa.text(f"SET LOCAL idle_in_transaction_session_timeout={int(idle_timeout_ms)}"))
             lock_root_on(conn, session_id)
             return BackgroundRootClaim(conn, tx, {"parent_session_id": session_id})
         except BaseException:
@@ -754,7 +753,7 @@ class CopilotBackgroundRunsPgRepository:
                     sa.text(
                         "SELECT b.run_id FROM copilot_background_runs b "
                         "JOIN users actor ON actor.id=b.actor_user_id AND actor.active=TRUE "
-                        "JOIN agents a ON a.id=b.agent_id AND a.owner_user_id=actor.id AND a.deleted_at IS NULL AND COALESCE(a.model,'')='' "
+                        "JOIN agents a ON a.id=b.agent_id AND a.owner_user_id=actor.id AND a.deleted_at IS NULL "
                         "JOIN agent_runs r ON r.id=b.run_id AND r.job_id=b.job_id AND r.agent_id=a.id AND r.owner_user_id=actor.id "
                         "AND r.status IN ('queued','running') AND r.cancel_requested_at IS NULL "
                         "JOIN chat_sessions cs ON cs.id=b.parent_session_id AND cs.agent_id=a.id AND lower(cs.user_email)=lower(actor.email) "

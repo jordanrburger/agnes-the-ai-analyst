@@ -131,8 +131,7 @@ who receives it:
     none reached (in the same Topics when topic clustering has an active run),
     per Conversation Theme, Category and Topic. This is not a measure of effect:
     who an item reaches isn't random.
-  - Unless the `improvement_five_tabs` switch is off there are five tabs: Conflicts
-    is Review filtered on the Resolve conflict action (an Items involved
+  - There are five tabs: Conflicts is Review filtered on the Resolve conflict action (an Items involved
     column appears), and Loop health and Impact are one Health & impact tab
     (`/admin/improvement/health`, "Is it running" and "Is it helping"). The
     old Conflicts and Impact paths redirect there.

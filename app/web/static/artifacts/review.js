@@ -40,6 +40,14 @@
   var PAGE_MODE = /^[A-Za-z0-9_-]{1,128}$/.test(PAGE) && REVISION > 0;
   var REVIEW_PATH = PAGE_MODE ? PATH + "/pages/" + encodeURIComponent(PAGE) : PATH;
 
+  document.addEventListener("submit", function (event) {
+    var form = event.target;
+    var reader = form && form.getAttribute ? String(form.getAttribute("data-draft-reader") || "") : "";
+    if (!reader || !form.hasAttribute("data-guest-signout") || !window.AgnesDrafts) { return; }
+    if (!window.AgnesDrafts.confirmSignOut(reader, null)) { event.preventDefault(); return; }
+    window.AgnesDrafts.wipe(reader);
+  });
+
   var FLOW = script ? script.getAttribute("data-comment-flow") === "1" : false;
   var MAX_QUOTE = 2000;
   var MAX_COPY = 100000;

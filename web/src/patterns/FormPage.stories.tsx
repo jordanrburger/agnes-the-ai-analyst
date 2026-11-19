@@ -571,6 +571,59 @@ export const EmbeddedHtmlSource: Story = {
   render: () => <EmbeddedHtmlDraft />,
 }
 
+const CHECKED_YAML = 'workflow: Weekly Costs\ngoal: Tell finance about cost jumps\n'
+const NO_PROBLEMS: readonly string[] = []
+
+function CheckedDefinition() {
+  const forms = useFormSections()
+  const [text, setText] = useState(CHECKED_YAML)
+  const problems = useCallback(
+    (value: string): readonly string[] =>
+      /^workflow: [a-z0-9-]+$/m.test(value)
+        ? NO_PROBLEMS
+        : ['Line 1 (workflow): the workflow name uses lowercase letters, digits and hyphens'],
+    [],
+  )
+  const [shown, setShown] = useState(() => problems(CHECKED_YAML))
+  const update = useCallback(
+    (values: FormValues) => {
+      const next = String(values.yaml ?? '')
+      setText(next)
+      setShown(problems(next))
+    },
+    [problems],
+  )
+  return forms.body(
+    {
+      id: 'checked-definition',
+      title: 'Definition',
+      fields: [
+        {
+          kind: 'code',
+          name: 'yaml',
+          label: 'Definition (YAML)',
+          help: shown.length > 0 ? 'Fix these before saving:' : 'No problems found.',
+          problems: shown,
+          compareTo: CHECKED_YAML,
+        },
+      ],
+      values: { yaml: CHECKED_YAML },
+      hideSubmit: true,
+      onValuesChange: update,
+      onSubmit: async () => text,
+    },
+    'checked-definition',
+  )
+}
+
+export const CodeProblems: Story = {
+  render: () => <CheckedDefinition />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await waitFor(() => expect(canvas.getByRole('alert')).toHaveTextContent('Line 1 (workflow)'))
+  },
+}
+
 interface Synonym {
   key: string
   word: string

@@ -44,6 +44,7 @@ import asyncio
 import contextlib
 import functools
 import gc
+import json
 import logging
 import math
 import os
@@ -835,12 +836,15 @@ from app.api.access_policies import router as access_policies_router
 from app.api.issue_connectors import admin_router as issue_connectors_admin_router
 from app.api.issue_connectors import connector_router as issue_connector_router
 from app.api.admin_session_analysis import router as admin_session_analysis_router
+from app.api.admin_session_history import router as admin_session_history_router
 from app.api.admin_session_taxonomy import router as admin_session_taxonomy_router
 from app.api.admin_session_taxonomy_findings import router as admin_session_taxonomy_findings_router
 from app.api.admin_session_taxonomy_health import router as admin_session_taxonomy_health_router
 from app.api.admin_sessions import router as admin_sessions_router
 from app.api.admin_sharepoint import router as admin_sharepoint_router
 from app.api.admin_sharepoint_access import router as admin_sharepoint_access_router
+from app.api.sharepoint_sites import admin_router as sharepoint_sites_admin_router
+from app.api.sharepoint_sites import router as sharepoint_sites_router
 from app.api.admin_slack_secrets import router as admin_slack_secrets_router
 from app.api.admin_source_connections import router as source_connections_admin_router
 from app.api.admin_source_discovery import router as source_discovery_admin_router
@@ -849,6 +853,7 @@ from app.api.admin_support_secrets import router as admin_support_secrets_router
 from app.api.admin_google_chat import router as admin_google_chat_router
 from app.api.admin_teams_secrets import router as admin_teams_secrets_router
 from app.api.admin_telemetry_health import router as admin_telemetry_health_router
+from app.api.admin_worker_load import router as admin_worker_load_router
 from app.api.admin_telemetry_ingest import router as admin_telemetry_ingest_router
 from app.api.admin_upgrade_freeze import router as admin_upgrade_freeze_router
 from app.api.admin_usage import router as admin_usage_router
@@ -1060,6 +1065,7 @@ from app.api.memory_domain_suggestions import (
 )
 from app.api.memory_domains import router as memory_domains_router
 from app.api.memory_open_questions import curated_router as memory_curated_questions_router
+from app.api.memory_open_questions import improvements_router as memory_improvements_router
 from app.api.memory_open_questions import router as memory_open_questions_router
 from app.api.memory_question_offers import router as memory_question_offers_router
 from app.api.memory_question_asks import router as memory_question_asks_router
@@ -1149,6 +1155,7 @@ from app.api.welcome import router as welcome_router
 from app.api.whats_new import router as whats_new_router
 from app.api.workflow_approvals import router as workflow_approvals_router
 from app.api.workflow_event_webhooks import router as workflow_event_webhooks_router
+from app.api.workflow_recipients import router as workflow_recipients_router
 from app.api.workflow_forms import router as workflow_forms_router
 from app.api.workflow_runs import router as workflow_runs_router
 from app.api.workflow_tasks import router as workflow_tasks_router
@@ -1969,6 +1976,14 @@ async def lifespan(app):
         configured_allowlist()
     except Exception:
         pass
+
+    try:
+        from src.llm_vertex_labels import labels_enabled, prefetch_gcp_project
+
+        if labels_enabled():
+            prefetch_gcp_project()
+    except Exception:
+        logger.warning("vertex label metadata prefetch could not start", exc_info=True)
 
     # Same reason for the operator brand file: it is read lazily by the render
     # path, so a file that fails the schema used to announce itself on the first
@@ -2825,8 +2840,7 @@ async def lifespan(app):
                     if skills_only:
                         for plugin, kinds in skills_only_unloaded_components(dest).items():
                             logger.warning(
-                                "marketplace plugin %s ships %s, which chat.harness copilot does not load; "
-                                "only its skills reach the chat session",
+                                "marketplace plugin %s ships %s, which chat.harness copilot does not load",
                                 plugin,
                                 ", ".join(kinds),
                             )
@@ -3106,6 +3120,10 @@ async def lifespan(app):
 
     _otlp_ledger_task = asyncio.create_task(otlp_ledger_flush_loop(), name="otlp-outcome-ledger")
 
+    from src.observability.worker_load import run_loop as worker_load_loop
+
+    _worker_load_task = asyncio.create_task(worker_load_loop(), name="worker-load-metrics")
+
     # Worker runtime loop (wave-2B job queue, spec §3.3) — claims and runs
     # jobs off the `jobs` table (src/repositories/jobs.py) via heavy/light
     # lanes (app/worker/runtime.py). Role-gated like the seeds/rebuild-on-boot
@@ -3165,6 +3183,9 @@ async def lifespan(app):
         _otlp_ledger_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await _otlp_ledger_task
+        _worker_load_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await _worker_load_task
         # Drain cloud-chat sessions (#2480): pause them (on_detach='pause')
         # so they survive the restart with memory + running processes
         # intact, or kill them with a user-facing "server restarting" notice
@@ -3420,6 +3441,9 @@ def create_app() -> FastAPI:
     from app.middleware.head_as_get import HeadAsGetMiddleware
     from app.middleware.sharepoint_turn_marks import SharePointTurnMarksMiddleware
 
+    from app.middleware.worker_load import RouteCpuMiddleware
+
+    app.add_middleware(RouteCpuMiddleware)
     app.add_middleware(SharePointTurnMarksMiddleware)
     app.add_middleware(EnforcementSnapshotMiddleware)
     app.add_middleware(HeadAsGetMiddleware)
@@ -3846,6 +3870,10 @@ def create_app() -> FastAPI:
             observe_http(request.method, path_template_of(request.scope), 500, duration)
             raise
 
+    from app.middleware.worker_load import WorkerLoadMiddleware
+
+    app.add_middleware(WorkerLoadMiddleware)
+
     # Load .env_overlay (persisted by /api/admin/configure)
     from app.secrets import _state_dir, remember_server_env
 
@@ -4066,6 +4094,7 @@ def create_app() -> FastAPI:
     app.include_router(users_router)
     app.include_router(memory_signals_router)
     app.include_router(memory_open_questions_router)
+    app.include_router(memory_improvements_router)
     app.include_router(memory_question_offers_router)
     app.include_router(memory_question_asks_router)
     app.include_router(memory_source_gaps_router)
@@ -4232,6 +4261,8 @@ def create_app() -> FastAPI:
     app.include_router(source_connections_admin_router)
     app.include_router(admin_sharepoint_router)
     app.include_router(admin_sharepoint_access_router)
+    app.include_router(sharepoint_sites_router)
+    app.include_router(sharepoint_sites_admin_router)
     app.include_router(sharepoint_webhooks_router)
     app.include_router(scim_router)
     app.include_router(admin_extraction_router)
@@ -4387,6 +4418,7 @@ def create_app() -> FastAPI:
     app.include_router(workflow_runs_router)
     app.include_router(workflow_forms_router)
     app.include_router(workflow_event_webhooks_router)
+    app.include_router(workflow_recipients_router)
     app.include_router(workflow_triggers_router)
     app.include_router(workflow_triggers_public_router)
     app.include_router(workflows_authority_router)
@@ -4431,7 +4463,9 @@ def create_app() -> FastAPI:
     app.include_router(otlp_router)
     app.include_router(admin_telemetry_ingest_router)
     app.include_router(admin_telemetry_health_router)
+    app.include_router(admin_worker_load_router)
     app.include_router(admin_session_analysis_router)
+    app.include_router(admin_session_history_router)
     app.include_router(admin_session_taxonomy_router)
     app.include_router(admin_session_taxonomy_health_router)
     app.include_router(admin_session_taxonomy_findings_router)
@@ -4936,6 +4970,19 @@ def create_app() -> FastAPI:
           contract.
         """
         path_is_api = _is_api_path(request) or (request.url.path == "/admin/chat" and _asks_for_json(request))
+        if request.url.path.startswith("/api/broker/") and 400 <= exc.status_code < 500 and exc.status_code != 404:
+            logger.warning(
+                "broker_refused %s",
+                json.dumps(
+                    {
+                        "method": request.method,
+                        "path": request.url.path[:200],
+                        "status": exc.status_code,
+                        "detail": exc.detail,
+                    },
+                    default=str,
+                )[:1000],
+            )
 
         if request.scope.get("agnes_artifacts_host") and _wants_html(request):
             # The artifacts reader host serves none of the main origin's

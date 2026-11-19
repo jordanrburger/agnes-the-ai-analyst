@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from app.api.v2_cache import TTLCache
 from connectors.sharepoint import graph_client, state_store
 from connectors.sharepoint.access.ancestry import ParentSource
 from connectors.sharepoint.access.enumerate import latest_cursor
@@ -18,6 +21,7 @@ from connectors.sharepoint.crawler import (
     CrawlStats,
     CrawlTimeout,
     DriveTarget,
+    _ExclusionIndex,
     GraphAuth,
     GraphGone,
     GraphTransport,
@@ -70,6 +74,9 @@ DEFER_WHILE_CRAWLING_S = 60
 MAX_PARENT_LOOKUPS = 500
 GRAPH_STABLE_ID_PREFIX = "graph:"
 PROGRESS_LOG_EVERY_PAGES = 10
+ROUTE_CACHE_TTL_S = 3600
+
+_ROUTE_CACHE = TTLCache(maxsize=4096, ttl_seconds=ROUTE_CACHE_TTL_S)
 
 
 class LimitedGraphTransport(GraphTransport):
@@ -160,6 +167,7 @@ def _running_crawl(connection_id: str) -> dict[str, Any] | None:
 
 def _progress(run: _Run) -> dict[str, Any]:
     stats = run.stats
+    elapsed = time.monotonic() - stats.started
     return {
         "pages": run.pages,
         "rows": run.rows,
@@ -169,7 +177,17 @@ def _progress(run: _Run) -> dict[str, Any]:
         "errors": stats.errors,
         "unresolved": run.unresolved,
         "parent_lookups": run.parents.lookups,
-        "elapsed_s": round(time.monotonic() - run.stats.started),
+        "downloads": stats.downloads,
+        "mb": stats.bytes_downloaded // (1024 * 1024),
+        "requests": stats.requests,
+        "http_429": stats.http_429,
+        "throttle_wait_s": round(stats.throttle_wait_s),
+        "retry_wait_s": round(stats.retry_wait_s),
+        "item_s": round(stats.item_seconds),
+        "max_in_flight": stats.max_in_flight,
+        "convert_failed": stats.convert_failed,
+        "files_per_min": round((stats.new + stats.changed) * 60 / max(elapsed, 1), 1),
+        "elapsed_s": round(elapsed),
     }
 
 
@@ -266,6 +284,23 @@ def _parent_id(row: dict[str, Any]) -> str | None:
     return parent if isinstance(parent, str) and parent else None
 
 
+def _scope_key(connection_id: str, drive_id: str, scope: dict[str, Any]) -> str:
+    digest = hashlib.sha256(json.dumps(scope, sort_keys=True, default=str).encode()).hexdigest()
+    return f"{connection_id}|{drive_id}|{digest}"
+
+
+async def _resolve_scope(
+    key: str, drive_id: str, scope: dict[str, Any], transport: LimitedGraphTransport
+) -> tuple[list[DriveTarget], _ExclusionIndex]:
+    cached = _ROUTE_CACHE.get(key)
+    if cached is not None:
+        return cached
+    targets = [t for t in await _drive_targets(transport, scope) if t.drive_id == drive_id]
+    exclusions = await _excluded_path_prefixes(transport, scope) if targets else _ExclusionIndex()
+    _ROUTE_CACHE.set(key, (targets, exclusions))
+    return targets, exclusions
+
+
 async def _build_routes(
     connection: dict[str, Any], drive_id: str, transport: LimitedGraphTransport, stored_matches: Any
 ) -> list[_Route]:
@@ -283,7 +318,9 @@ async def _build_routes(
             continue
         if kind == "folder" and str(scope.get("drive_id") or "") != drive_id:
             continue
-        targets = [t for t in await _drive_targets(transport, scope) if t.drive_id == drive_id]
+        targets, exclusions = await _resolve_scope(
+            _scope_key(connection_id, drive_id, scope), drive_id, scope, transport
+        )
         if not targets:
             continue
         min_modified, _source = resolve_min_modified(connection, scope=scope)
@@ -292,7 +329,7 @@ async def _build_routes(
             source_scope_id=scope_id,
             collection_id=str(scope["collection_id"]),
             anonymize=bool(scope.get("anonymize")),
-            exclusions=await _excluded_path_prefixes(transport, scope),
+            exclusions=exclusions,
             zone_routes_by_drive=await _zone_routes_for_scope(transport, connection, scope),
             min_modified=min_modified,
             legacy_ctags={},
@@ -494,9 +531,13 @@ async def _remove_absent(run: _Run, listed: set[str]) -> bool:
     return complete and run.parents.lookup_errors == errors_before
 
 
+def first_listing_cursor(drive_id: str) -> str:
+    return f"{DriveTarget(drive_id=drive_id, drive_name=None).delta_url}?$top={_DELTA_PAGE_SIZE}"
+
+
 async def _read_feed(run: _Run, cursor: str | None) -> bool:
     repo = sharepoint_drive_sync_repo()
-    base = f"{DriveTarget(drive_id=run.drive_id, drive_name=None).delta_url}?$top={_DELTA_PAGE_SIZE}"
+    base = first_listing_cursor(run.drive_id)
     listing = cursor is None
     url: str | None = cursor or base
     listed: set[str] = set()
@@ -588,6 +629,11 @@ async def _run_rounds(run: _Run, retry_failed: bool) -> dict[str, Any]:
         retry_failed=retry_failed,
         failed_items=len(run.state.get("failed_items") or {}),
         routes=len(run.routes),
+        setup_s=round(time.monotonic() - run.stats.started),
+        concurrency=run.stats.concurrency,
+        concurrency_source=run.stats.concurrency_source,
+        max_file_mb=run.max_file_mb,
+        timeout_s=round(run.deadline.timeout_s),
     )
     if retry_failed:
         await _replay_failed(run)

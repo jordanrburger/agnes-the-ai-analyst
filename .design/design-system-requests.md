@@ -501,3 +501,28 @@ Statuses: `Open`, `Asked` (raised with the design system team, link it),
   in the new look after each `@keboola/design` bump until this ships.
 - **Source:** field refresh, 2026-11-13. It also covers fields on a sunken
   group, so no surface needs its own field patch.
+
+### DS-29 A kind colour for spaces
+
+- **Need:** spaces now read as folders in the Artifacts grid, but there is no
+  colour of their own, so a space's folder thumbnail uses the Page colour and
+  looks like one more document.
+- **Ask:** a `space` entry in the kind palette (tint and ink, light and dark),
+  next to page, sheet and app.
+- **Where:** `FolderThumb` in the Artifacts grid, the folder icon in lists,
+  pickers and the viewer's Contents panel.
+- **Workaround:** `web/src/patterns/FolderThumb.css` sets
+  `--sheet-tone: var(--ds-kind-page)`.
+- **Source:** space folders, PR #7543, 2026-11-16.
+
+### DS-30 Checkbox: an unchecked edge people can see
+
+- **Need:** the unchecked `Checkbox` edge is about 1.25:1 against white, below
+  the 3:1 that WCAG asks of a control's boundary, so the select box on cards
+  and rows is hard to find.
+- **Ask:** an unchecked border token that reaches 3:1 on card and page
+  surfaces in both themes.
+- **Where:** select boxes on Artifacts cards and rows, and every list with
+  bulk selection.
+- **Workaround:** none.
+- **Source:** space folders, PR #7543, 2026-11-16.

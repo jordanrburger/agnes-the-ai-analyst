@@ -279,6 +279,46 @@ def test_only_an_everyone_audience_is_checkable():
     assert everyone.reader.group_ids == frozenset() and everyone.domain_ids == granted and not everyone.restricted
 
 
+def test_a_group_check_reads_as_that_group_and_never_as_the_organisation(world, monkeypatch):
+    from app import switches
+    from src.corporate_memory.check_sessions import check_audience, not_checkable_reason, recheck_audience
+    from src.repositories import user_groups_repo, users_repo
+
+    real = switches.switch_value
+    monkeypatch.setattr(
+        switches,
+        "switch_value",
+        lambda name: (
+            name == "memory_group_checks"
+            or (name not in ("memory_group_scoped_knowledge", "memory_team_hint_scope") and real(name))
+        ),
+    )
+    granted = frozenset({"md_company"})
+    finance = world.add_group("Finance", ["fin1"], [])
+    sales = world.add_group("Sales", ["sales1"], [])
+    empty = world.add_group("Empty", [], [])
+    gone = world.add_group("Gone", [], [])
+    user_groups_repo().delete(gone)
+    left = world.add_group("Left", ["left1"], [])
+    users_repo().update(id="left1", active=False)
+
+    for audience in (
+        check_audience({"scope": f"group:{finance}"}, domain_ids=granted),
+        recheck_audience({"scope": f"group:{finance}", "domain_ids": ["md_company"]}, domain_ids=granted),
+    ):
+        reader = audience.reader
+        assert reader.admits("all") and reader.admits(f"group:{finance}")
+        assert not reader.admits(f"group:{sales}")
+        assert not reader.admits("user:fin1")
+        assert not reader.all_groups and not reader.is_organisation
+
+    for group_id in (empty, gone, left):
+        payload = {"scope": f"group:{group_id}", "domain_ids": ["md_company"]}
+        assert check_audience(payload, domain_ids=granted) is None
+        assert recheck_audience(payload, domain_ids=granted) is None
+        assert not_checkable_reason(payload) == "audience_group_unavailable"
+
+
 def test_a_check_sees_only_the_domains_everyone_reaches(world):
     from app.chat.memory_rules import render_check_session_rules
     from src.corporate_memory.check_sessions import check_delivery_for_session, runner_domain_ids

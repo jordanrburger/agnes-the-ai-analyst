@@ -436,7 +436,11 @@ def _stored_job_description() -> dict:
 def job_description_show(
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ) -> None:
-    """Show your Job Description and Responsibilities."""
+    """Show your Job Description and Responsibilities.
+
+    They live only on the server, so there is no local copy to choose; the output ends with
+    `source: server`.
+    """
     body = _stored_job_description()
     if as_json:
         typer.echo(json.dumps(body, indent=2))
@@ -447,6 +451,7 @@ def job_description_show(
         typer.echo(f"  - {item['text']}" + (f" ({extra})" if extra else ""))
     if body.get("help_counts_hidden"):
         typer.echo("  help counts hidden from your card")
+    _source()
 
 
 @job_description_app.command("set")

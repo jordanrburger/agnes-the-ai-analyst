@@ -1,0 +1,78 @@
+from __future__ import annotations
+
+from urllib.parse import quote
+
+from tests._passage_js import guest_copies, guest_frame_src, run_passage
+
+TEXT = "Intro line. Revenue grew 11% in Q3. Costs fell. Revenue grew 11% in Q3. Outro."
+
+
+def test_a_passage_is_found_by_its_context_and_an_equal_context_is_a_tie():
+    unique = run_passage("P.locate(text, spec)", text=TEXT, spec={"exact": "Costs fell.", "prefix": "", "suffix": ""})
+    assert unique == {"start": TEXT.index("Costs fell."), "end": TEXT.index("Costs fell.") + 11, "tied": False}
+    picked = run_passage(
+        "P.locate(text, spec)",
+        text=TEXT,
+        spec={"exact": "Revenue grew 11% in Q3.", "prefix": "Costs fell. ", "suffix": " Outro."},
+    )
+    assert picked["start"] == TEXT.rindex("Revenue grew") and picked["tied"] is False
+    tied = run_passage("P.locate(text, spec)", text=TEXT, spec={"exact": "Revenue grew", "prefix": "", "suffix": ""})
+    assert tied["tied"] is True
+    missing = run_passage(
+        "P.locate(text, spec)", text=TEXT, spec={"exact": "Profit doubled", "prefix": "", "suffix": ""}
+    )
+    assert missing is None
+
+
+def test_a_long_passage_is_cut_and_every_link_fits_what_sign_in_and_unlock_carry():
+    from app.artifacts.reader_auth import PASSAGE_COOKIE_MAX_LENGTH, passage_fragment
+
+    text = "Before " + "a" * 400 + "TAIL" + " after the end."
+    start = len("Before ")
+    cut = run_passage("P.selector(text, start, end, 300)", text=text, start=start, end=len(text) - 15)
+    assert cut == {"exact": "a" * 300, "prefix": "Before ", "suffix": "a" * 32}
+
+    share = "s" * 128
+    long_cjk = {"exact": "漢字の文章" * 60, "prefix": "前" * 32, "suffix": "後" * 32}
+    for hash_, kept in (("#tab=2", "tab=2&"), ("#view=[x]", ""), ("#present=3", ""), ("#" + "a" * 600, "")):
+        built = run_passage("P.withPassage(hash, spec)", hash=hash_, spec=long_cjk)
+        fragment = built[1:]
+        assert fragment.startswith(kept + "agnes-passage="), hash_
+        carried = quote(f"{share}|{fragment}", safe="-_.!~*'()")
+        assert len(carried) <= PASSAGE_COOKIE_MAX_LENGTH, hash_
+        assert passage_fragment(carried, share) == fragment, hash_
+        spec = run_passage("P.split(hash).spec", hash=built)
+        assert spec["exact"] and long_cjk["exact"].startswith(spec["exact"]), hash_
+
+
+def test_the_guest_reader_hands_a_passage_link_to_its_frame_and_nothing_else():
+    frame = "/p/s1/guest/frame?v=2"
+    built = run_passage(
+        "P.withPassage(hash, spec)", hash="#tab=2", spec={"exact": "Costs fell.", "prefix": "", "suffix": ""}
+    )
+    assert guest_frame_src(built, frame) == frame + built
+    assert guest_frame_src(built, frame + "#old") == frame + built
+    for kept in (
+        "",
+        "#totals",
+        "#present=2",
+        "#agnes-passage=",
+        '#agnes-passage={"exact":"x"}',
+        "#" + "a" * 600 + "&agnes-passage=x",
+    ):
+        assert guest_frame_src(kept, frame) == frame, kept
+
+
+def test_the_guest_reader_copies_a_selected_passage_link_and_offers_it_when_the_clipboard_is_blocked():
+    pinned = "https://reader.example/p/s1/pages/ap_1/v/3"
+    built = run_passage(
+        "P.withPassage(hash, spec)", hash="#tab=2", spec={"exact": "Costs fell.", "prefix": "", "suffix": ""}
+    )
+    copied = guest_copies(pinned, built)
+    assert copied["written"] == [pinned + built] and copied["offered"] == []
+    blocked = guest_copies(pinned, built, clipboard_ok=False)
+    assert blocked["written"] == [] and blocked["offered"] == [pinned + built]
+    nothing = {"written": [], "offered": []}
+    assert {k: guest_copies(None, built)[k] for k in nothing} == nothing
+    for forged in ("#totals", '#agnes-passage={"exact":"x"}', 42):
+        assert {k: guest_copies(pinned, forged)[k] for k in nothing} == nothing, forged
