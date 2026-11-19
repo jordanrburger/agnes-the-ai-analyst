@@ -22,7 +22,7 @@ WEBP_QUALITY = 70
 WEBP_METHOD = 6
 PLACEHOLDER_WIDTH = 16
 PLACEHOLDER_QUALITY = 40
-STORED_SOURCES = frozenset({"author", "extracted"})
+STORED_SOURCES = frozenset({"author", "extracted", "rendered"})
 FILL_PER_RUN = 20
 FAILED_RETRY_SECONDS = 24 * 3600
 MAX_BUNDLE_IDS = 50
@@ -60,7 +60,14 @@ def viewer_may_see(user: Any, artifact: Mapping[str, Any], source: str, *, level
 
     if level is _UNKNOWN:
         level = effective_level(user, dict(artifact))
-    return level is not None
+    if level is None:
+        return False
+    if source != "rendered":
+        return True
+    from src.artifacts import previews
+
+    row = dict(artifact) if "preview_cover_key" in artifact else previews.load_into(dict(artifact))
+    return previews.rendered_visible(row, audience=previews.MEMBER, captured=previews.captured_of(row))
 
 
 def _repo() -> Any:
@@ -102,7 +109,15 @@ def encode(data: bytes, widths: Iterable[int]) -> tuple[dict[int, bytes], str]:
     return copies, placeholder
 
 
-_DIGEST_FIELDS = {"author": "cover_sha256", "extracted": "head_cover_sha256"}
+_DIGEST_FIELDS = {"author": "cover_sha256", "extracted": "head_cover_sha256", "rendered": "rendered_cover_sha256"}
+
+
+def _system_view(row: Mapping[str, Any]) -> dict[str, Any]:
+    from src.artifacts import previews
+
+    if "preview_cover_key" not in row:
+        return dict(row)
+    return previews.apply_rendered(dict(row), audience=previews.SYSTEM)
 
 
 def source_digest(row: Mapping[str, Any]) -> str | None:
@@ -158,7 +173,9 @@ def _refresh(artifact_id: str) -> None:
     digest = source_digest(row)
     if digest is None:
         raise ValueError(f"the {source} cover of {artifact_id} has no digest")
-    data, _content_type = svc.cover_bytes(row)
+    from src.artifacts import previews
+
+    data, _content_type = svc.cover_bytes(row, audience=previews.SYSTEM)
     if hashlib.sha256(data).hexdigest() != digest:
         raise ValueError(f"the stored {source} cover of {artifact_id} could not be read")
     copies, placeholder = encode(data, sizes())
@@ -186,6 +203,7 @@ def delete(artifact_id: str) -> None:
 
 
 def _current(summary: Mapping[str, Any], row: Mapping[str, Any]) -> bool:
+    row = _system_view(row)
     digest = source_digest(row)
     return (
         digest is not None

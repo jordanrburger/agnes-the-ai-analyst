@@ -2757,7 +2757,25 @@ read, in order:
    belongs to the version: the card follows the head version, a pinned head
    keeps its own, and a new head without one returns to the generated card,
    never to an older screenshot.
-3. **generated** - a card Agnes draws from the title, the head summary, the
+3. **rendered** - a screenshot the preview service took of the head version
+   when it has neither of the above
+   ([`architecture.md` → Preview service](architecture.md#preview-service)).
+   Never taken for `viewer` data, MCP fetches or an active password. It is
+   shown only while, on that request, the data mode is `none` or `shared`, no
+   password is active, the artifact is not trashed and the viewer passes the
+   data check: a signed-in reader the backing account's audience check, an
+   anonymous reader (the public cover route and `og:image`) also
+   `public_snapshot_allowed` for `shared` data; anyone else gets the generated
+   card. The data authority must still be the one the picture was taken under
+   (data generation, mode, backing account, public snapshot), and for `shared`
+   data every table the pictured version reads must still have the access rule
+   it had at capture, and none may have a time-dependent rule (one batched read
+   of the table rules per request; an error, a changed rule or a table that is
+   gone serves the generated card). While the head version's
+   row is queued or running the previous version's screenshot is shown, but only
+   when both versions have the same `queries_hash`; after `failed` none is. `GET
+   /api/artifacts/{id}/cover` serves it with `private, no-cache`.
+4. **generated** - a card Agnes draws from the title, the head summary, the
    owner's name and the instance name (bundled Inter, OFL, `src/artifacts/fonts/`).
    It is cached at `artifacts/{id}/card/{sha256}.png`, the hash covering every
    input and the renderer version, so a changed input renders a new card and
@@ -2836,11 +2854,14 @@ stored cover instead of resizing it on every view (`src/artifacts/thumbs.py`).
   `[480, 240]`, each 64-1200, at most 4), quality 70, method 6, never upscaled,
   with its sha256, the head version number, the cover source, the sha256 of the
   cover it was made from and a 16 px blurred
-  WebP placeholder as a `data:` URL. Only stored covers get copies: `author` and
-  `extracted`; the generated card gets none, and the card keeps its page sheet.
+  WebP placeholder as a `data:` URL. Only stored covers get copies: `author`,
+  `extracted` and `rendered` (the system view of the screenshot: its fixed
+  rules and the data authority it was taken under); the generated card gets
+  none, and the card keeps its page sheet.
 - **When it is written.** `thumbs.refresh(artifact_id)` runs after a publish
-  that becomes the head, a head change, a cover set or clear and an import's
-  finalize; `thumbs.delete` after a purge. It reads the winning cover through
+  that becomes the head, a head change, a cover set or clear, an import's
+  finalize, and after the preview service stores or deletes a screenshot
+  (`previews.after_change`); `thumbs.delete` after a purge. It reads the winning cover through
   `covers.cover_source_of` and `ArtifactsService.cover_bytes`, checks the bytes
   against the stored sha256, encodes every width, then replaces the artifact's
   rows in one transaction under a per-artifact advisory lock, after checking
@@ -2857,8 +2878,10 @@ stored cover instead of resizing it on every view (`src/artifacts/thumbs.py`).
   (`GET /api/artifacts/{id}/space-index`) carry `thumb: {widths, sha, placeholder}`
   or `null`. It is set only when the copy's source, source digest and head
   version match the row's current cover, and only when
-  `thumbs.viewer_may_see(user, artifact, source)` passes; no image bytes are in
-  the list.
+  `thumbs.viewer_may_see(user, artifact, source)` passes; for a `rendered` copy
+  that re-runs the screenshot's per-request data check
+  (`previews.rendered_visible`, member audience) on every list, bundle and
+  cover request. No image bytes are in the list.
 - **Bundles.** `GET /api/artifacts/thumbs?w=<width>&ids=<a,b,...>` returns
   `{"<id>": {"sha", "webp"}}` (base64) for at most 50 ids, deduplicated and
   sorted. It re-runs the read check per artifact (a list response is not

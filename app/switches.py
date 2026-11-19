@@ -4928,8 +4928,12 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "The Artifacts grid shows each card as its stored cover image, or without one a page sheet with its "
             "title and summary (the generated cover image in the classic look), and loads no live preview. "
+            "Stored covers include the screenshot Agnes takes of a version without a picture of its own (the "
+            "preview service in apps-runner, setting render.previews.enabled), and cards load the cached cover "
+            "sizes in one request per page. "
             "On by default since 2026-11-11. "
-            "Off: a card without a stored cover renders a live preview of the artifact from the reader host."
+            "Off: a card without a stored cover renders a live preview of the artifact from the reader host, "
+            "and Agnes takes no screenshots."
         ),
     ),
     Switch(
