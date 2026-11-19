@@ -170,13 +170,12 @@ def _keyed_input(**overrides) -> dict:
 
 @pytest.fixture
 def analytics_subs(env, tmp_path, monkeypatch):
-    import duckdb
-
     import src.analytics_backend as analytics_backend
+    from src.duckdb_conn import _open_duckdb
 
     monkeypatch.delenv("AGNES_ANALYTICS_BACKEND", raising=False)
     analytics_backend.reset_analytics_backend_cache()
-    conn = duckdb.connect(str(tmp_path / "analytics" / "server.duckdb"))
+    conn = _open_duckdb(str(tmp_path / "analytics" / "server.duckdb"))
     try:
         conn.execute(
             "CREATE OR REPLACE TABLE subs AS SELECT * FROM (VALUES ('2026-01', 100), ('2026-02', 200), "
