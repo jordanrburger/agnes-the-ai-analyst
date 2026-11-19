@@ -6399,8 +6399,8 @@ class TestSessionAnalysisSmoke:
         snap = r.json()
         assert snap["label"] == "At launch" and snap["backdated"] is False
         assert snap["payload"]["adoption"]["conversations"] == 0
-        listed = c.get("/api/admin/session-analysis/snapshots", headers=h).json()["snapshots"]
-        assert snap["id"] in {row["id"] for row in listed}
+        listed = c.get("/api/admin/session-analysis/snapshots", headers=h).json()
+        assert snap["id"] in {row["id"] for row in listed["snapshots"]} and listed["next_offset"] is None
         assert c.get(f"/api/admin/session-analysis/snapshots/{snap['id']}", headers=h).status_code == 200
         compared = c.get(
             f"/api/admin/session-analysis/snapshots/compare?before={snap['id']}&after={snap['id']}", headers=h

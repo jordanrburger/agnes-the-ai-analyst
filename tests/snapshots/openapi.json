@@ -128444,6 +128444,18 @@
       },
       "SessionAnalysisSnapshotList": {
         "properties": {
+          "next_offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pass as `offset` for the next page; null on the last page.",
+            "title": "Next Offset"
+          },
           "snapshots": {
             "items": {
               "$ref": "#/components/schemas/SessionAnalysisSnapshotSummary"
@@ -128453,7 +128465,8 @@
           }
         },
         "required": [
-          "snapshots"
+          "snapshots",
+          "next_offset"
         ],
         "title": "SessionAnalysisSnapshotList",
         "type": "object"
@@ -128979,7 +128992,7 @@
             "title": "People Change"
           },
           "status": {
-            "description": "new: only in the later snapshot. gone: only in the earlier one. Themes are matched by id only.",
+            "description": "new: only in the later snapshot. gone: only in the earlier one. Themes are matched by id, so a renamed Theme stays `both`.",
             "enum": [
               "new",
               "both",
@@ -192874,7 +192887,7 @@
     },
     "/api/admin/session-analysis/snapshots": {
       "get": {
-        "description": "Saved snapshots, newest `as_of` first.",
+        "description": "Saved snapshots, newest `as_of` first, a page at a time.",
         "operationId": "list_snapshots_api_admin_session_analysis_snapshots_get",
         "parameters": [
           {
@@ -192886,6 +192899,17 @@
               "maximum": 200,
               "minimum": 1,
               "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
               "type": "integer"
             }
           },
@@ -193005,7 +193029,7 @@
     },
     "/api/admin/session-analysis/snapshots/compare": {
       "get": {
-        "description": "Two snapshots side by side: adoption change, and each Theme as new, gone or in both.\n\nThemes are matched by id only. A Theme renamed, merged or split between the two shows\nas one gone and one new, never mapped onto the other.",
+        "description": "Two snapshots side by side: adoption change, and each Theme as new, gone or in both.\n\nThemes are matched by id. A Theme renamed between the two stays one row under its later\nname; one merged into another or retired is `gone`, and one split off or discovered since\nis `new`. Themes are never matched by name.",
         "operationId": "compare_snapshots_api_admin_session_analysis_snapshots_compare_get",
         "parameters": [
           {

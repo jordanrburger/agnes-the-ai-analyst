@@ -8,6 +8,9 @@ import {
   DialogShell,
   IndexBody,
   KpiTiles,
+  ListSearch,
+  QUICK_FILTER_THRESHOLD,
+  matchesAllTerms,
   ResourceName,
   StateView,
   TimeRange,
@@ -216,28 +219,66 @@ const SNAPSHOT_COLUMNS: Column<SnapshotSummary>[] = [
   },
 ]
 
-export function SnapshotsBody({ query }: { query: ReturnType<typeof useSnapshots> }) {
+function snapshotSearchText(row: SnapshotSummary): string {
+  return [snapshotName(row), asOfDay(row.as_of), row.as_of.slice(0, 10)].join(' ')
+}
+
+export function SnapshotFind({
+  snapshots,
+  term,
+  onChange,
+}: {
+  snapshots: SnapshotSummary[]
+  term: string
+  onChange: (term: string) => void
+}) {
+  if (snapshots.length <= QUICK_FILTER_THRESHOLD) return null
+  return (
+    <ListSearch
+      count={snapshots.length}
+      noun={{ one: 'snapshot', other: 'snapshots' }}
+      value={term}
+      onChange={onChange}
+    />
+  )
+}
+
+export function SnapshotsBody({
+  query,
+  term,
+  onClear,
+}: {
+  query: ReturnType<typeof useSnapshots>
+  term: string
+  onClear: () => void
+}) {
+  const all = query.data ?? []
+  const rows = all.filter((row) => matchesAllTerms(snapshotSearchText(row), term))
   return (
     <IndexBody<SnapshotSummary>
       columns={SNAPSHOT_COLUMNS}
-      rows={query.data ?? []}
+      rows={rows}
       rowKey={(row) => row.id}
       state={
         query.isPending
           ? 'loading'
           : query.isError
             ? 'failed'
-            : (query.data ?? []).length === 0
+            : all.length === 0
               ? 'empty'
-              : 'ready'
+              : rows.length === 0
+                ? 'nothing_found'
+                : 'ready'
       }
       tableClassName="ds-table"
+      onClear={onClear}
       onRetry={() => void query.refetch()}
       messages={{
         loading: 'Loading snapshots…',
         empty:
           'No snapshots yet. Take one now, or back-date one to your launch, to compare adoption and success later.',
         failed: 'Could not load the snapshots.',
+        nothingFound: 'No snapshots match.',
       }}
       rowActions={{
         label: (row) => `Actions for ${snapshotName(row)}`,
@@ -250,9 +291,13 @@ export function SnapshotsBody({ query }: { query: ReturnType<typeof useSnapshots
 export function SnapshotActions({
   client,
   snapshots,
+  term,
+  onTerm,
 }: {
   client: SessionAnalysisApi
   snapshots: SnapshotSummary[]
+  term: string
+  onTerm: (term: string) => void
 }) {
   const [dialog, setDialog] = useState<'take' | 'compare' | null>(null)
   return (
@@ -272,7 +317,13 @@ export function SnapshotActions({
       </Button>
       {dialog === 'take' && <TakeDialog client={client} onClose={() => setDialog(null)} />}
       {dialog === 'compare' && (
-        <CompareDialog client={client} snapshots={snapshots} onClose={() => setDialog(null)} />
+        <CompareDialog
+          client={client}
+          snapshots={snapshots}
+          term={term}
+          onTerm={onTerm}
+          onClose={() => setDialog(null)}
+        />
       )}
     </>
   )
@@ -406,10 +457,14 @@ function ComparisonBody({ comparison }: { comparison: SnapshotComparison }) {
 function CompareDialog({
   client,
   snapshots,
+  term,
+  onTerm,
   onClose,
 }: {
   client: SessionAnalysisApi
   snapshots: SnapshotSummary[]
+  term: string
+  onTerm: (term: string) => void
   onClose: () => void
 }) {
   const ordered = [...snapshots].sort((a, b) => Date.parse(a.as_of) - Date.parse(b.as_of))
@@ -422,16 +477,21 @@ function CompareDialog({
   })
   const beforeId = useId()
   const afterId = useId()
-  const items = ordered.map((row) => ({
-    value: row.id,
-    label: `${snapshotName(row)} · as of ${asOfDay(row.as_of)}${row.backdated ? ', back-dated' : ''}`,
-  }))
+  const items = ordered
+    .filter(
+      (row) =>
+        row.id === before || row.id === after || matchesAllTerms(snapshotSearchText(row), term),
+    )
+    .map((row) => ({
+      value: row.id,
+      label: `${snapshotName(row)} · as of ${asOfDay(row.as_of)}${row.backdated ? ', back-dated' : ''}`,
+    }))
   return (
     <DialogShell
       open
       size="wide"
       title="Compare snapshots"
-      body="Themes are matched by their id only: a Theme renamed, merged or split between the two shows as one gone and one new."
+      body="Themes are followed by identity, not name: one renamed in between stays one row under its later name, one merged into another or retired shows as Gone, and one split off or discovered since shows as New."
       onDismiss={onClose}
       actions={
         <Button variant="invisible" onClick={onClose}>
@@ -439,6 +499,7 @@ function CompareDialog({
         </Button>
       }
     >
+      <SnapshotFind snapshots={snapshots} term={term} onChange={onTerm} />
       <FormGroup>
         <Label htmlFor={beforeId}>Earlier snapshot</Label>
         <Select

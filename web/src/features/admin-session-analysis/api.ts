@@ -45,6 +45,7 @@ export type History = Schemas['SessionAnalysisHistory']
 export type HistoryWeek = Schemas['SessionAnalysisHistoryWeek']
 export type Snapshot = Schemas['SessionAnalysisSnapshot']
 export type SnapshotSummary = Schemas['SessionAnalysisSnapshotSummary']
+export type SnapshotList = Schemas['SessionAnalysisSnapshotList']
 export type SnapshotCounts = Schemas['SessionAnalysisSnapshotCounts']
 export type SnapshotComparison = Schemas['SessionAnalysisSnapshotComparison']
 export type ThemeChange = Schemas['SessionAnalysisThemeChange']
@@ -176,10 +177,20 @@ export function sessionAnalysisApi(api: ApiClient) {
       ),
     history: (range: TrendRange): Promise<History> =>
       unwrap(api.GET('/api/admin/session-analysis/history', { params: { query: { range } } })),
-    snapshots: (): Promise<SnapshotSummary[]> =>
-      unwrap(api.GET('/api/admin/session-analysis/snapshots')).then(
-        (response) => response.snapshots,
-      ),
+    snapshots: async (): Promise<SnapshotSummary[]> => {
+      const rows: SnapshotSummary[] = []
+      let offset: number | null = 0
+      while (offset !== null) {
+        const page: SnapshotList = await unwrap(
+          api.GET('/api/admin/session-analysis/snapshots', {
+            params: { query: { limit: 200, offset } },
+          }),
+        )
+        rows.push(...page.snapshots)
+        offset = page.next_offset ?? null
+      }
+      return rows
+    },
     takeSnapshot: (body: { label?: string; as_of?: string }): Promise<Snapshot> =>
       unwrap(api.POST('/api/admin/session-analysis/snapshots', { body })),
     snapshot: (id: string): Promise<Snapshot> =>

@@ -9123,7 +9123,7 @@ def register_foundation_tools(
         counts only. ``backdated`` means its Themes are those of the day it
         was taken. With ``compare_to`` (the earlier snapshot's id) it returns
         the comparison: adoption change, and each Theme as ``new``, ``gone``
-        or in ``both``, matched by id only. ``export`` returns the snapshot
+        or in ``both``, matched by id (a renamed Theme stays ``both``). ``export`` returns the snapshot
         as Markdown or CSV text under ``text``.
 
         Reads ``GET /api/admin/session-analysis/history`` and
@@ -9162,9 +9162,20 @@ def register_foundation_tools(
                 _raise_for_status_with_detail(r)
                 result = r.json()
             if list_snapshots:
-                s = await c.get(f"{root}/snapshots", headers=headers_fn(), timeout=30)
-                _raise_for_status_with_detail(s)
-                result["snapshots"] = s.json().get("snapshots", [])
+                snapshots: list = []
+                offset: int | None = 0
+                while offset is not None:
+                    s = await c.get(
+                        f"{root}/snapshots",
+                        params={"limit": 200, "offset": offset},
+                        headers=headers_fn(),
+                        timeout=30,
+                    )
+                    _raise_for_status_with_detail(s)
+                    page = s.json()
+                    snapshots.extend(page.get("snapshots", []))
+                    offset = page.get("next_offset")
+                result["snapshots"] = snapshots
         return ensure_output_size(
             result, "admin_session_analysis_history", hint="pass a shorter `range`, or read one snapshot"
         )

@@ -101,6 +101,7 @@ class SessionAnalysisSnapshot(SessionAnalysisSnapshotSummary):
 
 class SessionAnalysisSnapshotList(BaseModel):
     snapshots: list[SessionAnalysisSnapshotSummary]
+    next_offset: int | None = Field(description="Pass as `offset` for the next page; null on the last page.")
 
 
 class SessionAnalysisSnapshotCreate(BaseModel):
@@ -129,7 +130,7 @@ class SessionAnalysisThemeChange(BaseModel):
     theme_id: str
     name: str | None
     status: Literal["new", "both", "gone"] = Field(
-        description="new: only in the later snapshot. gone: only in the earlier one. Themes are matched by id only."
+        description="new: only in the later snapshot. gone: only in the earlier one. Themes are matched by id, so a renamed Theme stays `both`."
     )
     before: SessionAnalysisSnapshotCounts | None
     after: SessionAnalysisSnapshotCounts | None
@@ -209,9 +210,13 @@ def _summary(row: dict[str, Any]) -> dict[str, Any]:
 
 
 @router.get("/snapshots", response_model=SessionAnalysisSnapshotList, dependencies=[Depends(require_snapshots)])
-def list_snapshots(limit: int = Query(default=100, ge=1, le=200)) -> dict:
-    """Saved snapshots, newest `as_of` first."""
-    return {"snapshots": session_analysis_snapshots_repo().list(limit=limit)}
+def list_snapshots(
+    limit: int = Query(default=100, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+) -> dict:
+    """Saved snapshots, newest `as_of` first, a page at a time."""
+    rows = session_analysis_snapshots_repo().list(limit=limit + 1, offset=offset)
+    return {"snapshots": rows[:limit], "next_offset": offset + limit if len(rows) > limit else None}
 
 
 def _as_of_refused(message: str) -> HTTPException:
@@ -281,8 +286,9 @@ def compare_snapshots(
 ) -> dict:
     """Two snapshots side by side: adoption change, and each Theme as new, gone or in both.
 
-    Themes are matched by id only. A Theme renamed, merged or split between the two shows
-    as one gone and one new, never mapped onto the other.
+    Themes are matched by id. A Theme renamed between the two stays one row under its later
+    name; one merged into another or retired is `gone`, and one split off or discovered since
+    is `new`. Themes are never matched by name.
     """
     a, b = _snapshot(before), _snapshot(after)
     return {"before": _summary(a), "after": _summary(b), **history.compare_payloads(a["payload"], b["payload"])}

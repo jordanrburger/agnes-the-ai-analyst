@@ -2434,7 +2434,7 @@ same per Theme from `node_health(level="theme")`. Counts only: no user ids,
 thread ids or summaries, so the JSON, Markdown and CSV renderings carry
 nothing more. Themes come from the live taxonomy, so a back-dated snapshot
 counts old conversations under today's Themes and is flagged. `compare`
-matches Themes by id only and reports the rest as `new` or `gone`. CSV cells
+matches Themes by id, so a rename stays one row, and reports the rest as `new` or `gone`. CSV cells
 that start with `=`, `+`, `-` or `@` are prefixed with `'`.
 
 ### Availability

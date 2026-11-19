@@ -1395,7 +1395,7 @@ A Conversation Facet naming one of Agnes's own known errors in a conversation, s
 _Avoid_: Error signature, error code (alone), failure cause
 
 **Session Analysis Snapshot**:
-A saved, dated record of an instance's adoption and success: how many analysed conversations there were and how many people had them, and the success rate, overall and per Conversation Theme, since the launch date and over the four weeks before its day. It holds counts only. A back-dated snapshot counts earlier conversations under the Themes that existed when it was taken. Two snapshots compare Theme by Theme, matched by id only.
+A saved, dated record of an instance's adoption and success: how many analysed conversations there were and how many people had them, and the success rate, overall and per Conversation Theme, since the launch date and over the four weeks before its day. It holds counts only. A back-dated snapshot counts earlier conversations under the Themes that existed when it was taken. Two snapshots compare Theme by Theme, matched by identity rather than name, so a renamed Theme stays one row.
 _Avoid_: Report, export (an export is one snapshot written out as Markdown or CSV), checkpoint, Membership Snapshot (a different thing)
 
 **Topic Finding**:

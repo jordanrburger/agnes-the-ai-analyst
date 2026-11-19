@@ -2538,10 +2538,11 @@ An `as_of` before today makes it `backdated`: it counts old conversations
 under the Themes that exist when it is taken. A future `as_of`, or one before
 the launch date, answers `422` with a validation error on `as_of`. Taking one needs an admin as
 well as Transcript access; it is audited as `session_analysis.snapshot.create`.
-`GET snapshots` lists them newest `as_of` first, `GET snapshots/{id}`
+`GET snapshots?limit=&offset=` lists them newest `as_of` first, a page at a
+time (`next_offset` is null on the last page), `GET snapshots/{id}`
 returns one with its `payload`, and `GET
 snapshots/compare?before=&after=` returns the adoption change and each Theme
-as `new`, `gone` or in `both`, matched by id only. `GET
+as `new`, `gone` or in `both`, matched by id (a renamed Theme stays `both`). `GET
 snapshots/{id}/download?format=markdown|csv` returns the snapshot as a file,
 audited as `session_analysis.snapshot.export`. CLI: `agnes admin
 session-analysis snapshots list|take|show|compare|export`. MCP:

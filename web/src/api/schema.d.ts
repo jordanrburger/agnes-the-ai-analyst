@@ -45479,6 +45479,7 @@ export interface components {
             label?: string | null;
         };
         SessionAnalysisSnapshotList: {
+            next_offset: number | null;
             snapshots: components["schemas"]["SessionAnalysisSnapshotSummary"][];
         };
         SessionAnalysisSnapshotPayload: {
@@ -69736,6 +69737,7 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
+                offset?: number;
             };
             header?: {
                 authorization?: string | null;

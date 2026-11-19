@@ -1852,8 +1852,9 @@ appears below Success over time:
   the Themes themselves were discovered later.
 - **Compare…** puts two snapshots side by side: the change in conversations,
   people and success rate, and each Theme as **New**, **Gone** or in both. A
-  Theme that was renamed, merged or split in between shows as one gone and one
-  new, never matched to the other.
+  Theme is followed by its identity, not its name: one renamed in between stays
+  one row under its later name, one merged into another or retired shows as
+  **Gone**, and one that was split off or discovered since shows as **New**.
 - Each snapshot's ⋯ menu exports it as Markdown, for a report, or as CSV, for a
   spreadsheet.
 

@@ -40,8 +40,13 @@ class SessionAnalysisSnapshotsPgRepository:
             conn.execute(sa.insert(_TABLE).values(**row))
         return row
 
-    def list(self, *, limit: int = 200) -> list[dict[str, Any]]:
-        stmt = sa.select(*_SUMMARY_COLUMNS).order_by(_TABLE.c.as_of.desc(), _TABLE.c.taken_at.desc()).limit(limit)
+    def list(self, *, limit: int = 200, offset: int = 0) -> list[dict[str, Any]]:
+        stmt = (
+            sa.select(*_SUMMARY_COLUMNS)
+            .order_by(_TABLE.c.as_of.desc(), _TABLE.c.taken_at.desc(), _TABLE.c.id)
+            .limit(limit)
+            .offset(offset)
+        )
         with self._engine.connect() as conn:
             return [dict(r) for r in conn.execute(stmt).mappings()]
 

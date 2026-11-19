@@ -47,6 +47,7 @@ export interface SaSearch {
   order?: Exclude<CategoryOrdering, 'total'>
   find?: string
   catfind?: string
+  snapfind?: string
   q?: string
   theme?: string
   topic?: string
@@ -108,6 +109,7 @@ export function validateSearch(raw: Record<string, unknown>): SaSearch {
     ) as SaSearch['order'],
     find: text(raw.find),
     catfind: text(raw.catfind),
+    snapfind: text(raw.snapfind),
     q: text(raw.q)?.slice(0, Q_MAX_LENGTH),
     theme: text(raw.theme),
     topic: text(raw.topic),

@@ -72,6 +72,7 @@ import {
   HistoryBody,
   HistoryRange,
   SnapshotActions,
+  SnapshotFind,
   SnapshotsBody,
   historyMeta,
   snapshotsOff,
@@ -537,8 +538,28 @@ function overviewSections(summary: Summary, ctx: PageContext): DetailSection[] {
             id: 'snapshots',
             title: 'Snapshots',
             meta: 'Dated records of adoption and success by Theme, to compare and export for a report.',
-            actions: <SnapshotActions client={client} snapshots={ctx.snapshots.data ?? []} />,
-            body: <SnapshotsBody query={ctx.snapshots} />,
+            actions: (
+              <>
+                <SnapshotFind
+                  snapshots={ctx.snapshots.data ?? []}
+                  term={ctx.search.snapfind ?? ''}
+                  onChange={(term) => ctx.setSearch({ snapfind: term || undefined })}
+                />
+                <SnapshotActions
+                  client={client}
+                  snapshots={ctx.snapshots.data ?? []}
+                  term={ctx.search.snapfind ?? ''}
+                  onTerm={(term) => ctx.setSearch({ snapfind: term || undefined })}
+                />
+              </>
+            ),
+            body: (
+              <SnapshotsBody
+                query={ctx.snapshots}
+                term={ctx.search.snapfind ?? ''}
+                onClear={() => ctx.setSearch({ snapfind: undefined })}
+              />
+            ),
           },
         ]),
     ...(hierarchy ? hierarchySections(summary, ctx) : taxonomySections(summary, ctx)),

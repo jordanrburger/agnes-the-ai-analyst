@@ -624,13 +624,23 @@ def _snapshot_line(row: dict) -> str:
     return f"{row['id'][:8]}  as of {_day(row['as_of'])}{label}{backdated}"
 
 
+def _all_snapshots() -> list[dict]:
+    rows: list[dict] = []
+    offset: int | None = 0
+    while offset is not None:
+        resp = api_get(f"{_SA_ROOT}/snapshots", params={"limit": 200, "offset": offset})
+        if resp.status_code != 200:
+            _snapshot_fail(resp, "list snapshots")
+        page = resp.json()
+        rows.extend(page["snapshots"])
+        offset = page.get("next_offset")
+    return rows
+
+
 def _resolve_snapshot(ref: str) -> str:
     if len(ref) >= 32:
         return ref
-    resp = api_get(f"{_SA_ROOT}/snapshots", params={"limit": 200})
-    if resp.status_code != 200:
-        _snapshot_fail(resp, "list snapshots")
-    matches = [row["id"] for row in resp.json()["snapshots"] if row["id"].startswith(ref)]
+    matches = [row["id"] for row in _all_snapshots() if row["id"].startswith(ref)]
     if len(matches) == 1:
         return matches[0]
     problem = "matches no snapshot" if not matches else f"matches {len(matches)} snapshots; give more characters"
@@ -646,10 +656,7 @@ def snapshots_list(as_json: bool = typer.Option(False, "--json")):
     Server-only: snapshots are server app-state, so there is no local copy and no --scope.
     Text output ends with `source: server`.
     """
-    resp = api_get(f"{_SA_ROOT}/snapshots")
-    if resp.status_code != 200:
-        _snapshot_fail(resp, "list snapshots")
-    data = resp.json()
+    data = {"snapshots": _all_snapshots()}
     if as_json:
         _echo_json(data)
         return
@@ -730,7 +737,8 @@ def snapshots_compare(
 ):
     """Compare two snapshots: adoption change, and each Theme as new, gone or in both.
 
-    Themes are matched by id only, so a renamed or merged Theme shows as one gone and one new.
+    Themes are matched by id: a renamed Theme stays one row under its later name, a merged or
+    retired one is gone, and one split off or discovered since is new.
     Server-only: snapshots are server app-state, so there is no local copy and no --scope.
     Text output ends with `source: server`.
     """
