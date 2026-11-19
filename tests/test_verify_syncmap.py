@@ -608,6 +608,25 @@ def test_openapi_bound_only_refresh_needs_no_regeneration():
     )
 
 
+def _closed_snapshot(**closed: object) -> str:
+    return _snapshot(components={"schemas": {"Thing": {"type": "object", "properties": {}, **closed}}})
+
+
+def test_openapi_closed_object_refresh_needs_no_regeneration():
+    assert (
+        check_openapi_spa_types(
+            ["tests/snapshots/openapi.json"], _closed_snapshot(), _closed_snapshot(additionalProperties=False)
+        )
+        == []
+    )
+
+
+def test_openapi_open_object_refresh_still_needs_regeneration():
+    assert check_openapi_spa_types(
+        ["tests/snapshots/openapi.json"], _closed_snapshot(), _closed_snapshot(additionalProperties=True)
+    )
+
+
 def _described_snapshot(description: str) -> str:
     schema = {"type": "object", "properties": {"flag": {"type": "boolean", "description": description}}}
     return _snapshot(components={"schemas": {"Thing": schema}})

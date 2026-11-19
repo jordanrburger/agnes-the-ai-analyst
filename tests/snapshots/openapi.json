@@ -48285,6 +48285,7 @@
         "type": "object"
       },
       "CreateTelemetryTokenRequest": {
+        "additionalProperties": false,
         "properties": {
           "device": {
             "maxLength": 60,

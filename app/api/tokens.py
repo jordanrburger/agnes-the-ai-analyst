@@ -9,7 +9,7 @@ from typing import Optional, List
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.auth.access import require_admin
 from app.auth.dependencies import (
@@ -71,8 +71,25 @@ MAX_ACTIVE_TELEMETRY_TOKENS = 20
 TELEMETRY_NAME_PREFIX = "telemetry \u00b7 "
 
 
+_TOKEN_LIFETIME_FIELDS = ("expires_in_days", "ttl_seconds")
+
+
 class CreateTelemetryTokenRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     device: str = Field(min_length=1, max_length=60, pattern=r"^[ -~]+$")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _refuse_a_lifetime(cls, data):
+        if isinstance(data, dict):
+            asked = [field for field in _TOKEN_LIFETIME_FIELDS if field in data]
+            if asked:
+                raise ValueError(
+                    f"A telemetry token takes device only, not {' or '.join(asked)}; it does not expire "
+                    "and ends when revoked (agnes telemetry disable)"
+                )
+        return data
 
     @field_validator("device", mode="before")
     @classmethod
