@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { bundleChunks, pickWidth } from './thumbs'
+import { bundleChanges, bundleChunks, pickWidth } from './thumbs'
 
-const thumb = (sha: string) => ({
-  widths: [480, 240],
-  sha: { '480': sha, '240': sha },
+const thumb = (sha: string, widths = [480, 240]) => ({
+  widths,
+  sha: Object.fromEntries(widths.map((w) => [String(w), `${sha}-${w}`])),
   placeholder: 'data:',
 })
 
@@ -20,7 +20,7 @@ describe('thumbnail bundles', () => {
       id: `a${String(i).padStart(3, '0')}`,
       thumb: i === 5 ? null : thumb(`s${i}`),
     }))
-    const chunks = bundleChunks([[...items].reverse()], 480)
+    const chunks = bundleChunks([[...items].reverse()], 300, 2)
     expect(chunks.map((chunk) => chunk.ids.length)).toEqual([50, 50, 19])
     expect(chunks[0]?.ids).toEqual([...(chunks[0]?.ids ?? [])].sort())
     expect(chunks.flatMap((chunk) => chunk.ids)).not.toContain('a005')
@@ -32,9 +32,34 @@ describe('thumbnail bundles', () => {
         id: `p${from + i}`,
         thumb: (from + i) % 3 === 0 ? null : thumb(`s${from + i}`),
       }))
-    const first = bundleChunks([page(0)], 480)
-    const both = bundleChunks([page(0), page(50)], 480)
+    const first = bundleChunks([page(0)], 300, 2)
+    const both = bundleChunks([page(0), page(50)], 300, 2)
     expect(both[0]).toEqual(first[0])
     expect(both).toHaveLength(2)
+  })
+
+  it('gives a card that lacks the usual width a bundle of a width it has', () => {
+    const chunks = bundleChunks(
+      [
+        [
+          { id: 'a', thumb: thumb('x', [640, 480, 240]) },
+          { id: 'b', thumb: thumb('y') },
+        ],
+      ],
+      300,
+      2,
+    )
+    expect(chunks.map((chunk) => [chunk.width, chunk.ids])).toEqual([
+      [640, ['a']],
+      [480, ['b']],
+    ])
+  })
+
+  it('reports ids the bundle left out and hashes newer than the list', () => {
+    const chunk = { width: 480, ids: ['a', 'b', 'c'], shas: 'sa,sb,sc' }
+    expect(bundleChanges(chunk, { a: { sha: 'sa' }, c: { sha: 'new' } })).toEqual({
+      newer: ['c:new'],
+      omitted: ['b'],
+    })
   })
 })

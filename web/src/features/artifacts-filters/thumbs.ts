@@ -18,29 +18,47 @@ export function pickWidth(widths: number[], cssWidth: number, density: number): 
   return sorted.find((width) => width >= need) ?? sorted[sorted.length - 1] ?? null
 }
 
-export function bundleChunks(pages: Item[][], width: number): { ids: string[]; shas: string }[] {
-  const chunks: { ids: string[]; shas: string }[] = []
+export type BundleChunk = { width: number; ids: string[]; shas: string }
+
+export function bundleChunks(pages: Item[][], cssWidth: number, density: number): BundleChunk[] {
+  const chunks: BundleChunk[] = []
   for (const page of pages) {
     const seen = new Set<string>()
-    const eligible = page.filter((item) => {
-      if (!item.thumb?.sha[String(width)] || seen.has(item.id)) return false
+    const byWidth = new Map<number, { id: string; sha: string }[]>()
+    for (const item of page) {
+      if (!item.thumb || seen.has(item.id)) continue
+      const width = pickWidth(item.thumb.widths, cssWidth, density)
+      const sha = width ? item.thumb.sha[String(width)] : undefined
+      if (!width || !sha) continue
       seen.add(item.id)
-      return true
-    })
-    for (let start = 0; start < eligible.length; start += BUNDLE_SIZE) {
-      const part = eligible.slice(start, start + BUNDLE_SIZE)
-      const ids = part.map((item) => item.id).sort()
-      const byId = new Map(part.map((item) => [item.id, item.thumb?.sha[String(width)] ?? '']))
-      chunks.push({ ids, shas: ids.map((id) => byId.get(id)).join(',') })
+      byWidth.set(width, [...(byWidth.get(width) ?? []), { id: item.id, sha }])
+    }
+    for (const width of [...byWidth.keys()].sort((a, b) => b - a)) {
+      const members = byWidth.get(width) ?? []
+      for (let start = 0; start < members.length; start += BUNDLE_SIZE) {
+        const part = members.slice(start, start + BUNDLE_SIZE)
+        const ids = part.map((m) => m.id).sort()
+        const shaOf = new Map(part.map((m) => [m.id, m.sha]))
+        chunks.push({ width, ids, shas: ids.map((id) => shaOf.get(id)).join(',') })
+      }
     }
   }
   return chunks
 }
 
-function firstWidths(pages: Item[][]): number[] {
-  for (const page of pages)
-    for (const item of page) if (item.thumb?.widths.length) return item.thumb.widths
-  return []
+export function bundleChanges(
+  chunk: BundleChunk,
+  bundle: Record<string, { sha: string }>,
+): { newer: string[]; omitted: string[] } {
+  const listed = chunk.shas.split(',')
+  const newer: string[] = []
+  const omitted: string[] = []
+  chunk.ids.forEach((id, index) => {
+    const got = bundle[id]
+    if (!got) omitted.push(id)
+    else if (got.sha !== listed[index]) newer.push(`${id}:${got.sha}`)
+  })
+  return { newer, omitted }
 }
 
 export function useThumbs(
@@ -48,18 +66,17 @@ export function useThumbs(
   pages: Item[][],
   cssWidth: number,
   enabled: boolean,
-  onNewer: () => void,
+  onChanged: () => void,
 ): (id: string) => string | null {
   const density = typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1
-  const width = pickWidth(firstWidths(pages), cssWidth, density)
-  const chunks = width && enabled ? bundleChunks(pages, width) : []
+  const chunks = enabled ? bundleChunks(pages, cssWidth, density) : []
   const results = useQueries({
     queries: chunks.map((chunk) => ({
-      queryKey: ['artifact-thumbs', width, chunk.ids.join(','), chunk.shas] as const,
+      queryKey: ['artifact-thumbs', chunk.width, chunk.ids.join(','), chunk.shas] as const,
       queryFn: () =>
         unwrap(
           client.GET('/api/artifacts/thumbs', {
-            params: { query: { w: width ?? 0, ids: chunk.ids.join(',') } },
+            params: { query: { w: chunk.width, ids: chunk.ids.join(',') } },
           }),
         ),
       staleTime: 0,
@@ -68,24 +85,23 @@ export function useThumbs(
       placeholderData: keepPreviousData,
     })),
   })
-  const listed = new Map<string, string>()
-  for (const page of pages)
-    for (const item of page) {
-      const sha = width ? item.thumb?.sha[String(width)] : undefined
-      if (sha) listed.set(item.id, sha)
-    }
   const images = new Map<string, string>()
-  const newer: string[] = []
-  for (const result of results)
-    for (const [id, item] of Object.entries(result.data ?? {})) {
+  const omitted = new Set<string>()
+  const changes: string[] = []
+  results.forEach((result, index) => {
+    const chunk = chunks[index]
+    const bundle = result.data ?? {}
+    for (const [id, item] of Object.entries(bundle))
       images.set(id, `data:image/webp;base64,${item.webp}`)
-      if (!result.isPlaceholderData && listed.has(id) && listed.get(id) !== item.sha)
-        newer.push(`${id}:${item.sha}`)
-    }
+    if (!chunk || !result.isSuccess || result.isPlaceholderData) return
+    const found = bundleChanges(chunk, bundle)
+    for (const id of found.omitted) omitted.add(id)
+    changes.push(...found.newer, ...found.omitted.map((id) => `${id}:gone`))
+  })
   const reported = useRef(new Set<string>())
-  const signature = newer.sort().join(',')
-  const notify = useRef(onNewer)
-  notify.current = onNewer
+  const signature = changes.sort().join(',')
+  const notify = useRef(onChanged)
+  notify.current = onChanged
   useEffect(() => {
     if (!signature || reported.current.has(signature)) return
     reported.current.add(signature)
@@ -95,7 +111,7 @@ export function useThumbs(
   for (const page of pages)
     for (const item of page) if (item.thumb) placeholders.set(item.id, item.thumb.placeholder)
   return (id) => {
-    if (!enabled || !placeholders.has(id)) return null
+    if (!enabled || !placeholders.has(id) || omitted.has(id)) return null
     return images.get(id) ?? placeholders.get(id) ?? null
   }
 }
