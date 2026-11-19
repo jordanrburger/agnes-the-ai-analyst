@@ -1195,12 +1195,18 @@ the CLI and the MCP tool give up after 30 s. Read on every call, so a save in
 `/admin/server-config` applies without a restart.
 
 The read relies on the GIN index `ix_telemetry_batches_session_refs`. Migration
-0369 skips building it when `telemetry_batches` already holds more than 1 GiB and
-logs the `CREATE INDEX` statement to run once off-peak. Without the index every
-day read is a sequential scan of that day's partition, which on a busy instance
-can run into these limits: build the index rather than raising the limits (check with `select indexrelid::regclass, indisvalid from
-pg_index where indrelid = 'telemetry_batches'::regclass`; the index must be listed
-and valid).
+0369 skips building it when the heaps of the `telemetry_batches` day partitions
+add up to more than 1 GiB (TOAST and indexes not counted) and logs the
+`CREATE INDEX` statement to run once off-peak. Without the index every day read
+is a sequential scan of that day's partition, which on a busy instance can run
+into these limits: build the index rather than raising the limits. Check with
+`select indexrelid::regclass, indisvalid from pg_index where indrelid =
+'telemetry_batches'::regclass`. Not listed: run the statement the migration
+logged. Listed but not valid: some day partitions lack their own index; find
+them with `select inhrelid::regclass from pg_inherits where inhparent =
+'telemetry_batches'::regclass`, create the missing per-partition GIN index on
+`session_refs` and attach it with `alter index ix_telemetry_batches_session_refs
+attach partition <index>`.
 
 ---
 

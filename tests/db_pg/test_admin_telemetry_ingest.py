@@ -383,13 +383,16 @@ def test_claims_read_day_partitions_newest_first_and_stop_at_the_limit(admin_cli
     engine = client_sessions_repo().engine
     sa.event.listen(engine, "before_cursor_execute", record)
     try:
+        before = datetime.now(UTC).date()
         two = admin_client.get(url, params={"limit": 2}).json()["batches"]
+        after = datetime.now(UTC).date()
     finally:
         sa.event.remove(engine, "before_cursor_execute", record)
     assert [b["user_emails"] for b in two] == [["newest@personal.example"], ["older@personal.example"]]
     assert None not in days_read
     operators, days = [op for op, _ in days_read], [day for _, day in days_read]
     assert operators == [">="] + ["="] * (len(days) - 1)
+    assert before <= days[0] <= after
     assert days == [days[0] - timedelta(days=back) for back in range(len(days))]
     assert days[-1] == (now - timedelta(days=2)).date()
 
