@@ -535,6 +535,8 @@ export interface SuggestedNumber {
   stale: boolean
   agentId: string
   headline: string
+  before?: string
+  summary?: string
 }
 
 const SCALE: Record<string, number> = { k: 1e3, m: 1e6 }
@@ -648,6 +650,8 @@ export function suggestedNumbers(
       stale: staleSince(schedule, run.finished_at!, now),
       agentId: schedule.agent_id,
       headline,
+      before: before ?? undefined,
+      summary: run.summary?.trim() || undefined,
     })
     if (out.length >= room) break
   }

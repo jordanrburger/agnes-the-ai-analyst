@@ -39,6 +39,7 @@ import {
 } from './api'
 import { MONITORING_KEY, useMonitoringHome } from './MonitoringHome'
 import { UsageCard } from './UsageCard'
+import { ReportNumberPanel } from './ReportNumberPanel'
 import { MetricCard } from './MetricCard'
 import { UnpinnableMetrics } from './UnpinnableMetrics'
 import { useSeen } from './useSeen'
@@ -1036,6 +1037,7 @@ export function Tiles({
   })
   const list = pins.data?.pins ?? []
   const limit = pins.data?.limit ?? 8
+  const [report, setReport] = useState<string | null>(null)
   const suggested = suggestedNumbers(results, ROW - list.length)
   const monitoredExtras = monitoring?.extras(list) ?? []
   const numberSearch = monitoring?.search ?? ''
@@ -1199,6 +1201,7 @@ export function Tiles({
   )
   const shownExtras = monitoredExtras
   const shownSuggested = suggested.filter((item) => matchesAllTerms([item.label], numberSearch))
+  const openedReport = suggested.find((item) => item.key === report)
   const noneYet = (
     <SectionEmpty
       icon={<ChartLine />}
@@ -1357,6 +1360,7 @@ export function Tiles({
                     change={n.change && { ...n.change, tone: 'neutral' }}
                     stale={n.stale}
                     tag={reportTag(agents?.find((agent) => agent.id === n.agentId)?.name)}
+                    onOpen={byAttention ? () => setReport(n.key) : undefined}
                     note={byAttention ? n.headline : undefined}
                     tagHint={
                       n.stale
@@ -1368,6 +1372,15 @@ export function Tiles({
                 {addTile && addNumber}
               </>
             }
+          />
+        )}
+        {byAttention && (
+          <ReportNumberPanel
+            number={openedReport ?? null}
+            agentName={
+              agents?.find((agent) => agent.id === openedReport?.agentId)?.name ?? 'Your agent'
+            }
+            onClose={() => setReport(null)}
           />
         )}
         <AddTileDialog

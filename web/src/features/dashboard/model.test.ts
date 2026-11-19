@@ -258,6 +258,8 @@ describe('suggestedNumbers', () => {
         stale: false,
         agentId: 'agent-1',
         headline: expect.any(String),
+        before: undefined,
+        summary: expect.any(String),
       },
     ])
     expect(suggestedNumbers(results, 0)).toEqual([])

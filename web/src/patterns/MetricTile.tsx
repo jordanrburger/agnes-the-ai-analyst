@@ -502,7 +502,9 @@ export function MetricTileSuggested({
   change,
   stale,
   note,
+  onOpen,
 }: {
+  onOpen?: () => void
   label: string
   value: string
   href: string
@@ -521,6 +523,13 @@ export function MetricTileSuggested({
       data-state="suggested"
       data-link=""
       data-stale={stale ? '' : undefined}
+      aria-haspopup={onOpen ? 'dialog' : undefined}
+      onClick={(event) => {
+        if (!onOpen || event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0)
+          return
+        event.preventDefault()
+        onOpen()
+      }}
     >
       <span className="metric-tile__head">
         <span className="metric-tile__label" title={label}>
