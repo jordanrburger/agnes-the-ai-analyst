@@ -1,6 +1,8 @@
 {
   "apply": [
-    "0605_artifact_link_words"
+    "0605_artifact_link_words",
+    "0606_directory_source_rows",
+    "0607_directory_imports"
   ],
-  "stamp": "0606_workflow_live_rerun"
+  "stamp": "0608_workflow_live_rerun"
 }

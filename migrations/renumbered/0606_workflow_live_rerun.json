@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0606_directory_source_rows",
+    "0607_directory_imports"
+  ],
+  "stamp": "0608_workflow_live_rerun"
+}
