@@ -337,13 +337,15 @@ def test_alias_proxies_only_the_mcp_and_otlp_surfaces():
     # name (e.g. explaining directive-ordering within the subroute) without
     # that counting as a second proxy.
     directives = "\n".join(ln for ln in block.splitlines() if not ln.strip().startswith("#"))
-    assert directives.count("reverse_proxy") == 2, (
+    outside = directives
+    for name in ("@mcp", "@otlp"):
+        handled = _brace_slice(directives, directives.index(f"handle {name} {{"))
+        assert "reverse_proxy {$AGNES_API_UPSTREAM:app:8000}" in handled
+        outside = outside.replace(handled, "")
+    assert "reverse_proxy" not in outside, (
         "the alias block must proxy only the MCP and OTLP surfaces, whose clients "
         "cannot follow a redirect; another reverse_proxy would widen what's served instead of redirected"
     )
-    for name in ("@mcp", "@otlp"):
-        handled = _brace_slice(block, block.index(f"handle {name} {{"))
-        assert "reverse_proxy {$AGNES_API_UPSTREAM:app:8000}" in handled
     assert "@otlp path /api/otlp/*" in directives
 
 
