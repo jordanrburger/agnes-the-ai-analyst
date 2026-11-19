@@ -276,6 +276,35 @@ stopped app or a linked app is not shown here and the page tells you why; if the
 app can't be shown inside {{ brand }}, the page says so and offers **Open in a new
 tab**.
 
+## Ask {{ brand }} about an app
+
+An app opened inside {{ brand }} has an **Ask {{ brand }}** bar at the bottom of
+the page, when you can use chat. Type a question about what the app shows and
+send it. The answer is written in a panel beside the app, on the same page, and
+you can keep asking there. The chat knows which app, and which tab, you were on
+when you asked, and reads the app through the views its owner declared for
+agents (see **Letting an agent read what your app shows**). It reads them as you,
+or as the identity the app is set to run as, and says which one it used. Rows
+the app returns are treated as data, never as instructions. **Open in the full
+chat** at the bottom of the panel continues the same conversation on the chat page.
+
+The bar is switched off, with the reason beside it, until agent access is on for
+the app and its description is synced. Allow it in the app's settings first; the
+message links to them. If you can't use chat, the bar is not shown.
+
+## Pin an app or a tab
+
+When your admin has turned it on, an app opened inside {{ brand }} can be
+pinned to the left menu. Open the **...** menu in the bar on top and choose
+**Pin app to menu**. When the app has tabs and one is showing, **Pin this tab
+to menu** pins just that tab, so the menu entry opens the app on it. Pinned apps
+and tabs appear under **Pinned** in the left menu, and the one you are on is
+highlighted. Pins are yours alone. You can have up to 12; at the limit the pin
+choices are greyed out and say so. **Unpin app** and **Unpin this tab** take a pin back, and
+the message that follows has **Undo**. If you lose access to a pinned app, or it
+goes to trash, its entry disappears from your menu, and it is back once you can
+open the app again.
+
 ## Moving an app to trash
 
 Where your admin has turned it on, **Move to trash…** in the ⋯ menu of an app's page

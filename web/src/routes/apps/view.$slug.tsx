@@ -1,8 +1,8 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ApiError } from '../../api/errors'
-import { ViewerPage } from '../../patterns'
+import { AgnesSparkle, ViewerPage } from '../../patterns'
 import { KindTile } from '../../patterns/KindTile'
 import { StateView } from '../../patterns/StateView'
 import { StatusMark } from '../../patterns/StatusMark'
@@ -11,9 +11,14 @@ import { canOpenApp } from '../../features/artifacts-filters/appRows'
 import { dataAppDetailApi } from '../../features/data-app-detail/api'
 import { AGENT_ACCESS_QUERY_KEY, DETAIL_QUERY_KEY } from '../../features/data-app-detail/keys'
 import { appState } from '../../features/data-app-detail/present'
+import { AppAskThread } from '../../features/data-app-view/AppAskThread'
 import { AppCanvas, LoadFailed, SettingsBlocked } from '../../features/data-app-view/AppCanvas'
+import { AskAppBar } from '../../features/data-app-view/AskAppBar'
+import { askAvailability } from '../../features/data-app-view/askModel'
 import { ROOT_TAB, framePath, tabsOf } from '../../features/data-app-view/model'
+import { useAppAsk } from '../../features/data-app-view/useAppAsk'
 import { usePreviewGrant } from '../../features/data-app-view/usePreviewGrant'
+import { usePinMenu } from '../../features/nav-pins/usePinMenu'
 
 interface ViewSearch {
   tab?: string
@@ -22,16 +27,28 @@ interface ViewSearch {
 export const Route = createFileRoute('/apps/view/$slug')({
   validateSearch: (raw: Record<string, unknown>): ViewSearch =>
     typeof raw.tab === 'string' && raw.tab ? { tab: raw.tab.slice(0, 128) } : {},
-  component: DataAppViewRoute,
+  component: KeyedDataAppView,
 })
 
+const ASK_PANEL = 'agnes'
+
 const NOT_SERVED_STATES = new Set(['stopped', 'failed', 'error'])
+
+function KeyedDataAppView() {
+  const { slug } = Route.useParams()
+  return <DataAppViewRoute key={slug} />
+}
 
 function DataAppViewRoute() {
   const { slug } = Route.useParams()
   const { api, bootstrap } = Route.useRouteContext()
   const client = dataAppDetailApi(api)
   const on = bootstrap.switches?.data_app_in_agnes_view === true
+  const search = Route.useSearch()
+  const pinsOn = on && bootstrap.switches?.app_nav_pins === true
+  const brand = bootstrap.instance.brand_short || 'Agnes'
+  const canAsk = on && bootstrap.user.can_chat === true
+  const [panel, setPanel] = useState<string | null>(null)
 
   const query = useQuery({
     queryKey: DETAIL_QUERY_KEY(slug),
@@ -65,6 +82,28 @@ function DataAppViewRoute() {
   const notFound = <StateView size="page" state="not_found" message="This app no longer exists." />
 
   const declared = tabsOf(access.data?.tabs, app?.name ?? 'App')
+  const activeTab = declared.find((tab) => tab.id === search.tab && tab.id !== ROOT_TAB) ?? null
+  const pinItems = usePinMenu({
+    enabled: pinsOn && running,
+    slug,
+    appName: app?.name ?? slug,
+    tab: activeTab ? { id: activeTab.id, label: activeTab.label } : null,
+  })
+
+  const activeAskTab = activeTab ?? declared[0] ?? null
+  const ask = useAppAsk({
+    api,
+    brand,
+    viewerEmail: bootstrap.user.email,
+    slug,
+    appName: app?.name ?? slug,
+    tab: activeAskTab,
+  })
+  const availability = askAvailability({
+    accessStatus: access.data?.status,
+    accessFailed: access.isError,
+    settingsHref: detailHref,
+  })
 
   return (
     <ViewerPage
@@ -76,10 +115,12 @@ function DataAppViewRoute() {
           lead: <KindTile kind="app" size={20} />,
           title: entity.name,
           marks: <StatusMark tone={state.tone} label={state.label} quiet />,
+          panelEntry: { tab: ASK_PANEL, text: brand, icon: <AgnesSparkle /> },
           menu: [
             ...(canOpenApp(entity)
               ? [{ label: 'Open in a new tab', href: entity.url, external: true }]
               : []),
+            ...pinItems,
             { label: 'App settings', href: detailHref },
           ],
         }
@@ -107,6 +148,31 @@ function DataAppViewRoute() {
             />
           )
         }
+        const withAsk = (content: ReactNode) =>
+          canAsk ? (
+            <div className="tw:flex tw:min-h-0 tw:min-w-0 tw:flex-1 tw:flex-col">
+              <div
+                style={{ display: 'flex', flexDirection: 'column', flex: '1 1 0', minHeight: 0 }}
+              >
+                {content}
+              </div>
+              <AskAppBar
+                brand={brand}
+                availability={availability}
+                value={ask.value}
+                onChange={ask.setValue}
+                busy={ask.session.state.turnInFlight}
+                onStop={ask.session.stop}
+                onSubmit={(text) => {
+                  ask.setValue('')
+                  ask.ask(text)
+                  setPanel(ASK_PANEL)
+                }}
+              />
+            </div>
+          ) : (
+            content
+          )
         const open = (path: string, title: string) => (
           <AppCanvas
             grant={grant}
@@ -116,8 +182,8 @@ function DataAppViewRoute() {
             onRetry={() => setAttempt((n) => n + 1)}
           />
         )
-        if (declared.length === 0) return open('', entity.name)
-        return (
+        if (declared.length === 0) return withAsk(open('', entity.name))
+        return withAsk(
           <UrlTabs
             label={`${entity.name} tabs`}
             source={{ param: 'tab' }}
@@ -127,11 +193,18 @@ function DataAppViewRoute() {
               title: tab.label,
               content: open(tab.path, `${entity.name} — ${tab.label}`),
             }))}
-          />
+          />,
         )
       }}
-      panel={null}
-      onPanelChange={() => undefined}
+      panels={() => [
+        {
+          value: ASK_PANEL,
+          label: brand,
+          body: <AppAskThread session={ask.session} chatId={ask.chatId} />,
+        },
+      ]}
+      panel={panel}
+      onPanelChange={setPanel}
       loading="Loading app…"
       failed={<LoadFailed onRetry={() => void query.refetch()} />}
       notFound={notFound}

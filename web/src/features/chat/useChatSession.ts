@@ -112,6 +112,7 @@ export interface ChatSessionOptions {
   onRestoreContext: (taken: ComposerContext) => void
   onFrame?: (frame: ServerFrame) => void
   openSocket?: OpenSocket
+  createSession?: () => Promise<CreatedSession>
 }
 
 interface PreparedSession {
@@ -249,6 +250,7 @@ export const useChatSession = ({
   onRestoreContext,
   onFrame: onFrameOption,
   openSocket = browserSocket,
+  createSession,
 }: ChatSessionOptions): ChatSession => {
   const client = useMemo(() => chatApi(api), [api])
   const uploads = useMemo(() => uploadsApi(api), [api])
@@ -309,6 +311,7 @@ export const useChatSession = ({
     applyModel,
     onRestoreContext,
     onFrame: onFrameOption,
+    createSession,
   })
   const created = useRef<string | null>(null)
   const carried = useRef<ChatNotice | null>(null)
@@ -374,6 +377,7 @@ export const useChatSession = ({
       applyModel,
       onRestoreContext,
       onFrame: onFrameOption,
+      createSession,
     }
   })
 
@@ -1187,7 +1191,9 @@ export const useChatSession = ({
       if (warm.timer !== null) clearTimeout(warm.timer)
       prepared.current = null
     }
-    const session = await (warm?.promise ?? live.current.client.create(agent, memoryOff))
+    const session = await (warm?.promise ??
+      live.current.createSession?.() ??
+      live.current.client.create(agent, memoryOff))
     fallbackAgent.current = null
     const id = session.id
     if (live.current.conversationPrewarm && !stream.isRuntimeReady(id)) beginPreparation(id)

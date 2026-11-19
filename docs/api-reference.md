@@ -10660,6 +10660,21 @@ REST + web UI only: Home is a page a person arranges for themselves, so there is
 - /api/me/home/tile-candidates
 - /api/me/home/usage/{key}
 
+### `/api/nav-pins` — apps and tabs pinned to the left menu
+
+Behind the `app_nav_pins` switch (default off), which also needs `data_app_in_agnes_view`: every route answers `404 app_nav_pins_disabled` while either is off. A person's own session or personal token only; an agent credential is refused. Postgres app-state only. Everything is scoped to the caller.
+
+`GET /api/nav-pins` — `200 {pins, limit}`: the caller's pins in order, at most `limit` (12). Each pin is `{id, kind, app_slug, app_name, tab_id, tab_label, href}`; `kind` is `app` or `app_tab`, `href` is `/apps/view/<slug>` or `/apps/view/<slug>?tab=<tab id>`, and `tab_label` is the label the app declares for the tab (the tab id when it no longer declares it). A pin whose app the caller can no longer open, or that is in the trash, is left out and its app is never named; a pin whose app was deleted is removed on this read.
+
+`POST /api/nav-pins` — body `{kind, app_slug, tab_id?}`: `201` with the pin, or `200` with the existing pin when it was already pinned. `tab_id` is required for `app_tab` and refused for `app` (`422 tab_id_mismatch`); `422 tab_not_found` when the app does not declare the tab; `404 data_app_not_found` for an app the caller cannot open (the same answer as for a missing one); `409 nav_pin_limit_reached` at 12. Audited as `nav_pin.created`.
+
+`DELETE /api/nav-pins/{pin_id}` — `204`, or `404 nav_pin_not_found` (not the caller's pin). Audited as `nav_pin.removed`.
+
+REST + web UI only: the left menu is arranged by each person for themselves, so there is no CLI or MCP surface.
+
+- /api/nav-pins
+- /api/nav-pins/{pin_id}
+
 ### `/api/page-data` — values one web page reads
 
 What a single page of the web app needs to draw itself and that used to ride in

@@ -43,6 +43,17 @@ describe('readAskContext', () => {
     })
   })
 
+  it('reads an app shown inside Agnes with the tab it is on', () => {
+    expect(readAskContext(document, at('/apps/view/sales'))).toMatchObject({
+      kind: 'data_app',
+      id: 'sales',
+    })
+    expect(readAskContext(document, at('/apps/view/sales?tab=pipeline'))).toMatchObject({
+      kind: 'data_app',
+      id: 'sales/pipeline',
+    })
+  })
+
   it('has no context on pages that are not about one thing', () => {
     for (const path of ['/home', '/artifacts', '/artifacts/new', '/library', '/agents', '/chat']) {
       expect(readAskContext(document, at(path))).toBeNull()

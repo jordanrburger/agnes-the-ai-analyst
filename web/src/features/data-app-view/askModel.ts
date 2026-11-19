@@ -1,0 +1,71 @@
+import type { AskContext } from '../../patterns/askContext'
+import { ROOT_TAB } from './model'
+
+export interface AskTab {
+  id: string
+  label: string
+}
+
+export type AskAvailability =
+  | { enabled: true }
+  | { enabled: false; reason: string; link: { href: string; label: string } | null }
+
+export interface AskAvailabilityInput {
+  accessStatus: string | undefined
+  accessFailed: boolean
+  settingsHref: string
+}
+
+export const ASK_PLACEHOLDER = 'Ask Agnes about this app…'
+
+export function appAskContext(slug: string, appName: string, tab: AskTab | null): AskContext {
+  const named = tab && tab.id !== ROOT_TAB ? tab : null
+  return {
+    kind: 'data_app',
+    id: named ? `${slug}/${named.id}` : slug,
+    label: named ? `${appName} — ${named.label}` : appName,
+  }
+}
+
+export function askTabId(tab: AskTab | null): string | null {
+  return tab && tab.id !== ROOT_TAB ? tab.id : null
+}
+
+export function askAvailability({
+  accessStatus,
+  accessFailed,
+  settingsHref,
+}: AskAvailabilityInput): AskAvailability {
+  const settings = { href: settingsHref, label: 'App settings' }
+  if (accessStatus === 'ready') return { enabled: true }
+  if (accessFailed) {
+    return {
+      enabled: false,
+      reason:
+        'Agnes could not check whether agents may read this app. Reload the page to try again.',
+      link: null,
+    }
+  }
+  switch (accessStatus) {
+    case undefined:
+      return { enabled: false, reason: 'Checking whether agents may read this app…', link: null }
+    case 'needs_description':
+      return {
+        enabled: false,
+        reason: "The app's description for agents needs fixing in the app settings first.",
+        link: settings,
+      }
+    case 'needs_sync':
+      return {
+        enabled: false,
+        reason: "Sync the app's description for agents in the app settings first.",
+        link: settings,
+      }
+    default:
+      return {
+        enabled: false,
+        reason: 'Allow agents to read this app in the app settings first.',
+        link: settings,
+      }
+  }
+}

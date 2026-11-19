@@ -2364,6 +2364,12 @@ CATALOG: dict[str, AuditEvent] = {
     "home.pin.add": AuditEvent("home.pin.add", "mutation", "A person pinned a live-data query to their Home."),
     "home.pin.remove": AuditEvent("home.pin.remove", "mutation", "A person removed a pin from their Home."),
     "home.pin.reorder": AuditEvent("home.pin.reorder", "mutation", "A person changed the order of their Home pins."),
+    "nav_pin.created": AuditEvent(
+        "nav_pin.created", "mutation", "A person pinned a hosted data app, or one tab of it, to their left menu."
+    ),
+    "nav_pin.removed": AuditEvent(
+        "nav_pin.removed", "mutation", "A person removed a pinned app or tab from their left menu."
+    ),
     "home.usage.read": AuditEvent(
         "home.usage.read", "read", "An admin read an instance-wide usage number on their Home."
     ),

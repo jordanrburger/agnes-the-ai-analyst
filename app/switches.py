@@ -6476,8 +6476,31 @@ SWITCHES: tuple[Switch, ...] = (
             "`/apps/view/{slug}`, from the app page's menu, instead of only in its own tab. The page "
             "shows the app in a frame under the per-app preview cookie that `POST "
             "/api/data-apps/{slug}/preview-grant` sets, renewed before it expires, and lists the app's "
-            "declared tabs when agent access is on. Off: no menu item and the page answers as not "
-            "found. Read on every page load."
+            "declared tabs when agent access is on. A person who can chat also gets an Ask bar at the "
+            "bottom of that page whose answers appear in a panel on the same page (the `data-app-ask` "
+            "chat profile, which also needs `agent_data_app_access`). Off: no menu item and the page "
+            "answers as not found. Read on every page load."
+        ),
+    ),
+    Switch(
+        name="app_nav_pins",
+        purpose="rollout",
+        issue=7567,
+        introduced="2026-11-19",
+        config_keys=("features", "app_nav_pins"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Pin an app, or one tab of an app, to the left menu: the in-Agnes view's menu offers Pin and Unpin, "
+            "and the pinned entries appear in a Pinned group of the rail, per person, at most 12. `GET/POST "
+            "/api/nav-pins` and `DELETE /api/nav-pins/{id}` serve them. A pin whose app the person can no longer "
+            "open is hidden. Needs `data_app_in_agnes_view` on as well, because a pin opens that view. Off: "
+            "nothing is shown and the routes answer `404 app_nav_pins_disabled`. Postgres only. Read on every "
+            "request."
         ),
     ),
     Switch(

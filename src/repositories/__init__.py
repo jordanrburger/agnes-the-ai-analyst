@@ -422,6 +422,7 @@ __all__ = [
     "google_chat_bindings_repo",
     "home_layouts_repo",
     "home_pins_repo",
+    "nav_pins_repo",
     "monitoring_repo",
     "agent_voice_extensions_repo",
     "user_phone_pins_repo",
@@ -1594,6 +1595,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "home_pins": {
         PG: ("src.repositories.home_pins_pg", "HomePinsPgRepository"),
+    },
+    "nav_pins": {
+        PG: ("src.repositories.nav_pins_pg", "NavPinsPgRepository"),
     },
     "monitoring": {
         PG: ("src.repositories.monitoring_pg", "MonitoringPgRepository"),
@@ -2928,6 +2932,10 @@ def home_layouts_repo() -> Any:
 
 def home_pins_repo() -> Any:
     return _build("home_pins")
+
+
+def nav_pins_repo() -> Any:
+    return _build("nav_pins")
 
 
 def monitoring_repo() -> Any:
