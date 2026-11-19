@@ -5,6 +5,7 @@ from typing import Any
 
 from fastapi import HTTPException, Request
 
+from app.auth.admin_gate import verified_admin_change
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
 
@@ -98,6 +99,9 @@ def require_person_ok(request: Request, user: Any, *, what: str, resource: str, 
     from src.audit_helpers import log_safe
 
     if not approval_level.enabled() or not is_agent_credential(request, user):
+        return
+    mark = verified_admin_change(request)
+    if mark is not None and mark.get("policy") == "ask" and mark.get("approved") is True:
         return
     session_id = credential_chat_session_id(request)
     if session_id is not None and take_person_ok(session_id):
