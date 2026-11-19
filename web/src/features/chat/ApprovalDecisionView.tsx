@@ -35,9 +35,18 @@ const PENDING: Readonly<Record<ApprovalChoice, ToolCallApprovalAction>> = {
 const notices = (
   warnings: readonly string[],
   refusal: string | undefined,
+  meaning?: { text: string; danger: boolean },
 ): ToolCallApprovalNoticeItem[] => [
   ...(refusal
     ? [{ tone: 'destructive', content: refusal } satisfies ToolCallApprovalNoticeItem]
+    : []),
+  ...(meaning
+    ? [
+        {
+          tone: meaning.danger ? 'warning' : 'info',
+          content: meaning.text,
+        } satisfies ToolCallApprovalNoticeItem,
+      ]
     : []),
   ...warnings.map((content): ToolCallApprovalNoticeItem => ({ tone: 'warning', content })),
 ]
@@ -83,7 +92,7 @@ export const ApprovalDecisionView = ({
         <ChatCardEyebrow icon={<Hand aria-hidden />}>{`${brand} needs your OK`}</ChatCardEyebrow>
       }
       title={view.question}
-      notices={notices(view.warnings, view.refusal)}
+      notices={notices(view.warnings, view.refusal, view.meaning)}
       approveLabel={view.allowLabel}
       rejectLabel={view.denyLabel}
       approveVariant={view.danger ? 'danger' : 'primary'}

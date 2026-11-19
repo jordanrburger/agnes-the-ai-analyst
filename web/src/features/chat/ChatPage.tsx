@@ -111,6 +111,7 @@ import { findMainConversation, useAgentLink } from './useAgentLink'
 import { useAgentPick, type AgentPick } from './useAgentPick'
 import { peekHomeAsk } from '../../patterns/askHandoff'
 import { userBlocks } from './userBlocks'
+import { failedTurnNotice } from './failedTurn'
 import { handoffQuestion, seededDraft, useBootHandoffs } from './useBootHandoffs'
 import { chatApi, errorCode, errorStatus, type PickerAgent, type SessionFile } from './api'
 import { PublishFileDialog } from './PublishFileDialog'
@@ -1329,6 +1330,13 @@ export const ChatPage = ({
 
   const lastQuestion = history[history.length - 1]
   const askAgain = lastQuestion && !readOnly ? () => session.send(lastQuestion) : null
+  const failedNotice = failedTurnNotice(picked.state, row?.status, askAgain)
+  const shownState = failedNotice
+    ? {
+        ...picked.state,
+        items: [...picked.state.items, { kind: 'notice' as const, notice: failedNotice }],
+      }
+    : picked.state
 
   const collab = useCollabMenu({ api, chatId: readOnly ? null : chatId, title })
   const menuItems: OverflowMenuItem[] = chatId
@@ -1916,7 +1924,7 @@ export const ChatPage = ({
         ) : (
           <Transcript
             chatKey={chatId}
-            state={handingOff && handoffState ? handoffState : picked.state}
+            state={handingOff && handoffState ? handoffState : shownState}
             waitingLabel={startingComputer ? STARTING_COMPUTER_LABEL : null}
             identity={{
               seed: agent.seed,

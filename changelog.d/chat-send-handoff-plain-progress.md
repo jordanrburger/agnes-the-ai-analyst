@@ -21,3 +21,13 @@
   (a pencil puts one in the box to edit first) and appear only once the answer is complete. Links in an
   answer have a copy button on hover, Copy on an answer pastes clean text instead of markdown symbols,
   and sources read as names ("Orders", "FX rates daily") instead of table ids.
+- **Documents Agnes found show as a list you can share.** A document search shows each file once, its name
+  linking to the original, the passage that matched and a "Matched by name only" hint for weak matches, with
+  a copy button on each row and Copy all links for the whole list.
+- **Approvals say what will happen.** A tool without its own preview asks in words ("Let Agnes update CRM
+  opportunity?") instead of naming the tool, and a command says what it does ("This looks up data. Nothing
+  is changed."); one that deletes files or data is marked as dangerous.
+
+### Fixed
+- **A failed answer still says so after a reload.** Reopening a chat whose last answer failed shows "This
+  answer didn't finish…" with Ask again, instead of the half-written answer alone.

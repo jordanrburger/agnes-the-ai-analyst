@@ -44,6 +44,8 @@ import type { ArtifactsApi } from './artifactsApi'
 import { DecisionView, type DecisionHandlers } from './DecisionView'
 import type { ChatMessage, DecisionCard } from './model'
 import { AnswerDataTable } from './AnswerDataTable'
+import { DocumentResults } from './DocumentResults'
+import { documentLinks } from './foundDocuments'
 import { tableMarkdown } from './toolText'
 import { ANSWER_COMPONENTS } from './AnswerLink'
 import { answerExtras, type AnswerExtra } from './answerTables'
@@ -179,9 +181,11 @@ export const AssistantMessage = ({
           if (segment.kind === 'text') return [stripTrailerFences(segment.text).trim()]
           if (segment.kind !== 'steps') return []
           return (extras.get(segment.key) ?? []).map((extra) =>
-            extra.kind === 'table'
-              ? tableMarkdown(extra.table.columns, extra.table.rows)
-              : `${formatNumber(extra.value)} ${tileTitle(extra.column, question).toLowerCase()} (${extra.source.toLowerCase()})`,
+            extra.kind === 'documents'
+              ? documentLinks(extra.documents)
+              : extra.kind === 'table'
+                ? tableMarkdown(extra.table.columns, extra.table.rows)
+                : `${formatNumber(extra.value)} ${tileTitle(extra.column, question).toLowerCase()} (${extra.source.toLowerCase()})`,
           )
         })
         .filter(Boolean)
@@ -282,6 +286,8 @@ export const AssistantMessage = ({
               return (
                 <Fragment key={segment.key}>
                   {shown.map((extra) => {
+                    if (extra.kind === 'documents')
+                      return <DocumentResults key={extra.key} documents={extra.documents} />
                     if (extra.kind === 'table')
                       return (
                         <AnswerDataTable key={extra.key} table={extra.table} name={extra.name} />

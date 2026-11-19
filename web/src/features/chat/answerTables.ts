@@ -1,4 +1,5 @@
 import type { ToolPart } from './model'
+import { documentsOf, type FoundDocument } from './foundDocuments'
 import { plainToolName, stepLabels } from './stepLabels'
 import type { JsonValue } from '../../api/chatFrames'
 import { resultView, unwrapped, type ResultRow } from './toolText'
@@ -123,6 +124,7 @@ export const tableFileName = (part: ToolPart) =>
 const UNFORMATTED = /(^|_)(id|year|code|zip|postal|phone)$/i
 
 export type AnswerExtra =
+  | { kind: 'documents'; key: string; documents: FoundDocument[] }
   | { kind: 'table'; key: string; table: AnswerTable; name: string }
   | { kind: 'number'; key: string; value: number; part: ToolPart; column: string; source: string }
 
@@ -142,7 +144,12 @@ export const answerExtras = (
       const table = answerTableOf(part)
       return table ? [{ part, table }] : []
     })
-    const shown: AnswerExtra[] = []
+    const shown: AnswerExtra[] = segment.parts.flatMap((part) => {
+      const documents = documentsOf(part)
+      return documents.length > 0
+        ? [{ kind: 'documents' as const, key: part.tool_use_id, documents }]
+        : []
+    })
     for (const { part, table } of found) {
       const column = table.columns[0] ?? ''
       const value = isSingleValue(table) ? singleValueOf(table) : null

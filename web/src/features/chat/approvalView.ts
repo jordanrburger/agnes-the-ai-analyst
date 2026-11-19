@@ -7,7 +7,7 @@ import {
 } from './approvalPreview'
 import type { ApprovalCard, ApprovalDecision } from './model'
 import { maskSecrets, maskSecretText } from './secretMask'
-import { toolLabel } from './stepLabels'
+import { actionPhrase, toolLabel } from './stepLabels'
 
 export interface ApprovalFact {
   label: string
@@ -20,6 +20,7 @@ export interface ApprovalView {
   denyLabel: string
   danger: boolean
   warnings: string[]
+  meaning?: { text: string; danger: boolean }
   refusal?: string
   plan: string
   preview: ApprovalPreview | null
@@ -98,10 +99,31 @@ const commandText = (command: string) => {
   return value === undefined ? maskSecretText(trimmed) : JSON.stringify(maskSecrets(value), null, 2)
 }
 
+const COMMAND_MEANINGS: readonly (readonly [RegExp, string, boolean])[] = [
+  [/(^|[\s;&|])rm\s+(-\w*\s+)*/, 'This deletes files. It cannot be undone.', true],
+  [
+    /\b(drop|truncate)\s+table\b|\bdelete\s+from\b/i,
+    'This deletes data. It cannot be undone.',
+    true,
+  ],
+  [/^\s*agnes\s+query\b/, 'This looks up data. Nothing is changed.', false],
+  [/^\s*agnes\s+(push|admin)\b/, 'This changes settings or data on the server.', false],
+  [/(^|[\s;&|])(curl|wget)\s/, 'This contacts a website.', false],
+  [/(^|[\s;&|])python3?\s/, 'This runs a calculation script.', false],
+  [/(^|[\s;&|])git\s+push\b/, 'This publishes code changes.', false],
+]
+
+export const commandMeaning = (command: string): { text: string; danger: boolean } | null => {
+  const found = COMMAND_MEANINGS.find(([pattern]) => pattern.test(command))
+  return found ? { text: found[1], danger: found[2] } : null
+}
+
 const questionFor = (card: ApprovalCard, brand: string, preview: ApprovalPreview | null) => {
   if (card.plan) return 'Start working from this plan?'
   if (preview) return preview.question
   if (plainToolName(card.tool) === 'Bash') return 'Run this command?'
+  const action = card.tool ? actionPhrase(card.tool) : null
+  if (action) return `Let ${brand} ${action}?`
   const label = card.tool ? toolLabel(card.tool, {}) : ''
   return label ? `Allow ${brand} to use “${label}”?` : `Allow ${brand} to continue?`
 }
@@ -114,10 +136,16 @@ export const approvalView = (card: ApprovalCard, brand: string): ApprovalView =>
     : approvalButtons(card.plan ? 'plan' : plainToolName(card.tool), undefined, args)
   const facts = card.plan || preview ? [] : argFacts(card.command)
   const code = card.plan || preview || facts.length > 0 ? '' : commandText(card.command)
+  const meaning =
+    !card.plan && !preview && plainToolName(card.tool) === 'Bash'
+      ? commandMeaning(commandArgs(card.command)?.command?.toString() ?? card.command)
+      : null
   return {
     question: questionFor(card, brand, preview),
     ...buttons,
+    danger: buttons.danger || meaning?.danger === true,
     warnings: preview?.warnings ?? [],
+    meaning: meaning ?? undefined,
     refusal: preview?.refusal,
     plan: card.plan,
     preview,

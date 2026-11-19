@@ -248,6 +248,93 @@ def _remember_scenario(message: str) -> list[dict] | None:
 SCENARIOS: dict[str, list[dict]] = {
     # The turn shape from #1504: text, a tool, more text, another tool, a
     # closing paragraph. Anything that renders this out of order is broken.
+    "findfiles": [
+        _text("I'll look through your documents. "),
+        _tool_call(
+            "call_docs",
+            "mcp__agnes__collections_search",
+            {"query": "technology due diligence statement of work"},
+        ),
+        _tool_output(
+            "call_docs",
+            _mcp_envelope(
+                {
+                    "results": [
+                        {
+                            "file_id": "f1",
+                            "filename": "Acme_Technology_Diligence_SOW_v6_signed.docx",
+                            "source_url": "https://example.com/files/acme-sow-v6",
+                            "text": "The scope covers technology due diligence of the target's IT organization, infrastructure and security posture.",
+                            "confidence": "high",
+                            "matched_on": "body",
+                        },
+                        {
+                            "file_id": "f1",
+                            "filename": "Acme_Technology_Diligence_SOW_v6_signed.docx",
+                            "source_url": "https://example.com/files/acme-sow-v6",
+                            "text": "Fees are fixed for the two-week engagement.",
+                            "confidence": "high",
+                            "matched_on": "body",
+                        },
+                        {
+                            "file_id": "f2",
+                            "filename": "Northwind_ITDD_Proposal_v3.docx",
+                            "source_url": "https://example.com/files/northwind-itdd-v3",
+                            "text": "A two-week IT due diligence with management interviews and a red-flag report.",
+                            "confidence": "high",
+                            "matched_on": "body",
+                        },
+                        {
+                            "file_id": "f3",
+                            "filename": "Globex_SOW_Sell-side_Tech_Assessment.pdf",
+                            "source_url": "https://example.com/files/globex-sow",
+                            "text": "Sell-side technology assessment, 65-slide deliverable in seven sections.",
+                            "confidence": "high",
+                            "matched_on": "body",
+                        },
+                        {
+                            "file_id": "f4",
+                            "filename": "Initech_Diligence_Kickoff.pptx",
+                            "source_url": "https://example.com/files/initech-kickoff",
+                            "text": "Diligence workplan, week 1 interviews, data room requests.",
+                            "confidence": "high",
+                            "matched_on": "body",
+                        },
+                        {
+                            "file_id": "f5",
+                            "filename": "Umbrella_ITDD_SOW_v2.docx",
+                            "source_url": "https://example.com/files/umbrella-sow-v2",
+                            "text": "Fees for the IT due diligence are fixed at the rate card below.",
+                            "confidence": "high",
+                            "matched_on": "body",
+                        },
+                        {
+                            "file_id": "f6",
+                            "filename": "Hooli_Tech_DD_SOW.docx",
+                            "source_url": "https://example.com/files/hooli-sow",
+                            "text": "Technology due diligence for a carve-out.",
+                            "confidence": "high",
+                            "matched_on": "body",
+                        },
+                        {
+                            "file_id": "f7",
+                            "filename": "Stark_DD_rates_2025.xlsx",
+                            "source_url": None,
+                            "text": "Diligence rate card by role.",
+                            "confidence": "low",
+                            "matched_on": "filename",
+                        },
+                    ],
+                    "retrieval": "hybrid",
+                }
+            ),
+        ),
+        _text(
+            "\n\nI found **6 statements of work and proposals** for technology due diligence. "
+            "The newest signed one is Acme v6."
+        ),
+        {"type": "finish"},
+    ],
     "interleav": [
         _text("Let me check the server status first. "),
         _tool_call("call_health", "server_info", {}),

@@ -296,3 +296,21 @@ export const readableName = (raw: string): string => {
     .join(' ')
   return words ? words.charAt(0).toUpperCase() + words.slice(1) : raw
 }
+
+export const actionPhrase = (tool: string): string | null => {
+  const words = plainToolName(tool)
+    .replace(/([a-z])([A-Z])/g, '$1_$2')
+    .toLowerCase()
+    .split(/[_\s-]+/)
+    .filter(Boolean)
+  if (words.length > 4 || words.some((word) => /\d/.test(word))) return null
+  const index = verbIndex(words)
+  const verb = index === -1 ? undefined : words[index]
+  if (!verb) return null
+  const rest = words
+    .filter((_, at) => at !== index)
+    .map((word) => PROPER_WORDS[word] ?? SUBJECT_WORDS[word] ?? word)
+    .join(' ')
+  const base = verb === 'get' || verb === 'fetch' ? 'read' : verb === 'query' ? 'look up' : verb
+  return rest ? `${base} ${rest}` : null
+}
