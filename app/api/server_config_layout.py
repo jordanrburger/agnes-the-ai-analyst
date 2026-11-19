@@ -2792,7 +2792,18 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Exact counts, sums, averages and medians, worked out only over what each person can read. Off, the "
         "REST route, the CLI command and the agent tool answer as if they don't exist. Refused while SharePoint "
-        "permissions are read per document, because that mode's timing hasn't been measured.",
+        "permissions are read per document, unless exact answers in document mode are on too.",
+        "control": "toggle",
+    },
+    "graph.exact_answers_document_mode": {
+        "label": "Exact answers when permissions are read per document",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "Lets exact answers work while SharePoint permissions are read per document, each number worked out "
+        "over the files that person can open. Needs exact answers from the graph on. They're still refused while "
+        "the graph's visibility mode is all evidence, because that check doesn't finish in time. A first answer "
+        "about a large subject can take too long and work on a retry. Off, exact answers are refused in this mode.",
         "control": "toggle",
     },
     "graph.typed_values": {
@@ -3858,18 +3869,6 @@ FIELDS: dict[str, _Field] = {
         "row in Tables naming those columns. Off by default.",
         "control": "toggle",
     },
-    "features.keboola_export_full_refresh": {
-        "label": "Read Keboola Direct extract tables through the Storage API export",
-        "area": "data",
-        "group": "Keboola",
-        "tier": "advanced",
-        "help": "A full refresh of a Direct extract (local) Keboola table downloads it as a parquet export, as "
-        "Whole table does, instead of reading it row by row through the DuckDB Keboola extension, so large "
-        "tables finish in minutes. The extension is used only when the export fails. A Keboola full-refresh table "
-        "with a bucket and no row filters registered without a query mode through the API, CLI or MCP becomes Whole table. "
-        "Off by default.",
-        "control": "toggle",
-    },
     "features.native_table_definition_push": {
         "label": "Use the native Keboola table definition",
         "area": "integrations",
@@ -3886,56 +3885,8 @@ FIELDS: dict[str, _Field] = {
         "group": "Support",
         "tier": "advanced",
         "help": "While a rubric is on, a new issue report waits until it is assigned a responder, and only a "
-        "report assigned to the support tracker is sent there. Set the rubric with agnes admin issue rubric set. "
-        "Off by default.",
-        "control": "toggle",
-    },
-    "features.issue_responders": {
-        "label": "Responder queues for issue reports",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "With issue triage and its rubric on, members of a responder group work the reports assigned "
-        "to their group on My reports, and can reassign them. Off by default.",
-        "control": "toggle",
-    },
-    "features.issue_participants": {
-        "label": "Participants on issue reports",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "The reporter, a responder or an admin adds other users to an issue report: they see it as the "
-        "reporter does, reply on it and get its notifications, under Shared with me. At most 20 per report. "
-        "Off by default.",
-        "control": "toggle",
-    },
-    "features.issue_awaiting_reporter": {
-        "label": "Mark issue reports as waiting on the reporter",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "An admin, or a responder of the report, marks an open report as waiting on its reporter, who is "
-        "notified. A reply from the reporter returns it to open. Not offered for a report the support tracker holds. "
-        "Off by default.",
-        "control": "toggle",
-    },
-    "features.issue_responder_reply_items": {
-        "label": "Tell responder groups when a reporter replies",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "With responder queues on, a reply by the reporter or a participant gives the responder group a "
-        "Needs you item until someone in the group or an admin answers, or the report is resolved or reassigned. Off by default.",
-        "control": "toggle",
-    },
-    "features.issue_duplicates": {
-        "label": "Mark issue reports as duplicates",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "With responder queues and participants on, a responder or an admin marks a report a duplicate of "
-        "another: it is resolved here, its reporter and participants join the original, and a duplicate the support "
-        "tracker holds is withdrawn from it. Off by default.",
+        "report assigned to the support tracker is sent there, and members of a responder group work the reports "
+        "assigned to their group on My reports. Set the rubric with agnes admin issue rubric set. Off by default.",
         "control": "toggle",
     },
     "features.issue_connectors": {
@@ -4722,8 +4673,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "rows",
         "help": "Registering an unfiltered full-refresh Keboola table as Direct extract (local) with more rows "
-        "than this warns and suggests Whole table (Storage API export), unless Direct extract tables already "
-        "read through the export. "
+        "than this warns and suggests Whole table (Storage API export). "
         "0 turns the warning off. Default 5,000,000.",
     },
     "data_source.databricks.host": {
@@ -5080,6 +5030,16 @@ FIELDS: dict[str, _Field] = {
         "help": "When a conversation is re-read and the new read misses a lesson, its evidence stays if the quote is "
         "still in the conversation word for word, so an applied item is not proposed for retirement over a missed "
         "read. Off by default.",
+        "control": "toggle",
+    },
+    "features.memory_reconcile_earlier_captures": {
+        "label": "Reconcile evidence when a conversation is captured again later",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "When someone keeps working in a conversation and it is captured again, proposal evidence from the "
+        "earlier capture is re-pointed to the new capture, kept if its quote is still there, or withdrawn, so a "
+        "proposal never shows evidence nothing backs. Off by default.",
         "control": "toggle",
     },
     "features.memory_group_scoped_knowledge": {

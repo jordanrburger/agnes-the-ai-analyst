@@ -1,7 +1,7 @@
 """session sensitivity: built-in answer cache keyed on chunk hash, model and questions version
 
-Revision ID: 0603_session_sensitivity_answers
-Revises: 0602_artifact_response_receipts
+Revision ID: 0604_session_sensitivity_answers
+Revises: 0603_users_admin_reset_token
 Create Date: 2026-11-19
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0603_session_sensitivity_answers"
-down_revision: str | Sequence[str] | None = "0602_artifact_response_receipts"
+revision: str = "0604_session_sensitivity_answers"
+down_revision: str | Sequence[str] | None = "0603_users_admin_reset_token"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

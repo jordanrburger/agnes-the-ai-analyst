@@ -438,7 +438,6 @@ SWEEP: dict[str, SweptFlag] = {
         ),
     ),
     "data_app_jobs": SweptFlag(("features", "data_app_jobs")),
-    "keboola_export_full_refresh": SweptFlag(("features", "keboola_export_full_refresh")),
     "ai_settings_redesign": SweptFlag(("features", "ai_settings_redesign")),
     "owned_groups": SweptFlag(("features", "owned_groups")),
     "data_app_service_identity": SweptFlag(("features", "data_app_service_identity")),
@@ -515,15 +514,6 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "issue_triage"),
         (StatusProbe("admin", "/api/admin/issue-triage/rubric", (404,), (200, 501)),),
     ),
-    "issue_responders": SweptFlag(("features", "issue_responders"), inert_while_off=("issue_triage",)),
-    "issue_participants": SweptFlag(("features", "issue_participants")),
-    "issue_awaiting_reporter": SweptFlag(("features", "issue_awaiting_reporter")),
-    "issue_responder_reply_items": SweptFlag(
-        ("features", "issue_responder_reply_items"), inert_while_off=("issue_triage", "issue_responders")
-    ),
-    "issue_duplicates": SweptFlag(
-        ("features", "issue_duplicates"), inert_while_off=("issue_triage", "issue_responders", "issue_participants")
-    ),
     "issue_connectors": SweptFlag(("features", "issue_connectors")),
     "issue_answer_first": SweptFlag(
         ("features", "issue_answer_first"), inert_while_off=("issue_triage", "issue_connectors")
@@ -553,6 +543,9 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "memory_keep_quoted_evidence": SweptFlag(
         ("features", "memory_keep_quoted_evidence"), inert_while_off=("corporate_memory_v2",)
+    ),
+    "memory_reconcile_earlier_captures": SweptFlag(
+        ("features", "memory_reconcile_earlier_captures"), inert_while_off=("corporate_memory_v2",)
     ),
     "memory_team_hint_scope": SweptFlag(
         ("features", "memory_team_hint_scope"), inert_while_off=("corporate_memory_v2",)
@@ -705,6 +698,7 @@ SWEEP: dict[str, SweptFlag] = {
     "graph_record_route": SweptFlag(("graph", "record_route")),
     "artifact_comment_flow": SweptFlag(("features", "artifact_comment_flow")),
     "graph_exact_answers": SweptFlag(("graph", "exact_answers")),
+    "graph_exact_answers_document_mode": SweptFlag(("graph", "exact_answers_document_mode")),
     "graph_document_status": SweptFlag(("graph", "document_status")),
     "graph_typed_values": SweptFlag(("graph", "typed_values")),
     "graph_type_first_edges": SweptFlag(("graph", "type_first_edges")),

@@ -50,10 +50,8 @@ def _for_participant(payload: dict, report: dict) -> dict:
 
 
 def _participants(report: dict) -> list[str]:
-    from src.issue_participants import may_see, participants_on
+    from src.issue_participants import may_see
 
-    if not participants_on():
-        return []
     people = issue_reports_repo().list_participants(report["id"])
     return [p["user_id"] for p in people if p.get("active") and may_see(report, p["user_id"])]
 

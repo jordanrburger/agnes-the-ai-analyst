@@ -84,12 +84,18 @@ def test_retired_key_can_still_be_cleared_with_null(seeded_app):
         "improvement_review_counts",
         "improvement_five_tabs",
         "memory_curator_tools",
+        "keboola_export_full_refresh",
         "vertex_request_labels",
         "admin_queue_skips_linked_reports",
         "issue_reply_follow_up",
         "issue_withdraw",
         "issue_relink",
         "support_pull_inbound",
+        "issue_responders",
+        "issue_responder_reply_items",
+        "issue_duplicates",
+        "issue_participants",
+        "issue_awaiting_reporter",
     ],
 )
 def test_a_retired_feature_switch_left_in_the_overlay_is_ignored_hidden_and_clearable(seeded_app, key):

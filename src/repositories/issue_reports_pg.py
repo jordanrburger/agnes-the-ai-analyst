@@ -67,7 +67,6 @@ from src.issue_participants import (
     EVENT_SKIPPED,
     MAX_PARTICIPANTS,
     may_see,
-    participants_on,
 )
 from src.issue_responders import ResponderScope
 from src.issue_triage import (
@@ -2227,7 +2226,7 @@ class IssueReportsPgRepository:
                     "current": current,
                     "declined": False,
                 }
-                if participants is not None and released_key is not None and participants_on():
+                if participants is not None and released_key is not None:
                     outcome["skipped_participants"], outcome["participants_added"] = self._apply_tracker_participants(
                         conn, issue_id, str(released_key), participants
                     )

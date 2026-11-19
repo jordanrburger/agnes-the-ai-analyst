@@ -21,11 +21,6 @@ Each is off by default.
 | --- | --- | --- |
 | `issue_reports_enabled` | Postgres app-state | [What it does](#what-it-does) |
 | `issue_triage` | A rubric, turned on | [Triage](#triage-who-answers-a-report) |
-| `issue_responders` | `issue_triage` | [Responder queues](#responder-queues-who-works-a-report) |
-| `issue_responder_reply_items` | `issue_responders` | [Responder queues](#responder-queues-who-works-a-report) |
-| `issue_awaiting_reporter` | Nothing for admins; `issue_responders` for responders | [Waiting on the reporter](#waiting-on-the-reporter) |
-| `issue_participants` | Nothing | [Participants](#participants-people-besides-the-reporter) |
-| `issue_duplicates` | `issue_responders`, `issue_participants` | [Duplicates](#duplicates-the-same-problem-reported-twice) |
 | `issue_connectors` | Nothing | [Issue connectors](#issue-connectors) |
 | `issue_answer_first` | `issue_connectors`, `issue_triage` | [Automated answers](#automated-answers) |
 | `session_analysis.failure_issues.enabled` | Session analysis | [Recurring failures](session-analysis.md#recurring-failures-become-issues) |
@@ -497,7 +492,7 @@ agnes admin issue await-reporter ID [--undo]
 
 ## Triage: who answers a report
 
-Behind the `issue_triage` rollout switch. An admin defines the instance's
+Behind the `issue_triage` switch. An admin defines the instance's
 **rubric**: its **responders**, each an id, a name, a description of what it
 takes, and who answers (an instance group, or the support tracker), plus the
 **coordinators** group behind the **default responder**, which takes every
@@ -619,11 +614,8 @@ any of them.
 
 ## Responder queues: who works a report
 
-Behind the `issue_responders` rollout switch, and only while `issue_triage`
-and its rubric are on; with either off, only admins work other people's
-reports, as before, and the routes below answer 404. With `issue_triage` on
-and `issue_responders` off, reports are triaged and held as described above,
-and only admins can open the ones assigned to a group.
+While `issue_triage` and its rubric are on; with either off, only admins
+work other people's reports and the routes below answer 404.
 
 **Who responds.** The rubric is the grant: a member of the group a rubric
 responder names, or of the coordinators group behind the default responder,
@@ -656,13 +648,12 @@ you item in the Inbox (a report withheld from outside services included, which
 goes to the coordinators when it is filed); it closes when the report is
 resolved (here or by support) or moves on; with responder queues off, the
 `issue-triage-sweep` job closes the ones still open, and reopens them once the
-queues are back for reports still open with the same responder. Behind the
-`issue_responder_reply_items` rollout switch, a reply by the reporter or a
-participant on a report assigned to a group and not resolved gives the same
+queues are back for reports still open with the same responder. A reply by
+the reporter or a participant on a report assigned to a group and not resolved gives the same
 members, except the reply's author, a Needs you item of kind
 `issue_responder_reply`, one open per report and person; a reply from a
 responder or an admin, marking the report waiting on its reporter, a resolve or
-a move closes it, and with the switch off the sweep closes the ones still open. The rubric names the
+a move closes it, and with responder queues off the sweep closes the ones still open. The rubric names the
 grant, not the past: changing which group a responder id names moves that
 responder's reports, with its queue, to the new group.
 
@@ -868,8 +859,7 @@ analyst tables. CLI: `agnes admin issue triage-history`; MCP:
 
 ## Participants: people besides the reporter
 
-Behind the `issue_participants` rollout switch (off by default). A
-**participant** is a user of this instance who takes part in a report besides
+A **participant** is a user of this instance who takes part in a report besides
 its reporter. The reporter, a responder of the report or an admin adds one by
 email (`POST /api/issues/{id}/participants`, `agnes issue participants add`,
 MCP `issue_participant_add`, or the report's Participants section on `/me/issues`
@@ -894,8 +884,7 @@ are listed under **Shared with me** on `/me/issues`
 (`GET /api/issues/shared`, `agnes issue shared`, MCP `shared_issues_list`).
 A participant does not resolve or reassign the report, and never gets its
 `triage` block or the participant history; those stay with responders and
-admins. While the switch is off a participant loses this access again;
-participants already added are kept and get it back when it is turned on.
+admins.
 
 **The support tracker.** For a report the support tracker holds, a
 participant's reply goes to the ticket as `author_kind: "participant"` with
@@ -918,8 +907,7 @@ removed, and a listed email that is no user, or one past the limit of 20, is
 skipped and recorded once in the history as `skipped` (`not_a_user`,
 `limit`, or `no_access` for a report from a restricted page and a user without
 its right); the push answer names them in `skipped_participants`
-(`index`, `email`, `reason`). No user is ever created. While the switch is off
-the list is not applied and nobody is named back. A tracker comment
+(`index`, `email`, `reason`). No user is ever created. A tracker comment
 whose author is a request participant arrives as `author_kind: "participant"`
 and shows as that person's comment.
 
@@ -932,17 +920,14 @@ report's responders and admins as `participant_history` on
 `GET /api/issues/{id}` and as "Who was added and removed" in the Participants
 section.
 
-**Analyst tables.** With the switch on, `agnes_issues` and
-`agnes_issue_comments` also give a participant the rows of the reports they
+**Analyst tables.** `agnes_issues` and `agnes_issue_comments` also give a participant the rows of the reports they
 take part in, except reports from session analysis with conversation links or
 a restricted page. The
 participant tables themselves are not exposed.
 
 ## Duplicates: the same problem reported twice
 
-Behind the `issue_duplicates` rollout switch (off by default), which also needs
-responder queues (`issue_triage`, `issue_responders` and the rubric) and
-`issue_participants` on. A responder of a report, or an admin, marks it a
+With responder queues on, a responder of a report, or an admin, marks it a
 **duplicate** of another report, its original, with a reason
 (`POST /api/issues/{id}/duplicate`, the Mark as duplicate form on the responder
 panel in `/me/issues`, `agnes issue duplicate <report> --of <original>
@@ -994,17 +979,12 @@ the report has no key and nothing is withdrawn. A decline that lands after the
 mark is ignored as `released`. Either way the duplicate ends resolved with its
 old key in `external_key_history`.
 
-**Switch off.** The action and its route are gone (`404 not_found`); reports
-already marked stay resolved, keep `duplicate_of` and keep refusing replies, and
-a withdraw already recorded is still sent.
-
 **Analyst tables.** The mark lives in `issue_duplicates` and the moves table,
 neither of which the analyst tables expose.
 
 ## Waiting on the reporter
 
-Behind the `issue_awaiting_reporter` rollout switch (off by default). Whoever
-can resolve a report can also mark it **waiting on its reporter**: an admin
+Whoever can resolve a report can also mark it **waiting on its reporter**: an admin
 (`POST /api/admin/issues/{id}/awaiting-reporter`, `agnes admin issue
 await-reporter ID`, MCP `issue_await_reporter`, the button beside Resolve on
 `/admin/issues`) and, with responder queues on, a responder of the report
@@ -1020,7 +1000,7 @@ null), and the web shows the button only then.
 **Refusals.** `409 report_resolved`, `409 already_awaiting` and
 `409 not_awaiting` for a report in the wrong status; `409 changed_meanwhile` for
 a stale `version`; `404 issue_not_found` for someone who cannot resolve the
-report; `404 not_found` with the switch off. A report **the support tracker
+report. A report **the support tracker
 holds** answers `409 externally_managed`: the tracker owns its status there and
 its next push would overwrite the move. A report is held when its
 `external_key` is set and not released (declined or withdrawn), when a relink to
@@ -1039,9 +1019,8 @@ way: its status still comes only from the tracker's pushes, so a reporter's
 reply there waits for support to move the ticket. A waiting report that goes to
 the support tracker returns to `open` when it does: when a reassign gives it to
 the support tracker responder (including a relink), and when it is first filed
-there, so a new or reopened ticket never starts as waiting. This
-holds with the switch off too, and records no history row of its own: the
-reassign, relink or filing is the record.
+there, so a new or reopened ticket never starts as waiting. This records no
+history row of its own: the reassign, relink or filing is the record.
 
 **Notification.** Marking it notifies the reporter and the report's
 participants with the same `issue_support_reply` item a tracker push sends
@@ -1053,10 +1032,6 @@ resolve: `await_reporter`, `await_undone`, and `reporter_replied` (the reply
 that reopened it, by its author). As for a resolve, a report with no responder
 (triage off, or still waiting for triage) records no move. Every mark and undo
 is audited as `issue.awaiting_reporter` with `waiting` true or false.
-
-**Switch off.** The routes answer `404 not_found`, the tools are hidden, the
-button is gone and a reply leaves the status as it is. Reports already waiting
-stay waiting until staff resolve them or the switch is on again.
 
 ## When the support tracker cannot reach the instance (pull)
 
@@ -1261,12 +1236,10 @@ sandbox agent runs: `report_issue`, `list_my_issues`, `get_issue`,
 `issue_comment` — and, admin-only, `issue_queue_list`, `issue_reply`,
 `issue_resolve`, and on the HTTP server `admin_issue_triage_health` and
 `admin_issue_triage_history` (listed only while `issue_triage` is on). On the HTTP server only, for responders: `assigned_issues_list`,
-`resolve_assigned_issue`, `issue_reassign`, listed only while responder queues
-are on; `shared_issues_list`, `issue_participant_add` and
-`issue_participant_remove`, listed only while `issue_participants` is on; and
-`issue_await_reporter` (admin) and `assigned_issue_awaiting_reporter`
-(responders, also needing responder queues), listed only while
-`issue_awaiting_reporter` is on; and `issue_escalate`, listed only while
+`resolve_assigned_issue`, `issue_reassign`, `issue_mark_duplicate` and
+`assigned_issue_awaiting_reporter`, listed only while responder queues are on;
+`shared_issues_list`, `issue_participant_add`, `issue_participant_remove` and
+`issue_await_reporter` (admin); and `issue_escalate`, listed only while
 `issue_answer_first` is on.
 
 In a chat, `report_issue(screenshot_file=...)` and

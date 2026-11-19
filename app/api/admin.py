@@ -10314,7 +10314,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Exact counts, sums, averages and medians over what each caller can read, through REST, the CLI and the "
                 "graph_aggregate tool. OFF: all three answer as if they don't exist. Refused while "
-                "sharepoint.read_model is document."
+                "sharepoint.read_model is document, unless graph.exact_answers_document_mode is on too."
+            ),
+        },
+        "exact_answers_document_mode": {
+            "kind": "bool",
+            "default": _flag_default("graph", "exact_answers_document_mode", False),
+            "hint": (
+                "Lets exact answers run while sharepoint.read_model is document, over what each caller's files allow. "
+                "Needs graph.exact_answers on. Answers only while graph.visibility_mode is any_evidence; refused "
+                "under all_evidence. OFF: refused in document mode."
             ),
         },
         "typed_values": {
@@ -12121,52 +12130,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "issue_triage", False),
             "hint": (
                 "Issue reports wait for triage and only those assigned to the support tracker are sent there, "
-                "once an admin switches a rubric on with `agnes admin issue rubric set`. OFF by default. "
-                "Takes effect on the next report."
-            ),
-        },
-        "issue_responders": {
-            "kind": "bool",
-            "default": _flag_default("features", "issue_responders", False),
-            "hint": (
-                "With issue triage and its rubric on, members of a responder group work the reports assigned to "
-                "their group on My reports and can reassign them. OFF by default. Takes effect on the next request."
-            ),
-        },
-        "issue_participants": {
-            "kind": "bool",
-            "default": _flag_default("features", "issue_participants", False),
-            "hint": (
-                "The reporter, a responder or an admin adds other users to an issue report as participants: they "
-                "see it, reply on it and get its notifications, under Shared with me on My reports. At most 20 per "
-                "report. OFF by default. Takes effect on the next request."
-            ),
-        },
-        "issue_awaiting_reporter": {
-            "kind": "bool",
-            "default": _flag_default("features", "issue_awaiting_reporter", False),
-            "hint": (
-                "An admin, or a responder of the report, marks an open report as waiting on its reporter, who is "
-                "notified; a reply from the reporter returns it to open. Not offered for a report the support "
-                "tracker holds. OFF by default. Takes effect on the next request."
-            ),
-        },
-        "issue_responder_reply_items": {
-            "kind": "bool",
-            "default": _flag_default("features", "issue_responder_reply_items", False),
-            "hint": (
-                "With responder queues on, a reply by the reporter or a participant gives the responder group a "
-                "Needs you item until someone in the group or an admin answers, or the report is resolved or reassigned. OFF by "
-                "default. Takes effect on the next request."
-            ),
-        },
-        "issue_duplicates": {
-            "kind": "bool",
-            "default": _flag_default("features", "issue_duplicates", False),
-            "hint": (
-                "With responder queues and participants on, a responder or an admin marks a report a duplicate of "
-                "another: it is resolved, its people join the original as participants, and a duplicate the support "
-                "tracker holds is withdrawn from it. OFF by default. Takes effect on the next request."
+                "once an admin switches a rubric on with `agnes admin issue rubric set`. With the rubric on, "
+                "members of a responder group work the reports assigned to their group on My reports, get a Needs "
+                "you item when one is assigned or its reporter replies, and can reassign them and mark them "
+                "duplicates. OFF by default. Takes effect on the next report."
             ),
         },
         "issue_connectors": {
@@ -12219,6 +12186,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "A re-read of a conversation keeps proposal evidence whose quote is still in the conversation, "
                 "instead of withdrawing it because the new read missed the lesson. OFF by default. Takes effect "
                 "on the next capture."
+            ),
+        },
+        "memory_reconcile_earlier_captures": {
+            "kind": "bool",
+            "default": _flag_default("features", "memory_reconcile_earlier_captures", False),
+            "hint": (
+                "When a conversation is captured again after the person kept working, proposal evidence from the "
+                "earlier capture is re-pointed, kept by its quote, or withdrawn, and one conversation never leaves "
+                "two evidence rows on a proposal. OFF by default. Takes effect on the next capture."
             ),
         },
         "memory_group_scoped_knowledge": {
@@ -13252,8 +13228,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "default": 5000000,
                     "hint": (
                         "Registering an unfiltered full_refresh Keboola table in query_mode='local' whose row count "
-                        "is above this number returns a warning suggesting query_mode='materialized', unless the "
-                        "keboola_export_full_refresh switch is on. 0 turns the warning off. Read on every registration."
+                        "is above this number returns a warning suggesting query_mode='materialized'. 0 turns the warning off. Read on every registration."
                     ),
                 },
             },
@@ -15223,6 +15198,7 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
     ("features", "memory_curator_tools"): (
         "it is ignored; domain curators have their review tools on every instance. Send null to remove a leftover value."
     ),
+    ("features", "keboola_export_full_refresh"): ("it is ignored. Send null to remove a leftover value."),
     ("features", "vertex_request_labels"): (
         "it is ignored; Vertex calls carry billing labels on every instance. Send null to remove a leftover value."
     ),
@@ -15273,6 +15249,25 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
     ),
     ("features", "support_pull_inbound"): (
         "it is ignored; support.inbound: pull alone turns pulling on. Send null to remove a leftover value."
+    ),
+    ("features", "issue_responders"): (
+        "it is ignored; responder queues are part of issue triage and on wherever features.issue_triage and its "
+        "rubric are on. Send null to remove a leftover value."
+    ),
+    ("features", "issue_responder_reply_items"): (
+        "it is ignored; a responder group gets a Needs you item for a reply wherever features.issue_triage and its "
+        "rubric are on. Send null to remove a leftover value."
+    ),
+    ("features", "issue_duplicates"): (
+        "it is ignored; marking issue reports as duplicates is part of issue triage and on wherever "
+        "features.issue_triage and its rubric are on. Send null to remove a leftover value."
+    ),
+    ("features", "issue_participants"): (
+        "it is ignored; participants on issue reports are on every instance. Send null to remove a leftover value."
+    ),
+    ("features", "issue_awaiting_reporter"): (
+        "it is ignored; marking an issue report as waiting on its reporter is on every instance. "
+        "Send null to remove a leftover value."
     ),
 }
 
@@ -15971,15 +15966,6 @@ def _validate_keboola_filter_spec(sq: str) -> None:
         raise ValueError(str(e)) from e
 
 
-def _has_where_filters(raw: Any) -> bool:
-    from connectors.keboola.where_filters import InvalidFilterError, parse_filters
-
-    try:
-        return bool(parse_filters(raw))
-    except InvalidFilterError:
-        return True
-
-
 MAX_HISTORY_DAYS = 36500
 
 
@@ -16101,23 +16087,6 @@ class RegisterTableRequest(BaseModel):
             "app-state backend a value other than 'inherit' answers 501."
         ),
     )
-
-    @model_validator(mode="before")
-    @classmethod
-    def _default_keboola_query_mode(cls, data: Any) -> Any:
-        if not isinstance(data, dict) or data.get("query_mode") not in (None, ""):
-            return data
-        if (
-            data.get("source_type") == "keboola"
-            and (data.get("sync_strategy") or "full_refresh") == "full_refresh"
-            and not _has_where_filters(data.get("where_filters"))
-            and str(data.get("bucket") or "").strip()
-        ):
-            from app.switches import switch_value
-
-            if switch_value("keboola_export_full_refresh"):
-                return {**data, "query_mode": "materialized"}
-        return data
 
     @model_validator(mode="after")
     def _check_server_only_query_mode(self):
@@ -16449,10 +16418,7 @@ def _verify_keboola_source_table(request: "RegisterTableRequest") -> list[str]:
         logger.warning("keboola source-table check for %s failed: %s", table_id, type(exc).__name__)
         return [f"Keboola table '{table_id}' could not be verified ({type(exc).__name__}); registered anyway."]
     if request.query_mode == "local" and request.sync_strategy == "full_refresh" and not request.where_filters:
-        from app.switches import switch_value
-
-        if not switch_value("keboola_export_full_refresh"):
-            return _keboola_large_local_table_warnings(table_id, table_info)
+        return _keboola_large_local_table_warnings(table_id, table_info)
     return []
 
 
