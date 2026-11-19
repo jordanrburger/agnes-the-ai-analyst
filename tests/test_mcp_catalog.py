@@ -90,18 +90,15 @@ def test_validate_entry_requires_placeholders_to_equal_param_keys():
         mcp_catalog._validate_entry({**_SALESFORCE, "endpoint": "https://api.salesforce.com/mcp"})
 
 
-@pytest.mark.parametrize(
-    "url,matches",
-    [
+def test_endpoint_matches_templated_entry():
+    for url, matches in [
         ("https://api.salesforce.com/platform/mcp/v1/d/acme/platform/sobject-reads", True),
         ("https://api.salesforce.com/platform/mcp/v1/d/acme/platform/sobject-reads/", True),
         ("https://api.salesforce.com/platform/mcp/v1/d/a/b/platform/sobject-reads", False),
         ("https://api.salesforce.com/platform/mcp/v1/d//platform/sobject-reads", False),
         ("https://evil.example/platform/mcp/v1/d/acme/platform/sobject-reads", False),
-    ],
-)
-def test_endpoint_matches_templated_entry(url, matches):
-    assert mcp_catalog.endpoint_matches(_SALESFORCE, url) is matches
+    ]:
+        assert mcp_catalog.endpoint_matches(_SALESFORCE, url) is matches, url
 
 
 def test_match_catalog_entry_finds_shipped_templated_entries():
@@ -126,18 +123,15 @@ def test_fill_endpoint_rejects_values_that_are_not_one_segment():
         mcp_catalog.fill_endpoint(databricks, {"workspace": "a.evil.example"})
 
 
-@pytest.mark.parametrize(
-    "text,slug",
-    [
+def test_find_catalog_entry_by_text():
+    for text, slug in [
         ("connect Notion please", "notion"),
         ("CONNECT NOTION", "notion"),
         ("add google drive", "google-drive"),
         ("nothing known here", None),
-    ],
-)
-def test_find_catalog_entry_by_text(text, slug):
-    entry = mcp_catalog.find_catalog_entry_by_text(text)
-    assert (entry["slug"] if entry else None) == slug
+    ]:
+        entry = mcp_catalog.find_catalog_entry_by_text(text)
+        assert (entry["slug"] if entry else None) == slug, text
 
 
 def test_fold_ignores_accents_and_case():
