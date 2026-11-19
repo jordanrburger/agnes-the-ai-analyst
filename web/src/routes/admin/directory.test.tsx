@@ -218,6 +218,22 @@ describe('Admin → Directory tabs', () => {
     ).toBeInTheDocument()
   })
 
+  it('shows one Grant row and one banner step when groups and people need the same grant', async () => {
+    const groupsNeedIt = {
+      ...missingUsersRead,
+      summary: 'Okta refused the group read.',
+      without_it: 'Group memberships from Okta are not refreshed',
+    }
+    handlers.set('GET /api/admin/directory/sync', () =>
+      json({ providers: [oktaRow({ groups: groupsNeedIt, people: missingUsersRead })] }),
+    )
+    mount(`${PATH}?tab=sync`)
+    expect(await screen.findByText('Okta needs okta.users.read')).toBeInTheDocument()
+    expect(screen.getByText('Grant (groups and people)')).toBeInTheDocument()
+    expect(screen.queryByText('Grant (groups)')).not.toBeInTheDocument()
+    expect(screen.getAllByText(/Grant okta\.users\.read: Applications/)).toHaveLength(1)
+  })
+
   it('labels each part when groups and people need different permissions, and the banner names both', async () => {
     const missingRole = {
       ...missingUsersRead,

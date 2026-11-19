@@ -32,8 +32,10 @@ function sideFacts(
     return value ? [{ name, value }] : []
   })
   const distinct = [...new Set(said.map((entry) => entry.value))]
-  if (distinct.length < 2) return distinct.map((value) => ({ label, value }))
-  return said.map(({ name, value }) => ({ label: `${label} (${name})`, value }))
+  if (distinct.length > 1)
+    return said.map(({ name, value }) => ({ label: `${label} (${name})`, value }))
+  const both = said.length > 1 ? ` (${said.map((entry) => entry.name).join(' and ')})` : ''
+  return distinct.map((value) => ({ label: `${label}${both}`, value }))
 }
 
 export function partFacts(report: PartReport, label: string): Fact[] {
@@ -76,7 +78,10 @@ export function neededPermissions(row: DirectorySyncProvider): string[] {
 export function permissionNotice(row: DirectorySyncProvider): NoteItem | null {
   const parts = neededParts(row)
   if (parts.length === 0) return null
-  const steps = parts.map(
+  const byGrant = new Map<string, SyncPart>()
+  for (const part of parts)
+    byGrant.set(`${part.missing_permission ?? ''}\n${part.where_to_grant ?? ''}`, part)
+  const steps = [...byGrant.values()].map(
     (part) =>
       `${part.without_it ?? part.summary.replace(/\.$/, '')}. Grant ${
         part.missing_permission ?? 'the read permission'
