@@ -3772,6 +3772,10 @@ def create_app() -> FastAPI:
 
     app.add_middleware(ViewAsReadOnlyMiddleware)
 
+    from app.middleware.chat_admin_change import ChatAdminChangeMiddleware
+
+    app.add_middleware(ChatAdminChangeMiddleware)
+
     from app.middleware.admin_gate_closed import AdminGateClosedMiddleware
 
     app.add_middleware(AdminGateClosedMiddleware)

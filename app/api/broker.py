@@ -139,6 +139,15 @@ def _broker_admin_reads_enabled() -> bool:
     return feature_enabled("chat", "broker_admin_reads", env_var="AGNES_CHAT_BROKER_ADMIN_READS", default=True)
 
 
+def _admin_write_session_eligible(session_id: Any, session_row: Any) -> bool:
+    user_id = _replay_actor_user_id(session_id, session_row)
+    if not session_id or not user_id:
+        return False
+    from app.auth.admin_gate import chat_admin_writes_session_eligible
+
+    return chat_admin_writes_session_eligible(str(session_id), str(user_id))
+
+
 def _normalize_broker_path(raw: Any) -> httpx.URL:
     """Canonicalize an agent-supplied replay path to the EXACT URL the ASGI
     dispatch will route on, pinned to the loopback authority, or 400.
@@ -455,7 +464,7 @@ _RETRY_BASE_DELAY_SEC = 0.5
 # content-length/content-encoding from a response we may have re-read would
 # corrupt the body, so this is an allowlist, never a copy-all.
 _FORWARDED_RESPONSE_HEADER_PREFIXES = ("anthropic-ratelimit-",)
-_FORWARDED_RESPONSE_HEADERS = ("retry-after",)
+_FORWARDED_RESPONSE_HEADERS = ("retry-after", "x-agnes-admin-change")
 
 
 def _passthrough_response_headers(resp: httpx.Response) -> Dict[str, str]:
@@ -811,7 +820,14 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
 
     is_admin_route = match_path.startswith(_ADMIN_PATH_PREFIX) or _route_requires_admin(request.app, method, match_path)
     admin_read_allowed = method in _ADMIN_READ_METHODS and row.get("scope") == "main" and _broker_admin_reads_enabled()
-    if is_admin_route and not admin_read_allowed:
+    admin_write_replayable = (
+        is_admin_route
+        and not admin_read_allowed
+        and method not in _ADMIN_READ_METHODS
+        and row.get("scope") == "main"
+        and await asyncio.to_thread(_admin_write_session_eligible, row.get("session_id"), session_row)
+    )
+    if is_admin_route and not (admin_read_allowed or admin_write_replayable):
         log_safe(
             user_id=await asyncio.to_thread(_replay_actor_user_id, row.get("session_id"), session_row),
             action="broker_admin_route_rejected",
@@ -821,7 +837,9 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
         )
         raise HTTPException(status_code=403, detail="admin_mutations_require_interactive_auth")
 
-    jwt_token = _mint_identity_jwt(row["session_id"], admin_gate_closed=not is_admin_route)
+    jwt_token = _mint_identity_jwt(
+        row["session_id"], admin_gate_closed=not (is_admin_route and method in _ADMIN_READ_METHODS)
+    )
     transport = httpx.ASGITransport(app=_BrokerReplayApp(request.app, row["session_id"]))
     import contextlib
 
@@ -853,7 +871,7 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
                 headers={"Authorization": f"Bearer {jwt_token}"},
                 json=body.get("body"),
             )
-    if is_admin_route:
+    if is_admin_route and method in _ADMIN_READ_METHODS:
         log_safe(
             user_id=await asyncio.to_thread(_replay_actor_user_id, row.get("session_id"), session_row),
             action="broker_admin_read_replayed",
