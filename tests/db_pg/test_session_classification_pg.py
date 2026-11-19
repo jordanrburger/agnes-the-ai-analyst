@@ -834,6 +834,35 @@ def test_a_chat_the_rater_can_never_reach_is_never_and_a_continued_one_is_not(pg
     assert repo.unratable_chats(["ghost", "continued"]) == {"ghost"}
 
 
+def test_a_chat_with_usage_and_facets_is_a_candidate_only_as_a_chat(pg_engine_at_head):
+    from datetime import UTC, datetime, timedelta
+
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    now = datetime.now(UTC)
+    with pg_engine_at_head.begin() as conn:
+        conn.execute(sa.text("insert into users (id, email) values ('owner', 'owner@example.com')"))
+        conn.execute(
+            sa.text(
+                "insert into chat_sessions (id, user_email, surface, started_at, last_message_at) "
+                "values ('chat_1', 'owner@example.com', 'web', :now, :now)"
+            ),
+            {"now": now},
+        )
+        conn.execute(
+            sa.text(
+                "insert into usage_session_summary (session_file, session_id, user_id, processor_version, started_at) "
+                "values ('owner/chat-chat_1.jsonl', 'chat_1', 'owner', 1, :now)"
+            ),
+            {"now": now},
+        )
+    _facet(pg_engine_at_head, "chat_1")
+    since = now - timedelta(days=1)
+    due = repo.due_candidates(10, since=since)
+    assert [(row["source"], row["thread_id"]) for row in due] == [("chat", "chat_1")]
+    assert repo.backfill_scope((since, now + timedelta(minutes=1)))["sessions"] == 1
+    assert repo.report(since, 10)["unclassified_by_source"]["analyst"] == 0
+
+
 def test_an_erasing_chat_is_not_exported_and_its_text_goes_before_the_file(chat_store, monkeypatch, tmp_path):
     from datetime import UTC, datetime, timedelta
 

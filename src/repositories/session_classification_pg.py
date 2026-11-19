@@ -72,8 +72,9 @@ _DUE_CANDIDATES = sa.text(
     "sc.checked, sc.decision, sc.status, sc.rated_at, sc.categories "
     "from sessions c left join session_classification sc on sc.source = c.source and sc.thread_id = c.thread_id "
     "where sc.purged_at is null "
-    "and (c.source <> :analyst or not exists (select 1 from private_client_sessions pc "
-    "where pc.client_session_id = c.thread_id and pc.user_id = c.user_id)) "
+    "and (c.source <> :analyst or (not exists (select 1 from private_client_sessions pc "
+    "where pc.client_session_id = c.thread_id and pc.user_id = c.user_id) "
+    "and not exists (select 1 from chat_sessions x where x.id = c.thread_id))) "
     "and (c.first_at >= :since or sc.rated_at is not null or sc.status = 'error' "
     "or c.end_at between cast(:window_from as timestamptz) and cast(:window_to as timestamptz)) "
     "and ((sc.status is distinct from 'error' and (sc.thread_id is null or sc.content_seen_at is null "
@@ -105,8 +106,9 @@ _BACKFILL_SESSIONS = sa.text(
     "select count(*) from sessions c "
     "left join session_classification sc on sc.source = c.source and sc.thread_id = c.thread_id "
     "where c.end_at between :window_from and :window_to and sc.purged_at is null "
-    "and (c.source <> :analyst or not exists (select 1 from private_client_sessions pc "
-    "where pc.client_session_id = c.thread_id and pc.user_id = c.user_id)) "
+    "and (c.source <> :analyst or (not exists (select 1 from private_client_sessions pc "
+    "where pc.client_session_id = c.thread_id and pc.user_id = c.user_id) "
+    "and not exists (select 1 from chat_sessions x where x.id = c.thread_id))) "
     "and (sc.thread_id is null or sc.content_seen_at is null or sc.status = 'error' "
     "or c.changed_at > sc.content_seen_at)"
 )
@@ -745,10 +747,12 @@ class SessionClassificationPgRepository:
                 conn.execute(
                     sa.text(
                         "select f.source, count(*) from session_facets f where f.source = any(:sources) "
+                        "and not (f.source = :analyst and exists (select 1 from chat_sessions x "
+                        "where x.id = f.thread_id)) "
                         "and not exists (select 1 from session_classification c "
                         "where c.source = f.source and c.thread_id = f.thread_id) group by f.source"
                     ),
-                    {"sources": list(SOURCES)},
+                    {"sources": list(SOURCES), "analyst": ANALYST_SOURCE},
                 ).all()
             )
         return {
