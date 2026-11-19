@@ -1856,6 +1856,38 @@ Rates are `null` under 10 conversations. An admin without transcript access gets
 retrieved counts and `null` for searched, cited and candidates, and the `sources` scan does not
 run for them. The response holds counts and item titles only.
 
+#### Memory use judge
+
+The report cannot tell an item the answer followed without citing it from one it ignored, and it
+cannot confirm a candidate miss. With the `memory_use_judge` switch on
+(`corporate_memory_v2.use_judge`, off by default), a super admin prices a judge run with
+`agnes admin memory use-judge --max-usd N [--days N]` and starts it by adding `--confirm`
+(`POST /api/memory/use-report/judge`). The `memory-use-judge` job (`src/corporate_memory/use_judge.py`)
+takes the same evidence as the report, and for every chat conversation with an item that was
+loaded but not cited, or a candidate miss, makes one call (up to 12 items each) on the session
+analysis model (`session_analysis.model`, as facet extraction uses it), resolved through the normal
+routed extractor under purpose `memory_use_judge`, so an instance's own model and routes apply. Each call carries the facet task summary, the conversation's
+last assistant answer without its `sources` block, capped at 16,000 characters, and the item
+titles and statements; never a full transcript, and never a private conversation, which the
+conversation set already leaves out. For each item the model answers `applies` and `used`.
+
+Each call is one attempt on one model: no truncation or rate-limit retries, and a route's cascade or
+fallback model is refused before it is called, so a truncated, refused or failed answer counts in
+`calls_failed`. A call's ceiling is priced with `src/llm_pricing.py` on the resolved model: input
+counted as one token per UTF-8 byte of everything sent plus 1,000 tokens of framing, which no
+tokenizer exceeds, and the full output allowance. Before each call the run stops if what it has
+spent so far plus that ceiling would pass `max_usd`. After each call the call's actual cost, priced
+from the usage the model reported, replaces its ceiling in what was spent; a call that reported no
+usage, or zero input and output tokens, keeps its ceiling and is counted in
+`calls_priced_by_estimate`. Ceiling and actual cost are priced the same way the LLM runtime records
+its calls, so a model the price table does not know is priced from external rates on both sides. The dry run's
+`estimated_usd_ceiling` is the sum of the ceilings. The calls land in `llm_calls` under purpose
+`memory_use_judge`. The run writes
+nothing to memory. Its job result keeps per-item counts only (`agnes admin memory use-judge-result
+JOB_ID`, `GET /api/memory/use-report/judge/{job_id}`): loaded and judged, applied, used; candidates
+judged and confirmed misses; unanswered. A run happens only when someone with authority for that
+instance agrees to the exact command and cap.
+
 ## Enabling corporate memory on an instance
 
 Enabling an instance is an admin action on that instance: settings in `/admin/server-config` (or `agnes admin config`), plus the operator steps named below. No Terraform, Secret Manager entry or fleet `tfvars` change is involved. Run it on the development instance first, then on the pilot.

@@ -1699,15 +1699,23 @@ def presence_script_tag(share_id: str, *, token: str) -> str:
     )
 
 
-def version_watch_script_tag(share_id: str, *, token: str, ttl_s: int, version: int | None, screen: bool) -> str:
+def version_watch_script_tag(
+    share_id: str, *, token: str, ttl_s: int, version: int | None, screen: bool, guest: bool = False
+) -> str:
     version_text = str(int(version)) if version is not None else ""
     return (
         '<script src="/_static/version-watch.js"'
         f"{_html_attr('data-share', share_id)}"
         f"{_html_attr('data-watch-token', token)}"
         f"{_html_attr('data-watch-token-ttl', str(int(ttl_s)))}"
-        f"{_html_attr('data-version', version_text)}" + (' data-screen="1"' if screen else "") + "></script>"
+        f"{_html_attr('data-version', version_text)}"
+        + (' data-screen="1"' if screen and not guest else "")
+        + (' data-guest="1"' if guest else "")
+        + "></script>"
     )
+
+
+_DRAFT_LOAD = re.compile(r"[0-9a-f]{32}")
 
 
 def live_data_script_tag(
@@ -1719,6 +1727,7 @@ def live_data_script_tag(
     form_responses: bool = False,
     version: int | None = None,
     screen: bool = False,
+    draft_load: str = "",
 ) -> str:
     """The live-data helper tag (wave 2 §2.3), appended like the menu above.
 
@@ -1746,6 +1755,7 @@ def live_data_script_tag(
         + (' data-form-responses="1"' if form_responses else "")
         + (f' data-version="{html.escape(version_text, quote=True)}"' if form_responses and version is not None else "")
         + (' data-screen="1"' if screen else "")
+        + (_html_attr("data-draft-load", draft_load) if form_responses and _DRAFT_LOAD.fullmatch(draft_load) else "")
         + "></script>"
     )
 
@@ -2751,6 +2761,7 @@ def guest_reader_page(
     draft_reader: str = "",
     draft_page: str = "",
     resumed: bool = False,
+    draft_load: str = "",
 ) -> str:
     shown = f"{title} › {page_title}" if page_title else title
     label, tone = _GUEST_STATUS.get(status, (status.replace("_", " ").capitalize(), "draft"))
@@ -2770,7 +2781,7 @@ def guest_reader_page(
         latest = "/p/" + quote(share_id, safe="")
         reading = f"You're reading Version {int(version or 0)}."
         if resumed:
-            latest += f"/v/{int(latest_version or 0)}"
+            latest += "?latest=1"
             reading = f"You're reading Version {int(version or 0)}, where your unsent answers are."
         notices.append(
             f'<div class="gr-notice gr-notice--info" role="note">{_guest_icon("info")}<span><strong>'
@@ -2879,6 +2890,7 @@ def guest_reader_page(
             _html_attr("data-draft-reader", draft_reader)
             + _html_attr("data-draft-version", str(int(version)) if version else "")
             + _html_attr("data-draft-page", draft_page)
+            + _html_attr("data-draft-load", draft_load)
         )
         draft_chip = '<span class="gr-draft" id="gr-draft" role="status"></span>'
     drafts_script = (

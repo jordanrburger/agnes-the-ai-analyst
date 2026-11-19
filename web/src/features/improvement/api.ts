@@ -39,6 +39,7 @@ import type {
 export type DataRequest = components['schemas']['DataRequest']
 export type DataRequestDetail = components['schemas']['DataRequestDetail']
 export type DataRequestReport = components['schemas']['DataRequestReport']
+export type SourceHint = components['schemas']['SourceHint']
 export type DataRequestResolution = components['schemas']['DataRequestResolutionBody']
 export type DataRequestPage = components['schemas']['DataRequestList']
 
@@ -256,6 +257,12 @@ export function improvementApi(api: ApiClient) {
         api.POST('/api/admin/data-requests/{request_id}/resolve', {
           params: { path: { request_id: id } },
           body,
+        }),
+      ),
+    startDataRequest: (id: string): Promise<DataRequestDetail> =>
+      unwrap(
+        api.POST('/api/admin/data-requests/{request_id}/start', {
+          params: { path: { request_id: id } },
         }),
       ),
   }

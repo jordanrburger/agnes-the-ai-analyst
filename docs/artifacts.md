@@ -4077,7 +4077,10 @@ form is kept in the chrome's own `localStorage`, never in the sandboxed
 document, and restored after a reload. It needs the guest switches on,
 `form_responses` on and a reader who may answer (a guest Commenter, or a
 member with commenting rights in that chrome); otherwise the chrome carries
-no `data-draft-reader`, loads no `guest-drafts.js` and stores nothing.
+no draft version or page and stores nothing. A signed-in guest's
+**Sign out** form still carries `data-draft-reader` and loads
+`guest-drafts.js` whatever these settings are, so signing out always clears
+what an earlier visit kept.
 Anonymous readers keep nothing. The store is `guest-drafts.js`
 (`window.AgnesDrafts`), shared by the chrome and the review page.
 
@@ -4085,36 +4088,49 @@ Anonymous readers keep nothing. The store is `guest-drafts.js`
   and `change` in the capture phase on `input`, `textarea`, `select` and
   contenteditable elements, also ones added later. It skips `password`,
   `file`, `hidden` and button types and anything with `data-agnes-no-draft`
-  on itself or an ancestor. The field key is `data-agnes-field`, else `name`
+  on itself or an ancestor, and fields inside a shadow root (open or
+  closed), which are not kept. The field key is `data-agnes-field`, else `name`
   with `#<index>` among the same-name controls that are not radios (a radio
   group is one key per form and name, as browsers group them), else `id`,
   else the element's structural path. Values are strings: text as typed, a
-  checkbox `"true"`/`"false"`, a radio group the checked value, a
+  checkbox `"true"`/`"false"`, a radio group `=` followed by the checked
+  value (`""` when none is checked, so an empty-valued option stays
+  distinct), a
   multi-select a JSON array of values, contenteditable its `textContent`,
   restored as text and never as HTML.
 - *Restore.* Once per document load, into fields the reader has not touched
-  since the load. A select, radio group or checkbox counts as restored
-  only once it holds the wanted value, so options added later are waited
-  for. The helper sets the value and dispatches `input` and
+  since the load. The helper sets the value and dispatches `input` and
   `change` (contenteditable too) so the document's own code sees it, and
-  does not send the restored value back as an edit. A value counts as
-  restored only once it was written into a connected element: for five
-  seconds after the restore the helper retries on DOM changes, so a field
-  the document re-renders after another restored field (a city list after
-  the country) is filled too, at most five times per field.
+  does not send the restored value back as an edit. Once a value was
+  written into a connected element the field is done, even if the
+  document's handler then changes it. For five seconds after the restore
+  the helper retries on DOM changes a select or radio group that lacks the
+  wanted option yet, and a field the document re-renders into a new element
+  (a city list after the country), at most five times per field.
   `Agnes.draft.set(key, value)` (a string, or `null` to clear) and
   `Agnes.draft.get(key)` keep the document's own state with the answers;
   `agnes:draft` fires on `document` once the restore has been applied.
-- *Protocol.* The chrome makes a random load nonce for every frame load and
-  sends it in `guest-config`; the document sends `draft-hello` (with the
-  share id, version and page from its own script tag), `draft-set`,
-  `draft-clear`, `draft-skip` and `respond-opened`, the chrome answers
-  `draft-restore` and `draft-state`, each with the nonce. The chrome accepts
-  a message only from `frame.contentWindow` with the current nonce, binds a
-  load only when its `draft-hello` names the share, version and page the
-  chrome itself loaded (no restore and no saves otherwise), and ignores all
-  messages once it navigates away. The reader, version and page in the key
-  come from what the chrome loaded, never from a message.
+- *Protocol.* The server renders a random 32-hex load token into the
+  chrome (`data-draft-load`) and into the frame URL it renders (`dl=`); the
+  frame route puts a valid token on the helper's script tag and drops any
+  other value. The document sends `draft-hello` with that token and the
+  share id, version and page from its own script tag. The chrome answers
+  only a hello whose token, share, version and page equal what it loaded:
+  it opens a `MessageChannel` and transfers one port to the document with
+  `draft-bind`. Each hello also names a random document id the helper
+  makes once per document; the chrome binds only the first hello of a
+  document id (repeats get nothing), a new id closes the old port and
+  binds again, and the helper takes only a `draft-bind` that echoes its
+  own id. From then on every draft message in both directions
+  (`draft-restore`, `draft-set`, `draft-clear`, `draft-skip`,
+  `respond-opened`, `draft-state`) travels only over that port; the chrome
+  ignores draft messages posted to its window. The port dies with the document, so a document the
+  frame navigates to afterwards, or before its first load, has neither the
+  port nor the token and gets nothing, whatever the order of `load` and
+  `guest-ready`. The reader, version and page in the key come from what
+  the chrome loaded, never from a message. Limit: the artifact's own code
+  could hand its token to a page it opens in the frame; that code already
+  sees everything typed into its form.
 - *Storage.* One key per reader, artifact, version and page:
   `agnes.draft.v1:{share}:{version}:{page}:{reader}` (`g:<guest_id>` or
   `u:<user_id>`), each field `{v, rev, at, deleted}`, plus `opened` and
@@ -4131,11 +4147,14 @@ Anonymous readers keep nothing. The store is `guest-drafts.js`
   instead of "Answers kept on this device", in the warning colour and on
   its own row on a phone, and `draft-state` tells the document. "Answers
   kept" appears only after a write succeeded; equal revisions and times
-  resolve the same way in every tab (a tombstone, then the greater value). An explicit guest **Sign out**, from the chrome or the review
-  page, removes every key of that reader on the device and writes a
+  resolve the same way in every tab (a tombstone, then the greater value).
+  An explicit guest **Sign out**, from the chrome or the review page, asks
+  first when any stored record of that reader (any artifact, version or
+  page) holds unsent answers, then removes every key of that reader on the device and writes a
   sign-out marker (`agnes.draft.signout.v1:{reader}`); any other open tab of
   that reader drops its answers and stops writing when it sees the marker.
-- *Leaving.* While a field changed after it was last sent, the chrome holds
+- *Leaving.* While a field changed after it was last sent, or an answer
+  could not be kept at all, the chrome holds
   a `beforeunload` warning, and its own navigation (a document link to
   another version or page) asks first. A form sent through its submit button
   (the bridged `submit`) marks that form's fields as sent when `respond()`
@@ -4838,9 +4857,28 @@ viewer half rides `artifact_viewer`.
   session and level, password epoch), so the answer is never more than a
   reload would show. It shows the same notice, or with `?refresh=auto`
   reloads the page when the head moves, and also when the token is refused
-  or expires so the page's own gates decide again. A guest's page carries no
-  watch. A signed-in reader opening the link in a tab is forwarded to the
-  viewer with `refresh=auto` kept.
+  or expires so the page's own gates decide again. A signed-in reader
+  opening the link in a tab is forwarded to the viewer with `refresh=auto`
+  kept.
+- **Guest chrome.** The guest chrome carries the same script only while it
+  shows the latest version of the artifact's main page: not on a page of
+  the artifact (pages version on their own) and not on an older version
+  (`/p/{share_id}/v/N`). It holds a guest watch token: kind `knd="g"`, an
+  empty subject, and the guest id, guest session id, invitation `generation`, guest epoch
+  and both end times, expiring no later than the guest session or the
+  invitation. `GET /p/{share_id}/head` checks such a token through the
+  guest's own gates (`live_principal`, `reader_session_ended`, both guest
+  switches, `external_access`), never as a member or a public-link reader,
+  and keeps the share generation and password epoch checks. The notice
+  reads "A newer version is available · Switch" and Switch loads the newest
+  version in the chrome; the guest page never reloads on its own and
+  `?refresh=auto` does not make it follow new versions. When the head
+  check refuses the token (the guest was removed or signed out, the session
+  ended, guests were switched off, the artifact went to the bin) or the
+  token's lifetime runs out, the script stops asking and removes the
+  notice, so Switch cannot be clicked any more; a refusal is seen at the
+  next check, every 30 seconds while the page is visible, the end of the
+  lifetime at once.
 - **Live data in screen mode.** The live-data helper re-reads the manifest
   every `refresh_min_interval_s` (the artifact's refresh interval, at least
   the instance's `min_refresh_interval_s`), reloads the results the page
@@ -4982,7 +5020,12 @@ guest chrome is the reader-host page around the document
 guest even where the artifact viewer is off: its header shows
 "<name> (guest)" (the full disclosure is the hover text), the byline says
 reads are recorded, and a Sign out button posts the guest sign-out
-directly with the page's CSRF token. The review page says the same in its
+directly with the page's CSRF token. While the latest version of the
+artifact's main page is open (not a page of the artifact, not an older
+version), the chrome says when a newer one is published ("A newer version is
+available · Switch"), and removes that notice once the guest is removed,
+signed out, past the session or invitation end, or guests are switched off
+(see *New versions while reading, and screen mode*). The review page says the same in its
 "who you are" block, with the same Sign out button.
 
 A guest Reader never comments or sends a form answer, even while "Anyone

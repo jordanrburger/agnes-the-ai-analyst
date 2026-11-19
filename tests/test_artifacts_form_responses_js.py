@@ -175,7 +175,9 @@ const SCENARIO = __SCENARIO__;
 const ORIGIN = 'https://reader.example';
 const N1 = 'a'.repeat(32);
 const N2 = 'b'.repeat(32);
-const attrs = {'data-share': 'sh1', 'data-form-responses': '1', 'data-version': '3'};
+const LOAD = 'c'.repeat(32);
+const attrs = {'data-share': 'sh1', 'data-form-responses': '1', 'data-version': '3', 'data-draft-load': LOAD};
+if (SCENARIO === 'no_load_token_no_drafts') { delete attrs['data-draft-load']; }
 const docListeners = {};
 const winListeners = {};
 const posted = [];
@@ -269,16 +271,26 @@ const EventTarget = {prototype: {dispatchEvent(event) { return this.dispatchEven
 const fetch = async () => ({ok: true, status: 200, json: async () => ({})});
 vm.runInNewContext(SOURCE, {window, document, navigator: {}, fetch, Event, CustomEvent, SubmitEvent, Element, HTMLFormElement,
   EventTarget, MutationObserver, TextEncoder, Promise, encodeURIComponent, parseInt, isFinite});
-const fromParent = (data, source, origin) => (winListeners.message || []).forEach(fn => fn({source: source || parent, origin: origin || ORIGIN, data}));
+const fromParent = (data, source, origin, ports) => (winListeners.message || [])
+  .forEach(fn => fn({source: source || parent, origin: origin || ORIGIN, data, ports: ports || []}));
+const makePort = log => ({onmessage: null, postMessage(m) { log.push(Object.assign(JSON.parse(JSON.stringify(m)), {via: 'port'})); }});
+const port = makePort(posted);
+const helloDoc = () => (posted.find(m => m.type === 'draft-hello') || {}).doc;
+const connect = () => fromParent({type: 'draft-bind', doc: helloDoc()}, parent, ORIGIN, [port]);
+const restore = fields => {
+  if (!port.onmessage) { connect(); }
+  if (port.onmessage) { port.onmessage({data: {type: 'draft-restore', fields}}); }
+};
 const user = (el, type) => el.dispatchEvent(new Event(type || 'input', {bubbles: true}));
+const bind = () => restore({});
 const runZero = () => {
   for (let i = 0; i < timers.length; i++) {
     if (timers[i].ms === 0) { const [t] = timers.splice(i, 1); i -= 1; t.fn(); }
   }
 };
-const sets = nonce => {
+const sets = () => {
   const out = {};
-  posted.filter(m => m.type === 'draft-set' && (!nonce || m.nonce === nonce)).forEach(m => { out[m.key] = m.value; });
+  posted.filter(m => m.type === 'draft-set' && m.via === 'port').forEach(m => { out[m.key] = m.value; });
   return out;
 };
 
@@ -303,7 +315,7 @@ function form() {
 const scenarios = {
   async serializes_each_kind() {
     const f = form();
-    fromParent({type: 'guest-config', link: false, nonce: N1});
+    bind();
     f.q0.value = 'a'; user(f.q0);
     f.q1.value = 'b'; user(f.q1);
     f.notes.value = 'line'; user(f.notes);
@@ -315,7 +327,9 @@ const scenarios = {
     f.hidden.value = 'x'; user(f.hidden);
     f.secret.value = 'no'; user(f.secret);
     f.named.value = 'me@example.org'; user(f.named);
-    return {sets: sets(N1), hello: posted[0]};
+    const {doc, ...hello} = posted[0];
+    return {sets: sets(N1), hello, doc: /^[0-9a-f]{32}$/.test(doc),
+      sameDoc: posted.filter(m => m.type === 'draft-hello').every(m => m.doc === doc)};
   },
   async restores_once_into_untouched_fields_without_echo() {
     const f = form();
@@ -323,42 +337,57 @@ const scenarios = {
     document.addEventListener('input', e => seen.push(e.target.attrs.name || e.target.id || e.target.tagName));
     let editorChanged = 0;
     document.addEventListener('change', e => { if (e.target === f.editor) { editorChanged += 1; } });
-    fromParent({type: 'guest-config', nonce: N1});
     f.q0.value = 'mine'; user(f.q0);
     const before = posted.length;
-    fromParent({type: 'draft-restore', nonce: N1, fields: {
-      'f:n:q#0': 'old', 'f:n:q#1': 'kept', 'f:n:color': 'red', 'f:n:tags#0': '["y"]', 'f:n:agree#0': 'true',
+    restore({
+      'f:n:q#0': 'old', 'f:n:q#1': 'kept', 'f:n:color': '=red', 'f:n:tags#0': '["y"]', 'f:n:agree#0': 'true',
       'f:p:body:0/div:0': '<img src=x onerror=alert(1)>', 'c:score': '7', 'f:i:notes': 'note',
-    }});
-    fromParent({type: 'draft-restore', nonce: N1, fields: {'f:n:q#1': 'second', 'c:score': '8'}});
+    });
+    restore({'f:n:q#1': 'second', 'c:score': '8'});
     return {
       q0: f.q0.value, q1: f.q1.value, red: f.red.checked, blue: f.blue.checked,
       tags: f.tags.options.map(o => o.selected), agree: f.agree.checked, notes: f.notes.value,
       editorText: f.editor.textContent, editorHtml: f.editor.innerHTML === undefined, editorChanged,
       score: window.Agnes.draft.get('score'),
-      echoed: posted.slice(before).filter(m => m.type === 'draft-set' || m.type === 'draft-clear').length,
+      echoed: posted.slice(before).filter(m => (m.type === 'draft-set' || m.type === 'draft-clear') && m.key !== 'f:n:q#0').length,
       authorSaw: seen.length > 2,
     };
   },
-  async ignores_a_stale_nonce_and_any_other_sender() {
+  async binds_only_a_port_its_parent_sends() {
     const f = form();
-    fromParent({type: 'guest-config', nonce: 'short'});
-    const noNonce = posted.length;
-    fromParent({type: 'guest-config', nonce: N1});
-    fromParent({type: 'draft-restore', nonce: N1, fields: {'f:n:q#0': 'stranger'}}, stranger);
-    fromParent({type: 'draft-restore', nonce: N1, fields: {'f:n:q#0': 'other origin'}}, parent, 'null');
     f.notes.value = 'typed'; user(f.notes);
-    fromParent({type: 'guest-config', nonce: N2});
-    fromParent({type: 'draft-restore', nonce: N1, fields: {'f:n:q#0': 'stale'}});
-    const afterStale = f.q0.value;
-    fromParent({type: 'draft-restore', nonce: N2, fields: {'f:n:q#0': 'current'}});
+    const unbound = posted.filter(m => m.type === 'draft-set').length;
+    fromParent({type: 'guest-config'});
+    const strangerPort = makePort([]);
+    fromParent({type: 'draft-bind', doc: helloDoc()}, stranger, ORIGIN, [strangerPort]);
+    const otherOriginPort = makePort([]);
+    fromParent({type: 'draft-bind', doc: helloDoc()}, parent, 'null', [otherOriginPort]);
+    fromParent({type: 'draft-bind', doc: helloDoc()}, parent, ORIGIN, []);
+    const otherDocPort = makePort([]);
+    fromParent({type: 'draft-bind', doc: 'e'.repeat(32)}, parent, ORIGIN, [otherDocPort]);
+    fromParent({type: 'draft-restore', fields: {'f:n:q#0': 'window restore'}});
+    const afterRefused = f.q0.value;
+    restore({'f:n:q#0': 'current'});
+    const latePort = makePort([]);
+    fromParent({type: 'draft-bind', doc: helloDoc()}, parent, ORIGIN, [latePort]);
+    fromParent({type: 'guest-config'});
     let code = null;
     try { window.Agnes.draft.set('k', 5); } catch (e) { code = e.code; }
-    return {noNonce, afterStale, q0: f.q0.value, replayed: sets(N2), hellos: posted.filter(m => m.type === 'draft-hello').map(m => m.nonce), code};
+    return {unbound, afterRefused, q0: f.q0.value, replayed: sets(),
+      otherPorts: [strangerPort, otherOriginPort, otherDocPort, latePort].filter(p => p.onmessage !== null).length,
+      windowDrafts: posted.filter(m => m.via !== 'port' && m.type !== 'draft-hello').length,
+      hellos: posted.filter(m => m.type === 'draft-hello').map(m => m.load), code};
+  },
+  async no_load_token_no_drafts() {
+    const notes = add('textarea', {id: 'notes'});
+    fromParent({type: 'guest-config'});
+    bind();
+    notes.value = 'typed'; user(notes);
+    return {posted: posted.length};
   },
   async limits_count_utf8_bytes() {
     const notes = add('textarea', {id: 'notes'});
-    fromParent({type: 'guest-config', nonce: N1});
+    bind();
     notes.value = '€'.repeat(11000); user(notes);
     const skipped = posted.filter(m => m.type === 'draft-skip').map(m => m.key);
     notes.value = '€'.repeat(10000); user(notes);
@@ -373,7 +402,7 @@ const scenarios = {
     const a2 = add('input', {type: 'radio', value: 'y'}, {name: 'pick'}, one);
     const b1 = add('input', {type: 'radio', value: 'x'}, {name: 'pick'}, two);
     add('input', {type: 'radio', value: 'y'}, {name: 'pick'}, two);
-    fromParent({type: 'guest-config', nonce: N1});
+    bind();
     a2.checked = true; user(a2, 'change');
     b1.checked = true; user(b1, 'change');
     a1.checked = false;
@@ -389,9 +418,8 @@ const scenarios = {
       city = add('select', {options: [{value: 'prague'}]}, {name: 'city'});
       mutate();
     });
-    fromParent({type: 'guest-config', nonce: N1});
     const before = posted.length;
-    fromParent({type: 'draft-restore', nonce: N1, fields: {'f:n:country#0': 'cz', 'f:n:city#0': 'prague'}});
+    restore({'f:n:country#0': 'cz', 'f:n:city#0': 'prague'});
     const oldValue = oldCity.value;
     runZero();
     return {country: country.value, city: city.value, oldValue, replaced: city !== oldCity,
@@ -408,17 +436,33 @@ const scenarios = {
       mutate();
     });
     document.addEventListener('change', e => { if (e.target === notes) { changes += 1; } });
-    fromParent({type: 'guest-config', nonce: N1});
-    fromParent({type: 'draft-restore', nonce: N1, fields: {'f:i:notes': 'hi'}});
+    restore({'f:i:notes': 'hi'});
     runZero();
     mutate();
     runZero();
     return {inputs, changes, value: notes.value};
   },
+  async an_empty_valued_radio_is_not_no_selection() {
+    const none = add('input', {type: 'radio', value: ''}, {name: 'size'});
+    add('input', {type: 'radio', value: 'big'}, {name: 'size'});
+    const quiet = add('input', {type: 'radio', value: ''}, {name: 'tone'});
+    const loud = add('input', {type: 'radio', value: 'loud', checked: true}, {name: 'tone'});
+    none.checked = true; user(none, 'change');
+    restore({'f:n:tone': '='});
+    return {stored: sets(N1)['f:n:size'], quiet: quiet.checked, loud: loud.checked};
+  },
+  async fields_inside_a_shadow_root_are_not_captured() {
+    const shadowRoot = {};
+    const inner = add('input', {type: 'text', getRootNode: () => shadowRoot}, {name: 'inside'});
+    const outer = add('input', {type: 'text', getRootNode: () => document}, {name: 'outside'});
+    bind();
+    inner.value = 'x'; user(inner);
+    outer.value = 'y'; user(outer);
+    return sets(N1);
+  },
   async a_select_whose_options_arrive_later_is_restored() {
     const city = add('select', {options: []}, {name: 'city'});
-    fromParent({type: 'guest-config', nonce: N1});
-    fromParent({type: 'draft-restore', nonce: N1, fields: {'f:n:city#0': 'prague'}});
+    restore({'f:n:city#0': 'prague'});
     const early = city.value;
     city.options.push({value: 'brno'}, {value: 'prague'});
     mutate();
@@ -431,7 +475,7 @@ const scenarios = {
     add('input', {type: 'text'}, {name: 'z'});
     const button = add('button', {type: 'submit'}, {}, box);
     document.addEventListener('submit', () => { window.Agnes.respond({body: 'answer'}); });
-    fromParent({type: 'guest-config', nonce: N1});
+    bind();
     inside.value = 'typed'; user(inside);
     window.Agnes.respond({body: 'direct'});
     const direct = posted.filter(m => m.type === 'respond-opened').length;
@@ -447,8 +491,13 @@ _CHROME_HARNESS = r"""
 const vm = require('node:vm');
 const SOURCE = __SOURCE__;
 const SCENARIO = __SCENARIO__;
-const rootAttrs = {'data-share': 's1', 'data-draft-reader': 'g:me', 'data-draft-version': '2', 'data-draft-page': ''};
+const LOAD = 'd'.repeat(32);
+const rootAttrs = {'data-share': 's1', 'data-draft-reader': 'g:me', 'data-draft-version': '2', 'data-draft-page': '',
+  'data-draft-load': LOAD};
 const store = new Map([['agnes.draft.v1:s1:2::g:other', '{"fields":{}}'], ['agnes.draft.v1:s9:1::g:me', '{"fields":{}}']]);
+if (['load_before_ready_still_restores_and_saves', 'self_navigation_before_the_first_load_gets_nothing'].includes(SCENARIO)) {
+  store.set('agnes.draft.v1:s1:2::g:me', JSON.stringify({fields: {'f:i:notes': {v: 'kept', rev: 1, at: 1, deleted: false}}, opened: {}, acked: {}}));
+}
 let full = false;
 let broken = false;
 let staleKey = null;
@@ -472,11 +521,30 @@ const timers = [];
 const assigned = [];
 let confirmAnswer = true;
 let seed = 0;
-const frameWindow = {postMessage: message => toFrame.push(JSON.parse(JSON.stringify(message)))};
+const portInbox = [];
+const framePorts = [];
+const frameWindow = {postMessage: (message, target, transfer) => {
+  toFrame.push(JSON.parse(JSON.stringify(message)));
+  (transfer || []).forEach(p => framePorts.push(p));
+}};
+class MessageChannel {
+  constructor() {
+    const make = () => ({onmessage: null, closed: false, other: null,
+      postMessage(m) { const to = this.other; if (this.closed || to.closed) { return; }
+        const data = JSON.parse(JSON.stringify(m)); if (to.inbox) { to.inbox.push(data); } if (to.onmessage) { to.onmessage({data}); } },
+      close() { this.closed = true; }});
+    this.port1 = make();
+    this.port2 = make();
+    this.port1.other = this.port2;
+    this.port2.other = this.port1;
+    this.port2.inbox = portInbox;
+  }
+}
 const stranger = {};
 const frameListeners = {};
 const frame = {contentWindow: frameWindow, addEventListener: (t, fn) => { frameListeners[t] = fn; }, getAttribute: () => '/p/s1/guest/frame', setAttribute: () => {}};
-const status = {textContent: ''};
+const status = {textContent: '', attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }};
+const view = () => ({state: status.attrs['data-state'] || '', visible: status.textContent !== ''});
 const stub = () => ({hidden: true, textContent: '', attrs: {}, listeners: {},
   setAttribute(k, v) { this.attrs[k] = v; }, addEventListener(t, fn) { this.listeners[t] = fn; }});
 const elsewhere = {'gr-elsewhere': stub(), 'gr-elsewhere-text': stub(), 'gr-elsewhere-open': stub(), 'gr-elsewhere-discard': stub()};
@@ -513,13 +581,18 @@ if (SCENARIO.startsWith('server_')) {
     return Promise.resolve({status: code, ok: code >= 200 && code < 300, json: () => Promise.resolve(body)});
   };
 }
-vm.runInNewContext(SOURCE, {window, document, navigator: {}, URL, TextEncoder, Date});
-const D = window.AgnesDrafts;
+vm.runInNewContext(SOURCE, {window, document, navigator: {}, URL, TextEncoder, Date, MessageChannel});
 const settle = async () => { for (let i = 0; i < 10; i++) { await new Promise(resolve => setImmediate(resolve)); } };
 const pagehide = () => (winListeners.pagehide || []).forEach(fn => fn({}));
+const D = window.AgnesDrafts;
 const fromFrame = (data, source) => (winListeners.message || []).forEach(fn => fn({source: source || frameWindow, data}));
-const hello = (nonce, extra) => fromFrame(Object.assign({type: 'draft-hello', nonce, share: 's1', version: '2', page: ''}, extra || {}));
-const nonce = () => toFrame.filter(m => m.type === 'guest-config').slice(-1)[0].nonce;
+const DOC1 = '1'.repeat(32);
+const DOC2 = '2'.repeat(32);
+const hello = extra => {
+  const before = framePorts.length;
+  fromFrame(Object.assign({type: 'draft-hello', load: LOAD, doc: DOC1, share: 's1', version: '2', page: ''}, extra || {}));
+  return framePorts.length > before ? framePorts[framePorts.length - 1] : null;
+};
 const runTimers = () => { while (timers.length) { timers.shift()(); } };
 const saved = key => JSON.parse(store.get(key || 'agnes.draft.v1:s1:2::g:me') || 'null');
 const warned = () => (winListeners.beforeunload || []).length;
@@ -527,46 +600,82 @@ const storageEvent = (key, newValue, skipLast) => (winListeners.storage || [])
   .slice(0, skipLast ? -1 : undefined).forEach(fn => fn({key, newValue}));
 
 const scenarios = {
-  async a_message_of_an_earlier_load_another_window_or_another_document_is_ignored() {
-    const first = nonce();
-    fromFrame({type: 'guest-ready'});
-    const second = nonce();
-    hello(first);
-    hello(second, {share: 's2'});
-    hello(second, {version: '3'});
-    fromFrame({type: 'draft-set', nonce: second, key: 'f:n:q#0', value: 'unbound'});
-    hello(second);
-    fromFrame({type: 'draft-set', nonce: first, key: 'f:n:q#0', value: 'stale'});
-    fromFrame({type: 'draft-set', nonce: second, key: 'f:n:q#0', value: 'forged'}, stranger);
-    fromFrame({type: 'draft-set', nonce: second, key: 'f:n:q#0', value: 'current'});
+  async a_message_of_another_window_or_document_is_ignored() {
+    const refused = [hello({load: 'e'.repeat(32)}), hello({load: undefined}), hello({share: 's2'}), hello({version: '3'})];
+    fromFrame({type: 'draft-set', key: 'f:n:q#0', value: 'unbound'});
+    const n = hello();
+    fromFrame({type: 'draft-set', key: 'f:n:q#0', value: 'window'});
+    fromFrame({type: 'draft-set', key: 'f:n:q#0', value: 'forged'}, stranger);
+    n.postMessage({type: 'draft-set', key: 'f:n:q#0', value: 'current'});
     frameListeners.load();
-    const third = nonce();
-    fromFrame({type: 'draft-set', nonce: second, key: 'f:n:q#1', value: 'previous load'});
-    fromFrame({type: 'draft-set', nonce: third, key: 'f:n:q#1', value: 'before hello'});
-    hello(third);
+    fromFrame({type: 'guest-ready'});
+    n.postMessage({type: 'draft-set', key: 'f:n:q#1', value: 'after events'});
+    const again = hello({doc: DOC2});
+    n.postMessage({type: 'draft-set', key: 'f:n:q#1', value: 'old port'});
     window.AgnesGuestDrafts.mayLeave();
-    fromFrame({type: 'draft-set', nonce: third, key: 'f:n:q#1', value: 'after leaving'});
+    again.postMessage({type: 'draft-set', key: 'f:n:q#1', value: 'after leaving'});
     runTimers();
-    const restores = toFrame.filter(m => m.type === 'draft-restore');
-    return {distinct: new Set([first, second, third]).size, fields: saved().fields, restores: restores.map(r => r.fields)};
+    return {refused, rebound: again !== null && again !== n, fields: saved().fields,
+      restores: portInbox.filter(m => m.type === 'draft-restore').map(r => r.fields),
+      windowDrafts: toFrame.filter(m => m.type !== 'guest-config' && m.type !== 'draft-bind').length};
+  },
+  async duplicate_hellos_of_one_document_keep_one_channel() {
+    const first = hello();
+    const repeated = hello();
+    fromFrame({type: 'guest-config'});
+    const badDoc = hello({doc: 'not hex'});
+    first.postMessage({type: 'draft-set', key: 'f:i:notes', value: 'one'});
+    first.postMessage({type: 'respond-opened', keys: ['f:i:notes']});
+    runTimers();
+    const afterFirst = {stored: saved().fields['f:i:notes'].v, warned: warned()};
+    const reloaded = hello({doc: DOC2});
+    first.postMessage({type: 'draft-set', key: 'f:i:notes', value: 'dead port'});
+    reloaded.postMessage({type: 'draft-set', key: 'f:i:notes', value: 'two'});
+    runTimers();
+    return {repeated, badDoc, afterFirst, reloaded: reloaded !== null, stored: saved().fields['f:i:notes'].v,
+      binds: toFrame.filter(m => m.type === 'draft-bind').map(m => m.doc)};
+  },
+  async a_replacement_after_binding_gets_no_state_and_cannot_write() {
+    const n = hello();
+    const windowBefore = toFrame.length;
+    fromFrame({type: 'guest-ready'});
+    frameListeners.load();
+    fromFrame({type: 'draft-set', key: 'f:i:notes', value: 'forged'});
+    fromFrame({type: 'draft-clear', key: 'f:i:notes'});
+    fromFrame({type: 'respond-opened', keys: ['f:i:notes']});
+    const key = 'agnes.draft.v1:s1:2::g:me';
+    store.set(key, JSON.stringify({fields: {'f:i:notes': {v: 'from tab two', rev: 1, at: 1, deleted: false}}, opened: {}, acked: {}}));
+    storageEvent(key, store.get(key));
+    runTimers();
+    n.postMessage({type: 'respond-opened', keys: ['f:i:notes']});
+    return {windowDrafts: toFrame.slice(windowBefore).filter(m => m.type !== 'guest-config').length,
+      portStates: portInbox.filter(m => m.type === 'draft-state').map(m => m.state),
+      stored: Object.fromEntries(Object.entries(saved().fields).map(([k, e]) => [k, e.v])), unsent: warned()};
+  },
+  async load_before_ready_still_restores_and_saves() {
+    frameListeners.load();
+    fromFrame({type: 'guest-ready'});
+    frameListeners.load();
+    const n = hello();
+    n.postMessage({type: 'draft-set', key: 'f:i:other', value: 'new'});
+    runTimers();
+    return {bound: !!n, restored: portInbox.filter(m => m.type === 'draft-restore').map(r => r.fields),
+      stored: Object.keys(saved().fields).sort()};
   },
   async limits_are_kept_by_the_chrome_and_shown() {
-    fromFrame({type: 'guest-ready'});
-    const n = nonce();
-    hello(n);
-    const empty = status.textContent;
-    fromFrame({type: 'draft-set', nonce: n, key: 'k0', value: 'v'});
-    const pending = status.textContent;
+    const n = hello();
+    const empty = view();
+    n.postMessage({type: 'draft-set', key: 'k0', value: 'v'});
+    const pending = view();
     runTimers();
-    const kept = status.textContent;
-    const keptClass = status.className;
-    for (let i = 1; i < 201; i++) { fromFrame({type: 'draft-set', nonce: n, key: 'k' + i, value: 'v'}); }
-    fromFrame({type: 'draft-set', nonce: n, key: 'k0', value: 'x'.repeat(32769)});
-    fromFrame({type: 'draft-set', nonce: n, key: 'k'.repeat(300), value: 'v'});
+    const kept = view();
+    for (let i = 1; i < 201; i++) { n.postMessage({type: 'draft-set', key: 'k' + i, value: 'v'}); }
+    n.postMessage({type: 'draft-set', key: 'k0', value: 'x'.repeat(32769)});
+    n.postMessage({type: 'draft-set', key: 'k'.repeat(300), value: 'v'});
     runTimers();
     const fields = saved().fields;
-    return {empty, pending, kept, keptClass, shown: status.textContent, warnClass: status.className, count: Object.keys(fields).length, k0: fields.k0.v, has200: 'k200' in fields,
-      states: toFrame.filter(m => m.type === 'draft-state').map(m => m.state)};
+    return {empty, pending, kept, shown: view(), count: Object.keys(fields).length, k0: fields.k0.v, has200: 'k200' in fields,
+      states: portInbox.filter(m => m.type === 'draft-state').map(m => m.state)};
   },
   async bytes_quota_and_a_refused_key_reach_the_status() {
     const a = D.store('agnes.draft.v1:s1:7::g:me', 'g:me');
@@ -679,29 +788,76 @@ const scenarios = {
     return {a: tabA.values().q, b: tabB.values().q, stored: saved(key).fields.q.v};
   },
   async leaving_right_after_typing_into_refused_storage_warns_honestly() {
-    fromFrame({type: 'guest-ready'});
-    const n = nonce();
-    hello(n);
+    const n = hello();
     broken = true;
-    fromFrame({type: 'draft-set', nonce: n, key: 'f:i:notes', value: 'typed'});
-    const before = status.textContent;
+    n.postMessage({type: 'draft-set', key: 'f:i:notes', value: 'typed'});
+    const before = view();
     confirmAnswer = false;
     fromFrame({type: 'guest-open', path: '/p/s1/v/1'});
     broken = false;
-    return {before, prompt: prompts.slice(-1)[0], shown: status.textContent, warnClass: status.className, stayed: assigned.length};
+    return {before, unkeptPrompt: prompts.slice(-1)[0] === D.PROMPTS.unkept, shown: view(), stayed: assigned.length};
+  },
+  async an_oversized_first_answer_still_counts_as_unsent() {
+    const n = hello();
+    n.postMessage({type: 'draft-set', key: 'f:i:notes', value: 'x'.repeat(32769)});
+    const guarded = warned();
+    confirmAnswer = false;
+    fromFrame({type: 'guest-open', path: '/p/s1/v/1'});
+    const unkeptPrompt = prompts.slice(-1)[0] === D.PROMPTS.unkept;
+    const state = view().state;
+    n.postMessage({type: 'respond-opened', keys: ['f:i:notes']});
+    runTimers();
+    return {guarded, unkeptPrompt, stayed: assigned.length, state, afterSend: warned()};
+  },
+  async sign_out_asks_when_another_page_of_this_reader_has_unsent_answers() {
+    const older = 'agnes.draft.v1:s1:1::g:me';
+    store.set(older, JSON.stringify({fields: {q: {v: 'old', rev: 1, at: 1, deleted: false}}, opened: {}, acked: {}}));
+    hello();
+    const form = {hasAttribute: a => a === 'data-guest-signout', getAttribute: () => 'g:me'};
+    let prevented = false;
+    confirmAnswer = false;
+    rootListeners.submit.forEach(fn => fn({target: form, preventDefault: () => { prevented = true; }}));
+    const asked = prompts.slice(-1)[0] === D.PROMPTS.signOut;
+    const keptOlder = store.has(older);
+    const reviewProceeds = D.confirmSignOut('g:me', null);
+    const quietOther = D.confirmSignOut('g:other', null);
+    confirmAnswer = true;
+    let preventedAgain = false;
+    rootListeners.submit.forEach(fn => fn({target: form, preventDefault: () => { preventedAgain = true; }}));
+    return {prevented, asked, keptOlder, reviewProceeds, quietOther, preventedAgain, wiped: !store.has(older)};
+  },
+  async a_replacement_document_without_the_token_gets_nothing() {
+    const n = hello();
+    n.postMessage({type: 'draft-set', key: 'f:i:notes', value: 'mine'});
+    runTimers();
+    const before = portInbox.filter(m => m.type === 'draft-restore').length;
+    fromFrame({type: 'guest-ready'});
+    frameListeners.load();
+    const replaced = [hello({load: undefined}), hello({load: ''}), hello({load: 'e'.repeat(32)})];
+    fromFrame({type: 'draft-set', key: 'f:i:notes', value: 'forged'});
+    runTimers();
+    return {replaced, restored: portInbox.filter(m => m.type === 'draft-restore').length - before,
+      stored: saved().fields['f:i:notes'].v};
+  },
+  async self_navigation_before_the_first_load_gets_nothing() {
+    fromFrame({type: 'guest-ready'});
+    frameListeners.load();
+    const replaced = hello({load: undefined});
+    fromFrame({type: 'draft-set', key: 'f:i:notes', value: 'forged'});
+    runTimers();
+    return {replaced, restores: portInbox.filter(m => m.type === 'draft-restore').length,
+      configNonce: toFrame.filter(m => m.type === 'guest-config').some(m => 'nonce' in m), stored: saved().fields['f:i:notes'].v};
   },
   async the_leave_prompt_does_not_claim_unkept_answers_stay() {
-    fromFrame({type: 'guest-ready'});
-    const n = nonce();
-    hello(n);
+    const n = hello();
     broken = true;
-    fromFrame({type: 'draft-set', nonce: n, key: 'f:i:notes', value: 'typed'});
+    n.postMessage({type: 'draft-set', key: 'f:i:notes', value: 'typed'});
     runTimers();
-    const shown = status.textContent;
+    const shown = view();
     confirmAnswer = false;
     fromFrame({type: 'guest-open', path: '/p/s1/v/1'});
     broken = false;
-    return {shown, prompt: prompts.slice(-1)[0], stayed: assigned.length};
+    return {shown, unkeptPrompt: prompts.slice(-1)[0] === D.PROMPTS.unkept, stayed: assigned.length};
   },
   async a_stale_tab_stops_after_sign_out_elsewhere() {
     const key = 'agnes.draft.v1:s1:4::g:me';
@@ -716,16 +872,14 @@ const scenarios = {
     listening.flush();
     missed.flush();
     const other = D.store('agnes.draft.v1:s1:2::g:other', 'g:other');
-    return {gone: listening.gone(), refused, missedGone: missed.gone(), chromeGone: status.textContent,
+    return {gone: listening.gone(), refused, missedGone: missed.gone(), chromeGone: !view().visible,
       keys: Array.from(store.keys()).sort(), otherAlive: !other.gone()};
   },
   async server_sync_merges_and_sends_only_unacked_on_leave() {
     await settle();
-    fromFrame({type: 'guest-ready'});
-    const n = nonce();
-    hello(n);
-    const restored = toFrame.filter(m => m.type === 'draft-restore').map(m => m.fields);
-    fromFrame({type: 'draft-set', nonce: n, key: 'g', value: 'typed here'});
+    const n = hello();
+    const restored = portInbox.filter(m => m.type === 'draft-restore').map(m => m.fields);
+    n.postMessage({type: 'draft-set', key: 'g', value: 'typed here'});
     runTimers();
     server.put = {acked: {g: 1}, conflicts: {f: {v: 'newer elsewhere', rev: 7, at: 2, deleted: false}}};
     intervals[0]();
@@ -734,10 +888,10 @@ const scenarios = {
     const shown = status.textContent;
     intervals[0]();
     await settle();
-    fromFrame({type: 'draft-set', nonce: n, key: 'k', value: 'short'});
+    n.postMessage({type: 'draft-set', key: 'k', value: 'short'});
     pagehide();
-    fromFrame({type: 'draft-set', nonce: n, key: 'h1', value: 'x'.repeat(30000)});
-    fromFrame({type: 'draft-set', nonce: n, key: 'h2', value: 'y'.repeat(30000)});
+    n.postMessage({type: 'draft-set', key: 'h1', value: 'x'.repeat(30000)});
+    n.postMessage({type: 'draft-set', key: 'h2', value: 'y'.repeat(30000)});
     pagehide();
     const puts = fetches.filter(f => f.method === 'PUT');
     const box = elsewhere['gr-elsewhere'];
@@ -748,16 +902,14 @@ const scenarios = {
   },
   async server_a_refused_draft_call_wipes_this_readers_answers() {
     await settle();
-    fromFrame({type: 'guest-ready'});
-    const n = nonce();
-    hello(n);
-    fromFrame({type: 'draft-set', nonce: n, key: 'f', value: 'typed'});
+    const n = hello();
+    n.postMessage({type: 'draft-set', key: 'f', value: 'typed'});
     runTimers();
     const before = Object.keys(saved().fields);
     server.status.PUT = 403;
     intervals[0]();
     await settle();
-    fromFrame({type: 'draft-set', nonce: n, key: 'f', value: 'after'});
+    n.postMessage({type: 'draft-set', key: 'f', value: 'after'});
     runTimers();
     intervals[0]();
     await settle();
@@ -765,29 +917,28 @@ const scenarios = {
       puts: fetches.filter(f => f.method === 'PUT').length};
   },
   async leaving_warns_only_while_text_is_unsent_and_sign_out_wipes_this_reader() {
-    fromFrame({type: 'guest-ready'});
-    const n = nonce();
-    hello(n);
+    const n = hello();
     const idle = warned();
-    fromFrame({type: 'draft-set', nonce: n, key: 'f:i:notes', value: 'typed'});
+    n.postMessage({type: 'draft-set', key: 'f:i:notes', value: 'typed'});
     const typing = warned();
     runTimers();
-    const shown = status.textContent;
+    const shown = view();
     confirmAnswer = false;
     fromFrame({type: 'guest-open', path: '/p/s1/v/1'});
+    const keptPrompt = prompts.slice(-1)[0] === D.PROMPTS.kept;
     const stayed = assigned.length;
-    fromFrame({type: 'respond-opened', nonce: n});
+    n.postMessage({type: 'respond-opened'});
     const unnamed = warned();
-    fromFrame({type: 'respond-opened', nonce: n, keys: ['f:i:notes']});
+    n.postMessage({type: 'respond-opened', keys: ['f:i:notes']});
     const handed = warned();
-    fromFrame({type: 'draft-set', nonce: n, key: 'f:i:notes', value: 'typed more'});
+    n.postMessage({type: 'draft-set', key: 'f:i:notes', value: 'typed more'});
     runTimers();
     const form = {hasAttribute: a => a === 'data-guest-signout', getAttribute: () => 'g:me'};
     let prevented = false;
     confirmAnswer = true;
     rootListeners.submit.forEach(fn => fn({target: form, preventDefault: () => { prevented = true; }}));
     runTimers();
-    return {idle, typing, shown, stayed, unnamed, handed, prevented, keys: Array.from(store.keys())};
+    return {idle, typing, shown, keptPrompt, stayed, unnamed, handed, prevented, keys: Array.from(store.keys())};
   },
 };
 scenarios[SCENARIO]().then(r => console.log(JSON.stringify(r)), e => { console.error(e); process.exit(1); });
@@ -815,13 +966,15 @@ def _chrome(scenario: str):
 
 def test_drafts_serialize_each_kind_of_field_and_skip_secret_ones():
     result = _draft_helper("serializes_each_kind")
-    assert result["hello"] == {"type": "draft-hello", "share": "sh1", "version": "3", "page": "", "nonce": "a" * 32}
+    assert result["hello"] == {"type": "draft-hello", "load": "c" * 32, "share": "sh1", "version": "3", "page": ""}
+    assert result["doc"] is True
+    assert result["sameDoc"] is True
     assert result["sets"] == {
         "f:n:q#0": "a",
         "f:n:q#1": "b",
         "f:i:notes": "line",
         "f:n:agree#0": "true",
-        "f:n:color": "blue",
+        "f:n:color": "=blue",
         "f:n:tags#0": '["x","z"]',
         "f:p:body:0/div:0": "<b>hi</b>",
         "f:a:email": "me@example.org",
@@ -844,14 +997,30 @@ def test_a_restore_fills_only_untouched_fields_once_as_text_and_sends_nothing_ba
     assert result["authorSaw"] is True
 
 
-def test_the_document_ignores_a_stale_nonce_and_other_senders_and_replays_on_a_new_load():
-    result = _draft_helper("ignores_a_stale_nonce_and_any_other_sender")
-    assert result["noNonce"] == 0
-    assert result["afterStale"] == ""
+def test_the_document_binds_only_its_parents_first_port_and_replays_over_it():
+    result = _draft_helper("binds_only_a_port_its_parent_sends")
+    assert result["unbound"] == 0
+    assert result["afterRefused"] == ""
     assert result["q0"] == "current"
     assert result["replayed"] == {"f:i:notes": "typed"}
-    assert result["hellos"] == ["a" * 32, "b" * 32]
+    assert result["otherPorts"] == 0
+    assert result["windowDrafts"] == 0
+    assert result["hellos"] == ["c" * 32, "c" * 32]
     assert result["code"] == "invalid_value"
+
+
+@pytest.mark.parametrize(
+    ("scenario", "expected"),
+    [
+        ("no_load_token_no_drafts", {"posted": 0}),
+        ("radios_group_per_form", {"f:n:pick@0": "=y", "f:n:pick@1": "=x"}),
+        ("an_empty_valued_radio_is_not_no_selection", {"stored": "=", "quiet": True, "loud": False}),
+        ("fields_inside_a_shadow_root_are_not_captured", {"f:n:outside#0": "y"}),
+    ],
+    ids=["no_load_token", "radios_per_form", "empty_valued_radio", "shadow_root"],
+)
+def test_the_document_keeps_answers_by_field_rules(scenario, expected):
+    assert _draft_helper(scenario) == expected
 
 
 def test_the_document_counts_value_limits_in_utf8_bytes():
@@ -859,10 +1028,6 @@ def test_the_document_counts_value_limits_in_utf8_bytes():
     assert result["skipped"] == ["f:i:notes"]
     assert result["kept"] == 10000
     assert result["code"] == "too_large"
-
-
-def test_radio_groups_are_one_field_per_form_and_name():
-    assert _draft_helper("radios_group_per_form") == {"f:n:pick@0": "y", "f:n:pick@1": "x"}
 
 
 def test_a_restored_field_the_document_re_renders_is_filled_in_its_new_element():
@@ -894,22 +1059,49 @@ def test_only_a_bridged_form_submit_marks_that_forms_fields_as_sent():
     assert result["opened"] == [["f:n:q#0"]]
 
 
-def test_the_chrome_binds_a_load_only_to_its_own_document_and_current_nonce():
-    result = _chrome("a_message_of_an_earlier_load_another_window_or_another_document_is_ignored")
-    assert result["distinct"] == 3
-    assert {key: entry["v"] for key, entry in result["fields"].items()} == {"f:n:q#0": "current"}
-    assert result["fields"]["f:n:q#0"]["rev"] == 1
-    assert result["restores"] == [{}, {"f:n:q#0": "current"}]
+def test_the_chrome_binds_a_load_only_to_its_own_token_and_document_over_a_port():
+    result = _chrome("a_message_of_another_window_or_document_is_ignored")
+    assert result["refused"] == [None, None, None, None]
+    assert result["rebound"] is True
+    assert {key: entry["v"] for key, entry in result["fields"].items()} == {
+        "f:n:q#0": "current",
+        "f:n:q#1": "after events",
+    }
+    assert result["restores"] == [{}, {"f:n:q#0": "current", "f:n:q#1": "after events"}]
+    assert result["windowDrafts"] == 0
+
+
+def test_repeated_hellos_of_one_document_keep_one_channel_and_a_reload_rebinds():
+    result = _chrome("duplicate_hellos_of_one_document_keep_one_channel")
+    assert result["repeated"] is None
+    assert result["badDoc"] is None
+    assert result["afterFirst"] == {"stored": "one", "warned": 0}
+    assert result["reloaded"] is True
+    assert result["stored"] == "two"
+    assert result["binds"] == ["1" * 32, "2" * 32]
+
+
+def test_a_replacement_document_after_binding_gets_no_state_and_cannot_write():
+    result = _chrome("a_replacement_after_binding_gets_no_state_and_cannot_write")
+    assert result["windowDrafts"] == 0
+    assert result["portStates"] == ["kept"]
+    assert result["stored"] == {"f:i:notes": "from tab two"}
+    assert result["unsent"] == 0
+
+
+def test_a_load_event_before_the_ready_message_still_restores_and_saves():
+    result = _chrome("load_before_ready_still_restores_and_saves")
+    assert result["bound"] is True
+    assert result["restored"] == [{"f:i:notes": "kept"}]
+    assert result["stored"] == ["f:i:notes", "f:i:other"]
 
 
 def test_the_chrome_keeps_the_field_count_value_and_key_limits_and_says_so():
     result = _chrome("limits_are_kept_by_the_chrome_and_shown")
-    assert result["empty"] == ""
-    assert result["pending"] == ""
-    assert result["kept"] == "Answers kept on this device"
-    assert result["keptClass"] == "gr-draft"
-    assert result["shown"] == "Answers not kept on this device: too much text"
-    assert result["warnClass"] == "gr-draft gr-draft--warn"
+    assert result["empty"] == {"state": "", "visible": False}
+    assert result["pending"] == {"state": "", "visible": False}
+    assert result["kept"] == {"state": "kept", "visible": True}
+    assert result["shown"] == {"state": "full", "visible": True}
     assert result["count"] == 200
     assert result["k0"] == "v"
     assert result["has200"] is False
@@ -959,19 +1151,42 @@ def test_equal_revisions_and_times_converge_on_one_value_in_every_tab():
 
 def test_leaving_right_after_typing_flushes_first_and_never_promises_unkept_answers():
     result = _chrome("leaving_right_after_typing_into_refused_storage_warns_honestly")
-    assert result["before"] == ""
-    assert "could not keep all of them" in result["prompt"]
-    assert "stay on this device" not in result["prompt"]
-    assert result["shown"] == "Answers not kept on this device: this browser does not allow it"
-    assert result["warnClass"] == "gr-draft gr-draft--warn"
+    assert result["before"] == {"state": "", "visible": False}
+    assert result["unkeptPrompt"] is True
+    assert result["shown"] == {"state": "blocked", "visible": True}
     assert result["stayed"] == 0
+
+
+def test_an_answer_refused_on_its_first_paste_still_guards_leaving():
+    result = _chrome("an_oversized_first_answer_still_counts_as_unsent")
+    assert result == {"guarded": 1, "unkeptPrompt": True, "stayed": 0, "state": "full", "afterSend": 0}
+
+
+def test_sign_out_asks_first_when_any_stored_page_of_the_reader_is_unsent():
+    result = _chrome("sign_out_asks_when_another_page_of_this_reader_has_unsent_answers")
+    assert result["prevented"] is True
+    assert result["asked"] is True
+    assert result["keptOlder"] is True
+    assert result["reviewProceeds"] is False
+    assert result["quietOther"] is True
+    assert result["preventedAgain"] is False
+    assert result["wiped"] is True
+
+
+def test_a_replacement_document_without_the_load_token_gets_no_answers():
+    result = _chrome("a_replacement_document_without_the_token_gets_nothing")
+    assert result == {"replaced": [None, None, None], "restored": 0, "stored": "mine"}
+
+
+def test_a_document_that_navigates_itself_before_its_first_load_gets_nothing():
+    result = _chrome("self_navigation_before_the_first_load_gets_nothing")
+    assert result == {"replaced": None, "restores": 0, "configNonce": False, "stored": "kept"}
 
 
 def test_the_leave_prompt_does_not_claim_answers_stay_when_they_were_not_kept():
     result = _chrome("the_leave_prompt_does_not_claim_unkept_answers_stay")
-    assert result["shown"] == "Answers not kept on this device: this browser does not allow it"
-    assert "could not keep all of them" in result["prompt"]
-    assert "stay on this device" not in result["prompt"]
+    assert result["shown"] == {"state": "blocked", "visible": True}
+    assert result["unkeptPrompt"] is True
     assert result["stayed"] == 0
 
 
@@ -980,7 +1195,7 @@ def test_a_stale_tab_drops_its_answers_after_a_sign_out_in_another_tab():
     assert result["gone"] is True
     assert result["refused"] == "refused"
     assert result["missedGone"] is True
-    assert result["chromeGone"] == ""
+    assert result["chromeGone"] is True
     assert result["keys"] == ["agnes.draft.signout.v1:g:me", "agnes.draft.v1:s1:2::g:other"]
     assert result["otherAlive"] is True
 
@@ -989,7 +1204,8 @@ def test_the_leave_warning_follows_unsent_text_and_sign_out_wipes_only_this_read
     result = _chrome("leaving_warns_only_while_text_is_unsent_and_sign_out_wipes_this_reader")
     assert result["idle"] == 0
     assert result["typing"] == 1
-    assert result["shown"] == "Answers kept on this device"
+    assert result["shown"] == {"state": "kept", "visible": True}
+    assert result["keptPrompt"] is True
     assert result["stayed"] == 0
     assert result["unnamed"] == 1
     assert result["handed"] == 0

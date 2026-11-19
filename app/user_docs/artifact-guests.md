@@ -128,6 +128,19 @@ and **Discard them** to remove them. When all of a guest's unsent answers are
 on one older version, opening the artifact's link brings them back to that
 version, and the bar says that a newer version exists.
 
+## When a newer version is published
+
+While a guest reads the latest version of the artifact's main page, the page
+says "A newer version is available · Switch" when someone publishes a new
+one. The page never changes on its own: the guest keeps reading the version
+they have open, and **Switch** opens the newest version. The notice is not
+shown on the artifact's other pages or while reading an older version.
+
+If the guest's access ends while the page is open (they are removed or signed
+out, the session or the invitation ends, or guests are turned off), the
+notice disappears and **Switch** goes away with it. The page notices within
+about 30 seconds, and at once when the session ends.
+
 ## What a guest cannot do
 
 - Mention people, or search for people to mention.

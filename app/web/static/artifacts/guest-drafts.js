@@ -8,6 +8,11 @@
   var TOTAL_BYTES = 262144;
   var RECORD_BYTES = 393216;
   var SAVE_MS = 300;
+  var PROMPTS = {
+    kept: "You have answers you have not sent. They stay on this device, and nobody else sees them. Leave this page?",
+    unkept: "You have answers you have not sent, and this browser could not keep all of them. Leave this page?",
+    signOut: "Signing out removes the answers you have not sent from this device. Sign out?"
+  };
 
   function storage() {
     try { return window.localStorage || null; } catch (e) { return null; }
@@ -336,7 +341,9 @@
       },
       markOpened: function (keys) {
         (Array.isArray(keys) ? keys : []).slice(0, FIELDS).forEach(function (key) {
-          if (typeof key === "string" && record.fields[key]) { record.opened[key] = record.fields[key].rev; }
+          if (typeof key !== "string") { return; }
+          delete failed[key];
+          if (record.fields[key]) { record.opened[key] = record.fields[key].rev; }
         });
         schedule();
       },
@@ -346,10 +353,7 @@
         });
       },
       unsent: function () {
-        return Object.keys(record.fields).some(function (key) {
-          var entry = record.fields[key];
-          return !entry.deleted && entry.v !== "" && entry.rev > (record.opened[key] || 0);
-        });
+        return Object.keys(failed).length > 0 || unsentIn(record);
       },
       status: function () {
         if (blocked) { return this.kept() ? "blocked" : ""; }
@@ -368,20 +372,51 @@
     };
   }
 
+  function unsentIn(record) {
+    return Object.keys(record.fields).some(function (key) {
+      var entry = record.fields[key];
+      return !entry.deleted && entry.v !== "" && entry.rev > (record.opened[key] || 0);
+    });
+  }
+
+  function readerKeys(place, reader) {
+    var keys = [];
+    for (var i = place.length - 1; i >= 0; i--) {
+      var key = place.key(i);
+      if (key && key.indexOf(PREFIX) === 0 && key.slice(-(reader.length + 1)) === ":" + reader) { keys.push(key); }
+    }
+    return keys;
+  }
+
+  function unsentFor(reader) {
+    var place = storage();
+    if (!place || !reader) { return false; }
+    try {
+      return readerKeys(place, reader).some(function (key) { return unsentIn(parse(place.getItem(key))); });
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function confirmSignOut(reader, current) {
+    if (!(current && current.unsent()) && !unsentFor(reader)) { return true; }
+    return window.confirm(PROMPTS.signOut);
+  }
+
   function wipe(reader) {
     var place = storage();
     if (!place || !reader) { return; }
     try {
-      for (var i = place.length - 1; i >= 0; i--) {
-        var key = place.key(i);
-        if (key && key.indexOf(PREFIX) === 0 && key.slice(-(reader.length + 1)) === ":" + reader) { place.removeItem(key); }
-      }
+      readerKeys(place, reader).forEach(function (key) { place.removeItem(key); });
       place.setItem(SIGNOUT + reader, String(Date.now()));
     } catch (e) { return; }
   }
 
   window.AgnesDrafts = {
     PREFIX: PREFIX,
+    PROMPTS: PROMPTS,
+    unsentFor: unsentFor,
+    confirmSignOut: confirmSignOut,
     FIELDS: FIELDS,
     VALUE_BYTES: VALUE_BYTES,
     store: store,

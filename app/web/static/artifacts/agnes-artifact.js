@@ -84,11 +84,11 @@
   var DRAFT_MAX_KEY = 200;
   var DRAFT_MAX_VALUE = 32768;
   var DRAFT_SKIP_TYPES = /^(password|file|hidden|submit|button|reset|image)$/;
-  var DRAFT_NONCE = /^[0-9a-f]{32}$/;
+  var DRAFT_TOKEN = /^[0-9a-f]{32}$/;
   var DRAFT_RESTORE_MS = 5000;
   var DRAFT_RESTORE_WRITES = 5;
   var drafts = {
-    nonce: "", restored: false, restoring: false, touched: {}, latest: {},
+    port: null, doc: "", restored: false, restoring: false, touched: {}, latest: {},
     custom: {}, customSet: {}, pending: {}, written: {}, writes: {}, observer: null, scheduled: false,
     state: "", submitKeys: null
   };
@@ -865,7 +865,7 @@
     try {
       var novalidate = Element.prototype.hasAttribute.call(form, "novalidate") || submitter.formNoValidate;
       if (!novalidate && !HTMLFormElement.prototype.reportValidity.call(form)) { return; }
-      drafts.submitKeys = drafts.nonce ? formDraftKeys(form) : null;
+      drafts.submitKeys = drafts.port ? formDraftKeys(form) : null;
       EventTarget.prototype.dispatchEvent.call(form, submitEvent(submitter));
     } finally {
       drafts.submitKeys = null;
@@ -912,9 +912,7 @@
   if (formResponses && typeof window.addEventListener === "function") { bridgeFormSubmission(); }
 
   function draftPost(message) {
-    if (!drafts.nonce || !window.parent || window.parent === window) { return; }
-    message.nonce = drafts.nonce;
-    window.parent.postMessage(message, "*");
+    if (drafts.port) { drafts.port.postMessage(message); }
   }
 
   function draftSend(key, value) {
@@ -1023,7 +1021,7 @@
       if (isRadio(el)) {
         var group = radioGroup(el);
         for (var j = 0; j < group.length; j++) {
-          if (group[j].checked) { return String(group[j].value); }
+          if (group[j].checked) { return "=" + String(group[j].value); }
         }
         return "";
       }
@@ -1051,7 +1049,7 @@
     } else if (isRadio(el)) {
       var group = radioGroup(el);
       for (var j = 0; j < group.length; j++) {
-        group[j].checked = value !== "" && String(group[j].value) === value;
+        group[j].checked = "=" + String(group[j].value) === value;
         if (group[j].checked) { target = group[j]; }
       }
     } else if (isFormControl(el)) {
@@ -1078,7 +1076,7 @@
     }
     if (el.tagName === "SELECT") { return value === "" || hasOption(el, value); }
     if (isRadio(el) && el.getAttribute("name")) {
-      return value === "" || radioGroup(el).some(function (radio) { return String(radio.value) === value; });
+      return value === "" || radioGroup(el).some(function (radio) { return "=" + String(radio.value) === value; });
     }
     return true;
   }
@@ -1156,9 +1154,8 @@
 
   function draftCapture(event) {
     if (drafts.restoring) { return; }
-    var path = typeof event.composedPath === "function" ? event.composedPath() : null;
-    var el = draftControl(path && path.length ? path[0] : event.target);
-    if (!el) { return; }
+    var el = draftControl(event.target);
+    if (!el || (typeof el.getRootNode === "function" && el.getRootNode() !== document)) { return; }
     var key = draftKey(el);
     drafts.touched[key] = true;
     draftSend(key, draftRead(el));
@@ -1173,20 +1170,37 @@
     }
   }
 
-  function draftReplay() {
-    draftPost({
+  function draftDocument() {
+    var bytes = new Uint8Array(16);
+    if (window.crypto && typeof window.crypto.getRandomValues === "function") {
+      window.crypto.getRandomValues(bytes);
+    } else {
+      for (var i = 0; i < bytes.length; i++) { bytes[i] = Math.floor(Math.random() * 256); }
+    }
+    return Array.prototype.map.call(bytes, function (b) { return (b < 16 ? "0" : "") + b.toString(16); }).join("");
+  }
+
+  function draftHello(load) {
+    if (!window.parent || window.parent === window) { return; }
+    if (!drafts.doc) { drafts.doc = draftDocument(); }
+    window.parent.postMessage({
       type: "draft-hello",
+      load: load,
+      doc: drafts.doc,
       share: share,
       version: script.getAttribute("data-version") || "",
       page: script.getAttribute("data-page") || ""
-    });
+    }, "*");
+  }
+
+  function draftReplay() {
     Object.keys(drafts.latest).forEach(function (key) {
       var value = drafts.latest[key];
       if (value === null) { draftPost({ type: "draft-clear", key: key }); } else { draftPost({ type: "draft-set", key: key, value: value }); }
     });
   }
 
-  function captureDrafts() {
+  function captureDrafts(load) {
     var origin = window.location ? window.location.protocol + "//" + window.location.host : "";
     document.addEventListener("input", draftCapture, true);
     document.addEventListener("change", draftCapture, true);
@@ -1194,24 +1208,33 @@
     window.addEventListener("message", function (event) {
       if (!window.parent || window.parent === window || event.source !== window.parent || event.origin !== origin) { return; }
       var data = event.data;
-      if (!data || typeof data !== "object" || typeof data.nonce !== "string") { return; }
+      if (!data || typeof data !== "object") { return; }
       if (data.type === "guest-config") {
-        if (!DRAFT_NONCE.test(data.nonce) || data.nonce === drafts.nonce) { return; }
-        drafts.nonce = data.nonce;
+        if (!drafts.port) { draftHello(load); }
+      } else if (data.type === "draft-bind" && !drafts.port && drafts.doc && data.doc === drafts.doc &&
+          event.ports && event.ports[0]) {
+        drafts.port = event.ports[0];
+        drafts.port.onmessage = draftPortMessage;
         draftReplay();
-        return;
-      }
-      if (!drafts.nonce || data.nonce !== drafts.nonce) { return; }
-      if (data.type === "draft-restore" && data.fields && typeof data.fields === "object") {
-        draftRestore(data.fields);
-      } else if (data.type === "draft-state" && typeof data.state === "string") {
-        drafts.state = data.state;
       }
     });
   }
 
-  if (formResponses && typeof window.addEventListener === "function" && typeof document.addEventListener === "function") {
-    captureDrafts();
+  function draftPortMessage(event) {
+    var data = event && event.data;
+    if (!data || typeof data !== "object") { return; }
+    if (data.type === "draft-restore" && data.fields && typeof data.fields === "object") {
+      draftRestore(data.fields);
+    } else if (data.type === "draft-state" && typeof data.state === "string") {
+      drafts.state = data.state;
+    }
+  }
+
+  var draftLoad = script.getAttribute("data-draft-load") || "";
+  if (formResponses && DRAFT_TOKEN.test(draftLoad) && typeof window.addEventListener === "function" &&
+      typeof document.addEventListener === "function") {
+    captureDrafts(draftLoad);
+    draftHello(draftLoad);
   }
   if (hasData) {
     scheduleRenewal(script.getAttribute("data-token-ttl"));
