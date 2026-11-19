@@ -25,6 +25,7 @@ from src.artifacts.text_scan import SEPARATOR
 
 SWITCH = "artifact_content_and_design_separation"
 PREFIX = "txt:"
+TARGETS = ("version", "working_copy")
 MAX_KEY_CHARS = 200
 MAX_OUTLINE_LIMIT = 500
 NOTICE = (
@@ -413,10 +414,15 @@ class ArtifactEditor:
         from_version: Any = None,
         note: Any = None,
         take: Any = None,
+        to: Any = "version",
+        chat_session_id: str | None = None,
+        turn_id: str | None = None,
     ) -> dict:
         from src.artifacts.composed_edit import validate_take
 
         require_enabled()
+        if to not in TARGETS:
+            raise _invalid(f"to must be one of {', '.join(TARGETS)}")
         clean_take = validate_take(take)
         clean, raw_key, clean_note, base, source = validate(
             ops, idempotency_key, note, base_version, from_version, allow_empty=clean_take is not None
@@ -424,6 +430,10 @@ class ArtifactEditor:
         artifact = self._target(actor, artifact_id)
         digest = request_digest(clean, base, source, clean_note, clean_take)
         key = key_digest(self.artifacts._actor_key(actor), self.artifacts._agent_id(actor), artifact_id, raw_key)
+        if to == "working_copy":
+            return self._edit_working_copy(
+                actor, artifact_id, base, source, clean, clean_take, key, digest, chat_session_id, turn_id
+            )
         replayed = self._replay(artifact_id, key, digest)
         if replayed is not None:
             return replayed
@@ -440,6 +450,35 @@ class ArtifactEditor:
         except Exception:
             self._settle(token)
             raise
+
+    def _edit_working_copy(
+        self,
+        actor: Any,
+        artifact_id: str,
+        base: int,
+        source: int,
+        ops: list[dict[str, Any]],
+        take: dict[str, int] | None,
+        key: str,
+        digest: str,
+        chat_session_id: str | None,
+        turn_id: str | None,
+    ) -> dict:
+        from src.artifacts.html_working_copies import HtmlWorkingCopies, require_enabled as require_working_copies
+
+        require_working_copies()
+        if take is not None or source != base:
+            raise _invalid("A working copy is edited from its own current content; take and from_version do not apply")
+        return HtmlWorkingCopies(self.artifacts).apply(
+            actor=actor,
+            artifact_id=artifact_id,
+            base_version=base,
+            ops=ops,
+            key_sha256=key,
+            request_sha256=digest,
+            chat_session_id=chat_session_id,
+            turn_id=turn_id,
+        )
 
     def _settle(self, token: str) -> None:
         row = self.artifacts.repo.find_version_by_publish_token(token)

@@ -99,6 +99,7 @@ import { useRailHold } from '../agents-list/useRailHold'
 import { offerItems } from './offer'
 import type { NoteItem } from '../../patterns'
 import { ReadingNow, cursorItems, usePresence } from './presence'
+import { AGNES_PANEL, useAgnesPanel, type AgnesPassage } from './agnesPanel'
 
 const RAIL_HOLD_QUERY = '(max-width: 1599px)'
 
@@ -629,6 +630,21 @@ export function useArtifactViewer(
 
   const showingRow = versionRows?.find((v) => v.number === showing)
   const manage = at(viewer?.level, 'manage')
+  const [agnesPassage, setAgnesPassage] = useState<AgnesPassage | null>(null)
+  const clearAgnesPassage = useCallback(() => setAgnesPassage(null), [])
+  const agnes = useAgnesPanel(api, {
+    id,
+    on: bootstrap.switches?.artifact_agnes_panel === true && !!viewer?.ask_url && !trashed,
+    active: panel === AGNES_PANEL,
+    brand,
+    ideas: data?.chat_suggested_questions ?? [],
+    version: showing,
+    canEdit: manage,
+    passage: agnesPassage,
+    onClearPassage: clearAgnesPassage,
+  })
+  const agnesOnRef = useRef(agnes.on)
+  agnesOnRef.current = agnes.on
   const hides = readerHides(data, viewer?.level)
   const presentable = head !== null && data?.presentation !== 'off' && !hides.has('present')
   const autoPresent = useRef<{ slide: number | null } | null>(null)
@@ -821,6 +837,7 @@ export function useArtifactViewer(
   useEffect(() => {
     setPassage(null)
     setOffer(null)
+    setAgnesPassage(null)
   }, [showing, setPassage, setOffer])
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
@@ -856,14 +873,20 @@ export function useArtifactViewer(
         })
         setPanel('comments')
       } else if (msg.type === 'pub-select') {
-        if (msg.pending === true || panelNow.current !== 'comments') return
+        if (msg.pending === true) return
         const exact = typeof msg.exact === 'string' ? msg.exact.trim() : ''
-        if (!exact || exact.length > 2000 || mayComment.current !== true) return
-        selectPassage.current({
+        if (!exact || exact.length > 2000) return
+        const selected = {
           exact,
           prefix: typeof msg.prefix === 'string' ? msg.prefix.slice(-64) : '',
           suffix: typeof msg.suffix === 'string' ? msg.suffix.slice(0, 64) : '',
-        })
+        }
+        if (panelNow.current === AGNES_PANEL) {
+          if (agnesOnRef.current && msg.page == null) setAgnesPassage(selected)
+          return
+        }
+        if (panelNow.current !== 'comments' || mayComment.current !== true) return
+        selectPassage.current(selected)
       } else if (msg.type === 'pub-passage-link') {
         const target = passageRef.current
         const url = target && passageLink(target.url, target.version, target.page, msg.fragment)
@@ -1300,6 +1323,7 @@ export function useArtifactViewer(
         />
       ),
     },
+    ...(agnes.panel ? [agnes.panel] : []),
   ]
 
   const page: ArtifactViewerState['page'] = {
@@ -1403,18 +1427,27 @@ export function useArtifactViewer(
       ),
       titleMenu: true,
       secondaryAction: <ReadingNow presence={presence} />,
-      assistant:
-        a.viewer?.ask_url && !trashed ? (
-          <AskAgnesButton
-            look="pill"
-            href={
-              showing !== null && showing !== head
-                ? `${a.viewer.ask_url}?v=${showing}`
-                : a.viewer.ask_url
-            }
-            label={`Ask ${brand}`}
-          />
-        ) : undefined,
+      assistant: agnes.on ? (
+        <AskAgnesButton
+          look="pill"
+          label={`Ask ${brand}`}
+          onClick={() => {
+            if (narrow) setPhoneContents(false)
+            setPanel(AGNES_PANEL)
+            agnes.focus()
+          }}
+        />
+      ) : a.viewer?.ask_url && !trashed ? (
+        <AskAgnesButton
+          look="pill"
+          href={
+            showing !== null && showing !== head
+              ? `${a.viewer.ask_url}?v=${showing}`
+              : a.viewer.ask_url
+          }
+          label={`Ask ${brand}`}
+        />
+      ) : undefined,
       tools: trashed ? undefined : (
         <>
           {a.viewer?.edit && (

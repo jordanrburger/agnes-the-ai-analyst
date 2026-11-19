@@ -292,6 +292,29 @@ class ComposedEdit:
             out[role] = loaded
         return out
 
+    def plan(
+        self,
+        artifact_id: str,
+        title: str,
+        source: Loaded,
+        ops: list[dict[str, Any]],
+        take: dict[str, int] | None,
+        base_version: int,
+        from_version: int,
+    ) -> tuple[Built, dict[str, Any], int]:
+        parts = source.parts
+        taken = self._taken(artifact_id, take) if take else {}
+        for role, loaded in taken.items():
+            parts = parts.with_(**{role: copy.deepcopy(getattr(loaded.parts, role))})
+        parts, text_changes = apply(parts, ops)
+        resolved = model.resolve_design(parts.design, self.artifacts.design_systems, self.artifacts.store)
+        warnings = compatibility(parts, taken, resolved.css)
+        built = self.composed.prepare(artifact_id, parts, title)
+        if built.parts.hashes() == source.parts.hashes():
+            raise _invalid("The edit changes nothing")
+        details = self._details(artifact_id, source, built, base_version, from_version, take, warnings)
+        return built, details, text_changes
+
     def run(
         self,
         *,
@@ -311,18 +334,10 @@ class ComposedEdit:
     ) -> dict:
         from src import request_memo
 
-        parts = source.parts
-        taken = self._taken(artifact_id, take) if take else {}
-        for role, loaded in taken.items():
-            parts = parts.with_(**{role: copy.deepcopy(getattr(loaded.parts, role))})
-        parts, text_changes = apply(parts, ops)
-        resolved = model.resolve_design(parts.design, self.artifacts.design_systems, self.artifacts.store)
-        warnings = compatibility(parts, taken, resolved.css)
-        built = self.composed.prepare(artifact_id, parts, base_row["title"])
-        if built.parts.hashes() == source.parts.hashes():
-            raise _invalid("The edit changes nothing")
+        built, details, text_changes = self.plan(
+            artifact_id, base_row["title"], source, ops, take, base_version, from_version
+        )
         request_memo.clear()
-        details = self._details(artifact_id, source, built, base_version, from_version, take, warnings)
         written = self._publish(
             actor, artifact_id, base_row, live, built, note, key, token, digest, details, text_changes
         )

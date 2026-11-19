@@ -1,0 +1,506 @@
+from __future__ import annotations
+
+import hashlib
+from typing import Any
+
+from src.artifacts import artifact_edit as editing
+from src.artifacts import text_edit
+from src.artifacts.errors import (
+    ArtifactError,
+    BaseNotHead,
+    InsufficientLevel,
+    KindMismatch,
+    NotFound,
+    WorkingCopyNotFound,
+)
+from src.repositories.artifact_html_working_copies_pg import RevisionMismatch as RepoConflict
+
+SWITCH = "artifact_agnes_panel"
+REQUIRED_SWITCHES = ("artifact_viewer", editing.SWITCH)
+KINDS = ("html", "composed")
+
+
+class AgnesPanelDisabled(NotFound):
+    CODE = "artifact_agnes_panel_disabled"
+    STATUS = 404
+
+
+class WorkingCopyStale(ArtifactError):
+    def __init__(self, message: str, extra: dict[str, Any]) -> None:
+        super().__init__(
+            "working_copy_stale",
+            409,
+            message,
+            hint="publish with overwrite to replace the newer version, or discard the working copy and start again",
+            extra=extra,
+        )
+
+
+class RevisionMismatch(ArtifactError):
+    def __init__(self, expected: int, current: int) -> None:
+        super().__init__(
+            "working_copy_revision_mismatch",
+            409,
+            f"the working copy is at revision {current}, not {expected}",
+            hint="read the working copy again and retry against its current revision",
+            extra={"expected_revision": expected, "revision": current},
+        )
+
+
+def enabled() -> bool:
+    from app.switches import switch_value
+
+    return all(bool(switch_value(name)) for name in (SWITCH, *REQUIRED_SWITCHES))
+
+
+def require_enabled() -> None:
+    if not enabled():
+        raise AgnesPanelDisabled("Working copies are turned off on this instance")
+
+
+def _repo() -> Any:
+    from src.repositories import artifact_html_working_copies_repo
+
+    return artifact_html_working_copies_repo()
+
+
+def _sha(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def _parts_json(parts: Any) -> dict[str, Any]:
+    return {"design": parts.design, "behaviour": parts.behaviour, "content": parts.content, "data": parts.data}
+
+
+def _parts_of(raw: dict[str, Any]) -> Any:
+    from src.artifacts import composed as model
+
+    return model.Parts(
+        design=raw["design"], behaviour=raw["behaviour"], content=raw["content"], data=dict(raw.get("data") or {})
+    )
+
+
+def _count(number: int, word: str) -> str:
+    return f"{number} {word}" if number == 1 else f"{number} {word}s"
+
+
+class HtmlWorkingCopies:
+    def __init__(self, artifacts: Any):
+        self.artifacts = artifacts
+        self.editor = editing.ArtifactEditor(artifacts)
+
+    def _owner(self, actor: Any) -> str:
+        user_id = self.artifacts._user_id(actor, required=False)
+        if not user_id:
+            raise InsufficientLevel(
+                "A working copy belongs to a signed-in person",
+                hint="edit as the person, or publish a version instead",
+            )
+        return str(user_id)
+
+    def _artifact(self, actor: Any, artifact_id: str) -> dict:
+        require_enabled()
+        return self.editor._target(actor, artifact_id)
+
+    def _writable(self, actor: Any, artifact_id: str) -> dict:
+        artifact = self._artifact(actor, artifact_id)
+        self.artifacts._refuse_if_trashed(artifact)
+        editing._refuse_final(artifact)
+        if artifact.get("content_kind") == "sheet":
+            raise KindMismatch("this artifact is a Sheet; working copies hold HTML artifacts only")
+        return artifact
+
+    def _copy(self, actor: Any, artifact_id: str) -> dict:
+        copy = _repo().get(artifact_id, self._owner(actor))
+        if copy is None:
+            raise WorkingCopyNotFound("You have no working copy of this artifact")
+        return copy
+
+    def _head(self, artifact_id: str) -> int | None:
+        live, _ = self.editor._newest(artifact_id)
+        return live
+
+    def _view(self, copy: dict, head: int | None) -> dict:
+        return {
+            "id": copy["id"],
+            "artifact_id": copy["artifact_id"],
+            "kind": copy["kind"],
+            "base_version": copy["base_version"],
+            "head_version": head,
+            "stale": head is not None and head != copy["base_version"],
+            "revision": copy["revision"],
+            "created_at": copy["created_at"],
+            "updated_at": copy["updated_at"],
+        }
+
+    @staticmethod
+    def _revision_view(row: dict) -> dict:
+        receipt = row.get("receipt") or {}
+        return {
+            "revision": row["revision"],
+            "html_sha256": row["html_sha256"],
+            "text_changes": receipt.get("text_changes"),
+            "restored_from": row.get("restored_from"),
+            "chat_session_id": row.get("chat_session_id"),
+            "turn_id": row.get("turn_id"),
+            "created_at": row["created_at"],
+        }
+
+    def get(self, *, actor: Any, artifact_id: str, revision: int | None = None, content: bool = False) -> dict:
+        self._artifact(actor, artifact_id)
+        copy = self._copy(actor, artifact_id)
+        view = self._view(copy, self._head(artifact_id))
+        view["revisions"] = [self._revision_view(row) for row in _repo().list_revisions(copy["id"])]
+        if content:
+            row = _repo().revision(copy["id"], copy["revision"] if revision is None else revision)
+            if row is None:
+                raise ArtifactError("working_copy_revision_not_found", 404, f"revision {revision} is not kept")
+            view["content"] = {"html": row["html"], "companion": row["companion"], "parts": row["parts"]}
+        return view
+
+    def _seed(self, artifact_id: str, base: int) -> tuple[str, dict[str, Any]]:
+        from src.artifacts.composed_publish import ComposedArtifacts
+
+        row = self.editor._version(artifact_id, base)
+        if row.get("source_type") != "html":
+            raise editing._not_html()
+        loaded = ComposedArtifacts(self.artifacts).load(artifact_id, base)
+        if loaded is not None:
+            document, markdown = self.editor._load(row)
+            return "composed", {
+                "html": document,
+                "companion": markdown,
+                "parts": _parts_json(loaded.parts),
+                "html_sha256": _sha(document),
+            }
+        document, companion = self.editor._load(row)
+        return "html", {"html": document, "companion": companion, "parts": None, "html_sha256": _sha(document)}
+
+    def _answer(self, copy: dict, revision: dict, *, replayed: bool) -> dict:
+        head = self._head(copy["artifact_id"])
+        return {
+            "artifact_id": copy["artifact_id"],
+            "target": "working_copy",
+            "working_copy_revision": int(revision["revision"]),
+            "base_version": copy["base_version"],
+            "head_version": head,
+            "replayed": replayed,
+            "receipt": dict(revision["receipt"]),
+        }
+
+    @staticmethod
+    def _receipt(kind: str, revision: int, base: int, head: int, details: dict[str, Any], text_changes: int) -> dict:
+        receipt: dict[str, Any] = {
+            "working_copy_revision": revision,
+            "from_version": base,
+            "base_version": base,
+            "parts": details.get("parts") or {},
+            "markup_unchanged": bool(details.get("markup_unchanged")),
+            "text_changes": text_changes,
+            "notice": f"{editing.NOTICE} Readers still see v{head}; publish the working copy to make this a new version.",
+        }
+        facts = [_count(text_changes, "text change")]
+        if kind == "composed":
+            for label in ("design", "behaviour", "structure"):
+                unchanged = bool(details.get(f"{label}_unchanged"))
+                receipt[f"{label}_unchanged"] = unchanged
+                facts.append(f"{label} {'unchanged' if unchanged else 'changed'}")
+            changed = list(details.get("data_changed") or [])
+            receipt.update(kind="composed", data_changed=changed, warnings=list(details.get("warnings") or []))
+            facts.append(f"data changed: {', '.join(changed)}" if changed else "data unchanged")
+        else:
+            facts.append("markup unchanged" if receipt["markup_unchanged"] else "markup changed")
+            companion = (receipt["parts"].get("companion") or {}).get("state")
+            if companion == "patched":
+                facts.append("Markdown companion patched")
+        receipt["summary"] = (
+            f"Working copy revision {revision} from v{base}: {', '.join(facts)}; the look was not checked; "
+            f"readers still see v{head}."
+        )
+        return receipt
+
+    def apply(
+        self,
+        *,
+        actor: Any,
+        artifact_id: str,
+        base_version: int,
+        ops: list[dict[str, Any]],
+        key_sha256: str,
+        request_sha256: str,
+        chat_session_id: str | None = None,
+        turn_id: str | None = None,
+    ) -> dict:
+        from src import request_memo
+        from src.workflows.lifecycle import refuse_generic_publish
+
+        artifact = self._writable(actor, artifact_id)
+        owner = self._owner(actor)
+        repo = _repo()
+        existing = repo.get(artifact_id, owner)
+        if existing is not None:
+            replay = repo.revision_by_key(existing["id"], key_sha256)
+            if replay is not None:
+                if replay["request_sha256"] != request_sha256:
+                    raise ArtifactError(
+                        "idempotency_conflict",
+                        409,
+                        "This idempotency_key was already used for a different edit",
+                        hint="use a fresh idempotency_key for a new edit",
+                    )
+                return self._answer(existing, replay, replayed=True)
+        refuse_generic_publish(artifact_id)
+        live, newest = self.editor._newest(artifact_id)
+        if live is None:
+            raise NotFound("The artifact has no published version")
+        if newest is not None and newest > live:
+            raise ArtifactError(
+                "publish_in_progress",
+                409,
+                "Another version of this artifact is being published",
+                hint="retry in a moment with the same idempotency_key",
+            )
+        if existing is not None:
+            base = int(existing["base_version"])
+            if base_version != base:
+                raise BaseNotHead(
+                    f"base_version v{base_version} is not the version this working copy started from, v{base}",
+                    hint="edit against the working copy's base_version",
+                    extra={"head_version": base, "base_version": base_version},
+                )
+            current = repo.revision(existing["id"], int(existing["revision"]))
+            kind = existing["kind"]
+            expected = int(existing["revision"])
+            seed = None
+            state = {
+                "html": current["html"],
+                "companion": current["companion"],
+                "parts": current["parts"],
+                "html_sha256": current["html_sha256"],
+            }
+        else:
+            if base_version > live:
+                raise BaseNotHead(
+                    f"base_version v{base_version} is ahead of the newest version v{live}",
+                    hint="re-read the current version and edit against it",
+                    extra={"head_version": live, "base_version": base_version},
+                )
+            self.artifacts._refuse_stale_base(base_version, int(live))
+            base = int(live)
+            kind, state = self._seed(artifact_id, base)
+            expected = 0
+            seed = {**state, "ops": [], "receipt": {}}
+        if kind == "composed":
+            from src.artifacts.composed_edit import ComposedEdit
+            from src.artifacts.composed_publish import Loaded
+
+            source = Loaded(
+                parts=_parts_of(state["parts"]),
+                manifest={"output_sha256": state["html_sha256"]},
+                manifest_sha256="",
+                rows=[],
+            )
+            built, details, text_changes = ComposedEdit(self.editor).plan(
+                artifact_id, artifact["title"], source, ops, None, base, base
+            )
+            html = built.html
+            companion: str | None = built.markdown
+            parts: dict[str, Any] | None = _parts_json(built.parts)
+        else:
+            editing._refuse_composed_only(ops, None)
+            planned = text_edit.plan(state["html"], state["companion"], editing._replacements(ops))
+            html = planned.html
+            companion = planned.companion
+            parts = None
+            text_changes = planned.text_changes
+            details = {
+                "parts": {
+                    "html": {"before_sha256": state["html_sha256"], "after_sha256": _sha(html)},
+                    "companion": {
+                        "state": planned.companion_state,
+                        "before_sha256": editing._sha(state["companion"]),
+                        "after_sha256": editing._sha(companion),
+                    },
+                },
+                "markup_unchanged": planned.markup_unchanged,
+            }
+        request_memo.clear()
+        receipt = self._receipt(kind, expected + 1, base, int(live), details, text_changes)
+        try:
+            copy = repo.append(
+                artifact_id,
+                owner,
+                base_version=base,
+                kind=kind,
+                expected_revision=expected,
+                seed=seed,
+                content={
+                    "html": html,
+                    "companion": companion,
+                    "parts": parts,
+                    "html_sha256": _sha(html),
+                    "ops": ops,
+                    "receipt": receipt,
+                    "chat_session_id": chat_session_id,
+                    "turn_id": turn_id,
+                    "key_sha256": key_sha256,
+                    "request_sha256": request_sha256,
+                },
+            )
+        except RepoConflict as exc:
+            raise RevisionMismatch(expected, exc.current) from exc
+        written = repo.revision(copy["id"], int(copy["revision"]))
+        return self._answer(copy, written, replayed=False)
+
+    def restore(self, *, actor: Any, artifact_id: str, revision: int, expected_revision: int) -> dict:
+        self._writable(actor, artifact_id)
+        copy = self._copy(actor, artifact_id)
+        if int(copy["revision"]) != expected_revision:
+            raise RevisionMismatch(expected_revision, int(copy["revision"]))
+        source = _repo().revision(copy["id"], revision)
+        if source is None:
+            raise ArtifactError("working_copy_revision_not_found", 404, f"revision {revision} is not kept")
+        receipt = {
+            "working_copy_revision": expected_revision + 1,
+            "restored_from": revision,
+            "base_version": copy["base_version"],
+            "summary": f"Working copy restored to the content of revision {revision}.",
+        }
+        try:
+            updated = _repo().append(
+                artifact_id,
+                self._owner(actor),
+                base_version=int(copy["base_version"]),
+                kind=copy["kind"],
+                expected_revision=expected_revision,
+                content={
+                    "html": source["html"],
+                    "companion": source["companion"],
+                    "parts": source["parts"],
+                    "html_sha256": source["html_sha256"],
+                    "ops": [],
+                    "receipt": receipt,
+                    "restored_from": revision,
+                },
+            )
+        except RepoConflict as exc:
+            raise RevisionMismatch(expected_revision, exc.current) from exc
+        written = _repo().revision(updated["id"], int(updated["revision"]))
+        return self._answer(updated, written, replayed=False)
+
+    def discard(self, *, actor: Any, artifact_id: str) -> dict:
+        self._artifact(actor, artifact_id)
+        if not _repo().delete(artifact_id, self._owner(actor)):
+            raise WorkingCopyNotFound("You have no working copy of this artifact")
+        return {"artifact_id": artifact_id, "discarded": True}
+
+    def publish(
+        self,
+        *,
+        actor: Any,
+        artifact_id: str,
+        expected_revision: int,
+        overwrite: bool = False,
+        note: str | None = None,
+    ) -> dict:
+        artifact = self._writable(actor, artifact_id)
+        owner = self._owner(actor)
+        repo = _repo()
+        copy = self._copy(actor, artifact_id)
+        if int(copy["revision"]) != expected_revision:
+            raise RevisionMismatch(expected_revision, int(copy["revision"]))
+        head = self._head(artifact_id)
+        if head is None:
+            raise NotFound("The artifact has no published version")
+        if head != copy["base_version"] and not overwrite:
+            raise WorkingCopyStale(
+                f"v{head} was published after this working copy started from v{copy['base_version']}",
+                {"head_version": head, "base_version": copy["base_version"], "revision": copy["revision"]},
+            )
+        current = repo.revision(copy["id"], expected_revision)
+        token = f"hwc:{copy['id']}:{expected_revision}"
+        text = note if note is not None else f"Published working copy revision {expected_revision}"
+        guard = self._publish_guard(
+            actor, owner, artifact_id, expected_revision, current["html_sha256"] if copy["kind"] == "html" else None
+        )
+        base_row = self.artifacts.repo.get_version(artifact_id, head) or {}
+        kept = base_row.get("summary") if base_row.get("summary_source") == "author" else None
+        keywords = list(base_row.get("keywords") or [])
+        try:
+            if copy["kind"] == "composed":
+                from src.artifacts.composed_publish import ComposedArtifacts
+
+                written, _ = ComposedArtifacts(self.artifacts).submit(
+                    actor=actor,
+                    artifact_id=artifact_id,
+                    parts=_parts_of(current["parts"]),
+                    base_version=head,
+                    title=None,
+                    note=text,
+                    summary=kept,
+                    keywords=keywords,
+                    publish_token=token,
+                    in_version_txn=guard,
+                    revision_title=artifact["title"],
+                    inherit_design=True,
+                )
+            else:
+                content: dict[str, Any] = {"html": current["html"]}
+                if current["companion"] is not None:
+                    content["markdown_source"] = current["companion"]
+                written = self.artifacts.submit_version(
+                    actor=actor,
+                    artifact_id=artifact_id,
+                    content=content,
+                    note=text,
+                    base_version=head,
+                    title=None,
+                    design_system_ref=None,
+                    summary=kept,
+                    keywords=keywords,
+                    publish_token=token,
+                    in_version_txn=guard,
+                    revision_title=artifact["title"],
+                    inherit_design=True,
+                )
+        except Exception:
+            self.editor._settle(token)
+            raise
+        return {
+            "artifact_id": artifact_id,
+            "published_version": int(written["number"]),
+            "from_revision": expected_revision,
+            "overwrote": head != copy["base_version"],
+            "working_copy_discarded": True,
+        }
+
+    def _publish_guard(self, actor: Any, owner: str, artifact_id: str, revision: int, sha: str | None) -> Any:
+        from src import request_memo
+        from src.artifacts.content_access import ArtifactContentAccess
+
+        def guard(conn: Any, published_id: str, number: int) -> None:
+            import sqlalchemy as sa
+
+            request_memo.clear()
+            current = self.artifacts.repo.get_in(conn, published_id, for_update=True)
+            if current is None:
+                raise NotFound("Artifact not found")
+            require_enabled()
+            ArtifactContentAccess(self.artifacts).require_edit(editing.fresh_actor(actor), current)
+            try:
+                locked = _repo().lock_for_publish(conn, artifact_id, owner, revision)
+            except RepoConflict as exc:
+                raise RevisionMismatch(revision, exc.current) from exc
+            if locked is None:
+                raise WorkingCopyNotFound("The working copy was discarded before it was published")
+            stored = conn.execute(
+                sa.text("SELECT html_sha256 FROM artifact_versions WHERE artifact_id = :id AND number = :number"),
+                {"id": published_id, "number": number},
+            ).scalar()
+            if sha is not None and stored != sha:
+                raise ArtifactError(
+                    "invalid_state", 409, "the stored page differs from the working copy; nothing was published"
+                )
+            _repo().delete_in(conn, locked["id"])
+
+        return guard

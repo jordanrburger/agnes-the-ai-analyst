@@ -5,16 +5,22 @@ import { IconButton } from './IconButton'
 import { askAgnes } from './askHandoff'
 
 export type AskAgnesButtonProps = (
-  | { prompt: string; href?: never; label?: string }
-  | { href: string; prompt?: never; label: string }
+  | { prompt: string; href?: never; onClick?: never; label?: string }
+  | { href: string; prompt?: never; onClick?: never; label: string }
+  | { onClick: () => void; prompt?: never; href?: never; label: string }
 ) & { look?: 'quiet' | 'icon' | 'pill' }
 
 export function AskAgnesButton({
   prompt,
   href,
+  onClick,
   label = 'Ask Agnes to make one',
   look = 'quiet',
 }: AskAgnesButtonProps) {
+  const ask = () => {
+    if (onClick) onClick()
+    else if (prompt !== undefined) askAgnes(prompt)
+  }
   if (look === 'pill' && href)
     return (
       <Button variant="invisible" size="small" className="agnes-ai-pill" asChild>
@@ -32,7 +38,7 @@ export function AskAgnesButton({
         size="small"
         className="agnes-ai-pill"
         aria-label={label}
-        onClick={() => prompt !== undefined && askAgnes(prompt)}
+        onClick={ask}
       >
         <AgnesSparkle size={14} />
         <span className="record-bar__label">{label}</span>
@@ -59,7 +65,7 @@ export function AskAgnesButton({
         variant="invisible"
         size="icon-sm"
         className="agnes-ai-button"
-        onClick={() => prompt !== undefined && askAgnes(prompt)}
+        onClick={ask}
       >
         <AgnesSparkle />
       </IconButton>
@@ -74,12 +80,7 @@ export function AskAgnesButton({
       </Button>
     )
   return (
-    <Button
-      type="button"
-      variant="invisible"
-      size="small"
-      onClick={() => prompt !== undefined && askAgnes(prompt)}
-    >
+    <Button type="button" variant="invisible" size="small" onClick={ask}>
       <AgnesSparkle size={14} />
       {label}
     </Button>
