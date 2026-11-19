@@ -8,7 +8,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 _PREV = "0586_session_analysis_snapshots"
 _BEFORE = "0593_directory_names"
-_THIS = "0603_directory_source_rows"
+_THIS = "0604_directory_source_rows"
 
 _SOURCE = (
     "INSERT INTO org_sources (source, generated_at, imported_at, imported_by, row_count, matched_count, "

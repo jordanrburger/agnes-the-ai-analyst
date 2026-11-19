@@ -244247,7 +244247,7 @@
     },
     "/api/graph/aggregate": {
       "post": {
-        "description": "An exact number over what the caller can read, with the counts of what\nwas left out and a page of the rows behind it. Same posture as\n:func:`facts_edges`: any authenticated caller, all of the gate in SQL\nbefore any arithmetic. Answers ``404`` while ``graph.exact_answers`` is\noff, ``409`` while the SharePoint read model is ``document``, ``429`` with\nno queue past ``graph.aggregate_max_concurrent``, and ``504`` with no\npartial total when the read can't finish in time.",
+        "description": "An exact number over what the caller can read, with the counts of what\nwas left out and a page of the rows behind it. Same posture as\n:func:`facts_edges`: any authenticated caller, all of the gate in SQL\nbefore any arithmetic. Answers ``404`` while ``graph.exact_answers`` is\noff, ``409`` while the SharePoint read model is ``document`` unless\n``graph.exact_answers_document_mode`` is on and the visibility mode is\n``any_evidence``, ``429`` with\nno queue past ``graph.aggregate_max_concurrent``, and ``504`` with no\npartial total when the read can't finish in time.",
         "operationId": "facts_aggregate_api_graph_aggregate_post",
         "parameters": [
           {

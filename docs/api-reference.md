@@ -9460,7 +9460,8 @@ than `value`. `row_attributes` adds `attributes: {name: value}` to each row, rea
 row's own subject by the same one-value rule (`{"conflicted": true}` for two values),
 display only. Errors: `404` while the
 switch is off, `409 graph_aggregate_unavailable` while `sharepoint.read_model` is
-`document`, `429 graph_aggregate_busy` with `Retry-After` past
+`document` unless `graph.exact_answers_document_mode` is on, and in `document` mode
+whenever `graph.visibility_mode` is `all_evidence` (both read on every call), `429 graph_aggregate_busy` with `Retry-After` past
 `graph.aggregate_max_concurrent` (read on every call, no queue), and `504
 graph_aggregate_timeout` at 20 s with no partial total. CLI: `agnes graph aggregate
 <metric>`. MCP: `graph_aggregate`, whose output limit can cut `rows` and `groups` but
