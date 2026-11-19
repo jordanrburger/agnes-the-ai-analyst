@@ -382,6 +382,67 @@ def _page(title: str, extra_css: str, body: str, *, head_prefix: str = "") -> st
     )
 
 
+class _ThemeConfig:
+    @staticmethod
+    def theme_overrides() -> dict[str, str]:
+        from app.instance_config import get_theme_css_overrides
+
+        return get_theme_css_overrides()
+
+    @staticmethod
+    def look_next_accent() -> dict[str, str] | None:
+        from app.instance_config import get_look_next_accent
+
+        return get_look_next_accent()
+
+
+def theme_head() -> str:
+    from app.web.shell_templates import templates
+
+    return templates.env.get_template("_theme.html").render(config=_ThemeConfig)
+
+
+def _app_head(title: str, *, theme: str, look_next: bool, theme_head_html: str, head_prefix: str = "") -> str:
+    look_attrs = ' data-look="next" data-palette="next"' if look_next else ""
+    look_sheet = '<link rel="stylesheet" href="/_static/look-next.css">\n' if look_next else ""
+    return (
+        "<!DOCTYPE html>\n"
+        f'<html lang="en" data-theme="{html.escape(theme, quote=True)}"{look_attrs}>\n<head>\n'
+        f"{head_prefix}"
+        '<meta charset="utf-8">\n'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
+        f"<title>{html.escape(title)}</title>\n"
+        '<script src="/_static/guest-theme.js"></script>\n'
+        '<link rel="stylesheet" href="/_static/style-custom.css">\n'
+        '<link rel="stylesheet" href="/_static/design-tokens.css">\n'
+        f"{look_sheet}"
+        '<link rel="stylesheet" href="/_static/color-scales.css">\n'
+        '<link rel="stylesheet" href="/_static/color-roles.css">\n'
+        f"{theme_head_html}"
+        '<link rel="stylesheet" href="/_static/guest-reader.css">\n'
+    )
+
+
+def _gate_page(title: str, extra_css: str, body: str, *, head_prefix: str = "") -> str:
+    from app.instance_config import get_instance_theme
+    from app.web.look import look_mode
+
+    head = _app_head(
+        title,
+        theme=get_instance_theme(),
+        look_next=look_mode() == "on",
+        theme_head_html=theme_head(),
+        head_prefix=head_prefix,
+    )
+    style = f"<style>{extra_css}</style>\n" if extra_css else ""
+    return (
+        f"{head}{favicon_link()}{style}"
+        '</head>\n<body class="gr-gate-body">\n'
+        f'<main class="gr-gate">{_guest_brand_mark()}\n{body}\n</main>\n'
+        "</body>\n</html>\n"
+    )
+
+
 def _badge(text: str, kind: str = "") -> str:
     suffix = f" badge--{kind}" if kind else ""
     return f'<span class="badge{suffix}">{html.escape(str(text))}</span>'
@@ -620,7 +681,7 @@ def _ai_section(instructions: str) -> str:
     )
 
 
-def _gate_script(share_id: str, sign_in_url: str = "") -> str:
+def _gate_script(share_id: str, sign_in_url: str = "", passage_cookie: str = "") -> str:
     """The gate pages' one script tag (``/_static/gate.js``): in a browser
     it continues into ``sign_in_url`` (empty on the unlock page, which has
     nowhere to go).
@@ -629,11 +690,12 @@ def _gate_script(share_id: str, sign_in_url: str = "") -> str:
     return (
         '<script src="/_static/gate.js"'
         f' data-share="{html.escape(share, quote=True)}"'
-        f' data-sign-in="{html.escape(sign_in_url, quote=True)}"></script>'
+        f' data-sign-in="{html.escape(sign_in_url, quote=True)}"'
+        f' data-passage-cookie="{html.escape(passage_cookie, quote=True)}"></script>'
     )
 
 
-def sign_in_page(share_id: str, *, sign_in_url: str, instructions: str) -> str:
+def sign_in_page(share_id: str, *, sign_in_url: str, instructions: str, passage_cookie: str = "") -> str:
     """The ``401`` page every HTML client gets for an instance-only artifact.
 
     With JavaScript (a person's browser) ``gate.js`` continues straight into
@@ -642,16 +704,16 @@ def sign_in_page(share_id: str, *, sign_in_url: str, instructions: str) -> str:
     (an assistant's page fetcher, a link unfurler) the page is what is read:
     a Sign-in button into the same handoff URL, and the instructions.
     """
-    return _page(
+    return _gate_page(
         "Sign in required",
-        _CONTROLS_CSS + _UNLOCK_CSS + _AI_SECTION_CSS,
+        _AI_SECTION_CSS,
         f"""<div class="gate">
 <div class="rule">signed-in members only</div>
 <div class="card">
 <h1>Sign in to read this artifact</h1>
 <p>This artifact is shared with signed-in members of this Agnes instance.</p>
 <a class="btn btn-primary btn-wide" href="{html.escape(sign_in_url, quote=True)}">Sign in</a>
-{_gate_script(share_id, sign_in_url)}
+{_gate_script(share_id, sign_in_url, passage_cookie)}
 </div>
 {_ai_section(instructions)}
 </div>""",
@@ -667,8 +729,8 @@ _ERROR_COPY: dict[int, tuple[str, str, str]] = {
         "not found",
         "Nothing to read here",
         (
-            "This link does not open an artifact for you. It may have been deleted or moved "
-            "to the trash, or it is not shared with the account you are signed in with."
+            "This link doesn’t open anything for you. It may have been deleted or moved "
+            "to the trash, or it isn’t shared with you."
         ),
     ),
     403: (
@@ -677,6 +739,17 @@ _ERROR_COPY: dict[int, tuple[str, str, str]] = {
         "You can read this artifact, but not do what was just asked of it.",
     ),
 }
+
+
+def _home_button() -> str:
+    from app.artifacts.headers import main_origin
+
+    origin = main_origin()
+    return (
+        f'<a class="btn btn-primary btn-wide" href="{html.escape(origin + "/", quote=True)}">Go to Agnes</a>'
+        if origin
+        else ""
+    )
 
 
 def error_page(status_code: int, message: str = "", *, signed_in: bool = False) -> str:
@@ -695,19 +768,20 @@ def error_page(status_code: int, message: str = "", *, signed_in: bool = False) 
     detail = f'<p class="hint">{html.escape(message)}</p>' if message and status_code != 404 else ""
     sign_out = (
         '<p class="hint">Reading as a different person than you expected? '
-        '<a href="/_signout">Sign out of this reader host</a> and open the link again.</p>'
+        '<a href="/_signout">Sign out of shared links</a> and open the link again.</p>'
         if signed_in
         else ""
     )
-    return _page(
+    return _gate_page(
         heading,
-        _CONTROLS_CSS + _UNLOCK_CSS,
+        "",
         f"""<div class="gate">
 <div class="rule">{html.escape(rule)}</div>
 <div class="card">
 <h1>{html.escape(heading)}</h1>
 <p>{html.escape(text)}</p>
 {detail}
+{_home_button()}
 {sign_out}
 </div>
 </div>""",
@@ -725,31 +799,29 @@ def sign_out_page(*, csrf_token: str, next_path: str, signed_in: bool, done: boo
     back = (
         f'<a class="btn btn-wide" href="{html.escape(next_path, quote=True)}">Back to the document</a>'
         if next_path
-        else ""
+        else _home_button()
     )
     if done or not signed_in:
-        return _page(
+        return _gate_page(
             "Signed out",
-            _CONTROLS_CSS + _UNLOCK_CSS,
+            "",
             f"""<div class="gate">
 <div class="rule">reader host</div>
 <div class="card">
-<h1>You are signed out here</h1>
-<p>This browser holds no reader session on this host. A public link now reads as an
-anonymous visitor; a link shared with members asks you to sign in again.</p>
+<h1>You’re signed out of shared links</h1>
+<p>You’re still signed in to Agnes. Shared links ask you to sign in again when you open them.</p>
 {back}
 </div>
 </div>""",
         )
-    return _page(
-        "Sign out of the reader host",
-        _CONTROLS_CSS + _UNLOCK_CSS,
+    return _gate_page(
+        "Sign out of shared links",
+        "",
         f"""<div class="gate">
 <div class="rule">reader host</div>
 <div class="card">
-<h1>Sign out of the reader host?</h1>
-<p>This ends your reader session on this host only. Your Agnes session on the main
-site is not affected.</p>
+<h1>Sign out of shared links?</h1>
+<p>You’ll stay signed in to Agnes. Shared links ask you to sign in again when you open them.</p>
 <form method="post" action="/_signout">
 <input type="hidden" name="csrf_token" value="{html.escape(csrf_token, quote=True)}">
 <input type="hidden" name="next" value="{html.escape(next_path, quote=True)}">
@@ -1243,6 +1315,7 @@ def status_bar_script_tag(
     expiry_warning_days: int = 14,
     draft_mode: str = "badge",
     connect_base: str | None = None,
+    markdown_url: str | None = None,
 ) -> str:
     """The status-bar tag (design spec §2), appended like the reader menu.
 
@@ -1284,6 +1357,8 @@ def status_bar_script_tag(
         attrs.append(("data-support-url", support_url))
     if connect_base:
         attrs.append(("data-connect-base", connect_base))
+    if markdown_url:
+        attrs.append(("data-markdown-url", markdown_url))
     rendered = "".join(_html_attr(name, str(value)) for name, value in attrs)
     return f'<script src="/_static/status-bar.js"{rendered}></script>'
 
@@ -1410,6 +1485,10 @@ def read_notice_script_tag(*, named: bool = False) -> str:
     return f'<script src="/_static/read-notice.js"{attr}></script>'
 
 
+def passage_script_tag() -> str:
+    return '<script src="/_static/passage.js"></script>'
+
+
 def engagement_script_tag(
     share_id: str, *, token: str, report_seconds: int, idle_seconds: int, utm: dict[str, str]
 ) -> str:
@@ -1455,9 +1534,9 @@ def presence_choice_page(share_id: str, *, csrf_token: str, current: str, done: 
 <input type="hidden" name="visibility" value="hidden">
 <button type="submit" class="btn btn-wide">Hide my cursor</button>
 </form>"""
-    return _page(
+    return _gate_page(
         title,
-        _CONTROLS_CSS + _UNLOCK_CSS,
+        "",
         f"""<div class="gate">
 <div class="rule">reader host</div>
 <div class="card">
@@ -1468,24 +1547,14 @@ def presence_choice_page(share_id: str, *, csrf_token: str, current: str, done: 
     )
 
 
-_GUEST_CSS = """
-input[type=email], input[type=text] { width: 100%; padding: .6rem .7rem;
-  font-family: var(--font-mono); font-size: .9rem; color: var(--ink);
-  background: var(--paper); border: 1px solid var(--line); border-radius: 8px; }
-.code-input { letter-spacing: .3em; text-align: center; font-size: 1.1rem; }
-.who { font-family: var(--font-mono); font-size: .9rem; color: var(--ink);
-  overflow-wrap: anywhere; margin: 0 0 1rem; }
-"""
-
-
 def _guest_path(share_id: str, tail: str = "") -> str:
     return "/p/" + quote(share_id, safe="") + "/guest" + tail
 
 
 def _guest_gate(title: str, rule: str, body: str, *, state: str) -> str:
-    return _page(
+    return _gate_page(
         title,
-        _CONTROLS_CSS + _UNLOCK_CSS + _GUEST_CSS,
+        "",
         f"""<div class="gate">
 <div class="rule">{html.escape(rule)}</div>
 <div class="card" data-guest-state="{html.escape(state, quote=True)}">
@@ -1630,6 +1699,25 @@ def presence_script_tag(share_id: str, *, token: str) -> str:
     )
 
 
+def version_watch_script_tag(
+    share_id: str, *, token: str, ttl_s: int, version: int | None, screen: bool, guest: bool = False
+) -> str:
+    version_text = str(int(version)) if version is not None else ""
+    return (
+        '<script src="/_static/version-watch.js"'
+        f"{_html_attr('data-share', share_id)}"
+        f"{_html_attr('data-watch-token', token)}"
+        f"{_html_attr('data-watch-token-ttl', str(int(ttl_s)))}"
+        f"{_html_attr('data-version', version_text)}"
+        + (' data-screen="1"' if screen and not guest else "")
+        + (' data-guest="1"' if guest else "")
+        + "></script>"
+    )
+
+
+_DRAFT_LOAD = re.compile(r"[0-9a-f]{32}")
+
+
 def live_data_script_tag(
     share_id: str,
     token: str,
@@ -1638,6 +1726,8 @@ def live_data_script_tag(
     ttl_s: int | None = None,
     form_responses: bool = False,
     version: int | None = None,
+    screen: bool = False,
+    draft_load: str = "",
 ) -> str:
     """The live-data helper tag (wave 2 §2.3), appended like the menu above.
 
@@ -1664,6 +1754,8 @@ def live_data_script_tag(
         + (' data-public-snapshot="1"' if public_snapshot else "")
         + (' data-form-responses="1"' if form_responses else "")
         + (f' data-version="{html.escape(version_text, quote=True)}"' if form_responses and version is not None else "")
+        + (' data-screen="1"' if screen else "")
+        + (_html_attr("data-draft-load", draft_load) if form_responses and _DRAFT_LOAD.fullmatch(draft_load) else "")
         + "></script>"
     )
 
@@ -1681,6 +1773,7 @@ def unlock_page(
     base_url: str = "",
     instructions: str = "",
     next_path: str = "",
+    passage_cookie: str = "",
 ) -> str:
     """The password form for a locked artifact (spec §8.3).
 
@@ -1697,9 +1790,9 @@ def unlock_page(
     safe_action = html.escape(action, quote=True)
     error_html = f'<p class="err">{html.escape(error)}</p>' if error else ""
     note = agent_note(base_url, share_id) if base_url else ""
-    return _page(
+    return _gate_page(
         "Password required",
-        _CONTROLS_CSS + _UNLOCK_CSS + _AGENT_NOTE_CSS + _AI_SECTION_CSS,
+        _AGENT_NOTE_CSS + _AI_SECTION_CSS,
         f"""<div class="gate">
 <div class="rule">locked artifact</div>
 <div class="card">
@@ -1714,9 +1807,8 @@ def unlock_page(
 <button type="submit" class="btn btn-primary btn-wide">Unlock</button>
 {error_html}
 </form>
-<p class="hint">Machines send the password in the
-<code>X-Artifact-Password</code> header instead.</p>
-{_gate_script(share_id)}
+<p class="hint">Don’t have it? Ask the person who shared this link.</p>
+{_gate_script(share_id, "", passage_cookie)}
 </div>
 {_ai_section(instructions)}
 </div>
@@ -2092,6 +2184,7 @@ def review_page(
     identity: str | None = None,
     sign_out_csrf: str | None = None,
     guest_note: str | None = None,
+    draft_reader: str = "",
 ) -> str:
     """The trusted review shell served at ``/p/{share_id}/review`` (spec §8.4).
 
@@ -2133,7 +2226,12 @@ def review_page(
         if signed_in
         else "Sign in to this Agnes instance to comment."
     )
-    sign_out = guest_sign_out_form(share_id, sign_out_csrf, "btn btn-sm") if identity and sign_out_csrf else ""
+    drafts_tag = '\n<script src="/_static/guest-drafts.js"></script>' if draft_reader else ""
+    sign_out = (
+        guest_sign_out_form(share_id, sign_out_csrf, "btn btn-sm", draft_reader=draft_reader)
+        if identity and sign_out_csrf
+        else ""
+    )
     copy_button = (
         '<button type="button" class="btn btn-sm rv-iconbtn" id="rv-copy-quote" '
         'aria-label="Copy the passage" title="Copy the passage"><svg viewBox="0 0 16 16" width="14" '
@@ -2266,7 +2364,7 @@ it</button>
 <link rel="stylesheet" href="/_static/review.css">
 <script src="/_static/marked.min.js"></script>
 <script src="/_static/markdown-safe.js"></script>
-<script src="/_static/when.js"></script>
+<script src="/_static/when.js"></script>{drafts_tag}
 <script src="/_static/review.js" data-share="{safe_id}"{flow_attr}{page_attrs}
   data-origin="{html.escape(base_url.rstrip("/"), quote=True)}"></script>{embeds_tag}
 {agent_note(base_url, share_id) if base_url else ""}"""
@@ -2618,12 +2716,14 @@ class GuestIdentity:
     label: str
     csrf_token: str
     comments_url: str
+    draft_reader: str = ""
 
 
-def guest_sign_out_form(share_id: str, csrf_token: str, button_class: str) -> str:
+def guest_sign_out_form(share_id: str, csrf_token: str, button_class: str, *, draft_reader: str = "") -> str:
     action = html.escape(_guest_path(share_id, "/signout"), quote=True)
+    reader = _html_attr("data-draft-reader", draft_reader) if draft_reader else ""
     return (
-        f'<form method="post" action="{action}" data-guest-signout>{_csrf_field(csrf_token)}'
+        f'<form method="post" action="{action}" data-guest-signout{reader}>{_csrf_field(csrf_token)}'
         f'<button type="submit" class="{html.escape(button_class, quote=True)}">Sign out</button></form>'
     )
 
@@ -2636,7 +2736,8 @@ def guest_reader_page(
     version: int | None,
     latest_version: int | None,
     status: str,
-    expires_at: str | None,
+    link_ends_at: str | None,
+    valid_until: dict | None,
     owner_name: str,
     updated_at: object,
     contents: list[dict],
@@ -2648,12 +2749,19 @@ def guest_reader_page(
     markdown_url: str,
     copy_url: str,
     xlsx_url: str | None = None,
+    passage_url: str | None = None,
     theme: str = "blue",
     look_next: bool = False,
     theme_head: str = "",
     head_prefix: str = "",
     embeds: bool = False,
     guest: GuestIdentity | None = None,
+    signed_in_comments_url: str | None = None,
+    tail: str = "",
+    draft_reader: str = "",
+    draft_page: str = "",
+    resumed: bool = False,
+    draft_load: str = "",
 ) -> str:
     shown = f"{title} › {page_title}" if page_title else title
     label, tone = _GUEST_STATUS.get(status, (status.replace("_", " ").capitalize(), "draft"))
@@ -2670,16 +2778,31 @@ def guest_reader_page(
     )
     notices = []
     if older:
-        latest = "/p/" + quote(share_id, safe="")
+        latest = "/p/" + quote(share_id, safe="") + "?latest=1"
+        reading = f"You're reading Version {int(version or 0)}."
+        if resumed:
+            reading = f"You're reading Version {int(version or 0)}, where your unsent answers are."
         notices.append(
             f'<div class="gr-notice gr-notice--info" role="note">{_guest_icon("info")}<span><strong>'
-            f"You're reading Version {int(version or 0)}.</strong> The latest is Version {int(latest_version or 0)}. "
+            f"{reading}</strong> The latest is Version {int(latest_version or 0)}. "
             f'<a href="{html.escape(latest, quote=True)}">Read the latest</a></span></div>'
         )
-    elif expires_at:
+    if draft_reader:
         notices.append(
-            f'<div class="gr-notice" role="note">{_guest_icon("warn")}<span><strong>'
-            f"Available until {_guest_date(expires_at)}.</strong> After that this link may stop working.</span></div>"
+            f'<div class="gr-notice gr-notice--info" id="gr-elsewhere" role="status" hidden>{_guest_icon("info")}'
+            '<span><strong id="gr-elsewhere-text"></strong> <a id="gr-elsewhere-open" href="#">Open it</a> · '
+            '<button type="button" class="gr-inline" id="gr-elsewhere-discard">Discard unsent answers</button></span></div>'
+        )
+    if link_ends_at:
+        notices.append(
+            f'<div class="gr-notice gr-notice--info" role="note">{_guest_icon("info")}<span><strong>'
+            f"This link stops working on {_guest_date(link_ends_at)}.</strong></span></div>"
+        )
+    if valid_until:
+        headline = "This may be out of date." if valid_until.get("ended") else "This is due for review soon."
+        notices.append(
+            f'<div class="gr-notice" role="note">{_guest_icon("warn")}<span><strong>{headline}</strong> '
+            f"Valid until {_guest_date(valid_until.get('date'))}. Check with its owner before relying on it.</span></div>"
         )
     show_present = presentable and "present" not in hidden
     show_comments = "comment" not in hidden
@@ -2734,6 +2857,13 @@ def guest_reader_page(
         f"<p>Only people who can open this document in {html.escape(instance_name)} see its comments.</p>"
         f'<a class="gr-btn gr-primary" href="{sign_in}">Sign in</a>'
     )
+    if signed_in_comments_url:
+        panel_body = (
+            '<p class="gr-panel-title">Comments open on their own page</p>'
+            "<p>Read the discussion there, and comment if the owner allows it.</p>"
+            f'<a class="gr-btn gr-primary" href="{html.escape(signed_in_comments_url, quote=True)}">'
+            "Open comments</a>"
+        )
     panel = (
         '<aside class="gr-panel" id="gr-panel" aria-label="Comments" hidden>'
         '<div class="gr-panel-head"><strong>Comments</strong>'
@@ -2741,20 +2871,39 @@ def guest_reader_page(
         f'<div class="gr-panel-body">{panel_body}</div></aside>'
     )
     sign_in_button = f'<a class="gr-btn gr-primary" href="{sign_in}">Sign in</a>'
+    if signed_in_comments_url:
+        sign_in_button = ""
     if guest is not None:
         disclosure = f"Signed in as {guest.label}. Your reads of this document are recorded under this name."
         sign_in_button = (
             f'<span class="gr-chip" data-guest-state="guest" title="{html.escape(disclosure, quote=True)}">'
-            f"{html.escape(guest.label)}</span>" + guest_sign_out_form(share_id, guest.csrf_token, "gr-btn")
+            f"{html.escape(guest.label)}</span>"
+            + guest_sign_out_form(share_id, guest.csrf_token, "gr-btn", draft_reader=guest.draft_reader)
         )
         byline = byline.replace("</span>", " · reads are recorded</span>", 1)
+    passage_attr = f' data-passage-url="{html.escape(passage_url, quote=True)}"' if passage_url else ""
+    draft_attr = ""
+    draft_chip = ""
+    if draft_reader:
+        draft_attr = (
+            _html_attr("data-draft-reader", draft_reader)
+            + _html_attr("data-draft-version", str(int(version)) if version else "")
+            + _html_attr("data-draft-page", draft_page)
+            + _html_attr("data-draft-load", draft_load)
+        )
+        draft_chip = '<span class="gr-draft" id="gr-draft" role="status"></span>'
+    drafts_script = (
+        '\n<script src="/_static/guest-drafts.js"></script>'
+        if draft_reader or (guest is not None and guest.draft_reader)
+        else ""
+    )
     body = f"""<div class="gr" data-share="{html.escape(share_id, quote=True)}"
- data-copy-url="{html.escape(copy_url, quote=True)}" data-title="{html.escape(page_title or title, quote=True)}">
+ data-copy-url="{html.escape(copy_url, quote=True)}"{passage_attr}{draft_attr} data-title="{html.escape(page_title or title, quote=True)}">
 <header class="gr-bar">
 <div class="gr-left">
 {_guest_brand_mark()}
 <h1 class="gr-title">{html.escape(shown)}</h1>
-{version_chip}{status_chip}{byline}
+{version_chip}{status_chip}{draft_chip}{byline}
 </div>
 <div class="gr-right">
 {present}{comments}
@@ -2771,26 +2920,11 @@ def guest_reader_page(
 </div>
 <p class="gr-toast" id="gr-toast" role="status" hidden></p>
 </div>
-<script src="/_static/when.js"></script>
-<script src="/_static/guest-reader.js"></script>{_GUEST_EMBED_PLAYER if embeds else ""}"""
-    look_attrs = ' data-look="next" data-palette="next"' if look_next else ""
-    look_sheet = '<link rel="stylesheet" href="/_static/look-next.css">\n' if look_next else ""
+<script src="/_static/when.js"></script>{drafts_script}
+<script src="/_static/guest-reader.js"></script>{_GUEST_EMBED_PLAYER if embeds else ""}{tail}"""
     return (
-        "<!DOCTYPE html>\n"
-        f'<html lang="en" data-theme="{html.escape(theme, quote=True)}"{look_attrs}>\n<head>\n'
-        f"{head_prefix}"
-        '<meta charset="utf-8">\n'
-        '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
-        f"<title>{html.escape(shown)}</title>\n"
-        '<script src="/_static/guest-theme.js"></script>\n'
-        '<link rel="stylesheet" href="/_static/style-custom.css">\n'
-        '<link rel="stylesheet" href="/_static/design-tokens.css">\n'
-        f"{look_sheet}"
-        '<link rel="stylesheet" href="/_static/color-scales.css">\n'
-        '<link rel="stylesheet" href="/_static/color-roles.css">\n'
-        f"{theme_head}"
-        '<link rel="stylesheet" href="/_static/guest-reader.css">\n'
-        "</head>\n<body>\n"
+        _app_head(shown, theme=theme, look_next=look_next, theme_head_html=theme_head, head_prefix=head_prefix)
+        + "</head>\n<body>\n"
         f"{body}\n"
         "</body>\n</html>\n"
     )

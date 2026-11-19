@@ -79,7 +79,6 @@ Cost: this is the expensive stage, so it is off by default
 (``facts_usage``, into the run report and ``extraction_runs.usage``).
 
 Two transports share everything above except step 3's actual model call.
-``extraction.facts.transport: sync`` (default) is the flow just described.
 ``transport: batch`` submits pending documents through the Anthropic
 Batches API instead — no per-minute rate ceiling and half the price, at
 the cost of latency (usually under an hour, up to 24h per batch): the
@@ -141,10 +140,11 @@ from connectors.sharepoint.facts_counts import count_pending_documents, facts_do
 from connectors.sharepoint.facts_ledger import is_up_to_date
 from connectors.sharepoint.facts_exclusions import collection_ids_for, included_files
 from connectors.sharepoint.facts_model import model as _model
+from connectors.sharepoint.facts_transport import default_transport, pass_resolves_to_batch
 from connectors.sharepoint import facts_coverage as coverage, facts_second_pass as second_pass
 from connectors.sharepoint import facts_empty_reply as empty_reply, facts_table_parts as table_parts
 from connectors.sharepoint.facts_ontology import drop_off_ontology, ontology_vocabulary, render_ontology, vocabulary_for
-from connectors.sharepoint.facts_prompt import build_system_prompt, table_relationships_enabled
+from connectors.sharepoint.facts_prompt import build_system_prompt as build_system_prompt, system_prompt_in_force
 from connectors.sharepoint.facts_quotes import node_key as _node_key
 from connectors.sharepoint.facts_retry import failed_identities as _failed_identities
 from connectors.sharepoint.facts_retry import merge_retry_facts
@@ -309,16 +309,6 @@ DEFAULT_BATCH_CLAIMS = 1_000
 DEFAULT_CONCURRENCY = 3
 MIN_CONCURRENCY = 1
 MAX_CONCURRENCY = 64
-
-#: ``extraction.facts.transport``. The synchronous Messages API is bound by
-#: the model account's tokens-per-minute limit — measured on a live
-#: instance at ~13k input + ~4.3k output tokens/document, 285 documents/min
-#: needs ~1.2M output tokens/min, well above what most accounts allow. The
-#: Batches API has no per-minute ceiling and is half the price; the cost is
-#: latency (usually under an hour, up to 24h per batch) rather than rate
-#: limiting, which is the right trade for a bulk pass over an existing
-#: corpus and the wrong one for "extract this one document now".
-DEFAULT_TRANSPORT = "sync"
 
 #: ``extraction.facts.provider`` — which LLM provider this stage's client is
 #: built against. ``inherit`` (the default) follows the instance's own
@@ -947,17 +937,10 @@ def resolve_concurrency() -> Tuple[int, str]:
 
 
 def _transport_mode() -> str:
-    """``extraction.facts.transport``: ``sync`` (default) or ``batch``.
-
-    An unrecognized value falls back to ``sync`` rather than raising — the
-    same "loudly named, quietly corrected" posture :func:`resolve_
-    concurrency` takes for an out-of-range value, since a typo in an
-    optional cost-shape knob must never turn into a run that refuses to
-    start.
-    """
     from app.instance_config import get_value
 
-    raw = get_value("extraction", "facts", "transport", default=DEFAULT_TRANSPORT)
+    fallback = default_transport()
+    raw = get_value("extraction", "facts", "transport", default=fallback)
     value = str(raw or "").strip().lower()
     if value in ("sync", "batch"):
         return value
@@ -965,9 +948,9 @@ def _transport_mode() -> str:
         logger.warning(
             "facts extraction: extraction.facts.transport=%r is neither sync nor batch — using %s",
             raw,
-            DEFAULT_TRANSPORT,
+            fallback,
         )
-    return DEFAULT_TRANSPORT
+    return fallback
 
 
 def _retry_transport_mode() -> str:
@@ -3175,9 +3158,7 @@ class _Report:
             "docs_skipped_garbled_text": self.docs_skipped_garbled_text,
             "docs_skipped_too_large_tabular": self.docs_skipped_too_large_tabular,
             "docs_truncated": self.docs_truncated,
-            "docs_in_parts": self.docs_in_parts,
-            "document_parts": self.document_parts,
-            "table_parts_empty": self.table_parts_empty,
+            **table_parts.render(self),
             **empty_reply.render(self),
             **coverage.render(self),
             "facts_failed": self.facts_failed,
@@ -3737,6 +3718,7 @@ def _plan_documents(
     partition: Optional[Tuple[int, int]] = None,
     compare_version: bool = False,
     table_part_limits: Optional[Tuple[int, int]] = None,
+    table_reask: Optional[table_parts.TableReask] = None,
 ) -> Any:
     """Yield the documents that actually need a model call — the SAME walk
     for BOTH transports (:func:`run_facts_extraction`'s sync loop and
@@ -3858,13 +3840,7 @@ def _plan_documents(
             if truncated:
                 report.docs_truncated += 1
 
-            metadata = {
-                "doc_id": doc_id,
-                "name": filename,
-                "path": path,
-                "collection_id": collection_id,
-            }
-            work = _Work(
+            yield table_parts.document_work(
                 file_id=file_id,
                 doc_id=doc_id,
                 collection_id=collection_id,
@@ -3873,12 +3849,12 @@ def _plan_documents(
                 sha256=sha256,
                 mapping=mapping,
                 chunk_texts=chunk_texts,
-                user_message=build_user_message(metadata, text),
+                text=text,
                 tabular=tabular,
-                sent_chars=len(text),
                 overlap_chars=duplicated_overlap_chars(chunks_within(chunk_texts, len(text))),
+                limits=table_part_limits,
+                reask=table_reask,
             )
-            yield table_parts.with_table_parts(work, text=text, metadata=metadata, limits=table_part_limits)
 
 
 def extract_one(
@@ -4451,6 +4427,7 @@ def _load_work_for_file(
     system_prompt_tokens: int = 0,
     max_prompt_tokens: int = DEFAULT_MAX_PROMPT_TOKENS,
     table_part_limits: Optional[Tuple[int, int]] = None,
+    table_reask: Optional[table_parts.TableReask] = None,
 ) -> Optional[Tuple["_Work", bool]]:
     """Re-derive one document's ``_Work`` FRESH from the database at
     collection time, rather than caching what :func:`_plan_documents` built
@@ -4490,8 +4467,7 @@ def _load_work_for_file(
     if len(text) > char_budget:
         text = text[:char_budget]
         truncated = True
-    metadata = {"doc_id": doc_id, "name": filename, "path": path, "collection_id": collection_id}
-    work = _Work(
+    work = table_parts.document_work(
         file_id=file_id,
         doc_id=doc_id,
         collection_id=collection_id,
@@ -4500,12 +4476,13 @@ def _load_work_for_file(
         sha256=sha256,
         mapping=mapping,
         chunk_texts=chunk_texts,
-        user_message=build_user_message(metadata, text),
+        text=text,
         tabular=tabular,
-        sent_chars=len(text),
         overlap_chars=duplicated_overlap_chars(chunks_within(chunk_texts, len(text))),
+        limits=table_part_limits,
+        reask=table_reask,
     )
-    return table_parts.with_table_parts(work, text=text, metadata=metadata, limits=table_part_limits), truncated
+    return work, truncated
 
 
 def _requeue_or_fail(
@@ -4788,7 +4765,7 @@ def run_facts_extraction(
     from connectors.sharepoint.facts_prompt import prompt_fingerprint, resolve_extraction_prompt
 
     prompt_text, prompt_origin = resolve_extraction_prompt()
-    system_prompt = build_system_prompt(prompt_text, ontology_text, table_relationships=table_relationships_enabled())
+    system_prompt = system_prompt_in_force(prompt_text, ontology_text)
     fingerprint = prompt_fingerprint(system_prompt)
 
     model = _model()
@@ -4839,6 +4816,7 @@ def run_facts_extraction(
         )
         mode = "sync"
     table_part_limits = table_parts.resolve_limits()
+    table_reask = table_parts.resolve_reask(ontology_models)
     if mode == "batch":
         # Same precedence as the sync loop below: an explicit `retry_mode`
         # (the test seam) wins, else the connection's override, else the
@@ -4863,6 +4841,7 @@ def run_facts_extraction(
             reread=reread,
             max_documents=max_documents,
             table_part_limits=table_part_limits,
+            table_reask=table_reask,
         )
 
     # Explicit param (the test seam, same precedence as `concurrency` below)
@@ -5068,6 +5047,7 @@ def run_facts_extraction(
             partition=partition,
             compare_version=bool(reread or wanted_doc_ids),
             table_part_limits=table_part_limits,
+            table_reask=table_reask,
         ):
             # Checked between SUBMISSIONS: everything already in flight is
             # drained below rather than abandoned, because those calls are
@@ -5209,6 +5189,7 @@ def _run_batch_pass(
     reread: bool = False,
     max_documents: Optional[int] = None,
     table_part_limits: Optional[Tuple[int, int]] = None,
+    table_reask: Optional[table_parts.TableReask] = None,
 ) -> Dict[str, Any]:
     """The Batches-API transport's own pass — dispatched from
     :func:`run_facts_extraction` when ``extraction.facts.transport`` (or
@@ -5469,6 +5450,7 @@ def _run_batch_pass(
         "max_doc_chars": max_doc_chars,
         "system_prompt_tokens": system_prompt_tokens,
         "max_prompt_tokens": resolved_max_prompt_tokens,
+        "table_reask": table_reask,
     }
 
     def _record_message(file_id: str, message: Any) -> str:
@@ -5661,6 +5643,7 @@ def _run_batch_pass(
             max_prompt_tokens=resolved_max_prompt_tokens,
             compare_version=bool(reread or wanted_doc_ids),
             table_part_limits=table_part_limits,
+            table_reask=table_reask,
         )
         limit = gate.document_limit
         pending_works = list(islice(plan, limit + 1)) if limit is not None else list(plan)
@@ -6110,7 +6093,11 @@ def enqueue_facts_extraction_passes(
     )
     limit = resolve_document_limit(extras.get("max_documents"))
     count = plan_facts_partition_count(resolved_pending if limit is None else min(resolved_pending, limit))
-    if named or extras.get("reread") or (count > 1 and unpartitioned_pass_in_flight(connection_id)):
+    if (
+        named
+        or extras.get("reread")
+        or (count > 1 and (unpartitioned_pass_in_flight(connection_id) or pass_resolves_to_batch(connection_id)))
+    ):
         count = 1
 
     from app.worker.registry import job_max_attempts

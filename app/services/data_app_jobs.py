@@ -553,6 +553,15 @@ def problem_source(slug: str) -> str:
     return f"job:{slug}"
 
 
+def instance_workflow_job_run_ids(run_ids: list[str]) -> set[str]:
+    from src.workflows.exposure import instance_ops_on, instance_owner_id
+
+    if not run_ids or not instance_ops_on():
+        return set()
+    owner = instance_owner_id()
+    return data_app_jobs_repo().instance_job_run_ids(run_ids, owner) if owner else set()
+
+
 def report_job_problems(app_ids: list[str]) -> None:
     for app_id in app_ids:
         try:
@@ -573,10 +582,13 @@ def _report_app(row: dict) -> None:
     repo = data_app_jobs_repo()
     names = {job["name"] for job in repo.list_jobs(row["id"])}
     last = repo.last_runs([row["id"]], finished_only=True)
+    delegated = instance_workflow_job_run_ids(
+        [str(run["id"]) for (_, name), run in last.items() if name in names and run["status"] in PROBLEM_STATUSES]
+    )
     problems = [
         Problem(key=name, title=f"Job {name} {run['status'].replace('_', ' ')}", body=run.get("summary") or None)
         for (_, name), run in sorted(last.items())
-        if name in names and run["status"] in PROBLEM_STATUSES
+        if name in names and run["status"] in PROBLEM_STATUSES and str(run["id"]) not in delegated
     ]
     _report(row["slug"], row.get("name") or row["slug"], problems)
 

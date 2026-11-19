@@ -1,16 +1,27 @@
-import { Button, ButtonInline, Card } from '@keboola/design'
+import { Button, ButtonInline } from '@keboola/design'
+import { Link2Icon } from '@keboola/design/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
-import { AppLink, KindTile, Note } from '../../patterns'
+import {
+  AppLink,
+  ChatCard,
+  ChatCardActions,
+  ChatCardHead,
+  LogoOrMonogram,
+  Note,
+  PairNode,
+  PairStage,
+} from '../../patterns'
+import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { sameOriginParent } from '../chat/railBridge'
 import { connectionCardKey, type ChatConnectionsClient, type ConnectionCard } from './api'
-import { cardDetail, cardTitle } from './copy'
+import { cardDetail, cardState, cardTitle } from './copy'
+import { tellConnectionsChanged } from './parentBridge'
+import { returnParams } from './returnParams'
 
 const FAILED = 'That didn’t work. Try again.'
 
 const SIGN_IN_FAILED = 'Sign-in didn’t finish. Try again.'
-
-const returnParams = () => new URLSearchParams((sameOriginParent() ?? window).location.search)
 
 const justConnected = (sourceId: string | null | undefined): boolean =>
   Boolean(sourceId) &&
@@ -82,12 +93,16 @@ export const ConnectionOfferCard = ({
   const attach = () =>
     run(
       () => client.attach(sourceId, card.session_id),
-      () => setUndoable(true),
+      () => {
+        setUndoable(true)
+        tellConnectionsChanged(card.agent_id)
+      },
     )
   const undo = () =>
     run(async () => {
       await client.detach(sourceId, card.session_id)
       setUndoable(false)
+      tellConnectionsChanged(card.agent_id)
       return null
     })
   const ask = () =>
@@ -123,22 +138,40 @@ export const ConnectionOfferCard = ({
       </AppLink>
     ) : null
 
+  const logo = (
+    <LogoOrMonogram
+      name={current.name}
+      src={current.logo}
+      seed={current.source_id ?? current.name}
+      size={28}
+    />
+  )
   return (
-    <section aria-label={`Connection: ${current.name}`} className="tw:flex tw:flex-col tw:gap-2">
-      <Card
-        bordered
-        padding="small"
-        className="tw:flex-row tw:flex-wrap tw:items-center tw:justify-between tw:gap-3"
-      >
-        <div className="tw:flex tw:min-w-0 tw:items-center tw:gap-3">
-          <KindTile kind="connection" size={28} />
-          <div className="tw:flex tw:min-w-0 tw:flex-col tw:gap-0.5">
-            <span className="tw:text-sm tw:font-medium tw:wrap-anywhere">{cardTitle(current)}</span>
-            <span className="tw:text-sm tw:text-muted-foreground">{cardDetail(current)}</span>
-          </div>
-        </div>
-        {action && <div className="tw:flex tw:items-center tw:gap-3">{action}</div>}
-      </Card>
+    <ChatCard label={`Connection: ${current.name}`}>
+      {current.agent_id ? (
+        <>
+          <ChatCardHead
+            title={
+              current.kind === 'connect'
+                ? `${current.agent_name ?? 'This agent'} needs ${current.name}`
+                : cardTitle(current)
+            }
+          />
+          <PairStage
+            left={
+              <PairNode
+                mark={<AgentAvatar seed={current.agent_id} size={28} />}
+                title={current.agent_name ?? 'This agent'}
+              />
+            }
+            link={<Link2Icon />}
+            right={<PairNode end mark={logo} title={current.name} sub={cardState(current)} />}
+          />
+        </>
+      ) : (
+        <ChatCardHead mark={logo} title={cardTitle(current)} sub={cardState(current)} />
+      )}
+      <ChatCardActions note={cardDetail(current)}>{action}</ChatCardActions>
       {error && (
         <Note
           tone="neutral"
@@ -148,6 +181,6 @@ export const ConnectionOfferCard = ({
           {error}
         </Note>
       )}
-    </section>
+    </ChatCard>
   )
 }

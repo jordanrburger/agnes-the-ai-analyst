@@ -196,6 +196,14 @@ class CorpusFilesPgRepository:
             params["status"] = status_norm
         return " AND ".join(where), params
 
+    def list_ids_outside_sharepoint(self, corpus_id: str) -> list[str]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT id FROM corpus_files WHERE corpus_id = :corpus_id AND sp_origin <> 'sharepoint'"),
+                {"corpus_id": corpus_id},
+            ).all()
+        return [r[0] for r in rows]
+
     def list_for_corpus(
         self,
         corpus_id: str,

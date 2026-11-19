@@ -56,7 +56,7 @@ def _switch_on() -> bool:
     return enabled()
 
 
-def _person_agent_credential(request: Request, user: dict) -> dict:
+def person_agent_credential(request: Request, user: dict) -> dict:
     from src.service_accounts import is_person
 
     user = _refuse_sandbox(request, _own_person_credential_base(request, user))
@@ -94,10 +94,14 @@ def refuse_restricted_control_fields(user: dict, supplied: set[str]) -> None:
 def require_agent_creator(request: Request, user: dict = Depends(get_current_user)) -> dict:
     if not _switch_on():
         return require_session_token(request, user)
-    return _person_agent_credential(request, user)
+    return person_agent_credential(request, user)
 
 
 def require_agent_editor(request: Request, user: dict = Depends(get_current_user)) -> dict:
     if not _switch_on():
         return _editor_base(request, user)
-    return _person_agent_credential(request, user)
+    return person_agent_credential(request, user)
+
+
+def require_person_credential(request: Request, user: dict = Depends(get_current_user)) -> dict:
+    return person_agent_credential(request, user)

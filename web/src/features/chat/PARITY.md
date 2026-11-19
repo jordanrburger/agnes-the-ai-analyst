@@ -6,8 +6,7 @@ tracked in keboola/agnes-the-ai-analyst#3132. The flip is gated on every row bei
 row names a user-visible control, state or message and where the Jinja head implements it
 (`chat.html` id, or a function in `app/web/static/js/chat.js` or one of its modules). Tick `[x]`
 when the React head covers the row. Tick a deliberate difference too, and add "(decided: …)" with
-the reason. Islands (`web/src/islands/*`) already in React still count: the React head has to
-mount or absorb them.
+the reason.
 
 ## Slice 1 — shell, transcript, stream, send
 
@@ -70,7 +69,7 @@ mount or absorb them.
 - [x] "Ask the same question again" on the latest answer — `attachMessageActions`, `_markLatestAssistant`
 - [x] Feedback "Good answer" / "Bad answer"; bad opens "What was wrong? (optional)" sent on Enter — `buildFeedbackControls` (design-system `AnswerActions`). With `quick_choices` the React chat opens the "What was wrong?" card instead (`QuickFeedbackCard`: reasons, comment, report to the admins, Send and fix the answer); the classic look keeps the comment box
 - [x] Feedback errors "Couldn't send feedback." / "Feedback needs the Postgres app-state backend." — `submitFeedback`
-- [x] Interrupted answer rows show the outcome ("This answer was interrupted — ask again if you still need it", "Not answered — send again", "Stopped") — `_isInterruptedRow`, `_interruptedReason`, `TURN_OUTCOME_COPY` (React: history notes, plus the outcome copy from `turn_state` frames and the turn watcher)
+- [x] Interrupted answer rows show the outcome ("This answer was interrupted — ask again if you still need it", "Not answered" with a Send again button that resends the unanswered message, "Stopped") — `_isInterruptedRow`, `_interruptedReason`, `TURN_OUTCOME_COPY` (React: history notes, plus the outcome copy from `turn_state` frames and the turn watcher)
 - [x] An answer stopped so a message sent meanwhile is answered with it (`turn_merged`, switch `chat_merge_follow_ups`) disappears before the merged answer streams — `_dropUnfinishedAnswer` (React: `turn_merged` in `transcriptReducer.ts`)
 - [x] Rewritten user message offers "Show original text" — `_originalTextDisclosure` (React: `userBlocks.ts` parses the attached-artifact, run, upload and selection blocks into chips, a quote and the question)
 

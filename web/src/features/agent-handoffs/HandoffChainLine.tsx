@@ -1,9 +1,18 @@
-import { ButtonInline } from '@keboola/design'
+import { Button } from '@keboola/design'
 import { useQueryClient } from '@tanstack/react-query'
 import { Fragment, useEffect, useState } from 'react'
-import { ResourceChip, StatusMark } from '../../patterns'
+import {
+  AgentSteps,
+  AppLink,
+  AgentTrail,
+  ChatCard,
+  ChatCardActions,
+  ChatCardHead,
+  ChatCardStage,
+  StatusMark,
+} from '../../patterns'
 import { handoffKeys, type HandoffChainLineData, type HandoffsApi } from './api'
-import { agentHref, chainMark } from './chainStatus'
+import { agentHref, chainMark, chainSteps, SETTLED_CHAIN } from './chainStatus'
 
 const STOP_FAILED = 'Couldn’t stop the chain. Try again.'
 
@@ -22,6 +31,7 @@ export const HandoffChainLine = ({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const mark = chainMark(current.status)
+  const names = current.agents.map((agent) => agent.name).join(' → ')
   const stop = () => {
     setBusy(true)
     setError('')
@@ -37,30 +47,55 @@ export const HandoffChainLine = ({
       },
     )
   }
+  const stopButton = current.stoppable && (
+    <Button size="small" variant="secondary" onClick={stop} disabled={busy}>
+      Stop
+    </Button>
+  )
+  const errorLine = error && (
+    <span role="status" className="tw:text-sm">
+      {error}
+    </span>
+  )
+  if (quiet || SETTLED_CHAIN.has(current.status)) {
+    return (
+      <div
+        className="tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:text-sm"
+        data-handoff-chain={current.chain_id}
+      >
+        <AgentTrail agents={current.agents} decorative />
+        <span className="tw:text-muted-foreground">
+          {current.agents.map((agent, index) => (
+            <Fragment key={`${agent.id}-${index}`}>
+              {index > 0 && ' → '}
+              {agent.openable ? (
+                <AppLink href={agentHref(agent.id)}>{agent.name}</AppLink>
+              ) : (
+                agent.name
+              )}
+            </Fragment>
+          ))}
+        </span>
+        <StatusMark tone={mark.tone} label={mark.label} quiet={quiet} />
+        {stopButton}
+        {errorLine}
+      </div>
+    )
+  }
   return (
-    <div
-      className="tw:flex tw:flex-wrap tw:items-center tw:gap-2"
-      data-handoff-chain={current.chain_id}
-    >
-      <span aria-label="Agents in this chain">
-        {current.agents.map((agent, index) => (
-          <Fragment key={agent.id}>
-            {index > 0 && ' → '}
-            <ResourceChip
-              kind="agent"
-              name={agent.name}
-              href={agent.openable ? agentHref(agent.id) : undefined}
-            />
-          </Fragment>
-        ))}
-      </span>
-      <StatusMark tone={mark.tone} label={mark.label} quiet={quiet} />
-      {current.stoppable && (
-        <ButtonInline color="link" onClick={stop} disabled={busy}>
-          Stop
-        </ButtonInline>
-      )}
-      {error && <span role="status">{error}</span>}
+    <div data-handoff-chain={current.chain_id}>
+      <ChatCard label={`Handed-off work: ${names}`}>
+        <ChatCardHead
+          mark={<AgentTrail agents={current.agents} size={20} />}
+          title="Handed on"
+          sub={names}
+        />
+        <ChatCardStage>
+          <AgentSteps steps={chainSteps(current.agents, current.status, current.steps ?? [])} />
+        </ChatCardStage>
+        {stopButton && <ChatCardActions>{stopButton}</ChatCardActions>}
+        {errorLine}
+      </ChatCard>
     </div>
   )
 }

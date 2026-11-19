@@ -17,6 +17,7 @@ from src.models.agent_exchanges import AgentChannel, AgentExchange, AgentExchang
 from src.models.agent_handoffs import AgentHandoff, AgentHandoffPermission
 from src.models.agent_execution_profiles import AgentExecutionProfile
 from src.models.computers import Computer, ComputerAssignment, ComputerLogin, ComputerRecording
+from src.models.render import RenderEvidence, RenderJob
 from src.models.agent_avatars import AgentAvatar
 from src.models.agent_instruction_revisions import AgentInstructionRevision
 from src.models.agent_pauses import AgentPause
@@ -50,6 +51,7 @@ from src.models.artifact_guests import (
     ArtifactGuestInvite,
 )
 from src.models.artifact_ownership_transfers import ArtifactOwnershipTransfer
+from src.models.artifact_reader_drafts import ArtifactReaderDraft
 from src.models.artifact_sheets import ArtifactSheetDraft, ArtifactSheetDraftChange
 from src.models.artifacts import (
     Artifact,
@@ -163,7 +165,9 @@ from src.models.graph_merge import (
 from src.models.facts_llm_cache import FactsLlmCache
 from src.models.google_chat import GoogleChatBinding
 from src.models.google_group_sync_state import GoogleGroupSyncState
-from src.models.directory import OrgSource, UserOrgAttributes
+from src.models.directory import DirectorySyncRow, OrgSource, UserOrgAttributes
+from src.models.people import DirectoryCorrection, HelpRecord, JobDescription
+from src.models.people import AgentUnit, Capability, CapabilityEvidence, CapabilityEvidenceAsk
 from src.models.source_access import (
     BigQueryEnforcementEpoch,
     MaterializedResultBases,
@@ -194,6 +198,7 @@ from src.models.issue_connectors import (
 )
 from src.models.issue_reports import IssueComment, IssueCommentAttachment, IssueReport
 from src.models.support_pull_state import SupportPullState
+from src.models.service_problem_posts import ServiceProblemPost
 from src.models.issue_triage import (
     IssueAnswerHold,
     IssueReleasedKey,
@@ -238,7 +243,13 @@ from src.models.memory_items import (
     MemoryItemRevision,
     MemoryItemUsage,
 )
-from src.models.memory_signals import MemoryOpenQuestion, MemoryOpenQuestionGroup, MemorySignal, MemorySignalCapture
+from src.models.memory_signals import (
+    MemoryOpenQuestion,
+    MemoryOpenQuestionGroup,
+    MemoryQuestionAsk,
+    MemorySignal,
+    MemorySignalCapture,
+)
 from src.models.misc import (
     NewsTemplate,
     PendingCode,
@@ -273,6 +284,7 @@ from src.models.personal_agent import (
 )
 from src.models.ops_export import OpsExportState
 from src.models.otlp_ledger import OtlpLockWaitMinute, OtlpOutcomeMinute, OtlpRejectedTokenMinute
+from src.models.worker_load import WorkerLoadMinute, WorkerRouteMinute
 from src.models.product_events import McpClientName, ProductEvent, ProductEventsState
 from src.models.push import PushDelivery, PushDevice
 from src.models.process_restart import ProcessRestartRequest
@@ -292,7 +304,14 @@ from src.models.semantic_feedback import SemanticFeedback, SemanticFeedbackOccur
 from src.models.semantic_health_mutes import SemanticHealthMute
 from src.models.session_annotations import SessionAnnotation
 from src.models.session_facets import SessionFacet
+from src.models.session_classification import (
+    SessionClassification,
+    SessionClassificationHistory,
+    SessionSensitivityState,
+)
+from src.models.session_classification_chunk import SessionClassificationChunk
 from src.models.session_failure_issues import SessionFailureIssue, SessionFailureIssueConversation
+from src.models.session_analysis_snapshots import SessionAnalysisSnapshot
 from src.models.session_saved_views import SessionSavedView
 from src.models.session_taxonomy import SessionTaxonomyEvent, SessionTaxonomyNode
 from src.models.session_topic_findings import SessionTopicFinding
@@ -305,7 +324,7 @@ from src.models.session_topics import (
 from src.models.share_requests import ShareRequest
 from src.models.connection_access_requests import ConnectionAccessRequest
 from src.models.sharepoint_access import SpContentDependency
-from src.models.sharepoint_state import SharepointConnectionState, SharepointCrawlItem
+from src.models.sharepoint_state import SharepointConnectionState, SharepointCrawlItem, SharepointFactsDoc
 from src.models.sso import SsoConfig, UserExternalIdentity
 from src.models.store import (
     MarketplacePlugin,
@@ -450,6 +469,8 @@ __all__ = [
     "ComputerAssignment",
     "ComputerLogin",
     "ComputerRecording",
+    "RenderEvidence",
+    "RenderJob",
     "AgentContact",
     "AgentAvatar",
     "AgentPause",
@@ -500,6 +521,7 @@ __all__ = [
     "ArtifactUserTag",
     "ArtifactVersion",
     "ArtifactWorkingCopy",
+    "ArtifactReaderDraft",
     "ArtifactSheetDraft",
     "ArtifactSheetDraftChange",
     "ArtifactWatch",
@@ -591,6 +613,7 @@ __all__ = [
     "GlossaryTerm",
     "GoogleGroupSyncState",
     "OrgSource",
+    "DirectorySyncRow",
     "OtlpInboxRow",
     "UserOrgAttributes",
     "BigQueryEnforcementEpoch",
@@ -624,6 +647,7 @@ __all__ = [
     "IssueConnectorMessage",
     "IssueConnectorPerson",
     "SupportPullState",
+    "ServiceProblemPost",
     "IssueReleasedKey",
     "IssueResponderMove",
     "IssueTriage",
@@ -661,6 +685,7 @@ __all__ = [
     "MemoryItemUsage",
     "MemoryOpenQuestion",
     "MemoryOpenQuestionGroup",
+    "MemoryQuestionAsk",
     "MemorySignal",
     "MemorySignalCapture",
     "MetricDefinition",
@@ -713,10 +738,15 @@ __all__ = [
     "SemanticSource",
     "SessionAnnotation",
     "SessionFacet",
+    "SessionClassification",
+    "SessionClassificationChunk",
+    "SessionClassificationHistory",
+    "SessionSensitivityState",
     "SessionFailureIssue",
     "SessionFailureIssueConversation",
     "SessionFacetEmbedding",
     "SessionProcessorState",
+    "SessionAnalysisSnapshot",
     "SessionSavedView",
     "UiPreviewFeedback",
     "SessionTaxonomyEvent",
@@ -730,6 +760,7 @@ __all__ = [
     "ConnectionAccessRequest",
     "SharepointConnectionState",
     "SharepointCrawlItem",
+    "SharepointFactsDoc",
     "SpContentDependency",
     "SourceConnection",
     "SsoConfig",
@@ -775,6 +806,8 @@ __all__ = [
     "OtlpLockWaitMinute",
     "OtlpOutcomeMinute",
     "OtlpRejectedTokenMinute",
+    "WorkerLoadMinute",
+    "WorkerRouteMinute",
     "ProductEventsState",
     "PushDelivery",
     "PushDevice",
@@ -794,4 +827,11 @@ __all__ = [
     "GoogleChatBinding",
     "TeamsBindingCode",
     "TeamsThread",
+    "JobDescription",
+    "HelpRecord",
+    "DirectoryCorrection",
+    "AgentUnit",
+    "Capability",
+    "CapabilityEvidence",
+    "CapabilityEvidenceAsk",
 ]

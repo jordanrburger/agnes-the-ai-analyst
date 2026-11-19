@@ -9,6 +9,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
 
+from src.issue_answer_hold import OUTCOME_REPORTER_RESOLVED
 from src.repositories.issue_triage_pg import ANSWER_HELD_SQL, AUTOMATED_COMMENT_SQL
 
 _SETTABLE = frozenset(
@@ -404,8 +405,9 @@ class IssueConnectorsPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    f"SELECT e.event_id, e.position, e.issue_id, e.kind, e.data, e.occurred_at, l.thread_ref "
-                    f"{_visible_events(':c')} AND e.position > :p ORDER BY e.position LIMIT :scan"
+                    f"SELECT e.event_id, e.position, e.issue_id, e.kind, e.data, e.occurred_at, l.thread_ref, "
+                    f"m.move {_visible_events(':c', _EVENT_MOVE)} AND e.position > :p "
+                    "ORDER BY e.position LIMIT :scan"
                 ),
                 {"c": connector_id, "p": after, "scan": scan},
             ).mappings()
@@ -429,13 +431,18 @@ class IssueConnectorsPgRepository:
             rows = conn.execute(
                 sa.text(
                     "SELECT r.id, r.number, r.title, r.body, r.resolution_note, r.page_url, r.source_surface, r.created_by, "
-                    "r.created_by_email, COALESCE(NULLIF(u.name, ''), r.created_by_email) AS reporter_name, "
-                    "t.responder_id, "
-                    "t.responder_kind, h.state AS hold_state, h.answer_by FROM issue_reports r "
+                    f"r.created_by_email, {_REPORTER_NAME} AS reporter_name, t.responder_id, "
+                    "t.responder_kind, h.state AS hold_state, h.answer_by, r.status, r.resolved_by, "
+                    "r.external_resolved_by, r.external_key, "
+                    "CASE WHEN r.status = 'resolved' THEN (SELECT NULLIF(x.name, '') FROM users x "
+                    "WHERE x.id = r.resolved_by OR x.email = r.resolved_by LIMIT 1) END AS resolver_name, "
+                    "CASE WHEN h.state = 'resolved' AND r.resolved_at <= h.ended_at THEN h.outcome END "
+                    "AS hold_resolved_outcome, rc.author_kind AS reply_kind, rc.name AS reply_name "
+                    "FROM issue_reports r "
                     "LEFT JOIN users u ON u.id = r.created_by LEFT JOIN issue_triage t ON t.issue_id = r.id "
-                    "LEFT JOIN issue_answer_holds h ON h.issue_id = r.id WHERE r.id = ANY(:ids)"
+                    f"LEFT JOIN issue_answer_holds h ON h.issue_id = r.id {_RESOLVING_REPLY} WHERE r.id = ANY(:ids)"
                 ),
-                {"ids": list(issue_ids)},
+                {"ids": list(issue_ids), "reply_resolved": OUTCOME_REPORTER_RESOLVED},
             ).mappings()
             return {row["id"]: dict(row) for row in rows}
 
@@ -589,7 +596,7 @@ class IssueConnectorsPgRepository:
             rows = conn.execute(
                 sa.text(
                     "SELECT e.event_id, e.issue_id, e.occurred_at, r.number, r.title, r.body, r.status, r.page_url, "
-                    "r.source_surface, COALESCE(NULLIF(u.name, ''), r.created_by_email) AS reporter_name "
+                    f"r.source_surface, {_REPORTER_NAME} AS reporter_name "
                     "FROM issue_connector_events e JOIN issue_reports r ON r.id = e.issue_id "
                     "LEFT JOIN users u ON u.id = r.created_by "
                     f"WHERE e.connector_id = :c AND e.position IS NOT NULL AND {_LIVE_REQUEST} "
@@ -604,7 +611,7 @@ class IssueConnectorsPgRepository:
             rows = conn.execute(
                 sa.text(
                     "SELECT h.issue_id, h.answer_by, r.number, r.title, r.body, r.page_url, r.source_surface, r.created_by, "
-                    "r.created_by_email, COALESCE(NULLIF(u.name, ''), r.created_by_email) AS reporter_name, "
+                    f"r.created_by_email, {_REPORTER_NAME} AS reporter_name, "
                     "t.responder_id, "
                     "t.responder_kind, l.thread_ref FROM issue_answer_holds h "
                     "JOIN issue_reports r ON r.id = h.issue_id LEFT JOIN users u ON u.id = r.created_by "
@@ -704,6 +711,24 @@ _LIVE_REQUEST = (
     "OR q.resolved_at > now() - make_interval(days => :days)))"
 )
 _NEW_EVENT_ID = "'ice_' || replace(gen_random_uuid()::text, '-', '')"
+
+
+_POSTER_NAME = (
+    "(SELECT NULLIF(p.display_name, '') FROM issue_connector_links pl "
+    "JOIN issue_connectors pc ON pc.id = pl.connector_id AND pc.service_account_id = r.created_by "
+    "JOIN issue_connector_people p ON p.connector_id = pl.connector_id "
+    "AND p.external_user_id = pl.reporter_external_user_id "
+    "WHERE pl.issue_id = r.id AND pl.role = 'origin' LIMIT 1)"
+)
+_RESOLVING_REPLY = (
+    "LEFT JOIN LATERAL (SELECT c.author_kind, COALESCE(NULLIF(c.author_display_name, ''), "
+    "(SELECT NULLIF(a.name, '') FROM users a WHERE a.id = c.author_id), c.author_email) AS name "
+    "FROM issue_comments c WHERE h.state = 'resolved' AND h.outcome = :reply_resolved AND r.status = 'resolved' "
+    "AND c.issue_id = r.id AND c.author_kind IN ('reporter', 'participant') "
+    "AND c.created_at BETWEEN r.resolved_at AND h.ended_at ORDER BY c.created_at DESC LIMIT 1) rc ON TRUE"
+)
+_REPORTER_NAME = f"COALESCE({_POSTER_NAME}, NULLIF(u.name, ''), r.created_by_email)"
+_EVENT_MOVE = "LEFT JOIN issue_responder_moves m ON e.kind = 'responder.changed' AND m.id = e.data ->> 'move_id'"
 
 
 def _visible_events(connector: str, join: str = "") -> str:

@@ -96,6 +96,35 @@ def token_sets(bundle: dict) -> tuple[TokenSet, TokenSet | None]:
     return base, dark
 
 
+FALLBACK_FLAG = "--agnes-design-fallback"
+FALLBACK_LAYER = "agnes-design-fallback"
+_FALLBACK_EXTRA: tuple[tuple[str, str], ...] = (
+    ("--color-bg-surface", "var(--color-bg-card)"),
+    ("--color-accent-default", "var(--color-brand-primary)"),
+    ("--color-accent-on", "var(--color-brand-on-primary)"),
+    ("--color-accent-soft", "var(--color-bg-subtle)"),
+    ("--color-border-strong", "var(--color-text-secondary)"),
+    ("--color-text-faint", "var(--color-text-secondary)"),
+    ("--size-lead", "var(--size-h3)"),
+    ("--layout-measure", "72ch"),
+    ("--layout-toc", "16rem"),
+    ("--layout-wide", "1100px"),
+)
+
+
+def fallback_css(bundle: dict, mode: str) -> str:
+    from src.artifacts.designkit import role_css_vars
+    from src.artifacts.tokens import to_css
+
+    base, dark = token_sets(bundle)
+    sheet = to_css(base, dark, mode="light" if mode == "dark" and dark is None else mode)  # type: ignore[arg-type]
+    extra = [f"{name}:{value}" for name, value in _FALLBACK_EXTRA if f"{name}:" not in sheet]
+    extra.append(f"{FALLBACK_FLAG}:1")
+    body = "\n".join(part for part in (sheet, role_css_vars(bundle, base), ":root{" + ";".join(extra) + "}") if part)
+    body += "\n:where(body){background:var(--ds-background);color:var(--ds-text);font-family:var(--ds-font-body)}"
+    return f"@layer {FALLBACK_LAYER} {{\n{body}\n}}\n"
+
+
 def _colour(bundle: dict, tokens: TokenSet, role: str) -> str | None:
     ref = (bundle.get("roles") or {}).get(role)
     if not isinstance(ref, str) or not is_alias(ref):

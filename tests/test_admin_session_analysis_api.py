@@ -683,6 +683,35 @@ def test_status_reports_a_job_failed_on_a_model_the_provider_does_not_serve(seed
     assert _status()["last_failure"] is None
 
 
+def test_status_adds_up_the_unchanged_skips_the_facets_runs_recorded(seeded_app, monkeypatch):
+    import app.api.admin_session_analysis as mod
+    from app.api.admin import record_session_processor_run
+
+    monkeypatch.setattr(mod, "get_session_analysis_config", lambda: _CFG)
+    monkeypatch.setattr(mod, "_repo", lambda: _FakeRepo())
+    c = seeded_app["client"]
+
+    def _status():
+        return c.get("/api/admin/session-analysis/status", headers=_auth(seeded_app["admin_token"])).json()
+
+    before = _status()["skipped_unchanged_7d"]
+    admin = {"id": "admin1"}
+    record_session_processor_run(
+        admin, "facets", {"store": {"skipped_unchanged": 3, "last_skip_at": "2099-01-01T08:00:00+00:00"}}
+    )
+    record_session_processor_run(
+        admin, "facets", {"store": {"skipped_unchanged": 2, "last_skip_at": "2099-01-01T09:00:00+00:00"}}
+    )
+    record_session_processor_run(admin, "facets", {"store": {"skipped_unchanged": 0, "last_skip_at": None}})
+
+    body = _status()
+    assert body["skipped_unchanged_7d"] == before + 5
+    assert body["last_skip_at"] == "2099-01-01T09:00:00+00:00"
+
+    monkeypatch.setattr(mod, "get_session_analysis_config", lambda: {**_CFG, "corpora": ("chat",)})
+    assert (_status()["skipped_unchanged_7d"], _status()["last_skip_at"]) == (None, None)
+
+
 # ---------------------------------------------------------------------------
 # Prompt disclosure (TEAG-37)
 # ---------------------------------------------------------------------------
@@ -1120,6 +1149,7 @@ def test_reextract_passes_knowledge_signals_through_when_memory_is_enabled(seede
 
 def test_the_signals_estimate_covers_the_longer_prompt(seeded_app, monkeypatch):
     import app.api.admin_session_analysis as mod
+
     assert mod._EST_SIGNALS_INPUT_TOKENS > mod._EST_INPUT_TOKENS
 
     monkeypatch.setattr(mod, "get_session_analysis_config", lambda: _CFG)

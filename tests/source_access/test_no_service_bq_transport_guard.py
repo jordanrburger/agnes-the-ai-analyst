@@ -1,4 +1,5 @@
 import ast
+import functools
 import re
 from pathlib import Path
 
@@ -312,22 +313,41 @@ class _SiteCollector(ast.NodeVisitor):
                 self._record(f"bigquery_{function}(")
 
 
-def _scan_source(source: str, relative_file: str) -> set[tuple[str, str, str]]:
-    tree = ast.parse(source)
+def _scan_tree(tree: ast.AST, relative_file: str) -> set[tuple[str, str, str]]:
     modules, names = _bigquery_aliases(tree)
     collector = _SiteCollector(relative_file, _docstring_nodes(tree), modules, names)
     collector.visit(tree)
     return collector.sites
 
 
-def _collect_sites() -> set[tuple[str, str, str]]:
+def _scan_source(source: str, relative_file: str) -> set[tuple[str, str, str]]:
+    return _scan_tree(ast.parse(source), relative_file)
+
+
+_NEEDLES = ("bigquery", *sorted(CALL_SYMBOLS))
+_CARRIERS = {ast.Constant: "value", ast.Name: "id", ast.Attribute: "attr", ast.alias: "name", ast.ImportFrom: "module"}
+
+
+def _may_name_a_transport(tree: ast.AST) -> bool:
+    for node in ast.walk(tree):
+        field = _CARRIERS.get(type(node))
+        value = getattr(node, field) if field else None
+        if isinstance(value, str) and any(needle in value for needle in _NEEDLES):
+            return True
+    return False
+
+
+@functools.cache
+def _collect_sites() -> frozenset[tuple[str, str, str]]:
     sites: set[tuple[str, str, str]] = set()
     for root in SCAN_ROOTS:
         for path in sorted((REPO_ROOT / root).rglob("*.py")):
             if _is_test_file(path):
                 continue
-            sites |= _scan_source(path.read_text(encoding="utf-8"), path.relative_to(REPO_ROOT).as_posix())
-    return sites
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            if _may_name_a_transport(tree):
+                sites |= _scan_tree(tree, path.relative_to(REPO_ROOT).as_posix())
+    return frozenset(sites)
 
 
 def test_no_new_service_identity_bigquery_transport():

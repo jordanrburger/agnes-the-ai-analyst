@@ -152,6 +152,21 @@ class DataAppJobsPgRepository:
             rows = conn.execute(statement, params).mappings()
             return {(row["app_id"], row["job_name"]): dict(row) for row in rows}
 
+    def instance_job_run_ids(self, job_run_ids: list[str], owner_user_id: str) -> set[str]:
+        from src.data_apps.jobs import INSTANCE_WORKFLOW_TRIGGER_PREFIX
+
+        if not job_run_ids:
+            return set()
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT id FROM data_app_job_runs "
+                    "WHERE id = ANY(CAST(:runs AS VARCHAR[])) AND starts_with(triggered_by, :prefix)"
+                ),
+                {"runs": job_run_ids, "prefix": f"{INSTANCE_WORKFLOW_TRIGGER_PREFIX}{owner_user_id}:"},
+            )
+            return {str(row[0]) for row in rows}
+
     def start_run(
         self,
         *,

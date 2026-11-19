@@ -1,2 +1,0 @@
-### Fixed
-- **`agnes auth import-token --server` no longer re-points a working profile when the import fails.** The server URL was written to the profile before the token was checked, so a rejected token (for example a revoked personal access token) or an unreachable server left the profile pointing at the new server. Nothing is written now unless the import succeeds; the server is saved together with the token.

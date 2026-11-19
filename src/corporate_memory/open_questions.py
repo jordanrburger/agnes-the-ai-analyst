@@ -115,6 +115,14 @@ class QuestionWording:
     split: bool
 
 
+@dataclass(frozen=True)
+class Ask:
+    user_id: str | None
+    audience_hint: str | None
+    question_key: str
+    asked_at: datetime
+
+
 @dataclass
 class OpenQuestion:
     question_id: str
@@ -143,8 +151,13 @@ class OpenQuestion:
     threads: list[str] = field(default_factory=list)
     suggested: list[tuple[str, str]] = field(default_factory=list)
     suggested_domain_id: str | None = None
+    suggested_domain_confident: bool = False
     is_question: bool = True
     linked_gaps: list[tuple[str, str]] = field(default_factory=list)
+    asker_ids: frozenset[str] = frozenset()
+    audiences: frozenset[tuple[str | None, str | None]] = frozenset()
+    asks: tuple[Ask, ...] = ()
+    closed_status: str | None = None
 
     @property
     def member_keys(self) -> list[str]:
@@ -362,16 +375,21 @@ def _group(
         split=wordings[0].split if len(wordings) == 1 else False,
         domain_id=domains[0]["domain_id"] if domains else None,
         threads=threads,
+        asker_ids=frozenset(users),
+        audiences=frozenset((s.get("audience_hint"), s["user_id"]) for s in signals),
+        asks=tuple(Ask(s["user_id"], s.get("audience_hint"), s["k"], s["created_at"]) for s in signals),
+        closed_status=latest["decided_status"] if latest else None,
     )
 
 
 def _all_groups(
     *,
+    route: bool = False,
     suggestions: bool = False,
     gaps: list[GapRef] | None = None,
     profiles: list[DomainProfile] | None = None,
 ) -> list[OpenQuestion]:
-    routed = gaps is not None or routing_on()
+    routed = route or gaps is not None or routing_on()
     repo = memory_open_questions_repo()
     reader = MemoryReader.organisation()
     rows = repo.questions(prompt_version=SIGNALS_PROMPT_VERSION, reader=reader)
@@ -436,8 +454,15 @@ def _route(groups: list[OpenQuestion], gaps: list[GapRef] | None, profiles: list
         found = linked(group.threads, [routing_wording(text) for text in texts], gaps)
         group.linked_gaps = [(gap.gap_id, gap.title) for gap in found]
         if group.domain_id is None:
-            shared = [gap.domain_ids for gap in found if gap.threads & set(group.threads)]
-            group.suggested_domain_id = domain_from_neighbours(shared) or domain_from_wording(texts, profiles)
+            sharing = [gap for gap in found if gap.threads & set(group.threads)]
+            neighbour = domain_from_neighbours([gap.domain_ids for gap in sharing])
+            group.suggested_domain_id = neighbour or domain_from_wording(texts, profiles)
+            confident = domain_from_neighbours([gap.domain_ids for gap in sharing if gap.person_set])
+            if confident is None:
+                confident = domain_from_wording(texts, profiles, confident=True)
+            group.suggested_domain_confident = (
+                group.suggested_domain_id is not None and confident == group.suggested_domain_id
+            )
     groups.sort(
         key=lambda g: (
             -g.distinct_users,
@@ -477,21 +502,44 @@ def _attach_suggestions(groups: list[OpenQuestion], *, clustered: bool = False) 
         eligible[question_id].suggested = [(other, eligible[other].subject) for other in others]
 
 
-def list_open_questions(*, include_decided: bool, limit: int) -> list[OpenQuestion]:
+def open_question_page(*, include_decided: bool, limit: int) -> tuple[list[OpenQuestion], int]:
     groups = [g for g in _all_groups(suggestions=True) if include_decided or g.status == QUESTION_OPEN]
-    return groups[:limit]
+    return groups[:limit], len(groups)
+
+
+def list_open_questions(*, include_decided: bool, limit: int) -> list[OpenQuestion]:
+    return open_question_page(include_decided=include_decided, limit=limit)[0]
+
+
+def curated_domain_id(question: OpenQuestion, dropped: set[str]) -> str | None:
+    if question.domain_id:
+        return question.domain_id
+    if question.suggested_domain_confident and question.question_id not in dropped:
+        return question.suggested_domain_id
+    return None
 
 
 def list_domain_questions(domain_ids: set[str] | None, *, limit: int) -> list[OpenQuestion]:
-    groups = [
-        g
-        for g in _all_groups()
-        if g.status == QUESTION_OPEN
-        and g.is_question
-        and g.domain_id
-        and (domain_ids is None or g.domain_id in domain_ids)
-    ]
-    return groups[:limit]
+    from src.corporate_memory.question_routing import asks_on
+
+    routing = asks_on()
+    candidates = [g for g in _all_groups(route=routing) if g.status == QUESTION_OPEN and g.is_question]
+    if routing:
+        from src.corporate_memory.question_inbox import dropped_suggestions
+
+        dropped = dropped_suggestions(candidates)
+        routed = [(g, curated_domain_id(g, dropped)) for g in candidates]
+    else:
+        routed = [(g, g.domain_id) for g in candidates]
+    return [g for g, domain in routed if domain and (domain_ids is None or domain in domain_ids)][:limit]
+
+
+def open_groups() -> list[OpenQuestion]:
+    return [g for g in _all_groups() if g.status == QUESTION_OPEN]
+
+
+def closed_groups() -> list[OpenQuestion]:
+    return [g for g in _all_groups() if g.closed_status in (QUESTION_ANSWERED, QUESTION_DECIDED)]
 
 
 def count_open_questions() -> int:
@@ -503,6 +551,10 @@ def _find(question_id: str, *, suggestions: bool = False) -> OpenQuestion:
         if any(v.question_id == question_id for v in group.wordings):
             return group
     raise OpenQuestionError("question_not_found", 404)
+
+
+def routed_open_groups() -> list[OpenQuestion]:
+    return [g for g in _all_groups(route=True, suggestions=True) if g.status == QUESTION_OPEN]
 
 
 def find_open_question(question_id: str) -> OpenQuestion:
@@ -585,6 +637,13 @@ def _answer_capture_id(question: OpenQuestion, statement: str) -> str:
 def answer_open_question(question_id: str, *, answer: str, actor_id: str) -> OpenQuestion:
     if not (answer or "").strip():
         raise OpenQuestionError("empty_answer", 422)
+    with memory_open_questions_repo().question_lock(_find(question_id).question_id) as held:
+        if not held:
+            raise OpenQuestionError("question_decided", 409)
+        return _answer(question_id, answer=answer, actor_id=actor_id)
+
+
+def _answer(question_id: str, *, answer: str, actor_id: str) -> OpenQuestion:
     question = _find(question_id)
     if question.status != QUESTION_OPEN:
         raise OpenQuestionError("question_decided", 409)

@@ -32,10 +32,16 @@ def build_messages_client(
     if max_retries is not None:
         options["max_retries"] = max_retries
     if credentials.vertex is not None:
-        from connectors.llm.vertex_provider import to_vertex_model_id, vertex_region_for_model
+        from connectors.llm.vertex_provider import create_vertex_client, to_vertex_model_id, vertex_region_for_model
 
         region = vertex_region_for_model(model, credentials.vertex[1])
-        vertex_client = anthropic.AnthropicVertex(project_id=credentials.vertex[0], region=region, **options)
+        vertex_client = create_vertex_client(
+            project_id=credentials.vertex[0],
+            region=region,
+            timeout=timeout,
+            max_retries=max_retries,
+            pin_multi_region=False,
+        )
         return vertex_client, to_vertex_model_id(model)
     if credentials.auth_token:
         token_client = anthropic.Anthropic(
@@ -96,17 +102,12 @@ def _main_credentials(llm_provider: str, vertex: tuple[str, str] | None) -> LlmC
 
 
 def instance_credentials() -> LlmCredentials:
-    from app.chat.llm_main import PROVIDER, chat_llm_route, running_route
+    from app.chat.llm_main import chat_llm_route
     from app.instance_config import get_value
 
     llm = get_value("chat", "llm", default={})
     llm = llm if isinstance(llm, dict) else {}
-    following = str(llm.get("provider") or "").strip().lower() == PROVIDER
-    running = running_route()
-    if running is not None and (following or running.follows_main):
-        route = running
-    else:
-        route = chat_llm_route(llm, get_value("ai", default={}) if following else {})
+    route = chat_llm_route(llm, get_value("ai", default={}))
     return resolve_credentials(
         llm_auth=str(llm.get("auth") or "api_key").strip().lower(),
         llm_provider=route.provider,

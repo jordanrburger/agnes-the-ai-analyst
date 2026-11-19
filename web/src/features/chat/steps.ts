@@ -1,5 +1,5 @@
 import type { ToolPart } from './model'
-import { STEP_APPROVAL } from './approvalView'
+import { REFUSED_STEP, STEP_APPROVAL } from './approvalView'
 import { stepLabels } from './stepLabels'
 import { pluralize } from '../../patterns/pluralize'
 
@@ -9,8 +9,11 @@ export const seconds = (ms: number) => `${Math.max(1, Math.round(ms / 1000))}s`
 
 export type StepVariant = 'processing' | 'success' | 'error' | 'dismissed'
 
+export const refusedLine = (part: ToolPart): string | undefined =>
+  part.approval && part.state === 'output-error' ? REFUSED_STEP[part.approval] : undefined
+
 export const stepVariant = (part: ToolPart, live: boolean): StepVariant => {
-  if (part.stopped) return 'dismissed'
+  if (part.stopped || refusedLine(part)) return 'dismissed'
   if (part.state === 'output-error') return 'error'
   if (part.state === 'output-available') return 'success'
   return live ? 'processing' : 'dismissed'
@@ -23,7 +26,11 @@ export const stepMeta = (part: ToolPart, live: boolean, now: number): string => 
   const elapsed = elapsedOf(part, now)
   return [
     elapsed >= SLOW_MS ? seconds(elapsed) : '',
-    part.stopped ? 'Stopped' : stepVariant(part, live) === 'dismissed' ? 'did not finish' : '',
+    part.stopped
+      ? 'Stopped'
+      : stepVariant(part, live) === 'dismissed' && !refusedLine(part)
+        ? 'did not finish'
+        : '',
   ]
     .filter(Boolean)
     .join(' · ')
@@ -33,7 +40,7 @@ const retriedCount = (parts: readonly ToolPart[]) => {
   const open: ToolPart[] = []
   let retried = 0
   for (const part of parts) {
-    if (part.state === 'output-error' && !part.stopped) open.push(part)
+    if (part.state === 'output-error' && !part.stopped && !refusedLine(part)) open.push(part)
     if (part.state !== 'output-available') continue
     const index = open.map((failed) => failed.tool).lastIndexOf(part.tool)
     if (index === -1) continue
@@ -44,7 +51,7 @@ const retriedCount = (parts: readonly ToolPart[]) => {
 }
 
 export const failedCount = (parts: readonly ToolPart[]) =>
-  parts.filter((p) => p.state === 'output-error' && !p.stopped).length
+  parts.filter((p) => p.state === 'output-error' && !p.stopped && !refusedLine(p)).length
 
 export const runLabel = (
   parts: readonly ToolPart[],
@@ -63,6 +70,8 @@ export const runLabel = (
   if (only) {
     const past = stepLabels(only.tool, only.args).past
     if (only.stopped) return `${past} · Stopped`
+    const refused = refusedLine(only)
+    if (refused) return refused
     return only.approval ? `${past} · ${STEP_APPROVAL[only.approval]}` : past
   }
   return [`${parts.length} steps`, ...runOutcome(parts, live, recovered)].join(' · ')
@@ -71,7 +80,10 @@ export const runLabel = (
 const runOutcome = (parts: readonly ToolPart[], live: boolean, recovered: boolean): string[] => {
   const failed = failedCount(parts)
   const retried = retriedCount(parts)
-  const stopped = parts.filter((p) => stepVariant(p, live) === 'dismissed').length
+  const stopped = parts.filter(
+    (p) => stepVariant(p, live) === 'dismissed' && !refusedLine(p),
+  ).length
+  const refused = parts.filter((p) => refusedLine(p)).length
   const outcome =
     failed > 0 && !recovered
       ? [`${failed} failed`]
@@ -79,7 +91,11 @@ const runOutcome = (parts: readonly ToolPart[], live: boolean, recovered: boolea
           retried > 0 ? `${retried} retried` : '',
           failed - retried > 0 ? `${failed - retried} failed` : '',
         ]
-  return [...outcome, stopped > 0 ? `${stopped} stopped` : ''].filter(Boolean)
+  return [
+    ...outcome,
+    stopped > 0 ? `${stopped} stopped` : '',
+    refused > 0 ? `${refused} not done` : '',
+  ].filter(Boolean)
 }
 
 export const runVariant = (
@@ -113,6 +129,8 @@ const countedLabel = (label: string, count: number) =>
 const moreSteps = (count: number) => pluralize(count, 'more step', 'more steps')
 
 export const stepsSummary = (parts: readonly ToolPart[], recovered: boolean): string => {
+  const refused = parts.length === 1 && parts[0] ? refusedLine(parts[0]) : undefined
+  if (refused) return refused
   const named = parts.filter((part) => part.state === 'output-available' && !isGenericStep(part))
   const groups = new Map<string, number>()
   for (const part of named) {

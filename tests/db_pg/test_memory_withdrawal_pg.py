@@ -603,6 +603,127 @@ def test_a_prompt_bump_withdraws_evidence_for_a_lesson_it_no_longer_finds(store)
     assert len(rows) == 2
 
 
+def test_a_reread_that_misses_a_lesson_still_quoted_in_the_conversation_keeps_its_evidence(store):
+    from src.corporate_memory.capture import store_signals
+    from src.corporate_memory.withdrawal import quoted_in
+    from src.repositories import audit_repo, memory_signals_repo
+    from src.session_analysis.record import SIGNALS_PROMPT_VERSION, Message
+
+    proposals, items = store
+    v3, v4 = SIGNALS_PROMPT_VERSION - 1, SIGNALS_PROMPT_VERSION
+    warehouse, short = "The warehouse refreshes at 6 am.", "Answer yes."
+    _read(
+        [
+            _signal_row(0, "fiscal year", FISCAL),
+            _signal_row(1, "definition of bench", BENCH),
+            _signal_row(2, "warehouse", warehouse),
+            _signal_row(3, "short", short),
+        ],
+        version=v3,
+    )
+    item = _approve(
+        proposals,
+        action="create",
+        statement=FISCAL,
+        evidence=[{**_signal_evidence(FISCAL), "evidence_quote": "our fiscal year   starts in July."}],
+    )
+
+    def open_with(statement, quote):
+        evidence = {**_signal_evidence(statement), "evidence_quote": quote}
+        return proposals.create(action="create", subject=statement, payload=_payload(statement), evidence=[evidence])
+
+    bench = open_with(BENCH, "bench means the is_bench flag")
+    kept_open = open_with(warehouse, "the warehouse refreshes at 6 am")
+    too_short = open_with(short, "yes")
+    conversation = [
+        Message(role="user", content="Remember this: Our  Fiscal Year starts in july. The warehouse refreshes at 6 AM."),
+        Message(role="assistant", content="Noted: bench means the is_bench flag. Yes."),
+        Message(role="user", content="yes"),
+    ]
+
+    store_signals(
+        memory_signals_repo(),
+        source="chat",
+        thread_id="s1",
+        conversation_end=T0,
+        prompt_version=v4,
+        rows=[_signal_row(0, "something else", "Revenue is booked net of VAT.")],
+        still_quoted=quoted_in(conversation, min_chars=20),
+    )
+
+    def evidence(proposal_id):
+        return proposals.get(proposal_id, reader=MemoryReader.organisation())["evidence"][0]
+
+    (applied,) = [p for p in proposals.list(limit=None, reader=MemoryReader.organisation()) if p["status"] == "applied"]
+    assert (evidence(applied["id"])["withdrawn_at"], evidence(applied["id"])["kept_reason"]) == (
+        None,
+        "quote_in_conversation",
+    )
+    assert proposals.get(applied["id"], reader=MemoryReader.organisation())["support_distinct_users"] == 1
+    assert _open_proposals(proposals, item["id"], "retire") == []
+    assert _open_proposals(proposals, item["id"], "update") == []
+    assert evidence(kept_open["id"])["withdrawn_at"] is None
+    assert evidence(bench["id"])["withdrawn_at"] is not None
+    assert evidence(too_short["id"])["withdrawn_at"] is not None
+    unbacked = proposals.unbacked_evidence(limit=10, reader=MemoryReader.organisation())
+    assert (unbacked["count"], unbacked["kept_by_quote"]) == (0, 2)
+    rows, _ = audit_repo().query(action="memory.evidence_kept", limit=10)
+    assert sorted((row["resource"], row["params"]["kept"]) for row in rows) == sorted(
+        [(f"improvement_proposal:{applied['id']}", 1), (f"improvement_proposal:{kept_open['id']}", 1)]
+    )
+
+
+def test_kept_evidence_is_reconciled_again_by_later_rereads(store):
+    from src.corporate_memory.capture import store_signals
+    from src.corporate_memory.withdrawal import quoted_in
+    from src.repositories import memory_signals_repo
+    from src.session_analysis.record import SIGNALS_PROMPT_VERSION, Message
+
+    proposals, _ = store
+    v3, v4 = SIGNALS_PROMPT_VERSION - 1, SIGNALS_PROMPT_VERSION
+    _read([_signal_row(0, "fiscal year", FISCAL)], version=v3)
+    item = _approve(
+        proposals,
+        action="create",
+        statement=FISCAL,
+        evidence=[{**_signal_evidence(FISCAL), "evidence_quote": "our fiscal year starts in July"}],
+    )
+    still_quoted = quoted_in([Message(role="user", content="Our fiscal year starts in July.")], min_chars=20)
+
+    def reread(rows, *, recapture):
+        store_signals(
+            memory_signals_repo(),
+            source="chat",
+            thread_id="s1",
+            conversation_end=T0,
+            prompt_version=v4,
+            rows=rows,
+            recapture=recapture,
+            still_quoted=still_quoted,
+        )
+        (applied,) = [
+            p for p in proposals.list(limit=None, reader=MemoryReader.organisation()) if p["status"] == "applied"
+        ]
+        return proposals.get(applied["id"], reader=MemoryReader.organisation())["evidence"][0]
+
+    first = reread([], recapture=False)
+    assert (first["withdrawn_at"], first["kept_reason"], first["kept_subject"]) == (
+        None,
+        "quote_in_conversation",
+        "fiscal year",
+    )
+    assert reread([], recapture=True)["kept_reason"] == "quote_in_conversation"
+    assert proposals.unbacked_evidence(limit=10, reader=MemoryReader.organisation())["kept_by_quote"] == 1
+    found = reread([_signal_row(0, "Fiscal year", "The fiscal year begins on July 1.")], recapture=True)
+    assert (found["statement"], found["withdrawn_at"], found["kept_reason"]) == (
+        "The fiscal year begins on July 1.",
+        None,
+        None,
+    )
+    assert proposals.unbacked_evidence(limit=10, reader=MemoryReader.organisation())["kept_by_quote"] == 0
+    assert _open_proposals(proposals, item["id"], "retire") == []
+
+
 def test_a_prompt_bump_keeps_rejected_and_source_gap_proposals_where_they_are(store):
     from src.corporate_memory.review import decide
     from src.session_analysis.record import SIGNALS_PROMPT_VERSION
@@ -651,6 +772,125 @@ def test_a_re_read_of_a_longer_conversation_leaves_earlier_evidence_alone(store)
     after = proposals.get(proposal["id"], reader=MemoryReader.organisation())
     assert after["evidence"][0]["withdrawn_at"] is None
     assert after["support_distinct_users"] == 1
+
+
+def _captured_and_consumed(proposals, monkeypatch):
+    from src.corporate_memory import capture
+    from src.repositories import memory_signals_repo
+    from src.session_analysis.extract import extract_facets
+    from tests.corporate_memory.test_capture import FACETS_REPLY, SIGNAL_REPLY, Sequenced, _record
+
+    monkeypatch.setattr(capture, "get_memory_config", lambda: {"enabled": True, "keep_unchanged_capture": True})
+    record = _record()
+    facets = extract_facets(record, Sequenced(FACETS_REPLY), model="m", knowledge_signals=True, personal_signals=True)
+    assert capture.capture_memory_signals(facets, Sequenced(SIGNAL_REPLY), model="m") is capture.CaptureStatus.STORED
+    proposal = proposals.create(
+        action="create",
+        subject="bench",
+        payload=_payload(SIGNAL_REPLY["statement"]),
+        evidence=[
+            {
+                **_chat_evidence(thread=record.thread_id, user_id=record.user_id, statement=SIGNAL_REPLY["statement"]),
+                "signal_kind": "user_corrected",
+                "conversation_end": record.conversation_end,
+            }
+        ],
+    )
+    repo = memory_signals_repo()
+    (conversation,) = repo.unconsumed_conversations(
+        prompt_version=capture.SIGNALS_PROMPT_VERSION, limit=10, reader=MemoryReader.organisation()
+    )
+    signal_ids = {
+        s["id"]
+        for s in repo.signals_for_conversation(
+            source="chat",
+            thread_id=record.thread_id,
+            prompt_version=capture.SIGNALS_PROMPT_VERSION,
+            reader=MemoryReader.organisation(),
+        )
+    }
+    assert repo.mark_consumed(
+        source="chat",
+        thread_id=record.thread_id,
+        prompt_version=capture.SIGNALS_PROMPT_VERSION,
+        updated_at=conversation["updated_at"],
+        proposal_ids={signal_id: proposal["id"] for signal_id in signal_ids},
+    )
+    return record, facets, proposal
+
+
+def _memory_state():
+    import sqlalchemy as sa
+
+    from src import db_pg
+
+    with db_pg.get_engine().connect() as conn:
+        return {
+            table: [tuple(row) for row in conn.execute(sa.text(f"SELECT * FROM {table} ORDER BY 1, 2, 3"))]
+            for table in ("memory_signals", "memory_signal_captures", "improvement_proposal_evidence")
+        }
+
+
+def test_reading_an_unchanged_conversation_again_keeps_its_signals_evidence_and_consumed_state(store, monkeypatch):
+    from src.corporate_memory import capture
+    from src.session_analysis.extract import extract_facets
+    from tests.corporate_memory.test_capture import FACETS_REPLY, Sequenced
+
+    proposals, _ = store
+    record, _, _ = _captured_and_consumed(proposals, monkeypatch)
+    before = _memory_state()
+    reread = extract_facets(record, Sequenced(FACETS_REPLY), model="m", knowledge_signals=True, personal_signals=True)
+    never = Sequenced()
+
+    assert capture.capture_memory_signals(reread, never, model="m") is capture.CaptureStatus.STALE
+
+    assert never.calls == 0
+    assert _memory_state() == before
+
+
+def test_an_analyst_session_read_again_at_the_same_end_is_still_captured(store, monkeypatch):
+    from dataclasses import replace
+
+    from src.corporate_memory import capture
+    from src.repositories import memory_signals_repo
+    from src.session_analysis.extract import extract_facets
+    from tests.corporate_memory.test_capture import FACETS_REPLY, SIGNAL_REPLY, Sequenced, _record
+
+    monkeypatch.setattr(capture, "get_memory_config", lambda: {"enabled": True, "keep_unchanged_capture": True})
+    record = replace(_record(), source="analyst", user_id=None)
+    reworded = "Bench is whoever has the is_bench flag set in staffing assignments."
+    for reply in (SIGNAL_REPLY, {**SIGNAL_REPLY, "statement": reworded}):
+        facets = extract_facets(record, Sequenced(FACETS_REPLY), model="m", knowledge_signals=True)
+        assert capture.capture_memory_signals(facets, Sequenced(reply), model="m") is capture.CaptureStatus.STORED
+
+    stored = memory_signals_repo().signals_for_conversation(
+        source="analyst",
+        thread_id=record.thread_id,
+        prompt_version=capture.SIGNALS_PROMPT_VERSION,
+        reader=MemoryReader.organisation(),
+    )
+    assert [s["statement"] for s in stored if s["signal_kind"] == "user_corrected"] == [reworded]
+
+
+def test_capture_on_request_still_replaces_an_unchanged_conversations_signals(store, monkeypatch):
+    from src.corporate_memory import capture
+    from tests.corporate_memory.test_capture import SIGNAL_REPLY, Sequenced
+
+    proposals, _ = store
+    record, facets, proposal = _captured_and_consumed(proposals, monkeypatch)
+    reworded = "Bench is whoever has the is_bench flag set in staffing assignments."
+
+    status = capture.retry_capture(
+        record,
+        [ref.to_dict() for ref in facets.knowledge_signals],
+        Sequenced({**SIGNAL_REPLY, "statement": reworded}),
+        model="m",
+        recapture=True,
+    )
+
+    assert status is capture.CaptureStatus.STORED
+    after = proposals.get(proposal["id"], reader=MemoryReader.organisation())
+    assert [(e["statement"], e["withdrawn_at"]) for e in after["evidence"]] == [(reworded, None)]
 
 
 def test_a_re_read_onto_withdrawn_wording_restores_it_instead_of_losing_the_support(store):
@@ -736,5 +976,9 @@ def test_open_proposals_whose_evidence_lost_its_signal_are_listed_for_review(sto
 
     found = proposals.unbacked_evidence(limit=10, reader=MemoryReader.organisation())
 
-    assert found == {"count": 1, "proposals": [{"id": unbacked["id"], "subject": "bench", "status": "drafted"}]}
+    assert found == {
+        "count": 1,
+        "proposals": [{"id": unbacked["id"], "subject": "bench", "status": "drafted"}],
+        "kept_by_quote": 0,
+    }
     assert backed["id"] not in {row["id"] for row in found["proposals"]}

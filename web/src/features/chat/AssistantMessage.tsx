@@ -29,6 +29,7 @@ import { ScheduleProposalCard } from '../schedule-proposals/ScheduleProposalCard
 import type { ScheduleProposalsClient } from '../schedule-proposals/api'
 import { SettingsChangeCard } from '../settings-changes/SettingsChangeCard'
 import type { SettingsChangesClient } from '../settings-changes/api'
+import type { ConversationalAgentsClient } from '../conversational-agents/api'
 import { settingsChangeIdsOf, settingsChangeOf } from './settingsChangeResult'
 import { SecretOfferCard } from '../settings-changes/SecretOfferCard'
 import { secretCardOf } from '../settings-changes/secretCardResult'
@@ -43,6 +44,8 @@ import type { ChatMessage, DecisionCard } from './model'
 import { nextActionsOf } from './nextActions'
 import { messageText, segmentsOf } from './segments'
 import { StepRun } from './StepRun'
+import { TimedOutApprovalCard } from './TimedOutApprovalCard'
+import { ASK_AGAIN_WAITS, timedOutFromHistory, timedOutTitle } from './timedOutApproval'
 import { stripTrailerFences } from './trailerFences'
 
 const COLLAPSE_AFTER_PX = 2500
@@ -60,6 +63,7 @@ export interface ArtifactCards {
 
 export interface Suggest {
   disabled: boolean
+  disabledReason?: string
   onPick: (text: string, turnId: string | null) => void
   onSend?: (text: string) => void
   onSendAction?: (text: string, turnId: string | null) => void
@@ -79,6 +83,7 @@ export const AssistantMessage = ({
   artifactCards,
   scheduleProposals,
   settingsChanges,
+  conversationalAgents,
   chatConnections,
   fileChips,
   citations,
@@ -101,6 +106,7 @@ export const AssistantMessage = ({
   artifactCards: ArtifactCards | undefined
   scheduleProposals?: ScheduleProposalsClient
   settingsChanges?: SettingsChangesClient
+  conversationalAgents?: ConversationalAgentsClient
   chatConnections?: ChatConnectionsClient
   fileChips: FileChipsContext | undefined
   citations: Citations | undefined
@@ -113,7 +119,9 @@ export const AssistantMessage = ({
   const next = useLookNext()
   const live = message.streaming === true
   const provenance = live ? null : <AnswerProvenance message={message} citations={citations} />
-  const segments = segmentsOf(message.parts)
+  const segments = segmentsOf(message.parts).filter(
+    (segment) => !(message.agentHandoff?.permission && segment.kind === 'text'),
+  )
   const steps = segments.flatMap((segment) => (segment.kind === 'steps' ? segment.parts : []))
   const recovered = segments.every(
     (segment, index) =>
@@ -122,6 +130,9 @@ export const AssistantMessage = ({
       segments.slice(index + 1).some((later) => later.kind === 'text'),
   )
   const shows = answerShows(message, segments, decisions, paneErrored)
+  const askAgain = decisionHandlers.askAgain === true
+  const timedOut =
+    askAgain && !live ? timedOutFromHistory(message.parts, decisions, decisionHandlers.brand) : []
   const actions = suggest ? nextActionsOf(messageText(message.parts)) : []
   const chipFiles =
     fileChips && !live ? chipFilesOf(message.files, fileChips.delivered[message.id]) : []
@@ -176,7 +187,10 @@ export const AssistantMessage = ({
         collapseAfterPx={live ? (next ? Number.POSITIVE_INFINITY : undefined) : COLLAPSE_AFTER_PX}
         footer={provenance && next ? provenance : undefined}
         actions={
-          live || failed || message.id.startsWith('local-') ? undefined : (
+          live ||
+          failed ||
+          message.id.startsWith('local-') ||
+          message.agentHandoff?.permission ? undefined : (
             <AnswerFooter
               createdAt={message.createdAt}
               copyText={copyText}
@@ -197,7 +211,7 @@ export const AssistantMessage = ({
         }
       >
         <div className="tw:flex tw:flex-col tw:gap-3">
-          {steps.length > 0 && (
+          {steps.length > 0 && !message.id.startsWith('local-') && (
             <ChatProcess>
               <StepRun parts={steps} live={live} recovered={recovered} />
             </ChatProcess>
@@ -205,6 +219,16 @@ export const AssistantMessage = ({
           {segments.map((segment, index) => {
             if (segment.kind === 'decision') {
               const card = decisions[segment.requestId]
+              if (askAgain && card?.kind === 'approval' && card.decision === 'timeout')
+                return (
+                  <TimedOutApprovalCard
+                    key={segment.key}
+                    title={timedOutTitle(card, decisionHandlers.brand)}
+                    onSend={suggest?.onSend}
+                    disabled={suggest?.disabled || live}
+                    disabledReason={suggest?.disabled ? suggest.disabledReason : ASK_AGAIN_WAITS}
+                  />
+                )
               return card && card.decision !== null ? (
                 <DecisionView key={segment.key} card={card} handlers={decisionHandlers} />
               ) : null
@@ -238,6 +262,15 @@ export const AssistantMessage = ({
               </div>
             )
           })}
+          {timedOut.map((approval) => (
+            <TimedOutApprovalCard
+              key={approval.key}
+              title={approval.title}
+              onSend={suggest?.onSend}
+              disabled={suggest?.disabled}
+              disabledReason={suggest?.disabledReason}
+            />
+          ))}
           {artifactCards &&
             steps.flatMap((part) => {
               const artifact = artifactResultOf(part, artifactCards.origin)
@@ -267,7 +300,16 @@ export const AssistantMessage = ({
             })}
           {steps.flatMap((part) => {
             const agent = createdAgentOf(part)
-            return agent ? [<CreatedAgentLink key={part.tool_use_id} agent={agent} />] : []
+            return agent
+              ? [
+                  <CreatedAgentLink
+                    key={part.tool_use_id}
+                    agent={agent}
+                    client={conversationalAgents}
+                    madeAt={message.createdAt}
+                  />,
+                ]
+              : []
           })}
           {chatConnections &&
             steps.flatMap((part) => {
@@ -330,7 +372,11 @@ export const AssistantMessage = ({
               <UserNoteLine key={note.id} note={note} client={decisionHandlers.client} />
             ))}
           {message.agentQuestion && (
-            <AgentQuestionCard question={message.agentQuestion} client={decisionHandlers.client} />
+            <AgentQuestionCard
+              question={message.agentQuestion}
+              client={decisionHandlers.client}
+              identity={identity}
+            />
           )}
           {message.agentHandoff?.permission && (
             <HandoffPermissionCard

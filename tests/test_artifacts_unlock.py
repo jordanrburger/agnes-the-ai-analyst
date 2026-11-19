@@ -145,6 +145,38 @@ def test_unlock_requires_the_csrf_token(locked_client):
     assert response.json()["error"] == "csrf_failed"
 
 
+def test_unlock_marks_the_next_open_for_the_viewer_for_one_minute(locked_client):
+    response = _unlock(locked_client)
+    marker = [c for c in response.headers.get_list("set-cookie") if c.startswith("__Host-pub_unlocked=")]
+    assert len(marker) == 1
+    assert "max-age=60" in marker[0].lower() and "httponly" in marker[0].lower()
+
+
+def test_a_stale_form_in_a_browser_asks_for_the_password_again(locked_client):
+    locked_client.get(f"/p/{SHARE}", headers=_browser())
+    response = locked_client.post(
+        f"/p/{SHARE}/unlock",
+        data={"password": SECRET},
+        headers={"Origin": BASE_URL, **_browser()},
+        follow_redirects=False,
+    )
+    assert response.status_code == 401
+    assert "That took too long. Enter the password again." in response.text
+    assert unlock_cookie_name(SHARE) not in response.cookies
+
+
+def test_a_stale_form_keeps_the_return_address_it_carried(locked_client):
+    locked_client.get(f"/p/{SHARE}", headers=_browser())
+    response = locked_client.post(
+        f"/p/{SHARE}/unlock",
+        data={"password": SECRET, "next": f"/p/{SHARE}?utm_source=news"},
+        headers={"Origin": BASE_URL, **_browser()},
+        follow_redirects=False,
+    )
+    assert response.status_code == 401
+    assert "utm_source%3Dnews" in response.text
+
+
 def test_a_password_change_invalidates_every_cookie_already_issued(locked_client, locked):
     """Epoch invalidation, the whole point of putting the epoch in the token:
     no per-cookie bookkeeping, no revocation list."""
@@ -326,3 +358,40 @@ def test_the_same_password_gates_again_once_the_link_is_public(signed_in_reader,
     locked.update(visibility="public", owner_user_id="somebody-else")
     response = signed_in_reader.get(f"/p/{SHARE}", headers={"Accept": "application/json"})
     assert response.status_code == 401 and response.json()["error"] == "password_required"
+
+
+def test_unlock_returns_to_the_linked_passage_and_spends_it(locked_client):
+    from urllib.parse import quote
+
+    fragment = "tab=2&agnes-passage=" + quote('{"exact":"Revenue grew","prefix":"","suffix":""}', safe="")
+    locked_client.cookies.set("__Host-pub_hs_passage", quote(f"{SHARE}|{fragment}", safe=""), domain=HOST)
+    assert _unlock(locked_client, password="nope").status_code == 401
+    response = _unlock(locked_client)
+    assert response.headers["location"] == f"/p/{SHARE}#{fragment}"
+    assert any(
+        h.startswith("__Host-pub_hs_passage=") and "Max-Age=0" in h for h in response.headers.get_list("set-cookie")
+    )
+    locked_client.cookies.set("__Host-pub_hs_passage", quote(f"otherShare|{fragment}", safe=""), domain=HOST)
+    assert _unlock(locked_client).headers["location"] == f"/p/{SHARE}"
+    plain = _unlock(locked_client).headers.get_list("set-cookie")
+    assert not any(h.startswith("__Host-pub_hs_passage=") for h in plain)
+
+
+def test_only_a_bounded_passage_fragment_for_this_artifact_rides_a_sign_in_or_unlock():
+    from urllib.parse import quote
+
+    from app.artifacts.reader_auth import passage_fragment
+
+    envelope = "agnes-passage=" + quote('{"exact":"Costs fell.","prefix":"","suffix":""}', safe="")
+    for fragment in (envelope, "tab=2&" + envelope):
+        assert passage_fragment(quote(f"{SHARE}|{fragment}", safe=""), SHARE) == fragment
+    for value in (
+        quote(f"other|{envelope}", safe=""),
+        quote(f"{SHARE}|tab=2", safe=""),
+        quote(f"{SHARE}|x{envelope}", safe=""),
+        quote(f"{SHARE}|{envelope}\r\nX-Injected: 1", safe=""),
+        quote(f"{SHARE}|{envelope}" + "a" * 5000, safe=""),
+        "%FF%FE",
+        "",
+    ):
+        assert passage_fragment(value, SHARE) is None, value

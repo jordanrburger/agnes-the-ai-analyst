@@ -244,24 +244,6 @@ def _waiting_count(queue_key: str) -> int:
     return admin_queue_items_repo().waiting_count(queue_key)
 
 
-def _resolve_semantic_findings() -> Optional[Signal]:
-    from src.corporate_memory.delivery import delivery_enabled
-    from src.semantic.effective import annotations_enabled
-
-    from app.services.improvement_waiting import one_count_on
-
-    if not delivery_enabled() or not annotations_enabled() or one_count_on():
-        return None
-    total = _waiting_count("semantic_findings")
-    if not total:
-        return None
-    return Signal(
-        count=total,
-        href="/admin/improvement/source-gaps",
-        blurb=f"proposed {_plural(total, 'change waits', 'changes wait')} for a decision.",
-    )
-
-
 def _resolve_semantic_reports() -> Optional[Signal]:
     from src.repositories import use_pg
 
@@ -309,6 +291,38 @@ def _resolve_data_requests() -> Optional[Signal]:
     )
 
 
+def _resolve_directory_corrections() -> Optional[Signal]:
+    from src.people.switch import people_enabled
+    from src.repositories import use_pg
+
+    if not use_pg() or not people_enabled():
+        return None
+    total = _waiting_count("directory_corrections")
+    if not total:
+        return None
+    return Signal(
+        count=total,
+        href="/admin/directory",
+        blurb=f"{_plural(total, 'person reported', 'people reported')} a wrong manager, unit or title.",
+    )
+
+
+def _resolve_orphaned_agents() -> Optional[Signal]:
+    from src.people.switch import people_enabled
+    from src.repositories import use_pg
+
+    if not use_pg() or not people_enabled():
+        return None
+    total = _waiting_count("orphaned_agents")
+    if not total:
+        return None
+    return Signal(
+        count=total,
+        href="/admin/directory",
+        blurb=f"{_plural(total, 'agent has', 'agents have')} an owner who was deactivated.",
+    )
+
+
 def _memory_queue(queue_key: str) -> Optional[int]:
     from app.services.admin_queue_notify import ROLLED_UP_QUEUES
     from app.services.memory_queue_counts import cached_count
@@ -349,10 +363,8 @@ def _memory_couldnt_check_count() -> Optional[int]:
 
 
 def _memory_review_waiting() -> tuple[Optional[int], str]:
-    from app.services.improvement_waiting import one_count_on, review_waiting
+    from app.services.improvement_waiting import review_waiting
 
-    if not one_count_on():
-        return _memory_queue("memory_review"), "Changes to corporate memory that wait for your decision."
     waiting = review_waiting()
     if waiting is None:
         return None, ""
@@ -802,13 +814,6 @@ ADMIN_SIGNALS: list[SignalSpec] = [
         resolve=_resolve_issue_reports,
     ),
     SignalSpec(
-        key="semantic_findings",
-        title="Semantic findings",
-        zone=ZONE_NEEDS_YOU,
-        severity="action",
-        resolve=_resolve_semantic_findings,
-    ),
-    SignalSpec(
         key="semantic_reports",
         title="Wrong-answer reports",
         zone=ZONE_NEEDS_YOU,
@@ -828,6 +833,20 @@ ADMIN_SIGNALS: list[SignalSpec] = [
         zone=ZONE_NEEDS_YOU,
         severity="action",
         resolve=_resolve_data_requests,
+    ),
+    SignalSpec(
+        key="directory_corrections",
+        title="Directory corrections",
+        zone=ZONE_NEEDS_YOU,
+        severity="action",
+        resolve=_resolve_directory_corrections,
+    ),
+    SignalSpec(
+        key="orphaned_agents",
+        title="Agents without an active owner",
+        zone=ZONE_NEEDS_YOU,
+        severity="action",
+        resolve=_resolve_orphaned_agents,
     ),
     SignalSpec(
         key="ungranted_plugins",

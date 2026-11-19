@@ -135,12 +135,21 @@ def secret_status(chat_config: Any) -> dict:
         "provider": provider,
         "llm_provider": llm_provider,
         "follows_main": follows_main,
+        "gateway_provider": _gateway_provider(llm_provider),
         "runs_without_claude": runs_without_claude,
         "secrets": secrets,
         "missing": missing,
         "ready": enabled and not missing,
         "unmetered_caps": unmetered,
     }
+
+
+def _gateway_provider(llm_provider: str) -> str | None:
+    from app.chat.llm_gateway import PROVIDER, configured_provider, saved_provider
+
+    if llm_provider != PROVIDER and saved_provider() != PROVIDER:
+        return None
+    return configured_provider() or None
 
 
 def _provider_keys_set() -> bool:
@@ -171,9 +180,8 @@ def _gateway_secrets(llm_provider: str, enabled: bool) -> dict:
 
     needed = enabled and llm_provider == PROVIDER
     shown = llm_provider == PROVIDER or saved_provider() == PROVIDER
-    state = readiness() if shown else {"switch": False, "base_url": False, "key": False}
+    state = readiness() if shown else {"base_url": False, "key": False}
     return {
-        "chat_llm_gateway_switch": {"set": state["switch"], "required": needed},
         "chat_gateway_base_url": {"set": state["base_url"], "required": needed},
         "chat_gateway_api_key": {"set": state["key"], "required": needed},
     }
@@ -439,20 +447,17 @@ def _test_vertex_sync(project_id: str, region: str, timeout: float) -> dict:
         get_vertex_access_token()
     except VertexAuthError as exc:
         return {"ok": False, "detail": f"google credential resolution failed: {exc}"}
-    try:
-        import anthropic
-
-        vertex_client_cls = anthropic.AnthropicVertex
-    except (ImportError, AttributeError):  # pragma: no cover — SDK is a hard dep for chat
-        return {"ok": True, "detail": "google token minted (anthropic SDK unavailable for full probe)"}
     from app.chat.auto_title import _TITLE_MODEL
-    from connectors.llm.vertex_provider import to_vertex_model_id, vertex_region_for_model
+    from connectors.llm.vertex_provider import create_vertex_client, to_vertex_model_id, vertex_region_for_model
     from src.observability import llm_context, trace_generation
     from src.observability.llm_tracing import provider_label
 
     try:
-        client = vertex_client_cls(
-            project_id=project_id, region=vertex_region_for_model(_TITLE_MODEL, region), timeout=timeout
+        client = create_vertex_client(
+            project_id=project_id,
+            region=vertex_region_for_model(_TITLE_MODEL, region),
+            timeout=timeout,
+            pin_multi_region=False,
         )
         model = to_vertex_model_id(_TITLE_MODEL)
         with (

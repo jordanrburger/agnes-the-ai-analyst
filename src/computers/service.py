@@ -247,13 +247,16 @@ def start(computer: dict) -> dict:
         with _runner_errors():
             result = client.up(row["incus_name"], spec)
     except ComputerError as exc:
-        if exc.code == "computers_runner_error":
+        if exc.code != "computers_runner_error":
+            _update(row["id"], status=previous)
+            raise
+        if not _runs_anyway(client, row["incus_name"]):
             current = computers_repo().get(row["id"])
             if current is None or current["status"] != "running":
                 _update(row["id"], status="error")
-        else:
-            _update(row["id"], status=previous)
-        raise
+            raise
+        logger.warning("computer %s: start reported %s but the machine runs", row["id"], exc.message)
+        result = {}
     _forget_browser_check(row["id"])
     fields: dict[str, Any] = {"status": "running"}
     if result.get("launched"):
@@ -262,6 +265,13 @@ def start(computer: dict) -> dict:
     computers_repo().touch(row["id"])
     _audit("computer.start", row)
     return row
+
+
+def _runs_anyway(client: ComputersRunnerClient, name: str) -> bool:
+    try:
+        return client.status(name).get("state") == "running"
+    except (ComputersRunnerError, ComputersRunnerUnavailable):
+        return False
 
 
 def _forget_browser_check(computer_id: str) -> None:

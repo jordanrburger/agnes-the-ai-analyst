@@ -3072,6 +3072,9 @@ def run() -> None:
         registered = _registered_tools()
         for name in builtin_tool_names:
             registered.pop(name, None)
+        from cli.mcp import step_web
+
+        step_web.register(mcp)
     else:
         install_client_record(mcp)
     mcp.run()

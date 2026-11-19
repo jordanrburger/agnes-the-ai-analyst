@@ -608,11 +608,44 @@ def test_openapi_bound_only_refresh_needs_no_regeneration():
     )
 
 
-def test_openapi_property_named_like_a_bound_still_blocks():
-    before = _snapshot(components={"schemas": {"Range": {"type": "object", "properties": {}}}})
-    after = _snapshot(
-        components={"schemas": {"Range": {"type": "object", "properties": {"maximum": {"type": "integer"}}}}}
+def _described_snapshot(description: str) -> str:
+    schema = {"type": "object", "properties": {"flag": {"type": "boolean", "description": description}}}
+    return _snapshot(components={"schemas": {"Thing": schema}})
+
+
+def test_openapi_description_only_refresh_needs_no_regeneration():
+    assert (
+        check_openapi_spa_types(
+            ["tests/snapshots/openapi.json"], _described_snapshot("before"), _described_snapshot("after")
+        )
+        == []
     )
+
+
+def test_openapi_description_of_a_property_named_like_a_keyword_needs_no_regeneration():
+    def described(description: str) -> str:
+        field = {"type": "string", "description": description}
+        schema = {"type": "object", "properties": {"default": field, "title": dict(field)}}
+        return _snapshot(components={"schemas": {"Prompt": schema}})
+
+    assert check_openapi_spa_types(["tests/snapshots/openapi.json"], described("before"), described("after")) == []
+
+
+def test_openapi_discriminator_mapping_keyed_title_still_blocks():
+    def mapped(target: str) -> str:
+        union = {"oneOf": [], "discriminator": {"propertyName": "kind", "mapping": {"title": target}}}
+        return _snapshot(components={"schemas": {"Thing": union}})
+
+    findings = check_openapi_spa_types(
+        ["tests/snapshots/openapi.json"], mapped("#/components/schemas/A"), mapped("#/components/schemas/B")
+    )
+    assert len(findings) == 1
+
+
+@pytest.mark.parametrize(("name", "field_type"), [("maximum", "integer"), ("description", "string")])
+def test_openapi_property_named_like_a_bound_still_blocks(name: str, field_type: str):
+    before = _snapshot(components={"schemas": {"Range": {"type": "object", "properties": {}}}})
+    after = _snapshot(components={"schemas": {"Range": {"type": "object", "properties": {name: {"type": field_type}}}}})
     assert len(check_openapi_spa_types(["tests/snapshots/openapi.json"], before, after)) == 1
 
 

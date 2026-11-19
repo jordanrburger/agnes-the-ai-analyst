@@ -346,7 +346,7 @@ RANGE = [
 
 
 def _with_gate(queries, **kw) -> Manifest:
-    return validate_manifest(queries, remote_allowed=False, catalog=CATALOG, parameters_gate=lambda: None, **kw)
+    return validate_manifest(queries, remote_allowed=False, catalog=CATALOG, **kw)
 
 
 @pytest.mark.parametrize(
@@ -366,11 +366,10 @@ def test_reader_parameters_are_declared_like_a_certified_query_and_unsafe_ones_a
     assert error in exc.value.findings[0]["error"]
 
 
-def test_reader_parameters_are_stored_as_written_and_need_the_gate_at_publish():
+def test_reader_parameters_are_stored_as_written():
     manifest = _with_gate([_q(sql=RANGE_SQL, parameters=RANGE)])
     assert manifest.as_dict()["queries"][0]["parameters"] == RANGE
     assert parse_manifest(json.loads(manifest.to_json())).queries[0].parameters == tuple(RANGE)
-    assert "not supported here" in _findings([_q(sql=RANGE_SQL, parameters=RANGE)])[0]["error"]
     assert "certified query" in _findings([_q(params={"from": "2026-01-01"})])[0]["error"]
 
 
@@ -463,6 +462,37 @@ def test_missing_rows_are_empty_is_stored_only_when_true_so_older_bundles_keep_t
     assert opted_in.hash != base.hash
     assert parse_manifest(stored).hash == opted_in.hash
     assert parse_manifest(stored).fetches[0].missing_rows_are_empty is True
+
+
+def test_key_column_is_stored_only_when_set_so_bundles_without_it_keep_their_hash():
+    base = _fetch_validate(_bundle())
+    assert base.hash == "c6075cede0eaafd976adb3d9de9bcdeaddc4dee8706710a30de63c94984d7a26"
+    paged = _fetch(
+        paging={"page_arg": "page", "per_page_arg": "perPage"}, max_pages=5, dedupe_on="id", missing_rows_are_empty=True
+    )
+    assert (
+        _fetch_validate(_bundle(fetches=[paged])).hash
+        == "431118f987fa6b570b07508429deb955e8b300d19609eb819249c075249eb83c"
+    )
+    assert "key_column" not in json.loads(base.to_json())["fetches"][0]
+    keyed = _fetch_validate(
+        _bundle(
+            fetches=[
+                _fetch(
+                    rows_path="series.total",
+                    key_column="month",
+                    dedupe_on="month",
+                    columns=[{"name": "new_accounts", "path": "movements.Net New.accounts", "type": "BIGINT"}],
+                )
+            ]
+        )
+    )
+    stored = json.loads(keyed.to_json())
+    assert stored["fetches"][0]["key_column"] == "month"
+    assert stored["fetches"][0]["columns"][0]["path"] == "movements.Net New.accounts"
+    assert _fetch_validate(_bundle(fetches=[_fetch(key_column="month")])).hash != base.hash
+    assert parse_manifest(stored).hash == keyed.hash
+    assert parse_manifest(stored).fetches[0].key_column == "month"
 
 
 def test_total_path_is_stored_only_when_declared_so_page_paging_bundles_keep_their_hash():
@@ -569,6 +599,23 @@ def test_fetches_without_a_gate_or_with_the_switch_off_are_refused_before_their_
         (_fetch(paging={"cursor_arg": "after", "next_cursor_path": "c\n"}, max_pages=2), "next_cursor_path"),
         (_fetch(paging={"page_arg": "page\n", "per_page_arg": "perPage"}, max_pages=2), "paging.page_arg"),
         (_fetch(arguments={"limit": float("nan")}), "no NaN"),
+        (_fetch(key_column="Month"), "key_column must match"),
+        (_fetch(key_column=None), "key_column must match"),
+        (_fetch(key_column=["month"]), "key_column must match"),
+        (_fetch(key_column="login"), "key_column login is also a declared column name"),
+        (
+            _fetch(
+                key_column="month", columns=[{"name": f"c{n}", "path": f"c{n}", "type": "BIGINT"} for n in range(64)]
+            ),
+            "at most 64 columns",
+        ),
+        (
+            _fetch(key_column="month", dedupe_on="day"),
+            "dedupe_on must name one of the declared columns or the key_column",
+        ),
+        (_fetch(columns=[{"name": "n", "path": "movements. Net New", "type": "BIGINT"}]), "needs a path"),
+        (_fetch(columns=[{"name": "n", "path": "movements.Net New ", "type": "BIGINT"}]), "needs a path"),
+        (_fetch(rows_path=" series.total"), "rows_path is required"),
         (_fetch(arguments={"q": "x" * 20000}), "larger than"),
     ],
 )

@@ -3,9 +3,9 @@ import {
   arrivalVersion,
   documentHash,
   hasArrival,
+  passageLink,
   readArrival,
   reviewHref,
-  stayOnReader,
   utmTags,
   withVersion,
   withoutArrival,
@@ -78,22 +78,13 @@ describe('arrivalVersion', () => {
   })
 })
 
-describe('stayOnReader', () => {
-  it('adds the flag that keeps a person on the reader host', () => {
-    expect(stayOnReader('https://r.example.com/p/s1')).toBe('https://r.example.com/p/s1?reader=1')
-    expect(stayOnReader('https://r.example.com/p/s1/review?v=2#x')).toBe(
-      'https://r.example.com/p/s1/review?v=2&reader=1#x',
-    )
-  })
-})
-
 describe('reviewHref', () => {
-  it('opens the review page on the reader instead of bouncing back to the viewer', () => {
+  it('links the review address so a member lands in the viewer', () => {
     expect(reviewHref('https://r.example.com/p/s1/review', 2)).toBe(
-      'https://r.example.com/p/s1/review?v=2&reader=1',
+      'https://r.example.com/p/s1/review?v=2',
     )
     expect(reviewHref('https://r.example.com/p/s1/review')).toBe(
-      'https://r.example.com/p/s1/review?reader=1',
+      'https://r.example.com/p/s1/review',
     )
   })
 })
@@ -105,6 +96,42 @@ describe('documentHash', () => {
     for (const own of ['#rv-thread-t1', '#present', '#present=1', '#pd-watch', '#lifecycle'])
       expect(documentHash(own)).toBe('')
     expect(documentHash('#a"><script>')).toBe('')
+  })
+
+  it('passes a passage link to the document and rejects a malformed or oversized one', () => {
+    const spec = JSON.stringify({ exact: 'Costs fell.', prefix: '', suffix: '' })
+    const passage = `agnes-passage=${encodeURIComponent(spec)}`
+    expect(documentHash(`#${passage}`)).toBe(`#${passage}`)
+    expect(documentHash(`#tab=2&${passage}`)).toBe(`#tab=2&${passage}`)
+    expect(documentHash('#agnes-passage=')).toBe('')
+    expect(documentHash('#agnes-passage={"exact":"x"}')).toBe('')
+    expect(documentHash('#agnes-passage=%22x%22<script>')).toBe('')
+    expect(documentHash(`#x"><b>&${passage}`)).toBe('')
+    expect(documentHash(`#${'a'.repeat(600)}&${passage}`)).toBe('')
+    expect(documentHash(`#agnes-passage=${'a'.repeat(4101)}`)).toBe('')
+  })
+})
+
+describe('passageLink', () => {
+  const spec = JSON.stringify({ exact: 'Costs fell.', prefix: '', suffix: '' })
+  const fragment = `#tab=2&agnes-passage=${encodeURIComponent(spec)}`
+
+  it('pins the link to the version or Page version on screen and keeps the passage', () => {
+    expect(passageLink('https://reader.example/p/s1', 4, null, fragment)).toBe(
+      `https://reader.example/p/s1/v/4${fragment}`,
+    )
+    expect(passageLink('https://reader.example/p/s1/', 2, 'ap_1', fragment)).toBe(
+      `https://reader.example/p/s1/pages/ap_1/v/2${fragment}`,
+    )
+  })
+
+  it('copies nothing for a forged or malformed request from the frame', () => {
+    expect(passageLink('https://reader.example/p/s1', 4, null, '#totals')).toBeNull()
+    expect(passageLink('https://reader.example/p/s1', 4, null, 42)).toBeNull()
+    expect(passageLink('https://reader.example/p/s1', 4, null, '#agnes-passage=<x>')).toBeNull()
+    expect(passageLink('https://reader.example/p/s1', null, null, fragment)).toBeNull()
+    expect(passageLink('https://reader.example/p/s1', 4, '../x', fragment)).toBeNull()
+    expect(passageLink(null, 4, null, fragment)).toBeNull()
   })
 })
 

@@ -4080,10 +4080,10 @@ def test_a_plan_exit_card_carries_the_plan_and_is_never_remembered():
 
 
 @pytest.mark.parametrize(
-    ("tool", "expected_reason"),
-    [("ExitPlanMode", True), ("mcp__agnes__send_email", False)],
+    ("tool", "message"),
+    [("ExitPlanMode", runner.plan_change_message), ("mcp__agnes__send_email", runner.action_change_message)],
 )
-def test_a_change_rides_a_denied_plan_and_nothing_else(tool, expected_reason):
+def test_a_change_rides_a_denied_plan_or_action(tool, message):
     async def _run():
         engine = FakeEngine()
         gate = asyncio.Event()
@@ -4117,7 +4117,7 @@ def test_a_change_rides_a_denied_plan_and_nothing_else(tool, expected_reason):
         await handle.kill()
         body = engine.approvals[0]
         assert body["approved"] is False
-        assert ("skip step 3" in body.get("reason", "")) is expected_reason
+        assert body["reason"] == message("skip step 3")
 
     asyncio.run(_run())
 

@@ -1,7 +1,13 @@
-import { createRootRouteWithContext, Outlet, useLocation } from '@tanstack/react-router'
+import {
+  createRootRouteWithContext,
+  Outlet,
+  useLocation,
+  useRouterState,
+} from '@tanstack/react-router'
 import { useEffect } from 'react'
 import type { RouterContext } from '../router'
 import { RailPortal } from '../chrome/RailPortal'
+import { useAskAnywhere } from '../chrome/askAnywhere/useAskAnywhere'
 import { ShellLayout } from '../chrome/ShellLayout'
 import { ErrorPage } from '../features/error-page/ErrorPage'
 import { FORBIDDEN } from '../features/error-page/forbidden'
@@ -42,6 +48,9 @@ export const Route = createRootRouteWithContext<RouterContext>()({
   notFoundComponent: LegacyHandoff,
 })
 
+const renderedPath = (pathname: string) =>
+  pathname.length > 1 ? pathname.replace(/\/$/, '') : pathname
+
 // Separated so a test can watch the handoff: jsdom's window.location is
 // unforgeable, so there is no way to spy on the navigation itself.
 export const handoff = { go: (url: string) => window.location.assign(url) }
@@ -54,7 +63,10 @@ export const handoff = { go: (url: string) => window.location.assign(url) }
 // Anything the list does not mark `spa: true` goes to the server.
 function ServerGate() {
   const { bootstrap, embedded } = Route.useRouteContext()
-  const { pathname } = useLocation()
+  const pathname = useRouterState({
+    select: (state) => renderedPath(state.matches.at(-1)?.pathname ?? state.location.pathname),
+  })
+  useAskAnywhere(bootstrap.user.can_chat === true && !embedded)
   const page = !embedded ? (
     <ShellLayout bootstrap={bootstrap} pathname={pathname}>
       <GatedPage />
@@ -98,7 +110,7 @@ function GateState({ gate }: { gate: Gate }) {
         askHref={bootstrap.instance.support?.find((part) => part.href)?.href}
       />
     )
-  if (gate.state === 'not_found') return <PageNotFound />
+  if (gate.state === 'not_found') return <ErrorState error={gate.error ?? NOT_FOUND} />
   if (gate.state === 'forbidden') return <ErrorState error={gate.error ?? FORBIDDEN} />
   return <Outlet />
 }

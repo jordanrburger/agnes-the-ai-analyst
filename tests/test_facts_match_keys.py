@@ -12,6 +12,7 @@ from src.facts.match_keys import (
     identity_from_models,
     match_keys,
 )
+from src.repositories.graph_resolution_pg import _merge_components
 
 IDENTITY = identity_from_mapping(
     {"product": {"sku": True}, "supplier": {"former_name": "alias"}, "person": {"name": "person_name"}}
@@ -46,6 +47,22 @@ def test_identifier_and_qualifier_and_stated_alias_keys():
         "supplier:ashgrove-leatherworks-partners"
     )
     assert not _values("customer:acme-ltd", {"customer_id": "c-1"}, kind=IDENT)
+
+
+def test_products_with_different_skus_never_share_a_node():
+    assert not _values("product:sku-strs-5562332", {"sku": "STRS-5562332"}) & _values(
+        "product:sku-tcrs-8060040", {"sku": "TCRS-8060040"}
+    )
+    first = _values("product:tarnside-rain-shell-rs-100", {"sku": "RS-100"})
+    second = _values("product:tarnside-rain-shell-rs-200", {"sku": "RS-200"})
+    assert first & second & _values("product:tarnside-rain-shell")
+    held = {
+        "a": {"sku": frozenset({"rs-100"})},
+        "b": {"sku": frozenset({"rs-200"})},
+        "a2": {"sku": frozenset({"rs-100"})},
+    }
+    components = _merge_components(["bare", "a", "b", "a2"], set(), {}, True, held)
+    assert sorted(map(sorted, components)) == [["a", "a2"], ["b"], ["bare"]]
 
 
 def test_person_names_reorder_and_index_initials():
@@ -86,3 +103,127 @@ def test_an_identity_override_keeps_the_types_other_roles():
     assert merged["supplier"].identifiers == frozenset({"former_name"})
     assert merged["supplier"].aliases == frozenset()
     assert merged["person"].person_names == frozenset({"name"})
+
+
+def test_suggestions_pick_the_role_that_closes_splits():
+    from src.facts.merge_plan import identity_suggestions
+
+    nodes: dict[str, dict] = {}
+    for i, name in enumerate(
+        ["alpine-harness", "ridge-tent", "summit-pack", "delta-stove", "fjord-shell", "tarn-boot"]
+    ):
+        sku = f"AB-{5126001 + i}"
+        nodes[f"product:{name}"] = {"sku": sku, "category": "gear"}
+        nodes[f"product:{sku.lower()}"] = {"sku": sku, "category": "gear"}
+    nodes["product:alpine-harness"]["category"] = "climbing"
+    for given, last in [("asha", "abara"), ("bruno", "costa"), ("chen", "dalby"), ("dara", "evans"), ("emil", "frost")]:
+        nodes[f"person:{given}-{last}"] = {"name": f"{given.title()} {last.title()}"}
+        nodes[f"person:{last}-{given}"] = {"name": f"{last.title()}, {given.title()}"}
+    nodes["person:greta-hale"] = {"name": "Greta Hale"}
+    nodes["person:g-hale"] = {"name": "G. Hale"}
+    nodes["person:emil-frost"]["employee_id"] = "E-1"
+    nodes["person:frost-emil"]["employee_id"] = "E-2"
+    for old, new in [
+        ("northgate", "hallam"),
+        ("orwell", "ibbet"),
+        ("pellow", "jarrow"),
+        ("quarry", "kestle"),
+        ("rook", "lumb"),
+    ]:
+        nodes[f"supplier:{old}-textiles-ltd"] = {}
+        nodes[f"supplier:{new}-weaving"] = {"former_name": f"{old.title()} Textiles"}
+    for i, name in enumerate(["alder-review", "birch-trial", "cedar-refresh", "dune-study", "elm-audit"]):
+        code = f"P-010{i}"
+        nodes[f"project:{name}"] = {"project_code": code}
+        nodes[f"project:{name}-{code.lower()}"] = {"project_code": code}
+    facts = {f"f{i}": nk for i, nk in enumerate(sorted(nodes))}
+
+    found = identity_suggestions(
+        {f: [nk] for f, nk in facts.items()},
+        {f: nodes[nk] for f, nk in facts.items()},
+        {f: nk.split(":")[0] for f, nk in facts.items()},
+        identity_from_mapping({"person": {"employee_id": True}}),
+    )
+
+    assert [(s["type"], s["attr"], s["role"], s["joins"]) for s in found] == [
+        ("person", "name", "person_name", 5),
+        ("product", "sku", "identifier", 6),
+        ("project", "project_code", "identifier", 5),
+        ("supplier", "former_name", "alias", 5),
+    ]
+    assert found[1]["examples"][0] == ["product:ab-5126001", "product:alpine-harness"]
+    assert [s["conflicts"] for s in found] == [1, 0, 0, 0]
+    assert found[0]["initial_only_joins"] == 1
+    assert found[0]["conflict_examples"] == [
+        {"attr": "employee_id", "pair": ["person:emil-frost", "person:frost-emil"]}
+    ]
+
+
+def test_person_shape_accepts_names_in_any_script():
+    from src.facts.merge_plan import _person_shaped
+
+    for name in [
+        "Petr Šimeček",
+        "Jean-Luc Picard",
+        "Siobhan O'Brien",
+        "Gabriel García Márquez",
+        "Иван Петров",
+        "王 小明",
+        "Nakamura, Quinn",
+        "A. Fontaine",
+        "Dara O’Neill",
+        "asha-abara",
+    ]:
+        assert _person_shaped(name), name
+    for name in ["AACH-5126001", "Project P-0622", "Alpine", "Grade A Merino Blend Extra Soft", "-x Smith"]:
+        assert not _person_shaped(name), name
+
+
+def _suggest(nodes: dict[str, dict]) -> list[tuple[str, str, int, int | None]]:
+    from src.facts.merge_plan import identity_suggestions
+
+    facts = {f"f{i}": nk for i, nk in enumerate(sorted(nodes))}
+    found = identity_suggestions(
+        {f: [nk] for f, nk in facts.items()},
+        {f: nodes[nk] for f, nk in facts.items()},
+        {f: nk.split(":")[0] for f, nk in facts.items()},
+        {},
+    )
+    return [(s["attr"], s["role"], s["joins"], s.get("initial_only_joins")) for s in found]
+
+
+def test_a_suggestion_unlocked_by_another_follows_it_and_counts_initials_from_the_rules():
+    people = [("william", "will", "brown"), ("robert", "rob", "smith"), ("james", "jim", "white")]
+    people += [("michael", "mike", "green"), ("david", "dave", "black")]
+    nodes: dict[str, dict] = {}
+    for full, nick, last in people:
+        nodes[f"person:{full}-{last}"] = {"name": f"{full.title()} {last.title()}"}
+        nodes[f"person:{nick}-{last}"] = {"name": f"{nick.title()} {last.title()}", "former_name": f"{full} {last}"}
+        nodes[f"person:{full[0]}-{last}"] = {"name": f"{full[0].upper()}. {last.title()}"}
+    nodes["person:quinn-nakamura"] = {"name": "Quinn Nakamura"}
+    nodes["person:nakamura-quinn"] = {"name": "Nakamura, Quinn"}
+    assert _suggest(nodes) == [("former_name", "identifier", 5, None), ("name", "person_name", 6, 5)]
+
+    coded = {}
+    for i, (full, _, last) in enumerate(people):
+        coded[f"person:employee-{i}-0"] = {"name": f"{full.title()} {last.title()}"}
+        coded[f"person:employee-{i}-1"] = {"name": f"{full[0].upper()}. {last.title()}"}
+    assert _suggest(coded) == [("name", "person_name", 5, 5)]
+    rows = [
+        ("william-smith", "William Smith", "William Smith"),
+        ("w-smith", "W. Smith", "W. Smith"),
+        ("walter-smith", "Walter Smith", "Walter Jones"),
+        ("quinn-nakamura", "Quinn Nakamura", "Quinn Oda"),
+        ("nakamura-quinn", "Nakamura, Quinn", "Quinn Nakamura"),
+        ("lynne-rose", "Lynne Rose", "Lynne Blake"),
+        ("rose-lynne", "Rose, Lynne", "Lynne Rose"),
+    ]
+    from src.facts.merge_plan import identity_suggestions
+
+    found = identity_suggestions(
+        {nk: [f"person:{nk}"] for nk, _, _ in rows},
+        {nk: {"name": name, "legal_name": legal} for nk, name, legal in rows},
+        {nk: "person" for nk, _, _ in rows},
+        identity_from_mapping({"person": {"legal_name": "person_name"}}),
+    )
+    assert [(s["attr"], s["initial_only_joins"]) for s in found] == [("name", 0)]

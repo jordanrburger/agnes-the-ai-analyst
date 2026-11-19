@@ -1792,6 +1792,56 @@ def test_double_crash_dies_after_three(manager: ChatManager):
     asyncio.run(go())
 
 
+def test_a_respawned_runner_that_exits_before_its_tickets_is_still_watched(manager: ChatManager):
+    from src.computers.runner_client import ComputersRunnerError
+
+    class ExitedOnStart(FakeHandle):
+        def __init__(self) -> None:
+            super().__init__()
+            self.killed = True
+
+        @property
+        def stdin(self):
+            class Refused:
+                def write(self, b: bytes) -> None:
+                    return None
+
+                async def drain(self) -> None:
+                    raise ComputersRunnerError(409, "session_exited")
+
+            return Refused()
+
+    handles = [FakeHandle(), ExitedOnStart(), FakeHandle()]
+    spawn_calls = iter(handles)
+
+    async def fake_spawn(**kw):
+        return next(spawn_calls)
+
+    manager._provider.spawn = fake_spawn
+
+    async def go():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        attach_task = asyncio.create_task(manager.attach(s.id, ws))
+        await _wait_until(lambda: _ws_seated(manager, s.id, ws))
+        handles[0].emit_eof()
+        handles[0].killed = True
+        await _wait_until(lambda: manager._live.get(s.id) is not None and manager._live[s.id].handle is handles[2])
+        assert manager._live[s.id].crash_count == 2
+        try:
+            await manager.kill(s.id, reason="test_done")
+        except Exception:
+            pass
+        for h in handles:
+            h.emit_eof()
+        try:
+            await asyncio.wait_for(attach_task, timeout=1.0)
+        except TimeoutError:
+            attach_task.cancel()
+
+    asyncio.run(go())
+
+
 # ---------------------------------------------------------------------------
 # Task 7 tests: per-turn frame buffer — mid-turn sink replay + partial save
 # ---------------------------------------------------------------------------
@@ -3956,7 +4006,16 @@ def test_spawn_env_vertex_carries_routing_hints_but_no_credentials(tmp_path: Pat
 
     import app.instance_config as ic
 
-    monkeypatch.setattr(ic, "_instance_config", {"chat": {"vertex_background_model": "claude-haiku-4-5@20251001"}})
+    monkeypatch.setattr(
+        ic,
+        "_instance_config",
+        {
+            "chat": {
+                "vertex_background_model": "claude-haiku-4-5@20251001",
+                "llm": {"provider": "vertex", "vertex": {"project_id": "proj-1", "region": "europe-west1"}},
+            }
+        },
+    )
 
     conn = migrated_system_db()
     repo = ChatRepository(conn)
@@ -4199,7 +4258,8 @@ def test_legacy_resume_destroys_old_sandbox_before_clearing(tmp_path):
     asyncio.run(_run())
 
 
-def test_spawn_live_destroys_sandbox_on_post_spawn_failure(manager: ChatManager):
+@pytest.mark.parametrize("failure", ["error", "cancelled"])
+def test_spawn_live_destroys_sandbox_on_post_spawn_failure(manager: ChatManager, failure: str):
     """#867: a spawn that succeeds but then fails during post-spawn setup —
     before the kill-on-exit `wait_task` is wired — must tear the sandbox down
     (else it orphans and later pauses/persists, billable) and not leave a
@@ -4210,16 +4270,26 @@ def test_spawn_live_destroys_sandbox_on_post_spawn_failure(manager: ChatManager)
         handle = FakeHandle()
         manager._provider.spawn = AsyncMock(return_value=handle)
         s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        entered = asyncio.Event()
 
-        # Simulate the runner dying on boot: the ticket push over stdin raises
-        # (broken pipe) after the sandbox is already up.
         async def _boom(_live):
-            raise RuntimeError("runner died on boot")
+            if failure == "error":
+                raise RuntimeError("runner died on boot")
+            entered.set()
+            await asyncio.Event().wait()
 
         manager._push_ticket_frame = _boom
 
-        with pytest.raises(RuntimeError, match="runner died on boot"):
-            await manager._spawn_live(s)
+        if failure == "error":
+            with pytest.raises(RuntimeError, match="runner died on boot"):
+                await manager._spawn_live(s)
+        else:
+            spawning = asyncio.create_task(manager._spawn_live(s))
+            await entered.wait()
+            assert manager._repo.get_session(s.id).sandbox_id == handle.sandbox_id
+            spawning.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await spawning
 
         assert handle.killed is True, "orphaned sandbox was not torn down"
         assert s.id not in manager._live, "half-registered live left behind"
@@ -4768,7 +4838,9 @@ def test_concurrent_resume_live_serialized_no_double_spawn(tmp_path, monkeypatch
         )
         assert not provider.paused, f"no sandbox should be left parked/leaked in the provider: {provider.paused}"
         assert live.state == SessionState.ACTIVE
-        alive_tasks = [t for t in live.tasks if not t.done()]
+        alive_tasks = [
+            t for t in live.tasks if not t.done() and t.get_coro().__qualname__ != "ChatManager._run_auto_title"
+        ]
         assert len(alive_tasks) == 2, (
             f"expected exactly 2 live tasks (pump+wait), got {len(alive_tasks)} "
             "— extra tasks are orphaned pump/wait survivors from a double-resume"
@@ -9237,3 +9309,26 @@ def test_fresh_install_owns_unseated_handle_until_write_settles(manager, monkeyp
             await asyncio.gather(installing, return_exceptions=True)
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    ("provider", "chat_config", "expected"),
+    [
+        ("vertex", {}, {"ANTHROPIC_DEFAULT_HAIKU_MODEL": "claude-haiku-5-5"}),
+        ("vertex", {"vertex_background_default": False}, {}),
+        (
+            "vertex",
+            {"vertex_background_model": "claude-sonnet-5-5"},
+            {"ANTHROPIC_DEFAULT_HAIKU_MODEL": "claude-sonnet-5-5"},
+        ),
+        ("anthropic", {}, {}),
+    ],
+)
+def test_vertex_background_env_defaults_to_the_latest_haiku_unless_the_switch_is_off(
+    monkeypatch, provider, chat_config, expected
+):
+    import app.instance_config as ic
+    from app.chat.manager import vertex_background_env
+
+    monkeypatch.setattr(ic, "_instance_config", {"chat": chat_config})
+    assert vertex_background_env(provider) == expected

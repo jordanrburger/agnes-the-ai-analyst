@@ -87,6 +87,15 @@ from app.web.tls_trust import read_agnes_ca_pem
 from src.corporate_memory.delivery import delivery_enabled
 
 
+def _directory_enabled() -> bool:
+    try:
+        from src.directory.resolve import directory_enabled
+
+        return directory_enabled()
+    except Exception:
+        return False
+
+
 def _resolved_home_route() -> str:
     """Lazy wrapper so tests/monkeypatch on env vars are honoured per-request."""
     return get_home_route()
@@ -643,14 +652,13 @@ def _memory_review_main_nav(user: dict | None) -> dict[str, int] | None:
         from app.auth.access import is_admin_session
         from app.services.memory_queue_counts import cached_count
         from src.corporate_memory.curation import (
-            curator_tools_on,
             explicit_curated_domain_ids,
             memory_review_reachable,
             metric_owner_scope,
         )
         from src.corporate_memory.curator_queue import open_memory_proposals, ready_count
 
-        if not curator_tools_on() or is_admin_session(user):
+        if is_admin_session(user):
             return None
         if memory_review_reachable(user):
             if _curator_work_in_knowledge(user):
@@ -745,6 +753,7 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # in _build_context so the palette on a _chrome_ctx page agrees with
         # the palette everywhere else.
         "can_news": get_news_enabled(),
+        "can_directory": _directory_enabled(),
         "can_agnes_features": get_agnes_features_enabled(),
         "can_knowledge_digests": get_knowledge_digests_ui_enabled(),
         "can_contribute_skill": get_contribute_skill_enabled(),

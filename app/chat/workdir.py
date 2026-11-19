@@ -546,15 +546,6 @@ class WorkdirManager:
         # cloud chat consistent with a local install instead of diverging onto
         # the static bundled CLAUDE.md. Returns None → keep the static file.
         self._render_workspace_prompt = render_workspace_prompt
-        # Optional ``(user_email, dest) -> [plugin_name]`` hook: writes the
-        # caller's RBAC-filtered marketplace tree at ``dest`` and returns the
-        # plugin names it wrote (``[]`` when the stack is empty, or when the
-        # operator has ``chat.bootstrap_marketplace`` off). Injected rather than
-        # resolved here for the same reason as the prompt renderer — this module
-        # stays free of DB/RBAC coupling, and tests drive it with a stub.
-        # ``None`` means "no marketplace wiring on this instance": the reconcile
-        # is skipped entirely, leaving whatever is on disk alone rather than
-        # pruning it on a half-configured manager.
         self._export_marketplace = export_marketplace
         self._marketplace_fingerprint = marketplace_fingerprint
         # Optional ``(user_email, workspace) -> file count`` hook: writes the
@@ -929,6 +920,12 @@ class WorkdirManager:
             return session.user_email
         owner = users_repo().get_by_email(session.user_email)
         return content_principal(session, owner)
+
+    def session_marketplace_user(self, session):
+        from src.repositories import users_repo
+
+        identity = self._session_marketplace_identity(session)
+        return users_repo().get_by_email(identity) if isinstance(identity, str) else identity
 
     def refresh_session_marketplace(self, session, session_dir: Path) -> str | None:
         import tempfile

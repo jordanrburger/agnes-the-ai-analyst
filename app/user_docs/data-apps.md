@@ -51,12 +51,18 @@ authoring access. Admins give it to a group in [Access](/admin/access) under
 The easiest way is to ask for it in [chat](/chat). {{ brand }} writes the
 code, starts the app and shows you a live preview inside the conversation.
 
-1. **Describe what you want.** Be specific about the data, the audience and
-   the interactions:
+1. **Ask for an app and describe what you want.** Be specific about the
+   data, the audience and the interactions:
 
-   > Build a dashboard of weekly active customers by region from our
+   > Build an app that shows weekly active customers by region from our
    > customer activity data, with a date-range filter and a table of the
    > top 20 accounts underneath.
+
+   Say "app": a request for a dashboard or a report gets an
+   [artifact](/documentation/artifacts) by default, which costs far less to
+   run. {{ brand }} builds an app without being asked only when the need is
+   something an artifact cannot do, such as its own backend, a multi-step
+   workflow or records it stores.
 
 2. **Look at the preview.** {{ brand }} works on a draft copy and opens it
    in a preview pane in the conversation. The first start can take a little while as the app
@@ -432,6 +438,14 @@ well, when the job is removed from the file, when the app is moved off the
 account, or when the app is deleted. Jobs of other apps do not notify admins;
 check their runs on the app's page.
 
+When an instance workflow starts the job, the workflow reports its failure
+once instead of sending another App job notification. Its first successful
+run closes the workflow's notification, and the workflow still sends its
+separate freshness escalation if success is overdue. Independent problems
+reported by the job, such as a group it could not fill, keep their own
+notifications. This recorded origin stays with the job run when old workflow
+history is cleaned up, so that cleanup does not reopen an App job problem.
+
 If your admin turns **App jobs** off again, no new run starts, but a run that
 is already running finishes or is stopped at its time limit as usual.
 
@@ -783,7 +797,11 @@ On BigQuery, each of the app's jobs also carries a `data_app` label with the app
 
 An app that nobody has used for a while goes to sleep to free up resources.
 The next visit wakes it: you see a short "starting" page, and the app loads
-by itself once it is ready, running the version you last published. Keep
+by itself once it is ready, running the version you last published. A program
+that calls the app instead of a browser, such as an MCP client or a script,
+wakes it the same way. While the app starts, its requests get the answer 503
+with `{"status": "waking"}`, and once the app is ready the next request
+reaches it. Keep
 anything that must last — such as submitted answers or uploaded pictures — in
 app-owned tables or files (above), not inside the app itself.
 

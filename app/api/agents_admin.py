@@ -24,14 +24,15 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
 import duckdb
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
-from pydantic import BaseModel, Field, model_serializer
+from pydantic import BaseModel, Field, StringConstraints, model_serializer
 from sqlalchemy import exc as sa_exc
 from starlette.concurrency import run_in_threadpool
 
@@ -39,6 +40,7 @@ from app.agent_avatar import ACCESSORIES, GLASS_COLORS, GLASS_SHAPES, ROLES, pur
 from app.agent_looks import AgentAvatarLook, avatars_enabled, look_for_agent, looks_for_agents, looks_payload_for_user
 from app.agent_templates import BUILTIN_PREFIX
 from app.agents_model import (
+    REASON_PERSONAL_AGENT_UNDELETABLE,
     build_agent_card,
     is_admin_manageable_system_agent,
     may_manage_agent,
@@ -47,6 +49,7 @@ from app.agents_model import (
 )
 from app.api.agent_templates import DESCRIPTION_MAX, AgentTemplateItem
 from app.api.agents_builder_shared import AGENT_SLUG_MAX
+from app.api.people_models import AgentAccountability
 from app.auth.access import (
     _allowed_ids_for_user,
     is_user_admin,
@@ -267,6 +270,12 @@ class UpdateAgentRequest(BaseModel):
     connections: list[str] | None = None
     surfaces: dict[str, bool] | None = None
     status: str | None = None
+    parent_agent_id: str | None = None
+    unit_path: list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]] | None = (
+        Field(default=None, max_length=16)
+    )
+    backup_user_id: str | None = None
+    leads_unit: str | None = None
     computer: str | None = Field(default=None, max_length=64)
 
 
@@ -304,6 +313,15 @@ class CreateAgentTokenRequest(BaseModel):
 
 def _err(status_code: int, code: str, message: str) -> HTTPException:
     return HTTPException(status_code=status_code, detail={"code": code, "message": message})
+
+
+def _refuse_claude_pin(model: str | None) -> None:
+    from app.api.server_config_ai_providers import claude_model_refusal
+    from app.chat.llm_main import NO_CLAUDE
+
+    reason = claude_model_refusal(model)
+    if reason:
+        raise _err(422, NO_CLAUDE, reason)
 
 
 def _require_avatars_enabled() -> None:
@@ -600,6 +618,12 @@ def _serialize(
         return caller_admin() and admin_reaches_item(row.get("owner_user_id"), str(uid))
 
     out = dict(row)
+    parent_id = out.get("parent_agent_id")
+    if parent_id and uid is not None and str(row.get("owner_user_id")) != str(uid):
+        from src.people.place import nameable_agent_ids
+
+        if parent_id not in nameable_agent_ids(str(uid), [parent_id], admin=bool(auth and auth.admin_elevated)):
+            out["parent_agent_id"] = None
     for key in ("created_at", "updated_at", "deleted_at"):
         if out.get(key) is not None:
             out[key] = str(out[key])
@@ -621,7 +645,7 @@ def _serialize(
     else:
         out["voice_enabled"] = _voice_enabled(str(out.get("id") or ""))
     if personal_ids is None:
-        personal_ids = _chief_of_staff_ids([out])
+        personal_ids = _personal_agent_ids([out])
     out["personal_agent"] = str(out.get("id") or "") in personal_ids
     modes_by_agent = sign_in_modes if sign_in_modes is not None else _sign_in_modes_by_agent([out["id"]])
     out["sign_in_modes"] = modes_by_agent.get(out["id"], {})
@@ -975,11 +999,10 @@ def _personal_modes(rows: list[dict[str, Any]]) -> dict[str, str]:
     return personal_modes(owners)
 
 
-def _chief_of_staff_ids(rows: list[dict[str, Any]]) -> set[str]:
-    from src.chief_of_staff.provisioning import enabled
+def _personal_agent_ids(rows: list[dict[str, Any]]) -> set[str]:
     from src.personal_agent.provisioning import personal_agent_ids
 
-    if not rows or not enabled():
+    if not rows:
         return set()
     return personal_agent_ids([str(r["id"]) for r in rows])
 
@@ -1195,6 +1218,7 @@ def create_agent_profile(
     operation_agent_id: str | None = None,
     modes_all: list[str] | None = None,
 ):
+    _refuse_claude_pin(payload.model)
     with _agent_write_transaction():
         return _create_agent_profile(
             payload,
@@ -1623,7 +1647,7 @@ def _agent_rows_in_request(user: dict, runnable: bool, index_only: bool = False)
         )
     )
     personal_modes = _personal_modes(rows)
-    personal_ids = _chief_of_staff_ids(rows)
+    personal_ids = _personal_agent_ids(rows)
     _lap("rows_sharepoint_personal")
     data = [
         _serialize(
@@ -1702,7 +1726,7 @@ class AgentIndexRow(BaseModel):
     voice_enabled: bool = False
     personal_agent: bool = Field(
         default=False,
-        description="The agent is its owner's Chief of Staff: the one personal agent bound to them.",
+        description="The agent is its owner's personal agent: the one agent bound to them, never shared.",
     )
     updated_at: str | None = None
     counts: AgentIndexCounts
@@ -1731,12 +1755,18 @@ class AgentIndexRow(BaseModel):
             "which draws Agnes's own mark."
         ),
     )
+    accountability: AgentAccountability | None = Field(
+        default=None,
+        description="Where the agent sits and whom to ask about it. Present only while the People section is on.",
+    )
 
     @model_serializer(mode="wrap")
     def _omit_unset_avatar(self, handler):
         data = handler(self)
         if "avatar" not in self.model_fields_set:
             data.pop("avatar", None)
+        if "accountability" not in self.model_fields_set:
+            data.pop("accountability", None)
         return data
 
 
@@ -1763,6 +1793,7 @@ def _index_row(
     names: dict[str, str],
     runs: RunStates,
     health: dict[str, dict[str, Any]],
+    accountability: dict[str, dict[str, Any]] | None = None,
 ) -> AgentIndexRow:
     card = d.get("card") if isinstance(d.get("card"), dict) else {}
     ownership = card.get("ownership") or {}
@@ -1770,8 +1801,14 @@ def _index_row(
     sharing = card.get("sharing")
     refs = [str(k) for k in d.get("knowledge") or []] + [str(p) for p in d.get("plugins") or []]
     avatar = {"avatar": d["avatar"]} if "avatar" in d else {}
+    place: dict[str, Any] = (
+        {"accountability": AgentAccountability.model_validate(accountability[d["id"]])}
+        if accountability and d["id"] in accountability
+        else {}
+    )
     return AgentIndexRow(
         **avatar,
+        **place,
         id=d["id"],
         slug=d.get("slug"),
         name=d.get("name") or "",
@@ -1947,8 +1984,10 @@ def agents_index(
         chat_enabled = chat_is_available(request.app)
         can_chat = chat_enabled and can_access(user["id"], ResourceType.CHAT.value, "chat")
         _lap("chat_access")
+        places = _accountability(rows, user)
+        _lap("accountability")
         body = AgentsIndexResponse(
-            agents=[_index_row(d, names=names, runs=runs, health=health) for d in rows],
+            agents=[_index_row(d, names=names, runs=runs, health=health, accountability=places) for d in rows],
             attention_total=sum(runs.attention.values()),
             chat_enabled=chat_enabled,
             can_chat=can_chat,
@@ -1961,6 +2000,26 @@ def agents_index(
     if clock is not None:
         response.headers["Server-Timing"] = clock.header()
     return body
+
+
+def _accountability(rows: list[dict[str, Any]], user: Any) -> dict[str, dict[str, Any]] | None:
+    from app.api.people_gate import sees_private_agents
+    from src.people.place import accountability_for
+    from src.people.switch import people_enabled
+
+    if not rows or not use_pg() or not people_enabled():
+        return None
+    return accountability_for(rows, str(user["id"]), admin=sees_private_agents(user))
+
+
+def _capabilities(agent_id: str, caller_id: str) -> list[dict[str, Any]] | None:
+    from src.people.switch import people_enabled
+
+    if not use_pg() or not people_enabled():
+        return None
+    from src.people.capabilities import for_agent
+
+    return for_agent(agent_id, caller_id)
 
 
 def _attach_sharing(out: dict[str, Any], user: dict, auth: Any) -> None:
@@ -1987,6 +2046,12 @@ async def get_agent(
     _attach_sharing(out, user, auth)
     if avatars_enabled():
         out["avatar"] = _avatar_for(row, _avatar_writer(user))
+    places = _accountability([row], user)
+    if places and row["id"] in places:
+        out["accountability"] = places[row["id"]]
+    capabilities = _capabilities(row["id"], user["id"])
+    if capabilities is not None:
+        out["capabilities"] = capabilities
     # Detail view carries the scope items so callers (the CLI's replace-not-
     # merge warning, the wiring runbooks) can see what a scope PUT would drop
     # without a second bespoke endpoint. List view stays lean.
@@ -2011,6 +2076,9 @@ class ReachItem(BaseModel):
     )
     fix_href: str | None = Field(default=None, description="Where the caller fixes `state`.")
     logo: str | None = Field(default=None, description="Connections only: the service's logo, when one ships.")
+    display_name: str | None = Field(
+        default=None, description="Connections only: the name people know the service by, e.g. `Slack`."
+    )
     acts_as_owner: bool | None = Field(
         default=None, description="Connections only: runs with the owner's login, not the caller's."
     )
@@ -2166,8 +2234,11 @@ async def update_agent(
     before = _load_agent(agent_id, user, conn, require_owner=True)
 
     supplied = payload.model_dump(exclude_unset=True)
+    if "model" in supplied and supplied["model"] != before.get("model"):
+        _refuse_claude_pin(supplied["model"])
     if "slug" in supplied:
         raise _err(400, "slug_immutable", "slug cannot be changed after creation")
+    place_requested = _requested_place(supplied, before, user)
     refuse_restricted_control_fields(user, set(supplied))
     if before["owner_user_id"] != user["id"] and user.get("credential_surface") not in (None, "all"):
         raise _err(403, "agent_not_owned", "Only the owner can edit this agent with this credential")
@@ -2329,6 +2400,8 @@ async def update_agent(
             {i["item_id"] for i in agents_repo().get_scope(agent_id) if i.get("item_type") == "connection"},
         )
 
+    place_values = _validated_place_values(before, place_requested, user)
+
     if sign_in_modes is not None and sign_in_modes != _sign_in_modes_by_agent([agent_id]).get(agent_id, {}):
         agent_connection_sign_ins_repo().replace(agent_id, sign_in_modes, user["id"])
         _audit(user["id"], "agent.update", agent_id, {"fields": ["sign_in_modes"], "sign_in_modes": sign_in_modes})
@@ -2394,6 +2467,11 @@ async def update_agent(
             connections=supplied.get("connections"),
         )
 
+    if place_requested:
+        from src.people.place import apply_place
+
+        apply_place(before, place_values, user["id"])
+        _audit(user["id"], "agent.update", agent_id, {"fields": sorted(place_requested)})
     if computer is not None:
         from app.api.agent_settings_fields import apply_computer
 
@@ -2408,7 +2486,33 @@ async def update_agent(
     _attach_sharing(out, user, auth)
     if avatars_enabled() and updated:
         out["avatar"] = _avatar_for(updated, _avatar_writer(user))
+    places = _accountability([updated], user) if updated else None
+    if places and agent_id in places:
+        out["accountability"] = places[agent_id]
     return out
+
+
+def _requested_place(supplied: dict[str, Any], before: dict[str, Any], user: dict) -> dict[str, Any]:
+    from src.people.place import PLACE_KEYS
+
+    requested = {key: supplied.pop(key) for key in PLACE_KEYS if key in supplied}
+    if not requested:
+        return {}
+    from app.api.people_gate import require_people_for_agent_route
+
+    require_people_for_agent_route()
+    if before.get("owner_user_id") != user["id"]:
+        raise _err(403, "agent_not_owned", "Only the owner can change where this agent sits")
+    return requested
+
+
+def _validated_place_values(before: dict[str, Any], requested: dict[str, Any], user: dict) -> dict[str, Any]:
+    if not requested:
+        return {}
+    from app.auth.access import is_admin_session
+    from src.people.place import validated_place
+
+    return validated_place(before, requested, user["id"], admin=is_admin_session(user))
 
 
 class SaveAgentTemplateRequest(BaseModel):
@@ -2587,6 +2691,7 @@ async def duplicate_agent(
     row = _load_agent(agent_id, user, conn, require_owner=False)
     if row.get("is_default"):
         raise _err(400, "default_agent_not_duplicable", "the default agent cannot be duplicated")
+    await run_in_threadpool(_refuse_claude_pin, row.get("model"))
 
     scope = await run_in_threadpool(lambda: agents_repo().get_scope(agent_id))
     knowledge_ids = [str(k) for k in (_decode(row.get("knowledge"), []) or [])]
@@ -2690,57 +2795,79 @@ async def delete_agent(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     row = _load_agent(agent_id, user, conn, require_owner=True)
+    refuse_undeletable(row)
+    computer = await run_in_threadpool(_own_computer, row, user)
+    if computer is not None:
+        from app.api.computers import release_idle_conversations
+
+        await release_idle_conversations(computer["id"], str(row["id"]))
+    await run_in_threadpool(delete_agent_profile, row, user)
+    from src.computers import service as computers_service
+
+    await run_in_threadpool(computers_service.retire_for_deleted_agent, str(row["id"]), computer)
+
+
+@contextmanager
+def agent_delete_fence(agent_id: str) -> Iterator[None]:
+    from src.repositories import agent_settings_changes_repo
+    from src.repositories.agent_settings_changes_pg import AgentLockBusy
+
+    if not use_pg():
+        yield
+        return
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(agent_settings_changes_repo().agent_use_fence(agent_id, exclusive=True))
+        except AgentLockBusy as exc:
+            raise _err(409, "agent_in_use", "A message or run is landing on this agent right now; try again.") from exc
+        yield
+
+
+def refuse_undeletable(row: dict[str, Any]) -> None:
     if row.get("is_default"):
         raise _err(400, "default_agent_undeletable", "the default agent cannot be deleted")
     from src.chief_of_staff.provisioning import UNDELETABLE_CODE, is_chief_of_staff
 
     if is_chief_of_staff(row):
         raise _err(409, UNDELETABLE_CODE, "your Chief of Staff is your personal agent and cannot be deleted")
+    from src.personal_agent.provisioning import is_personal_agent
 
-    computer = await run_in_threadpool(_own_computer, row, user)
-    if computer is not None:
-        from app.api.computers import release_idle_conversations
+    if is_personal_agent(str(row.get("id") or "")):
+        raise _err(
+            409,
+            REASON_PERSONAL_AGENT_UNDELETABLE,
+            "your personal agent cannot be deleted; pause it in Agent settings instead",
+        )
 
-        await release_idle_conversations(computer["id"], str(row["id"]))
-    agents_repo().soft_delete(agent_id)
+
+def delete_agent_profile(
+    row: dict[str, Any],
+    user: dict[str, Any],
+    audit_params: dict[str, Any] | None = None,
+    *,
+    soft_deleted: bool = False,
+) -> None:
+    agent_id = str(row["id"])
+    if not soft_deleted:
+        refuse_undeletable(row)
+        with agent_delete_fence(agent_id):
+            agents_repo().soft_delete(agent_id)
     from app.services.agent_share_notify import sync_owner_declines
 
     sync_owner_declines(agent_id)
-    # Revoke every PAT minted for this agent — a deleted agent must not
-    # leave live credentials behind. Belt-and-suspenders, not the sole
-    # guard: `soft_delete` and `revoke_for_agent` are two separate
-    # connections/transactions, so if this call fails after the soft-delete
-    # above already committed, an orphaned agent PAT would otherwise keep
-    # authenticating. `app.auth.pat_resolver.resolve_token_to_user` closes
-    # that gap independently — on the `typ="agent_pat"` path it loads the
-    # agent row by the JWT's `agent_id` claim and rejects
-    # (`"agent_pat_agent_deleted"`) when it is missing or soft-deleted, so a
-    # deleted agent's PAT dies even if this revoke call never runs.
     access_token_repo().revoke_for_agent(agent_id)
     _cascade_delete_agent_resources(agent_id)
-    # Same cleanup the /agents builder's own delete does (Task C1.1): drop
-    # any sharing grants too, so a later agent can never inherit a dangling
-    # grant through id reuse and /admin/access shows no orphan row.
     try:
         resource_grants_repo().delete_by_resource(ResourceType.AGENT.value, agent_id)
     except Exception:
         logger.warning("agents_admin: grant cleanup failed for %s", agent_id, exc_info=True)
-    # The builder conversations about this draft. Their marker keeps them out
-    # of the chat rail on the promise that the builder hands them back — a
-    # promise a deleted draft's builder cannot keep, which would leave the
-    # transcripts reachable from nowhere. Released and archived instead.
-    # Best-effort for the same reason as the grants above: a failure here must
-    # not undo a delete that has already committed.
     try:
         from src.repositories import chat_session_repo
 
         chat_session_repo().release_profile_subject(agent_id)
     except Exception:
         logger.warning("agents_admin: builder-session release failed for %s", agent_id, exc_info=True)
-    _audit(user["id"], "agent.delete", agent_id)
-    from src.computers import service as computers_service
-
-    await run_in_threadpool(computers_service.retire_for_deleted_agent, str(row["id"]), computer)
+    _audit(user["id"], "agent.delete", agent_id, audit_params)
 
 
 def _own_computer(row: dict[str, Any], user: dict[str, Any]) -> dict[str, Any] | None:

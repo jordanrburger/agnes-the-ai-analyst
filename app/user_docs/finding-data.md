@@ -191,12 +191,35 @@ It takes one value per thing per period. A value stated in two documents counts 
 - **unparsed**: the value isn't a plain number, such as `$90,000`.
 - **no value**: there's no value for that attribute in that period.
 
+An exact answer can also follow one more relationship. For example, the median price of projects for clients in a revenue range, or how many clients in an industry use each tool:
+
+```bash
+agnes graph aggregate median --edge-type delivers --dst <offering-id> --of src --attribute price_usd --via for_client:src --filter "far.revenue_usd_estimate>=50000000"
+agnes graph aggregate count --edge-type in_industry --dst <industry-id> --of src --via uses_technology:src --group-by far
+```
+
+`--via` names the second relationship and the end of the first one it starts from, and `far.` in a filter or group-by reads the thing at the other end. A thing counts once if any of its second relationships passes. **No second hop** counts things with no second relationship you can read. When you group by the far end, one thing can sit in several groups, so the groups can add up to more than the number. `--row-attribute` shows a value on each row, such as a reason, without changing the number.
+
 If an admin has also turned on **Mark facts from drafts as provisional**, every fact keeps the status of the document it came from, such as draft or final. A value that only a draft, proposal or superseded document gives is **provisional**:
 
 - In search results and a thing's details, a value that also appears in a final document shows the final one. A value that only drafts give is marked `provisional`, and each piece of evidence you can read carries its document's status.
 - An exact answer leaves provisional values out and counts them next to the number as **provisional**. Add `--include-provisional` to count them; the answer then says so, and marks each provisional row.
 
 The status comes from the source when it reports one for the file. Otherwise it comes from the document itself: the status the graph read off it, a `Status:` line near the top, a status word in its first heading such as "(draft)", or one in its file name. A sentence in the body that mentions a draft doesn't count. A draft that says so nowhere in those places still goes unmarked. An admin sets which statuses count as provisional, and can turn off a place that marks final documents by mistake, such as file names on an instance with a `proposal-template` folder; each extraction pass reports how many documents each place marked.
+
+If an admin has also turned on **Typed numbers, dates and lists in the graph**, attributes the ontology declares as numbers, dates or lists are read as such when a document is read into the graph:
+
+- A declared number reads "1,200" and "$1,200" both as 1200, and keeps `$` as its unit. Text such as "about a dozen" still counts as **unparsed**.
+- Values in different units are never added together. A sum or average over several units shows no single number; it lists each unit's own count and value instead, and a value with no unit counts as its own unit.
+- Dates can be filtered with `after` and `before`, and both are strict: after 2024-11-18 starts on the 19th. A date and time compares in UTC.
+- A list attribute, written as a list in the document's facts, can be filtered with `contains`, which matches one item. If two documents you can read give a thing different lists, it counts as **conflicted**, not as a match.
+
+```bash
+agnes graph search engagement --filter start_date:after=2024-11-18
+agnes graph aggregate count --type engagement --filter "standards:contains=ASC 606"
+```
+
+The value as written and its quote stay unchanged. Facts read before the setting was turned on need a one-off rebuild by an admin.
 
 A period is a value on the fact itself, such as a fiscal year, and it has to match exactly: `FY22` and `2022` are different. If the server is busy, or the read can't finish in 20 seconds, you get no number at all, never a partial one, so retry or narrow the question.
 
@@ -210,7 +233,7 @@ The map opens in **2D**, where nothing moves while you pick. Scroll to zoom in a
 
 ### Spreadsheets and CSV files as tables
 
-A spreadsheet or CSV file uploaded to a collection becomes a table you can query. The person who uploaded the file, anyone the collection is shared with, and anyone who gets a data package holding the table can query it under the name the catalog shows for it, in the chat, over MCP or with `agnes query`. Access policies apply to it like to any other table. Whole numbers in a CSV file that are too large for a 64-bit integer, such as long identifiers, keep their exact value: they are stored as an exact decimal, or as text beyond 38 digits, instead of being rounded. Upload it in the [Library](/library): **Add**, then **Upload files** (on the Files tab it is a button of its own). It starts private to you: share the collection, or ask an admin to add the table to a data package. On an instance that shares admin uploads automatically, an admin's upload starts shared with Everyone.
+A spreadsheet or CSV file uploaded to a collection becomes a table you can query. The person who uploaded the file, anyone the collection is shared with, and anyone who gets a data package holding the table can query it under the name the catalog shows for it, in the chat, over MCP or with `agnes query`. `agnes pull` downloads it only as part of a data package you pull; otherwise `agnes query` runs it on the server. Access policies apply to it like to any other table. Whole numbers in a CSV file that are too large for a 64-bit integer, such as long identifiers, keep their exact value: they are stored as an exact decimal, or as text beyond 38 digits, instead of being rounded. Upload it in the [Library](/library): **Add**, then **Upload files** (on the Files tab it is a button of its own). It starts private to you: share the collection, or ask an admin to add the table to a data package. On an instance that shares admin uploads automatically, an admin's upload starts shared with Everyone.
 
 The Library also takes macro-enabled workbooks (`.xlsm`) and Visio diagrams (`.vsdx`). An `.xlsm` becomes one table per sheet, like an `.xlsx`; its macros never run. A `.vsdx` is read as text, page by page: the text in each shape and the connections between shapes, so search and the agent can find and cite a diagram.
 
@@ -226,7 +249,9 @@ If you can't find the data you expected, work through these steps:
 
 When an admin has turned on Can't-Answer Reports, the agent does this last step for you: when it cannot answer because the data is not in {{ brand }}, it files a report saying what is missing and tells you it did. Reports from everyone who needs the same data become one **data request** that the admins see in their Inbox. You never see anyone else's report, and nobody else sees yours apart from the admins. From the command line it is `agnes report cant-answer "<your question>" --missing data --what "<the missing data>"`.
 
-When an admin adds the data or declines the request, you get a notification in your own words, with the admin's note. `agnes report cant-answer-list` lists the reports filed for you and what became of each; the agent can show you the same list.
+If you know where the data lives, say so in the conversation: the system it is in, the schema or table, or a report or dashboard that already uses it. When the admin has also turned on source hints (they work only where Can't-Answer Reports are on), the agent passes what you said with the report, so the admin knows where to look. It includes your own words as a quote, and the admins see that quote; in a private conversation the agent passes where the data lives but not your words. From the command line: `--source-system`, `--source-location`, `--source-report` and `--source-quote`.
+
+When an admin adds the data or declines the request, you get a notification in your own words, with the admin's note. `agnes report cant-answer-list` lists the reports filed for you and what became of each, including **in progress** once an admin has started on it; the agent can show you the same list.
 
 Every list in {{ brand }} shows only what you have access to. "I can't see it" usually means "not granted to me", not "doesn't exist". The agent follows the same rules and can't query data you haven't been granted.
 
@@ -249,6 +274,7 @@ agnes schema <table>                        # columns and types
 agnes describe <table> -n 5                 # a few real rows
 agnes stack browse                          # packages and memory domains granted to you
 agnes stack add data_package <id>           # keep a local copy of an optional package (its slug works too)
+agnes stack list                            # what's in your stack, including collections you added
 agnes pull                                  # download or refresh your local copies
 ```
 

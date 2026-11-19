@@ -17,6 +17,8 @@ By default the chat saves a note about you without asking. The line under the an
 - **Undo** takes the note out of use. If it replaced an older note, the older note applies again.
 - **Edit** lets you change the wording; **Save** keeps the new wording.
 
+The chat learns what you did with your next message, so it does not tell you later that an undone note is still saved.
+
 A note for everyone is never saved automatically: it still waits for **Suggest for everyone** and a reviewer.
 
 If you would rather decide on each note, choose **Ask before saving** on [Settings › Memory](/settings/memory); see [When the chat asks first](#when-the-chat-asks-first). To stop the chat remembering anything, choose **Don't remember** there.

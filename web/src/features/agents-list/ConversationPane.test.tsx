@@ -1,6 +1,10 @@
 import { act, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { PANEL_FOCUS_MESSAGE, PANEL_READY_MESSAGE } from '../agent-conversation/model'
+import {
+  AGENT_DELETED_MESSAGE,
+  PANEL_FOCUS_MESSAGE,
+  PANEL_READY_MESSAGE,
+} from '../agent-conversation/model'
 import { ConversationPane } from './ConversationPane'
 
 function pane(panelOpen: boolean) {
@@ -66,5 +70,32 @@ describe('ConversationPane · closing the agent panel', () => {
     expect(document.activeElement).toBe(other)
     expect(document.activeElement).not.toBe(link)
     other.remove()
+  })
+})
+
+describe('ConversationPane · deleting the open agent from its chat', () => {
+  it('reports the deleted agent id to the page', () => {
+    const onAgentDeleted = vi.fn()
+    const view = render(
+      <ConversationPane
+        agentId="a1"
+        agentName="Close checker"
+        fullScreen={false}
+        panelOpen
+        onPanel={vi.fn()}
+        onClose={vi.fn()}
+        onAgentDeleted={onAgentDeleted}
+      />,
+    )
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: window.location.origin,
+          source: view.container.querySelector('iframe')!.contentWindow,
+          data: { type: AGENT_DELETED_MESSAGE, agentId: 'a1' },
+        }),
+      )
+    })
+    expect(onAgentDeleted).toHaveBeenCalledWith('a1')
   })
 })

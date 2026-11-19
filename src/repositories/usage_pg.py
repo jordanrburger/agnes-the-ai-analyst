@@ -279,6 +279,16 @@ def _insert_events(conn: sa.Connection, rows: list[dict], processor_version: int
     conn.execute(_INSERT_EVENT_SQL, params)
 
 
+_TELEMETRY_KPIS_SQL = """SELECT SUM(n) FILTER (WHERE by_tool = 0),
+       COUNT(username) FILTER (WHERE by_tool = 0),
+       COUNT(tool_name) FILTER (WHERE by_tool = 1),
+       SUM(errors) FILTER (WHERE by_tool = 0)
+FROM (SELECT GROUPING(username) AS by_tool, username, tool_name, COUNT(*) AS n,
+             COUNT(*) FILTER (WHERE is_error) AS errors
+      FROM usage_events WHERE {where}
+      GROUP BY GROUPING SETS ((username), (tool_name))) grouped"""
+
+
 class UsagePgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
@@ -771,16 +781,7 @@ class UsagePgRepository:
     def telemetry_kpis(self, filters: dict) -> dict:
         where_sql, params = self._events_where(filters)
         with self._engine.connect() as conn:
-            row = conn.execute(
-                sa.text(
-                    f"""SELECT COUNT(*),
-                              COUNT(DISTINCT username),
-                              COUNT(DISTINCT tool_name),
-                              SUM(CASE WHEN is_error THEN 1 ELSE 0 END)
-                       FROM usage_events WHERE {where_sql}"""
-                ),
-                params,
-            ).fetchone()
+            row = conn.execute(sa.text(_TELEMETRY_KPIS_SQL.format(where=where_sql)), params).fetchone()
         total, users, tools, errors = (int(x or 0) for x in row)
         return {"events_total": total, "distinct_users": users, "distinct_tools": tools, "errors": errors}
 
@@ -1175,6 +1176,12 @@ class UsagePgRepository:
                 signed_off = f"EXISTS ({ann} AND a.review_state = 'reviewed')"
                 asked_for = f"EXISTS ({ann} AND a.review_state = 'needs_review')"
                 where.append(f"({asked_for} OR ({flagged} AND NOT {signed_off}))")
+        if filters.get("identity_id"):
+            where.append(
+                "EXISTS (SELECT 1 FROM client_sessions c WHERE c.legacy_key = usage_session_summary.session_file "
+                "AND c.identity_id = :identity_id)"
+            )
+            params["identity_id"] = filters["identity_id"]
         source = filters.get("source")
         if source == "chat":
             where.append(f"({_CHAT_FILE_PREDICATE})")
@@ -2325,6 +2332,17 @@ class UsagePgRepository:
                 .all()
             )
         return [dict(row) for row in rows]
+
+    def session_files_for_owner(self, session_id: str, user_id: str) -> list[str]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT session_file FROM usage_session_summary "
+                    "WHERE session_id = :session_id AND user_id = :user_id ORDER BY session_file"
+                ),
+                {"session_id": session_id, "user_id": user_id},
+            ).all()
+        return [r[0] for r in rows]
 
     def session_ids_claimed_by_other_files(self, session_ids: Sequence[str], session_files: Sequence[str]) -> set[str]:
         ids = [i for i in dict.fromkeys(session_ids) if i]

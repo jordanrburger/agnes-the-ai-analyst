@@ -17,6 +17,7 @@ wrappers exist to provide.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import copy
 import json
 import logging
@@ -937,7 +938,13 @@ class TestIngestorRejectedRaisesInsteadOfStranding:
 
         ingestor = crawler._Ingestor.__new__(crawler._Ingestor)
         ingestor._sources_repo = type(
-            "R", (), {"resolve": staticmethod(lambda *a, **kw: None), "get": staticmethod(lambda *a: None)}
+            "R",
+            (),
+            {
+                "resolve": staticmethod(lambda *a, **kw: None),
+                "get": staticmethod(lambda *a: None),
+                "document_write_lock": staticmethod(lambda *a, **kw: contextlib.nullcontext(None)),
+            },
         )()
 
         with pytest.raises(RuntimeError, match="ingest_error: NUL byte"):
@@ -975,6 +982,9 @@ class TestIngestorRejectedRaisesInsteadOfStranding:
         synced: list[tuple[str, str | None]] = []
 
         class _Sources:
+            def document_write_lock(self, *a, **kw):
+                return contextlib.nullcontext(None)
+
             def resolve(self, *a, **kw):
                 return None
 
@@ -11041,6 +11051,9 @@ class TestIngestorDatabaseBound:
         def __init__(self) -> None:
             self.seen: list[int | None] = []
 
+        def document_write_lock(self, *a, **kw):
+            return contextlib.nullcontext(None)
+
         def resolve(self, collection_id, stable_id):
             from src import db_pg
 
@@ -11061,7 +11074,26 @@ class TestIngestorDatabaseBound:
         assert ingestor.delete("c", "graph:1") is False
 
         assert len(sources.seen) == 2
-        assert all(v is not None and 6000 < v <= 7000 for v in sources.seen)
+        assert sources.seen == [7000, 7000]
+
+    def test_time_an_item_spends_outside_the_database_does_not_shrink_the_bound(self, monkeypatch):
+        from src import db_pg
+
+        clock = {"now": 1000.0}
+        monkeypatch.setattr(db_pg.time, "monotonic", lambda: clock["now"])
+        monkeypatch.setattr(crawler, "_item_timeout_seconds", lambda: 7)
+        ingestor, sources = self._ingestor()
+        resolve = sources.resolve
+
+        def resolve_after_a_long_embedding(collection_id, stable_id):
+            clock["now"] += 500
+            return resolve(collection_id, stable_id)
+
+        sources.resolve = resolve_after_a_long_embedding
+
+        assert ingestor.delete("c", "graph:1") is False
+
+        assert sources.seen == [7000]
 
     def test_ingest_runs_under_the_item_bound(self, monkeypatch):
         from src import db_pg, file_storage
@@ -11081,20 +11113,31 @@ class TestIngestorDatabaseBound:
                 collection_id="c", stable_id="graph:1", path="p", filename="f.md", markdown="x", source_sha256="0" * 64
             )
 
-        assert len(seen) == 1 and seen[0] is not None and 8000 < seen[0] <= 9000
+        assert seen == [9000]
 
-    def test_a_database_wait_past_the_bound_is_retried_every_run_and_never_doomed(self, crawl_env, monkeypatch):
+    @pytest.mark.parametrize("rejected_by_ingest_file", [False, True])
+    def test_a_database_wait_past_the_bound_is_retried_every_run_and_never_doomed(
+        self, crawl_env, monkeypatch, rejected_by_ingest_file
+    ):
         import sqlalchemy as sa
+
+        from connectors.sharepoint import failure_class
 
         class _Cancelled(Exception):
             sqlstate = "57014"
 
         outcome = {"fail": True}
 
+        def cancelled() -> Exception:
+            if rejected_by_ingest_file:
+                reason = "ingest_error: (psycopg.errors.QueryCanceled) canceling statement due to statement timeout"
+                return failure_class.IngestRejected("Book.md", {"reason": reason, "database_bound": True})
+            return sa.exc.OperationalError("UPDATE corpus_files", {}, _Cancelled("canceling statement"))
+
         class _BlockedIngestor(FakeIngestor):
             def ingest(self, **kwargs):
                 if outcome["fail"]:
-                    raise sa.exc.OperationalError("UPDATE corpus_files", {}, _Cancelled("canceling statement"))
+                    raise cancelled()
                 return super().ingest(**kwargs)
 
         def handler(request: httpx.Request) -> httpx.Response:

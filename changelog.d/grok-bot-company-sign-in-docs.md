@@ -1,2 +1,0 @@
-### Added
-- **Documentation for cloud agents that sign in through your company's identity proxy.** A user page explains how to connect Grok Bot through the company sign-in, what the Bot can and cannot do, and what each error means; it is listed while `mcp_edge_identity` is on. An admin page explains how to set up, check and turn off edge identity, with the Cloudflare Access values and the reason codes of refused sign-ins.

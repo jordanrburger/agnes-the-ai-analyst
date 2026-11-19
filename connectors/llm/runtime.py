@@ -132,11 +132,25 @@ def _anthropic_model(model: str, client: Any) -> Any:
     return AnthropicModel(model, provider=AnthropicProvider(anthropic_client=client))
 
 
-def _google_model(model: str, client: Any) -> Any:
+def _google_model(model: str, client: Any, *, vertex_labels: bool = False) -> Any:
     from pydantic_ai.models.google import GoogleModel
     from pydantic_ai.providers.google import GoogleProvider
 
-    return GoogleModel(model, provider=GoogleProvider(client=client))
+    model_cls = _vertex_labelled_google_model() if vertex_labels else GoogleModel
+    return model_cls(model, provider=GoogleProvider(client=client))
+
+
+def _vertex_labelled_google_model() -> type:
+    from pydantic_ai.models.google import GoogleModel
+
+    from src.llm_vertex_labels import labelled_google_settings
+
+    class VertexLabelledGoogleModel(GoogleModel):
+        def prepare_request(self, model_settings: Any, model_request_parameters: Any) -> Any:
+            settings, parameters = super().prepare_request(model_settings, model_request_parameters)
+            return labelled_google_settings(settings), parameters
+
+    return VertexLabelledGoogleModel
 
 
 def _build_anthropic(spec: ModelSpec, timeout: float | None) -> Any:
@@ -157,7 +171,7 @@ def _build_anthropic(spec: ModelSpec, timeout: float | None) -> Any:
 
 
 def _build_vertex(spec: ModelSpec, timeout: float | None) -> Any:
-    from .vertex_provider import MULTI_REGIONS, vertex_api_base, vertex_region_for_model
+    from .vertex_provider import create_async_vertex_client, vertex_region_for_model
 
     if spec.vertex is None or not all(spec.vertex):
         raise ValueError("The vertex provider needs a project_id and a region")
@@ -169,13 +183,8 @@ def _build_vertex(spec: ModelSpec, timeout: float | None) -> Any:
         gemini_client = genai.Client(
             vertexai=True, project=project_id, location=region, http_options=_google_http_options(timeout)
         )
-        return _google_model(spec.model, gemini_client)
-    import anthropic
-
-    options = _client_options(timeout)
-    if region.strip().lower() in MULTI_REGIONS:
-        options["base_url"] = f"{vertex_api_base(region)}/v1"
-    claude_client = anthropic.AsyncAnthropicVertex(project_id=project_id, region=region, **options)
+        return _google_model(spec.model, gemini_client, vertex_labels=True)
+    claude_client = create_async_vertex_client(project_id=project_id, region=region, **_client_options(timeout))
     return _anthropic_model(spec.wire_model, claude_client)
 
 
@@ -185,7 +194,7 @@ def _build_google(spec: ModelSpec, timeout: float | None) -> Any:
     if not spec.api_key:
         raise ValueError("The google provider needs an API key")
     client = genai.Client(api_key=spec.api_key, http_options=_google_http_options(timeout))
-    return _google_model(spec.model, client)
+    return _google_model(spec.model, client, vertex_labels=bool(getattr(client, "vertexai", False)))
 
 
 def _build_openai(spec: ModelSpec, timeout: float | None) -> Any:

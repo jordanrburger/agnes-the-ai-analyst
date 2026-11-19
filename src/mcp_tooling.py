@@ -557,7 +557,10 @@ def protect_graph_content(payload: dict) -> dict:
     for field in ("rows", "groups"):
         if isinstance(payload.get(field), list):
             protected[field] = [
-                {**entry, **{key: _fence_strings(entry[key]) for key in ("aliases", "group") if entry.get(key)}}
+                {
+                    **entry,
+                    **{key: _fence_strings(entry[key]) for key in ("aliases", "group", "attributes") if entry.get(key)},
+                }
                 for entry in payload[field]
             ]
     if isinstance(payload.get("facets"), dict):
@@ -634,6 +637,10 @@ def compact_aggregate_result(
                 )
         return wire_size(finish(candidate)) <= effective
 
+    while not fits() and len(rows) > 1:
+        rows.pop()
+    while not fits() and len(groups) > 1:
+        groups.pop()
     while not fits() and rows:
         rows.pop()
     while not fits() and groups:
@@ -1186,6 +1193,7 @@ def summarize_docstring(doc: str | None) -> tuple[str, bool]:
 # Shared by both MCP surfaces (HTTP foundation + CLI stdio) so a tool cannot be
 # titled two different ways depending on how you connected.
 TITLE_OVERRIDES: dict[str, str] = {
+    "artifact_render": "Create A Browser Render Of A Page",
     "monitoring_sets": "List Indicator Sets",
     "monitoring_set_get": "Read An Indicator Set",
     "monitoring_set_save": "Update An Indicator Set",
@@ -1206,13 +1214,19 @@ TITLE_OVERRIDES: dict[str, str] = {
     "artifact_space_curate": "Update Space Organization",
     "artifact_space_map": "Read Space Map",
     "artifact_page_convert_media": "Update Inline Media Of An Artifact Page",
+    "artifact_edit": "Update An Artifact With Edit Operations",
+    "artifact_outline": "Read The Editable Text Of An Artifact Version",
+    "artifact_part_read": "Read One Part Of A Composed Artifact Version",
+    "artifact_lock": "Update The Look Lock Of A Composed Artifact",
     "artifact_page_reserve_ids": "Get Reserved Ids For New Artifact Pages",
     "workflow_activate": "Activate A Workflow",
     "workflow_restore": "Restore A Workflow Version",
     "workflow_deactivate": "Deactivate A Workflow",
     "workflow_pause": "Pause A Workflow",
     "workflow_resume": "Resume A Workflow",
+    "workflow_consent_request": "Show What A Workflow Asks You To Lend",
     "workflow_consent_grant": "Grant A Workflow Consent",
+    "workflow_consent_ask": "Ask Lenders For A Workflow",
     "workflow_consent_revoke": "Revoke A Workflow Consent",
     "workflow_runs_summary": "Show A Workflow Runs Summary",
     "workflow_deputy_set": "Name A Workflow Deputy",
@@ -1225,6 +1239,17 @@ TITLE_OVERRIDES: dict[str, str] = {
     "admin_data_apps_gc": "List Or Delete Idle Apps",
     "directory_person": "Read A Person's Place In The Directory",
     "directory_unit": "Read A Unit Of The Directory",
+    "admin_directory_sync_status": "Read The Directory Sync Status",
+    "admin_directory_sync_run": "Run The Directory Sync Now",
+    "directory_search": "Search People And Agents In The Directory",
+    "directory_units": "Read The Units Of The Directory",
+    "directory_reporting_lines": "Read The Reporting Lines",
+    "directory_job_description": "Read Your Job Description",
+    "directory_job_description_set": "Set Your Job Description",
+    "directory_correction_report": "Report A Wrong Place In The Directory",
+    "admin_directory_corrections": "List The Directory Correction Reports",
+    "admin_directory_correction_decide": "Apply Or Decline A Directory Correction Report",
+    "admin_directory_orphans": "List Agents Whose Owner Was Deactivated",
     "notification_mark_unread": "Update Notification As Unread",
     "collection_folder_reindex": "Reindex A Collection Folder",
     "agent_builder_propose": "Update The Agent Builder Draft",
@@ -1271,6 +1296,12 @@ TITLE_OVERRIDES: dict[str, str] = {
     "agent_exchange_withdraw": "Withdraw A Question I Asked Another Person's Agent",
     "hand_off_to_agent": "Hand Work To Another Of My Owner's Agents",
     "agent_handoffs_list": "List Work Handed Between My Owner's Agents",
+    "agent_handoff_chains_list": "List My Chains Of Handed-Off Agent Work",
+    "agent_handoff_chain_get": "Show One Chain Of Handed-Off Agent Work",
+    "agent_handoff_chain_stop": "Stop A Chain Of Handed-Off Agent Work",
+    "agent_handoff_deny": "Decline A Handoff Waiting For My Permission",
+    "agent_handoff_permissions_list": "List Which Of My Agents May Hand Work To Which",
+    "approval_level_get": "Get How Much My Agents May Do Without Asking",
     "ask_contact": "Ask A Contact A Question About My Task",
     "task_wait": "Pause My Task Until A Later Time",
     "my_schedules_list": "List My Agent's Own Schedules",
@@ -1282,6 +1313,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "my_settings_undo": "Apply The Previous Version Of My Agent's Setup",
     "agent_settings_update": "Update An Agent's Settings For Its Owner",
     "agent_settings_undo": "Restore An Agent's Settings Before A Change Made In This Chat",
+    "agent_creation_undo": "Delete An Agent Just Made In This Chat",
     "agent_settings_get": "Read An Agent's Settings And What Each Accepts",
     "agent_secret_offer": "Show A Card That Opens A Secure Form For An Agent's Secret",
     "remember_standing_instruction": "Add A Standing Instruction To Remember",
@@ -1343,6 +1375,14 @@ TITLE_OVERRIDES: dict[str, str] = {
     "data_request_list": "List Data Requests",
     "data_request_get": "Get Data Request",
     "data_request_resolve": "Close Data Request",
+    "record_help": "Record That You Helped Someone",
+    "help_records_list": "List Help Records",
+    "help_record_decide": "Confirm Or Hide A Help Record",
+    "find_capability": "Find Who Can Help With Something",
+    "capabilities_list": "List Your Capabilities",
+    "capability_declare": "Declare A Capability",
+    "capability_confirm": "Confirm That Someone Helped You",
+    "data_request_start": "Start Data Request",
     "decision_request_file": "Open Decision Request Draft",
     "semantic_feedback_resolve": "Close Semantic Layer Issue Report",
     "apply_semantic_model": "Apply Semantic Model Document",
@@ -1354,6 +1394,9 @@ TITLE_OVERRIDES: dict[str, str] = {
     "admin_store_lint_findings": "List Store Lint Findings",
     "admin_session_taxonomy": "Read The Conversation Taxonomy",
     "admin_session_analysis_status": "Check Session Analysis Status",
+    "session_ratings": "List Your Session Ratings",
+    "admin_session_sensitivity_backfill_estimate": "Get A Sensitivity Backfill Estimate",
+    "admin_session_analysis_history": "Read Session Analysis History And Snapshots",
     "agent_usage": "Get Agent Usage",
     "agent_tools": "List Your Agent Tools",
     "data_app_logs": "Get Data App Logs",

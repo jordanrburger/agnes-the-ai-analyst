@@ -93,3 +93,11 @@ export const OpenedFromTrigger: Story = {
     await expect(dialog).toBeVisible()
   },
 }
+
+export const DisabledUntilFilled: Story = {
+  args: {
+    confirmDisabled: true,
+    confirmDisabledReason: 'Type a reason first',
+    tone: 'primary',
+  },
+}

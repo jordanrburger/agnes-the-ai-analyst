@@ -93,8 +93,6 @@
         "--ds-border": "#e4e7ee",
         "--ds-border-float": "#e4e7ee",
         "--ds-border-light": "#f0f2f6",
-        "--ds-code-bg": "#0c1224",
-        "--ds-code-ink": "#d7e4ff",
         "--ds-glass-dark": "#000000",
         "--ds-glass-light": "#ffffff",
         "--ds-hero-bg": "#0073d1",

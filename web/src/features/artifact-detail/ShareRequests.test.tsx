@@ -1,0 +1,139 @@
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { clickToastAction, toastShown } from '../../test-toasts'
+import {
+  currentApi,
+  json,
+  Providers,
+  stubApi,
+  type Call,
+} from '../notifications/panels/testSupport'
+import { artifactDetailApi } from './api'
+import { ShareRequests, UNDO_MS } from './ShareRequests'
+
+const REQUEST = {
+  id: 'r1',
+  artifact_id: 'a1',
+  created_at: '2026-11-12T10:00:00Z',
+  message: 'Need it for the close',
+  requester: { id: 'u1', name: 'Ana Novak', email: 'ana@example.com' },
+  status: 'pending',
+}
+
+let open = true
+let decision: () => Response
+let calls: Call[]
+
+function setup(quickShare = true) {
+  open = true
+  decision = () =>
+    json({ ...REQUEST, status: 'approved', granted_level: 'read', decided_at: REQUEST.created_at })
+  calls = stubApi({
+    'GET /api/artifacts/access-requests': () => json({ items: open ? [REQUEST] : [] }),
+    'GET /api/artifacts/a1/page-context': () => json({ quick_share_enabled: quickShare }),
+    'POST /api/artifacts/access-requests/r1/decision': () => {
+      const response = decision()
+      if (response.ok) open = false
+      return response
+    },
+  })
+  return render(
+    <Providers>
+      <ShareRequests client={artifactDetailApi(currentApi())} artifactId="a1" />
+    </Providers>,
+  )
+}
+
+const decisions = () => calls.filter((c) => c.method === 'POST')
+const listReads = () =>
+  calls.filter((c) => c.method === 'GET' && c.path === '/api/artifacts/access-requests').length
+
+async function pass(ms: number) {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms)
+  })
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
+
+describe('ShareRequests', () => {
+  it('keeps a shared person as a quiet pending row and saves when the toast closes', async () => {
+    setup()
+    expect(await screen.findByText(/Share and Decline apply right away/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Share with Ana Novak' }))
+    expect(screen.getByText('Reader · Sharing…')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Share with Ana Novak' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Undo sharing with Ana Novak' })).toBeInTheDocument()
+    await toastShown('Sharing with Ana Novak…')
+    await pass(UNDO_MS - 1000)
+    expect(decisions()).toHaveLength(0)
+    await pass(2000)
+    await waitFor(() => expect(decisions()).toHaveLength(1))
+    expect(decisions()[0]?.body).toEqual({ decision: 'approve', level: 'read' })
+    await toastShown('Shared with Ana Novak as Reader', 'success')
+    await waitFor(() => expect(screen.queryByText('Ana Novak')).toBeNull())
+  })
+
+  it('declines with no role and says so', async () => {
+    setup()
+    fireEvent.click(await screen.findByRole('button', { name: "Decline Ana Novak's request" }))
+    expect(screen.getByText('Declining…')).toBeInTheDocument()
+    await toastShown("Declining Ana Novak's request…")
+    await pass(UNDO_MS + 1000)
+    await waitFor(() => expect(decisions()).toHaveLength(1))
+    expect(decisions()[0]?.body).toEqual({ decision: 'decline' })
+    await toastShown("Declined Ana Novak's request", 'success')
+  })
+
+  it('Undo brings the request back and sends nothing', async () => {
+    setup()
+    fireEvent.click(await screen.findByRole('button', { name: 'Share with Ana Novak' }))
+    await toastShown('Sharing with Ana Novak…')
+    act(() => clickToastAction('Sharing with Ana Novak…', 'Undo'))
+    expect(await screen.findByRole('button', { name: 'Share with Ana Novak' })).toBeInTheDocument()
+    await pass(UNDO_MS * 2)
+    expect(decisions()).toHaveLength(0)
+  })
+
+  it('saves at once when the dialog closes during the Undo window', async () => {
+    const view = setup()
+    fireEvent.click(await screen.findByRole('button', { name: 'Share with Ana Novak' }))
+    view.unmount()
+    await waitFor(() => expect(decisions()).toHaveLength(1))
+  })
+
+  it('puts the request back and reloads the list when saving fails', async () => {
+    setup()
+    decision = () => json({ detail: 'boom' }, 500)
+    fireEvent.click(await screen.findByRole('button', { name: 'Share with Ana Novak' }))
+    const before = listReads()
+    await pass(UNDO_MS + 1000)
+    await toastShown(/^Could not answer Ana Novak\..*Try again\.$/, 'error')
+    expect(await screen.findByRole('button', { name: 'Share with Ana Novak' })).toBeInTheDocument()
+    await waitFor(() => expect(listReads()).toBeGreaterThan(before))
+  })
+
+  it('does not claim a share when the person already had access', async () => {
+    setup()
+    decision = () => json({ ...REQUEST, status: 'resolved', granted_level: null })
+    fireEvent.click(await screen.findByRole('button', { name: 'Share with Ana Novak' }))
+    await pass(UNDO_MS + 1000)
+    await toastShown('Ana Novak already had access, so nothing was changed', 'success')
+  })
+
+  it('hides the role and sends no level while quick share is off', async () => {
+    setup(false)
+    fireEvent.click(await screen.findByRole('button', { name: 'Share with Ana Novak' }))
+    expect(screen.queryByRole('combobox', { name: 'Role for Ana Novak' })).toBeNull()
+    await pass(UNDO_MS + 1000)
+    await waitFor(() => expect(decisions()).toHaveLength(1))
+    expect(decisions()[0]?.body).toEqual({ decision: 'approve' })
+  })
+})

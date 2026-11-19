@@ -1100,3 +1100,73 @@ html[data-look="next"] .rail:not(.rail-icon-mode) .rail-admin-group__link.on:fir
 :root[data-look="next"][data-palette="next"] .icon-btn {
     border-radius: var(--ds-radius-md, 8px);
 }
+
+:root[data-look="next"] [class~="tw:bg-muted"][class~="tw:border-solid"]:is([class~="tw:border-input"], [class~="tw:border-destructive"], [class~="tw:border-warning-500"]):not([data-slot-index]) {
+    --ln-field-bg: rgb(var(--card));
+    --ln-field-line: rgb(var(--foreground) / 0.2);
+    --ln-field-line-hover: rgb(var(--foreground) / 0.36);
+    --ln-field-halo: 0 0 0 3px rgb(var(--ring) / 0.18);
+    --ln-field-halo-error: 0 0 0 3px rgb(var(--destructive) / 0.16);
+    --ln-field-halo-warning: 0 0 0 3px rgb(var(--warning) / 0.16);
+    --ln-field-pad: 12px;
+}
+
+:root[data-look="next"][data-theme="dark"] [class~="tw:bg-muted"][class~="tw:border-solid"]:is([class~="tw:border-input"], [class~="tw:border-destructive"], [class~="tw:border-warning-500"]):not([data-slot-index]) {
+    --ln-field-bg: rgb(var(--foreground) / 0.04);
+    --ln-field-line: rgb(var(--foreground) / 0.2);
+    --ln-field-line-hover: rgb(var(--foreground) / 0.36);
+}
+
+:root[data-look="next"] [class~="tw:bg-muted"][class~="tw:border-solid"]:is([class~="tw:border-input"], [class~="tw:border-destructive"], [class~="tw:border-warning-500"]):not([data-slot-index]) {
+    background-color: var(--ln-field-bg);
+}
+
+:root[data-look="next"] [class~="tw:bg-muted"][class~="tw:border-solid"]:is([class~="tw:border-input"], [class~="tw:border-destructive"], [class~="tw:border-warning-500"]):not([data-slot-index]) :is(input, textarea)::placeholder,
+:root[data-look="next"] [class~="tw:bg-muted"][class~="tw:border-solid"]:is([class~="tw:border-input"], [class~="tw:border-destructive"], [class~="tw:border-warning-500"]):not([data-slot-index])[data-placeholder] {
+    color: rgb(var(--muted-foreground));
+}
+
+:root[data-look="next"] [class~="tw:bg-muted"][class~="tw:border-solid"]:is([class~="tw:border-input"], [class~="tw:border-destructive"], [class~="tw:border-warning-500"]):not([data-slot-index]):not(:has(input, textarea)) {
+    padding-inline: var(--ln-field-pad);
+}
+
+:root[data-look="next"] [class~="tw:bg-muted"][class~="tw:border-solid"]:is([class~="tw:border-input"], [class~="tw:border-destructive"], [class~="tw:border-warning-500"]):not([data-slot-index]) :is(input, textarea) {
+    padding-inline: var(--ln-field-pad);
+}
+
+:root[data-look="next"] [class~="tw:bg-muted"][class~="tw:border-solid"]:is([class~="tw:border-input"], [class~="tw:border-destructive"], [class~="tw:border-warning-500"]):not([data-slot-index]) [class~="tw:[&:not(:empty)]:pl-4"]:not(:empty) {
+    padding-left: var(--ln-field-pad);
+}
+
+:root[data-look="next"] [class~="tw:bg-muted"][class~="tw:border-solid"]:is([class~="tw:border-input"], [class~="tw:border-destructive"], [class~="tw:border-warning-500"]):not([data-slot-index]) [class~="tw:[&:not(:empty)]:pr-4"]:not(:empty) {
+    padding-right: var(--ln-field-pad);
+}
+
+:root[data-look="next"] [class~="tw:bg-muted"][class~="tw:border-solid"]:is([class~="tw:border-input"], [class~="tw:border-destructive"], [class~="tw:border-warning-500"]):not([data-slot-index]) [class~="tw:[&:not(:empty)]:pl-4"]:not(:empty) + :is(input, textarea) {
+    padding-left: 8px;
+}
+
+:root[data-look="next"] [class~="tw:bg-muted"][class~="tw:border-solid"]:is([class~="tw:border-input"], [class~="tw:border-destructive"], [class~="tw:border-warning-500"]):not([data-slot-index]) :is(input, textarea):has(+ [class~="tw:[&:not(:empty)]:pr-4"]:not(:empty)) {
+    padding-right: 8px;
+}
+
+:root[data-look="next"] [class~="tw:bg-muted"][class~="tw:border-solid"]:is([class~="tw:border-input"], [class~="tw:border-destructive"], [class~="tw:border-warning-500"]):not([data-slot-index]):not([class~="tw:border-destructive"], [class~="tw:border-warning-500"], [aria-invalid="true"], :has([aria-invalid="true"])) {
+    border-color: var(--ln-field-line);
+}
+
+:root[data-look="next"] [class~="tw:bg-muted"][class~="tw:border-solid"]:is([class~="tw:border-input"], [class~="tw:border-destructive"], [class~="tw:border-warning-500"]):not([data-slot-index]):not([class~="tw:border-destructive"], [class~="tw:border-warning-500"], [aria-invalid="true"], :has([aria-invalid="true"]), :disabled, [aria-disabled="true"], :has(:disabled), :focus, :focus-within, [data-state="open"]):hover {
+    border-color: var(--ln-field-line-hover);
+}
+
+:root[data-look="next"] [class~="tw:bg-muted"][class~="tw:border-solid"]:is([class~="tw:border-input"], [class~="tw:border-destructive"], [class~="tw:border-warning-500"]):not([data-slot-index]):not([class~="tw:border-destructive"], [class~="tw:border-warning-500"], [aria-invalid="true"], :has([aria-invalid="true"])):is(:focus, [data-state="open"], :has(:is(input, textarea):focus)):not(:has(:is(input, textarea)[readonly])) {
+    border-color: rgb(var(--ring));
+    box-shadow: var(--ln-field-halo);
+}
+
+:root[data-look="next"] [class~="tw:bg-muted"][class~="tw:border-solid"]:is([class~="tw:border-input"], [class~="tw:border-destructive"], [class~="tw:border-warning-500"]):not([data-slot-index]):is([class~="tw:border-destructive"], [aria-invalid="true"], :has([aria-invalid="true"])):is(:focus, [data-state="open"], :has(:is(input, textarea):focus)) {
+    box-shadow: var(--ln-field-halo-error);
+}
+
+:root[data-look="next"] [class~="tw:bg-muted"][class~="tw:border-solid"][class~="tw:border-warning-500"]:not([data-slot-index]):is(:focus, [data-state="open"], :has(:is(input, textarea):focus)) {
+    box-shadow: var(--ln-field-halo-warning);
+}

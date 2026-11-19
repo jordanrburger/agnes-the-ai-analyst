@@ -937,7 +937,9 @@ def pending_manager(tmp_path, monkeypatch, pg_engine_at_head):
         async def spawn(self, **kwargs):
             self.entered.set()
             await self.release.wait()
-            return await super().spawn(**kwargs)
+            handle = await super().spawn(**kwargs)
+            handle.emit({"type": "runner_ready", "relay_protocol_version": 3, "harness": "copilot"})
+            return handle
 
     provider = GatedProvider()
     mgr = _manager(tmp_path, provider, ChatRepository(conn))
@@ -1067,6 +1069,7 @@ def test_pending_gateway_recovery_never_replays_an_already_claimed_question(
         if phase == "after_claim_before_drain" and not provider.spawned:
             handle = HeldDrain()
             handle.sandbox_id = "held-before-drain"
+            handle.emit({"type": "runner_ready", "relay_protocol_version": 3, "harness": "copilot"})
             provider.spawned.append(handle)
             return handle
         return await ordinary_spawn(**kwargs)

@@ -500,6 +500,41 @@ export const chatApi = (api: ApiClient) => {
       if (!response.ok && response.status !== 404)
         throw new ApiError(`${response.status} ${response.statusText}`, response.status)
     },
+    questionOffer: async (chatId: string): Promise<QuestionOffer | null> =>
+      (
+        await call(
+          api.GET('/api/chat/{chat_id}/question-offer', { params: { path: { chat_id: chatId } } }),
+        )
+      ).offer ?? null,
+    askQuestionOffer: async (chatId: string, turnId: string): Promise<QuestionOffer | null> =>
+      (
+        await call(
+          api.POST('/api/chat/{chat_id}/question-offer', {
+            params: { path: { chat_id: chatId } },
+            body: { turn_id: turnId },
+          }),
+        )
+      ).offer ?? null,
+    answerQuestionOffer: async (askId: string, answer: string): Promise<QuestionOffer | null> =>
+      (
+        await call(
+          api.POST('/api/question-offers/{ask_id}/answer', {
+            params: { path: { ask_id: askId } },
+            body: { answer },
+          }),
+        )
+      ).offer ?? null,
+    declineQuestionOffer: async (askId: string): Promise<QuestionOffer | null> =>
+      (
+        await call(
+          api.POST('/api/question-offers/{ask_id}/not-me', { params: { path: { ask_id: askId } } }),
+        )
+      ).offer ?? null,
+    stopQuestionOffers: async (): Promise<void> => {
+      await call(
+        api.PUT('/api/me/preferences/question-offers', { body: { question_offers: false } }),
+      )
+    },
     agents: async (): Promise<PickerAgent[]> => {
       const body: unknown = await call(
         api.GET('/api/v1/agents', { params: { query: { runnable: true, view: 'picker' } } }),
@@ -524,6 +559,8 @@ export const chatApi = (api: ApiClient) => {
     },
   }
 }
+
+export type QuestionOffer = components['schemas']['QuestionOfferOut']
 
 export type ChatApi = ReturnType<typeof chatApi>
 

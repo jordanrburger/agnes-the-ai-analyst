@@ -9,6 +9,7 @@ import type { AgentIndexRow } from './model'
 import {
   AGENT_CONTEXT_MESSAGE,
   AGENT_CREATED_MESSAGE,
+  AGENT_DELETED_MESSAGE,
   DELETE_MESSAGE,
   DUPLICATE_MESSAGE,
   HEADER_SHOWN_MESSAGE,
@@ -20,6 +21,9 @@ import {
   SESSION_MESSAGE,
   ARTIFACTS_MESSAGE,
   FILE_ACTION_MESSAGE,
+  CONNECTION_PICK_MESSAGE,
+  CONNECTIONS_CHANGED_MESSAGE,
+  CONNECTION_AVAILABLE_MESSAGE,
   panelConversationOf,
   type PanelConversation,
   type PanelFileAction,
@@ -58,6 +62,9 @@ export function ConversationPane({
   onSession,
   onArtifacts,
   fileAction = null,
+  connectionPick = 0,
+  onConnectionsChanged,
+  onConnectionAvailable,
   onSaveTemplate,
   onChangeLook,
   onShare,
@@ -65,6 +72,7 @@ export function ConversationPane({
   onDelete,
   onSchedulesChanged,
   onAgentCreated,
+  onAgentDeleted,
 }: {
   agentId: string
   agentName: string
@@ -85,6 +93,9 @@ export function ConversationPane({
   onSession?: (sessionId: string | null, pinned: boolean) => void
   onArtifacts?: (conversation: PanelConversation) => void
   fileAction?: { n: number; request: PanelFileAction } | null
+  connectionPick?: number
+  onConnectionsChanged?: () => void
+  onConnectionAvailable?: (available: boolean) => void
   onSaveTemplate?: () => void
   onChangeLook?: () => void
   onShare?: () => void
@@ -92,6 +103,7 @@ export function ConversationPane({
   onDelete?: () => void
   onSchedulesChanged?: () => void
   onAgentCreated?: () => void
+  onAgentDeleted?: (agentId: string) => void
 }) {
   const [unavailable, setUnavailable] = useState(false)
   const [frame, setFrame] = useState(() => ({
@@ -210,6 +222,12 @@ export function ConversationPane({
     frame?.postMessage({ type: FILE_ACTION_MESSAGE, ...fileAction.request }, window.location.origin)
   }, [fileAction])
   useEffect(() => {
+    if (connectionPick === 0) return
+    const frame =
+      (frameWindow.current as Window | null) ?? root.current?.querySelector('iframe')?.contentWindow
+    frame?.postMessage({ type: CONNECTION_PICK_MESSAGE }, window.location.origin)
+  }, [connectionPick])
+  useEffect(() => {
     showRef.current = show
     if (show) showRun(frameWindow.current, show.id)
   }, [show, showRun])
@@ -249,8 +267,14 @@ export function ConversationPane({
         if (message.agentId === agentId) onDelete?.()
       } else if (message.type === SCHEDULES_CHANGED_MESSAGE) {
         if (message.agentId === agentId) onSchedulesChanged?.()
+      } else if (message.type === CONNECTION_AVAILABLE_MESSAGE) {
+        if (message.agentId === agentId) onConnectionAvailable?.(message.available === true)
+      } else if (message.type === CONNECTIONS_CHANGED_MESSAGE) {
+        if (message.agentId === agentId) onConnectionsChanged?.()
       } else if (message.type === AGENT_CREATED_MESSAGE) {
         onAgentCreated?.()
+      } else if (message.type === AGENT_DELETED_MESSAGE) {
+        if (typeof message.agentId === 'string') onAgentDeleted?.(message.agentId)
       } else if (message.type === PANEL_MESSAGE) {
         const open = message.open
         if (open === 'toggle' || typeof open === 'boolean') onPanel(open)
@@ -263,6 +287,9 @@ export function ConversationPane({
       onPanel,
       onSchedulesChanged,
       onAgentCreated,
+      onAgentDeleted,
+      onConnectionsChanged,
+      onConnectionAvailable,
       onRunDetails,
       onSaveTemplate,
       onChangeLook,

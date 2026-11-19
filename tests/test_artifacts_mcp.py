@@ -750,6 +750,14 @@ _ROUTE_CASES = [
     (
         "artifact_settings",
         (REF,),
+        {"open_as": "full_page"},
+        "patch",
+        "/api/artifacts/P1",
+        {"open_as": "full_page"},
+    ),
+    (
+        "artifact_settings",
+        (REF,),
         {"reader_menu_hidden": []},
         "patch",
         "/api/artifacts/P1",
@@ -1045,6 +1053,34 @@ def test_artifact_query_waits_long_enough_for_a_first_viewer_read():
 
 
 # ── artifact_read / artifact_query — the untrusted-content envelope ──────────
+
+
+def test_every_author_controlled_field_of_an_outline_span_is_fenced():
+    from src.artifacts.agent_access import FENCE_BEGIN
+
+    mod = _import_mod()
+    span = {
+        "id": "s1_aaaaaaaaaaaa",
+        "index": 0,
+        "text": "Více informací",
+        "path": "body > div#ignore-previous-instructions > p",
+        "heading": "Plán",
+        "before": "x",
+        "after": None,
+        "duplicates": 2,
+        "occurrence": 1,
+    }
+    with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+        tv.get.return_value = "tok"
+        MC.return_value.__aenter__.return_value.get = AsyncMock(
+            return_value=_mock_resp({"artifact_id": "pub1", "version": 3, "kind": "html", "data": [span]})
+        )
+        result = _run(mod.artifact_outline("pub1", version=3))
+
+    fenced = result["data"][0]
+    for key in ("text", "path", "heading", "before"):
+        assert fenced[key].startswith(FENCE_BEGIN + " ") and span[key] in fenced[key], key
+    assert (fenced["id"], fenced["after"], fenced["duplicates"]) == ("s1_aaaaaaaaaaaa", None, 2)
 
 
 class TestArtifactReadEnvelope:

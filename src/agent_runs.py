@@ -514,6 +514,10 @@ WAIT_YIELD = "wait"
 
 TASK_STILL_WAITING = "task_still_waiting"
 
+TASK_YIELD = "task_yield"
+
+_TASK_YIELD_END_REASONS = {"deliver": "completed", "ask": "waiting_for_input"}
+
 
 def yielded_to_wait(row: Mapping[str, Any]) -> bool:
     outcome = row.get("outcome_json")
@@ -573,6 +577,8 @@ def coerce_copilot_diagnostics(raw: Any) -> dict[str, int | float] | None:
         "maintenance_cancellations": 100_000,
         "maintenance_uncertainties": 100_000,
         "executor_retired": 1,
+        "unpaired_tool_calls": 100_000,
+        "tool_denials": 100_000,
     }
     durations = (
         "wheel_wait_ms",
@@ -720,6 +726,8 @@ def end_reason(row: Mapping[str, Any]) -> str | None:
         return None
     if status == "succeeded" and yielded_to_wait(row):
         return "task_waited" if row.get(TASK_STILL_WAITING) is False else "task_waiting"
+    if status == "succeeded" and row.get(TASK_YIELD) in _TASK_YIELD_END_REASONS:
+        return _TASK_YIELD_END_REASONS[row[TASK_YIELD]]
     error_code = row.get("error_code")
     detail = coerce_end_detail(row.get("end_detail")) or {}
     cause = detail.get("local_cause")

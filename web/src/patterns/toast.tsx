@@ -14,6 +14,7 @@ export interface ToastOptions {
   timeout?: number
   id?: string
   description?: ReactNode
+  onClose?: () => void
 }
 
 type Dismiss = () => void
@@ -35,7 +36,7 @@ function dismissShownErrors(): void {
 }
 
 function show(text: string, kind: ToastKind = '', options: ToastOptions = {}): Dismiss {
-  const { action, timeout, id, description } = options
+  const { action, timeout, id, description, onClose } = options
   if (kind === 'success' || kind === 'error') dismissShownErrors()
   const calm =
     (kind === 'success' || kind === 'info') &&
@@ -52,6 +53,7 @@ function show(text: string, kind: ToastKind = '', options: ToastOptions = {}): D
     ...(description !== undefined ? { description } : {}),
     ...(timeout !== undefined ? { duration: timeout } : {}),
     ...(action ? { action: { label: action.label, onClick: () => action.onClick() } } : {}),
+    ...(onClose ? { onAutoClose: () => onClose(), onDismiss: () => onClose() } : {}),
   })
   if (kind === 'error') shownErrors.add(shown)
   return () => {
