@@ -2160,8 +2160,9 @@ owner chose), live agent PATs are revoked and the new owner
 gets an `agent_transferred` Inbox notice. On Postgres the agents that sat under
 it (`parent_agent_id`) stay with their owner and are detached from it, each
 staying in the unit it was in (a unit it followed from the agent becomes its
-own; one that sat in an agent-led unit, which it leaves, takes the directory
-unit that unit sits in), and the agent itself no longer sits under the agent it
+own; one that sat in an agent-led unit, which it leaves, keeps the unit that
+agent-led unit sits in; worked out in the transfer's own transaction, under the
+same lock as placement changes), and the agent itself no longer sits under the agent it
 sat under, so a parent never belongs to another owner. The agent takes its
 place from the new owner: its own unit (`unit_path`) is cleared so it sits in
 the new owner's unit, the agent-led unit it led is removed and its backup is
