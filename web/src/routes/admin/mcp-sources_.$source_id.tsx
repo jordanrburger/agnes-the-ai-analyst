@@ -107,8 +107,10 @@ function McpSourceDetailRoute() {
     retry: false,
   })
   const writes = useMutation({
-    mutationFn: (on: boolean) =>
-      client.setMemberAccess(source_id, access.data?.group_ids ?? [], on),
+    mutationFn: async (on: boolean) => {
+      const current = await client.memberAccess(source_id)
+      return client.setMemberAccess(source_id, current.group_ids, on)
+    },
     onSuccess: (_, on) => {
       toast(on ? 'Write tools are now allowed' : 'Write tools are now off', 'success')
       void queryClient.invalidateQueries({ queryKey: [...queryKey, 'member-access'] })
