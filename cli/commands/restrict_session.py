@@ -6,7 +6,7 @@ import re
 import typer
 
 restrict_session_app = typer.Typer(
-    help="Restrict a session or a chat you take part in so only its participants and a super admin read it.",
+    help="Restrict a session or chat so only its participants and a super admin read it.",
 )
 
 _SESSION_ID = re.compile(r"[A-Za-z0-9_\-]{1,150}")
