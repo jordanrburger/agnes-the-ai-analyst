@@ -513,7 +513,9 @@ class DirectoryChangeOut(BaseModel):
 
 class DirectoryChanges(BaseModel):
     since: datetime
-    changes: list[DirectoryChangeOut]
+    data: list[DirectoryChangeOut]
+    has_more: bool
+    next_cursor: str | None = None
 
 
 UnitNode.model_rebuild()

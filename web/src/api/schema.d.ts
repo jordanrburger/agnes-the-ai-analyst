@@ -35409,7 +35409,9 @@ export interface components {
             source?: string | null;
         };
         DirectoryChanges: {
-            changes: components["schemas"]["DirectoryChangeOut"][];
+            data: components["schemas"]["DirectoryChangeOut"][];
+            has_more: boolean;
+            next_cursor?: string | null;
             since: string;
         };
         DirectoryDeparted: {
@@ -98213,6 +98215,7 @@ export interface operations {
             query?: {
                 since?: string | null;
                 limit?: number;
+                cursor?: string | null;
             };
             header?: {
                 authorization?: string | null;

@@ -5706,9 +5706,9 @@ not the person, at most 20, active accounts only, hidden groups left out, each w
 ` / ` or `/`), `manager:<email>` or `responsible:<topic>`. The answer is `{address, kind, person, since, why}`; `since` is when the
 directory row behind the answer was last written (for `lead` their own row, for `manager` the report's row, for `responsible` their
 Job Description), not a hire date. Refusals: `400 role_unknown`, `404 role_unresolved` (nobody active holds it; members of
-`people.hidden_groups` are never returned) and `409 role_ambiguous` with `candidates`. `GET /api/directory/changes?since=&limit=`
+`people.hidden_groups` are never returned) and `409 role_ambiguous` with `candidates`. `GET /api/directory/changes?since=&limit=&cursor=`
 lists who joined, left, moved unit, changed manager or title (`kind`, `before`, `after`, `source`, `at`), newest first, `since`
-defaulting to 7 days ago and `limit` at most 500; an admin whose admin rights are active also gets `agent_orphaned` rows for agents
+defaulting to 7 days ago and `limit` at most 500, as `{since, data, has_more, next_cursor}` (pass `next_cursor` back as `cursor`; a hidden member named as a manager is null); an admin whose admin rights are active also gets `agent_orphaned` rows for agents
 whose owner was deactivated in the period. A workflow binding `{role: "<address>"}` is resolved with the same logic when a step runs.
 Audited as `directory.people_read`, `directory.units_read`, `directory.reporting_lines_read`, `directory.route_read`, `directory.resolve_read`, `directory.changes_read`,
 `directory.job_description_read` and `directory.job_description_update` (counts only). CLI: `agnes

@@ -342,6 +342,9 @@ def resolve_role(
     The address is `lead:<unit path>`, `manager:<email>` or `responsible:<topic>`.
     `since` is when the directory row behind the answer was last written, not a hire or promotion date.
     A role nobody holds or two people tie for is an error that says so. The output ends with `source: server`.
+
+    This command is server-only: the directory and the Job Descriptions behind a role live in the server's app data,
+    which `agnes pull` never copies, so there is no local copy to search and no `--scope` flag.
     """
     resp = api_get("/api/directory/resolve", params={"address": address})
     if resp.status_code != 200:
@@ -370,15 +373,21 @@ def _since_value(value: str | None) -> str | None:
 def changes(
     since: str = typer.Option("", "--since", help="A date or time, or 7d, 2w, 12h ago; the last 7 days when left out"),
     limit: int = typer.Option(100, "--limit", min=1, max=500, help="How many changes at most"),
+    cursor: str = typer.Option("", "--cursor", help="next_cursor of the previous page, with the same --since"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ) -> None:
     """List what changed in the directory, newest first.
 
     Shows who joined, left, moved unit, changed manager or title.
-    An admin with admin rights active also sees agents whose owner was deactivated in the period. The output ends
-    with `source: server`.
+    An admin with admin rights active also sees agents whose owner was deactivated in the period. When older changes
+    remain, the output says so and gives the --cursor that reads them. The output ends with `source: server`.
+
+    This command is server-only: the directory and its change log live in the server's app data, which `agnes pull`
+    never copies, so there is no local copy to search and no `--scope` flag.
     """
     params: dict = {"limit": limit}
+    if cursor:
+        params["cursor"] = cursor
     start = _since_value(since)
     if start:
         params["since"] = start
@@ -389,7 +398,7 @@ def changes(
     if as_json:
         typer.echo(json.dumps(body, indent=2))
         return
-    rows = body.get("changes") or []
+    rows = body.get("data") or []
     if not rows:
         typer.echo("No changes in this period.")
     for row in rows:
@@ -402,6 +411,8 @@ def changes(
         else:
             detail = ""
         typer.echo(f"{str(row['at'])[:10]} {who} {kind}{detail}")
+    if body.get("has_more"):
+        typer.echo(f"More changes: --cursor {body['next_cursor']}")
     _source()
 
 

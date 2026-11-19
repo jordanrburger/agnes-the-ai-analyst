@@ -6,7 +6,7 @@ if TYPE_CHECKING:
     from src.workflows.engine.executors import StepContext
 
 
-def role_holder_email(ctx: StepContext, binding: str, address: str) -> str | None:
+def role_holder_user_id(ctx: StepContext, binding: str, address: str) -> str | None:
     from src.audit_helpers import log_safe
     from src.people import roles
     from src.people.switch import people_enabled
@@ -19,7 +19,9 @@ def role_holder_email(ctx: StepContext, binding: str, address: str) -> str | Non
         found = roles.resolve(address, owner)
     except roles.RoleRefused:
         return None
-    email = str(found["person"]["email"])
+    person = found["person"]
+    email = str(person["email"])
+    user_id = person.get("user_id")
     log_safe(
         user_id=None,
         action="workflow.role.resolve",
@@ -32,4 +34,4 @@ def role_holder_email(ctx: StepContext, binding: str, address: str) -> str | Non
             "person": email,
         },
     )
-    return email
+    return str(user_id) if user_id else None

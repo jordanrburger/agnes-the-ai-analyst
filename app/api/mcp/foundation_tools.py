@@ -10384,18 +10384,21 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True)
-    async def directory_changes(since: str = "", limit: int = 100) -> dict:
+    async def directory_changes(since: str = "", limit: int = 100, cursor: str = "") -> dict:
         """What changed in the directory: who joined, left, moved unit, changed manager or title, newest first, each with ``before``, ``after`` and ``source``. For an admin whose admin rights are active it also lists agents whose owner was deactivated in the period (``agent_orphaned``). Use it for "what changed this week" or "who joined recently"; it starts when the change log was introduced. It describes the organization and grants nothing.
 
         Args:
             since: An ISO date or time; the last 7 days when empty.
             limit: How many changes at most, 1 to 500.
+            cursor: ``next_cursor`` of the previous page, with the same ``since``; the answer carries ``data``, ``has_more`` and ``next_cursor``.
 
         Mirrors ``GET /api/directory/changes`` and ``agnes directory changes``. ``people_disabled`` while the People section is off.
         """
         params: dict[str, str | int] = {"limit": limit}
         if since.strip():
             params["since"] = since.strip()
+        if cursor.strip():
+            params["cursor"] = cursor.strip()
         async with _self_call_client() as c:
             r = await c.get(f"{base_url}/api/directory/changes", headers=headers_fn(), params=params, timeout=30)
             _raise_for_status_with_detail(r)

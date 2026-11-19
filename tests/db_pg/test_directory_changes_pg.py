@@ -16,7 +16,7 @@ LONG_AGO = "2000-01-01T00:00:00Z"
 def _changes(client, token, **params):
     r = client.get("/api/directory/changes", params={"since": LONG_AGO, **params}, headers=_auth(token))
     assert r.status_code == 200, r.text
-    return r.json()["changes"]
+    return r.json()["data"]
 
 
 def test_derive_logs_who_joined_moved_changed_manager_and_title_and_it_reads_back(tmp_path, monkeypatch, pg_engine):
@@ -78,3 +78,44 @@ def test_agents_that_lost_their_owner_are_listed_for_admins_only(tmp_path, monke
     assert not [c for c in _changes(client, analyst) if c["kind"] == "agent_orphaned"]
     seen = [c for c in _changes(client, admin_token) if c["kind"] == "agent_orphaned"]
     assert [c["after"]["agent_id"] for c in seen] == ["ag_gone"]
+
+
+def test_changes_page_without_losing_entries_and_name_the_account_first(tmp_path, monkeypatch, pg_engine):
+    from src.repositories import users_repo
+
+    client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+    _seed_directory(client, admin_token)
+    analyst = create_access_token("analyst1", "analyst@test.com")
+    everything = _changes(client, analyst)
+    assert len(everything) >= 3
+
+    seen: list[dict] = []
+    cursor = None
+    for _ in range(len(everything) + 1):
+        params = {"since": LONG_AGO, "limit": 1, **({"cursor": cursor} if cursor else {})}
+        page = client.get("/api/directory/changes", params=params, headers=_auth(analyst)).json()
+        seen.extend(page["data"])
+        if not page["has_more"]:
+            break
+        cursor = page["next_cursor"]
+    assert [(c["email"], c["kind"]) for c in seen] == [(c["email"], c["kind"]) for c in everything]
+
+    account_name = users_repo().get_by_id("analyst1")["name"]
+    joined = next(c for c in everything if c["email"] == "analyst@test.com" and c["kind"] == "joined")
+    assert joined["name"] == account_name
+
+
+def test_a_hidden_manager_is_not_named_in_the_changes(tmp_path, monkeypatch, pg_engine):
+    from src.repositories import user_group_members_repo, user_groups_repo
+
+    from .test_people_api_pg import _set_switches
+
+    client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+    _seed_directory(client, admin_token)
+    group = user_groups_repo().create("Guests", "guests", created_by="test")
+    user_group_members_repo().add_member("admin1", group["id"], source="admin")
+    _set_switches(tmp_path, sections={"people": {"hidden_groups": ["Guests"]}})
+    petra = create_access_token("petra1", "petra@test.com")
+    rows = _changes(client, petra)
+    assert rows
+    assert "admin@test.com" not in str(rows)

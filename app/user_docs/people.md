@@ -499,6 +499,9 @@ changed manager or title, newest first, with the old and the new value. Admins
 also see the agents whose owner was deactivated in the period. The list begins
 when this record was introduced, so earlier changes are not in it. From the
 command line: `agnes directory changes --since 7d` (a date or `7d`, `2w`, `12h`).
+A long period is read a page at a time: when older changes remain the list says so and gives a
+`--cursor` for the next page. A manager in a group the People settings keep out of the listing shows as
+nobody, and a name is the account's first, then the directory's.
 
 ## For admins: corrections and orphaned agents
 
