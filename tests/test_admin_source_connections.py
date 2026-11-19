@@ -494,7 +494,7 @@ class TestSourceConnectionsUpdate:
         from src.repositories import source_connections_repo
 
         legacy = "legacy\u202e" + "z" * 300
-        source_connections_repo().update(ok.json()["id"], name=legacy)
+        source_connections_repo().update(ok.json()["id"], name=f"  {legacy} ")
         kept = c.put(f"{BASE}/{ok.json()['id']}", json={"name": legacy, "config": config}, headers=headers)
         assert kept.status_code == 200, kept.text
         assert kept.json()["name"] == legacy
