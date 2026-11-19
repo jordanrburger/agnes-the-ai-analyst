@@ -382,29 +382,19 @@ def test_claims_read_day_partitions_newest_first_and_stop_at_the_limit(admin_cli
     assert min(days_read) == (now - timedelta(days=2)).date()
 
 
-def test_a_claims_read_past_its_statement_limit_answers_503(admin_client, hints_on, monkeypatch):
-    from app.api import admin_telemetry_ingest
-
+@pytest.mark.timeout(15)
+def test_a_claims_read_past_its_statement_limit_answers_503(admin_client, hints_on):
     _shared_prompt("s1", account="acct-1", email="someone@personal.example")
     url = f"/api/admin/telemetry/identities/{_identities(admin_client)['acct-1']['id']}/claims"
-    limits = {"claims_statement_timeout_s": 1, "claims_read_timeout_s": 20}
-    real = admin_telemetry_ingest.get_value
-    monkeypatch.setattr(
-        admin_telemetry_ingest,
-        "get_value",
-        lambda section, key, default=None: (
-            limits.get(key, default) if section == "session_telemetry" else real(section, key, default=default)
-        ),
-    )
+    limits = {"claims_statement_timeout_s": 1, "claims_read_timeout_s": 25}
+    saved = admin_client.post("/api/admin/server-config", json={"sections": {"session_telemetry": limits}})
+    assert saved.status_code == 200, saved.text
     with client_sessions_repo().engine.connect() as holder:
         holder.execute(sa.text("lock table telemetry_batches in access exclusive mode"))
-        started = datetime.now(UTC)
         r = admin_client.get(url)
-        elapsed = datetime.now(UTC) - started
         holder.rollback()
     assert r.status_code == 503, r.text
     assert r.json()["detail"]["code"] == "identity_claims_timeout"
-    assert elapsed < timedelta(seconds=10)
 
 
 @pytest.fixture

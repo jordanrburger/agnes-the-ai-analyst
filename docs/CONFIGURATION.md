@@ -1180,9 +1180,11 @@ seconds), so a save in `/admin/server-config` applies without a restart.
 
 `GET /api/admin/telemetry/identities/{identity_id}/claims` (`agnes admin
 telemetry claims`, MCP `admin_telemetry_identity_claims`) reads the identity's
-latest stored telemetry batches one day partition at a time, newest first, and
-stops once it has the requested number. Each statement is cancelled after the
-first limit and the whole read after the second; the request then answers
+latest stored telemetry batches newest first, first today's partition (and any
+later one), then one earlier day at a time, and stops once it has the requested
+number. The limits cover the database part of the read: each statement is
+cancelled after the first limit and all of them after the second, including
+waiting for a database connection; the request then answers
 `503 identity_claims_timeout`, so a slow read cannot hold a database connection
 that the telemetry receiver needs. An unset value, a value outside the range or
 one that is not a whole number means the default. The maximum is 25 s because
@@ -1192,8 +1194,8 @@ the CLI and the MCP tool give up after 30 s. Read on every call, so a save in
 The read relies on the GIN index `ix_telemetry_batches_session_refs`. Migration
 0369 skips building it when `telemetry_batches` already holds more than 1 GiB and
 logs the `CREATE INDEX` statement to run once off-peak. Without the index every
-day is a sequential scan and reads run into these limits: build the index rather
-than raising the limits (check with `select indexrelid::regclass from pg_index
+day read is a sequential scan of that day's partition, which on a busy instance
+can run into these limits: build the index rather than raising the limits (check with `select indexrelid::regclass from pg_index
 where indrelid = 'telemetry_batches'::regclass`).
 
 ---
