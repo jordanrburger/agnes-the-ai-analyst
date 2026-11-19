@@ -14,10 +14,13 @@ pattern).
 from __future__ import annotations
 
 import asyncio
+import os
 import uuid
+from pathlib import Path
 
 import httpx
 import pytest
+import yaml
 
 from app.auth.jwt import create_access_token
 from app.chat.types import Surface
@@ -78,6 +81,15 @@ def broker_session(e2e_env):
     session = chat_session_repo().create_session(user_email="broker@test.com", surface=Surface.WEB)
     jwt_token = create_access_token(user_id="broker_user1", email="broker@test.com")
     return {"session_id": session.id, "jwt": jwt_token}
+
+
+def _seed_chat_llm(llm: dict, ai: dict | None = None) -> None:
+    from app import instance_config
+
+    state = Path(os.environ["DATA_DIR"]) / "state"
+    state.mkdir(parents=True, exist_ok=True)
+    (state / "instance.yaml").write_text(yaml.dump({"chat": {"llm": llm}, **({"ai": ai} if ai else {})}))
+    instance_config._instance_config = None
 
 
 @pytest.fixture
@@ -735,6 +747,7 @@ def test_anthropic_proxy_workload_identity_injects_bearer_not_key(broker_app, mo
     # Flip the app into workload_identity mode (ChatConfig is frozen; a duck-typed
     # stand-in with the one attribute the broker reads is enough).
     broker_app.state.chat_config = types.SimpleNamespace(llm_auth="workload_identity")
+    _seed_chat_llm({"auth": "workload_identity"})
     monkeypatch.setattr(wif, "get_federated_access_token", lambda: "sk-ant-oat01-FED")
     # A static key is present but must be ignored in this mode.
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-static-SHOULD-NOT-BE-USED")
@@ -769,6 +782,7 @@ def test_anthropic_proxy_wif_failure_returns_generic_detail(broker_app, monkeypa
     from app.auth import wif
 
     broker_app.state.chat_config = types.SimpleNamespace(llm_auth="workload_identity")
+    _seed_chat_llm({"auth": "workload_identity"})
 
     def _boom():
         raise wif.WIFAuthError('token exchange failed: HTTP 400 {"error":"invalid_grant","org":"org_SECRET123"}')
@@ -1185,6 +1199,7 @@ def test_dispatcher_optin_takes_precedence_over_wif(broker_app, monkeypatch):
     from app.auth import wif
 
     broker_app.state.chat_config = types.SimpleNamespace(llm_auth="workload_identity")
+    _seed_chat_llm({"auth": "workload_identity"})
 
     def _must_not_be_called():
         raise AssertionError("WIF exchange must not run when dispatcher is opted in")
@@ -1422,6 +1437,7 @@ def main_chat_config(broker_app, e2e_env, monkeypatch):
                 **overrides,
             }
         )
+        _seed_chat_llm({"provider": "main"}, {"provider": broker_app.state.chat_config.main_kind})
 
     configure()
     monkeypatch.delenv("LLM_DISPATCHER_URL", raising=False)
@@ -2156,6 +2172,7 @@ def vertex_chat_config(broker_app, monkeypatch):
         agent_api_utility_models=[],
         agent_api_budget_cache_ttl_s=60,
     )
+    _seed_chat_llm({"provider": "vertex", "vertex": {"project_id": "proj-1", "region": "europe-west1"}})
     monkeypatch.setattr(vertex_gcp, "get_vertex_access_token", lambda: "gcp-tok-1")
     yield broker_app.state.chat_config
     broker_app.state.chat_config = prev
@@ -2213,6 +2230,7 @@ def test_vertex_global_region_host(broker_app, monkeypatch, vertex_chat_config):
     import app.api.broker as broker_mod
 
     vertex_chat_config.vertex_region = "global"
+    _seed_chat_llm({"provider": "vertex", "vertex": {"project_id": "proj-1", "region": "global"}})
     monkeypatch.setattr(broker_mod.httpx, "AsyncClient", _UrlCapturingClient)
 
     path = _VERTEX_NATIVE_PATH.replace("europe-west1", "global")
@@ -2347,6 +2365,23 @@ def test_vertex_messages_compat_non_streaming_rawpredict(broker_app, monkeypatch
     r = _post_vertex(broker_app, "/v1/messages", "chat_vx7", body=body)
     assert r.status_code == 200, r.text
     assert _UrlCapturingClient._captured_url.endswith("/models/claude-sonnet-4-6:rawPredict")
+
+
+def test_a_saved_change_of_chats_provider_applies_from_the_next_call(broker_app, monkeypatch, vertex_chat_config):
+    import json as _json
+
+    import app.api.broker as broker_mod
+
+    monkeypatch.setattr(broker_mod.httpx, "AsyncClient", _BodyCapturingClient)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-chat-KEY")
+    body = _json.dumps({"model": "claude-sonnet-4-6"}).encode()
+    assert _post_vertex(broker_app, "/v1/messages", "chat_live_1", body=body).status_code == 200
+    assert _UrlCapturingClient._captured_url.endswith("/models/claude-sonnet-4-6:rawPredict")
+    _seed_chat_llm({"provider": "anthropic"})
+    assert _post_vertex(broker_app, "/v1/messages", "chat_live_2", body=body).status_code == 200
+    assert _UrlCapturingClient._captured_url == "https://api.anthropic.com/v1/messages"
+    r = _post_vertex(broker_app, _VERTEX_NATIVE_PATH, "chat_live_3")
+    assert (r.status_code, r.json()["detail"]["code"]) == (409, "chat_provider_changed")
 
 
 def test_vertex_strips_first_party_only_beta_headers(broker_app, monkeypatch, vertex_chat_config):

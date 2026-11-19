@@ -28618,6 +28618,7 @@ export interface components {
             set: boolean;
         };
         AiProviderRow: {
+            formats: ("openai" | "anthropic")[];
             id: string;
             key: "stored" | "missing" | "not_needed" | "unknown";
             kind: string;
@@ -32123,6 +32124,7 @@ export interface components {
             anthropic_api_key_source: "page" | "server" | "unset";
             enabled: boolean;
             follows_main: boolean;
+            gateway_provider?: string | null;
             llm_provider: string;
             llm_runtime?: components["schemas"]["ChatLlmRuntime"] | null;
             missing: string[];

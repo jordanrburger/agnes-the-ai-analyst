@@ -885,13 +885,22 @@ customer data, so {{ brand }} asks you to confirm it as a new subprocessor
 before it saves. Then add the gateway's key on the **Chat key** card under
 **Connections** in the Chat area, which shows a row for it as soon as the
 gateway is saved, or with `agnes admin ai-key set --chat-gateway`; the key is
-never shown again. Chat moves to the gateway when {{ brand }} restarts, so add
+never shown again. Chat moves to the gateway from its next message, so add
 the key first; from then on chats, their titles and **Test chat** go there,
 with the gateway's own key. The card reads **Uses your LLM gateway** once
 the switch, the address and the key are in place, and says what to do for each
 one that is missing. The gateway must answer to the Claude model names chat
 uses. With the switch off, chat on a gateway stops working rather than going to
 the AI company.
+
+If your gateway also serves the other AI calls, add it once as a named provider
+instead (**Other compatible service**) and turn on **Also speaks the Anthropic
+format** with its Anthropic address, the part before `/v1/messages`. Its card
+then offers **Send chat's Claude calls here**, which sets chat to the gateway
+and uses that provider's own key, so there is no second address or key to keep.
+The action needs **Chat through your LLM gateway** on; chat moves from its
+next message. While chat uses the provider, you can't remove it or
+clear its Anthropic address until you send chat's Claude calls elsewhere.
 
 Each chat's agent works in its own chat sandbox. A sandbox the chat is not
 using is paused and kept, so the next message resumes it where it left off,
@@ -935,8 +944,8 @@ calls go to the main provider with its key, or in its Google Cloud project, and
 the chat key stays stored but is no longer used. After that, the main
 provider's card says it is used by {{ brand }}'s own AI calls and chat's Claude
 calls, and there is no separate card for chat. **Give chat its own provider…**
-on the main provider's card switches back to Anthropic with the chat key. Both
-apply after {{ brand }} restarts; use the banner at the top of the page. The
+on the main provider's card switches back to Anthropic with the chat key; add
+the chat key first if none is stored. Both apply from chat's next message. The
 action is unavailable, and says why, when the main provider can't run chat:
 it is not Anthropic or Google Cloud (Vertex AI), it has no key or project yet,
 or the server signs chat in to Anthropic in a way that can't use it. While chat

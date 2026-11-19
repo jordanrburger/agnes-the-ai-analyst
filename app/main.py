@@ -263,7 +263,15 @@ def _chat_llm_provider_ok(chat_config) -> bool:
 
 
 def _chat_llm_gateway_ok(chat_config) -> bool:
-    from app.chat.llm_gateway import BASE_URL_FIELD, base_url_problem, configured_base_url, host_allowed
+    from app.chat.llm_gateway import (
+        BASE_URL_FIELD,
+        base_url_problem,
+        configured_base_url,
+        configured_provider,
+        host_allowed,
+        named_gateway_field,
+        named_gateway_url,
+    )
 
     log = logging.getLogger("app.main")
     if getattr(chat_config, "llm_auth", "api_key") == "workload_identity":
@@ -276,8 +284,14 @@ def _chat_llm_gateway_ok(chat_config) -> bool:
         log.warning(
             "LLM_DISPATCHER_URL is set but chat.llm.provider=gateway replaces it, so chat ignores it; unset it",
         )
-    base_url = configured_base_url()
-    problem = base_url_problem(base_url)
+    name = configured_provider()
+    if name:
+        base_url = named_gateway_url(name)
+        field = named_gateway_field(name)
+    else:
+        base_url = configured_base_url()
+        field = BASE_URL_FIELD
+    problem = base_url_problem(base_url, field)
     if problem:
         log.error("chat.llm.provider=gateway but %s; refusing to spawn ChatManager", problem)
         return False
@@ -285,7 +299,7 @@ def _chat_llm_gateway_ok(chat_config) -> bool:
         log.error(
             "chat.llm.provider=gateway but the %s host is not on AGNES_LLM_BASE_URL_HOST_ALLOWLIST, so the "
             "gateway's key cannot be sent there; refusing to spawn ChatManager",
-            BASE_URL_FIELD,
+            field,
         )
         return False
     return True
@@ -300,6 +314,14 @@ def _warn_llm_dispatcher_deprecated() -> None:
         "AGNES_LLM_BASE_URL_HOST_ALLOWLIST, the key through `agnes admin ai-key set --chat-gateway`, and the "
         "chat_llm_gateway switch on (docs/llm-routing.md, Chat through an LLM gateway)."
     )
+
+
+def _chat_claude_gate(chat_config) -> bool:
+    from app.chat.llm_main import record_claude_gate
+
+    allowed = _chat_anthropic_key_ok(chat_config)
+    record_claude_gate(refused=not allowed)
+    return allowed
 
 
 def _chat_anthropic_key_ok(chat_config) -> bool:
@@ -2749,14 +2771,11 @@ async def lifespan(app):
                 # anthropic-key gate so a vertex misconfiguration reports its
                 # own cause, not a misleading missing-key message.
                 app.state.chat_manager = None
-            elif not _chat_anthropic_key_ok(app.state.chat_config):
+            elif not _chat_claude_gate(app.state.chat_config):
                 # Fatal already logged inside the helper.  No key → no runner.
                 logger.error(
                     "chat's LLM credential is missing; disabling chat",
                 )
-                from app.chat.llm_main import record_start_refused_without_claude
-
-                record_start_refused_without_claude()
                 app.state.chat_manager = None
             elif (
                 not _chat_kai_agent_ok(app.state.chat_config)

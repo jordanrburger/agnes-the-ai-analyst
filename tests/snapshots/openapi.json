@@ -10929,6 +10929,18 @@
       },
       "AiProviderRow": {
         "properties": {
+          "formats": {
+            "default": [],
+            "items": {
+              "enum": [
+                "openai",
+                "anthropic"
+              ],
+              "type": "string"
+            },
+            "title": "Formats",
+            "type": "array"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -36436,6 +36448,17 @@
             "default": false,
             "title": "Follows Main",
             "type": "boolean"
+          },
+          "gateway_provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gateway Provider"
           },
           "llm_provider": {
             "title": "Llm Provider",

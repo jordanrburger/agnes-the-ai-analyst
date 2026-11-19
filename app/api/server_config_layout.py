@@ -375,7 +375,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "The AI platform chat sends its model calls to. A gateway is one your organization runs, such as a "
         "LiteLLM proxy; nothing then goes to the AI company directly. Choosing a gateway your instance does not use "
-        "yet asks you to confirm it as a new subprocessor. Applies after a restart.",
+        "yet asks you to confirm it as a new subprocessor. Applies from the next message.",
         "control": "radio",
         "option_labels": {
             "anthropic": ["Anthropic", "The Anthropic API, with the chat key"],
@@ -392,6 +392,16 @@ FIELDS: dict[str, _Field] = {
         "help": "The address chat sends its model calls to when they go to your LLM gateway, the part before "
         "/v1/messages, for example https://llm-gateway.example.com. Whoever runs the server must allow its host. "
         "Add the gateway's key on the Chat key card.",
+        "control": "text",
+    },
+    "chat.llm.gateway.provider": {
+        "label": "LLM gateway provider",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "The name of an AI provider that also speaks the Anthropic format, from the AI providers list. When "
+        "set, chat sends its Claude calls to that provider's Anthropic address with its key, and the gateway address "
+        "above and the chat gateway key are not used.",
         "control": "text",
     },
     "features.chat_llm_gateway_enabled": {
