@@ -1762,7 +1762,7 @@ Memory an administrator keeps outside the combined container limits for the oper
 _Avoid_: chat quota, free memory, sandbox count
 
 **End Reason**:
-Why an agent run ended, as one word from a closed list (`completed`, `background_wait`, `context_exhausted`, `max_turns`, `budget_exhausted`, `error`, `cancelled`, `unknown`, and a few more). It is worked out when the run is read, from what the server and the engine reported. `completed` means the engine's turn finished normally and says nothing about whether the task succeeded; `unknown` means the engine gave no clear sign of how it ended.
+Why an agent run ended, as one word from a closed list (`completed`, `background_wait`, `context_exhausted`, `max_turns`, `budget_exhausted`, `error`, `cancelled`, `unknown`, and a few more). It is worked out when the run is read, from what the server and the engine reported. `completed` means the engine's turn finished normally, or the run handed back its task's result, and says nothing about whether the task succeeded; a task run that asked a question reads `waiting_for_input`; `unknown` means the engine gave no clear sign of how it ended.
 _Avoid_: Stop reason (that is the engine's own field, one input to the end reason), exit code, result
 
 **Compaction**:
