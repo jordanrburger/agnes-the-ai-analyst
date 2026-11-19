@@ -83,6 +83,10 @@ class ArtifactReaderUrls(_Out):
     meta_url: str | None = None
     versions_url: str | None = None
     review_url: str | None = None
+    share_url: str | None = Field(
+        default=None,
+        description="Readable link `<main host>/a/<four words>`; null before the first published version.",
+    )
 
 
 class ArtifactOut(ArtifactReaderUrls):
@@ -261,7 +265,9 @@ class ArtifactHeadSystem(_Out):
 class ArtifactViewerSharing(_Out):
     level: Literal["private", "groups", "everyone", "public"]
     groups: list[str] = []
-    people: int = 0
+    people: int | None = Field(
+        default=0, description="People it is shared with directly; null when the caller cannot manage it."
+    )
 
 
 class ArtifactViewerStatusBars(_Out):
@@ -619,6 +625,9 @@ class ArtifactByShareResponse(_Out):
     status: str | None = None
     head_version: int | None = None
     url: str | None = None
+    share_url: str | None = Field(
+        default=None, description="Readable link on the main host; null before the first published version."
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1040,6 +1049,7 @@ class ArtifactDataFetch(_Out):
     paging: dict[str, Any] | None = None
     max_pages: int
     missing_rows_are_empty: bool = False
+    key_column: str | None = None
 
 
 class ArtifactVerification(_Out):

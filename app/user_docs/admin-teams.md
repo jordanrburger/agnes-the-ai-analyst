@@ -4,7 +4,6 @@ summary: What to create in your Microsoft tenant for the Teams bot, and where to
 section: For admins
 order: 30
 audience: admin
-requires: teams_bot
 ---
 
 The Teams bot lets people chat with {{ brand }} in a 1:1 conversation in
@@ -197,17 +196,16 @@ How answers work there:
 
 **The bot does not answer at all.** Check, in order:
 
-1. The `teams_bot` switch is on.
-2. **Teams app ID**, **Teams tenant ID** and **Teams app type** in
+1. **Teams app ID**, **Teams tenant ID** and **Teams app type** in
    [Instance settings](/admin/server-config/integrations) match the app
    registration, and `agnes admin teams-secret status` shows an app password.
-3. The Azure Bot's messaging endpoint is the one the Teams card shows, and
+2. The Azure Bot's messaging endpoint is the one the Teams card shows, and
    Microsoft can reach it from the internet. On a deployment with separate
    replicas, it must reach a replica that runs chat; an API-only replica
    answers that chat is unavailable.
-4. {{ brand }} can reach `login.botframework.com`,
+3. {{ brand }} can reach `login.botframework.com`,
    `login.microsoftonline.com` and `smba.trafficmanager.net`.
-5. The person writes from the tenant the bot serves. Messages from another
+4. The person writes from the tenant the bot serves. Messages from another
    tenant are ignored.
 
 **"Your Teams account has no display name".** The bot looks up the person's

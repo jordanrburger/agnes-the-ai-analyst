@@ -495,7 +495,7 @@ export function AddContentSystemPanel({
     >
       <div className="tw:flex tw:flex-col tw:gap-4">
         <AgentPrompt prompt={CONTENT_SYSTEM_PROMPT} />
-        <div className="tw:flex tw:flex-col tw:gap-2" style={{ paddingTop: 8 }}>
+        <div className="tw:flex tw:flex-col tw:gap-2 tw:pt-2">
           <h3 className="tw:text-sm tw:font-semibold" style={{ color: T.text, margin: 0 }}>
             How it works
           </h3>

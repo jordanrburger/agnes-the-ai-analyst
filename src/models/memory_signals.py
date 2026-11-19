@@ -234,12 +234,12 @@ class MemoryQuestionAsk(Base):
     __table_args__ = (
         CheckConstraint("channel IN ('inbox', 'chat')", name="ck_memory_question_asks_channel"),
         CheckConstraint(
-            "outcome IS NULL OR outcome IN ('answered', 'not_me', 'dismissed', 'expired')",
+            "outcome IS NULL OR outcome IN ('answered', 'not_me', 'dismissed', 'expired', 'escalated')",
             name="ck_memory_question_asks_outcome",
         ),
         CheckConstraint("(outcome IS NULL) = (outcome_at IS NULL)", name="ck_memory_question_asks_outcome_at"),
         CheckConstraint(
-            "routed_as IS NULL OR routed_as IN ('metric_owner', 'teacher', 'curator', 'admin')",
+            "routed_as IS NULL OR routed_as IN ('metric_owner', 'teacher', 'curator', 'decision_owner', 'admin')",
             name="ck_memory_question_asks_routed_as",
         ),
         Index("ix_memory_question_asks_user_asked", "user_id", "asked_at"),

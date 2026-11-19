@@ -37,10 +37,10 @@ const CONFIRM: Record<
     tone: 'danger',
   },
   rotate: {
-    title: 'Rotate the link?',
+    title: 'Reset the link?',
     body: 'The old link stops working immediately. Anyone who needs the new one has to be told.',
-    label: 'Rotate',
-    busy: 'Rotating…',
+    label: 'Reset link',
+    busy: 'Resetting…',
     tone: 'danger',
   },
   discard: {

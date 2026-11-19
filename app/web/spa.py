@@ -186,13 +186,23 @@ def _memory_question_reader_visible(user: dict[str, Any]) -> bool:
 
     if _reads_transcripts_as_admin(user):
         return True
-    return bool(explicit_curated_domain_ids(user))
+    return bool(explicit_curated_domain_ids(user)) or _decision_owner_reads_questions(user)
+
+
+def _decision_owner_reads_questions(user: dict[str, Any]) -> bool:
+    from src.company_decisions.rights import owned_domain_ids
+    from src.corporate_memory.question_routing import owners_on
+
+    if not owners_on():
+        return False
+    owned = owned_domain_ids(user)
+    return owned is not None and bool(owned)
 
 
 def _memory_proposal_reviewer_visible(user: dict[str, Any]) -> bool:
     from src.corporate_memory.curation import metric_owner_scope
 
-    return _memory_reviewer_visible(user) or bool(metric_owner_scope(user))
+    return _memory_reviewer_visible(user) or bool(metric_owner_scope(user)) or _decision_owner_reads_questions(user)
 
 
 def _artifacts_available() -> bool:
@@ -307,12 +317,6 @@ def _agent_handoff_chains_available() -> bool:
     return get_agent_profiles_enabled() and chains_enabled()
 
 
-def _teams_bot_enabled() -> bool:
-    from services.teams_bot.config import teams_enabled
-
-    return teams_enabled()
-
-
 def _people_enabled() -> bool:
     from src.people.switch import people_enabled
 
@@ -388,7 +392,6 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "data_app_jobs": _data_app_jobs_enabled,
     "open_counts": _open_counts_enabled,
     "issue_triage": _issue_triage_enabled,
-    "teams_bot": _teams_bot_enabled,
     "debug": _debug_enabled,
     "people": _people_enabled,
     "agent_chat_setup": _agent_chat_setup_available,
@@ -404,7 +407,6 @@ REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
 }
 NOT_FOUND_GUARDS: Final = frozenset(
     {
-        "teams_bot",
         "knowledge",
         "knowledge_decisions",
         "agnes_features",
@@ -2197,6 +2199,7 @@ def build_bootstrap(
     from app.chat.early_admission import enabled as early_admission_enabled
     from app.switches import switch_value
     from src.agent_chat_setup.switch import available as agent_chat_setup_available
+    from src.artifacts.spaces import reader_enabled
     from src.repositories import use_pg
 
     chat_config = getattr(request.app.state, "chat_config", None) if request is not None else None
@@ -2229,13 +2232,14 @@ def build_bootstrap(
         "person_initials_avatars": bool(switch_value("person_initials_avatars")),
         "artifact_embeds": bool(switch_value("artifact_embeds")),
         "artifact_recently_opened": bool(switch_value("artifact_recently_opened")),
+        "artifact_space_reader": uid is not None and reader_enabled(),
         "data_app_service_identity": bool(switch_value("data_app_service_identity")),
         "claude_enterprise_analytics": bool(switch_value("claude_enterprise_analytics")),
         "owned_groups": bool(switch_value("owned_groups")),
         "synced_row_rules": bool(switch_value("synced_row_rules")),
         "sharepoint_site_registration": bool(switch_value("sharepoint_site_registration")),
     }
-    if any(switches.values()):
+    if any(switches.values()) or (uid is not None and route.path == "/dashboard"):
         bootstrap["switches"] = switches
     if nav is not None:
         bootstrap["nav"] = dict(nav)
@@ -2313,6 +2317,10 @@ def _memory_review_roles(user: dict[str, Any]) -> dict[str, Any]:
         roles["data_requests"] = True
     if _corporate_memory_available() and switch_value("memory_curator_routing"):
         roles["curator_routing"] = True
+    if _corporate_memory_available() and switch_value("memory_business_owner_routing"):
+        roles["business_owner_routing"] = True
+        if _decision_owner_reads_questions(user):
+            roles["decision_owner"] = True
     if _corporate_memory_available() and switch_value("memory_question_decide"):
         from src.semantic.effective import annotations_enabled
 
@@ -2469,6 +2477,36 @@ def _url_carries_link_token(request: Request, route: SpaRoute) -> bool:
     return route.private and bool(request.query_params.get("token"))
 
 
+def _artifacts_first_page(request: Request, user: dict | None, route: SpaRoute) -> dict[str, str] | None:
+    if (
+        not user
+        or route.path != "/artifacts"
+        or request.url.path != route.path
+        or request.url.query
+        or request.headers.get("authorization")
+        or _framed(request)
+        or _is_view_as(user)
+    ):
+        return None
+
+    from app.auth.identity_fingerprint import fingerprint
+    from src.artifacts.spaces import reader_enabled
+
+    identity = fingerprint(user)
+    if identity is None:
+        return None
+    query = urlencode(
+        {
+            "view": "all",
+            "include_trashed": "false",
+            "limit": 50,
+            "offset": 0,
+            "sort": "spaces_first" if reader_enabled() else "updated",
+        }
+    )
+    return {"path": f"/api/artifacts?{query}", "identity": identity}
+
+
 def render_shell(
     request: Request,
     user: dict | None,
@@ -2486,6 +2524,7 @@ def render_shell(
         react_chrome = user is not None and route.chrome != "bare"
         chrome = "app" if react_chrome and route.chrome == "admin" else route.chrome
         nav = rail_model(ctx, admin_attention=True) if react_chrome else None
+        first_page = _artifacts_first_page(request, user, route) if not not_found and not error_page else None
         ctx.update(
             spa_react_chrome=react_chrome,
             spa_admin_styles=react_chrome,
@@ -2508,6 +2547,7 @@ def render_shell(
                     not_found=not_found,
                 )
             ),
+            spa_artifacts_first_page=bootstrap_json({**first_page, "csrf_token": token}) if first_page else None,
             spa_asset_tags=asset_tags(None if serving_from_dev else read_manifest(), dev_server),
             spa_skeleton=Markup("") if serving_from_dev or not_found or error_page else page_skeleton(route.path),
             spa_tokens_css=Markup(brand_tokens_css()),

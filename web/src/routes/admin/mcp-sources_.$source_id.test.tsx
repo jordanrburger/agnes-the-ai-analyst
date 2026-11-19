@@ -134,6 +134,29 @@ describe('McpSourceDetailRoute', () => {
     expect(screen.getByRole('form', { name: 'Advanced settings' })).toBeInTheDocument()
   })
 
+  it('shows who the source is enabled for and whether writes are allowed, with Edit', async () => {
+    mount({
+      'GET /api/admin/mcp-sources/s1/member-access': () =>
+        json({ source_id: 's1', enabled: true, group_ids: ['g1'], allow_writes: false }),
+      'GET /api/admin/groups': () => json([{ id: 'g1', name: 'eng', display_name: 'Engineering' }]),
+    })
+    expect(await screen.findByText('Member Access')).toBeInTheDocument()
+    expect(await screen.findByText('Engineering')).toBeInTheDocument()
+    expect(screen.getByText('Write tools are off.')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Edit' })).toHaveAttribute(
+      'href',
+      '/admin/mcp-sources/s1/edit',
+    )
+  })
+
+  it('says nobody can connect when Member Access is off', async () => {
+    mount({
+      'GET /api/admin/mcp-sources/s1/member-access': () =>
+        json({ source_id: 's1', enabled: false, group_ids: [], allow_writes: false }),
+    })
+    expect(await screen.findByText(/Not enabled for anyone yet/)).toBeInTheDocument()
+  })
+
   it('links Edit in builder from the header', async () => {
     mount()
     await screen.findByRole('heading', { name: 'Linear' })

@@ -23,6 +23,11 @@ const home = {
   owned_hidden_count: 2,
 }
 
+vi.mock('../../patterns/listState', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../patterns/listState')>()),
+  useUrlSearchTerm: () => ({ term: '', setTerm: vi.fn() }),
+}))
+
 vi.mock('../../api/sessionExpiry', () => ({
   sessionFetch: vi.fn(
     async () =>

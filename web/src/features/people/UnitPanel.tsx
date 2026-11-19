@@ -1,6 +1,6 @@
 import { Button } from '@keboola/design'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useUrlSearchTerm } from '../../patterns/listState'
 import {
   FactList,
   ListRow,
@@ -109,7 +109,7 @@ function ResponsibilityLines({
   partial: boolean
   onPick: (email: string) => void
 }) {
-  const [term, setTerm] = useState('')
+  const { term, setTerm } = useUrlSearchTerm('lines')
   const settled = useSettled(term.trim())
   const found = useQuery({
     queryKey: [...unitKey(unitName), 'responsibilities', settled],
@@ -140,7 +140,11 @@ function ResponsibilityLines({
         placeholder="Search all the lines"
       />
       {found.isError && settled !== '' ? (
-        <StateView state="failed" message="The lines could not be searched." />
+        <StateView
+          state="failed"
+          message="The lines could not be searched."
+          action={<Button onClick={() => void found.refetch()}>Try again</Button>}
+        />
       ) : settled !== '' && found.isPending ? (
         <StateView state="loading" message="Searching the lines" />
       ) : settled !== '' && rows.length === 0 ? (

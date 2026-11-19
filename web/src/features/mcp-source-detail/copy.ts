@@ -154,3 +154,9 @@ export function myConnectionText(status: MySecretStatus): string {
 export function oauthClientSecretText(hasSecret: boolean): string {
   return hasSecret ? 'set (confidential client)' : 'none (public/PKCE-only client)'
 }
+
+export const MEMBER_ACCESS_OFF =
+  'Not enabled for anyone yet, so nobody can connect. Edit to choose who gets it.'
+
+export const writesText = (allowed: boolean) =>
+  allowed ? 'Write tools are allowed.' : 'Write tools are off.'

@@ -34,7 +34,6 @@ ROLLOUT_WITHOUT_ISSUE_GRANDFATHERED = frozenset(
         "corporate_memory_v2",
         "desktop_app_download",
         "graph",
-        "issue_reports",
         "knowledge_repository",
         "mcp_fast_start_windows",
         "metric_governance",

@@ -43,6 +43,7 @@ export interface PeopleSearch {
   person?: string
   agent?: string
   unit_panel?: string
+  lines?: string
 }
 
 const text = (value: unknown): string | undefined =>
@@ -89,11 +90,12 @@ const agentsOff = (value: unknown): boolean =>
 
 export function parsePeopleSearch(raw: Record<string, unknown>): PeopleSearch {
   const legacyGroup = groupOf(raw.view)
+  const legacyFocus = raw.layout === 'list' && (text(raw.focus) || text(raw.from)) !== undefined
   const legacyList =
     legacyGroup !== undefined ||
     raw.view === 'everyone' ||
     raw.view === 'units' ||
-    raw.layout === 'list'
+    (raw.layout === 'list' && !legacyFocus)
   const group = groupOf(raw.group) ?? legacyGroup
   const levels =
     typeof raw.levels === 'number' || typeof raw.levels === 'string'
@@ -118,6 +120,7 @@ export function parsePeopleSearch(raw: Record<string, unknown>): PeopleSearch {
     ...(text(raw.person) && { person: text(raw.person) }),
     ...(text(raw.agent) && { agent: text(raw.agent) }),
     ...(text(raw.unit_panel) && { unit_panel: text(raw.unit_panel) }),
+    ...(text(raw.lines) && { lines: text(raw.lines) }),
   }
 }
 
@@ -153,6 +156,7 @@ function panelHref(
   delete rest.person
   delete rest.agent
   delete rest.unit_panel
+  delete rest.lines
   return peopleHref({ ...rest, ...pick }, view)
 }
 

@@ -1,0 +1,6 @@
+{
+  "apply": [
+    "0602_artifact_response_receipts"
+  ],
+  "stamp": "0603_users_admin_reset_token"
+}

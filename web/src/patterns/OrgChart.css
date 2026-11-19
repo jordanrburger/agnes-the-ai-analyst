@@ -108,6 +108,14 @@
   opacity: 1;
 }
 
+.org-chart__photo--solo {
+  position: static;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  opacity: 1;
+}
+
 .org-chart__mini {
   position: absolute;
   right: var(--space-3);

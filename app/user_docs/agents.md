@@ -988,8 +988,10 @@ recorded as failed with the code `start_deadline_passed` and the message says ho
 it waited. Run it again if you still need it.
 
 **Why a run ended.** `agnes agent run show <slug> <run-id>` has an `ended:` line and a
-`compactions:` line. `completed` means the engine finished its turn normally; it says
-nothing about whether the task succeeded, which the run's status and summary tell you.
+`compactions:` line. `completed` means the engine finished its turn normally, or the run
+handed back its task's result; it says nothing about whether the task succeeded, which
+the run's status and summary tell you. A task run that asked a question reads
+`waiting_for_input`, and keeps that after the question is answered.
 `background_wait` means the agent ended its turn while work it started in the background
 was still running, so the answer may be early. `context_exhausted` means the
 conversation outgrew the model's context: split the task into smaller runs.

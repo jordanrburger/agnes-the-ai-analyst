@@ -368,14 +368,6 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
         "essential": 11,
     },
-    "chat.bootstrap_marketplace": {
-        "label": "Use people's installed skills in chat",
-        "area": "chat",
-        "group": "Chat",
-        "tier": "advanced",
-        "help": "Skills people added from the Store show up in chat's / menu.",
-        "control": "toggle",
-    },
     "chat.llm.provider": {
         "label": "Where chat's model calls go",
         "area": "chat",
@@ -383,7 +375,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "The AI platform chat sends its model calls to. A gateway is one your organization runs, such as a "
         "LiteLLM proxy; nothing then goes to the AI company directly. Choosing a gateway your instance does not use "
-        "yet asks you to confirm it as a new subprocessor. Applies after a restart.",
+        "yet asks you to confirm it as a new subprocessor. Applies from the next message.",
         "control": "radio",
         "option_labels": {
             "anthropic": ["Anthropic", "The Anthropic API, with the chat key"],
@@ -402,16 +394,15 @@ FIELDS: dict[str, _Field] = {
         "Add the gateway's key on the Chat key card.",
         "control": "text",
     },
-    "features.chat_llm_gateway_enabled": {
-        "label": "Chat through your LLM gateway",
+    "chat.llm.gateway.provider": {
+        "label": "LLM gateway provider",
         "area": "chat",
         "group": "Chat",
         "tier": "advanced",
-        "help": "Lets chat send its model calls to an LLM gateway your organization runs, such as a LiteLLM proxy, "
-        "instead of the AI company: set chat.llm.provider to gateway and chat.llm.gateway.base_url, and store the "
-        "gateway's key with agnes admin ai-key set --chat-gateway. Whoever runs the server must allow the gateway's "
-        "address. Off by default.",
-        "control": "toggle",
+        "help": "The name of an AI provider that also speaks the Anthropic format, from the AI providers list. When "
+        "set, chat sends its Claude calls to that provider's Anthropic address with its key, and the gateway address "
+        "above and the chat gateway key are not used.",
+        "control": "text",
     },
     "chat.vertex_background_default": {
         "label": "Latest Haiku for chat background work on Vertex AI",
@@ -624,8 +615,7 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Support",
         "tier": "advanced",
-        "help": "Pull is for an instance the support tracker cannot reach. It needs the switch to pull "
-        "changes from the support tracker.",
+        "help": "Pull is for an instance the support tracker cannot reach.",
         "control": "radio",
         "option_labels": {
             "push": ["The tracker sends them", "The support tracker calls this instance, with the push secret"],
@@ -881,7 +871,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Certified queries",
         "tier": "advanced",
         "help": "Time of day (HH:MM, UTC) when the daily sweep re-runs every certified query an "
-        "artifact uses. Only a daily time is accepted. Moving it later can leave a check "
+        "artifact uses or that has inputs. Only a daily time is accepted. Moving it later can leave a check "
         "overdue until the sweep next runs.",
         "control": "text",
     },
@@ -1128,6 +1118,44 @@ FIELDS: dict[str, _Field] = {
         "group": "Artifacts",
         "tier": "advanced",
         "help": "Cursor connections on one app process still waiting for their ticket. Above it, new ones are refused.",
+    },
+    "artifacts.readable_link.burst": {
+        "label": "Readable link lookups before the slowdown",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Lookups one client address or one account gets at once on readable artifact links before each further one waits, 1 to 100000.",
+    },
+    "artifacts.readable_link.refill_seconds": {
+        "label": "Readable link slowdown step",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "After the burst, one more lookup is allowed every this many seconds, 1 to 3600.",
+    },
+    "artifacts.readable_link.max_wait_seconds": {
+        "label": "Longest wait on a readable link",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How long a slowed-down lookup waits for its turn before it is refused, 1 to 30.",
+    },
+    "artifacts.readable_link.max_waiters": {
+        "label": "Waiting readable link lookups",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Most slowed-down lookups waiting at once in one app process; the rest are refused, 1 to 100000.",
+    },
+    "artifacts.readable_link.idle_ttl_seconds": {
+        "label": "Forget an unused readable link allowance",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "Seconds an unused allowance is kept before it is forgotten, 60 to 86400.",
     },
     "artifacts.handover.request_budget_s": {
         "label": "Time one bulk reassign request may run",
@@ -1576,6 +1604,22 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How many days an asset that no page uses is kept before it is deleted, 1 to 365.",
     },
+    "artifacts.limits.draft_retention_days": {
+        "label": "Unsent form answer retention",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many days a reader's unsent form answers are kept on the server after their last change, "
+        "1 to 365.",
+    },
+    "artifacts.limits.response_receipt_retention_days": {
+        "label": "Form answer receipt retention",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many days the receipt of a saved form answer is kept, 1 to 3,650. Within it a resent "
+        "answer is not saved twice and its fields count as sent.",
+    },
     "artifacts.limits.max_sections_per_revision": {
         "label": "Sections per page revision",
         "area": "server",
@@ -1731,14 +1775,16 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "Integrations",
         "tier": "advanced",
-        "help": "The most pages one MCP tool fetch may read in a refresh, 1 to 100. Checked when a version is published.",
+        "help": "The most pages one MCP tool fetch, or certified query input, may read in a run, 1 to 100. "
+        "Checked when a version is published or a certified query is saved.",
     },
     "artifacts.limits.max_fetch_rows": {
         "label": "Rows per MCP tool fetch",
         "area": "server",
         "group": "Integrations",
         "tier": "advanced",
-        "help": "The most rows one MCP tool fetch may return, 1 to 1,000,000. A fetch over it fails.",
+        "help": "The most rows one MCP tool fetch or certified query input may return, 1 to 1,000,000. "
+        "A fetch over it fails.",
     },
     "artifacts.limits.max_fetch_bytes": {
         "label": "Largest MCP tool fetch",
@@ -1746,7 +1792,8 @@ FIELDS: dict[str, _Field] = {
         "group": "Integrations",
         "tier": "advanced",
         "unit": "bytes",
-        "help": "The most data one MCP tool fetch may read, 64 KiB to 64 MiB. A fetch over it fails.",
+        "help": "The most data one MCP tool fetch or certified query input may read, 64 KiB to 64 MiB. "
+        "A fetch over it fails.",
     },
     "artifacts.limits.max_fetch_run_bytes": {
         "label": "Largest MCP tool fetches per refresh",
@@ -1754,23 +1801,24 @@ FIELDS: dict[str, _Field] = {
         "group": "Integrations",
         "tier": "advanced",
         "unit": "bytes",
-        "help": "The most data all MCP tool fetches of one reader's refresh may read together, 64 KiB to 256 MiB.",
+        "help": "The most data all MCP tool fetches of one reader's refresh, or all inputs of one certified "
+        "query run, may read together, 64 KiB to 256 MiB.",
     },
     "artifacts.limits.max_fetch_calls_per_day": {
         "label": "MCP tool calls per report per day",
         "area": "server",
         "group": "Integrations",
         "tier": "advanced",
-        "help": "How many MCP tool calls one report's fetches may make per day, every page counted, for all "
-        "readers together.",
+        "help": "How many MCP tool calls one report's fetches, or one certified query's inputs, may make per "
+        "day, every page counted, for all readers together.",
     },
     "artifacts.limits.max_fetch_page_concurrency": {
         "label": "Parallel MCP tool calls per refresh",
         "area": "server",
         "group": "Integrations",
         "tier": "advanced",
-        "help": "The most MCP tool calls one reader's refresh makes at once, across all its fetches and pages, "
-        "1 to 10.",
+        "help": "The most MCP tool calls one reader's refresh, or one certified query run, makes at once, "
+        "across all its fetches and pages, 1 to 10.",
     },
     "artifacts.limits.max_rows_per_query": {
         "label": "Rows per live-data query",
@@ -1878,6 +1926,23 @@ FIELDS: dict[str, _Field] = {
         "help": "Limit (1-600 s) for erasing a private session's raw telemetry: how long it waits for a row "
         "another operation holds, after which the background job runs again a minute later, and how long each "
         "delete statement of the final step may run (twice this value), after which the job uses up one of its attempts.",
+    },
+    "session_telemetry.claims_statement_timeout_s": {
+        "label": "Identity claims query limit (seconds)",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "Limit (1-25 s, 10 by default) for each database query of an identity claims read (agnes admin "
+        "telemetry claims); it also bounds the wait for a free database connection slot. Past it the read answers "
+        "503 identity_claims_timeout.",
+    },
+    "session_telemetry.claims_read_timeout_s": {
+        "label": "Identity claims read limit (seconds)",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "Limit (1-25 s, 20 by default) shared by all database queries of one identity claims read; each "
+        "query gets at most what is left of it. Kept below the 30 s the CLI and the MCP tool wait.",
     },
     "session_analysis.corpora": {
         "label": "Conversations to analyse",
@@ -2128,6 +2193,212 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "Most conversations a report's admin panel lists, newest first. 1 to 200.",
+        "hidden": "tuning",
+    },
+    "session_analysis.sensitivity.enabled": {
+        "label": "Rate sessions for sensitive content",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Rates each session for confidential, work-unrelated and personal data, and restricts or erases the ones that look risky. Off by default.",
+    },
+    "session_analysis.sensitivity.provider": {
+        "label": "Who rates sessions",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Built-in rates on this instance's own model; HTTP calls an outside rating service.",
+    },
+    "session_analysis.sensitivity.http.url": {
+        "label": "Rating service address",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Address the rating request is posted to (https, or http for a host on your network). Its host "
+        "must be on the LLM egress allowlist.",
+    },
+    "session_analysis.sensitivity.http.timeout_s": {
+        "label": "Rating service timeout (seconds)",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Seconds one request may take. 1 to 600.",
+        "hidden": "tuning",
+    },
+    "session_analysis.sensitivity.http.retries": {
+        "label": "Rating service retries",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Retries on 429, 5xx and network errors, with backoff. 0 to 10.",
+        "hidden": "tuning",
+    },
+    "session_analysis.sensitivity.actions.mnpi": {
+        "label": "What happens to confidential company information",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Restrict hides the session from other people; erase also removes its content after the session ends and the hold passes; record only stores the rating; off ignores the category.",
+        "hidden": "tuning",
+    },
+    "session_analysis.sensitivity.actions.personal": {
+        "label": "What happens to content unrelated to work",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Restrict hides the session from other people; erase also removes its content after the session ends and the hold passes; record only stores the rating; off ignores the category.",
+        "hidden": "tuning",
+    },
+    "session_analysis.sensitivity.actions.pii_high": {
+        "label": "What happens to high-risk personal data",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Restrict hides the session from other people; erase also removes its content after the session ends and the hold passes; record only stores the rating; off ignores the category.",
+        "hidden": "tuning",
+    },
+    "session_analysis.sensitivity.erase_hold_days": {
+        "label": "Days before an erased session's content is removed",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Days after the session ends. 1 to 3650.",
+        "hidden": "tuning",
+    },
+    "session_analysis.sensitivity.owner_reads_restricted": {
+        "label": "People in a restricted session still read it",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "On by default.",
+        "hidden": "tuning",
+    },
+    "session_analysis.sensitivity.triggers.seal_chars": {
+        "label": "Unrated characters that make a session due",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Also the size of each rated piece. 1000 to 200000.",
+        "hidden": "tuning",
+    },
+    "session_analysis.sensitivity.triggers.tail_after_minutes": {
+        "label": "Minutes before a short unrated tail is rated",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "1 to 10080.",
+        "hidden": "tuning",
+    },
+    "session_analysis.sensitivity.triggers.quiet_minutes": {
+        "label": "Minutes of quiet after which a session counts as ended",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "1 to 10080.",
+        "hidden": "tuning",
+    },
+    "session_analysis.sensitivity.triggers.min_tail_chars": {
+        "label": "Smallest unrated tail rated on the time trigger",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "0 to 200000.",
+        "hidden": "tuning",
+    },
+    "session_analysis.sensitivity.error_after_attempts": {
+        "label": "Failed ratings before a session gets an error mark",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "After that only a super admin reads it. 1 to 1000.",
+        "hidden": "tuning",
+    },
+    "session_analysis.sensitivity.concurrency": {
+        "label": "Rating calls at once",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Provider calls a rating run makes at the same time. The model's or provider's rate limits bound how many help. 1 to 64.",
+        "hidden": "tuning",
+    },
+    "session_analysis.sensitivity.builtin.questions_version": {
+        "label": "Version of the built-in questions",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Raise it after changing a question: raising the version re-asks pieces of sessions that are rated from now on; to re-rate stored sessions, run a backfill for their date range. 1 to 1000000.",
+        "hidden": "tuning",
+    },
+    "session_analysis.sensitivity.builtin.categories.mnpi.question": {
+        "label": "Built-in question for confidential company information",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "What the model is asked about each piece. Leave blank for the shipped wording.",
+        "hidden": "tuning",
+    },
+    "session_analysis.sensitivity.builtin.categories.mnpi.threshold": {
+        "label": "Score at which confidential company information applies",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "A score from 0 to 100.",
+        "hidden": "tuning",
+    },
+    "session_analysis.sensitivity.builtin.categories.mnpi.aggregate": {
+        "label": "How pieces add up for confidential company information",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Highest piece, or the percent of text in pieces scoring 50 or more.",
+        "hidden": "tuning",
+    },
+    "session_analysis.sensitivity.builtin.categories.personal.question": {
+        "label": "Built-in question for content unrelated to work",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "What the model is asked about each piece. Leave blank for the shipped wording.",
+        "hidden": "tuning",
+    },
+    "session_analysis.sensitivity.builtin.categories.personal.threshold": {
+        "label": "Score at which content unrelated to work applies",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "A score from 0 to 100.",
+        "hidden": "tuning",
+    },
+    "session_analysis.sensitivity.builtin.categories.personal.aggregate": {
+        "label": "How pieces add up for content unrelated to work",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Highest piece, or the percent of text in pieces scoring 50 or more.",
+        "hidden": "tuning",
+    },
+    "session_analysis.sensitivity.builtin.categories.pii_high.question": {
+        "label": "Built-in question for high-risk personal data",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "What the model is asked about each piece. Leave blank for the shipped wording.",
+        "hidden": "tuning",
+    },
+    "session_analysis.sensitivity.builtin.categories.pii_high.threshold": {
+        "label": "Score at which high-risk personal data applies",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "A score from 0 to 100.",
+        "hidden": "tuning",
+    },
+    "session_analysis.sensitivity.builtin.categories.pii_high.aggregate": {
+        "label": "How pieces add up for high-risk personal data",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Highest piece, or the percent of text in pieces scoring 50 or more.",
         "hidden": "tuning",
     },
     "session_analysis.findings.window_days": {
@@ -2576,7 +2847,18 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Exact counts, sums, averages and medians, worked out only over what each person can read. Off, the "
         "REST route, the CLI command and the agent tool answer as if they don't exist. Refused while SharePoint "
-        "permissions are read per document, because that mode's timing hasn't been measured.",
+        "permissions are read per document, unless exact answers in document mode are on too.",
+        "control": "toggle",
+    },
+    "graph.exact_answers_document_mode": {
+        "label": "Exact answers when permissions are read per document",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "Lets exact answers work while SharePoint permissions are read per document, each number worked out "
+        "over the files that person can open. Needs exact answers from the graph on. They're still refused while "
+        "the graph's visibility mode is all evidence, because that check doesn't finish in time. A first answer "
+        "about a large subject can take too long and work on a retry. Off, exact answers are refused in this mode.",
         "control": "toggle",
     },
     "graph.typed_values": {
@@ -2647,6 +2929,16 @@ FIELDS: dict[str, _Field] = {
         "admins' graph reads get slower and corrections narrow to what the admin can read, which can pass the time "
         "limit on a large graph. Turning it off does not undo that until `agnes admin graph records remove` has run "
         "for skill and for memory.",
+        "control": "toggle",
+    },
+    "graph.record_unknown_sources": {
+        "label": "Say which dependents the graph doesn't record",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "When a graph answer about relationships includes a table or a metric, it also says that data apps and "
+        "pipelines outside Agnes are not recorded, so whether any of them depends on it is unknown. Without this, "
+        'agents can read their absence as "nothing depends on it".',
         "control": "toggle",
     },
     "graph.record_organisations": {
@@ -2801,6 +3093,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "seconds",
         "help": "A running crawl is shown as stalled when its last checkpoint is older than this many seconds.",
+    },
+    "extraction.retry_replay_budget_s": {
+        "label": "Failed-file replay time limit",
+        "area": "server",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "The longest one SharePoint sync run spends retrying files that failed before it reads new changes, "
+        "60 to 86400 seconds. Retries resume with the files tried longest ago on the next run.",
     },
     "extraction.crawl_overdue_alert_hours": {
         "label": "Alert when a crawl is overdue by",
@@ -2991,6 +3292,48 @@ FIELDS: dict[str, _Field] = {
         "ontology relationship yields that relationship, quoting the row.",
         "control": "toggle",
     },
+    "extraction.facts.table_row_edges_enabled": {
+        "label": "Revised table row rule",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "help": "Reads table rows with the revised rule: a negative or not-adopted relationship only when "
+        "the text says so, and the one fitting relationship otherwise.",
+        "control": "toggle",
+    },
+    "extraction.facts.table_reask_enabled": {
+        "label": "Ask again about short table replies",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "help": "Asks once more about a table part whose reply ties under half the rows that can state a fact.",
+        "control": "toggle",
+    },
+    "extraction.facts.table_reask_max_per_document": {
+        "label": "Table re-asks per document",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "unit": "parts",
+        "help": "Most table parts of one document asked again.",
+    },
+    "extraction.facts.table_reask_max_per_run": {
+        "label": "Table re-asks per pass",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "unit": "parts",
+        "help": "Most table parts asked again in one extraction pass.",
+    },
+    "extraction.facts.attribute_detail_enabled": {
+        "label": "Attribute types and allowed values",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "help": "Shows the model each attribute's type, allowed values and description, "
+        "and counts values outside the allowed ones in the run report.",
+        "control": "toggle",
+    },
     "extraction.facts.coverage_manifest_enabled": {
         "label": "Coverage manifest",
         "area": "knowledge",
@@ -3049,6 +3392,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Keeps the extraction ledger as one row per document, so a checkpoint writes only the "
         "documents that changed. A connection stays on rows once it has moved.",
+        "control": "toggle",
+    },
+    "extraction.facts.canonical_id_prefix_enabled": {
+        "label": "Keep ids spelled differently",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "help": "Keeps a fact whose id spells its type with a hyphen, space or other case, "
+        "such as product-category for product_category, instead of dropping it.",
         "control": "toggle",
     },
     "extraction.facts.empty_reply_guard_enabled": {
@@ -3261,6 +3613,15 @@ FIELDS: dict[str, _Field] = {
         "group": "Optional pages",
         "tier": "advanced",
         "help": "Metric approvals, the Metrics catalog and verified numbers in Artifacts. Off by default.",
+        "control": "toggle",
+    },
+    "features.certified_query_mcp_inputs": {
+        "label": "MCP inputs in certified queries",
+        "area": "knowledge",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "A certified query may declare read-only MCP tool calls as named inputs its SQL reads. "
+        "Certifying and the daily check call them as the query owner. Needs metric governance. Off by default.",
         "control": "toggle",
     },
     "features.agnes_features": {
@@ -3537,15 +3898,6 @@ FIELDS: dict[str, _Field] = {
         "warmup) confirms with a short success message. Off by default.",
         "control": "toggle",
     },
-    "features.new_version_notice": {
-        "label": "Tell open tabs about a new version",
-        "area": "look",
-        "group": "Navigation & home",
-        "tier": "advanced",
-        "help": "A browser tab left open across an upgrade says a new version is live and offers Reload, "
-        "so nobody keeps working in the previous version. Off by default.",
-        "control": "toggle",
-    },
     "features.product_events_unfinished_turns": {
         "label": "Report chat answers that never finish",
         "area": "integrations",
@@ -3564,15 +3916,6 @@ FIELDS: dict[str, _Field] = {
         "where people are blocked. Needs product events turned on. Off by default.",
         "control": "toggle",
     },
-    "features.admin_queue_skips_linked_reports": {
-        "label": "Leave reports sent to the support tracker out of Needs you",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "A report that reached the support tracker is handled there, so it no longer waits in the "
-        "admins' Needs you or the Admin count. Clearing its tracker link brings it back. Off by default.",
-        "control": "toggle",
-    },
     "features.keboola_precision_notice": {
         "label": "Mark partitioned Keboola tables whose numbers lose precision",
         "area": "data",
@@ -3580,18 +3923,6 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A partitioned Keboola table keeps NUMERIC columns as floating point. This shows a notice on its "
         "row in Tables naming those columns. Off by default.",
-        "control": "toggle",
-    },
-    "features.keboola_export_full_refresh": {
-        "label": "Read Keboola Direct extract tables through the Storage API export",
-        "area": "data",
-        "group": "Keboola",
-        "tier": "advanced",
-        "help": "A full refresh of a Direct extract (local) Keboola table downloads it as a parquet export, as "
-        "Whole table does, instead of reading it row by row through the DuckDB Keboola extension, so large "
-        "tables finish in minutes. The extension is used only when the export fails. A Keboola full-refresh table "
-        "with a bucket and no row filters registered without a query mode through the API, CLI or MCP becomes Whole table. "
-        "Off by default.",
         "control": "toggle",
     },
     "features.native_table_definition_push": {
@@ -3610,94 +3941,8 @@ FIELDS: dict[str, _Field] = {
         "group": "Support",
         "tier": "advanced",
         "help": "While a rubric is on, a new issue report waits until it is assigned a responder, and only a "
-        "report assigned to the support tracker is sent there. Set the rubric with agnes admin issue rubric set. "
-        "Off by default.",
-        "control": "toggle",
-    },
-    "features.issue_responders": {
-        "label": "Responder queues for issue reports",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "With issue triage and its rubric on, members of a responder group work the reports assigned "
-        "to their group on My reports, and can reassign them. Off by default.",
-        "control": "toggle",
-    },
-    "features.issue_withdraw": {
-        "label": "Withdraw issue reports from the support tracker",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "With responder queues on, moving a report the support tracker holds to a group or the "
-        "coordinators withdraws it: support's ticket is closed as withdrawn and nothing more is sent to it. "
-        "Coordinators also see the tracker's reports. Needs a support intake that answers withdraw. Off by default.",
-        "control": "toggle",
-    },
-    "features.issue_relink": {
-        "label": "Send released issue reports back to the support tracker",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "With responder queues on, moving a report support declined, or one withdrawn here, back to the "
-        "support tracker sends it there again: support reopens its ticket, or opens a new one. Needs a support "
-        "intake that takes relinks. Off by default.",
-        "control": "toggle",
-    },
-    "features.issue_participants": {
-        "label": "Participants on issue reports",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "The reporter, a responder or an admin adds other users to an issue report: they see it as the "
-        "reporter does, reply on it and get its notifications, under Shared with me. At most 20 per report. "
-        "Off by default.",
-        "control": "toggle",
-    },
-    "features.issue_awaiting_reporter": {
-        "label": "Mark issue reports as waiting on the reporter",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "An admin, or a responder of the report, marks an open report as waiting on its reporter, who is "
-        "notified. A reply from the reporter returns it to open. Not offered for a report the support tracker holds. "
-        "Off by default.",
-        "control": "toggle",
-    },
-    "features.issue_responder_reply_items": {
-        "label": "Tell responder groups when a reporter replies",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "With responder queues on, a reply by the reporter or a participant gives the responder group a "
-        "Needs you item until someone in the group or an admin answers, or the report is resolved or reassigned. Off by default.",
-        "control": "toggle",
-    },
-    "features.issue_duplicates": {
-        "label": "Mark issue reports as duplicates",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "With responder queues and participants on, a responder or an admin marks a report a duplicate of "
-        "another: it is resolved here, its reporter and participants join the original, and a duplicate the support "
-        "tracker holds is withdrawn from it (needs withdraw on). Off by default.",
-        "control": "toggle",
-    },
-    "features.issue_connectors": {
-        "label": "Issue Connectors",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "Lets an admin register a program that carries issue reports between this instance and a chat or "
-        "ticketing tool, with `agnes admin issue connector create`. Off by default.",
-        "control": "toggle",
-    },
-    "features.issue_answer_first": {
-        "label": "Automated answers",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "With Issue Connectors and triage on, a triaged report waits for the answer-first connector before it "
-        "reaches its responder, set with `agnes admin issue connector update <name> --answers-first`. Off by default.",
+        "report assigned to the support tracker is sent there, and members of a responder group work the reports "
+        "assigned to their group on My reports. Set the rubric with agnes admin issue rubric set. Off by default.",
         "control": "toggle",
     },
     "issue_answer_first.thanks_phrases": {
@@ -3725,24 +3970,6 @@ FIELDS: dict[str, _Field] = {
         "group": "Support",
         "tier": "advanced",
         "help": "Between 0 and 1. A report triage is less sure of than this goes to the coordinators. Default 0.6.",
-    },
-    "features.support_pull_inbound": {
-        "label": "Pull changes from the support tracker",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "Lets support tracker changes be pulled, for an instance the support tracker cannot reach. "
-        "Off by default. Turn it on only once the support intake answers changes.",
-        "control": "toggle",
-    },
-    "features.issue_reply_follow_up": {
-        "label": "Open a follow-up ticket on a reply to a closed report",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "A reply on a report whose support ticket was closed opens a follow-up ticket instead "
-        "of being refused. Off by default. Turn it on only once the support intake answers rebind.",
-        "control": "toggle",
     },
     "features.maintainer_ops": {
         "label": "Maintainer operating numbers",
@@ -3772,6 +3999,16 @@ FIELDS: dict[str, _Field] = {
         "help": "Accepts an MCP access token in the web address as well as the "
         "header. Off by default because addresses leak into logs and "
         "browser history.",
+    },
+    "mcp.refresh_reuse_ends_grant": {
+        "label": "Disconnect a tool that reuses an old token",
+        "area": "integrations",
+        "group": "MCP access",
+        "tier": "advanced",
+        "help": "When an AI tool presents a refresh token it already exchanged, more than a minute later, "
+        "disconnect that tool for that person. The attempt is always refused and recorded in the audit "
+        "log. Off by default because tools running several sessions on one sign-in can trip it in "
+        "normal use.",
     },
     "mcp.passthrough_max_chars": {
         "label": "Largest MCP tool result",
@@ -4091,16 +4328,6 @@ FIELDS: dict[str, _Field] = {
         "without Agents use it in the Library. Off, an Optional grant to Everyone waits for each person to add it.",
         "control": "toggle",
     },
-    "features.slack_rich_replies": {
-        "label": "Rich replies in Slack",
-        "area": "integrations",
-        "group": "Slack",
-        "tier": "advanced",
-        "help": "Agnes answers in Slack as native cards with fields, a searchable data table, charts as images and "
-        "the suggested next steps as buttons, and updates the reply while the agent writes it. Chart images need "
-        "the files:write scope; without it charts stay Slack's own. Off, each reply is posted once as plain text.",
-        "control": "toggle",
-    },
     "features.synced_row_rules": {
         "label": "Synced row rules",
         "area": "access",
@@ -4289,6 +4516,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Admins can assign an identity without an account from the Telemetry health page, with a "
         "suggested account from its hint, and get an Inbox notification when identities newly need one.",
+        "control": "toggle",
+    },
+    "features.cowork_telemetry_ingest": {
+        "label": "Accept Cowork sessions over telemetry",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "Cowork conversations exported by the Claude admin console's Monitoring setting are stored as "
+        "sessions and analysed like Claude Code sessions. Off: Cowork exports are dropped.",
         "control": "toggle",
     },
     "features.session_projection_incremental": {
@@ -4521,8 +4757,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "rows",
         "help": "Registering an unfiltered full-refresh Keboola table as Direct extract (local) with more rows "
-        "than this warns and suggests Whole table (Storage API export), unless Direct extract tables already "
-        "read through the export. "
+        "than this warns and suggests Whole table (Storage API export). "
         "0 turns the warning off. Default 5,000,000.",
     },
     "data_source.databricks.host": {
@@ -4881,6 +5116,16 @@ FIELDS: dict[str, _Field] = {
         "read. Off by default.",
         "control": "toggle",
     },
+    "features.memory_reconcile_earlier_captures": {
+        "label": "Reconcile evidence when a conversation is captured again later",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "When someone keeps working in a conversation and it is captured again, proposal evidence from the "
+        "earlier capture is re-pointed to the new capture, kept if its quote is still there, or withdrawn, so a "
+        "proposal never shows evidence nothing backs. Off by default.",
+        "control": "toggle",
+    },
     "features.memory_group_scoped_knowledge": {
         "label": "Let groups keep their own knowledge",
         "area": "knowledge",
@@ -5009,15 +5254,6 @@ FIELDS: dict[str, _Field] = {
         "unit": "requests",
         "help": "How many decision requests one person, or their agents, may file a minute. Between 1 and 120.",
     },
-    "features.data_sync_cancel": {
-        "label": "Cancel a running data sync",
-        "area": "server",
-        "group": "Data sources",
-        "tier": "advanced",
-        "help": "Lets admins stop a queued or running data sync from the Sync page or with the CLI. "
-        "The next scheduled sync starts as usual; the Admin guide says what data a cancelled run keeps.",
-        "control": "toggle",
-    },
     "features.sharepoint_scope_load": {
         "label": "Load one SharePoint scope",
         "area": "server",
@@ -5044,6 +5280,16 @@ FIELDS: dict[str, _Field] = {
         "help": "Lets admins set up Google Workspace group sync in the Group sync card or with the CLI, "
         "store a service-account key for instances off GCP, and clears the groups of a person deleted from "
         "Workspace. Off by default: group sync keeps running from the environment variables.",
+        "control": "toggle",
+    },
+    "features.okta_groups_upfront": {
+        "label": "Create Okta groups before their members sign in",
+        "area": "access",
+        "group": "Group sync",
+        "tier": "advanced",
+        "help": "With Okta reading memberships per group, every group the prefix finds is created right away, "
+        "with no members yet, so it can be given access before anyone from it signs in. Members join on their "
+        "next group sync. Off by default: a group appears when its first member is synced.",
         "control": "toggle",
     },
     "features.inline_agent_output": {
@@ -5540,15 +5786,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Chat",
         "tier": "advanced",
         "help": "Models a person may choose for a Copilot conversation in the message box: Claude models and models "
-        "a named provider serves to chat. Empty offers no choice. Needs Model choice in chat.",
-    },
-    "features.copilot_model_choice": {
-        "label": "Model choice in chat",
-        "area": "server",
-        "group": "Chat",
-        "tier": "advanced",
-        "help": "Lets a person choose the model of a Copilot conversation from the models listed under Models "
-        "people can choose. An agent's pinned model still wins. Off by default.",
+        "a named provider serves to chat. Empty offers no choice.",
     },
     "chat.copilot.routing.max_changes": {
         "label": "Copilot tier changes per turn",
@@ -5564,8 +5802,8 @@ FIELDS: dict[str, _Field] = {
         "group": "Chat",
         "tier": "advanced",
         "control": "text",
-        "help": "Model for the light Copilot tier: a Claude model, or a model a named provider serves to chat while "
-        "Chat on models from other providers is on. The three tiers are all Claude models or all named providers' models: "
+        "help": "Model for the light Copilot tier: a Claude model, or a model a named provider serves to chat. "
+        "The three tiers are all Claude models or all named providers' models: "
         "OpenAI on its own, or OpenAI-compatible and Google Cloud (Vertex) together. Read on every provider "
         "attempt; an agent's pinned model wins.",
     },
@@ -5585,8 +5823,8 @@ FIELDS: dict[str, _Field] = {
         "group": "Chat",
         "tier": "advanced",
         "control": "text",
-        "help": "Model for the standard Copilot tier: a Claude model, or a model a named provider serves to chat while "
-        "Chat on models from other providers is on. The three tiers are all Claude models or all named providers' models: "
+        "help": "Model for the standard Copilot tier: a Claude model, or a model a named provider serves to chat. "
+        "The three tiers are all Claude models or all named providers' models: "
         "OpenAI on its own, or OpenAI-compatible and Google Cloud (Vertex) together. Read on every provider "
         "attempt; an agent's pinned model wins.",
     },
@@ -5606,8 +5844,8 @@ FIELDS: dict[str, _Field] = {
         "group": "Chat",
         "tier": "advanced",
         "control": "text",
-        "help": "Model for the heavy Copilot tier: a Claude model, or a model a named provider serves to chat while "
-        "Chat on models from other providers is on. The three tiers are all Claude models or all named providers' models: "
+        "help": "Model for the heavy Copilot tier: a Claude model, or a model a named provider serves to chat. "
+        "The three tiers are all Claude models or all named providers' models: "
         "OpenAI on its own, or OpenAI-compatible and Google Cloud (Vertex) together. Read on every provider "
         "attempt; an agent's pinned model wins.",
     },
@@ -5947,22 +6185,12 @@ FIELDS: dict[str, _Field] = {
         "help": "Send a specific model to a different region when the main region does "
         "not offer it, for example an older Claude model.",
     },
-    "features.vertex_request_labels": {
-        "label": "Vertex billing labels",
-        "area": "ai",
-        "group": "AI provider",
-        "tier": "advanced",
-        "help": "Tag Vertex AI calls with this instance's name and the kind of work, so Google's billing "
-        "export shows each instance's spend. Chat models on Vertex's OpenAI-compatible endpoint are not "
-        "tagged. Off: calls go out without labels.",
-        "control": "toggle",
-    },
     "ai.vertex.request_labels": {
         "label": "Extra billing labels",
         "area": "ai",
         "group": "AI provider",
         "tier": "advanced",
-        "help": "Your own fixed labels added to Vertex calls while Vertex billing labels is on, such as a "
+        "help": "Your own fixed labels added to the billing labels that Claude calls and Gemini generation calls on Vertex carry, such as a "
         "cost centre. Setting agnes_instance here replaces the instance's name.",
     },
     "ai.tiers": {
@@ -6223,15 +6451,6 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A report's live data may fetch rows from approved MCP tools as each reader, with their own "
         "sign-in, and query them with SQL.",
-        "control": "toggle",
-    },
-    "features.artifact_reader_parameters": {
-        "label": "Reader parameters for artifact queries",
-        "area": "integrations",
-        "group": "Artifacts",
-        "tier": "advanced",
-        "help": "Readers of an artifact pick their own values, such as a From/To date range, for the SQL entries "
-        "whose author declared parameters; each change re-runs the entry under the filtered-run budgets.",
         "control": "toggle",
     },
     "features.artifact_comment_emails": {
@@ -6774,14 +6993,6 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "The most times one person's iPhone app can register for push notifications in an hour.",
     },
-    "teams.enabled": {
-        "label": "Microsoft Teams bot",
-        "area": "integrations",
-        "group": "Microsoft Teams",
-        "tier": "advanced",
-        "help": "Shows the Microsoft Teams card, where you store the bot's app password and copy its messaging "
-        "endpoint. People chat with the bot in a 1:1 Teams chat once they have linked their Teams account.",
-    },
     "google_chat.enabled": {
         "label": "Google Chat notifications",
         "area": "integrations",
@@ -7055,16 +7266,6 @@ FIELDS: dict[str, _Field] = {
         "help": "Enables the selected Docker Copilot engine with automatic lightweight replies and independent "
         "background work. Requires Postgres, durable chat turns, durable agent jobs and run "
         "cancellation. Turning it off refuses new Copilot model calls while keeping Stop and history available.",
-    },
-    "features.copilot_model_providers": {
-        "label": "Chat on models from other providers",
-        "area": "server",
-        "group": "Chat",
-        "tier": "advanced",
-        "help": "Lets an agent on the Copilot engine run on a model from an OpenAI, OpenAI-compatible or Google "
-        "Cloud (Vertex) named provider: pin the model on the agent and list it under that provider. Needs Route AI calls by task, the "
-        "provider's key and, for a compatible service, an allowed address. The three Copilot tiers take such models too. Fast replies and background runs stay on Claude. Off by "
-        "default.",
     },
     "features.chat_durable_turns": {
         "label": "Recover answers after a restart",
@@ -8203,6 +8404,23 @@ FIELDS: dict[str, _Field] = {
         "admin, in their inbox, with Answer, Not me and Dismiss. Three asks a week at most per person.",
         "control": "toggle",
     },
+    "corporate_memory_v2.business_owner_routing": {
+        "label": "Route to business owners",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Ask each domain's curators, then its Decision Owners, about open questions; let curators ask the "
+        "Decision Owners to decide a question or proposal; send each owner a digest of what waits on them.",
+        "control": "toggle",
+    },
+    "corporate_memory_v2.owner_digest_days": {
+        "label": "Owner digest every (days)",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "How often each owner gets the digest of what waits on them. Between 1 and 30 days.",
+        "control": "number",
+    },
     "corporate_memory_v2.curator_routing": {
         "label": "Route open questions and source gaps to curators",
         "area": "knowledge",
@@ -8347,7 +8565,8 @@ class _OnlyWhen(TypedDict):
 _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (("ai.base_url", "ai.structured_output"), {"key": "ai.provider", "values": ["openai_compat"]}),
     (("ai.vertex.",), {"key": "ai.provider", "values": ["vertex"]}),
-    (("chat.copilot.choice.models",), {"key": "features.copilot_model_choice", "values": [True]}),
+    (("chat.copilot.choice.models",), {"key": "features.copilot_conversations", "values": [True]}),
+    (("chat.llm.gateway.",), {"key": "chat.llm.provider", "values": ["gateway"]}),
     (("voice.",), {"key": "voice.enabled", "values": [True]}),
     (
         ("push.apns.", "push.max_devices_per_user", "push.registrations_per_hour"),
@@ -8360,6 +8579,10 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (("instance.activity_leaderboard_teams",), {"key": "instance.activity_leaderboard", "values": [True]}),
     (("features.activity_skills",), {"key": "instance.activity_leaderboard", "values": [True]}),
     (("session_telemetry.quiet_after_hours",), {"key": "features.quiet_telemetry", "values": [True]}),
+    (
+        ("session_telemetry.claims_statement_timeout_s", "session_telemetry.claims_read_timeout_s"),
+        {"key": "features.telemetry_identity_hints", "values": [True]},
+    ),
     (("session_analysis.",), {"key": "session_analysis.enabled", "values": [True]}),
     (("disk_guard.",), {"key": "features.disk_guard", "values": [True]}),
     (
@@ -8379,7 +8602,6 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     ),
     (("chat.pdf_conversion.",), {"key": "features.chat_pdf_conversion", "values": [True]}),
     (("ai.fallbacks", "ai.prices", "ai.providers"), {"key": "features.llm_model_routing_enabled", "values": [True]}),
-    (("chat.llm.",), {"key": "features.chat_llm_gateway_enabled", "values": [True]}),
     (("chat.tool_search_always_load",), {"key": "features.chat_tool_search", "values": [True]}),
     (
         ("agents.agent_run_cancel_lock_timeout_ms", "agents.agent_run_cancel_teardown_deadline_seconds"),

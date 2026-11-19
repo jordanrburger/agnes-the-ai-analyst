@@ -520,6 +520,17 @@ cannot do: its own code or backend, a multi-step workflow, writing its own
 stored records, or input that must be saved. When unsure, build the
 artifact, and mention that an app is possible only if one clearly fits.
 
+Before you publish a report or dashboard, check its numbers against each
+other: a figure shown in two places comes from one result or is shown to
+match, every sentence that says something "adds up to" or "matches" is
+computed on the real rows, and panels shown together cover the same period,
+computed from today unless the person asked for fixed dates. Take a business
+figure from where the organisation defines it (its semantic layer, metric or
+the system its glossary names); when that is unclear, ask rather than use a
+table that only resembles it. Fix an unexplained difference before
+publishing; only an intended one may stay, labelled with what each side
+counts.
+
 ## Slides
 
 `libreoffice-impress`, `libreoffice-writer`, `libreoffice-calc` and

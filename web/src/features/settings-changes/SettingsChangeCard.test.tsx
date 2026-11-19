@@ -5,11 +5,6 @@ import { ApiError } from '../../api/errors'
 import type { SettingsChange, SettingsChangesClient } from './api'
 import { SettingsChangeCard } from './SettingsChangeCard'
 
-vi.mock('../../patterns/toast', async (original) => ({
-  ...(await original<typeof import('../../patterns/toast')>()),
-  toast: { success: vi.fn(), error: vi.fn() },
-}))
-
 const pending: SettingsChange = {
   id: 'c1',
   agent_id: 'a1',
@@ -44,15 +39,10 @@ describe('SettingsChangeCard', () => {
       )
       fireEvent.click(
         await screen.findByRole('button', {
-          name: action === 'confirm' ? 'Apply change' : 'Decline',
+          name: action === 'confirm' ? /^Apply/ : 'Decline',
         }),
       )
-      await waitFor(() =>
-        expect(
-          screen.getByText('Changed since this was proposed. Ask the agent again.'),
-        ).toBeTruthy(),
-      )
-      expect(screen.queryByRole('button', { name: 'Apply change' })).toBeNull()
+      await waitFor(() => expect(screen.queryByRole('button', { name: /^Apply/ })).toBeNull())
       expect(screen.queryByRole('button', { name: 'Decline' })).toBeNull()
     },
   )

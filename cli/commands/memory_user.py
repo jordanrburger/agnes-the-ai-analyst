@@ -299,6 +299,45 @@ def asks_not_me(ask_id: str = typer.Argument(..., help="Ask id"), as_json: bool 
     _ask_result(api_post(f"/api/memory/question-asks/{ask_id}/not-me"), "pass the question on", as_json)
 
 
+@memory_app.command("waiting")
+def waiting(as_json: bool = typer.Option(False, "--json")):
+    """List what waits on you as a curator or Decision Owner.
+
+    Questions you were asked, proposals you may decide and decision requests for your domains. Server only:
+    review assignments live on the server and are never pulled locally, so there is no --scope.
+    """
+    from cli.config import conversation_link
+
+    resp = api_get("/api/memory/owner-digest")
+    if resp.status_code != 200:
+        _ask_fail(resp, "list what waits on you")
+    data = resp.json()
+    if as_json:
+        typer.echo(_json.dumps({**data, "origin": "server"}, indent=2))
+        return
+    items = data.get("data") or []
+    if not items:
+        typer.echo("Nothing waits on you.")
+    for item in items:
+        mark = "passed on · " if item.get("passed_on") else ""
+        typer.echo(f"{mark}{item['title']} ({item['people']} asked) {conversation_link(item['url'], None) or ''}")
+    typer.echo("source: server")
+
+
+@asks_app.command("ask-owners")
+def asks_ask_owners(
+    ask_id: str = typer.Argument(..., help="Ask id"),
+    reason: str = typer.Option(..., "--reason", help="Why the Decision Owners should decide it (280 characters)"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Ask the Decision Owners of the question's domain to decide it.
+
+    Only a curator of that domain can do this.
+    """
+    resp = api_post(f"/api/memory/question-asks/{ask_id}/decision-owners", json={"reason": reason})
+    _ask_result(resp, "ask the Decision Owners", as_json)
+
+
 @asks_app.command("dismiss")
 def asks_dismiss(
     ask_id: str = typer.Argument(..., help="Ask id"),

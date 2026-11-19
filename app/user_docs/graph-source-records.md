@@ -11,7 +11,7 @@ A claim in the knowledge graph normally cites a document. A Source Record is
 something else a claim can cite: so far, an artifact, a table, a metric, a skill, an
 organisational memory item or a row of an entity list.
 
-Four settings under **Knowledge Graph** in [Server configuration](/admin/server-config)
+Five settings under **Knowledge Graph** in [Server configuration](/admin/server-config)
 control this:
 
 - **Use artifacts and tables as graph evidence** turns on the permission rule these
@@ -22,6 +22,10 @@ control this:
   needs the other two on too.
 - **Add organisations from an entity list** adds organisations from a table you name. It needs
   the first two on too. See [Organisations from an entity list](#organisations-from-an-entity-list).
+- **Say which dependents the graph doesn't record** makes an answer about what relates to a table or a
+  metric also say that data apps, and pipelines that run outside {{ brand }}, aren't recorded, so whether
+  any of them depends on it is unknown. Without it, an agent can read their absence as "nothing depends on
+  it". It changes only what answers say, not what the sweep writes.
 
 ## What the sweep records
 

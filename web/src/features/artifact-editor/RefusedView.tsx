@@ -43,7 +43,7 @@ export function RefusedView({ copy, reason }: { copy: WorkingCopy; reason: strin
         state="blocked"
         message={`${reason} Edit it with ${brand} instead, so nothing in it is lost.`}
         action={
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <div className="tw:flex tw:gap-2 tw:flex-wrap">
             {ask && (
               <Button type="button" variant="primary" onClick={() => window.location.assign(ask)}>
                 Edit with {brand}

@@ -39,7 +39,6 @@ class HrRow:
 class HrSettings:
     name: str
     kind: str
-    rank: int | None
 
 
 def source_name_error(name: object) -> str | None:
@@ -63,12 +62,7 @@ def hr_settings(name: str) -> HrSettings | None:
     block = get_value("directory", "sources", name, default=None)
     if not isinstance(block, dict) or block.get("kind") != SCIM_KIND:
         return None
-    rank = block.get("rank")
-    return HrSettings(
-        name=name,
-        kind=block["kind"],
-        rank=rank if isinstance(rank, int) and not isinstance(rank, bool) and rank >= 1 else None,
-    )
+    return HrSettings(name=name, kind=block["kind"])
 
 
 def clean_row_text(row: HrRow) -> HrRow:
@@ -90,7 +84,7 @@ def clean_row_text(row: HrRow) -> HrRow:
     )
 
 
-ALLOWED_KEYS = {SCIM_KIND: ("kind", "rank", "rate_limit_per_minute")}
+ALLOWED_KEYS = {SCIM_KIND: ("kind", "rate_limit_per_minute")}
 
 
 def validate_source_settings(name: str, settings: object) -> tuple[str, str] | None:
@@ -106,8 +100,6 @@ def validate_source_settings(name: str, settings: object) -> tuple[str, str] | N
             return key, f"{key} is not a setting of a {kind} source; use {', '.join(ALLOWED_KEYS[kind])}"
         if value is None:
             continue
-        if key in ("rank", "rate_limit_per_minute") and (
-            isinstance(value, bool) or not isinstance(value, int) or value < 1
-        ):
+        if key == "rate_limit_per_minute" and (isinstance(value, bool) or not isinstance(value, int) or value < 1):
             return key, f"{key} must be a whole number from 1"
     return None

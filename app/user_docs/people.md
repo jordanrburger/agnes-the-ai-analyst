@@ -209,7 +209,7 @@ the value you think is right; you hear back in your Inbox when they apply or
 decline it. A manager is given by email address. Reporting the same thing again
 while your first report is still open does not make a second one. You can send
 ten reports a day. When a report is about someone who has a manager in the
-directory, the manager gets it first as an Inbox item and can press
+directory, the manager (including one linked to an Agnes account under another email) gets it first as an Inbox item and can press
 **Confirm**; the admins then see "Confirmed by ‹manager›" on the report. The
 manager sees your name and the value you propose; only the admins read your
 note. You cannot confirm a report you sent yourself. Confirming changes nothing

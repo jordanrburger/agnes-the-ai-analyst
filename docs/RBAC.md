@@ -107,6 +107,21 @@ table for the visibility half, and forks in two for the row half:
   `agnes_turns`, `agnes_llm_calls`, `agnes_audit` or the issue tables);
   principals get 403 on it and service accounts and system identities read
   only their own sessions in it ([`feature-flags.md`](feature-flags.md)).
+- **Sensitive sessions.** While the `session_sensitivity` switch is on, a rated
+  session (analyst sessions and chats) is read by people other than its
+  participants only under its decision: `normal` up to its checked part, by
+  whoever could read it before; `restrict` and `erase` (until erased) and an
+  error-marked session only by a super admin with super admin mode on, in
+  full and audited; a session not rated yet by nobody else. Participants (the
+  person who ran an analyst session; a chat's owner, people who joined or wrote
+  in it, the owner and starter of an agent run in it and the owner of the agent
+  it is held with) read it unless `owner_reads_restricted` is off and it is
+  held. Under view-as these rights follow the viewing admin, never the person
+  viewed. With super admin mode off nobody but the participants reads a held
+  session, and nobody can change a decision, so a sensitive session never falls
+  back to every admin. Other admins see the row and its label, never the
+  scores. See
+  [`session-analysis.md`](session-analysis.md#session-sensitivity).
 - **Which rows, `agnes_audit`** = the whole table for a person on a
   full-surface credential who holds the audit log right, and their own rows
   for everyone else. With super admin mode off the right is the admin role,
@@ -986,7 +1001,7 @@ choice. It does not cover:
   on analysts' machines and can read their local transcripts. Admins keep
   managing marketplaces and the workspace template.
 - **Marketplace plugins and the workspace prompt delivered into server-side
-  chat sandboxes** (`chat_bootstrap_marketplace`, `app/chat/workspace_prompt.py`),
+  chat sandboxes** (`app/chat/skills_catalog.py`, `app/chat/workspace_prompt.py`),
   which can instruct an in-Agnes agent to copy a conversation somewhere an admin
   reads it. Prompt text held in server configuration (`instance.custom_preamble`
   and the like) is a super-admin setting.
@@ -1256,7 +1271,7 @@ The one editor rule has two deliberate exceptions, both *transposes* rather than
 ### CLI
 
 ```bash
-agnes admin add-user alice@example.com --name "Alice" --invite
+agnes admin add-user alice@example.com --name "Alice" --invite   # refused for an address outside auth.allowed_domain: confirm that account on People in the web UI
 agnes admin reset-password alice@example.com   # setup link for an existing account
 agnes admin set-name alice@example.com "Alice Novak"   # change the display name; `agnes auth set-name` renames yourself
 

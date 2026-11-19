@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import hashlib
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -122,6 +124,23 @@ def revoke_scim_tokens(name: str) -> int:
     return revoked
 
 
+@contextmanager
+def _rotation_lock(name: str) -> Iterator[None]:
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+
+    key = f"directory_scim_token:{name}"
+    with get_engine().connect() as conn:
+        conn.execute(sa.text("SELECT pg_advisory_lock(hashtext(:k))"), {"k": key})
+        conn.commit()
+        try:
+            yield
+        finally:
+            conn.execute(sa.text("SELECT pg_advisory_unlock(hashtext(:k))"), {"k": key})
+            conn.commit()
+
+
 def issue_scim_token(name: str, expires_in_days: int) -> dict[str, Any]:
     from app.auth.jwt import create_access_token
     from src.repositories import access_token_repo
@@ -130,32 +149,33 @@ def issue_scim_token(name: str, expires_in_days: int) -> dict[str, Any]:
     if settings is None or settings.kind != SCIM_KIND:
         raise invalid("directory_source_not_found", f"No SCIM source named {name!r}.", status=404)
     account = _scim_account(name)
-    revoke_scim_tokens(name)
-    token_id = str(uuid.uuid4())
-    lifetime = timedelta(days=expires_in_days)
-    token = create_access_token(
-        user_id=account["id"],
-        email=account["email"],
-        token_id=token_id,
-        typ="pat",
-        expires_delta=lifetime,
-        extra_claims={"scope": f"directory-scim:{name}"},
-    )
-    access_token_repo().create(
-        id=token_id,
-        user_id=account["id"],
-        name=f"directory-scim:{name}",
-        token_hash=hashlib.sha256(token.encode()).hexdigest(),
-        prefix=token_id.replace("-", "")[:8],
-        expires_at=datetime.now(UTC) + lifetime,
-    )
-    return {
-        "token": token,
-        "token_id": token_id,
-        "scope": f"directory-scim:{name}",
-        "expires_at": datetime.now(UTC) + lifetime,
-        "account_id": account["id"],
-    }
+    with _rotation_lock(name):
+        revoke_scim_tokens(name)
+        token_id = str(uuid.uuid4())
+        lifetime = timedelta(days=expires_in_days)
+        token = create_access_token(
+            user_id=account["id"],
+            email=account["email"],
+            token_id=token_id,
+            typ="pat",
+            expires_delta=lifetime,
+            extra_claims={"scope": f"directory-scim:{name}"},
+        )
+        access_token_repo().create(
+            id=token_id,
+            user_id=account["id"],
+            name=f"directory-scim:{name}",
+            token_hash=hashlib.sha256(token.encode()).hexdigest(),
+            prefix=token_id.replace("-", "")[:8],
+            expires_at=datetime.now(UTC) + lifetime,
+        )
+        return {
+            "token": token,
+            "token_id": token_id,
+            "scope": f"directory-scim:{name}",
+            "expires_at": datetime.now(UTC) + lifetime,
+            "account_id": account["id"],
+        }
 
 
 def scim_endpoint() -> str:
