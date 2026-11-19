@@ -4138,8 +4138,10 @@ Anonymous readers keep nothing. The store is `guest-drafts.js`
   revisions only for fields that exist, and the refs of answers sent from
   the page: `pending` (at most 5, waiting for the server to confirm them)
   and `done` (the last 20 confirmed, so another tab does not bring one
-  back), and `sent`, the last sent hashes the server answered (`{at, map}`,
-  only for fields the record holds; a newer `at` wins in a merge). Writes are debounced 300 ms
+  back), and `sent`, the last sent hashes the server answered (`{rev, map}`,
+  only for fields the record holds; the higher `rev`, the server's
+  `sent_rev`, wins in a merge and in every tab, so tabs whose reads straddle
+  a Save converge on the later one). Writes are debounced 300 ms
   and flushed on `pagehide`. Each write re-reads the stored record and
   merges it per field (later `at`, then higher `rev`, wins, the same order
   the server uses; tombstones
@@ -4207,16 +4209,17 @@ Anonymous readers keep nothing. The store is `guest-drafts.js`
   checks. A receipt makes the chrome read the sent hashes
   again, drop the ref and post `response-saved {ref}` to the document, whose
   helper fires `agnes:response-saved`; another tab that sees the ref settled
-  through `storage` reads the sent hashes from the server too, and a read
-  that was sent before the latest one never replaces it. A field is sent when the hash of its
+  through `storage` reads the sent hashes from the server too, and a map
+  with a lower `sent_rev` never replaces one with a higher. A field is sent when the hash of its
   current value equals the hash the reader's latest receipt holds for that
   key on that version and page; the server derives it, so a closed tab or
   another device sees the same. An edit after Save makes that field unsent
   again; changing it back to exactly what was sent counts as sent. The bar
   says "Answers sent" once every non-empty kept field is sent, whatever refs
-  are still pending, and then drops those refs; it says "Answers not
-  confirmed as sent yet" only while a ref is pending and not everything is
-  sent. A receipt clears a field the browser could not keep only when it
+  are still pending; those refs stay pending and are still checked until
+  their receipt arrives, since a window left open can still save other
+  values. It says "Answers not confirmed as sent yet" only while a ref is
+  pending and not everything is sent. A receipt clears a field the browser could not keep only when it
   holds the hash of that rejected value, so an edit too large to keep made
   after the window opened still warns. Sign-out asks first only when a
   stored page of the reader holds a non-empty field whose value is not in
@@ -4311,7 +4314,10 @@ Anonymous readers keep nothing. The store is `guest-drafts.js`
   "fields", "updated_at"}], "has_more", "next_cursor"}` with counts of the
   non-empty fields that are not sent; `GET
   /p/{share_id}/drafts/{version}` answers `{"version", "page", "fields",
-  "sent", "updated_at"}`, `sent` holding the latest saved hash per key; `PUT` answers `{"acked": {key: rev}}`;
+  "sent", "sent_rev", "updated_at"}`, `sent` holding the latest saved hash per key
+  and `sent_rev` the number of this reader's receipts for that version and
+  page, which grows with every saved answer (retention can lower it, after
+  which a tab keeps its higher map until a newer save); `PUT` answers `{"acked": {key: rev}}`;
   `DELETE` answers `204`. A write re-checks in its transaction that the guest
   is still live (or the user still active) and the artifact still takes
   answers, so a revocation during a request stores nothing. The audit records
@@ -4332,8 +4338,8 @@ Anonymous readers keep nothing. The store is `guest-drafts.js`
   in the daily `artifacts-reserved-expire` job, which skips this step on a
   DuckDB-backed instance. A receipt goes with its reader's drafts (guest
   revocation, user deactivation or deletion), with the artifact, and
-  `artifacts.limits.response_receipt_retention_days` (default 90, read on
-  every run) after it was written, in the same job.
+  `artifacts.limits.response_receipt_retention_days` (default 90, held to 1
+  to 3650, read on every run) after it was written, in the same job.
 
 Limits: copies stay in a browser after the guest's access ends until that
 guest signs out there or the server answers that browser `access_ended`; only the same

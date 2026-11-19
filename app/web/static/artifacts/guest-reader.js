@@ -65,7 +65,6 @@
   var receiptsChecking = false;
   var receiptsOff = false;
   var receiptsAll = false;
-  var sentClock = 0;
 
   function draftRowUrl(version) {
     return draftsUrl + "/" + encodeURIComponent(version) + "?page=" + encodeURIComponent(draftPage);
@@ -93,7 +92,6 @@
     if (state === "pending") { state = draftBase; }
     draftBase = state;
     if (state === "kept" && drafts.allSent()) {
-      drafts.dropPending();
       state = "sent";
     } else if (state === "kept" && drafts.pending().length) {
       state = "unconfirmed";
@@ -255,9 +253,8 @@
     return !document.visibilityState || document.visibilityState === "visible";
   }
 
-  function stamp() {
-    sentClock = Math.max(Date.now(), sentClock + 1);
-    return sentClock;
+  function sentRev(body) {
+    return typeof body.sent_rev === "number" && isFinite(body.sent_rev) ? body.sent_rev : 0;
   }
 
   function watchReceipts(wait, all) {
@@ -289,18 +286,16 @@
 
   function refreshSent() {
     if (!rowUrl || leaving || !drafts || drafts.gone()) { return; }
-    var issued = stamp();
     serverCall("GET", rowUrl).then(function (body) {
       if (drafts.gone() || leaving || !body || typeof body !== "object") { return; }
-      if (drafts.known(body.sent || {}, issued, true)) { showDraft(); }
+      if (drafts.known(body.sent || {}, sentRev(body), true)) { showDraft(); }
     }, function () {});
   }
 
   function confirmReceipts(found) {
-    var issued = stamp();
     return serverCall("GET", rowUrl).then(function (body) {
       if (drafts.gone() || leaving || !body || typeof body !== "object") { return; }
-      drafts.known(body.sent || {}, issued, true);
+      drafts.known(body.sent || {}, sentRev(body), true);
       found.forEach(function (ref) {
         drafts.settle(ref);
         toDocument({ type: "response-saved", ref: ref });
@@ -338,12 +333,11 @@
   function loadServer() {
     window.setTimeout(serverReady, LOAD_WAIT_MS);
     var since = drafts.since();
-    var issued = stamp();
     serverCall("GET", rowUrl).then(function (body) {
       if (body && body.fields && typeof body.fields === "object" && !drafts.gone()) {
         serverLoaded = true;
         var shown = drafts.load(body.fields, since);
-        drafts.known(body.sent || {}, issued, false);
+        drafts.known(body.sent || {}, sentRev(body), false);
         synced = !drafts.gone();
         if (restoredEarly) { lateRestore(shown); }
       }
@@ -357,11 +351,10 @@
   function recheck(event) {
     if (!event || !event.persisted || serverState === "off" || drafts.gone()) { return; }
     var since = drafts.since();
-    var issued = stamp();
     serverCall("GET", rowUrl).then(function (body) {
       if (body && body.fields && typeof body.fields === "object" && !drafts.gone()) {
         lateRestore(drafts.load(body.fields, since));
-        drafts.known(body.sent || {}, issued, false);
+        drafts.known(body.sent || {}, sentRev(body), false);
         showDraft();
       }
     }, function () {});

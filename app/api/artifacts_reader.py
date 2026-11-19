@@ -5159,8 +5159,9 @@ def get_reader_draft(
     ctx: ReaderContext = _READ,
 ) -> Response:
     """This reader's unsent form answers for one live version (and page):
-    ``{"version", "page", "fields": {key: {"v", "rev", "at", "deleted"}}, "sent": {key: hash}, "updated_at"}``,
-    where ``sent`` holds, per field, the hash of the value last saved in a form answer."""
+    ``{"version", "page", "fields": {key: {"v", "rev", "at", "deleted"}}, "sent": {key: hash}, "sent_rev", "updated_at"}``,
+    where ``sent`` holds, per field, the hash of the value last saved in a form answer and
+    ``sent_rev`` grows with every saved answer, so the newer of two ``sent`` maps is the higher one."""
     from src.artifacts import reader_drafts
 
     owner = _draft_owner(ctx, request.headers.get(reader_drafts.READER_HEADER))

@@ -1743,14 +1743,17 @@ def test_a_kept_field_counts_as_sent_while_it_holds_the_saved_value(client, rece
     fields = {"a": _hash("one"), "b": _hash("two")}
     assert _answer(client, share, ref=REF_A, fields=fields).status_code == 201
     assert client.get(f"/p/{share}/drafts").json()["data"] == []
-    assert client.get(f"/p/{share}/drafts/1").json()["sent"] == fields
+    first = client.get(f"/p/{share}/drafts/1").json()
+    assert first["sent"] == fields
     assert _put(client, share, {"a": _field_entry("one, edited", 2, at=2000)}).status_code == 200
     assert client.get(f"/p/{share}/drafts").json()["data"][0]["fields"] == 1
     assert _answer(client, share, ref=REF_B, fields={"d": _hash("other form")}).status_code == 201
     assert client.get(f"/p/{share}/drafts").json()["data"][0]["fields"] == 1
     assert _put(client, share, {"a": _field_entry("one", 3, at=3000)}).status_code == 200
     assert client.get(f"/p/{share}/drafts").json()["data"] == []
-    assert client.get(f"/p/{share}/drafts/1").json()["sent"] == {**fields, "d": _hash("other form")}
+    later = client.get(f"/p/{share}/drafts/1").json()
+    assert later["sent"] == {**fields, "d": _hash("other form")}
+    assert later["sent_rev"] > first["sent_rev"]
 
 
 def test_answers_sent_before_the_tab_closed_read_as_sent_on_another_device(shared_app, client, receipts):
@@ -2033,3 +2036,8 @@ def test_old_receipts_are_removed_after_the_configured_days(client, receipts, mo
     monkeypatch.setattr("app.instance_config.artifacts_limits", lambda: {"response_receipt_retention_days": 30})
     assert response_receipts.prune() == {"response_receipts_pruned": 1}
     assert _counts(receipts)["receipts"] == []
+    assert _answer(client, share, ref="c" * 32, body="Much later").status_code == 201
+    with receipts["engine"].begin() as conn:
+        conn.execute(sa.text("UPDATE artifact_response_receipts SET created_at = now() - interval '3651 days'"))
+    monkeypatch.setattr("app.instance_config.artifacts_limits", lambda: {"response_receipt_retention_days": 99999})
+    assert response_receipts.prune() == {"response_receipts_pruned": 1}

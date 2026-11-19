@@ -109,13 +109,13 @@
   }
 
   function sentOf(raw) {
-    if (!raw || typeof raw !== "object" || typeof raw.at !== "number" || !isFinite(raw.at)) { return null; }
+    if (!raw || typeof raw !== "object" || typeof raw.rev !== "number" || !isFinite(raw.rev)) { return null; }
     var map = {};
     var source = raw.map && typeof raw.map === "object" ? raw.map : {};
     Object.keys(source).forEach(function (key) {
       if (key.length <= KEY_CHARS && typeof source[key] === "string" && REF.test(source[key])) { map[key] = source[key]; }
     });
-    return { at: raw.at, map: map };
+    return { rev: raw.rev, map: map };
   }
 
   function sentNow(record, key, value) {
@@ -205,7 +205,7 @@
         (fields[key] === a ? mine.acked[key] : theirs.acked[key]) || 0;
       if (confirmed) { acked[key] = confirmed; }
     });
-    var sent = theirs.sent && (!mine.sent || theirs.sent.at > mine.sent.at) ? theirs.sent : mine.sent;
+    var sent = theirs.sent && (!mine.sent || theirs.sent.rev > mine.sent.rev) ? theirs.sent : mine.sent;
     return prune({ fields: fields, acked: acked, pending: highest(mine.pending, theirs.pending),
       done: highest(mine.done, theirs.done), sent: sent });
   }
@@ -217,7 +217,7 @@
       if (Object.prototype.hasOwnProperty.call(record.fields, key)) { map[key] = record.sent.map[key]; }
     });
     return { fields: record.fields, acked: record.acked, pending: record.pending, done: record.done,
-      sent: { at: record.sent.at, map: map } };
+      sent: { rev: record.sent.rev, map: map } };
   }
 
   function oldestTombstone(record) {
@@ -522,10 +522,10 @@
       pending: function () {
         return Object.keys(record.pending).map(function (ref) { return { ref: ref, at: record.pending[ref] }; });
       },
-      known: function (map, issued, settled) {
-        if (gone || !map || typeof map !== "object" || typeof issued !== "number") { return false; }
-        if (record.sent && record.sent.at >= issued) { return false; }
-        record.sent = sentOf({ at: issued, map: map });
+      known: function (map, rev, settled) {
+        if (gone || !map || typeof map !== "object" || typeof rev !== "number" || !isFinite(rev)) { return false; }
+        if (record.sent && record.sent.rev > rev) { return false; }
+        record.sent = sentOf({ rev: rev, map: map });
         if (settled) {
           Object.keys(failed).forEach(function (key) {
             var digest = rejectedHash(key);
@@ -535,14 +535,6 @@
         dirty = true;
         schedule();
         return true;
-      },
-      dropPending: function () {
-        var refs = Object.keys(record.pending);
-        if (gone || !refs.length) { return; }
-        refs.forEach(function (ref) { record.done[ref] = Date.now(); });
-        prune(record);
-        dirty = true;
-        schedule();
       },
       allSent: function () {
         var live = Object.keys(record.fields).filter(function (key) {
