@@ -414,9 +414,9 @@ def resolve_values(specs: list[ParamSpec], values: Any) -> dict[str, Any]:
     return resolved
 
 
-def bind(sql: str, specs: list[ParamSpec], values: Any) -> BoundQuery:
+def bind(sql: str, specs: list[ParamSpec], values: Any, input_bindings: frozenset[str] = frozenset()) -> BoundQuery:
     parsed = parse_template(sql)
-    check_declarations(parsed, specs)
+    check_declarations(parsed, specs, input_bindings)
     resolved = resolve_values(specs, values)
     replacements = {name: _replacement(resolved[name]) for name in parsed.names}
     pieces: list[str] = []

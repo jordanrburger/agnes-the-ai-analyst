@@ -8,6 +8,7 @@ import sqlalchemy as sa
 from src.corporate_memory.question_routing import (
     ADMIN,
     CURATOR,
+    DECISION_OWNER,
     METRIC_OWNER,
     TEACHER,
     candidates,
@@ -33,6 +34,23 @@ def test_candidates_follow_the_order_and_skip_askers():
         ("owner", METRIC_OWNER),
         ("teacher", TEACHER),
         ("curator", CURATOR),
+        ("admin", ADMIN),
+    ]
+
+
+def test_business_owner_order_puts_curators_before_teachers_and_decision_owners_before_admins():
+    found = candidates(
+        metric_owners=["owner"],
+        teachers=["teacher"],
+        curators=["curator"],
+        admins=["admin", "decider"],
+        decision_owners=["decider"],
+    )
+    assert [(c.user_id, c.reason) for c in found] == [
+        ("owner", METRIC_OWNER),
+        ("curator", CURATOR),
+        ("teacher", TEACHER),
+        ("decider", DECISION_OWNER),
         ("admin", ADMIN),
     ]
 
@@ -371,3 +389,138 @@ def test_an_unsettled_ask_expires_after_a_week(ask_world):
     question_inbox.run_asks()
     assert question_inbox.expire(datetime.now(UTC) + timedelta(days=8)) == 1
     assert question_inbox.health(since=datetime.now(UTC) - timedelta(days=1))["expired"] == 1
+
+
+def test_a_curator_asks_the_decision_owners_and_they_get_it_in_their_digest(ask_world, monkeypatch):
+    from src.corporate_memory import owner_digest, question_inbox, question_routing
+    from src.repositories import memory_domains_repo, memory_question_asks_repo
+
+    memory_domains_repo().ensure_seed(
+        domain_id="md_fin", slug="finance", name="Net revenue retention include churned accounts"
+    )
+    for module in (question_routing, question_inbox, owner_digest):
+        monkeypatch.setattr(module, "owners_on", lambda: True)
+    monkeypatch.setattr("app.instance_config.get_company_decisions_enabled", lambda: True)
+    monkeypatch.setattr("src.company_decisions.routing.owners_by_domain", lambda: {"md_fin": ["owner"]})
+    monkeypatch.setattr(question_inbox, "_metrics", lambda: [])
+    monkeypatch.setattr(question_inbox, "_curators_by_domain", lambda: {"md_fin": ["curator"]})
+    _signal(NRR, "asker", "c1")
+    question_inbox.run_asks()
+    ask = memory_question_asks_repo().open_for_user("curator", channel="inbox")[0]
+
+    settled, request = question_inbox.pass_on(ask["id"], user=_person("curator"), reason="A partner decides this")
+
+    assert settled["outcome"] == "escalated"
+    assert (request["domain_id"], request["context"], request["passed_by"]) == (
+        "md_fin",
+        "A partner decides this",
+        "curator",
+    )
+    assert question_inbox.run_asks()["asked"] == 0
+    assert owner_digest.run_owner_digest(datetime(2026, 11, 18, tzinfo=UTC))["owners"] == 1
+    with ask_world.connect() as conn:
+        title = conn.execute(
+            sa.text("SELECT title FROM notifications WHERE user_id = 'owner' AND kind = 'memory_owner_digest'")
+        ).scalar_one()
+    assert title == "1 item waits on you"
+
+
+def test_only_a_curator_of_the_domain_may_ask_its_decision_owners(ask_world, monkeypatch):
+    from src.corporate_memory import question_inbox, question_routing
+    from src.corporate_memory.open_questions import OpenQuestionError
+    from src.repositories import memory_question_asks_repo
+
+    for module in (question_routing, question_inbox):
+        monkeypatch.setattr(module, "owners_on", lambda: True)
+    monkeypatch.setattr("app.instance_config.get_company_decisions_enabled", lambda: True)
+    _signal(NRR, "asker", "c1")
+    question_inbox.run_asks()
+    ask = memory_question_asks_repo().open_for_user("owner", channel="inbox")[0]
+    with pytest.raises(OpenQuestionError) as refused:
+        question_inbox.pass_on(ask["id"], user=_person("owner"), reason="A partner decides this")
+    assert refused.value.code == "not_a_curator"
+
+
+def test_passing_on_moves_an_open_domainless_request_to_the_curators_domain(ask_world, monkeypatch):
+    from src.corporate_memory import question_inbox, question_routing
+    from src.corporate_memory.open_questions import find_open_question
+    from src.repositories import decision_requests_repo, memory_domains_repo, memory_question_asks_repo
+    from src.repositories.decision_requests_pg import ORIGIN_OPEN_QUESTION, new_request_id
+
+    memory_domains_repo().ensure_seed(
+        domain_id="md_fin", slug="finance", name="Net revenue retention include churned accounts"
+    )
+    for module in (question_routing, question_inbox):
+        monkeypatch.setattr(module, "owners_on", lambda: True)
+    monkeypatch.setattr("app.instance_config.get_company_decisions_enabled", lambda: True)
+    monkeypatch.setattr(question_inbox, "_metrics", lambda: [])
+    monkeypatch.setattr(question_inbox, "_curators_by_domain", lambda: {"md_fin": ["curator"]})
+    _signal(NRR, "asker", "c1")
+    question_inbox.run_asks()
+    ask = memory_question_asks_repo().open_for_user("curator", channel="inbox")[0]
+    question = find_open_question(ask["question_id"])
+    filed, _created, _voted = decision_requests_repo().file_open(
+        {
+            "id": new_request_id(),
+            "question": question.subject,
+            "question_key": question.question_key,
+            "context": None,
+            "readings": [],
+            "domain_id": None,
+            "origin": ORIGIN_OPEN_QUESTION,
+            "origin_ref": question.question_id,
+            "requested_by": "admin",
+            "requested_via": "web",
+        }
+    )
+
+    _settled, request = question_inbox.pass_on(ask["id"], user=_person("curator"), reason="A partner decides this")
+
+    assert request["id"] == filed["id"]
+    assert (request["domain_id"], request["context"], request["passed_by"]) == (
+        "md_fin",
+        "A partner decides this",
+        "curator",
+    )
+
+
+def test_a_hand_off_reads_the_request_under_its_lock(ask_world):
+    from src.repositories import decision_requests_repo, memory_domains_repo
+    from src.repositories.decision_requests_pg import ORIGIN_OPEN_QUESTION, RequestStateError, new_request_id
+
+    for domain_id, slug in (("md_fin", "finance"), ("md_ops", "operations")):
+        memory_domains_repo().ensure_seed(domain_id=domain_id, slug=slug, name=slug.title())
+    repo = decision_requests_repo()
+
+    def filed(key: str) -> dict:
+        row, _created, _voted = repo.file_open(
+            {
+                "id": new_request_id(),
+                "question": key,
+                "question_key": key,
+                "context": "Initial notes",
+                "readings": [],
+                "domain_id": None,
+                "origin": ORIGIN_OPEN_QUESTION,
+                "origin_ref": None,
+                "requested_by": "admin",
+                "requested_via": "web",
+            }
+        )
+        return row
+
+    edited = filed("k-edited")
+    repo.update_text(edited["id"], {"context": "Corrected notes"})
+    handed, moved = repo.hand_off(edited["id"], domain_id="md_fin", user_id="curator", reason="A partner decides this")
+    assert (moved, handed["domain_id"], handed["context"]) == (
+        True,
+        "md_fin",
+        "Corrected notes\n\nA partner decides this",
+    )
+
+    rerouted = filed("k-rerouted")
+    repo.move(rerouted["id"], "md_ops")
+    with pytest.raises(RequestStateError) as refused:
+        repo.hand_off(rerouted["id"], domain_id="md_fin", user_id="curator", reason="A partner decides this")
+    assert refused.value.code == "request_routed_elsewhere"
+    assert repo.get(rerouted["id"])["domain_id"] == "md_ops"
