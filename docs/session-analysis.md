@@ -1515,8 +1515,10 @@ re-rating a growing session costs only its new chunks. Its categories are
 `mnpi` (highest chunk score, threshold 70), `personal` (share of text in chunks
 scoring 50 or more, threshold 30) and `pii_high` (highest chunk score, threshold
 90); question, threshold and aggregate are configurable per category under
-`builtin.categories`. The HTTP provider posts the session to `http.url` under
-contract version 1 with the bearer token of the vault row
+`builtin.categories`. Raising the version re-asks pieces of sessions that are
+rated from now on; to re-rate stored sessions, run a backfill for their date
+range. The HTTP provider posts the session to `http.url` under contract version
+1 with the bearer token of the vault row
 `session_analysis/sensitivity/provider_token` (`agnes admin sensitivity-key
 status|set|clear`, `/api/admin/session-analysis/sensitivity/provider-key`); its
 host must be on `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`. Each request names the
@@ -1662,7 +1664,9 @@ part in, is refused (404), answers
 **Backfill.** The Rate earlier sessions button of the Sensitivity view and
 `agnes admin sensitivity-backfill --from --to [--yes]` rate sessions whose
 conversation ended in a range of at most 366 days (super admin, super admin mode
-on). `POST /api/admin/session-analysis/sensitivity/backfill/estimate` (also MCP
+on), including sessions the built-in provider rated under an older
+`builtin.questions_version`, whose pieces it asks again.
+`POST /api/admin/session-analysis/sensitivity/backfill/estimate` (also MCP
 `admin_session_sensitivity_backfill_estimate`) reports the sessions that need a
 rating, the chunks (from the average of stored ratings) and the cost for the
 built-in provider (`null` for the HTTP provider); the count includes sessions

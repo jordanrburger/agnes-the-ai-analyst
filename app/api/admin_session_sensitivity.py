@@ -17,7 +17,7 @@ from app.instance_config import get_session_sensitivity_config, get_session_sens
 from src.audit_helpers import log_safe
 from src.repositories import jobs_repo, session_classification_repo
 from src.repositories.session_classification_pg import SessionAlreadyErased, SessionEraseInProgress
-from src.session_sensitivity.policy import DECISIONS, SensitivityConfig, erase_delay
+from src.session_sensitivity.policy import DECISIONS, SensitivityConfig, erase_delay, questions_version
 
 router = APIRouter(prefix="/api/admin/session-analysis/sensitivity", tags=["admin-session-analysis"])
 
@@ -212,7 +212,7 @@ def backfill_estimate(body: BackfillWindow, user: dict = Depends(require_super_a
     """How many sessions that ended in the window a backfill would rate, and what it would cost. Spends nothing."""
     _require_restricted_reach(user)
     config = sensitivity_config()
-    scope = session_classification_repo().backfill_scope((body.start, body.end))
+    scope = session_classification_repo().backfill_scope((body.start, body.end), questions_version(config))
     chunks = math.ceil(scope["sessions"] * scope["chunks_per_session"])
     estimated_usd = None
     if config.provider == "builtin":

@@ -32,6 +32,13 @@ _CHAT_OWNER = (
     "(select u.id from users u where lower(u.email) = lower(cs.user_email) order by u.id limit 1))"
 )
 _CHAT_RATABLE = "cs.channel_thread_id is null and cs.last_message_at is not null and " + _CHAT_OWNER + " is not null"
+_REQUESTIONED = (
+    "(cast(:questions as text) is not null and sc.provider = 'builtin' and sc.status = 'ok' "
+    "and coalesce(sc.versions ->> 'questions', '') <> cast(:questions as text))"
+)
+_WINDOW_REQUESTIONED = (
+    "(c.end_at between cast(:window_from as timestamptz) and cast(:window_to as timestamptz) and " + _REQUESTIONED + ")"
+)
 _DUE_CANDIDATES = sa.text(
     "with tracked as (select source, thread_id from session_classification "
     "where source = any(:sources) and purged_at is null and " + _ATTENTION + "), "
@@ -69,7 +76,8 @@ _DUE_CANDIDATES = sa.text(
     "sessions as (select * from store union all select * from files "
     "union all select * from chats where user_id is not null) "
     "select c.source, c.thread_id, c.user_id, c.owners, c.first_at, c.end_at, c.changed_at, "
-    "sc.checked, sc.decision, sc.status, sc.rated_at, sc.categories "
+    "sc.checked, sc.decision, sc.status, sc.rated_at, sc.categories, "
+    "coalesce(" + _WINDOW_REQUESTIONED + ", false) as requestioned "
     "from sessions c left join session_classification sc on sc.source = c.source and sc.thread_id = c.thread_id "
     "where sc.purged_at is null "
     "and (c.source <> :analyst or (not exists (select 1 from private_client_sessions pc "
@@ -81,7 +89,7 @@ _DUE_CANDIDATES = sa.text(
     "or c.changed_at > sc.content_seen_at)) "
     "or (sc.status = 'error' and (sc.attempted_at is null or sc.attempted_at <= now() - case when sc.error_mark "
     "then interval '24 hours' else least(interval '10 minutes' * power(2, least(greatest(sc.attempts, 1), 12) - 1), "
-    "interval '6 hours') end))) "
+    "interval '6 hours') end)) or " + _WINDOW_REQUESTIONED + ") "
     "order by coalesce(sc.status = 'error', false), c.changed_at, c.source, c.thread_id limit :limit"
 )
 _BACKFILL_SESSIONS = sa.text(
@@ -110,7 +118,7 @@ _BACKFILL_SESSIONS = sa.text(
     "where pc.client_session_id = c.thread_id and pc.user_id = c.user_id) "
     "and not exists (select 1 from chat_sessions x where x.id = c.thread_id))) "
     "and (sc.thread_id is null or sc.content_seen_at is null or sc.status = 'error' "
-    "or c.changed_at > sc.content_seen_at)"
+    "or c.changed_at > sc.content_seen_at or " + _REQUESTIONED + ")"
 )
 _CHUNKS_PER_SESSION = sa.text(
     "select count(*)::float / nullif(count(distinct (source, thread_id)), 0) "
@@ -433,7 +441,12 @@ class SessionClassificationPgRepository:
         return datetime.fromisoformat(value)
 
     def due_candidates(
-        self, limit: int, *, since: datetime, window: tuple[datetime, datetime] | None = None
+        self,
+        limit: int,
+        *,
+        since: datetime,
+        window: tuple[datetime, datetime] | None = None,
+        questions: int | None = None,
     ) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = conn.execute(
@@ -447,6 +460,7 @@ class SessionClassificationPgRepository:
                     "floor": min(since, window[0]) if window else since,
                     "window_from": window[0] if window else None,
                     "window_to": window[1] if window else None,
+                    "questions": None if questions is None else str(questions),
                     "limit": limit,
                 },
             ).mappings()
@@ -850,7 +864,7 @@ class SessionClassificationPgRepository:
                 conn.execute(_ERASE_UNLOCK, key)
                 conn.commit()
 
-    def backfill_scope(self, window: tuple[datetime, datetime]) -> dict[str, Any]:
+    def backfill_scope(self, window: tuple[datetime, datetime], questions: int | None = None) -> dict[str, Any]:
         with self._engine.connect() as conn:
             sessions = conn.execute(
                 _BACKFILL_SESSIONS,
@@ -860,6 +874,7 @@ class SessionClassificationPgRepository:
                     "clients": list(STORE_CLIENTS),
                     "window_from": window[0],
                     "window_to": window[1],
+                    "questions": None if questions is None else str(questions),
                 },
             ).scalar_one()
             per_session = conn.execute(_CHUNKS_PER_SESSION, {"sources": list(SOURCES)}).scalar()

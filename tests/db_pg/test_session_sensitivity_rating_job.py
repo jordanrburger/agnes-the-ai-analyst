@@ -360,7 +360,7 @@ def _rated(job, thread_id, user_id, *, chunks=1, seen=None):
         error=None,
         categories={"mnpi": {"score": 81.5, "decision": "yes"}},
         extras={"reason": "EXTRATEXT"},
-        versions={"model": "m"},
+        versions={"model": "m", "questions": 1},
         checked=[],
         checked_chars=0,
         decision="restrict",
@@ -550,3 +550,19 @@ def test_private_chat_is_still_rated(job):
     _say(job.engine, "c6", "m1", "user", ENDED, content="private question")
     assert job.run()["rated"] == 1
     assert job.repo.get("chat", "c6")["status"] == "ok"
+
+
+def test_only_a_backfill_asks_a_stored_session_again_after_a_questions_version_bump(job):
+    _append(job.engine, "s9", ["hello", "world"], ENDED)
+    job.run()
+    with job.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "update session_classification set provider = 'builtin', "
+                "versions = cast('{\"questions\": 1}' as jsonb) where thread_id = 's9'"
+            )
+        )
+    window = {"from": (ENDED - timedelta(hours=1)).isoformat(), "to": (ENDED + timedelta(hours=1)).isoformat()}
+    job.run(builtin_questions_version=2)
+    job.run(window, builtin_questions_version=2)
+    assert len(job.provider.calls) == 2

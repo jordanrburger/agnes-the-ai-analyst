@@ -21,6 +21,7 @@ from src.session_sensitivity.policy import (
     missing_required,
     never_looser,
     provider_for,
+    questions_version,
 )
 
 logger = logging.getLogger(__name__)
@@ -202,7 +203,13 @@ class _Run:
         stored_categories = _stored_categories(row["categories"]) if rated else {}
         unrated = events[matched:]
         stale = rated and missing_required(stored_categories, self.config.actions)
-        if not (rewritten or stale or row["status"] == "error" or _due(unrated, last_event_at, self.config, now)):
+        if not (
+            rewritten
+            or stale
+            or row.get("requestioned")
+            or row["status"] == "error"
+            or _due(unrated, last_event_at, self.config, now)
+        ):
             if rated and not unrated and not running:
                 self.finalize(row, stored_categories)
             return
@@ -312,7 +319,9 @@ def _sweep(repo: Any, config: SensitivityConfig, window: tuple[datetime, datetim
     run = _Run(repo, provider_for(config, deadline), config)
     try:
         run.redecide_on_actions(deadline)
-        candidates = repo.due_candidates(CANDIDATE_LIMIT, since=repo.enabled_since(), window=window)
+        candidates = repo.due_candidates(
+            CANDIDATE_LIMIT, since=repo.enabled_since(), window=window, questions=questions_version(config)
+        )
         run.result["candidates"] = len(candidates)
         for row in candidates:
             if time.monotonic() >= deadline:

@@ -87,6 +87,10 @@ def erase_delay(config: SensitivityConfig) -> timedelta:
     return timedelta(minutes=config.quiet_minutes, days=config.erase_hold_days)
 
 
+def questions_version(config: SensitivityConfig) -> int | None:
+    return config.builtin_questions_version if config.provider == "builtin" else None
+
+
 def decide(
     categories: Mapping[str, CategoryResult], actions: Mapping[str, str]
 ) -> Literal["normal", "restrict", "erase"]:

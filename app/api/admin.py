@@ -9137,7 +9137,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "questions_version": {
                             "kind": "int",
                             "default": _SENSITIVITY_DEFAULTS.builtin_questions_version,
-                            "hint": "Raise it after changing a question, so stored pieces are rated again. Clamped 1-1000000.",
+                            "hint": "Raise it after changing a question: raising the version re-asks pieces of sessions that are rated from now on; to re-rate stored sessions, run a backfill for their date range. Clamped 1-1000000.",
                         },
                         "categories": {
                             "kind": "object",

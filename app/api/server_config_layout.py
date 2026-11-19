@@ -2253,7 +2253,7 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Session analysis",
         "tier": "advanced",
-        "help": "Raise it after changing a question, so stored pieces are rated again. 1 to 1000000.",
+        "help": "Raise it after changing a question: raising the version re-asks pieces of sessions that are rated from now on; to re-rate stored sessions, run a backfill for their date range. 1 to 1000000.",
         "hidden": "tuning",
     },
     "session_analysis.sensitivity.builtin.categories.mnpi.question": {

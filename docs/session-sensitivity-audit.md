@@ -217,8 +217,8 @@ still be shown, but it can no longer be re-derived.
   categories on the next rating run, without asking the provider again.
 - Changing a built-in threshold or aggregation re-decides built-in ratings
   from their stored chunk scores on the next daily retention sweep.
-- Changing a built-in question needs `builtin.questions_version` raised; the
-  next rating of a session then asks again for every chunk.
+- Changing a built-in question needs `builtin.questions_version` raised;
+  raising the version re-asks pieces of sessions that are rated from now on; to re-rate stored sessions, run a backfill for their date range.
 - Changing the provider applies to the next rating; stored ratings stay.
 - Running sessions never become less strict through a re-decision; super
   admin overrides and erased sessions are left as they are.
