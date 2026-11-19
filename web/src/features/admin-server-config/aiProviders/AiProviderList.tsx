@@ -173,7 +173,9 @@ export function AiProviderList({
           size="small"
           disabled={!gatewaySwitchOn || !!chatLock || !!gatewayLock}
           disabledReason={
-            gatewaySwitchOn ? (chatLock ?? gatewayLock) : 'Chat through your LLM gateway is off.'
+            gatewaySwitchOn
+              ? (chatLock ?? gatewayLock)
+              : 'Turn on “Chat through your LLM gateway” under Advanced settings in the Chat area first.'
           }
           onClick={() => {
             setChatError(undefined)
@@ -183,15 +185,6 @@ export function AiProviderList({
         >
           Send chat’s Claude calls here…
         </Button>
-        {!gatewaySwitchOn && (
-          <span>
-            Turn on{' '}
-            <AppLink href={areaHref('chat', CHAT_GATEWAY_SWITCH)}>
-              Chat through your LLM gateway
-            </AppLink>{' '}
-            first.
-          </span>
-        )}
       </>
     ) : undefined
 

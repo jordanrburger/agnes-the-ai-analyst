@@ -245,7 +245,6 @@ export function ProviderDialog({
         <FormGroup state={at('anthropicAddress') ? 'error' : 'default'}>
           <Switch
             checked={form.anthropicOn}
-            aria-label="Also speaks the Anthropic format"
             onCheckedChange={(on: boolean) => set({ anthropicOn: on })}
           >
             Also speaks the Anthropic format
