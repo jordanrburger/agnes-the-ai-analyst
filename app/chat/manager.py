@@ -7607,6 +7607,9 @@ class ChatManager:
                     "_spawn_runner: mint_session_jwt failed for %s",
                     session.user_email,
                 )
+        from app.chat.llm_main import live_config
+
+        llm_config = await asyncio.to_thread(live_config, self._config)
         env = {
             # The agnes CLI inside the sandbox reads its server URL from
             # AGNES_SERVER (cli/config.py) — the previous AGNES_API had no
@@ -7663,10 +7666,10 @@ class ChatManager:
             # the relay → broker), and the broker re-validates project/region
             # server-side by equality against instance config — tampering
             # with these values earns a 403, never redirected spend.
-            "AGNES_LLM_PROVIDER": getattr(self._config, "llm_provider", "anthropic"),
-            "AGNES_VERTEX_PROJECT_ID": getattr(self._config, "vertex_project_id", ""),
-            "AGNES_VERTEX_REGION": getattr(self._config, "vertex_region", ""),
-            **vertex_background_env(getattr(self._config, "llm_provider", "anthropic")),
+            "AGNES_LLM_PROVIDER": getattr(llm_config, "llm_provider", "anthropic"),
+            "AGNES_VERTEX_PROJECT_ID": getattr(llm_config, "vertex_project_id", ""),
+            "AGNES_VERTEX_REGION": getattr(llm_config, "vertex_region", ""),
+            **vertex_background_env(getattr(llm_config, "llm_provider", "anthropic")),
             # Docker-provider egress policy (chat.docker_egress_mode), forwarded
             # so the runner's boot-time skill-dependency warm-up (#1977) can
             # tell there is no route to PyPI under `none` without importing
@@ -11751,6 +11754,7 @@ class ChatManager:
             admission = action_dispatch.Admission("refuse", "The approval could not be checked right now.")
         if admission.kind == "register":
             frame.pop("arguments", None)
+            frame.pop("command_cut", None)
             frame["command"] = f"{admission.external_call['source']}.{admission.external_call['tool']}"
             frame["external_call"] = admission.external_call
             frame["allow_session"] = False
@@ -14638,16 +14642,19 @@ class ChatManager:
             title: str | None = attachment_only_title(first_user)
             try:
                 if title is None:
+                    from app.chat.llm_main import live_config
+
+                    llm_config = await asyncio.to_thread(live_config, self._config)
                     title = await generate_title(
                         first_user,
-                        llm_auth=self._config.llm_auth,
-                        llm_provider=getattr(self._config, "llm_provider", "anthropic"),
+                        llm_auth=llm_config.llm_auth,
+                        llm_provider=getattr(llm_config, "llm_provider", "anthropic"),
                         vertex=(
-                            getattr(self._config, "vertex_project_id", ""),
-                            getattr(self._config, "vertex_region", ""),
+                            getattr(llm_config, "vertex_project_id", ""),
+                            getattr(llm_config, "vertex_region", ""),
                         ),
                         session_id=live.chat_id,
-                        follows_main=bool(getattr(self._config, "follows_main", False)),
+                        follows_main=bool(getattr(llm_config, "follows_main", False)),
                     )
             except asyncio.CancelledError:
                 # A pause or a kill cancels every task in ``live.tasks``, this

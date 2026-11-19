@@ -5,6 +5,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    {% if spa_artifacts_first_page %}{% include "_artifacts_first_page.html" %}{% endif %}
     {% include "_theme_resolve.html" %}
     {% for s in custom_scripts | default([]) if s.placement == 'head_start' %}
     {{ s.html | safe }}

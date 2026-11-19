@@ -114,6 +114,8 @@ html.agnes-presenting.agnes-present-scroll body {
 }
 .agnes-present-chrome[hidden] { display: none; }
 .agnes-present-chrome button {
+  flex-shrink: 0;
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -202,8 +204,9 @@ html.agnes-presenting.agnes-present-scroll body {
 
   var HEADING_RE = /^h[1-6]$/;
   var MIN_SCALE = 0.3;
+  var MAX_SCALE = 2;
   var RESIZE_DEBOUNCE_MS = 150;
-  var HIDE_DELAY_MS = 2500; // auto-hide the toolbar after this long without pointer/key activity
+  var HIDE_DELAY_MS = 2000;
 
   var active = false;
   var styleEl = null;
@@ -211,6 +214,8 @@ html.agnes-presenting.agnes-present-scroll body {
   var listEl = null;
   var listBtn = null;
   var fsBtn = null;
+  var fsSpacer = null;
+  var hostFull = false;
   var counterEl = null;
   var descriptors = null; // node descriptors, document order
   var elements = null;    // parallel real DOM nodes/elements (may be re-pointed to wrapper spans)
@@ -537,16 +542,11 @@ html.agnes-presenting.agnes-present-scroll body {
     });
   }
 
-  /* The depth-0 elements a slide actually shows, in the same order
-     `fitElements` should measure together — one element for "explicit"
-     (the mark itself), every kept depth-0 element for "hr"/"heading", none
-     for "single" (nothing is hidden or scaled). */
   function keptElementsFor(slide) {
     if (detection.rule === "explicit") {
       var markEl = elements[slide.nodeIndexes[0]];
       return markEl ? [markEl] : [];
     }
-    if (detection.rule === "single") { return []; }
     return slide.nodeIndexes
       .filter(function (idx) { return descriptors[idx] && descriptors[idx].depth === 0; })
       .map(function (idx) { return elements[idx]; })
@@ -667,10 +667,56 @@ html.agnes-presenting.agnes-present-scroll body {
 
      Returns whether the rendered union still lies outside the viewport,
      which `show()` turns into scrolling instead of clipping. */
-  function fitElements(elsArray) {
+  function pageScale(width, height) {
+    var padX = Math.max(24, window.innerWidth * 0.06);
+    var padY = Math.max(24, window.innerHeight * 0.08);
+    var grow = Math.min(MAX_SCALE, (window.innerWidth - 2 * padX) / width, (window.innerHeight - 2 * padY) / height);
+    if (grow >= 1) { return grow; }
+    if (width <= window.innerWidth && height <= window.innerHeight) { return 1; }
+    return Math.min(1, window.innerWidth / width, window.innerHeight / height);
+  }
+
+  var BOXED_TAGS = { img: true, svg: true, canvas: true, video: true, iframe: true, table: true, pre: true, input: true, button: true, select: true, textarea: true };
+
+  function contentRect(elsArray) {
+    if (typeof document.createRange !== "function") { return unionRect(elsArray); }
+    var box = { top: Infinity, bottom: -Infinity, left: Infinity, right: -Infinity };
+    var sx = window.scrollX || 0;
+    var sy = window.scrollY || 0;
+    function add(rect) {
+      if (!rect || (rect.width === 0 && rect.height === 0)) { return; }
+      if (rect.top + sy < box.top) { box.top = rect.top + sy; }
+      if (rect.bottom + sy > box.bottom) { box.bottom = rect.bottom + sy; }
+      if (rect.left + sx < box.left) { box.left = rect.left + sx; }
+      if (rect.right + sx > box.right) { box.right = rect.right + sx; }
+    }
+    function walk(node) {
+      if (node.nodeType === 3) {
+        if (!/\S/.test(node.nodeValue || "")) { return; }
+        var range = document.createRange();
+        range.selectNodeContents(node);
+        var rects = range.getClientRects();
+        for (var i = 0; i < rects.length; i++) { add(rects[i]); }
+        return;
+      }
+      if (node.nodeType !== 1 || isChromeNode(node) || SKIP_TAGS[node.tagName.toLowerCase()]) { return; }
+      if (BOXED_TAGS[node.tagName.toLowerCase()]) { add(node.getBoundingClientRect()); return; }
+      for (var k = 0; k < node.childNodes.length; k++) { walk(node.childNodes[k]); }
+    }
+    elsArray.forEach(walk);
+    return box.top === Infinity ? unionRect(elsArray) : box;
+  }
+
+  function contentOverflows(elsArray) {
+    var box = contentRect(elsArray);
+    return box.top < -1 || box.left < -1 ||
+      box.bottom > window.innerHeight + 1 || box.right > window.innerWidth + 1;
+  }
+
+  function fitElements(elsArray, page) {
     restoreFit();
     if (!elsArray.length) { return false; }
-    if (!unionOverflows(elsArray)) { return false; }
+    if (!page && !unionOverflows(elsArray)) { return false; }
     elsArray.forEach(function (el) {
       var entry = { el: el, style: el.getAttribute("style"), cssText: el.style.cssText, overrides: [] };
       fittedTracked.push(entry);
@@ -696,13 +742,13 @@ html.agnes-presenting.agnes-present-scroll body {
       var r = t.el.getBoundingClientRect();
       return { left: r.left + sx, top: r.top + sy };
     });
-    var box = unionRect(elsArray);
+    var box = page ? contentRect(elsArray) : unionRect(elsArray);
     var height = box.bottom - box.top;
     var width = box.right - box.left;
     var availableHeight = window.innerHeight;
     var availableWidth = window.innerWidth;
     if (height <= 0 || width <= 0) { restoreFit(); return false; }
-    var scale = Math.max(MIN_SCALE, Math.min(1, availableHeight / height, availableWidth / width));
+    var scale = Math.max(MIN_SCALE, page ? pageScale(width, height) : Math.min(1, availableHeight / height, availableWidth / width));
     var targetLeft = width * scale > availableWidth ? 0 : (availableWidth - width * scale) / 2;
     var targetTop = height * scale > availableHeight ? 0 : (availableHeight - height * scale) / 2;
     fittedTracked.forEach(function (t, i) {
@@ -710,7 +756,7 @@ html.agnes-presenting.agnes-present-scroll body {
       var ty = targetTop - scale * box.top - (1 - scale) * origins[i].top;
       writeTransform(t, tx, ty, scale);
     });
-    return unionOverflows(elsArray);
+    return page ? contentOverflows(elsArray) : unionOverflows(elsArray);
   }
 
   /* Sets `<html>`'s presentation classes on top of whatever is there right
@@ -769,11 +815,17 @@ html.agnes-presenting.agnes-present-scroll body {
   function refitCurrent() {
     if (!active || !detection) { return; }
     var slide = detection.slides[current];
-    if (detection.rule === "single") { applyHtmlClasses(true); return; }
     /* The scroll class is dropped before measuring, so a scrollbar left by
        the previous fit does not narrow the viewport being fitted to. */
     applyHtmlClasses(false);
-    applyHtmlClasses(fitElements(keptElementsFor(slide)));
+    var kept = keptElementsFor(slide);
+    var box = kept.length ? unionRect(kept) : null;
+    if (detection.rule === "single" && (!box || box.bottom - box.top > window.innerHeight)) {
+      restoreFit();
+      applyHtmlClasses(true);
+      return;
+    }
+    applyHtmlClasses(fitElements(kept, detection.rule !== "explicit"));
   }
 
   function onWindowResize() {
@@ -830,16 +882,19 @@ html.agnes-presenting.agnes-present-scroll body {
     listBtn.setAttribute("aria-haspopup", "true");
     listBtn.setAttribute("aria-expanded", "false");
     listBtn.addEventListener("click", function () { toggleList(); });
+    if (detection.slides.length < 2) { listBtn.hidden = true; }
 
     var spacer = el("span", "agnes-present-spacer", "");
+    fsSpacer = spacer;
 
     fsBtn = el("button", null, "Full screen");
     fsBtn.type = "button";
     fsBtn.addEventListener("click", toggleFullscreen);
-    if (!document.fullscreenEnabled) { fsBtn.hidden = true; }
+    syncFullscreenButton();
 
     var exitBtn = el("button", null, "Exit");
     exitBtn.type = "button";
+    exitBtn.title = "Exit (Esc)";
     exitBtn.addEventListener("click", exit);
 
     chromeEl.appendChild(prevBtn);
@@ -848,7 +903,7 @@ html.agnes-presenting.agnes-present-scroll body {
     chromeEl.appendChild(listBtn);
     chromeEl.appendChild(spacer);
     chromeEl.appendChild(fsBtn);
-    chromeEl.appendChild(exitBtn);
+    if (!parentEntry) { chromeEl.appendChild(exitBtn); }
 
     listEl = el("div", "agnes-present-list");
     listEl.setAttribute("data-agnes-chrome", "");
@@ -879,6 +934,7 @@ html.agnes-presenting.agnes-present-scroll body {
     listEl = null;
     listBtn = null;
     fsBtn = null;
+    fsSpacer = null;
     counterEl = null;
     prevBtn = null;
   }
@@ -933,6 +989,12 @@ html.agnes-presenting.agnes-present-scroll body {
      request is refused, so a reader who exits full screen with Esc/F11
      still has a button to get back in. `onFullscreenChange` keeps its
      label in sync either way. */
+  function syncFullscreenButton() {
+    if (!fsBtn) { return; }
+    fsBtn.hidden = !document.fullscreenEnabled || (hostFull && !document.fullscreenElement);
+    if (fsSpacer) { fsSpacer.hidden = fsBtn.hidden && parentEntry; }
+  }
+
   function toggleFullscreen() {
     if (document.fullscreenElement) {
       document.exitFullscreen();
@@ -1066,6 +1128,7 @@ html.agnes-presenting.agnes-present-scroll body {
   function exit() {
     if (!active) { return; }
     active = false;
+    hostFull = false;
     document.removeEventListener("keydown", onKeydown, true);
     document.removeEventListener("fullscreenchange", onFullscreenChange);
     window.removeEventListener("resize", onWindowResize);
@@ -1113,7 +1176,13 @@ html.agnes-presenting.agnes-present-scroll body {
 
   document.addEventListener("agnes:present", function (ev) {
     var slide = ev && ev.detail && typeof ev.detail.slide === "number" ? ev.detail.slide : undefined;
+    if (!active) { hostFull = !!(ev && ev.detail && ev.detail.full === true); }
     enter(slide);
+  });
+
+  document.addEventListener("agnes:present-screen", function (ev) {
+    hostFull = !!(ev && ev.detail && ev.detail.full === true);
+    syncFullscreenButton();
   });
 
   var HASH_RE = /^#present(?:=(\d+))?$/;

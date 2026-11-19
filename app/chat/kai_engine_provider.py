@@ -2304,6 +2304,7 @@ class KaiEngineHandle:
             # this is the whole plan — what the card shows is what the engine
             # will run. Any other tool has no `plan` at all.
             plan = raw_plan if is_plan_exit else ""
+            command = json.dumps(args, ensure_ascii=False, indent=2) if args else ""
             # No-args tools send "" (not "{}"): the client only renders the
             # command block when there is something to show. indent=2 keeps
             # the block readable even after the 2000-char truncation.
@@ -2314,7 +2315,8 @@ class KaiEngineHandle:
                 # hands it back verbatim.
                 "request_id": tool_call_id,
                 "tool": tool_name,
-                "command": json.dumps(args, ensure_ascii=False, indent=2)[:2000] if args else "",
+                "command": command[: runner.APPROVAL_COMMAND_MAX_CHARS],
+                "command_cut": len(command) > runner.APPROVAL_COMMAND_MAX_CHARS,
                 "reason": _APPROVAL_REASON,
                 "timeout_seconds": self._approval_timeout_seconds,
                 # Literal key, dropped when empty: `tests/test_agent_sse.py`'s
@@ -2327,7 +2329,7 @@ class KaiEngineHandle:
                 # this key before any sink sees the frame.
                 "arguments": args if isinstance(args, dict) else {},
             }
-            for optional in ("plan", "arguments"):
+            for optional in ("command_cut", "plan", "arguments"):
                 if not frame[optional]:
                     del frame[optional]
             self.stdout.feed_frame(frame)

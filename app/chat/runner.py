@@ -1330,6 +1330,9 @@ def plan_too_long_message(length: int) -> str:
     )
 
 
+APPROVAL_COMMAND_MAX_CHARS = 2000
+
+
 def _plan_summary(plan: str) -> str:
     """The one-line preview of a plan, for the card's ``command`` field.
 
@@ -2158,7 +2161,8 @@ class ApprovalGate:
             "type": "approval_request",
             "request_id": request_id,
             "tool": req.tool_name,
-            "command": req.command[:2000],
+            "command": req.command[:APPROVAL_COMMAND_MAX_CHARS],
+            "command_cut": len(req.command) > APPROVAL_COMMAND_MAX_CHARS,
             "reason": req.reason,
             "timeout_seconds": int(self.timeout_seconds),
             # Present only for a plan — clients branch on the FIELD, not on
@@ -2184,7 +2188,7 @@ class ApprovalGate:
             if self._policy_shadowed is not None
             else bool(_AUTO_APPROVAL_SHADOWED_BY),
         }
-        for optional in ("plan", "tool_use_id", "arguments", "shadowed"):
+        for optional in ("command_cut", "plan", "tool_use_id", "arguments", "shadowed"):
             if not frame[optional]:
                 del frame[optional]
         # REGISTER BEFORE EMIT (Devin review round 3). The emitted frame is

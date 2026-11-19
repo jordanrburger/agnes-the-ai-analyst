@@ -315,6 +315,15 @@ def _err(status_code: int, code: str, message: str) -> HTTPException:
     return HTTPException(status_code=status_code, detail={"code": code, "message": message})
 
 
+def _refuse_claude_pin(model: str | None) -> None:
+    from app.api.server_config_ai_providers import claude_model_refusal
+    from app.chat.llm_main import NO_CLAUDE
+
+    reason = claude_model_refusal(model)
+    if reason:
+        raise _err(422, NO_CLAUDE, reason)
+
+
 def _require_avatars_enabled() -> None:
     if not avatars_enabled():
         raise _err(404, "not_found", "Not found")
@@ -1209,6 +1218,7 @@ def create_agent_profile(
     operation_agent_id: str | None = None,
     modes_all: list[str] | None = None,
 ):
+    _refuse_claude_pin(payload.model)
     with _agent_write_transaction():
         return _create_agent_profile(
             payload,
@@ -2224,6 +2234,8 @@ async def update_agent(
     before = _load_agent(agent_id, user, conn, require_owner=True)
 
     supplied = payload.model_dump(exclude_unset=True)
+    if "model" in supplied and supplied["model"] != before.get("model"):
+        _refuse_claude_pin(supplied["model"])
     if "slug" in supplied:
         raise _err(400, "slug_immutable", "slug cannot be changed after creation")
     place_requested = _requested_place(supplied, before, user)
@@ -2679,6 +2691,7 @@ async def duplicate_agent(
     row = _load_agent(agent_id, user, conn, require_owner=False)
     if row.get("is_default"):
         raise _err(400, "default_agent_not_duplicable", "the default agent cannot be duplicated")
+    await run_in_threadpool(_refuse_claude_pin, row.get("model"))
 
     scope = await run_in_threadpool(lambda: agents_repo().get_scope(agent_id))
     knowledge_ids = [str(k) for k in (_decode(row.get("knowledge"), []) or [])]

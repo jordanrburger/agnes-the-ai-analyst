@@ -543,7 +543,7 @@ class HeadUpdate(BaseModel):
 # collection (no artifact_id yet)
 # ---------------------------------------------------------------------------
 ListView = Literal["mine", "shared", "all", "instance"]
-ListSort = Literal["updated", "created", "opens", "title", "relevance"]
+ListSort = Literal["updated", "created", "opens", "title", "relevance", "spaces_first"]
 ORIGIN_PATTERN = r"^[a-z][a-z0-9_]{0,31}$"
 
 
@@ -761,6 +761,8 @@ def list_artifacts(
     scope = pub_access.restricted_principal_scope(user)
     searching = bool(q and q.strip())
     sort = sort or ("relevance" if searching else "updated")
+    if sort == "spaces_first" and not _spaces_on():
+        sort = "updated"
     semantic = semantic_search.applies(q, sort)
     if searching and not semantic and svc.repo.has_stale_index():
         enqueue_index()

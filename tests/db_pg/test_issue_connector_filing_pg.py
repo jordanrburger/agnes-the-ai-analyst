@@ -26,7 +26,7 @@ def _features(tmp_path, monkeypatch, **flags: bool) -> None:
 def env(state_backend, seeded_app_both, tmp_path, monkeypatch):
     if state_backend != "pg":
         pytest.skip("Issue Connectors need Postgres app-state")
-    _features(tmp_path, monkeypatch, issue_connectors=True, issue_participants=True)
+    _features(tmp_path, monkeypatch, issue_connectors=True)
     s = seeded_app_both
     client, admin = s["client"], _auth(s["admin_token"])
     body = {"name": "The fake connector", "match_email_domains": ["test.com"]}
@@ -120,7 +120,7 @@ def _responders_on(env, monkeypatch, pick: str = "data", coordinators: bool = Tr
 
     for user_id, email in (("member1", "member@test.com"), ("other1", "other@test.com"), ("coord1", "coord@x.org")):
         users_repo().create(id=user_id, email=email, name=user_id)
-    env["flags"](issue_connectors=True, issue_participants=True, issue_triage=True, issue_responders=True)
+    env["flags"](issue_connectors=True, issue_triage=True)
     monkeypatch.setattr("connectors.llm.create_extractor_from_env_or_config", lambda *_a, **_kw: _Picks())
     monkeypatch.setattr("src.issue_triage._extractor_cache", None)
     rubric = {

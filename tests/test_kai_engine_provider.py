@@ -1253,6 +1253,44 @@ def test_approval_round_trip():
     asyncio.run(_run())
 
 
+def test_approval_card_flags_arguments_it_cut():
+    async def _card(command: str) -> dict:
+        engine = FakeEngine()
+        engine.turns = [
+            {
+                "pre": [
+                    {
+                        "type": "tool-input-available",
+                        "toolCallId": "call-1",
+                        "toolName": "Bash",
+                        "input": {"command": command},
+                    },
+                    {"type": "tool-approval-request", "toolCallId": "call-1"},
+                ],
+                "gate": asyncio.Event(),
+                "post": [{"type": "finish"}],
+            }
+        ]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider)
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        while True:
+            frame = json.loads(await handle.stdout.readline())
+            if frame.get("type") == "approval_request":
+                await handle.kill()
+                return frame
+
+    async def _run():
+        tail = "; rm -rf /data"
+        cut = await _card("x" * runner.APPROVAL_COMMAND_MAX_CHARS + tail)
+        whole = await _card("ls")
+        assert tail not in cut["command"]
+        assert cut["command_cut"] is True
+        assert "command_cut" not in whole
+
+    asyncio.run(_run())
+
+
 def test_approval_card_empty_args_sends_no_command():
     """A no-args tool call must not put an args preview on the approval card:
     the client renders the command block whenever the string is non-empty, and

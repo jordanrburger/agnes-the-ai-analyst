@@ -1771,6 +1771,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_watch_channel_test",
     "artifact_watch_add",
     "artifact_watch_list",
+    "artifact_watch_update",
     "artifact_watch_remove",
     "artifact_follow_list",
     "artifact_follow_add",
@@ -2258,13 +2259,13 @@ ARTIFACT_TOOL_NAMES: frozenset[str] = frozenset(
 )
 
 RESPONDER_QUEUE_TOOL_NAMES: frozenset[str] = frozenset(
-    {"assigned_issues_list", "resolve_assigned_issue", "assigned_issue_awaiting_reporter", "issue_reassign"}
-)
-
-AWAITING_REPORTER_TOOL_NAMES: frozenset[str] = frozenset({"issue_await_reporter", "assigned_issue_awaiting_reporter"})
-
-PARTICIPANT_TOOL_NAMES: frozenset[str] = frozenset(
-    {"shared_issues_list", "issue_participant_add", "issue_participant_remove"}
+    {
+        "assigned_issues_list",
+        "resolve_assigned_issue",
+        "assigned_issue_awaiting_reporter",
+        "issue_reassign",
+        "issue_mark_duplicate",
+    }
 )
 
 PERSONAL_ARTIFACT_AGENT_TOOL_NAMES: frozenset[str] = frozenset(
@@ -2988,30 +2989,6 @@ def feature_hidden_tool_names() -> frozenset[str]:
     if not responder_queues_on:
         hidden |= RESPONDER_QUEUE_TOOL_NAMES
     try:
-        from src.issue_participants import participants_on
-
-        participants_switch_on = participants_on()
-    except Exception:  # noqa: BLE001
-        participants_switch_on = False
-    if not participants_switch_on:
-        hidden |= PARTICIPANT_TOOL_NAMES
-    try:
-        from src.issue_duplicates import duplicates_on
-
-        duplicates_switch_on = responder_queues_on and duplicates_on()
-    except Exception:  # noqa: BLE001
-        duplicates_switch_on = False
-    if not duplicates_switch_on:
-        hidden.add("issue_mark_duplicate")
-    try:
-        from src.issue_awaiting import awaiting_on
-
-        awaiting_switch_on = awaiting_on()
-    except Exception:  # noqa: BLE001
-        awaiting_switch_on = False
-    if not awaiting_switch_on:
-        hidden |= AWAITING_REPORTER_TOOL_NAMES
-    try:
         from src.issue_answer_hold import answer_first_on
 
         answer_first_switch_on = answer_first_on()
@@ -3486,7 +3463,12 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def collections_search(query: str, k: int = 10, collection_id: str = "", path_prefix: str = "") -> dict:
-        """Hybrid search across your accessible file Collections (RBAC-filtered). Matching is whole word, there is no wildcard, and file names are a fallback, consulted only when no passage explains the question better — so an empty result is a wording miss far more often than an access problem; read the response's ``hint`` before concluding anything from it.
+        """Hybrid search across your accessible file Collections (RBAC-filtered). Search with 2 to 4 distinctive keywords, not a whole sentence: a long sentence can run out of time and return few or no results. Matching is whole word, there is no wildcard, and file names are a fallback, consulted only when no passage explains the question better — so an empty result is a wording miss far more often than an access problem; read the response's ``hint`` before concluding anything from it.
+
+        Search with 2 to 4 distinctive keywords, not a whole sentence. Every extra
+        word adds a pass over the corpus, and on a very large collection a long
+        sentence can run out of time and come back with few or no results; then
+        retry with fewer, more specific words (names, identifiers, rare terms).
 
         Returns ranked chunks with citations (``filename``, ``ordinal``, ``text``,
         ``score``). Optionally restrict to one collection via ``collection_id``.
@@ -3598,7 +3580,7 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def knowledge_search(query: str, k: int = 10) -> dict:
-        """One query across documents, the knowledge base, and the data catalog. Matching is whole word, there is no wildcard, and file names are a fallback, consulted only when no passage explains the question better — so an empty result is a wording miss far more often than an access problem; read the response's ``hint`` before concluding anything from it.
+        """One query across documents, the knowledge base, and the data catalog. Search with 2 to 4 distinctive keywords, not a whole sentence: a long sentence can run out of time and return few or no results. Matching is whole word, there is no wildcard, and file names are a fallback, consulted only when no passage explains the question better — so an empty result is a wording miss far more often than an access problem; read the response's ``hint`` before concluding anything from it.
 
         Fans out server-side over Collections chunks (hybrid lexical+vector),
         corporate-memory knowledge items (fulltext), table catalog cards,
@@ -3623,8 +3605,9 @@ def register_foundation_tools(
         Collections leg of this fan-out is not gated by Stack membership
         either — see ``collections_search``'s note.
 
-        The chunk leg carries the same three surprises as
-        ``collections_search``: matching is whole
+        The chunk leg carries the same surprises as
+        ``collections_search``, including its time limit: send 2 to 4 distinctive
+        keywords, not a whole sentence. Matching is whole
         word, and there is no wildcard. An empty result is not evidence that
         you lack access — it carries ``searched_collections``,
         ``searched_tables`` and a ``hint`` saying which of the two it is;
@@ -11986,7 +11969,7 @@ def register_foundation_tools(
         Moving a report the support tracker holds to a group or ``default``
         withdraws it: support's ticket is closed as withdrawn and nothing more
         is sent to it (``triage.withdraws`` says so before you move it).
-        ``409 withdraw_not_available``: withdraw is off on this instance.
+        ``409 withdraw_not_available``: the report is linked to a ticket but not with the support tracker.
         Moving a report support declined, or one withdrawn, to the support
         tracker sends it to support again (``triage.relinks`` says so before
         you move it, ``relinked_key`` names the released key): support reopens
@@ -12020,7 +12003,7 @@ def register_foundation_tools(
         original as participants, up to 20 (``left_out`` lists who did not, and why). A duplicate the support tracker
         holds is withdrawn from it (``withdrawn_key``). ``409 changed_meanwhile``: read it again and decide again.
         ``409 original_is_duplicate``: mark it a duplicate of that report's original instead.
-        ``409 withdraw_not_available``: the support tracker holds it and withdraw is off.
+        ``409 withdraw_not_available``: it is linked to a ticket but not with the support tracker.
         """
         async with _self_call_client() as c:
             r = await c.post(
@@ -12041,7 +12024,7 @@ def register_foundation_tools(
             limit: Max rows to return.
 
         Mirrors ``GET /api/issues/shared`` and ``agnes issue shared``. Read one with ``get_issue`` and reply
-        with ``issue_comment``, as the reporter does. Needs participants on (``404 not_found`` otherwise).
+        with ``issue_comment``, as the reporter does.
         """
         async with _self_call_client() as c:
             r = await c.get(
@@ -18921,6 +18904,37 @@ def register_foundation_tools(
                 )
             else:
                 r = await c.get(f"{base_url}/api/me/artifact-watches", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, title="Update Artifact Watch")
+    async def artifact_watch_update(
+        artifact_id: str,
+        watch_id: str,
+        events: list[Literal["version", "comment", "read", "expiry"]],
+    ) -> dict:
+        """Change which kinds of change one of your watches delivers, keeping the watch and anything already queued.
+
+        Args:
+            artifact_id: The artifact's id, share id, or reader link.
+            watch_id:       The watch's id (``artifact_watch_list``).
+            events:         Change kinds to deliver from now on — ``version``,
+                             ``comment``, ``read``, ``expiry``. Kinds the watch
+                             already has stay allowed; adding ``read`` or
+                             ``expiry`` needs you to manage the artifact
+                             (owner or Editor).
+
+        Mirrors ``PATCH /api/artifacts/{id}/watches/{watch_id}`` and
+        ``agnes artifact watch update``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        async with _self_call_client() as c:
+            r = await c.patch(
+                f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/watches/{_path_segment(watch_id)}",
+                json={"events": events},
+                headers=headers_fn(),
+                timeout=30,
+            )
             _raise_for_status_with_detail(r)
             return r.json()
 

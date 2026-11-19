@@ -113,7 +113,12 @@ export const ConnectionOfferCard = ({
 
   const action =
     current.kind === 'connect' && current.href && current.redirect ? (
-      <Button size="small" disabled={busy} onClick={() => openConnect(current.href ?? '')}>
+      <Button
+        variant="secondary"
+        size="small"
+        disabled={busy}
+        onClick={() => openConnect(current.href ?? '')}
+      >
         Connect {current.name}
       </Button>
     ) : current.kind === 'connect' && current.href ? (
@@ -121,7 +126,7 @@ export const ConnectionOfferCard = ({
         Add your token
       </AppLink>
     ) : current.kind === 'attach' ? (
-      <Button size="small" disabled={busy} onClick={attach}>
+      <Button variant="secondary" size="small" disabled={busy} onClick={attach}>
         Use in {current.agent_name ?? 'this agent'}
       </Button>
     ) : current.kind === 'ready' && undoable ? (
@@ -129,7 +134,7 @@ export const ConnectionOfferCard = ({
         Undo
       </ButtonInline>
     ) : current.kind === 'request_access' ? (
-      <Button size="small" disabled={busy} onClick={ask}>
+      <Button variant="secondary" size="small" disabled={busy} onClick={ask}>
         Ask an admin for access
       </Button>
     ) : current.kind === 'not_registered' && current.admin && current.href ? (

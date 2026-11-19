@@ -363,7 +363,7 @@ def test_sync_status_unlocked_returns_locked_false():
 
     resp = client.get("/api/sync/status")
     assert resp.status_code == 200
-    assert resp.json() == {"locked": False, "cancel_enabled": False}
+    assert resp.json() == {"locked": False}
 
 
 def test_sync_status_locked_returns_locked_true():
@@ -382,7 +382,7 @@ def test_sync_status_locked_returns_locked_true():
         resp = client.get("/api/sync/status")
         assert resp.status_code == 200
         body = resp.json()
-        assert body == {"locked": True, "cancel_enabled": False}
+        assert body == {"locked": True}
     finally:
         sync_module._sync_lock.release()
 
@@ -424,7 +424,7 @@ def test_sync_status_trigger_hold_window_reports_locked_after_trigger():
         client = TestClient(app)
         resp = client.get("/api/sync/status")
         assert resp.status_code == 200
-        assert resp.json() == {"locked": True, "cancel_enabled": False}, (
+        assert resp.json() == {"locked": True}, (
             "trigger-hold window not honored — auto-upgrade defer probe would race the worker's job claim"
         )
     finally:
@@ -450,6 +450,6 @@ def test_sync_status_trigger_hold_window_expires():
         app.include_router(sync_module.router)
         client = TestClient(app)
         resp = client.get("/api/sync/status")
-        assert resp.json() == {"locked": False, "cancel_enabled": False}
+        assert resp.json() == {"locked": False}
     finally:
         sync_module._recent_trigger_at = 0.0

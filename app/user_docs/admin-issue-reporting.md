@@ -51,12 +51,11 @@ admins, or through triage to your teams and coordinators.
 | Where | Who | What it shows |
 | --- | --- | --- |
 | [My reports](/me/issues) | everyone | Your own reports. [**Shared with me**](/me/issues?scope=shared): reports you were added to. [**Assigned to my teams**](/me/issues?scope=assigned): the reports your team holds, or the coordinators if you are one. |
-| [Inbox](/inbox) | everyone | Notifications about reports you filed or were added to, including replies and resolves from the team that answers it here, and a Needs you item when one waits for your reply. A team member gets a Needs you item for each report assigned to their team, except their own report when someone else can take it, and another when its reporter replies, with that turned on below. |
+| [Inbox](/inbox) | everyone | Notifications about reports you filed or were added to, including replies and resolves from the team that answers it here, and a Needs you item when one waits for your reply. A team member gets a Needs you item for each report assigned to their team, except their own report when someone else can take it, and another when its reporter replies. |
 | [Issue reports](/admin/issues) | admins | Every report, its conversation, its status and who holds it. |
 | [Issue triage](/admin/issues/triage), opened from [Issue reports](/admin/issues) | admins | How each team is doing, and every move between teams. |
 
-**Shared with me** needs participants on, and **Assigned to my teams** needs
-triage and team queues on (see [Decisions](#decisions)).
+**Assigned to my teams** needs triage on (see [Decisions](#decisions)).
 
 [Issue triage](/admin/issues/triage) shows how many open reports each team holds and how long the
 oldest has waited, the reports still waiting for triage, and how often triage
@@ -68,8 +67,10 @@ and when.
 
 A reply from the support team lands in the report's conversation, on
 [My reports](/me/issues) for the reporter and on
-[Issue reports](/admin/issues) for admins. With withdrawing on, coordinators
-also see the reports the support team holds, under
+[Issue reports](/admin/issues) for admins. An instance the support team's
+tracker cannot reach pulls their replies every few minutes once your operator
+sets it to pull; the **Support mirror** card shows the last pull and its error. Coordinators also see the
+reports the support team holds, under
 [**Assigned to my teams**](/me/issues?scope=assigned), and can reply to them.
 
 ## Reports the support team holds
@@ -99,32 +100,8 @@ which you want off, if any.
 
 | Decision | Setting | While off | Needs |
 | --- | --- | --- | --- |
-| **Triage**: send reports to your own teams first | **Triage issue reports before the support tracker** (`issue_triage`), and a rubric | Every report goes to the support team, or stays with your admins without one. | Coordinators with at least one person, a description of each team, and one AI call per report on your instance's AI key. |
-| **Team queues**: teams answer their reports without being admins | **Responder queues for issue reports** (`issue_responders`) | Only admins answer other people's reports. | Triage |
-| **Replies in Needs you**: tell a team when the reporter replies | **Tell responder groups when a reporter replies** (`issue_responder_reply_items`) | A team sees a reply only when it opens the report. | Team queues |
-| **Participants**: add colleagues to a report | **Participants on issue reports** (`issue_participants`) | Only the reporter, the team holding it and admins see a report. | With the support team: their side must take participants first, which your operator knows. |
-| **Duplicates**: mark a report a duplicate of another | **Mark issue reports as duplicates** (`issue_duplicates`) | Duplicates are resolved by hand. | Triage, team queues and participants |
-| **Quiet admin queue**: leave reports the support team holds out of the admins' Needs you | **Leave reports sent to the support tracker out of Needs you** (`admin_queue_skips_linked_reports`) | Admins get a Needs you item for every open report, including the ones the support team holds. | The support team |
-| **Waiting on reporter**: mark a report as waiting on its reporter | **Mark issue reports as waiting on the reporter** (`issue_awaiting_reporter`) | Only the support team sets a report to waiting. | For teams: team queues |
+| **Triage**: send reports to your own teams first, who answer them without being admins, get a Needs you item when the reporter replies and mark duplicates | **Triage issue reports before the support tracker** (`issue_triage`), and a rubric | Every report goes to the support team, or stays with your admins without one, and only admins answer other people's reports. | Coordinators with at least one person, a description of each team, and one AI call per report on your instance's AI key. |
 | **Failure reports**: file a report on its own when the same error or tool keeps failing | **File recurring tool failures as issue reports** (`session_analysis_failure_issues`), under [Knowledge & memory › Advanced › Session analysis](/admin/server-config/knowledge#setting-session-analysis-failure-issues-enabled) | Only people file reports. | Session analysis on |
-
-With the support team, your operator also turns on four more switches once
-the support team's side handles them; they are not a decision for you:
-
-- **Withdraw issue reports from the support tracker** (`issue_withdraw`):
-  coordinators and admins can take a report back from the support team.
-  Coordinators also see and reply to the reports the support team holds, and
-  marking a report a duplicate while the support team holds it needs this.
-- **Send released issue reports back to the support tracker**
-  (`issue_relink`): they can send it to the support team again.
-- **Open a follow-up ticket on a reply to a closed report**
-  (`issue_reply_follow_up`): a reporter can reply after the support team
-  closed a report for good.
-- **Pull changes from the support tracker** (`support_pull_inbound`): for an
-  instance the support team's tracker cannot reach, such as one only open
-  through your VPN, {{ brand }} pulls the support team's replies and status
-  changes every few minutes instead of waiting for them. The **Support
-  mirror** card then shows when it last pulled them and the last error.
 
 **Failure reports.** {{ brand }} files a report from
 `system:session-analysis` when the same one of {{ brand }}'s own errors (an
@@ -142,8 +119,8 @@ and never to the support team while super admin mode is on.
 
 ## Duplicates and participants
 
-An admin or the team holding a report can mark it a duplicate of an open
-report that is not itself a duplicate, if they may also add people to that
+With triage on, an admin or the team holding a report can mark it a duplicate
+of an open report that is not itself a duplicate, if they may also add people to that
 original: as its reporter, its team or an admin. A report with duplicates of its own can't be
 marked one.
 
@@ -272,8 +249,7 @@ Your operator does the setup. You tell them:
 2. **Your coordinators:** a group name and the people in it.
 3. **Your teams:** for each, a name, its people, and what it takes and does
    not take.
-4. **Any decision above you want off.** Otherwise all are on except failure
-   reports, which is your call.
+4. **Whether you want triage and failure reports.**
 
 Your operator then creates the groups, writes the rubric, turns the settings on
 in the right order and checks the first reports with you. Groups are explained

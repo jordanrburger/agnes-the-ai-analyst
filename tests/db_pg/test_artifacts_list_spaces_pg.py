@@ -47,6 +47,19 @@ def test_is_space_keeps_or_drops_spaces(spaces_world):
     assert ids["loose"] in _ids(rows)
 
 
+def test_spaces_first_orders_visible_spaces_before_paging(spaces_world):
+    repo, spaces, ids = spaces_world
+    hidden = _art(repo, "u2", "Private space", audience="shared")
+    spaces.enable(hidden["id"], "u2")
+
+    for offset, expected in enumerate(("policies", "handbook", "loose")):
+        rows, total = repo.list_view(
+            "u1", group_ids=[], include_everyone=True, sort="spaces_first", limit=1, offset=offset
+        )
+        assert [row["id"] for row in rows] == [ids[expected]]
+        assert total == 5
+
+
 def test_facets_count_the_same_rows_as_the_space_filter(spaces_world):
     repo, _spaces, ids = spaces_world
     facets = _facets(repo, space=ids["handbook"])

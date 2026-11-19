@@ -10929,6 +10929,18 @@
       },
       "AiProviderRow": {
         "properties": {
+          "formats": {
+            "default": [],
+            "items": {
+              "enum": [
+                "openai",
+                "anthropic"
+              ],
+              "type": "string"
+            },
+            "title": "Formats",
+            "type": "array"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -32523,7 +32535,7 @@
                 "type": "null"
               }
             ],
-            "description": "Estimate of the next scheduled check sweep; null when no artifact uses the query, because an unused query is not checked automatically.",
+            "description": "Estimate of the next scheduled check sweep; null when no artifact uses the query and it has no inputs, because such a query is not checked automatically.",
             "title": "Next Sweep At"
           },
           "reason": {
@@ -36436,6 +36448,17 @@
             "default": false,
             "title": "Follows Main",
             "type": "boolean"
+          },
+          "gateway_provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gateway Provider"
           },
           "llm_provider": {
             "title": "Llm Provider",
@@ -48262,6 +48285,7 @@
         "type": "object"
       },
       "CreateTelemetryTokenRequest": {
+        "additionalProperties": false,
         "properties": {
           "device": {
             "maxLength": 60,
@@ -48603,6 +48627,11 @@
       },
       "CreateUserRequest": {
         "properties": {
+          "confirm_outside_domain": {
+            "default": false,
+            "title": "Confirm Outside Domain",
+            "type": "boolean"
+          },
           "email": {
             "maxLength": 320,
             "minLength": 1,
@@ -55901,6 +55930,30 @@
               }
             ],
             "title": "Origin Ref"
+          },
+          "passed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passed At"
+          },
+          "passed_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The curator who asked the domain's Decision Owners to decide this, with their reason in `context`; such requests list first for the Decision Owners while business-owner routing is on.",
+            "title": "Passed By"
           },
           "pending_decision_id": {
             "anyOf": [
@@ -78791,7 +78844,7 @@
       },
       "IssueDetail": {
         "additionalProperties": true,
-        "description": "One report and its comment thread, as ``GET /api/issues/{id}`` returns it.\n\n``participants`` is set while participants are on; ``participant_history`` (every add and removal) only for\nthe report's responders and admins.",
+        "description": "One report and its comment thread, as ``GET /api/issues/{id}`` returns it.\n\n``participant_history`` (every add and removal) is set only for the report's responders and admins.",
         "properties": {
           "answer_hold": {
             "anyOf": [
@@ -78817,7 +78870,7 @@
                 "type": "null"
               }
             ],
-            "description": "What the caller can do now with the report waiting on its reporter: `mark` an open report, `undo` one that waits. Null when neither: not staff, the switch is off, the support tracker holds it, or it is resolved.",
+            "description": "What the caller can do now with the report waiting on its reporter: `mark` an open report, `undo` one that waits. Null when neither: not staff, the support tracker holds it, or it is resolved.",
             "title": "Awaiting Reporter"
           },
           "body": {
@@ -79772,17 +79825,6 @@
             ],
             "title": "Responder Queue"
           },
-          "shared_with_me": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Shared With Me"
-          },
           "truncated": {
             "anyOf": [
               {
@@ -80449,17 +80491,6 @@
               }
             ],
             "title": "Responder Queue"
-          },
-          "shared_with_me": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Shared With Me"
           },
           "truncated": {
             "anyOf": [
@@ -86257,6 +86288,34 @@
         "title": "LookLock",
         "type": "object"
       },
+      "MCPCatalogEndpointParam": {
+        "properties": {
+          "help": {
+            "title": "Help",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "placeholder": {
+            "title": "Placeholder",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "placeholder",
+          "help"
+        ],
+        "title": "MCPCatalogEndpointParam",
+        "type": "object"
+      },
       "MCPCatalogEntryResponse": {
         "description": "One catalog entry (``src/mcp_catalog_data.json``) merged with live\nconnection state \u2014 the shape ``GET /mcp-catalog`` returns per entry.",
         "properties": {
@@ -86305,6 +86364,14 @@
           "endpoint": {
             "title": "Endpoint",
             "type": "string"
+          },
+          "endpoint_params": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/MCPCatalogEndpointParam"
+            },
+            "title": "Endpoint Params",
+            "type": "array"
           },
           "has_icon": {
             "title": "Has Icon",
@@ -92409,6 +92476,54 @@
         "title": "MemoryOverviewResponse",
         "type": "object"
       },
+      "MemoryPassedToOwnersIn": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "description": "Why the Decision Owners should decide it.",
+            "maxLength": 280,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "MemoryPassedToOwnersIn",
+        "type": "object"
+      },
+      "MemoryPassedToOwnersOut": {
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "by": {
+            "description": "The curator who passed it on.",
+            "title": "By",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why the Decision Owners should decide it.",
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "by",
+          "reason"
+        ],
+        "title": "MemoryPassedToOwnersOut",
+        "type": "object"
+      },
       "MemoryPromotion": {
         "properties": {
           "mark": {
@@ -93125,6 +93240,17 @@
             "description": "The statement as first proposed, kept once a reviewer has changed it (by editing it or by approving with a different one). Returned only by the detail answers an admin reads: never in a list, to a curator or metric owner, or in the approved item. Deleted when the editor discards it.",
             "title": "Original Statement"
           },
+          "passed_to_owners": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryPassedToOwnersOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set once a curator asked the Decision Owners of the proposal's domains to decide it, with their reason. A Decision Owner of every one of its domains may then approve or reject it, and it is never approved automatically. Only while business-owner routing (`memory_business_owner_routing`) is on."
+          },
           "policy_decision": {
             "anyOf": [
               {
@@ -93614,6 +93740,17 @@
             ],
             "description": "The statement as first proposed, kept once a reviewer has changed it (by editing it or by approving with a different one). Returned only by the detail answers an admin reads: never in a list, to a curator or metric owner, or in the approved item. Deleted when the editor discards it.",
             "title": "Original Statement"
+          },
+          "passed_to_owners": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryPassedToOwnersOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set once a curator asked the Decision Owners of the proposal's domains to decide it, with their reason. A Decision Owner of every one of its domains may then approve or reject it, and it is never approved automatically. Only while business-owner routing (`memory_business_owner_routing`) is on."
           },
           "policy_decision": {
             "anyOf": [
@@ -94105,6 +94242,17 @@
       },
       "MemoryReviewPageData": {
         "properties": {
+          "business_owner_routing": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Business Owner Routing"
+          },
           "curated_domain_ids": {
             "anyOf": [
               {
@@ -94144,6 +94292,17 @@
               }
             ],
             "title": "Data Requests"
+          },
+          "decision_owner": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Owner"
           },
           "metric_notes": {
             "anyOf": [
@@ -105456,6 +105615,112 @@
         "title": "OwnerBody",
         "type": "object"
       },
+      "OwnerDigestItemOut": {
+        "properties": {
+          "item_id": {
+            "title": "Item Id",
+            "type": "string"
+          },
+          "kind": {
+            "description": "An open knowledge question you were asked, a memory proposal you may decide, or a Decision Request for a domain you hold decision rights on.",
+            "enum": [
+              "question",
+              "proposal",
+              "decision_request"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "passed_on": {
+            "description": "A curator asked the Decision Owners to decide it.",
+            "title": "Passed On",
+            "type": "boolean"
+          },
+          "people": {
+            "description": "How many people asked or support it.",
+            "title": "People",
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The curator's reason, when passed on.",
+            "title": "Reason"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When it was first asked or proposed.",
+            "title": "Since"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "description": "Where to open it.",
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "item_id",
+          "title",
+          "people",
+          "url",
+          "passed_on"
+        ],
+        "title": "OwnerDigestItemOut",
+        "type": "object"
+      },
+      "OwnerDigestOut": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/OwnerDigestItemOut"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "default": false,
+            "description": "Always false: the whole list is returned.",
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Always null: the whole list is returned.",
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "OwnerDigestOut",
+        "type": "object"
+      },
       "OwnerOption": {
         "properties": {
           "display_name": {
@@ -113853,6 +114118,12 @@
             ],
             "title": "Asked At"
           },
+          "can_ask_decision_owners": {
+            "default": false,
+            "description": "Whether you may ask the Decision Owners of the question's domain to decide it (`POST /api/memory/question-asks/{ask_id}/decision-owners`): you curate its domain, the ask waits for you, and business-owner routing and company decisions are on.",
+            "title": "Can Ask Decision Owners",
+            "type": "boolean"
+          },
           "distinct_users": {
             "anyOf": [
               {
@@ -113880,7 +114151,8 @@
                   "answered",
                   "not_me",
                   "dismissed",
-                  "expired"
+                  "expired",
+                  "escalated"
                 ],
                 "type": "string"
               },
@@ -113888,7 +114160,7 @@
                 "type": "null"
               }
             ],
-            "description": "Empty while the ask waits for you.",
+            "description": "Empty while the ask waits for you. `escalated` when you asked the domain's Decision Owners to decide it.",
             "title": "Outcome"
           },
           "outcome_at": {
@@ -113915,7 +114187,7 @@
                 "type": "null"
               }
             ],
-            "description": "Why you were asked: `metric_owner`, `teacher` (you taught or corrected the assistant on the same Conversation Topic), `curator` or `admin`.",
+            "description": "Why you were asked: `metric_owner`, `teacher` (you taught or corrected the assistant on the same Conversation Topic), `curator`, `decision_owner` (you hold the decision rights of its domain) or `admin`.",
             "title": "Reason"
           },
           "subject": {
@@ -113932,6 +114204,134 @@
           "outcome_at"
         ],
         "title": "QuestionAskOut",
+        "type": "object"
+      },
+      "QuestionAskPassOnIn": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "description": "Why the Decision Owners should decide it.",
+            "maxLength": 280,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "QuestionAskPassOnIn",
+        "type": "object"
+      },
+      "QuestionAskPassedOut": {
+        "properties": {
+          "ask_id": {
+            "title": "Ask Id",
+            "type": "string"
+          },
+          "asked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asked At"
+          },
+          "can_ask_decision_owners": {
+            "default": false,
+            "description": "Whether you may ask the Decision Owners of the question's domain to decide it (`POST /api/memory/question-asks/{ask_id}/decision-owners`): you curate its domain, the ask waits for you, and business-owner routing and company decisions are on.",
+            "title": "Can Ask Decision Owners",
+            "type": "boolean"
+          },
+          "decision_request_id": {
+            "description": "The Decision Request the domain's Decision Owners decide.",
+            "title": "Decision Request Id",
+            "type": "string"
+          },
+          "distinct_users": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How many people asked the question; empty once settled.",
+            "title": "Distinct Users"
+          },
+          "lookalikes": {
+            "description": "Other open questions worded alike. Name the ones that are the same question in `merge_question_ids` when you answer and they are merged first, so one answer closes them all.",
+            "items": {
+              "$ref": "#/components/schemas/QuestionAskLookalikeOut"
+            },
+            "title": "Lookalikes",
+            "type": "array"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "enum": [
+                  "answered",
+                  "not_me",
+                  "dismissed",
+                  "expired",
+                  "escalated"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Empty while the ask waits for you. `escalated` when you asked the domain's Decision Owners to decide it.",
+            "title": "Outcome"
+          },
+          "outcome_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome At"
+          },
+          "question_id": {
+            "title": "Question Id",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why you were asked: `metric_owner`, `teacher` (you taught or corrected the assistant on the same Conversation Topic), `curator`, `decision_owner` (you hold the decision rights of its domain) or `admin`.",
+            "title": "Reason"
+          },
+          "subject": {
+            "description": "The question as people asked it.",
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ask_id",
+          "question_id",
+          "subject",
+          "asked_at",
+          "outcome_at",
+          "decision_request_id"
+        ],
+        "title": "QuestionAskPassedOut",
         "type": "object"
       },
       "QuestionAsksHealthOut": {
@@ -113952,6 +114352,12 @@
             "default": 0,
             "description": "Inbox asks dismissed in the last 7 days.",
             "title": "Dismissed",
+            "type": "integer"
+          },
+          "escalated": {
+            "default": 0,
+            "description": "Inbox asks a curator passed to the domain's Decision Owners as a Decision Request in the last 7 days, while `memory_business_owner_routing` is on.",
+            "title": "Escalated",
             "type": "integer"
           },
           "expired": {
@@ -146812,11 +147218,6 @@
       "SyncStatusResponse": {
         "description": "Whether a sync is currently in flight on this app process.",
         "properties": {
-          "cancel_enabled": {
-            "default": false,
-            "title": "Cancel Enabled",
-            "type": "boolean"
-          },
           "locked": {
             "title": "Locked",
             "type": "boolean"
@@ -161907,6 +162308,30 @@
         "title": "WatchSurfaces",
         "type": "object"
       },
+      "WatchUpdate": {
+        "properties": {
+          "events": {
+            "description": "Change kinds to deliver from now on \u2014 version, comment, read, expiry. Kinds the watch already has stay allowed; adding read or expiry needs you to manage the artifact (owner or Editor).",
+            "items": {
+              "enum": [
+                "version",
+                "comment",
+                "read",
+                "expiry"
+              ],
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Events",
+            "type": "array"
+          }
+        },
+        "required": [
+          "events"
+        ],
+        "title": "WatchUpdate",
+        "type": "object"
+      },
       "WebJourneySampleIn": {
         "additionalProperties": false,
         "properties": {
@@ -170288,7 +170713,7 @@
     },
     "/api/admin/ai/chat-gateway/key": {
       "delete": {
-        "description": "Remove the chat gateway's key. Chat on the gateway fails until a key is set again; it never falls back to\nanother key. Only while the chat_llm_gateway switch is on.",
+        "description": "Remove the chat gateway's key. Chat on the gateway fails until a key is set again; it never falls back to\nanother key.",
         "operationId": "remove_chat_gateway_key_api_admin_ai_chat_gateway_key_delete",
         "parameters": [
           {
@@ -170335,7 +170760,7 @@
         ]
       },
       "get": {
-        "description": "Whether chat's LLM gateway (`chat.llm.provider: gateway`) has its key saved, and whether the configuration\nuses the gateway. Only while the chat_llm_gateway switch is on.",
+        "description": "Whether chat's LLM gateway (`chat.llm.provider: gateway`) has its key saved, and whether the configuration\nuses the gateway.",
         "operationId": "chat_gateway_key_status_api_admin_ai_chat_gateway_key_get",
         "parameters": [
           {
@@ -170389,7 +170814,7 @@
         ]
       },
       "put": {
-        "description": "Store the key chat sends to its LLM gateway. Chat uses it on its next call, and no other AI provider ever\ndoes. Only while the chat_llm_gateway switch is on.",
+        "description": "Store the key chat sends to its LLM gateway. Chat uses it on its next call, and no other AI provider ever\ndoes.",
         "operationId": "set_chat_gateway_key_api_admin_ai_chat_gateway_key_put",
         "parameters": [
           {
@@ -181861,7 +182286,7 @@
     },
     "/api/admin/issues/{issue_id}/awaiting-reporter": {
       "post": {
-        "description": "Mark an open report as waiting on its reporter, or take that back (admin only).\n\nThe reporter and the participants are notified when it is marked, not when it is taken back. A reply from the\nreporter or a participant returns it to open. `409 externally_managed` for a report the support tracker holds\n(the tracker sets its status), `409 report_resolved`, `409 already_awaiting`, `409 not_awaiting`. Needs the\nswitch on (`404 not_found`).",
+        "description": "Mark an open report as waiting on its reporter, or take that back (admin only).\n\nThe reporter and the participants are notified when it is marked, not when it is taken back. A reply from the\nreporter or a participant returns it to open. `409 externally_managed` for a report the support tracker holds\n(the tracker sets its status), `409 report_resolved`, `409 already_awaiting`, `409 not_awaiting`.",
         "operationId": "mark_awaiting_reporter_api_admin_issues__issue_id__awaiting_reporter_post",
         "parameters": [
           {
@@ -214507,7 +214932,8 @@
                     "created",
                     "opens",
                     "title",
-                    "relevance"
+                    "relevance",
+                    "spaces_first"
                   ],
                   "type": "string"
                 },
@@ -226481,6 +226907,88 @@
         "tags": [
           "artifacts"
         ]
+      },
+      "patch": {
+        "description": "Change which kinds of change one of your watches delivers. The watch\nkeeps its id and anything already queued for its channel's next digest.\nKinds the watch already has stay allowed; a kind it gains passes the same\ncheck as a new watch (read and expiry only while you can manage the\nartifact).",
+        "operationId": "update_watch_api_artifacts__artifact_id__watches__watch_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "watch_id",
+            "required": true,
+            "schema": {
+              "title": "Watch Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WatchUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactWatch"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Watch",
+        "tags": [
+          "artifacts"
+        ]
       }
     },
     "/api/artifacts/{artifact_id}/webhooks": {
@@ -229004,7 +229512,7 @@
     },
     "/api/certified-queries/{query_id}/certification": {
       "put": {
-        "description": "Certify a query against a reference result (owner or admin).\n\nThe query is run as its assigned owner with `reference_params` and compared with\n`expected_result` under `tolerance`. A mismatch answers 422 `reference_mismatch` with a\nbounded diff, a run that fails answers 422 `reference_execution_failed`, and 409\n`definition_changed` means the definition or the owner moved since the review.",
+        "description": "Certify a query against a reference result (owner or admin).\n\nThe query is run as its assigned owner with `reference_params` and compared with\n`expected_result` under `tolerance`. A mismatch answers 422 `reference_mismatch` with a\nbounded diff, a run that fails answers 422 `reference_execution_failed`, and 409\n`definition_changed` means the definition or the owner moved since the review.\nA query with inputs first calls each input's tool as the owner, with the owner's own\nsign-in; an input that fails or returns only part of its rows answers 422 with an\n`input_*` code, the `input` name, `fetch_kind` and `fetch_reason`.",
         "operationId": "certify_certified_query_api_certified_queries__query_id__certification_put",
         "parameters": [
           {
@@ -242944,7 +243452,7 @@
     },
     "/api/graph/aggregate": {
       "post": {
-        "description": "An exact number over what the caller can read, with the counts of what\nwas left out and a page of the rows behind it. Same posture as\n:func:`facts_edges`: any authenticated caller, all of the gate in SQL\nbefore any arithmetic. Answers ``404`` while ``graph.exact_answers`` is\noff, ``409`` while the SharePoint read model is ``document``, ``429`` with\nno queue past ``graph.aggregate_max_concurrent``, and ``504`` with no\npartial total when the read can't finish in time.",
+        "description": "An exact number over what the caller can read, with the counts of what\nwas left out and a page of the rows behind it. Same posture as\n:func:`facts_edges`: any authenticated caller, all of the gate in SQL\nbefore any arithmetic. Answers ``404`` while ``graph.exact_answers`` is\noff, ``409`` while the SharePoint read model is ``document`` unless\n``graph.exact_answers_document_mode`` is on and the visibility mode is\n``any_evidence``, ``429`` with\nno queue past ``graph.aggregate_max_concurrent``, and ``504`` with no\npartial total when the read can't finish in time.",
         "operationId": "facts_aggregate_api_graph_aggregate_post",
         "parameters": [
           {
@@ -245037,7 +245545,7 @@
     },
     "/api/issues/shared": {
       "get": {
-        "description": "The reports the caller takes part in as a participant, newest activity first.\n\nSomeone else filed them and added the caller, or a responder or an admin did. Needs participants on\n(`404 not_found` otherwise). Restricted reports are filtered by the caller's rights, as on the admin queue.",
+        "description": "The reports the caller takes part in as a participant, newest activity first.\n\nSomeone else filed them and added the caller, or a responder or an admin did. Restricted reports are\nfiltered by the caller's rights, as on the admin queue.",
         "operationId": "list_shared_issues_api_issues_shared_get",
         "parameters": [
           {
@@ -245256,7 +245764,7 @@
     },
     "/api/issues/{issue_id}/awaiting-reporter": {
       "post": {
-        "description": "Mark a report assigned to a responder group the caller is in as waiting on its reporter, or take that back.\n\nThe admin route with the responder grant and the same refusals. `version` is the `triage.version` the caller\nread: a report that moved since answers `409 changed_meanwhile`. Needs the switch and responder queues on\n(`404 not_found`); `404 issue_not_found` for a report the caller does not respond to.",
+        "description": "Mark a report assigned to a responder group the caller is in as waiting on its reporter, or take that back.\n\nThe admin route with the responder grant and the same refusals. `version` is the `triage.version` the caller\nread: a report that moved since answers `409 changed_meanwhile`. Needs responder queues on\n(`404 not_found`); `404 issue_not_found` for a report the caller does not respond to.",
         "operationId": "mark_assigned_awaiting_reporter_api_issues__issue_id__awaiting_reporter_post",
         "parameters": [
           {
@@ -245331,7 +245839,7 @@
     },
     "/api/issues/{issue_id}/comments": {
       "post": {
-        "description": "Add a public comment \u2014 the reporter or a participant follows up, or an admin or responder replies.\n\n``author_kind`` is derived here and never taken from the caller: ``reporter`` when the author filed the\nreport, ``admin`` for an admin or a responder of the report, ``participant`` for someone who takes part\nin it. All three reach the support tracker; ``support`` is written only by the inbound push.\n\n``409 replies_closed`` once the support tracker has closed the report:\nneither the reporter nor an admin can reply on it any more.",
+        "description": "Add a public comment \u2014 the reporter or a participant follows up, or an admin or responder replies.\n\n``author_kind`` is derived here and never taken from the caller: ``reporter`` when the author filed the\nreport, ``admin`` for an admin or a responder of the report, ``participant`` for someone who takes part\nin it. All three reach the support tracker; ``support`` is written only by the inbound push.\n\n``409 replies_closed`` when the support tracker closed replies without naming a ticket.\nA reply on a closed ticket is stored and moves the report to a follow-up ticket.",
         "operationId": "add_comment_api_issues__issue_id__comments_post",
         "parameters": [
           {
@@ -245406,7 +245914,7 @@
     },
     "/api/issues/{issue_id}/comments/{comment_id}/uploads": {
       "post": {
-        "description": "Attach one file to a comment that already exists.\n\n**A raw-body POST with an explicit content type, NOT a\n``multipart/form-data`` form post, and that is what stands in for a CSRF\ntoken.** A cross-origin HTML form can only produce a *simple* request:\nits ``Content-Type`` is one of ``application/x-www-form-urlencoded``,\n``multipart/form-data`` or ``text/plain``, and it cannot send a raw\nbinary body at all. Requiring ``application/octet-stream`` therefore puts\nthis request outside what a form can forge \u2014 the browser preflights it,\nand a cross-origin preflight this app does not answer never reaches the\nhandler. It is the same reason ``put_screenshot`` needs no token, written\ndown here because it is the whole justification and none of it is visible\nin the code.\n\nThe content type is FIXED rather than \"the file's own type\" for one\nconcrete reason: ``text/plain`` IS form-encodable, so accepting the\nbrowser's declared type would hand a plain-text log upload the exact\nshape the paragraph above rules out. The file's real type travels as the\n``media_type`` query parameter, where it is data rather than a transport\ninstruction, and the filename travels the same way.\n\n**RBAC: whoever may comment on a report may attach to that comment** \u2014\n``_owned_or_admin``, the same gate ``add_comment`` applies, and NOT\n``put_screenshot``'s owner-only rule. That rule does not generalise: a\nscreenshot of the page the reporter saw is a claim about their session\nand an admin cannot make it on their behalf, while a file chosen from a\npicker carries no such claim. The admin comment gate widened on\n2026-09-22 (``_deliver_comment`` now refuses only ``support``), so an\nadmin's words already travel under their own name; a file is not a\ndifferent question from the words it accompanies.\n\n**The comment must be one the CALLER wrote**, which is narrower than the\ngate and follows from the same sentence: a comment's ``author_kind`` is\nwhat says whose its files are, so putting a file on somebody else's\ncomment would attribute it to them. Nothing legitimate does it \u2014 a client\nuploads onto the comment it has just been handed a 201 for \u2014 and the\nanswer is 404 rather than 403, like every other ownership refusal here.\n\n``409 replies_closed`` once the support tracker has closed the report,\nthe same refusal ``add_comment`` gives.",
+        "description": "Attach one file to a comment that already exists.\n\n**A raw-body POST with an explicit content type, NOT a\n``multipart/form-data`` form post, and that is what stands in for a CSRF\ntoken.** A cross-origin HTML form can only produce a *simple* request:\nits ``Content-Type`` is one of ``application/x-www-form-urlencoded``,\n``multipart/form-data`` or ``text/plain``, and it cannot send a raw\nbinary body at all. Requiring ``application/octet-stream`` therefore puts\nthis request outside what a form can forge \u2014 the browser preflights it,\nand a cross-origin preflight this app does not answer never reaches the\nhandler. It is the same reason ``put_screenshot`` needs no token, written\ndown here because it is the whole justification and none of it is visible\nin the code.\n\nThe content type is FIXED rather than \"the file's own type\" for one\nconcrete reason: ``text/plain`` IS form-encodable, so accepting the\nbrowser's declared type would hand a plain-text log upload the exact\nshape the paragraph above rules out. The file's real type travels as the\n``media_type`` query parameter, where it is data rather than a transport\ninstruction, and the filename travels the same way.\n\n**RBAC: whoever may comment on a report may attach to that comment** \u2014\n``_owned_or_admin``, the same gate ``add_comment`` applies, and NOT\n``put_screenshot``'s owner-only rule. That rule does not generalise: a\nscreenshot of the page the reporter saw is a claim about their session\nand an admin cannot make it on their behalf, while a file chosen from a\npicker carries no such claim. The admin comment gate widened on\n2026-09-22 (``_deliver_comment`` now refuses only ``support``), so an\nadmin's words already travel under their own name; a file is not a\ndifferent question from the words it accompanies.\n\n**The comment must be one the CALLER wrote**, which is narrower than the\ngate and follows from the same sentence: a comment's ``author_kind`` is\nwhat says whose its files are, so putting a file on somebody else's\ncomment would attribute it to them. Nothing legitimate does it \u2014 a client\nuploads onto the comment it has just been handed a 201 for \u2014 and the\nanswer is 404 rather than 403, like every other ownership refusal here.\n\n``409 replies_closed`` when the support tracker closed replies without naming a ticket,\nthe same refusal ``add_comment`` gives.",
         "operationId": "post_comment_upload_api_issues__issue_id__comments__comment_id__uploads_post",
         "parameters": [
           {
@@ -245503,7 +246011,7 @@
     },
     "/api/issues/{issue_id}/duplicate": {
       "post": {
-        "description": "Mark a report a duplicate of another, the original, with a reason, on the record.\n\nA member of the responder group that has the report, or an admin, who can also see the original. `version` is\nthe `triage.version` the caller read (`409 changed_meanwhile` when it moved since). In one transaction the\nduplicate is resolved here (its reporter reads \"Tracked in #N\", and replies on it answer `409 marked_duplicate`),\nand its reporter and participants join the original as participants up to its 20: whoever would pass the limit\n(`limit`) or cannot see the original (`no_access`) is left out, listed in `left_out` and in the original's\nparticipant history. A duplicate the support tracker holds on a ticket is withdrawn from it (`withdrawn_key`):\nthe ticket is closed as withdrawn with a reason naming the original, and the report moves to the coordinators.\nThe mark and its reason are in both reports' responder history. Refusals: `400 missing_reason`,\n`403 cannot_add_participants` (the caller may not add people to the original: only its reporter, its\nresponders and admins can), `404 issue_not_found` (either report), `409 same_report`,\n`409 original_is_duplicate` (mark it a duplicate of that report's original instead), `409 has_duplicates` (other\nreports are tracked in it: mark the original a duplicate of it instead), `409 original_resolved`,\n`409 withdraw_not_available` (the support tracker holds it on a ticket and withdraw is off, or the report is not\nwith the support tracker), `409 relink_pending`, `409 not_triaged`, `409 report_resolved`. Needs responder queues, participants and\nduplicates on (`404 not_found`).",
+        "description": "Mark a report a duplicate of another, the original, with a reason, on the record.\n\nA member of the responder group that has the report, or an admin, who can also see the original. `version` is\nthe `triage.version` the caller read (`409 changed_meanwhile` when it moved since). In one transaction the\nduplicate is resolved here (its reporter reads \"Tracked in #N\", and replies on it answer `409 marked_duplicate`),\nand its reporter and participants join the original as participants up to its 20: whoever would pass the limit\n(`limit`) or cannot see the original (`no_access`) is left out, listed in `left_out` and in the original's\nparticipant history. A duplicate the support tracker holds on a ticket is withdrawn from it (`withdrawn_key`):\nthe ticket is closed as withdrawn with a reason naming the original, and the report moves to the coordinators.\nThe mark and its reason are in both reports' responder history. Refusals: `400 missing_reason`,\n`403 cannot_add_participants` (the caller may not add people to the original: only its reporter, its\nresponders and admins can), `404 issue_not_found` (either report), `409 same_report`,\n`409 original_is_duplicate` (mark it a duplicate of that report's original instead), `409 has_duplicates` (other\nreports are tracked in it: mark the original a duplicate of it instead), `409 original_resolved`,\n`409 withdraw_not_available` (it is linked to a ticket but not with the support tracker), `409 relink_pending`,\n`409 not_triaged`, `409 report_resolved`. Needs responder queues on (`404 not_found`).",
         "operationId": "mark_duplicate_api_issues__issue_id__duplicate_post",
         "parameters": [
           {
@@ -245643,7 +246151,7 @@
     },
     "/api/issues/{issue_id}/participant-search": {
       "get": {
-        "description": "Type-ahead behind the report's Add a participant picker: active users of this instance whose name or email\ncontains `q`, as `{data: [{user_id, email, name}]}`, leaving out the caller, the reporter and anyone who cannot\nsee the report.\n\nOnly for who may add people to the report (the reporter, a responder of the report or an admin;\n`403 cannot_add_participants` for anyone else who can see it), with their own credential\n(`403 principal_not_supported` for an agent or a shared session). `q` must be 2-64 characters after trimming\n(`422 invalid_query`); `limit` defaults to and is capped at 10; 30 people searches a minute per user\n(`429 rate_limited`). Needs participants on (`404 not_found` otherwise).",
+        "description": "Type-ahead behind the report's Add a participant picker: active users of this instance whose name or email\ncontains `q`, as `{data: [{user_id, email, name}]}`, leaving out the caller, the reporter and anyone who cannot\nsee the report.\n\nOnly for who may add people to the report (the reporter, a responder of the report or an admin;\n`403 cannot_add_participants` for anyone else who can see it), with their own credential\n(`403 principal_not_supported` for an agent or a shared session). `q` must be 2-64 characters after trimming\n(`422 invalid_query`); `limit` defaults to and is capped at 10; 30 people searches a minute per user\n(`429 rate_limited`).",
         "operationId": "search_participant_candidates_api_issues__issue_id__participant_search_get",
         "parameters": [
           {
@@ -245729,7 +246237,7 @@
     },
     "/api/issues/{issue_id}/participants": {
       "post": {
-        "description": "Add a user of this instance to a report as a participant.\n\nThe reporter, a responder of the report or an admin may add one; anyone else who can see the report gets\n`403 cannot_add_participants`. The participant sees the report as the reporter does (its comments, page and\nscreenshot), replies on it, gets its reply and status notifications and finds it under Shared with me.\n`404 participant_user_not_found` for an email no active user has; `409 participant_is_reporter` for the\nreporter; `409 participant_cannot_see` when the report needs an access right the user lacks;\n`409 participants_full` past 20 participants. Adding someone already on the report answers\n`added: false`. Needs participants on (`404 not_found` otherwise).",
+        "description": "Add a user of this instance to a report as a participant.\n\nThe reporter, a responder of the report or an admin may add one; anyone else who can see the report gets\n`403 cannot_add_participants`. The participant sees the report as the reporter does (its comments, page and\nscreenshot), replies on it, gets its reply and status notifications and finds it under Shared with me.\n`404 participant_user_not_found` for an email no active user has; `409 participant_is_reporter` for the\nreporter; `409 participant_cannot_see` when the report needs an access right the user lacks;\n`409 participants_full` past 20 participants. Adding someone already on the report answers\n`added: false`.",
         "operationId": "add_participant_api_issues__issue_id__participants_post",
         "parameters": [
           {
@@ -245804,7 +246312,7 @@
     },
     "/api/issues/{issue_id}/participants/{participant}": {
       "delete": {
-        "description": "Take a participant off a report: their user id or email.\n\nA participant can leave (name yourself, or `me`); the reporter, a responder of the report or an admin can\nremove anyone else (`403 cannot_remove_participants` otherwise). `404 participant_not_found` when that person\ndoes not take part in the report. Every add and removal stays in the history responders and admins see. Needs\nparticipants on (`404 not_found` otherwise).",
+        "description": "Take a participant off a report: their user id or email.\n\nA participant can leave (name yourself, or `me`); the reporter, a responder of the report or an admin can\nremove anyone else (`403 cannot_remove_participants` otherwise). `404 participant_not_found` when that person\ndoes not take part in the report. Every add and removal stays in the history responders and admins see.",
         "operationId": "remove_participant_api_issues__issue_id__participants__participant__delete",
         "parameters": [
           {
@@ -245871,7 +246379,7 @@
     },
     "/api/issues/{issue_id}/reassign": {
       "post": {
-        "description": "Move a report to another responder of the rubric, with a reason, on the record.\n\nA member of the responder group that has the report, or an admin. `version` is the `triage.version` the caller\nread: a report reassigned, declined or triaged since then answers `409 changed_meanwhile`, so two people acting at\nonce cannot both win. Moving it to the support tracker sends it there through the usual send path. Moving a report\nthe support tracker holds on a ticket to a group or the coordinators withdraws it: the ticket's key is released\nhere at once (nothing more is sent to it or taken from it), the tracker is told to close the ticket as withdrawn,\nand the report's link is cleared when it answers. With withdraw off, such a move answers\n`409 withdraw_not_available`. Moving a report support declined, or one withdrawn here, to the support tracker\nis a relink when relink is on: the key's release is lifted at once, the tracker is asked to take the report\nagain (it reopens its ticket or opens a follow-up), and the report is linked to the key it answers;\n`relinked_key` names the released key. A withdraw still unanswered refuses it with `409 withdraw_pending`, and\na report being sent to support again cannot move until the tracker answers (`409 relink_pending`). Other\nrefusals: `400 missing_reason`, `400 unknown_responder`,\n`409 restricted_report` (a report this instance withholds from outside services cannot go to the support\ntracker), `409 tracker_unavailable` (no tracker configured, or a report filed before the cutover),\n`409 declined_by_support` (support declined it) and `409 withdrawn_from_support` (it was withdrawn from support),\nboth with relink off, `409 responder_cannot_see` (a report filed from a page that needs a right, moved to a team\nwhere nobody holds it),\n`409 not_triaged`, `409 report_resolved`, `409 same_responder`. Needs responder queues on (`404 not_found`).",
+        "description": "Move a report to another responder of the rubric, with a reason, on the record.\n\nA member of the responder group that has the report, or an admin. `version` is the `triage.version` the caller\nread: a report reassigned, declined or triaged since then answers `409 changed_meanwhile`, so two people acting at\nonce cannot both win. Moving it to the support tracker sends it there through the usual send path. Moving a report\nthe support tracker holds on a ticket to a group or the coordinators withdraws it: the ticket's key is released\nhere at once (nothing more is sent to it or taken from it), the tracker is told to close the ticket as withdrawn,\nand the report's link is cleared when it answers. A report linked to a ticket that is not with the support\ntracker answers `409 withdraw_not_available`. Moving a report support declined, or one withdrawn here, to the\nsupport tracker is a relink: the key's release is lifted at once, the tracker is asked to take the report\nagain (it reopens its ticket or opens a follow-up), and the report is linked to the key it answers;\n`relinked_key` names the released key. A withdraw still unanswered refuses it with `409 withdraw_pending`, and\na report being sent to support again cannot move until the tracker answers (`409 relink_pending`). Other\nrefusals: `400 missing_reason`, `400 unknown_responder`,\n`409 restricted_report` (a report this instance withholds from outside services cannot go to the support\ntracker), `409 tracker_unavailable` (no tracker configured, or a report filed before the cutover),\n`409 declined_by_support` (support declined it) and `409 withdrawn_from_support` (it was withdrawn from support),\nboth when the report is still with the support tracker, `409 responder_cannot_see` (a report filed from a page\nthat needs a right, moved to a team where nobody holds it),\n`409 not_triaged`, `409 report_resolved`, `409 same_responder`. Needs responder queues on (`404 not_found`).",
         "operationId": "reassign_issue_api_issues__issue_id__reassign_post",
         "parameters": [
           {
@@ -258662,7 +259170,7 @@
     },
     "/api/memory/curated-questions": {
       "get": {
-        "description": "The open knowledge questions in the domains you curate, for reading: an admin who may read conversation\ntranscripts sees every question that has a domain, any other caller only the domains their curation grants name\n(curators already read their domains' conversation evidence). Same rows as `GET /api/memory/open-questions` without the conversations they came from (`samples` is\nempty) and without merge suggestions; answering, dismissing and every other change stay admin-only. A question\nwith no domain set by an admin is not listed (a suggested domain does not count unless question asks are on and\nit clears the confidence bar, `domain_confident`), and while curator routing is\non an entry that is not a question is left out. Needs a curation grant (`403 not_a_curator`).",
+        "description": "The open knowledge questions in the domains you curate, for reading: an admin who may read conversation\ntranscripts sees every question that has a domain, any other caller only the domains their curation grants name\n(curators already read their domains' conversation evidence). Same rows as `GET /api/memory/open-questions` without the conversations they came from (`samples` is\nempty) and without merge suggestions; answering, dismissing and every other change stay admin-only. A question\nwith no domain set by an admin is not listed (a suggested domain does not count unless question asks are on and\nit clears the confidence bar, `domain_confident`), and while curator routing is\non an entry that is not a question is left out. While business-owner routing is on\n(`memory_business_owner_routing`), a Decision Owner also sees the questions of the domains they hold decision\nrights on, limited to the questions that reach them. Needs a curation grant or, with business-owner routing on,\ndecision rights (`403 not_a_curator`).",
         "operationId": "list_curated_open_questions_api_memory_curated_questions_get",
         "parameters": [
           {
@@ -260296,6 +260804,62 @@
         ]
       }
     },
+    "/api/memory/owner-digest": {
+      "get": {
+        "description": "What waits on you as an owner of a memory domain, passed-on items first, then the most asked and the oldest:\nthe open questions you were asked, the memory proposals you may decide and the open Decision Requests for the\ndomains you hold decision rights on. The same list as your Owner digest notification, read now. Only your own\nitems; `404 not_found` while business-owner routing (`memory_business_owner_routing`) is off.",
+        "operationId": "get_my_owner_digest_api_memory_owner_digest_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnerDigestOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get My Owner Digest",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
     "/api/memory/pipeline": {
       "get": {
         "description": "Corporate memory's loop health for the last `days` days: runs per stage, cost per purpose, signal volume, knowledge-signal references found against signals stored, Open Knowledge Questions, drops by reason, pending, abandoned and pre-tracking references, which add up to the references found, open proposals whose signal evidence no stored signal backs, how reviewers judged each signal kind with the decisions made without a reviewer counted apart, and whether embeddings or the lexical fallback are in use. Admin only.",
@@ -260790,6 +261354,81 @@
           }
         },
         "summary": "Cosign Memory Proposal",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/proposals/{proposal_id}/decision-owners": {
+      "post": {
+        "description": "Ask the Decision Owners of a memory proposal's domains to decide it, with a short reason. Only a curator who\nmay decide it (`403 not_a_curator`). A Decision Owner of every one of its domains may then approve or reject it\non the Review list, where those owners see it, and it is never approved automatically while it waits; its\nevidence quotes stay withheld from a Decision Owner who does not curate it. `409 already_passed` once passed\non, `409 proposal_decided` once decided. `404 not_found` while business-owner routing\n(`memory_business_owner_routing`) is off.",
+        "operationId": "pass_memory_proposal_to_owners_api_memory_proposals__proposal_id__decision_owners_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryPassedToOwnersIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryProposalOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Pass Memory Proposal To Owners",
         "tags": [
           "memory"
         ]
@@ -261356,6 +261995,81 @@
         ]
       }
     },
+    "/api/memory/question-asks/{ask_id}/decision-owners": {
+      "post": {
+        "description": "Ask the Decision Owners of the question's domain to decide a question you were asked as one of its curators,\nwith a short reason. It becomes a Decision Request routed to them (or joins the one already open for it), shown\nfirst in their list, and nobody else is asked it while that request is open. An open request with no domain moves\nto the question's domain and gets the reason added; one in another domain answers `409 request_routed_elsewhere`.\nOnly a curator of the question's domain (`403 not_a_curator`); `409 ask_settled` once the ask is settled. Needs question asks and business-owner\nrouting on (`memory_question_routing`, `memory_business_owner_routing`) and company decisions on,\n`404 not_found` otherwise.",
+        "operationId": "pass_my_question_ask_to_owners_api_memory_question_asks__ask_id__decision_owners_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ask_id",
+            "required": true,
+            "schema": {
+              "title": "Ask Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuestionAskPassOnIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuestionAskPassedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Pass My Question Ask To Owners",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
     "/api/memory/question-asks/{ask_id}/dismissal": {
       "post": {
         "description": "Dismiss the question as not a real question or not worth keeping. It closes for everyone, as an admin's\ndismissal does, and an admin can reopen it.",
@@ -261498,7 +262212,7 @@
     },
     "/api/memory/reach": {
       "get": {
-        "description": "Who an item with this scope and these domains would reach, as `shared_with` says it on proposals and items.\n\nAdmins, or a curator of every domain asked about (`403 not_a_curator` otherwise). Used by the Approve dialog before a decision.\n`reaches_almost_no_one` is true when the scope names a group that cannot read the\ndomains.",
+        "description": "Who an item with this scope and these domains would reach, as `shared_with` says it on proposals and items.\n\nAdmins, or a curator of every domain asked about, or, while business-owner routing is on, a Decision Owner of\nevery one (`403 not_a_curator` otherwise). Used by the Approve dialog before a decision.\n`reaches_almost_no_one` is true when the scope names a group that cannot read the\ndomains.",
         "operationId": "preview_memory_reach_api_memory_reach_get",
         "parameters": [
           {
@@ -269301,7 +270015,7 @@
     },
     "/api/store/entities/dryrun": {
       "post": {
-        "description": "Run the full guardrail pipeline against a candidate bundle WITHOUT\npersisting anything.\n\nSame multipart payload as ``POST /entities`` (``file``, ``type``,\n``description``). The submitter sees exactly what would block the\nreal upload \u2014 inline checks plus the LLM verdict \u2014 and can iterate\nbefore spending an LLM token budget / admin-queue slot on a real\nsubmission (#317).\n\nNO DB writes: no ``store_entities``, no ``store_submissions``, no\n``audit_log``. The bundle bytes are extracted to a scratch dir,\nbaked into a throwaway plugin tree, checked, and wiped in ``finally``\nexactly like :func:`preview_entity`.\n\nPer-submitter dry-run quota + identical-bundle verdict caching are\ndeferred (tracked on #317) \u2014 the auth gate plus HTTP-level rate\nlimiting bound abuse until they land.\n\n``lint_only=true`` returns ``inline`` + ``lint`` and SKIPS the LLM\nsecurity review entirely (no ``verdict``, and ``would_publish`` is not\nmeaningful). The advisory-lint panels use it so previewing findings never\nbills a security-review round-trip the caller would discard.",
+        "description": "Run the full guardrail pipeline against a candidate bundle WITHOUT\npersisting anything.\n\nSame multipart payload as ``POST /entities`` (``file``, ``type``,\n``description``). The submitter sees exactly what would block the\nreal upload \u2014 inline checks plus the LLM verdict \u2014 and can iterate\nbefore spending an LLM token budget / admin-queue slot on a real\nsubmission (#317).\n\nNO DB writes: no ``store_entities``, no ``store_submissions``, no\n``audit_log``. The bundle bytes are extracted to a scratch dir,\nbaked into a throwaway plugin tree, checked, and wiped in ``finally``\nexactly like :func:`preview_entity`.\n\n``lint_only=true`` returns ``inline`` + ``lint`` and SKIPS the LLM\nsecurity review entirely (no ``verdict``, and ``would_publish`` is not\nmeaningful). The advisory-lint panels use it so previewing findings never\nbills a security-review round-trip the caller would discard.",
         "operationId": "dryrun_entity_api_store_entities_dryrun_post",
         "parameters": [
           {
@@ -307731,6 +308445,24 @@
             }
           },
           {
+            "in": "query",
+            "name": "user_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "User Id"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -308116,7 +308848,7 @@
     },
     "/auth/llm/provision": {
       "post": {
-        "description": "Point chat and the main AI provider at a Vertex project, authenticated\nby the instance's `X-Bootstrap-Token`. Creates no account and no session.\nWrites only `chat.llm` and `ai` provider, Vertex project and region,\n`chat.enabled = true` when `chat_enabled` is sent and the overlay holds no\nadmin's `chat.enabled: false`, `chat.llm.model`, `ai.model` and\n`chat.vertex_background_model` only while unset, and,\nwhen `request_labels` is sent, `ai.vertex.request_labels` and\n`features.vertex_request_labels`, and, when `instance_slug` is sent,\n`instance.slug` and `features.vertex_request_labels`, through the\nserver-config save path. An\nidentical repeat changes nothing; only the keys whose effective value\ndiffers are saved.",
+        "description": "Point chat and the main AI provider at a Vertex project, authenticated\nby the instance's `X-Bootstrap-Token`. Creates no account and no session.\nWrites only `chat.llm` and `ai` provider, Vertex project and region,\n`chat.enabled = true` when `chat_enabled` is sent and the overlay holds no\nadmin's `chat.enabled: false`, `chat.llm.model`, `ai.model` and\n`chat.vertex_background_model` only while unset, and,\nwhen `request_labels` is sent, `ai.vertex.request_labels`, and, when\n`instance_slug` is sent, `instance.slug`, through the\nserver-config save path. An\nidentical repeat changes nothing; only the keys whose effective value\ndiffers are saved.",
         "operationId": "llm_provision_auth_llm_provision_post",
         "requestBody": {
           "content": {

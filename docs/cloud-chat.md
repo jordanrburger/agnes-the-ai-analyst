@@ -181,7 +181,7 @@ settings:
 
 ## Teams chat
 
-With the `teams_bot` switch on and the bot set up (`/documentation/admin-teams`),
+With the bot set up (`/documentation/admin-teams`),
 a linked Teams user writes to the bot in their personal chat and `/api/teams/messages`
 runs it like a Slack DM: the same chat access check, message limits and audit
 (`teams.message`). A person has one active `teams_dm` session; sending `new` kills
@@ -2891,8 +2891,8 @@ approximation it is on the first-party API.
 
 `chat.llm.provider: gateway` forwards chat traffic to an Anthropic-compatible
 endpoint the instance's owner runs (a LiteLLM proxy, a corporate AI gateway)
-instead of Anthropic or Vertex. It is behind the `chat_llm_gateway` rollout
-switch and replaces `LLM_DISPATCHER_URL`:
+instead of Anthropic or Vertex. Selecting it is the opt-in, and it replaces
+`LLM_DISPATCHER_URL`:
 
 ```yaml
 chat:
@@ -2909,13 +2909,23 @@ chat:
   `chat/llm_gateway/api_key`, sent as `Authorization: Bearer` and `x-api-key`)
   and refuses every other path with `404 gateway_path_not_supported`. The
   sandbox never sees the key or the address.
-- **No fallback:** with the switch off, no key, or the host off
+- **No fallback:** with no key, or the host off
   `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, the broker answers `503` with a code
   naming the cause, and nothing goes to Anthropic. Model pinning, budgets and
   the `llm_calls` ledger (upstream `gateway`) work as on the other upstreams.
 - **Also through the gateway:** auto-titles, **Test chat** on
   `/admin/server-config`, agent runs on the tools runtime, and the other
   server calls that use the chat credentials.
+- **One gateway, both formats:** a gateway that takes OpenAI-format and
+  Anthropic-format calls is one named provider. Declare it as an
+  `openai_compat` entry in `ai.providers` with `anthropic_base_url` (the
+  address before `/v1/messages`), then set `chat.llm.gateway.provider` to its
+  name next to `chat.llm.provider: gateway`. Chat's Claude calls go to that
+  address with the provider's key (`ai/providers/<name>/api_key`);
+  `chat.llm.gateway.base_url` and the chat gateway key are not used. The
+  provider list shows one row for it, used by "Chat's Claude calls", and no
+  separate chat row. Without `chat.llm.gateway.provider` the gateway works as
+  before.
 
 Setup, the save-time refusals and moving off `LLM_DISPATCHER_URL`:
 [`llm-routing.md`](llm-routing.md#chat-through-an-llm-gateway).
@@ -2960,23 +2970,19 @@ chat:
   `agnes admin config apply` needs the `ai_settings_redesign` switch on
   (`422 chat_main_provider_switch_off`). With the switch off chat does not
   start on `main`: turning the switch off while `chat.llm.provider` is `main`
-  is refused with the same code (give chat its own provider first), and so is
-  turning it off while a saved change of `chat.llm.provider` still waits for a
-  restart, because chat may still be running on `main` until then. An instance
-  file that has `main` with the switch off does not start chat. The switch is
-  read when chat starts and at these saves, not on each call: where a restart
-  happened outside Agnes's own restart tracking, a chat that is already running
-  keeps the route it started with until its next restart. Unset still means
-  `anthropic` with the chat key; no default changed.
-- **Restart:** like every `chat.llm` change, choosing or leaving `main` applies
-  after Agnes restarts. While chat follows the main provider, a change of
-  `ai.provider` or `ai.vertex.*` reaches Agnes's own AI calls at once and chat
-  after the next restart; the main key itself is read per call. The server
-  calls that share chat's credential outside the broker (agent avatars, the
-  artifacts code review) use the route chat started with, so they change at
-  that restart too. Until that
-  restart the settings overview lists it under what needs attention
-  (`chat_main_restart`), and the save's confirmation says so.
+  is refused with the same code (give chat its own provider first). An
+  instance file that has `main` with the switch off does not start chat.
+  Unset still means `anthropic` with the chat key; no default changed.
+- **No restart:** `chat.llm` is read on every call, in every process, so
+  choosing or leaving `main`, and a change of `ai.provider` or `ai.vertex.*`
+  while chat follows the main provider, apply from chat's next call: the
+  broker, the sandbox started next, auto-titles, **Test chat**, the readiness
+  card and the server calls that share chat's credential all read it then. A
+  save that would leave chat unable to call its provider is refused (see
+  *A change of chat's provider* below). On the Claude Code engine a
+  conversation whose sandbox started in Vertex mode keeps sending Vertex-shaped
+  calls; after chat leaves Vertex they answer `409 chat_provider_changed` and
+  the person starts a new conversation.
 - **Everything that uses chat's credential follows it:** auto-titles, **Test
   chat**, the readiness card (`follows_main: true`, a `main_ai_key` entry
   instead of `anthropic_api_key`), and the server calls that use the chat
@@ -2991,18 +2997,40 @@ and **Give chat its own provider…** on the **Main provider** card switches it
 back to unset. The overview's `ai_chat_main` says whether chat follows the main
 provider and, when it can't, why.
 
+## A change of chat's provider
+
+`chat.llm` (`provider`, `auth`, `vertex.*`, `gateway.*`) is read on every
+call, so a saved change applies from chat's next call without a restart. What
+the server checks once at start still runs at start (chat does not start on a
+configuration it refuses there), and `POST /api/admin/server-config` refuses
+the same configurations before they are saved, so a running chat is never
+moved onto a provider it can't call:
+
+- an unknown `chat.llm.provider` (`422 chat_llm_provider_invalid`);
+- Vertex AI without `chat.llm.vertex.project_id` or `region`, or with a
+  malformed one (`422 chat_llm_vertex_unconfigured`), beside
+  `chat.llm.auth: workload_identity` or a set `LLM_DISPATCHER_URL`
+  (`422 chat_llm_vertex_conflict`), or on a server without Google Cloud
+  credentials (`422 chat_llm_vertex_no_credentials`);
+- Anthropic while chat needs Claude and has no Claude credential: no chat key,
+  or workload identity without its federation settings
+  (`422 chat_llm_no_credential`);
+- the gateway and the main provider keep their own checks (above).
+
+A save that changes nothing about chat's route is never refused by these
+checks. The settings say a change applies from the next message.
+
 ## LLM provider: a named provider's model (Copilot engine)
 
 On the Copilot engine (`chat.provider: docker`, `chat.harness: copilot`) a
 conversation can run on a model that is not Claude, with no translating
 gateway: an agent that pins such a model, or every conversation with no pinned
-model once the instance names one. It is behind the `copilot_model_providers`
-rollout switch and needs `llm_model_routing`, which manages named providers:
+model once the instance names one. It needs `llm_model_routing`, which manages
+named providers:
 
 ```yaml
 features:
   llm_model_routing_enabled: true
-  copilot_model_providers: true
 ai:
   providers:
     local:
@@ -3166,7 +3194,7 @@ chat:
 - **Saving the model for conversations with no pinned model.** A save is
   refused when it would leave `chat.copilot.conversation.model` or
   `chat.copilot.work.model` on a named provider's model that chat cannot use:
-  with `copilot_model_providers` or `llm_model_routing` off
+  with `llm_model_routing` off
   (`copilot_model_providers_required`), with `inprocess_llm_runtime` off
   while the model comes from an `openai` provider (the same code), on a model
   no provider lists, or with tiers that mix Claude and named providers'
@@ -3185,8 +3213,7 @@ list of AI providers: `chat.copilot.conversation.model` is **Model for chat**
 among the essentials, with *Automatic* as its first option (any Claude model,
 so automatic model tiers choose), and the rest sit in the **Chat models**
 group (**Model for agent runs**, the three tiers, the efforts,
-`chat.copilot.choice.models`, `copilot_model_providers`,
-`copilot_model_choice`). The options come from `chat_models` in
+`chat.copilot.choice.models`). The options come from `chat_models` in
 `app/api/server_config_ai_providers.py`, returned as `ai_chat` by
 `GET /api/admin/server-config/overview`: the Claude models the engine serves
 and each named provider's model, with a reason in place of the ones a save
@@ -3208,8 +3235,7 @@ Claude only when all of these hold:
 
 - the engine is Copilot (`chat.provider: docker`, `chat.harness: copilot`);
   `kai-agent` and `claude-code` always need Claude;
-- `ai_settings_redesign`, `copilot_model_providers` and `llm_model_routing`
-  are on;
+- `ai_settings_redesign` and `llm_model_routing` are on;
 - every model chat picks without a person choosing it is a named provider's
   model that can run now (`chat_model_block`, so an `openai` provider also
   needs `inprocess_llm_runtime`): `chat.copilot.conversation.model` and
@@ -3242,11 +3268,23 @@ What changes when that holds and no Claude credential exists:
   Claude, or the switch to turn on) and, when a named provider's model can
   serve chat now, opens that chat model setting in the AI area instead of the
   chat key card.
-- **Restart after the last model moves.** The start-up gate runs once, so a
-  process whose chat start was refused for the missing Claude credential
-  remembers it, and once chat needs no Claude the overview raises
-  `chat_start_restart` and shows the chat area as "On after restart". A
-  process that never ran chat's start-up gates (a split role) shows nothing.
+- **Restart after the last model moves.** The start-up gate runs once, so
+  each time it decides on the Claude credential it writes an audit row
+  (`chat.start.refused` or `chat.start.allowed`). The overview of every
+  process, a split role that never ran the gate included, reads the latest
+  row: when the last start was refused and chat now needs no Claude, it raises
+  `chat_start_restart` and shows the chat area as "On after restart". The next
+  start writes `chat.start.allowed`, which clears it. Audit retention removes
+  old rows, and an instance without a row reads as not refused.
+- **Saves that pin a Claude model.** **Models people can choose**
+  (`chat.copilot.choice.models`) refuses a Claude model added while chat has
+  no Claude provider, with `422 chat_no_claude_provider` on that field. An
+  agent create or a change of its `model` to a Claude model is refused with the
+  same code and reason; the agent builder has no model picker, so the refusal
+  is the only place this shows. `claude_model_refusal` in
+  `app/api/server_config_ai_providers.py` decides it.
+- **Provider list.** The AI provider list drops chat's own Anthropic row
+  ("Chat's Claude calls") while chat has no Claude credential and needs none.
 - **Claude calls that still arrive.** A model a person picked, an agent's
   own Claude model or a stale conversation can still send a Claude call: the
   broker answers `503 chat_no_claude_provider` instead of forwarding an empty
@@ -3262,12 +3300,10 @@ off, start-up, saves and pickers behave as before.
 
 ## A person's model choice (Copilot engine)
 
-Behind the `copilot_model_choice` rollout switch a person holds one of their
-web conversations to a model an admin allowed:
+On the Copilot engine a person holds one of their web conversations to a model
+an admin allowed:
 
 ```yaml
-features:
-  copilot_model_choice: true
 chat:
   copilot:
     choice:
@@ -3299,15 +3335,15 @@ chat:
 - **What can be chosen is what can run.** A model of an `openai` named
   provider is offered only while `inprocess_llm_runtime` is on, and a save
   that lists one with that switch off, or any named provider's model with
-  `copilot_model_providers` or `llm_model_routing` off, is refused
+  `llm_model_routing` off, is refused
   (`copilot_model_providers_required`).
 - **Refusals.** Setting a model: `409 model_choice_unavailable` while the
-  switch is off, nothing is listed, or the conversation is not a web
+  Copilot engine is off, nothing is listed, or the conversation is not a web
   conversation with an agent; `422 model_not_allowed` for a model that is
   not listed. Clearing is accepted in all of those. A change and a clear
   both answer `409 turn_in_progress` while a reply is running, because the
   broker would refuse the rest of that reply.
-- **A stored choice that no longer applies** (the switch turned off, the
+- **A stored choice that no longer applies** (the Copilot engine turned off, the
   model taken off the list) is ignored, not refused: the conversation runs as
   if none were set, and the list reports `model: null`.
 - **The cache.** A provider keeps a conversation's prefix cached for a few
