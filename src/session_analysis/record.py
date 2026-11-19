@@ -212,6 +212,7 @@ class ConversationRecord:
     unattended: bool = False
     last_turn_tool_names: tuple[str, ...] = ()
     run_end_reason: str | None = None
+    run_yielded: bool = False
     tool_results: tuple[ToolResult, ...] = ()
     public_host: str | None = None
 

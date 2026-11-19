@@ -126,6 +126,7 @@ def test_a_chat_turn_that_ran_tools_and_left_no_text_is_an_abrupt_ending():
         {"source": "analyst"},
         {"unattended": True},
         {"messages": (Message("user", "go"), Message("assistant", "Here it is."))},
+        {"messages": (Message("user", "go"), Message("tool", "{}")), "run_yielded": True},
     ],
 )
 def test_other_endings_leave_the_verdict_to_the_model(overrides):
