@@ -73,7 +73,7 @@ export const PLACE_TITLES: Record<Place, string> = {
   all: 'All',
   mine: 'Mine',
   shared: 'Shared with me',
-  watching: 'Watching',
+  watching: 'Following',
   recent: 'Recent',
   trash: 'Trash',
   instance: 'All on instance',

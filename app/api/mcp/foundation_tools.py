@@ -1771,6 +1771,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_watch_channel_test",
     "artifact_watch_add",
     "artifact_watch_list",
+    "artifact_watch_update",
     "artifact_watch_remove",
     "artifact_follow_list",
     "artifact_follow_add",
@@ -11992,7 +11993,7 @@ def register_foundation_tools(
         Moving a report the support tracker holds to a group or ``default``
         withdraws it: support's ticket is closed as withdrawn and nothing more
         is sent to it (``triage.withdraws`` says so before you move it).
-        ``409 withdraw_not_available``: withdraw is off on this instance.
+        ``409 withdraw_not_available``: the report is linked to a ticket but not with the support tracker.
         Moving a report support declined, or one withdrawn, to the support
         tracker sends it to support again (``triage.relinks`` says so before
         you move it, ``relinked_key`` names the released key): support reopens
@@ -12026,7 +12027,7 @@ def register_foundation_tools(
         original as participants, up to 20 (``left_out`` lists who did not, and why). A duplicate the support tracker
         holds is withdrawn from it (``withdrawn_key``). ``409 changed_meanwhile``: read it again and decide again.
         ``409 original_is_duplicate``: mark it a duplicate of that report's original instead.
-        ``409 withdraw_not_available``: the support tracker holds it and withdraw is off.
+        ``409 withdraw_not_available``: it is linked to a ticket but not with the support tracker.
         """
         async with _self_call_client() as c:
             r = await c.post(
@@ -18927,6 +18928,37 @@ def register_foundation_tools(
                 )
             else:
                 r = await c.get(f"{base_url}/api/me/artifact-watches", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, title="Update Artifact Watch")
+    async def artifact_watch_update(
+        artifact_id: str,
+        watch_id: str,
+        events: list[Literal["version", "comment", "read", "expiry"]],
+    ) -> dict:
+        """Change which kinds of change one of your watches delivers, keeping the watch and anything already queued.
+
+        Args:
+            artifact_id: The artifact's id, share id, or reader link.
+            watch_id:       The watch's id (``artifact_watch_list``).
+            events:         Change kinds to deliver from now on — ``version``,
+                             ``comment``, ``read``, ``expiry``. Kinds the watch
+                             already has stay allowed; adding ``read`` or
+                             ``expiry`` needs you to manage the artifact
+                             (owner or Editor).
+
+        Mirrors ``PATCH /api/artifacts/{id}/watches/{watch_id}`` and
+        ``agnes artifact watch update``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        async with _self_call_client() as c:
+            r = await c.patch(
+                f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/watches/{_path_segment(watch_id)}",
+                json={"events": events},
+                headers=headers_fn(),
+                timeout=30,
+            )
             _raise_for_status_with_detail(r)
             return r.json()
 

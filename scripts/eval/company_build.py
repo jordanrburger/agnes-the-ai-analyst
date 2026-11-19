@@ -30,6 +30,7 @@ ONTOLOGY_KEY = "ontology"
 TABLE_RELATIONSHIPS_KEY = "extraction_table_relationships"
 TABLE_ROW_EDGES_KEY = "extraction_table_row_edges"
 TABLE_REASK_KEY = "extraction_table_reask"
+CANONICAL_ID_PREFIX_KEY = "extraction_canonical_id_prefix"
 BUILD_DIR = "saved_build"
 ONTOLOGY_FILE = "ontology.yaml"
 EXTRACTED_FILE = "extracted.jsonl"
@@ -385,6 +386,17 @@ def build_reask(models: Sequence[Mapping[str, Any]], enabled: bool) -> Any:
     from connectors.sharepoint.facts_table_reask import ReaskBudget, TableReask, table_shape
 
     return TableReask(shape=table_shape(models), budget=ReaskBudget()) if enabled else None
+
+
+def canonical_id_prefix(lock: Lock) -> bool:
+    return _lock_flag(lock, CANONICAL_ID_PREFIX_KEY)
+
+
+def ontology_gate(result: Any, vocabulary: tuple[set[str], set[str]], canonical_ids: bool) -> tuple[int, int]:
+    from connectors.sharepoint.facts_ontology import canonicalise_id_prefixes, drop_off_ontology
+
+    canonicalised = canonicalise_id_prefixes(result, vocabulary[0]) if canonical_ids else 0
+    return canonicalised, drop_off_ontology(result, vocabulary)
 
 
 def extraction_system_prompt(prompt_text: str, ontology_text: str, relationships: bool, row_edges: bool = False) -> str:
@@ -1192,9 +1204,11 @@ def _checkpoint(
     limits: tuple[int, int] | None = None,
     *,
     reask: bool = False,
+    canonical_ids: bool = False,
 ) -> Path:
     parts = "" if limits is None else f"\ntable_parts={limits[0]},{limits[1]}"
     parts += "\ntable_reask=on" if reask else ""
+    parts += "\ncanonical_id_prefix=on" if canonical_ids else ""
     key = hashlib.sha256(f"{system_prompt}\n{model}\n{provider}{parts}".encode()).hexdigest()[:16]
     return cache_dir / "build" / key / f"{document.id}-{document.sha256[:12]}.json"
 
@@ -1313,10 +1327,11 @@ def extract_all(
     relationships: bool = False,
     row_edges: bool = False,
     reask: bool = False,
+    canonical_ids: bool = False,
     log: Callable[[str], None],
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     from connectors.sharepoint.facts_extraction import _Extractor, extract_one
-    from connectors.sharepoint.facts_ontology import drop_off_ontology, ontology_vocabulary, render_ontology
+    from connectors.sharepoint.facts_ontology import ontology_vocabulary, render_ontology
     from connectors.sharepoint.facts_prompt import PROMPT_VERSION, prompt_fingerprint, resolve_extraction_prompt
 
     prompt_text, origin = resolve_extraction_prompt()
@@ -1340,9 +1355,13 @@ def extract_all(
         "table_parts_reasked": 0,
         "table_reasks_capped": 0,
     }
+    if canonical_ids:
+        totals["ids_canonicalised"] = 0
     truncated_documents: list[str] = []
     for index, document in enumerate(fixture.documents, 1):
-        checkpoint = _checkpoint(cache_dir, system, model, provider, document, limits, reask=reask)
+        checkpoint = _checkpoint(
+            cache_dir, system, model, provider, document, limits, reask=reask, canonical_ids=canonical_ids
+        )
         if checkpoint.exists():
             saved = json.loads(checkpoint.read_text(encoding="utf-8"))
             budget.settle("extract", 0.0, float(saved.get("cost_usd") or 0.0))
@@ -1367,7 +1386,7 @@ def extract_all(
                     cache_creation_tokens=after["cache_creation_input_tokens"] - before["cache_creation_input_tokens"],
                 )
                 budget.settle("extract", estimate, cost)
-            off_ontology = drop_off_ontology(result, vocabulary)
+            canonicalised, off_ontology = ontology_gate(result, vocabulary, canonical_ids)
             saved = {
                 "doc_id": document.id,
                 "nodes": result.nodes,
@@ -1383,6 +1402,7 @@ def extract_all(
                     "table_parts_asked_again": parts_asked_again(recorder.calls),
                     "table_parts_empty": len(empty_parts(work)),
                     **dict(zip(("table_parts_reasked", "table_reasks_capped"), reasked_parts(work))),
+                    **({"ids_canonicalised": canonicalised} if canonical_ids else {}),
                 },
                 "empty_parts": empty_parts(work),
                 "usage": {k: after[k] - before[k] for k in after},
@@ -1410,6 +1430,7 @@ def extract_all(
         TABLE_RELATIONSHIPS_KEY: relationships,
         **({TABLE_ROW_EDGES_KEY: True} if row_edges else {}),
         **({TABLE_REASK_KEY: True} if reask else {}),
+        **({CANONICAL_ID_PREFIX_KEY: True} if canonical_ids else {}),
     }
     log(f"build: truncated_replies={totals['truncated_replies']} in {len(truncated_documents)} documents")
     return extracted, summary
@@ -1516,6 +1537,7 @@ def build_company(
         relationships=relationships,
         row_edges=row_edges,
         reask=reask,
+        canonical_ids=canonical_id_prefix(lock),
         log=log,
     )
 

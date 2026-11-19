@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from datetime import UTC, datetime, timedelta
@@ -1119,10 +1120,14 @@ def test_a_guest_watch_token_names_the_guest_session_and_ends_with_it(client, do
 @pytest.fixture
 def drafts(doc, pg_engine_at_head, monkeypatch):
     from src.repositories.artifact_reader_drafts_pg import ArtifactReaderDraftsPgRepository
+    from src.repositories.artifact_response_receipts_pg import ArtifactResponseReceiptsPgRepository
 
     repo = ArtifactReaderDraftsPgRepository(pg_engine_at_head)
+    receipts = ArtifactResponseReceiptsPgRepository(pg_engine_at_head)
     monkeypatch.setattr("src.repositories.artifact_reader_drafts_repo", lambda: repo)
+    monkeypatch.setattr("src.repositories.artifact_response_receipts_repo", lambda: receipts)
     doc["drafts"] = repo
+    doc["receipts"] = receipts
     return doc
 
 
@@ -1536,3 +1541,469 @@ def test_a_duckdb_instance_never_looks_up_a_version_to_resume(monkeypatch):
     monkeypatch.setattr(reader_drafts, "resume_version", fail)
     ctx = type("Ctx", (), {"artifact_id": "a1"})()
     assert artifacts_reader._resume_draft_version(ctx, "u:someone", 3) is None
+
+
+@pytest.fixture
+def receipts(drafts):
+    return drafts
+
+
+REF_A = "a" * 32
+REF_B = "b" * 32
+
+
+def _hash(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()[:32]
+
+
+def _answer(client, share: str, *, body: str = "My answer", version=1, **extra):
+    return client.post(f"/p/{share}/responses", json={"body": body, "version": version, **extra}, headers=ORIGIN)
+
+
+def _counts(world) -> dict:
+    artifact_id = str(world["doc"]["id"])
+    with world["engine"].connect() as conn:
+        threads = conn.execute(
+            sa.text("SELECT id, version_number FROM artifact_comment_threads WHERE artifact_id = :a ORDER BY id"),
+            {"a": artifact_id},
+        ).all()
+        rows = conn.execute(
+            sa.text(
+                "SELECT ref, reader_kind, reader_id, version_number, page_key, thread_id, fields "
+                "FROM artifact_response_receipts WHERE artifact_id = :a ORDER BY ref"
+            ),
+            {"a": artifact_id},
+        ).mappings()
+        found = [dict(row) for row in rows]
+        events = conn.execute(
+            sa.text("SELECT count(*) FROM artifact_events WHERE artifact_id = :a"), {"a": artifact_id}
+        ).scalar()
+    return {"threads": [tuple(row) for row in threads], "receipts": found, "events": int(events or 0)}
+
+
+def _publish_next_version(world, base: int) -> None:
+    world["svc"].submit_version(
+        actor=world["owner"],
+        artifact_id=str(world["doc"]["id"]),
+        content={"markdown": f"# Plan\n\nRevision {base + 1}.\n"},
+        note=None,
+        base_version=base,
+        title=None,
+        design_system_ref=None,
+    )
+
+
+def test_an_answer_retried_with_its_ref_is_saved_once_and_answers_the_same_thread(client, receipts):
+    share = str(receipts["doc"]["share_id"])
+    guest = _drafts_guest(client, receipts, "ada@example.org", level="contribute")
+    fields = {"f:i:notes": _hash("my plan")}
+    first = _answer(client, share, ref=REF_A, fields=fields)
+    assert first.status_code == 201, first.text
+    saved = _counts(receipts)
+    again = _answer(client, share, ref=REF_A, fields=fields)
+    assert again.status_code == 200, again.text
+    assert again.json()["id"] == first.json()["id"]
+    assert _counts(receipts) == saved
+    assert [(row["ref"], row["reader_kind"], row["reader_id"], row["thread_id"]) for row in saved["receipts"]] == [
+        (REF_A, "g", str(guest["id"]), first.json()["id"])
+    ]
+    actions = [row.get("action") for row in receipts["audit"]]
+    assert "artifact.comment.create" in actions and "artifact.form_response.replay" in actions
+    assert "My answer" not in repr(receipts["audit"])
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"body": "Another answer"}, {"fields": {"f:i:notes": _hash("other")}}, {"fields": {}}, {"title": "T"}],
+    ids=["body", "fields", "explicit_empty_fields", "title"],
+)
+def test_one_ref_with_other_content_is_refused_and_creates_nothing(client, receipts, change):
+    share = str(receipts["doc"]["share_id"])
+    _drafts_guest(client, receipts, "ada@example.org", level="contribute")
+    assert _answer(client, share, ref=REF_A).status_code == 201
+    saved = _counts(receipts)
+    conflict = _answer(client, share, ref=REF_A, **change)
+    assert conflict.status_code == 409, conflict.text
+    assert conflict.json()["error"] == "ref_conflict"
+    assert _counts(receipts) == saved
+
+
+def test_concurrent_answers_with_one_ref_make_one_thread(client, receipts):
+    import threading
+
+    share = str(receipts["doc"]["share_id"])
+    _drafts_guest(client, receipts, "ada@example.org", level="contribute")
+    answers: list = []
+
+    def send() -> None:
+        answers.append(_answer(client, share, ref=REF_A))
+
+    with receipts["engine"].begin() as held:
+        held.execute(sa.text("SELECT 1 FROM artifacts WHERE id = :a FOR UPDATE"), {"a": str(receipts["doc"]["id"])})
+        senders = [threading.Thread(target=send) for _ in range(2)]
+        for sender in senders:
+            sender.start()
+        for sender in senders:
+            sender.join(0.5)
+    for sender in senders:
+        sender.join(20)
+    assert sorted(answer.status_code for answer in answers) == [200, 201], [a.text for a in answers]
+    assert answers[0].json()["id"] == answers[1].json()["id"]
+    counted = _counts(receipts)
+    assert len(counted["threads"]) == 1 and len(counted["receipts"]) == 1
+
+
+def test_an_answer_for_a_version_no_longer_live_creates_nothing_but_a_saved_one_still_replays(client, receipts):
+    share = str(receipts["doc"]["share_id"])
+    artifact_id = str(receipts["doc"]["id"])
+    _drafts_guest(client, receipts, "ada@example.org", level="contribute")
+    _publish_next_version(receipts, 1)
+    _publish_next_version(receipts, 2)
+
+    def withdraw(number: int) -> None:
+        with receipts["engine"].begin() as conn:
+            conn.execute(
+                sa.text("UPDATE artifact_versions SET state = 'reserved' WHERE artifact_id = :a AND number = :n"),
+                {"a": artifact_id, "n": number},
+            )
+
+    saved = _answer(client, share, ref=REF_A, version=1)
+    assert saved.status_code == 201, saved.text
+    withdraw(1)
+    before = _counts(receipts)
+    for version in (1, 99):
+        gone = _answer(client, share, ref=REF_B, version=version)
+        assert gone.status_code == 409, gone.text
+        assert gone.json()["error"] == "version_unavailable"
+    assert _counts(receipts) == before
+    replay = _answer(client, share, ref=REF_A, version=1)
+    assert replay.status_code == 200, replay.text
+    assert replay.json()["id"] == saved.json()["id"]
+
+
+def test_an_answer_on_an_older_live_version_stays_on_that_version(client, receipts):
+    share = str(receipts["doc"]["share_id"])
+    _drafts_guest(client, receipts, "ada@example.org", level="contribute")
+    _publish_next_version(receipts, 1)
+    older = _answer(client, share, ref=REF_A, version=1)
+    assert older.status_code == 201, older.text
+    assert older.json()["version_number"] == 1
+    counted = _counts(receipts)
+    assert [version for _id, version in counted["threads"]] == [1]
+    assert [row["version_number"] for row in counted["receipts"]] == [1]
+    assert _answer(client, share, version=99).json()["version_number"] == 2
+
+
+def test_a_kept_field_counts_as_sent_while_it_holds_the_saved_value(client, receipts):
+    share = str(receipts["doc"]["share_id"])
+    _drafts_guest(client, receipts, "ada@example.org", level="contribute")
+    kept = {"a": _field_entry("one", 1), "b": _field_entry("two", 1), "c": _field_entry("", 1)}
+    assert _put(client, share, kept).status_code == 200
+    assert client.get(f"/p/{share}/drafts").json()["data"][0]["fields"] == 2
+    fields = {"a": _hash("one"), "b": _hash("two")}
+    assert _answer(client, share, ref=REF_A, fields=fields).status_code == 201
+    assert client.get(f"/p/{share}/drafts").json()["data"] == []
+    assert client.get(f"/p/{share}/drafts/1").json()["sent"] == fields
+    assert _put(client, share, {"a": _field_entry("one, edited", 2, at=2000)}).status_code == 200
+    assert client.get(f"/p/{share}/drafts").json()["data"][0]["fields"] == 1
+    assert _answer(client, share, ref=REF_B, fields={"d": _hash("other form")}).status_code == 201
+    assert client.get(f"/p/{share}/drafts").json()["data"][0]["fields"] == 1
+    assert _put(client, share, {"a": _field_entry("one", 3, at=3000)}).status_code == 200
+    assert client.get(f"/p/{share}/drafts").json()["data"] == []
+    assert client.get(f"/p/{share}/drafts/1").json()["sent"] == {**fields, "d": _hash("other form")}
+
+
+def test_answers_sent_before_the_tab_closed_read_as_sent_on_another_device(shared_app, client, receipts):
+    share = str(receipts["doc"]["share_id"])
+    guest = _drafts_guest(client, receipts, "ada@example.org", level="contribute")
+    assert _put(client, share, {"a": _field_entry("one", 1)}).status_code == 200
+    assert _answer(client, share, ref=REF_A, fields={"a": _hash("one")}).status_code == 201
+    other = TestClient(shared_app, base_url=BASE_URL)
+    _request_code(other, "ada@example.org", share)
+    code, _cid, _token = _sent(receipts, "ada@example.org")
+    csrf = _csrf(other.get(f"/p/{share}/guest"))
+    signed = other.post(
+        f"/p/{share}/guest/verify",
+        data={"email": "ada@example.org", "code": code, "csrf_token": csrf},
+        headers=ORIGIN,
+        follow_redirects=False,
+    )
+    assert signed.status_code == 303, signed.text
+    other.headers["X-Agnes-Draft-Reader"] = f"g:{guest['id']}"
+    assert other.get(f"/p/{share}/drafts").json()["data"] == []
+    loaded = other.get(f"/p/{share}/drafts/1").json()
+    assert loaded["fields"]["a"]["v"] == "one" and loaded["sent"] == {"a": _hash("one")}
+    assert other.get(f"/p/{share}/receipts/{REF_A}").status_code == 200
+
+
+def test_a_receipt_answers_only_its_own_reader_and_unknown_or_foreign_refs_look_the_same(client, receipts):
+    share = str(receipts["doc"]["share_id"])
+    ada = _drafts_guest(client, receipts, "ada@example.org", level="contribute")
+    assert _answer(client, share, ref=REF_A).status_code == 201
+    own = client.get(f"/p/{share}/receipts/{REF_A}")
+    assert own.status_code == 200, own.text
+    assert own.headers["cache-control"] == "private, no-store"
+    assert {key: own.json()[key] for key in ("ref", "version", "page")} == {"ref": REF_A, "version": 1, "page": ""}
+    _drafts_guest(client, receipts, "bob@example.org", level="contribute", name="Bob")
+    foreign = client.get(f"/p/{share}/receipts/{REF_A}")
+    unknown = client.get(f"/p/{share}/receipts/{REF_B}")
+    assert foreign.status_code == unknown.status_code == 404
+    assert foreign.json() == unknown.json()
+    assert foreign.headers["cache-control"] == unknown.headers["cache-control"] == "private, no-store"
+    for bad in ("A" * 32, "a" * 31, "g" * 32):
+        assert client.get(f"/p/{share}/receipts/{bad}").status_code == 422
+        assert _answer(client, share, ref=bad).json()["error"] == "invalid_ref"
+    assert _answer(client, share, ref="").json()["error"] == "invalid_ref"
+    claimed = client.get(f"/p/{share}/receipts/{REF_A}", headers={"X-Agnes-Draft-Reader": f"g:{ada['id']}"})
+    assert claimed.status_code == 409 and claimed.json()["error"] == "reader_mismatch"
+
+
+def test_sending_answers_does_not_spend_the_receipt_lookup_budget(client, receipts, monkeypatch):
+    used: dict[str, int] = {}
+
+    def two_receipt_lookups(_limit, scope, *_ids):
+        used[scope] = used.get(scope, 0) + 1
+        return scope != "artifact-response-receipts" or used[scope] <= 2
+
+    share = str(receipts["doc"]["share_id"])
+    _drafts_guest(client, receipts, "ada@example.org", level="contribute")
+    monkeypatch.setattr("app.api.artifacts_reader._under_limit", two_receipt_lookups)
+    for ref, body in ((REF_A, "one"), (REF_B, "two"), ("c" * 32, "three")):
+        assert _answer(client, share, ref=ref, body=body).status_code == 201
+    assert client.get(f"/p/{share}/receipts/{REF_A}").status_code == 200
+    assert client.get(f"/p/{share}/receipts/{REF_B}").status_code == 200
+    assert client.get(f"/p/{share}/receipts/{REF_A}").status_code == 429
+
+
+def test_an_answer_with_a_ref_needs_the_reader_the_window_was_opened_for(client, receipts):
+    share = str(receipts["doc"]["share_id"])
+    ada = _drafts_guest(client, receipts, "ada@example.org", level="contribute")
+    _signed_in_guest(client, receipts, "bob@example.org", level="contribute", name="Bob")
+    assert client.headers["X-Agnes-Draft-Reader"] == f"g:{ada['id']}"
+    switched = _answer(client, share, ref=REF_A)
+    assert switched.status_code == 409 and switched.json()["error"] == "reader_mismatch"
+    del client.headers["X-Agnes-Draft-Reader"]
+    missing = _answer(client, share, ref=REF_A)
+    assert missing.status_code == 409 and missing.json()["error"] == "reader_mismatch"
+    assert _counts(receipts)["threads"] == []
+    assert _answer(client, share).status_code == 201
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"body": "a\x00b"},
+        {"title": "t\x00"},
+        {"fields": {"a\x00": "c" * 32}},
+        {"fields": {"a": "short"}},
+        {"fields": {f"k{i}": "c" * 32 for i in range(201)}},
+        {"fields": None},
+        {"fields": []},
+        {"version": None},
+        {"version": True},
+        {"page": "../x"},
+    ],
+    ids=[
+        "nul_body",
+        "nul_title",
+        "nul_key",
+        "bad_hash",
+        "too_many",
+        "null_fields",
+        "list_fields",
+        "no_version",
+        "bool_version",
+        "bad_page",
+    ],
+)
+def test_an_answer_with_a_ref_that_cannot_be_stored_is_refused_before_anything_is_saved(client, receipts, payload):
+    share = str(receipts["doc"]["share_id"])
+    _drafts_guest(client, receipts, "ada@example.org", level="contribute")
+    refused = _answer(client, share, ref=REF_A, **payload)
+    assert refused.status_code in (400, 422), refused.text
+    assert _counts(receipts)["threads"] == []
+
+
+def test_an_answer_with_invalid_unicode_is_refused_with_or_without_a_ref(client, receipts):
+    share = str(receipts["doc"]["share_id"])
+    _drafts_guest(client, receipts, "ada@example.org", level="contribute")
+    for extra in ('"ref": "' + REF_A + '", ', ""):
+        text = "{" + extra + '"body": "x\\ud800", "version": 1}'
+        refused = client.post(
+            f"/p/{share}/responses", content=text, headers={**ORIGIN, "content-type": "application/json"}
+        )
+        assert refused.status_code == 422, refused.text
+        assert refused.json()["error"] == "invalid_response"
+    assert _counts(receipts)["threads"] == []
+
+
+@pytest.mark.parametrize(
+    ("change", "refused"),
+    [
+        ("UPDATE artifact_versions SET state = 'reserved' WHERE artifact_id = :a AND number = 2", (409,)),
+        ("UPDATE artifact_guests SET revoked_at = now(), generation = generation + 1 WHERE id = :g", (401, 403)),
+    ],
+    ids=["version_withdrawn", "guest_revoked"],
+)
+def test_a_change_made_while_an_answer_waits_for_the_artifact_saves_nothing(client, receipts, change, refused):
+    import threading
+    import time
+
+    share = str(receipts["doc"]["share_id"])
+    artifact_id = str(receipts["doc"]["id"])
+    guest = _drafts_guest(client, receipts, "ada@example.org", level="contribute")
+    _publish_next_version(receipts, 1)
+    _publish_next_version(receipts, 2)
+    before = _counts(receipts)
+    answers: list = []
+
+    def send() -> None:
+        answers.append(_answer(client, share, ref=REF_A, version=2))
+
+    with receipts["engine"].begin() as held:
+        held.execute(sa.text("SELECT 1 FROM artifacts WHERE id = :a FOR UPDATE"), {"a": artifact_id})
+        holder = held.execute(sa.text("SELECT pg_backend_pid()")).scalar_one()
+        sender = threading.Thread(target=send)
+        sender.start()
+        deadline = time.monotonic() + 15
+        blocked = 0
+        while not blocked and time.monotonic() < deadline and sender.is_alive():
+            with receipts["engine"].connect() as watcher:
+                blocked = watcher.execute(
+                    sa.text(
+                        "SELECT count(*) FROM pg_stat_activity "
+                        "WHERE wait_event_type = 'Lock' AND :holder = ANY(pg_blocking_pids(pid))"
+                    ),
+                    {"holder": holder},
+                ).scalar_one()
+        assert blocked, "the answer must wait on the artifact lock while the change is made"
+        held.execute(sa.text(change), {"a": artifact_id} if ":a" in change else {"g": str(guest["id"])})
+    sender.join(20)
+    assert [answer.status_code in refused for answer in answers] == [True], [a.text for a in answers]
+    assert _counts(receipts)["threads"] == before["threads"]
+    assert _counts(receipts)["receipts"] == []
+
+
+def test_revoking_a_guest_while_an_answer_holds_their_invitation_leaves_no_receipt(client, receipts):
+    import threading
+
+    guest = _drafts_guest(client, receipts, "ada@example.org", level="contribute")
+    failures: list = []
+
+    def revoke() -> None:
+        try:
+            guests.revoke_guest(str(guest["id"]), actor_user_id="owner-r")
+        except Exception as exc:
+            failures.append(exc)
+
+    with receipts["engine"].begin() as held:
+        held.execute(sa.text("SELECT 1 FROM artifact_guests WHERE id = :g FOR SHARE"), {"g": guest["id"]})
+        revoking = threading.Thread(target=revoke)
+        revoking.start()
+        revoking.join(0.5)
+        assert revoking.is_alive()
+        receipts["receipts"].insert_in(
+            held,
+            artifact_id=str(receipts["doc"]["id"]),
+            kind="g",
+            reader_id=str(guest["id"]),
+            ref=REF_A,
+            version=1,
+            page="",
+            thread_id="pct_held",
+            fields={},
+            fingerprint="f",
+        )
+    revoking.join(10)
+    assert failures == []
+    assert _counts(receipts)["receipts"] == []
+
+
+def test_deleting_a_user_removes_their_receipts(receipts):
+    from src.repositories.users_pg import UsersPgRepository
+
+    artifact_id = str(receipts["doc"]["id"])
+    with receipts["engine"].begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO users (id, email, name, created_at) VALUES ('leaver-r', 'leaver-r@example.com', 'L', now())"
+            )
+        )
+        receipts["receipts"].insert_in(
+            conn,
+            artifact_id=artifact_id,
+            kind="u",
+            reader_id="leaver-r",
+            ref=REF_A,
+            version=1,
+            page="",
+            thread_id="pct_gone",
+            fields={},
+            fingerprint="f",
+        )
+    UsersPgRepository(receipts["engine"]).delete("leaver-r")
+    assert _counts(receipts)["receipts"] == []
+
+
+def test_receipts_refuse_like_the_drafts_routes_and_an_answer_without_a_ref_is_unchanged(client, receipts, monkeypatch):
+    from src.repository_errors import RequiresPostgresBackend
+
+    share = str(receipts["doc"]["share_id"])
+    artifact_id = str(receipts["doc"]["id"])
+    _drafts_guest(client, receipts, "ada@example.org", level="contribute")
+    plain = _answer(client, share, version=99)
+    assert plain.status_code == 201 and plain.json()["version_number"] == 1
+    assert _counts(receipts)["receipts"] == []
+    receipts["svc"].update_settings(actor=receipts["owner"], artifact_id=artifact_id, form_responses=False)
+    off = client.get(f"/p/{share}/receipts/{REF_A}")
+    assert off.status_code == 409 and off.json()["error"] == "form_responses_disabled"
+    assert _answer(client, share, ref=REF_A).json()["error"] == "form_responses_disabled"
+    receipts["svc"].update_settings(actor=receipts["owner"], artifact_id=artifact_id, form_responses=True)
+
+    def duckdb():
+        raise RequiresPostgresBackend("artifact_response_receipts")
+
+    monkeypatch.setattr("src.repositories.artifact_response_receipts_repo", duckdb)
+    assert client.get(f"/p/{share}/receipts/{REF_A}").status_code == 501
+    assert _answer(client, share, ref=REF_A).status_code == 501
+    assert _answer(client, share).status_code == 201
+    assert _counts(receipts)["receipts"] == []
+    receipts["on"] = False
+    assert client.get(f"/p/{share}/receipts/{REF_A}").status_code in (401, 403, 404)
+    assert _answer(client, share, ref=REF_A).status_code in (401, 403, 404)
+    receipts["on"] = True
+
+
+def test_a_guest_reader_cannot_send_an_answer_with_a_ref_either(client, receipts):
+    share = str(receipts["doc"]["share_id"])
+    _drafts_guest(client, receipts, "reader@example.org", level="read")
+    refused = _answer(client, share, ref=REF_A)
+    assert refused.status_code == 403, refused.text
+    assert _counts(receipts)["threads"] == []
+
+
+def test_old_receipts_are_removed_after_the_configured_days(client, receipts, monkeypatch):
+    from src.artifacts import response_receipts
+
+    share = str(receipts["doc"]["share_id"])
+    _drafts_guest(client, receipts, "ada@example.org", level="contribute")
+    assert _answer(client, share, ref=REF_A).status_code == 201
+    assert _answer(client, share, ref=REF_B, body="Later").status_code == 201
+    with receipts["engine"].begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifact_response_receipts SET created_at = now() - interval '91 days' WHERE ref = :r"),
+            {"r": REF_A},
+        )
+    assert response_receipts.prune() == {"response_receipts_pruned": 1}
+    assert [row["ref"] for row in _counts(receipts)["receipts"]] == [REF_B]
+    with receipts["engine"].begin() as conn:
+        conn.execute(sa.text("UPDATE artifact_response_receipts SET created_at = now() - interval '31 days'"))
+    assert response_receipts.prune() == {"response_receipts_pruned": 0}
+    monkeypatch.setattr("app.instance_config.artifacts_limits", lambda: {"response_receipt_retention_days": 30})
+    assert response_receipts.prune() == {"response_receipts_pruned": 1}
+    assert _counts(receipts)["receipts"] == []
+    assert _answer(client, share, ref="c" * 32, body="Much later").status_code == 201
+    with receipts["engine"].begin() as conn:
+        conn.execute(sa.text("UPDATE artifact_response_receipts SET created_at = now() - interval '3651 days'"))
+    monkeypatch.setattr("app.instance_config.artifacts_limits", lambda: {"response_receipt_retention_days": 99999})
+    assert response_receipts.prune() == {"response_receipts_pruned": 1}

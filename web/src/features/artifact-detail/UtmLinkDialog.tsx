@@ -24,8 +24,8 @@ export function UtmLinkDialog({ open, publicUrl, onClose }: UtmLinkDialogProps) 
   return (
     <DialogShell
       open={open}
-      title="Create UTM link"
-      body="Add a UTM label to the public link to see which channel each visit came through."
+      title="Create tracked link"
+      body="Add a label to the public link to see which channel each visit came through, like a newsletter or a post."
       initialFocusId={`${prefix}-source`}
       onDismiss={onClose}
       actions={
@@ -55,7 +55,7 @@ export function UtmLinkDialog({ open, publicUrl, onClose }: UtmLinkDialogProps) 
       {problem ? (
         <Note tone="danger">{problem}</Note>
       ) : (
-        <CopyValue label="Link with UTM label" value={utmLinkUrl(publicUrl, values)} />
+        <CopyValue label="Tracked link" value={utmLinkUrl(publicUrl, values)} />
       )}
     </DialogShell>
   )

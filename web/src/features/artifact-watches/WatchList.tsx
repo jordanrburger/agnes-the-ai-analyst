@@ -26,7 +26,7 @@ export function WatchList({ api, watches, onChanged }: WatchListProps) {
         state="empty"
         message={
           <>
-            You are not watching any artifact. Use the eye on its row at{' '}
+            You are not following any artifact. Use the bell on its row at{' '}
             <AppLink href="/artifacts">Artifacts</AppLink>.
           </>
         }
@@ -35,7 +35,7 @@ export function WatchList({ api, watches, onChanged }: WatchListProps) {
   return (
     <LongList
       rows={watches}
-      noun={{ one: 'watched artifact', other: 'watched artifacts' }}
+      noun={{ one: 'followed artifact', other: 'followed artifacts' }}
       searchFrom={QUICK_FILTER_THRESHOLD}
       matches={(watch, term) =>
         matchesAllTerms([watch.artifact_title ?? '', watch.channel_name ?? ''], term)
@@ -43,7 +43,7 @@ export function WatchList({ api, watches, onChanged }: WatchListProps) {
     >
       {(visible, state) =>
         state === 'nothing_found' ? (
-          <StateView state="nothing_found" message="No watched artifacts match your search." />
+          <StateView state="nothing_found" message="No followed artifacts match your search." />
         ) : (
           <div className="tw:flex tw:flex-col">
             {visible.map((watch) => (
@@ -73,7 +73,7 @@ function WatchRow({
     setBusy(true)
     try {
       await api.unwatch(artifactId, watch.id)
-      toast.success('Stopped watching')
+      toast.success('Stopped following')
       onChanged()
     } catch (e) {
       toast.error(humanError(e))
@@ -110,7 +110,7 @@ function WatchRow({
           disabled={busy}
           onClick={() => void stop()}
         >
-          Stop watching
+          Stop following
         </Button>
       }
     />

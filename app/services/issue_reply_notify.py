@@ -97,10 +97,9 @@ def record_report_update(updates: dict[str, dict[str, Any]], issue_id: str, resu
 
 def _transition_event(report: dict, transition: str) -> str:
     if transition == "replies_closed":
-        from app.services.support_sender import follow_up_on
         from src.repositories.issue_reports_pg import takes_replies
 
-        if takes_replies(closed=True, external_key=report.get("external_key"), follow_up=follow_up_on()):
+        if takes_replies(closed=True, external_key=report.get("external_key"), follow_up=True):
             return FOLLOW_UP_EVENT
     return TRANSITION_EVENTS[transition]
 

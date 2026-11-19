@@ -1,4 +1,5 @@
 import { createRouter, type RouterHistory } from '@tanstack/react-router'
+import { rememberVisits } from './features/artifact-viewer/backTarget'
 import { RoutePending } from './RoutePending'
 import type { ApiClient } from './api/client'
 import type { Bootstrap } from './bootstrap'
@@ -28,6 +29,7 @@ export function createAppRouter(bootstrap: Bootstrap, api: ApiClient, history?: 
     defaultPendingMinMs: 0,
     history,
   })
+  rememberVisits(router)
   const settle = router.subscribe('onResolved', () => {
     settle()
     router.update({ ...router.options, defaultPendingMs: 300, defaultPendingMinMs: 300 })

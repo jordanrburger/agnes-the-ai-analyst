@@ -255,6 +255,77 @@ def test_facts_outside_the_ontology_are_dropped_before_ingest():
     assert [e["dst"] for e in result.edges] == ["client:acme"]
 
 
+CATEGORY_ONTOLOGY = {
+    "model": {
+        "datasets": [
+            {"name": "product", "source": "ontology_node_type:product"},
+            {"name": "product_category", "source": "ontology_node_type:product_category"},
+        ],
+        "relationships": [{"name": "belongs_to_category", "from": "product", "to": "product_category"}],
+    }
+}
+
+
+def test_an_id_prefix_spelled_with_other_separators_is_kept_with_its_edges():
+    from types import SimpleNamespace
+
+    from connectors.sharepoint.facts_ontology import canonicalise_id_prefixes, drop_off_ontology, ontology_vocabulary
+
+    vocabulary = ontology_vocabulary([CATEGORY_ONTOLOGY])
+    result = SimpleNamespace(
+        nodes=[
+            {"id": "product:eskmere-shell", "type": "product"},
+            {"id": "product_category:rain-shell", "type": "product_category", "evidence": [{"quote": "a"}]},
+            {"id": "product-category:rain-shell", "type": "product_category", "evidence": [{"quote": "b"}]},
+            {"id": "Product Category:fleece", "type": "product_category"},
+            {
+                "id": "product_category:fleece",
+                "type": "product_category",
+                "attrs": {"name": "Fleece"},
+                "evidence": [{"quote": "c"}],
+            },
+            {"id": ["malformed"], "type": "supplier"},
+        ],
+        edges=[
+            {"src": "product:eskmere-shell", "type": "belongs_to_category", "dst": "product-category:rain-shell"},
+            {"src": "product:eskmere-shell", "type": "belongs_to_category", "dst": "Product Category:fleece"},
+        ],
+    )
+
+    assert canonicalise_id_prefixes(result, vocabulary[0]) == 2
+    assert drop_off_ontology(result, vocabulary) == 1
+    assert [n["id"] for n in result.nodes] == [
+        "product:eskmere-shell",
+        "product_category:rain-shell",
+        "product_category:fleece",
+    ]
+    assert [q["quote"] for q in result.nodes[1]["evidence"]] == ["a", "b"]
+    assert result.nodes[2]["attrs"] == {"name": "Fleece"}
+    assert [q["quote"] for q in result.nodes[2]["evidence"]] == ["c"]
+    assert [e["dst"] for e in result.edges] == ["product_category:rain-shell", "product_category:fleece"]
+
+
+def test_an_off_ontology_type_or_another_types_prefix_is_still_dropped():
+    from types import SimpleNamespace
+
+    from connectors.sharepoint.facts_ontology import canonicalise_id_prefixes, drop_off_ontology, ontology_vocabulary
+
+    vocabulary = ontology_vocabulary([CATEGORY_ONTOLOGY])
+    result = SimpleNamespace(
+        nodes=[
+            {"id": "product:eskmere-shell", "type": "product"},
+            {"id": "supplier:acme", "type": "supplier"},
+            {"id": "product-line:rain-shell", "type": "product_category"},
+        ],
+        edges=[{"src": "product:eskmere-shell", "type": "belongs_to_category", "dst": "product-line:rain-shell"}],
+    )
+
+    assert canonicalise_id_prefixes(result, vocabulary[0]) == 0
+    assert drop_off_ontology(result, vocabulary) == 3
+    assert [n["id"] for n in result.nodes] == ["product:eskmere-shell"]
+    assert result.edges == []
+
+
 def test_the_gate_uses_the_ontology_the_pass_prompted_with():
     from connectors.sharepoint.facts_extraction import _Report
     from connectors.sharepoint.facts_ontology import vocabulary_for

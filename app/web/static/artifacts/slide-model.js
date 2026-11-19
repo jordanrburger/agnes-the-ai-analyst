@@ -7,18 +7,6 @@
  * `detect(nodes)` here. tests/test_artifacts_slide_model.py runs this file
  * under node (tests/_slide_model_js.py, the tests/_transcript_js.py
  * pattern), so this stays free of `document`/`window`.
- *
- * The first rule that yields at least 2 slides wins:
- *   1. Explicit marks (`isSlide`), at any depth, none nested in another.
- *      Nested marks make rule 1 inapplicable — it falls through to 2/3 — so
- *      an author document that already uses `.slide` for something
- *      unrelated (a carousel nested inside a real slide) never collapses to
- *      one hidden page.
- *   2. Depth-0 `<hr>` runs.
- *   3. Depth-0 headings, at the highest level (numerically lowest) that
- *      occurs more than once. Content before the first such heading is its
- *      own, first slide (a "preamble"), dropped when empty.
- *   4. Otherwise one slide covering the whole document.
  */
 (function (global) {
   "use strict";
@@ -132,6 +120,12 @@
     var splitLevel = null;
     for (var l = 0; l < levels.length; l++) {
       if (counts[levels[l]] > 1) { splitLevel = levels[l]; break; }
+    }
+    if (splitLevel === null) {
+      var later = zero.map(function (i) { return headingLevel(nodes[i]); })
+        .filter(function (lvl) { return lvl !== null; })
+        .slice(1);
+      if (later.length) { splitLevel = Math.min.apply(null, later); }
     }
     if (splitLevel === null) { return null; }
     var boundaries = zero.filter(function (i) { return headingLevel(nodes[i]) === splitLevel; });

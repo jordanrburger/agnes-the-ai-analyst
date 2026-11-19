@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from src.facts.ontology_attrs import (
@@ -142,6 +143,76 @@ def _id_type(subject_id: Any) -> str:
     return str(subject_id or "").split(":", 1)[0]
 
 
+def _spelling_key(name: str) -> str:
+    return re.sub(r"[-_\s]+", "_", name).casefold()
+
+
+def canonicalise_id_prefixes(result: Any, node_types: Set[str]) -> int:
+    renamed: Dict[str, str] = {}
+    for node in result.nodes:
+        declared, node_id = node.get("type"), node.get("id")
+        if not isinstance(declared, str) or not isinstance(node_id, str):
+            continue
+        prefix, sep, rest = node_id.partition(":")
+        if not sep or declared not in node_types or prefix == declared or prefix in node_types:
+            continue
+        if _spelling_key(prefix) != _spelling_key(declared):
+            continue
+        node["id"] = f"{declared}:{rest}"
+        renamed[node_id] = node["id"]
+    if not renamed:
+        return 0
+    for edge in result.edges:
+        for end in ("src", "dst"):
+            endpoint = edge.get(end)
+            if isinstance(endpoint, str) and endpoint in renamed:
+                edge[end] = renamed[endpoint]
+    canonical = set(renamed.values())
+    result.nodes[:] = _merge_touching(result.nodes, canonical)
+    result.edges[:] = _merge_touching(result.edges, canonical)
+    return len(renamed)
+
+
+def _touches(fact: Dict[str, Any], ids: Set[str]) -> bool:
+    return any(isinstance(fact.get(key), str) and fact[key] in ids for key in ("id", "src", "dst"))
+
+
+def _merged_pair(first: Dict[str, Any], other: Dict[str, Any]) -> Dict[str, Any]:
+    from connectors.sharepoint.facts_quotes import merged_fact
+
+    filled = []
+    for fact in (first, other):
+        fact = dict(fact)
+        if not isinstance(fact.get("evidence"), list):
+            fact["evidence"] = []
+        if not isinstance(fact.get("attrs"), dict):
+            fact["attrs"] = {}
+        filled.append(fact)
+    combined = merged_fact(filled[0], filled[1])
+    for key in ("evidence", "attrs"):
+        if key not in first and key not in other:
+            combined.pop(key, None)
+    return combined
+
+
+def _merge_touching(facts: List[Dict[str, Any]], ids: Set[str]) -> List[Dict[str, Any]]:
+    from connectors.sharepoint.facts_quotes import fact_identity
+
+    merged: List[Dict[str, Any]] = []
+    position: Dict[str, int] = {}
+    for fact in facts:
+        if not _touches(fact, ids):
+            merged.append(fact)
+            continue
+        key = fact_identity(fact)
+        if key in position:
+            merged[position[key]] = _merged_pair(merged[position[key]], fact)
+        else:
+            position[key] = len(merged)
+            merged.append(fact)
+    return merged
+
+
 def drop_off_ontology(result: Any, vocabulary: Tuple[Set[str], Set[str]]) -> int:
     node_types, edge_types = vocabulary
     if not node_types:
@@ -158,6 +229,12 @@ def drop_off_ontology(result: Any, vocabulary: Tuple[Set[str], Set[str]]) -> int
     return dropped
 
 
+def _canonical_id_prefix_on() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("extraction_facts_canonical_id_prefix"))
+
+
 def attribute_detail_on() -> bool:
     from connectors.sharepoint.facts_prompt import attribute_detail_enabled
 
@@ -168,6 +245,7 @@ class _GateReport:
     @staticmethod
     def start(report: Any, ontology_models: Optional[List[Dict[str, Any]]]) -> None:
         report.facts_dropped_off_ontology = 0
+        report.facts_ids_canonicalised = 0
         armed = attribute_detail_on()
         report.facts_off_vocabulary = {} if armed else None
         report.attribute_vocabularies = (
@@ -176,7 +254,10 @@ class _GateReport:
 
     @staticmethod
     def fold(report: Any, result: Any, load_models: Callable[[], List[Dict[str, Any]]]) -> None:
-        report.facts_dropped_off_ontology += drop_off_ontology(result, vocabulary_for(report, load_models))
+        vocabulary = vocabulary_for(report, load_models)
+        if _canonical_id_prefix_on():
+            report.facts_ids_canonicalised += canonicalise_id_prefixes(result, vocabulary[0])
+        report.facts_dropped_off_ontology += drop_off_ontology(result, vocabulary)
         if report.facts_off_vocabulary is None:
             return
         if report.attribute_vocabularies is None:
@@ -188,6 +269,8 @@ class _GateReport:
     @staticmethod
     def render(report: Any) -> Dict[str, Any]:
         out: Dict[str, Any] = {"facts_dropped_off_ontology": report.facts_dropped_off_ontology}
+        if report.facts_ids_canonicalised or _canonical_id_prefix_on():
+            out["facts_ids_canonicalised"] = report.facts_ids_canonicalised
         if report.facts_off_vocabulary is not None:
             out["facts_off_vocabulary"] = dict(sorted(report.facts_off_vocabulary.items()))
         return out

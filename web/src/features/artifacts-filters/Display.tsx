@@ -372,14 +372,14 @@ export function ArtifactDisplayMenu({
   cards?: boolean
   cardTags?: boolean
   onChange: (next: DisplayPrefs) => void
-  onLayout: (next: Layout) => void
+  onLayout?: (next: Layout) => void
   onPatch: (next: Partial<FiltersSearch>) => void
 }) {
   const sort = sortOf(search)
   const sortChanged = sort !== defaultSort(search)
   return (
     <DisplayMenu
-      layout={{ value: layout, onChange: onLayout }}
+      layout={onLayout ? { value: layout, onChange: onLayout } : undefined}
       ordering={{
         items: sortsFor(search).map((value) => ({ value, label: SORT_LABELS[value] })),
         value: sort,
