@@ -827,6 +827,7 @@ def list_artifacts(
             _drop_manager_only(row)
     if _spaces_on():
         _add_space_fields(user, rows, svc)
+    _add_thumbs(user, rows, svc)
     if scope is not None:
         rows = [_principal_row(user, row, opens_for_all=opens_for_all) for row in rows]
     body = {
@@ -851,6 +852,21 @@ def list_artifacts(
                 }
             )
     return body
+
+
+def _add_thumbs(user: Any, rows: list[dict], svc: Any) -> None:
+    from app.artifacts.access import effective_levels
+    from src.artifacts import thumbs
+
+    for row in rows:
+        row["thumb"] = None
+    if not rows or not thumbs.enabled():
+        return
+    stored = [row for row in rows if covers.cover_source_of(row) in thumbs.STORED_SOURCES]
+    if not stored:
+        return
+    levels = effective_levels(user, {row["id"]: row for row in stored}, repo=svc.repo)
+    thumbs.thumb_fields(user, stored, levels)
 
 
 def _spaces_on() -> bool:
@@ -1433,20 +1449,28 @@ def get_cover(
     ctx: Any = Depends(_require_read),
     svc: Any = Depends(_service),
     w: int | None = Query(
-        default=None, description="480 serves a 480-wide rendition; any other value serves the 1200 one."
+        default=None,
+        description="480 serves a 480-wide rendition, a stored WebP delivery copy when one exists for that width "
+        "(the widths in render.previews.sizes); any other value serves the 1200 one.",
     ),
 ) -> Response:
     """The artifact's cover image: the uploaded one, else the one extracted from the head version, else a generated card.
 
     1200x630, or 480 wide with ``w=480``. Cached privately for five minutes (not at all while an access end date is set); the ``h`` query parameter in ``cover_url`` changes with the image.
     """
-    _user, pub, _level = ctx
-    try:
-        data, content_type = svc.cover_bytes(pub)
-    except ArtifactError as exc:
-        raise _translate(exc) from exc
-    if w == covers.THUMBNAIL_WIDTH:
-        data = covers.thumbnail(data)
+    user, pub, level = ctx
+    from src.artifacts import thumbs
+
+    stored = thumbs.stored_copy(user, pub, w, level=level) if w is not None else None
+    if stored is not None:
+        data, content_type = stored, "image/webp"
+    else:
+        try:
+            data, content_type = svc.cover_bytes(pub)
+        except ArtifactError as exc:
+            raise _translate(exc) from exc
+        if w == covers.THUMBNAIL_WIDTH:
+            data = covers.thumbnail(data)
     from app.artifacts.access import access_end_rows
 
     cache = "private, no-store" if access_end_rows(str(pub["id"])) else "private, max-age=300"

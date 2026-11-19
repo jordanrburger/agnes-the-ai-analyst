@@ -1,5 +1,5 @@
-"""Revision ID: 0611_agent_responsibilities
-Revises: 0610_correction_manager_confirm
+"""Revision ID: 0612_agent_responsibilities
+Revises: 0611_correction_manager_confirm
 """
 
 from __future__ import annotations
@@ -8,8 +8,8 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "0611_agent_responsibilities"
-down_revision: str | None = "0610_correction_manager_confirm"
+revision: str = "0612_agent_responsibilities"
+down_revision: str | None = "0611_correction_manager_confirm"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
