@@ -51,6 +51,15 @@
 	@metrics path /metrics
 	respond @metrics 404
 
+	@mcp_sse path /api/mcp/sse /api/mcp/messages/*
+	reverse_proxy @mcp_sse api1:8000 api2:8000 {
+		health_uri /readyz
+		health_interval 5s
+		fail_duration 10s
+		lb_policy first
+		flush_interval -1
+	}
+
 	reverse_proxy api1:8000 api2:8000 {
 		health_uri /readyz
 		health_interval 5s

@@ -1457,9 +1457,14 @@ to spare. Separate replicas let Caddy choose a process per request.
   hostname and process id, as workers were.
 
 Long-lived requests (MCP streams, server-sent events) count as requests in
-flight on their replica, so `least_conn` sends new requests elsewhere. MCP over
-HTTP is stateless, so any replica can serve any MCP request. WebSockets and
-chat go to the gateway and are not affected.
+flight on their replica, so `least_conn` sends new requests elsewhere. The MCP
+connector at `/api/mcp/http` is stateless, so any replica serves any request.
+The older SSE transport (`/api/mcp/sse` with its `/api/mcp/messages/` posts)
+keeps each session in the memory of the process that opened the stream, so the
+proxy sends both to the first reachable replica in the list (`lb_policy
+first`) instead; with `uvicorn --workers N` behind one upstream those posts
+land on a random worker and fail with 404. WebSockets and chat go to the
+gateway and are not affected.
 
 ### Coordination backend
 
