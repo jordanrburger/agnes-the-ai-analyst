@@ -184,6 +184,46 @@ function rowOf(title: string) {
 }
 
 describe('ArtifactsFiltersPage', () => {
+  it.each(['ready', 'pending', 'changed identity', 'failed'])(
+    'handles a %s first page started by the document',
+    async (state) => {
+      const originalUrl = window.location.href
+      window.history.replaceState(null, '', '/artifacts')
+      document.cookie = 'agnes_ident=original; path=/'
+      let finish = (_response: Response) => {}
+      const response = new Promise<Response>((resolve) => {
+        finish = resolve
+      })
+      const early = json({ data: [artifact('early', 'Early artifact', 'final')], total: 1 })
+      early.headers.set('X-Agnes-Ident', 'original')
+      window.__agnesArtifactsFirstPage = {
+        url: 'http://localhost/api/artifacts?view=all&include_trashed=false&limit=50&offset=0&sort=updated',
+        identity: 'original',
+        response,
+      }
+      try {
+        if (state === 'ready') finish(early)
+        mount()
+        if (state !== 'ready') {
+          await waitFor(() => expect(window.__agnesArtifactsFirstPage).toBeUndefined())
+          if (state === 'changed identity') document.cookie = 'agnes_ident=changed; path=/'
+          finish(state === 'failed' ? json({ detail: 'unavailable' }, 503) : early)
+        }
+        if (state === 'ready' || state === 'pending') {
+          expect(await screen.findByText('Early artifact')).toBeInTheDocument()
+          expect(listRequests()).toHaveLength(0)
+        } else {
+          expect(await screen.findByText('Rough notes')).toBeInTheDocument()
+          expect(listRequests()).toHaveLength(1)
+        }
+      } finally {
+        delete window.__agnesArtifactsFirstPage
+        document.cookie = 'agnes_ident=; Max-Age=0; path=/'
+        window.history.replaceState(null, '', originalUrl)
+      }
+    },
+  )
+
   it('draws a long list in batches and the rest on Load more', async () => {
     const many = Array.from({ length: 60 }, (_, i) =>
       artifact(`m${i}`, `Note ${String(i).padStart(2, '0')}`, 'draft'),
