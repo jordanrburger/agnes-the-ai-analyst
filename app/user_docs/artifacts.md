@@ -878,7 +878,9 @@ and **Decline** each open the request in {{ brand }} with that choice made, and
 one more click shares or declines. Nothing changes until you click, so a link
 that someone else opens, or a mail scanner follows, does nothing. If the
 request was already answered, the page says how. If you change the artifact's sharing so the
-person can already open it, the request closes by itself. Admins see and can
+person can already open it, the request closes by itself. Opening the artifact
+to everyone or making it public counts too: a request email you received
+earlier then opens a page saying the person already had access. Admins see and can
 answer the requests of artifacts whose owner has been deactivated.
 From a terminal, use `agnes artifact access-requests` (`approve --role commenter` gives a role other than Reader).
 
