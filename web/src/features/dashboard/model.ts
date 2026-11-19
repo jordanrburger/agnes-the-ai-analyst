@@ -101,10 +101,11 @@ function agentDayRow(agent: AgentIndexRow, schedules: ScheduleRow[]): AgentDayRo
   const fix = withFix?.attention_summary?.fix
   const agentHref = `/agents?open=${encodeURIComponent(agent.id)}`
   const summary = (withFix ?? own[0])?.attention_summary
+  const issues = own.flatMap((s) => s.connection_issues ?? [])
   const reconnect =
     summary?.last_error_code === 'mcp_auth_failed'
-      ? own.flatMap((s) => s.connection_issues ?? [])[0]
-      : undefined
+      ? issues[0]
+      : issues.find((issue) => issue.kind === 'expired')
   const message = summary?.last_message
     ? humanRunMessage(summary.last_error_code, summary.last_message)
     : undefined

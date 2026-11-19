@@ -24,7 +24,7 @@ import {
 const MARK_WORD: Record<WeekTimelineMark, string> = {
   done: 'Finished',
   report: 'Reported findings',
-  needs: 'Needs you',
+  needs: 'Stopped',
   running: 'Running now',
   next: 'Scheduled',
 }
@@ -83,7 +83,7 @@ export function WeekOfWork({
     {
       key: 'needs',
       count: tally.needs,
-      label: pluralWord(tally.needs, 'run needs', 'runs need') + ' you',
+      label: pluralWord(tally.needs, 'run stopped', 'runs stopped'),
       alert: true,
     },
   ].filter((fact) => fact.key === 'runs' || fact.count > 0)

@@ -77,12 +77,12 @@ type Client = ReturnType<typeof homeDashboardApi>
 
 const reportTag = (agent?: string) => (agent ? `From ${keepAcronyms(agent)}` : 'From a report')
 
-const calm = (state: MetricTileState): MetricTileState =>
+const calm = (state: MetricTileState, toned = false): MetricTileState =>
   state.kind === 'ready'
     ? {
         ...state,
         count: undefined,
-        change: state.change && { ...state.change, tone: 'neutral' },
+        change: state.change && (toned ? state.change : { ...state.change, tone: 'neutral' }),
       }
     : state
 
@@ -342,18 +342,12 @@ function PinnedTile({
       onAsk={moved ? () => askInChat(whyQuestion(label, pin)) : undefined}
       onOpen={opener}
       status={status}
-      state={calm(view.state)}
+      state={calm(view.state, shaped)}
       shaped={shaped}
       wide={!!found}
       finding={
         found && {
           headline: found.headline,
-          detail: found.nextStep ? `Next: ${found.nextStep}` : undefined,
-          actions: opener && (
-            <Button variant="secondary" size="small" onClick={opener}>
-              See why
-            </Button>
-          ),
         }
       }
       stale={view.stale || data.isError}
@@ -1092,6 +1086,15 @@ export function Tiles({
       waitsForApproval(apiErrorCode(tiles[i]?.error)),
   )
   const grouped = waiting.length >= 2 ? new Set(waiting.map((pin) => pin.id)) : new Set<string>()
+  const allFailed =
+    byAttention &&
+    tiles.length > 1 &&
+    tiles.every(
+      (tile) =>
+        tile.isError &&
+        !tile.data &&
+        tileBlocked(apiErrorCode(tile.error)).title === tileBlocked(undefined).title,
+    )
   const arrange = (keys: string[]) => {
     const before = list.map((p) => p.id)
     const ids = keys.flatMap((key) =>
@@ -1301,6 +1304,11 @@ export function Tiles({
           </MetricTileGrid>
         ) : pins.isError ? (
           <SectionFailed title="Your numbers didn’t load" onRetry={() => void pins.refetch()} />
+        ) : allFailed && !editing ? (
+          <SectionFailed
+            title="Your numbers didn’t load"
+            onRetry={() => tiles.forEach((tile) => void tile.refetch())}
+          />
         ) : filled === 0 ? (
           guided ? (
             <SuggestedNumbers

@@ -72,15 +72,29 @@ function Home() {
         <Bar slot="title" height="md" />
         <Bar slot="date" />
       </div>
+      <div className="page-skeleton__home-story">
+        <Bar slot="line" />
+        <Bar slot="line" />
+      </div>
       <div className="page-skeleton__home-ask" />
       <div className="page-skeleton__home-chips">
-        {[0, 1, 2].map((chip) => (
+        {[0, 1].map((chip) => (
           <div className="page-skeleton__home-chip" key={chip} />
         ))}
       </div>
       <div className="page-skeleton__home-section">
         <Bar slot="heading" height="md" />
-        <div className="page-skeleton__home-tiles" data-cards="">
+        <div className="page-skeleton__home-lanes">
+          <div className="page-skeleton__home-tile" data-lane="needs" />
+          <div className="page-skeleton__home-side">
+            <div className="page-skeleton__home-tile" data-lane="side" />
+            <div className="page-skeleton__home-tile" data-lane="side" />
+          </div>
+        </div>
+      </div>
+      <div className="page-skeleton__home-section">
+        <Bar slot="heading" height="md" />
+        <div className="page-skeleton__home-tiles">
           {[0, 1, 2, 3].map((tile) => (
             <div className="page-skeleton__home-tile" key={tile} />
           ))}

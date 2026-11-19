@@ -374,6 +374,30 @@ describe('agentDayRows for a lost sign-in', () => {
   })
 })
 
+describe('agentDayRows when a connection has expired', () => {
+  it('offers Reconnect like the agent page does, even without a sign-in error code', () => {
+    const sched = schedule({
+      attention_count: 1,
+      attention_summary: {
+        last_at: '2026-10-21T07:00:00Z',
+        last_status: 'needs_attention',
+        last_error_code: null,
+        last_message: 'Notion sign-in expired, so the heads-up pages were not written.',
+        fix: {
+          kind: 'section',
+          label: 'Allow the tool it needed',
+          href: '/agents?open=a1&section=approvals',
+        },
+      } as ScheduleRow['attention_summary'],
+      connection_issues: [
+        { id: 'notion', name: 'Notion', kind: 'expired', href: '/plugins?sel=mcp_source%3Anotion' },
+      ],
+    })
+    const [row] = agentDayRows(summary({ agents: [agent({ failed: true })], schedules: [sched] }))
+    expect(row?.action).toEqual({ label: 'Reconnect', href: '/plugins?sel=mcp_source%3Anotion' })
+  })
+})
+
 describe('humanRunMessage', () => {
   const plain =
     'The model stayed busy for 10 minutes, so the run gave up before ranking the renewals.'

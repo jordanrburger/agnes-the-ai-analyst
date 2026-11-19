@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { MouseEvent, ReactNode } from 'react'
 import { AppLink } from './AppLink'
 import { DeltaChip, type DeltaChipProps } from './DeltaChip'
 import { Sparkline, type SparklineTone } from './Sparkline'
@@ -8,6 +8,8 @@ export interface MetricCardProps {
   label: string
   value?: ReactNode
   delta?: DeltaChipProps
+  vs?: string
+  whole?: boolean
   spark?: number[]
   sparkTone?: SparklineTone
   figure?: ReactNode
@@ -28,10 +30,26 @@ export interface MetricCardProps {
   children?: ReactNode
 }
 
+const INNER_CONTROL =
+  'a, button, input, select, textarea, label, [role="menuitem"], [role="button"]'
+
+function openFromCard(event: MouseEvent<HTMLElement>) {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+  const target = event.target
+  if (!(target instanceof Element) || !event.currentTarget.contains(target)) return
+  if (target.closest(INNER_CONTROL)) return
+  if ((window.getSelection?.()?.toString() ?? '').length > 0) return
+  const link = event.currentTarget.querySelector<HTMLElement>('.metric-tile__link')
+  link?.focus({ preventScroll: true })
+  link?.click()
+}
+
 export function MetricCard({
   label,
   value,
   delta,
+  vs,
+  whole = false,
   spark,
   sparkTone,
   figure,
@@ -62,6 +80,8 @@ export function MetricCard({
       data-current={current ? '' : undefined}
       data-pressed={pressed ? '' : undefined}
       data-disabled={disabled ? '' : undefined}
+      data-whole={whole ? '' : undefined}
+      onClick={whole ? openFromCard : undefined}
     >
       <h3 className="metric-tile__label" title={label}>
         {onPress ? (
@@ -103,6 +123,7 @@ export function MetricCard({
         <div className="metric-tile__figure">
           <p className="metric-tile__value">{value}</p>
           {delta && <DeltaChip {...delta} />}
+          {delta && vs && <span className="metric-tile__vs">{vs}</span>}
         </div>
       )}
       {children}

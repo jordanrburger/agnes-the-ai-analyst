@@ -62,14 +62,17 @@ function valueOf(row: Row): number | null {
   return null
 }
 
-export function formatValue(value: number, unit: string | null): string {
+export function formatValue(value: number, unit: string | null, fine = false): string {
   const upper = unit?.toUpperCase() ?? ''
   if (CURRENCIES.has(upper)) {
     const large = Math.abs(value) >= 10_000
     return formatMoney(value, upper, { digits: large ? 2 : 0, minDigits: 0, compact: large })
   }
   if (unit === '%')
-    return formatPercent(value / 100, { digits: Number.isInteger(value) ? 0 : 1, fixed: true })
+    return formatPercent(value / 100, {
+      digits: fine || !Number.isInteger(value) ? 1 : 0,
+      fixed: true,
+    })
   const large = Math.abs(value) >= 100_000
   return formatNumber(value, {
     digits: large ? 2 : Number.isInteger(value) ? 0 : 1,
@@ -223,9 +226,7 @@ function captionOf(
     return target === null
       ? 'Lower is better'
       : `Lower is better · goal ${formatValue(target, unit)}`
-  if (shape === 'count') return undefined
-  const first = periods?.[0]
-  return first ? `Since ${periodLabel(first)}` : undefined
+  return undefined
 }
 
 export interface TileView {
@@ -268,17 +269,25 @@ export function tileView(result: QueryResult, dataMode?: 'shared' | 'viewer'): T
     unit,
     series,
   })
-  const spark = series ? rows.map(valueOf).filter((v): v is number => v !== null) : undefined
+  const plotted = series ? rows.filter((row) => valueOf(row) !== null) : []
+  const spark = series ? plotted.map((row) => valueOf(row)!) : undefined
   const target = series ? asNumber(current.target) : null
   const plan = planOf(value, target, unit)
   const good = asText(current.good)
   const goalTarget = target ?? (series ? null : asNumber(current.target))
   const shape = shapeOf({ series: spark, target: goalTarget, good, unit })
+  const fine = unit === '%' && (spark ?? []).some((point) => !Number.isInteger(point))
+  const periodOf = (index: number) => {
+    const period = series ? rows[index]?.period : undefined
+    return period === undefined || period === null ? undefined : periodLabel(String(period))
+  }
+  const vs = series && change?.short && !change.against ? periodOf(rows.length - 2) : undefined
   const figure: TileFigureData | undefined = shape
     ? {
         shape,
         values: spark ?? [value],
-        periods: series ? rows.map((row) => String(row.period)) : undefined,
+        periods: series ? plotted.map((row) => String(row.period)) : undefined,
+        display: (spark ?? [value]).map((point) => formatValue(point, unit, fine)),
         target: goalTarget,
         good: good === 'up' || good === 'down' ? good : null,
         goalText:
@@ -288,7 +297,7 @@ export function tileView(result: QueryResult, dataMode?: 'shared' | 'viewer'): T
         caption: captionOf(
           shape,
           spark ?? [value],
-          series ? rows.map((row) => String(row.period)) : undefined,
+          series ? plotted.map((row) => String(row.period)) : undefined,
           goalTarget,
           unit,
         ),
@@ -308,12 +317,14 @@ export function tileView(result: QueryResult, dataMode?: 'shared' | 'viewer'): T
     previous,
     state: {
       kind: 'ready',
-      value: formatValue(value, unit),
+      value: formatValue(value, unit, fine),
       count: {
         to: value,
-        format: (n: number) => formatValue(Number.isInteger(value) ? Math.round(n) : n, unit),
+        format: (n: number) =>
+          formatValue(Number.isInteger(value) && !fine ? Math.round(n) : n, unit, fine),
       },
       change,
+      vs: vs ? `vs ${vs}` : undefined,
       plan,
       planTone,
       planRatio,

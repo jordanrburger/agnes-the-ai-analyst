@@ -5639,15 +5639,20 @@ button.resource-chip:active {
 .page-skeleton__home {
   display: flex;
   flex-direction: column;
-  gap: 24px;
-  max-width: 880px;
+  gap: 20px;
+  max-width: 1120px;
   margin: 44px auto 0;
 }
 
-.page-skeleton__home-head {
+.page-skeleton__home-head,
+.page-skeleton__home-story {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
+}
+
+.page-skeleton__home-story {
+  max-width: 640px;
 }
 
 .page-skeleton__date {
@@ -5665,13 +5670,12 @@ button.resource-chip:active {
 
 .page-skeleton__home-chips {
   display: flex;
-  justify-content: center;
   gap: 8px;
   margin-top: -6px;
 }
 
 .page-skeleton__home-chip {
-  width: 200px;
+  width: 220px;
   height: 32px;
   border: 1px solid var(--ds-border);
   border-radius: 999px;
@@ -5681,17 +5685,25 @@ button.resource-chip:active {
   display: flex;
   flex-direction: column;
   gap: 16px;
-  margin-top: 28px;
+  margin-top: 20px;
+}
+
+.page-skeleton__home-lanes {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 16px;
+}
+
+.page-skeleton__home-side {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 }
 
 .page-skeleton__home-tiles {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 16px;
-}
-
-.page-skeleton__home-tiles[data-cards] {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .page-skeleton__home-tile {
@@ -5701,13 +5713,28 @@ button.resource-chip:active {
   background: var(--ds-surface);
 }
 
-@media (max-width: 600px) {
-  .page-skeleton__home-tiles,
-  .page-skeleton__home-tiles[data-cards] {
+.page-skeleton__home-tile[data-lane='needs'] {
+  height: 260px;
+}
+
+.page-skeleton__home-tile[data-lane='side'] {
+  height: 122px;
+}
+
+@media (max-width: 720px) {
+  .page-skeleton__home-lanes {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .page-skeleton__home-tile:nth-child(n + 2) {
+  .page-skeleton__home-side {
+    display: none;
+  }
+
+  .page-skeleton__home-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .page-skeleton__home-chip:nth-child(n + 2) {
     display: none;
   }
 }

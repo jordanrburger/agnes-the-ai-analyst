@@ -11,7 +11,7 @@ import type { AgentResult, Loaded } from './api'
 import { reportHeadline } from './model'
 import { LoadingRows } from './YourDay'
 import { lastShape, useRememberShape } from './lastShape'
-import { useWeekRunCount } from './UpNext'
+import { useWeekRunCount, useWeekShown } from './UpNext'
 
 export const DONE_SHOWN = 4
 export const DONE_ID = 'home-done-for-you'
@@ -39,8 +39,9 @@ export function DoneForYou({
   before?: ReactNode
 }) {
   const rows = doneRows(results ?? [])
+  const weekShown = useWeekShown()
   const weekRuns = useWeekRunCount()
-  useRememberShape('done', results ? rows.length : undefined)
+  useRememberShape('done', results ? (weekShown ? 0 : rows.length) : undefined)
   const remembered = lastShape('done')
   return (
     <LandingSection
@@ -61,7 +62,7 @@ export function DoneForYou({
         )
       ) : results === null ? (
         <SectionFailed title="Your agents’ recent work couldn’t be loaded" onRetry={onRetry} />
-      ) : rows.length === 0 ? null : (
+      ) : rows.length === 0 || weekShown ? null : (
         <ul className="landing-agent-cards" aria-label="Done for you">
           {rows.map(({ run, schedule }) => {
             const agent = agents?.find((row) => row.id === schedule.agent_id)

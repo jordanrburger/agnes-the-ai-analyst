@@ -85,6 +85,34 @@ describe('tileView', () => {
     })
   })
 
+  it('shows a rate at the precision of its history and names the period it is compared with', () => {
+    const view = tileView(
+      result({
+        columns: ['period', 'value', 'unit'],
+        rows: [
+          ['2026-08', 112.4, '%'],
+          ['2026-09', 112.6, '%'],
+          ['2026-10', 112.2, '%'],
+          ['2026-11', 112, '%'],
+        ],
+      }),
+    )
+    expect(view.state).toMatchObject({ value: '112.0%', vs: 'vs Oct' })
+  })
+
+  it('leaves the period out when the change already says there was none', () => {
+    const view = tileView(
+      result({
+        columns: ['period', 'value'],
+        rows: [
+          ['2026-10', 40],
+          ['2026-11', 40],
+        ],
+      }),
+    )
+    expect(view.state).toMatchObject({ vs: undefined })
+  })
+
   it('moves a percentage in points, not in percent of itself', () => {
     const series = tileView(
       result({

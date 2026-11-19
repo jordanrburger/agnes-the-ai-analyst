@@ -14,8 +14,9 @@ function task(id: string): DayItem {
     title: `Task ${id}`,
     key: `T-${id}`,
     action: { label: 'Open', href: 'https://linear.app/x' },
-    status: 'blocked',
-    stage: 'blocked',
+    status: 'started',
+    stage: 'started',
+    due: '2026-11-12',
   } as unknown as DayItem
 }
 

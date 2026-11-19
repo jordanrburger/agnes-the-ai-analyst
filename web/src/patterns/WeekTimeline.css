@@ -281,12 +281,20 @@
   }
 
   .week-timeline__lane {
+    position: relative;
     grid-template-columns: 22px minmax(0, 1fr);
     gap: 8px;
+    padding-top: 14px;
   }
 
   .week-timeline__name > span:last-child {
-    display: none;
+    position: absolute;
+    top: 0;
+    left: 30px;
+    right: 0;
+    font-size: var(--fs-11, 11px);
+    line-height: 1.2;
+    color: var(--ds-text-secondary);
   }
 
   .week-timeline__days > span {

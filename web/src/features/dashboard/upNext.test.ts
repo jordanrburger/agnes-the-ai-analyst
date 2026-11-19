@@ -65,6 +65,25 @@ const group = (kind: DayGroup['kind'], items: DayItem[]): DayGroup =>
   ({ kind, source: { id: 's', name: 's' }, state: 'ready', items }) as DayGroup
 
 describe('Home triage', () => {
+  it('puts an agent asking you a question ahead of decisions that have waited for weeks', () => {
+    const old = inbox('old-decision', 'artifact_access_request', 'artifact_access_request', 'r-1')
+    const aged = {
+      ...old,
+      at: '2026-10-20T08:00:00Z',
+    } as DayItem
+    const tiers = triage({
+      needs: group('agent', [
+        aged,
+        inbox('fresh-decision', 'artifact_access_request', 'artifact_access_request', 'r-2'),
+        agent('asking', 'Answer', { stuck: true }),
+      ]),
+      now,
+      isAdmin: false,
+    })
+    expect(tiers.needs.map((item) => item.id)).toEqual(['asking', 'fresh-decision', 'old-decision'])
+    expect(tiers.info).toEqual([])
+  })
+
   it('splits what needs you, what is coming up, and workspace upkeep', () => {
     const tiers = triage({
       needs: group('agent', [
@@ -84,7 +103,7 @@ describe('Home triage', () => {
     expect(tiers.info.map((item) => item.id)).toEqual(['queue'])
   })
 
-  it('puts what you can act on in place ahead of the rest, and blocked tasks into what needs you', () => {
+  it('puts what you can act on in place ahead of the rest, and tasks blocked on others into information', () => {
     const tiers = triage({
       needs: group('agent', [
         inbox('report', 'knowledge_report'),
@@ -93,8 +112,9 @@ describe('Home triage', () => {
       tasks: group('task', [task('blocked', 'blocked'), task('later')]),
       now,
     })
-    expect(tiers.needs.map((item) => item.id)).toEqual(['blocked', 'access', 'report'])
+    expect(tiers.needs.map((item) => item.id)).toEqual(['access', 'report'])
     expect(tiers.coming.map((item) => item.id)).toEqual(['later'])
+    expect(tiers.info.map((item) => item.id)).toEqual(['blocked'])
   })
 
   it('folds repeated admin upkeep of one kind into one link', () => {

@@ -65,11 +65,18 @@ export const isWorkspaceItem = (item: DayItem) =>
 const isFinding = (item: DayItem) =>
   item.kind === 'inbox' && item.item.kind === 'monitoring_finding'
 
+const STALE_ASK_MS = 7 * 24 * 60 * 60 * 1000
+
+const asksYou = (item: DayItem) => item.kind === 'agent' && item.action.label === 'Answer'
+
 function needRank(item: DayItem, now: Date): number {
   if (isFinding(item)) return 0
-  if (item.kind === 'agent') return item.urgent ? 1 : 3
-  if (item.kind === 'inbox') return inlineKind(item.item) ? 2 : 4
-  if (item.kind === 'task') return pressing(item, now) ? 1 : 5
+  if (item.kind === 'agent') return item.urgent || asksYou(item) ? 1 : 3
+  if (item.kind === 'task') return pressing(item, now) ? 2 : 5
+  if (item.kind === 'inbox') {
+    const age = item.at ? now.getTime() - Date.parse(item.at) : 0
+    return inlineKind(item.item) && !(age > STALE_ASK_MS) ? 2 : 4
+  }
   return 6
 }
 
@@ -80,7 +87,11 @@ function quietTask(item: DayItem, now: Date) {
 function pressing(item: DayItem, now: Date) {
   if (item.kind !== 'task') return false
   const kind = taskFact(item, now)?.kind
-  return kind === 'blocked' || kind === 'overdue' || kind === 'due-today'
+  return kind === 'overdue' || kind === 'due-today'
+}
+
+function blockedTask(item: DayItem, now: Date) {
+  return item.kind === 'task' && taskFact(item, now)?.kind === 'blocked'
 }
 
 const ready = (group: DayGroup | undefined) => (group?.state === 'ready' ? group.items : [])
@@ -91,7 +102,12 @@ export const adminOnly = (item: DayItem, isAdmin: boolean) =>
   !isAdmin && item.kind === 'agent' && ADMIN_FIXES.has(item.action.label)
 
 const stuckForMember = (item: DayItem, isAdmin: boolean) =>
-  !isAdmin && item.kind === 'agent' && item.agent.stuck && !item.agent.failed
+  !isAdmin &&
+  item.kind === 'agent' &&
+  item.agent.stuck &&
+  !item.agent.failed &&
+  !asksYou(item) &&
+  !item.urgent
 
 export function triage({
   needs,
@@ -122,13 +138,14 @@ export function triage({
         (item) =>
           !pressing(item, now) &&
           !quietTask(item, now) &&
+          !blockedTask(item, now) &&
           !(item.kind === 'task' && item.stage === 'backlog' && !item.due),
       ),
     ],
     info: [
       ...ready(needs).filter(isWorkspaceItem),
       ...ready(needs).filter((item) => stuckForMember(item, isAdmin)),
-      ...taskItems.filter((item) => quietTask(item, now)),
+      ...taskItems.filter((item) => quietTask(item, now) || blockedTask(item, now)),
     ],
   }
 }
@@ -204,7 +221,7 @@ function InboxRow({
             {day.at ? (
               <>
                 {' · '}
-                <Timestamp value={day.at} mode="relative" />
+                <Timestamp value={day.at} mode="relative" focusable={false} />
               </>
             ) : null}
           </>
@@ -240,8 +257,6 @@ function InboxRow({
   )
 }
 
-const SEVERITY: Record<string, string> = { critical: 'High', warning: 'Medium', info: 'Low' }
-
 function FindingRow({
   day,
   finding,
@@ -254,7 +269,6 @@ function FindingRow({
   onFinding: (findingId: string, draft?: boolean) => void
 }) {
   const monitoring = useMonitoringHome()
-  const severity = SEVERITY[finding.severity] ?? 'Medium'
   return (
     <ListRow
       onClick={() => onFinding(findingId)}
@@ -265,31 +279,26 @@ function FindingRow({
         <>
           <span className="landing-day__kind">Number</span>
           {' · '}
-          <span className="up-next__severity" data-severity={finding.severity}>
-            {severity}
-          </span>
-          {' · '}
           {finding.headline}
           {day.at ? (
             <>
               {' · '}
-              <Timestamp value={day.at} mode="relative" />
+              <Timestamp value={day.at} mode="relative" focusable={false} />
             </>
           ) : null}
         </>
       }
-      note={finding.nextStep ? `Next: ${finding.nextStep}` : undefined}
-      clamp={2}
+      clamp={1}
       action={
         <span className="up-next__finding-actions">
           <Button
             type="button"
             variant="secondary"
             size="small"
-            aria-label={`Draft a message about ${finding.name}`}
-            onClick={() => onFinding(findingId, true)}
+            aria-label={`See why ${finding.name} needs attention`}
+            onClick={() => onFinding(findingId)}
           >
-            Draft a message
+            See why
           </Button>
           <Button
             type="button"
@@ -744,11 +753,31 @@ export function Triage({
     item.item.kind === 'monitoring_finding' &&
     !!item.item.target_id &&
     !!monitoring?.findingSettled(item.item.target_id)
-  const live = (items: DayItem[]) =>
-    items
+  const nameless = (item: DayItem) =>
+    isFinding(item) &&
+    item.kind === 'inbox' &&
+    !(item.item.target_id && monitoring?.describeFinding(item.item.target_id))
+  const live = (items: DayItem[]) => {
+    const shown = items
       .filter((item) => item.kind !== 'inbox' || !resolve.gone.has(item.item.id))
       .filter((item) => !settledFinding(item))
-      .map(named)
+    const unnamed = shown.filter(nameless).length
+    let grouped = false
+    return shown.flatMap((item) => {
+      if (!nameless(item)) return [named(item)]
+      if (grouped) return []
+      grouped = true
+      return [
+        {
+          ...item,
+          title:
+            unnamed > 1
+              ? `${pluralize(unnamed, 'number', 'numbers')} need attention`
+              : 'A number needs attention',
+        },
+      ]
+    })
+  }
   const opened = picked && !resolve.leaving.has(picked.item.id) ? picked : null
   const asked = live(tiers.needs)
   const coming = live(tiers.coming)
@@ -878,6 +907,7 @@ function StoryLink({
 
 export function HomeStory() {
   const { pending: triagePending, asked, week, now, doneShown } = useTriage()
+  const monitoring = useMonitoringHome()
   const pending = triagePending || week === undefined
   const [slot, setSlot] = useState<HTMLElement | null>(null)
   useEffect(() => setSlot(document.getElementById(STAGE_BRIEF_ID)), [])
@@ -886,7 +916,10 @@ export function HomeStory() {
   const rest = asked.length - findings.length
   const tally = week ? weekTally(week.dots) : undefined
   const first = findings[0]
-  const firstName = first?.title.replace(/ needs attention$/, '')
+  const firstName =
+    first?.item.target_id && monitoring?.describeFinding(first.item.target_id)
+      ? first.title.replace(/ needs attention$/, '')
+      : undefined
   const when = now.getDay() === 1 ? 'Today' : 'Since Monday'
   const story = pending ? (
     <span className="home-story__pending">Catching up on your day…</span>
@@ -976,13 +1009,20 @@ export function TriageWeek() {
   )
 }
 
+export function useWeekShown(): boolean {
+  const state = useContext(TriageContext)
+  if (!state) return false
+  if (state.week === undefined) return true
+  return !!state.week && state.week.dots.some((dot) => dot.mark !== 'next')
+}
+
 export function useWeekRunCount(): number | undefined {
   const state = useContext(TriageContext)
   return state?.week ? state.week.dots.filter((dot) => dot.mark !== 'next').length : undefined
 }
 
 function nextRuns(schedules: ScheduleRow[] | null | undefined, now: Date): ScheduleRow[] {
-  const end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime()
+  const end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 2).getTime()
   return (schedules ?? [])
     .filter((row) => {
       const at = row.enabled && row.next_run_at ? Date.parse(row.next_run_at) : NaN
@@ -1082,121 +1122,149 @@ export function WhatsNext({
           )}
         </section>
         <div className="whats-next__side">
-          {working && (
+          {agents?.length === 0 && !pending && comingCount === 0 && !comingFailed ? (
             <section
               className="whats-next__lane"
-              data-lane="working"
-              aria-labelledby="whats-next-working"
+              data-lane="start"
+              aria-labelledby="whats-next-start"
             >
-              <LaneHead id="whats-next-working" title="Working on it" count={running.length} />
-              {week === undefined ? (
-                <LoadingRows count={1} />
-              ) : running.length > 0 ? (
-                <LandingList label="Working on it">
-                  {running.map((line) => (
-                    <ListRow
-                      key={line.key}
-                      href={line.href}
-                      mark={
-                        <AgentAvatar
-                          seed={line.run.agent_id}
-                          size={28}
-                          kind={line.agent?.is_default ? 'default' : 'named'}
-                          look={line.agent?.avatar}
-                        />
-                      }
-                      title={line.name}
-                      sub={
-                        <>
-                          {line.detail}
-                          {line.run.started_at && (
-                            <>
-                              {' · started '}
-                              <Timestamp
-                                value={line.run.started_at}
-                                mode="relative"
-                                focusable={false}
-                              />
-                            </>
-                          )}
-                        </>
-                      }
-                      clamp={1}
-                    />
-                  ))}
-                </LandingList>
-              ) : (
-                <p className="whats-next__quiet">Nothing running right now.</p>
-              )}
+              <LaneHead id="whats-next-start" title="Put an agent to work" />
+              <p className="whats-next__quiet">
+                Agents check your data on a schedule and report back here, so Home fills in on its
+                own.
+              </p>
+              <Button asChild variant="secondary" size="small">
+                <AppLink href="/agents?view=templates">Browse agent templates</AppLink>
+              </Button>
             </section>
-          )}
-          <section
-            className="whats-next__lane"
-            data-lane="coming"
-            id={COMING_ID}
-            aria-labelledby="whats-next-coming"
-          >
-            <LaneHead
-              id="whats-next-coming"
-              title="Coming up"
-              count={pending ? undefined : comingCount}
-            />
-            {meetings?.state === 'error' && (
-              <SectionFailed title="Your meetings couldn’t be loaded" onRetry={onRetryMeetings} />
-            )}
-            {tasks?.state === 'error' && (
-              <SectionFailed title="Your tasks couldn’t be loaded" onRetry={onRetryTasks} />
-            )}
-            {pending ? (
-              <LoadingRows count={lastShape('coming') ?? 2} />
-            ) : comingCount > 0 ? (
-              <>
-                {coming.length > 0 && rows(coming.slice(0, COMING_SHOWN), 'Coming up', onPage)}
-                {upcoming.length > 0 && (
-                  <LandingList label="Agent runs later today">
-                    {upcoming.map((row) => {
-                      const agent = agentOf(row.agent_id)
-                      return (
+          ) : (
+            <>
+              {working && (
+                <section
+                  className="whats-next__lane"
+                  data-lane="working"
+                  aria-labelledby="whats-next-working"
+                >
+                  <LaneHead id="whats-next-working" title="Working on it" count={running.length} />
+                  {week === undefined ? (
+                    <LoadingRows count={1} />
+                  ) : running.length > 0 ? (
+                    <LandingList label="Working on it">
+                      {running.map((line) => (
                         <ListRow
-                          key={row.id}
-                          href={`/agents?open=${encodeURIComponent(row.agent_id)}`}
+                          key={line.key}
+                          href={line.href}
                           mark={
                             <AgentAvatar
-                              seed={row.agent_id}
+                              seed={line.run.agent_id}
                               size={28}
-                              kind={agent?.is_default ? 'default' : 'named'}
-                              look={agent?.avatar}
+                              kind={line.agent?.is_default ? 'default' : 'named'}
+                              look={line.agent?.avatar}
                             />
                           }
-                          title={row.agent_name ?? row.name}
+                          title={line.name}
                           sub={
                             <>
-                              <span className="landing-day__kind">Agent</span>
-                              {' · runs '}
-                              <Timestamp value={row.next_run_at!} focusable={false} />
+                              {line.agent?.stuck ? (
+                                <span className="whats-next__late">Running too long</span>
+                              ) : (
+                                line.detail
+                              )}
+                              {line.run.started_at && (
+                                <>
+                                  {' · started '}
+                                  <Timestamp
+                                    value={line.run.started_at}
+                                    mode="relative"
+                                    focusable={false}
+                                  />
+                                </>
+                              )}
                             </>
                           }
                           clamp={1}
                         />
-                      )
-                    })}
-                  </LandingList>
+                      ))}
+                    </LandingList>
+                  ) : (
+                    <p className="whats-next__quiet">Nothing running right now.</p>
+                  )}
+                </section>
+              )}
+              <section
+                className="whats-next__lane"
+                data-lane="coming"
+                id={COMING_ID}
+                aria-labelledby="whats-next-coming"
+              >
+                <LaneHead
+                  id="whats-next-coming"
+                  title="Coming up"
+                  count={pending ? undefined : comingCount}
+                />
+                {meetings?.state === 'error' && (
+                  <SectionFailed
+                    title="Your meetings couldn’t be loaded"
+                    onRetry={onRetryMeetings}
+                  />
                 )}
-                {coming.length > COMING_SHOWN && (
-                  <Button
-                    variant="invisible"
-                    size="small"
-                    className="up-next__more"
-                    onClick={() => showDrawer('coming')}
-                  >
-                    See all {formatNumber(coming.length)}
-                  </Button>
+                {tasks?.state === 'error' && (
+                  <SectionFailed title="Your tasks couldn’t be loaded" onRetry={onRetryTasks} />
                 )}
-              </>
-            ) : (
-              !comingFailed && <p className="whats-next__quiet">Nothing scheduled today.</p>
-            )}
-          </section>
+                {pending ? (
+                  <LoadingRows count={lastShape('coming') ?? 2} />
+                ) : comingCount > 0 ? (
+                  <>
+                    {coming.length > 0 && rows(coming.slice(0, COMING_SHOWN), 'Coming up', onPage)}
+                    {upcoming.length > 0 && (
+                      <LandingList label="Agent runs today and tomorrow">
+                        {upcoming.map((row) => {
+                          const agent = agentOf(row.agent_id)
+                          return (
+                            <ListRow
+                              key={row.id}
+                              href={`/agents?open=${encodeURIComponent(row.agent_id)}`}
+                              mark={
+                                <AgentAvatar
+                                  seed={row.agent_id}
+                                  size={28}
+                                  kind={agent?.is_default ? 'default' : 'named'}
+                                  look={agent?.avatar}
+                                />
+                              }
+                              title={row.agent_name ?? row.name}
+                              sub={
+                                <>
+                                  <span className="landing-day__kind">Agent</span>
+                                  {' · runs '}
+                                  <Timestamp value={row.next_run_at!} focusable={false} />
+                                </>
+                              }
+                              clamp={1}
+                            />
+                          )
+                        })}
+                      </LandingList>
+                    )}
+                    {coming.length > COMING_SHOWN && (
+                      <Button
+                        variant="invisible"
+                        size="small"
+                        className="up-next__more"
+                        onClick={() => showDrawer('coming')}
+                      >
+                        See all {formatNumber(coming.length)}
+                      </Button>
+                    )}
+                  </>
+                ) : (
+                  !comingFailed && (
+                    <p className="whats-next__quiet">Nothing scheduled today or tomorrow.</p>
+                  )
+                )}
+              </section>
+            </>
+          )}
         </div>
       </div>
     </LandingSection>
@@ -1204,8 +1272,14 @@ export function WhatsNext({
 }
 
 export function UpNext() {
-  const { now, pending, upkeep, quietTasks, stuck } = useTriage()
-  const infoCount = upkeep.length + quietTasks.length + stuck.length
+  const { now, pending, upkeep, quietTasks, stuck, week } = useTriage()
+  const runningAgents = new Set(
+    (week?.lines ?? [])
+      .filter((line) => line.bucket === 'running')
+      .map((line) => line.run.agent_id),
+  )
+  const shownStuck = stuck.filter((item) => !runningAgents.has(item.agent.id))
+  const infoCount = upkeep.length + quietTasks.length + shownStuck.length
   useRememberShape('info', pending ? undefined : infoCount)
   const loading = (section: string, fallback: number) => {
     const count = lastShape(section) ?? fallback
@@ -1235,21 +1309,23 @@ export function UpNext() {
                       sub={<span className="landing-day__kind">Admin queue</span>}
                     />
                   )),
-                  ...stuck.map((item) => (
-                    <ListRow
-                      key={item.id}
-                      href={`/agents?open=${encodeURIComponent(item.agent.id)}`}
-                      mark={<AgentMark agent={item.agent} />}
-                      title={item.title}
-                      sub={
-                        <>
-                          <span className="landing-day__kind">Agent</span>
-                          {` · ${item.context} · only an admin can stop it`}
-                        </>
-                      }
-                      clamp={1}
-                    />
-                  )),
+                  ...stuck
+                    .filter((item) => !runningAgents.has(item.agent.id))
+                    .map((item) => (
+                      <ListRow
+                        key={item.id}
+                        href={`/agents?open=${encodeURIComponent(item.agent.id)}`}
+                        mark={<AgentMark agent={item.agent} />}
+                        title={item.title}
+                        sub={
+                          <>
+                            <span className="landing-day__kind">Agent</span>
+                            {` · ${item.context} · only an admin can stop it`}
+                          </>
+                        }
+                        clamp={1}
+                      />
+                    )),
                   ...quietTasks.map((item) => (
                     <NeedItemRow key={item.id} item={item} now={now} opensRow dense kind="Task" />
                   )),

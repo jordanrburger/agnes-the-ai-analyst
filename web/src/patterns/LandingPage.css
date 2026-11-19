@@ -431,7 +431,7 @@
   color: var(--ds-text-secondary);
 }
 
-.landing-page[data-variant='column'] .metric-tile__why,
+.landing-page[data-variant='column'] .metric-tile:not(.metric-tile--suggested) .metric-tile__why,
 .landing-page[data-variant='column'] .metric-tile__plan {
   display: none;
 }
@@ -465,6 +465,13 @@
 
 .landing-page[data-variant='column'] .metric-tile--suggested .metric-tile__source-line {
   margin-top: auto;
+  padding-top: 8px;
+}
+
+.landing-page[data-variant='column']
+  .metric-tile--suggested:has(.metric-tile__source-line)
+  .metric-tile__foot {
+  display: none;
 }
 
 .landing-page[data-variant='column'] .metric-tile-add {
@@ -2955,6 +2962,11 @@
   color: var(--ds-text-secondary);
 }
 
+.whats-next__late {
+  color: var(--ds-warn-ink);
+  font-weight: var(--fw-500, 500);
+}
+
 .whats-next__quiet {
   margin: 0 0 8px;
   font-size: var(--fs-13, 13px);
@@ -3034,9 +3046,9 @@
 
 .metric-tile__wide {
   display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
-  gap: 20px;
-  align-items: end;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: 24px;
+  align-items: center;
   margin-top: auto;
 }
 
@@ -3061,7 +3073,7 @@
   line-height: var(--lhr-14, 1.45);
   color: var(--ds-text-primary);
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 4;
+  -webkit-line-clamp: 3;
 }
 
 .metric-tile__finding-text > span {
@@ -3081,11 +3093,83 @@
   }
 }
 
-.landing-page[data-variant='column']
-  .metric-tile[data-shape]:not([data-shape='single'])
-  .metric-tile__actions {
-  top: 44px;
+.landing-page[data-variant='column'] .metric-tile[data-shape] .metric-tile__actions {
+  top: 10px;
+  right: 10px;
   bottom: auto;
+  padding: 0;
+  background: none;
+  box-shadow: none;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.landing-page[data-variant='column']
+  .metric-tile[data-shape]:is(:hover, :focus-within)
+  .metric-tile__actions,
+.landing-page[data-variant='column']
+  .metric-tile[data-shape]
+  .metric-tile__actions:has([data-state='open']) {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .landing-page[data-variant='column'] .metric-tile[data-shape] .metric-tile__actions {
+    opacity: 1;
+  }
+}
+
+.landing-page[data-variant='column'] .metric-tile[data-shape] .metric-tile__label {
+  padding-right: 28px;
+}
+
+.landing-page[data-variant='column'] .metric-tile[data-whole] {
+  cursor: pointer;
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease,
+    transform 140ms ease;
+}
+
+.landing-page[data-variant='column'] .metric-tile[data-whole]:hover {
+  border-color: color-mix(in srgb, var(--ds-text-primary) 18%, transparent);
+  box-shadow: 0 6px 20px color-mix(in srgb, var(--ds-text-primary) 7%, transparent);
+  transform: translateY(-1px);
+}
+
+.landing-page[data-variant='column']
+  .metric-tile[data-whole]:has(.metric-tile__link:focus-visible) {
+  outline: var(--ds-focus-outline);
+  outline-offset: var(--ds-focus-outline-offset);
+}
+
+.landing-page[data-variant='column'] .metric-tile[data-shape] .delta-chip[data-tone='good'] {
+  color: var(--ds-accent-success-ink);
+}
+
+.landing-page[data-variant='column'] .metric-tile[data-shape] .delta-chip[data-tone='bad'] {
+  color: var(--ds-accent-danger-ink);
+}
+
+.metric-tile__vs {
+  font-size: var(--fs-12, 12px);
+  line-height: 1.35;
+  color: var(--ds-text-muted);
+  white-space: nowrap;
+}
+
+.landing-page[data-variant='column'] .metric-tile[data-shape] .metric-tile__figure {
+  gap: 2px 6px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landing-page[data-variant='column'] .metric-tile[data-whole] {
+    transition: none;
+  }
+
+  .landing-page[data-variant='column'] .metric-tile[data-whole]:hover {
+    transform: none;
+  }
 }
 
 @media (max-width: 720px) {
@@ -3099,4 +3183,23 @@
   .landing-page[data-variant='column'] .metric-tile-grid > :has(.metric-tile[data-wide]) {
     grid-column: auto;
   }
+}
+
+.landing-page[data-variant='column'] [id] {
+  scroll-margin-top: calc(var(--app-header-height, 0px) + 24px);
+}
+
+.landing-page[data-variant='column']
+  .metric-tile[data-shape]
+  :is(.metric-tile__label, .metric-tile__label > *) {
+  display: -webkit-box;
+  overflow: hidden;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.whats-next__lane[data-lane='start'] > :last-child {
+  align-self: flex-start;
+  margin: 4px 0 8px;
 }
