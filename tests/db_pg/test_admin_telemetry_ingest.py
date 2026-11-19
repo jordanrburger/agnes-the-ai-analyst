@@ -360,6 +360,7 @@ def test_claims_decode_the_identitys_latest_stored_batches(admin_client, hints_o
 
 
 _READS_BATCHES = re.compile(r"\bfrom\s+telemetry_batches\b", re.IGNORECASE)
+_BY_RECEIVED_ON = re.compile(r"\breceived_on\s*>?=\s*%\(day\)s", re.IGNORECASE)
 
 
 def test_claims_read_day_partitions_newest_first_and_stop_at_the_limit(admin_client, hints_on):
@@ -374,7 +375,8 @@ def test_claims_read_day_partitions_newest_first_and_stop_at_the_limit(admin_cli
 
     def record(conn, cursor, statement, parameters, context, executemany):
         if _READS_BATCHES.search(statement):
-            days_read.append(parameters.get("day") if isinstance(parameters, dict) else None)
+            pruned = _BY_RECEIVED_ON.search(statement) and isinstance(parameters, dict)
+            days_read.append(parameters.get("day") if pruned else None)
 
     engine = client_sessions_repo().engine
     sa.event.listen(engine, "before_cursor_execute", record)
@@ -399,7 +401,9 @@ def test_a_claims_read_past_its_statement_limit_answers_503(admin_client, hints_
         if _READS_BATCHES.search(statement):
             with cursor.connection.cursor() as probe:
                 probe.execute("select current_setting('statement_timeout'), current_setting('lock_timeout')")
-                budgets.append(probe.fetchone())
+                timeouts = probe.fetchone()
+            budgets.append(timeouts)
+            assert timeouts == ("1s", "1s"), timeouts
 
     engine = client_sessions_repo().engine
     sa.event.listen(engine, "before_cursor_execute", record)
