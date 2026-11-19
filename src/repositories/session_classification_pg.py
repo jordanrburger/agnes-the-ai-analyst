@@ -17,6 +17,7 @@ from src.models.session_classification import (
 )
 from src.models.session_classification_chunk import SessionClassificationChunk
 from src.models.session_sensitivity_answer import SessionSensitivityAnswer
+from src.session_telemetry.clients import STORED_CLIENTS
 
 _TABLE = SessionClassification.__table__
 _CHUNKS = SessionClassificationChunk.__table__
@@ -27,7 +28,7 @@ ENABLED_SINCE_KEY = "enabled_since"
 ANALYST_SOURCE = "analyst"
 CHAT_SOURCE = "chat"
 SOURCES = (ANALYST_SOURCE, CHAT_SOURCE)
-STORE_CLIENTS = ("claude_code", "codex")
+STORE_CLIENTS = STORED_CLIENTS
 _ATTENTION = "(content_seen_at is null or status = 'error')"
 _CHAT_OWNER = (
     "coalesce((select u.id from users u where u.email = cs.user_email order by u.id limit 1), "
