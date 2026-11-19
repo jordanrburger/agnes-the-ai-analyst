@@ -183,3 +183,13 @@ def test_chat_parts_become_events(monkeypatch):
         ("c:m4:1", "tool_call", 'search {"q": "a"}'),
     ]
     assert all(e.at == T0 for e in events)
+
+
+def test_raw_lines_are_masked(monkeypatch, tmp_path):
+    line = {"type": "user", "uuid": "a", "message": {"role": "user", "content": "token ghp_" + "a" * 24}}
+    path = tmp_path / "t1.jsonl"
+    path.write_text(json.dumps(line) + "\n")
+    monkeypatch.setattr(ev, "_store_session", lambda thread_id, user_id: None)
+    monkeypatch.setattr(ev, "_uploaded_files", lambda thread_id, user_id: [path])
+    _, raw = ev.session_events("t1", "u1")
+    assert json.loads(raw[0])["message"]["content"] == "token <secret>"

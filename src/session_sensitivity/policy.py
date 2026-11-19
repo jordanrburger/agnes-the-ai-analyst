@@ -113,11 +113,13 @@ def never_looser(previous: str | None, new: str, *, running: bool) -> str:
     return previous if _STRICTNESS.get(previous, 0) > _STRICTNESS.get(new, 0) else new
 
 
-def provider_for(config: SensitivityConfig) -> Provider:
+def provider_for(config: SensitivityConfig, deadline: float | None = None) -> Provider:
     if config.provider == "http":
         from src.session_sensitivity.http_provider import HttpProvider, vault_token
 
-        return HttpProvider(config.http_url or "", vault_token, config.http_timeout_s, config.http_retries)
+        return HttpProvider(
+            config.http_url or "", vault_token, config.http_timeout_s, config.http_retries, deadline=deadline
+        )
     from src.session_sensitivity.builtin import BuiltinProvider
 
     return BuiltinProvider(config)

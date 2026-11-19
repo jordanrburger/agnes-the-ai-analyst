@@ -11,7 +11,7 @@ from typing import Any
 from app.worker.registry import Deferred
 from src.repository_errors import RequiresPostgresBackend
 from src.session_sensitivity.contract import CategoryResult, ChunkRecord, Provider
-from src.session_sensitivity.events import SessionEvent, chat_events, checked_prefix, session_events
+from src.session_sensitivity.events import SessionEvent, chat_events, checked_prefix, content_origin, session_events
 from src.session_sensitivity.policy import (
     ERASE,
     NORMAL,
@@ -224,7 +224,12 @@ class _Run:
             for chunk in self.repo.chunk_details(source, thread_id)
         ]
         rating = self.provider.rate(
-            content_id=thread_id, source=source, events=events, raw_lines=raw_lines, previous=previous
+            content_id=thread_id,
+            source=source,
+            events=events,
+            raw_lines=raw_lines,
+            previous=previous,
+            origin=content_origin(source, thread_id, row["user_id"]),
         )
         if rating.status != "ok":
             self.error(row, rating.error or "provider reported an error")
@@ -304,7 +309,7 @@ def _left_over(result: Mapping[str, Any]) -> bool:
 
 def _sweep(repo: Any, config: SensitivityConfig, window: tuple[datetime, datetime] | None) -> dict[str, Any]:
     deadline = time.monotonic() + BUDGET_SECONDS
-    run = _Run(repo, provider_for(config), config)
+    run = _Run(repo, provider_for(config, deadline), config)
     try:
         run.redecide_on_actions(deadline)
         candidates = repo.due_candidates(CANDIDATE_LIMIT, since=repo.enabled_since(), window=window)

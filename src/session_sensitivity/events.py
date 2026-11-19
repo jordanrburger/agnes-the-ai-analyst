@@ -10,6 +10,14 @@ from pathlib import Path
 from typing import Any
 
 STORE_CLIENTS = ("claude_code", "codex")
+CHAT_SURFACE_ORIGINS = {
+    "web": "web_chat",
+    "slack_dm": "slack",
+    "slack_thread": "slack",
+    "teams_dm": "teams",
+    "teams_thread": "teams",
+    "api": "api",
+}
 SUMMARY_PREFIX = "This session is being continued"
 SECRET_PLACEHOLDER = "<secret>"
 _SECRET = re.compile(
@@ -81,6 +89,27 @@ def has_store_session(thread_id: str, user_id: str | None) -> bool:
     return _store_session(thread_id, user_id) is not None
 
 
+def _chat_origin(chat_id: str) -> str | None:
+    from src.agent_runs import UNATTENDED_TRIGGER_KINDS
+    from src.repositories import agent_runs_repo, chat_session_repo
+
+    if agent_runs_repo().session_ids_for_trigger_kinds([chat_id], tuple(sorted(UNATTENDED_TRIGGER_KINDS))):
+        return "agent_run"
+    session = chat_session_repo().get_session(chat_id)
+    surface = getattr(session, "surface", None)
+    return CHAT_SURFACE_ORIGINS.get(str(getattr(surface, "value", surface)))
+
+
+def content_origin(source: str, thread_id: str, user_id: str | None) -> str | None:
+    try:
+        if source == "chat":
+            return _chat_origin(thread_id)
+        client = (_store_session(thread_id, user_id) or {}).get("client")
+    except Exception:
+        return None
+    return client if client in STORE_CLIENTS else None
+
+
 def checked_prefix(events: Sequence[SessionEvent], stored: object) -> int:
     pairs = stored if isinstance(stored, list) else []
     matched = 0
@@ -132,7 +161,7 @@ def _raw_lines(paths: list[Path]) -> list[str]:
     lines: list[str] = []
     for path in paths:
         with path.open(encoding="utf-8", errors="replace") as handle:
-            lines.extend(line.rstrip("\n") for line in handle if line.strip())
+            lines.extend(mask_secrets(line.rstrip("\n")) for line in handle if line.strip())
     return lines
 
 

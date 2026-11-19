@@ -21,7 +21,7 @@ class FakeProvider:
         self.covered = None
         self.fail = False
 
-    def rate(self, *, content_id, source, events, raw_lines, previous):
+    def rate(self, *, content_id, source, events, raw_lines, previous, origin=None):
         self.calls.append([event.key for event in events])
         if self.fail:
             return error_rating("provider down")
@@ -56,7 +56,7 @@ def job(pg_engine_at_head, monkeypatch):
     monkeypatch.setattr("src.repositories.client_sessions_repo", lambda: ClientSessionsPgRepository(pg_engine_at_head))
     monkeypatch.setattr("src.repositories.usage_repo", lambda: UsagePgRepository(pg_engine_at_head))
     monkeypatch.setattr("src.repositories.chat_message_repo", lambda: ChatMessagePgRepository(pg_engine_at_head))
-    monkeypatch.setattr(kinds_session_sensitivity, "provider_for", lambda config: provider)
+    monkeypatch.setattr(kinds_session_sensitivity, "provider_for", lambda config, deadline=None: provider)
     monkeypatch.setattr(
         session_purge, "withdraw_held_signals", lambda ids, source="analyst": state["withdrawn"].extend(ids)
     )

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 import time
 from collections.abc import Callable
@@ -14,6 +15,7 @@ logger = logging.getLogger(__name__)
 
 BACKOFF_SECONDS = (1, 2, 4, 8, 16)
 MAX_RETRY_AFTER_SECONDS = 60
+MAX_RESPONSE_BYTES = 5 * 1024 * 1024
 RETRYABLE_STATUS = frozenset({429, 500, 502, 503, 504})
 PROVIDER_TOKEN_SECRET = "session_analysis/sensitivity/provider_token"
 
@@ -28,13 +30,29 @@ def vault_token() -> str | None:
         return None
 
 
-def _delay(attempt: int, response: httpx.Response | None) -> float:
+class _TooLarge(Exception):
+    pass
+
+
+def _delay(attempt: int, headers: httpx.Headers | None) -> float:
     delay = float(BACKOFF_SECONDS[min(attempt, len(BACKOFF_SECONDS) - 1)])
-    if response is not None:
-        header = response.headers.get("retry-after", "").strip()
+    if headers is not None:
+        header = headers.get("retry-after", "").strip()
         if header.isdigit():
             delay = float(min(int(header), MAX_RETRY_AFTER_SECONDS))
     return delay
+
+
+def _read_capped(response: httpx.Response) -> bytes:
+    declared = response.headers.get("content-length", "").strip()
+    if declared.isdigit() and int(declared) > MAX_RESPONSE_BYTES:
+        raise _TooLarge
+    body = bytearray()
+    for chunk in response.iter_bytes():
+        body.extend(chunk)
+        if len(body) > MAX_RESPONSE_BYTES:
+            raise _TooLarge
+    return bytes(body)
 
 
 class HttpProvider:
@@ -47,12 +65,17 @@ class HttpProvider:
         timeout_s: float,
         retries: int,
         client: httpx.Client | None = None,
+        deadline: float | None = None,
     ) -> None:
         self._url = url
         self._token = token
         self._timeout_s = timeout_s
         self._retries = max(0, retries)
         self._client = client
+        self._deadline = deadline
+
+    def _remaining(self) -> float | None:
+        return None if self._deadline is None else self._deadline - time.monotonic()
 
     def _open_client(self) -> tuple[httpx.Client, bool]:
         if self._client is not None:
@@ -69,9 +92,10 @@ class HttpProvider:
         events: list[SessionEvent],
         raw_lines: list[str],
         previous: list[ChunkRecord],
+        origin: str | None = None,
     ) -> Rating:
         try:
-            return self._rate(content_id, source, events, raw_lines, previous)
+            return self._rate(content_id, source, events, raw_lines, previous, origin)
         except Exception:
             logger.warning("the sensitivity HTTP provider failed unexpectedly", exc_info=False)
             return error_rating("provider call failed")
@@ -83,6 +107,7 @@ class HttpProvider:
         events: list[SessionEvent],
         raw_lines: list[str],
         previous: list[ChunkRecord],
+        origin: str | None = None,
     ) -> Rating:
         if not events:
             return error_rating("no events to rate")
@@ -92,7 +117,7 @@ class HttpProvider:
         if not token:
             return error_rating("no provider token saved")
         body = build_request(
-            content_id=content_id, source=source, events=events, raw_lines=raw_lines, previous=previous
+            content_id=content_id, source=source, events=events, raw_lines=raw_lines, previous=previous, origin=origin
         )
         headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
         client, owned = self._open_client()
@@ -102,29 +127,46 @@ class HttpProvider:
             if owned:
                 client.close()
 
+    def _send(
+        self, client: httpx.Client, body: dict, headers: dict, timeout: float
+    ) -> tuple[int, httpx.Headers, bytes]:
+        with client.stream("POST", self._url, json=body, headers=headers, timeout=timeout) as response:
+            content = _read_capped(response) if response.status_code == 200 else b""
+            return response.status_code, response.headers, content
+
     def _post(self, client: httpx.Client, body: dict, headers: dict, events: list[SessionEvent]) -> Rating:
         failure = "provider call failed"
         for attempt in range(self._retries + 1):
-            response: httpx.Response | None = None
+            remaining = self._remaining()
+            if remaining is not None and remaining <= 0:
+                return error_rating("run budget spent")
+            timeout = self._timeout_s if remaining is None else min(self._timeout_s, remaining)
+            answered: httpx.Headers | None = None
             try:
-                response = client.post(self._url, json=body, headers=headers, timeout=self._timeout_s)
+                status, answered, content = self._send(client, body, headers, timeout)
             except (httpx.UnsupportedProtocol, httpx.InvalidURL):
                 return error_rating("provider URL is not usable")
+            except _TooLarge:
+                return error_rating("provider answer is too large")
             except httpx.HTTPError:
                 failure = "provider unreachable"
             except Exception:
                 return error_rating("provider call refused")
-            if response is not None:
-                if response.status_code in RETRYABLE_STATUS:
-                    failure = f"provider answered {response.status_code}"
-                elif response.status_code != 200:
-                    return error_rating(f"provider answered {response.status_code}")
+            if answered is not None:
+                if status in RETRYABLE_STATUS:
+                    failure = f"provider answered {status}"
+                elif status != 200:
+                    return error_rating(f"provider answered {status}")
                 else:
                     try:
-                        payload = response.json()
+                        payload = json.loads(content)
                     except ValueError:
                         return error_rating("provider answer is not JSON")
                     return validate_response(payload, events)
             if attempt < self._retries:
-                time.sleep(_delay(attempt, response))
+                delay = _delay(attempt, answered)
+                remaining = self._remaining()
+                if remaining is not None and delay >= remaining:
+                    return error_rating("run budget spent")
+                time.sleep(delay)
         return error_rating(failure)

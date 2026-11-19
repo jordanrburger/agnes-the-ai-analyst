@@ -46,6 +46,7 @@ class Provider(Protocol):
         events: list[SessionEvent],
         raw_lines: list[str],
         previous: list[ChunkRecord],
+        origin: str | None = None,
     ) -> Rating: ...
 
 
@@ -64,12 +65,14 @@ def build_request(
     events: list[SessionEvent],
     raw_lines: list[str],
     previous: list[ChunkRecord],
+    origin: str | None = None,
 ) -> dict:
     return {
         "contract_version": CONTRACT_VERSION,
         "content_type": CONTENT_TYPE,
         "content_id": content_id,
         "source": source,
+        "origin": origin,
         "events": [
             {
                 "position": position,

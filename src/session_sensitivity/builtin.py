@@ -151,6 +151,7 @@ class BuiltinProvider:
         events: list[SessionEvent],
         raw_lines: list[str],
         previous: list[ChunkRecord],
+        origin: str | None = None,
     ) -> Rating:
         try:
             return self._rate(content_id, events, previous)

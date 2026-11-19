@@ -78,7 +78,7 @@ def test_held_sessions_leave_the_shared_aggregates(pg_engine_at_head, monkeypatc
         _classify(repo, thread, decision)
     _facet(pg_engine_at_head, "pending")
     assert _visible(pg_engine_at_head, monkeypatch, gate=True) == {"clean"}
-    assert _visible(pg_engine_at_head, monkeypatch, gate=False) == {"clean", "pending"}
+    assert _visible(pg_engine_at_head, monkeypatch, gate=False) == {"clean", "pending", "secret", "junk"}
 
 
 def test_owner_hold_only_adds_to_the_decision(pg_engine_at_head, monkeypatch):
@@ -564,6 +564,47 @@ def test_erase_drops_provider_details_keeps_scores(pg_engine_at_head, monkeypatc
     assert chunks and all(chunk["details"] == {} and chunk["sha256"] and chunk["chars"] for chunk in chunks)
 
 
+def test_a_rating_saved_after_the_erase_keeps_no_provider_details(pg_engine_at_head):
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    _rate(repo, "gone", "erase", categories=SCORED, chunks=SCORED_CHUNKS)
+    started = repo.get("analyst", "gone")["rated_at"]
+    repo.mark_purged("analyst", "gone")
+    repo.drop_provider_details("analyst", "gone")
+    saved = repo.save_rating(
+        "analyst",
+        "gone",
+        user_id="owner",
+        provider="builtin",
+        status="ok",
+        error=None,
+        categories=SCORED,
+        extras={"note": "excerpt"},
+        versions={},
+        checked=[],
+        checked_chars=0,
+        decision="erase",
+        last_event_at=None,
+        chunks=SCORED_CHUNKS,
+        was_rated_at=started,
+    )
+    assert saved
+    assert repo.get("analyst", "gone")["extras"] == {}
+    assert [(c["sha256"], c["details"]) for c in repo.chunk_details("analyst", "gone")] == [("a", {})]
+
+
+def test_the_purge_skips_a_row_no_longer_erase_when_it_gets_to_it(pg_engine_at_head, monkeypatch):
+    from datetime import UTC, datetime
+
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    _classify(repo, "flipped", "erase")
+    _due_all(repo, ["flipped"])
+    due = repo.due_for_purge(datetime.now(UTC), 10)
+    repo.set_override("analyst", "flipped", "normal", "admin")
+    monkeypatch.setattr(repo, "due_for_purge", lambda now, limit, after=None: due if after is None else [])
+    assert _purge_run(repo, monkeypatch) == []
+    assert repo.get("analyst", "flipped")["purged_at"] is None
+
+
 @pytest.fixture
 def chat_store(pg_engine_at_head, monkeypatch, tmp_path):
     from src import db_pg
@@ -770,3 +811,86 @@ def test_a_chat_the_rater_can_never_reach_is_never_and_a_continued_one_is_not(pg
             {"v": f'"{(now - timedelta(days=1)).isoformat()}"'},
         )
     assert repo.unratable_chats(["ghost", "continued"]) == {"ghost"}
+
+
+def test_an_erasing_chat_is_not_exported_and_its_text_goes_before_the_file(chat_store, monkeypatch, tmp_path):
+    from datetime import UTC, datetime, timedelta
+
+    from app.chat import session_export
+    from src import session_purge
+    from src import session_sensitivity_purge as purge
+
+    engine = chat_store
+    repo = SessionClassificationPgRepository(engine)
+    ended = datetime.now(UTC) - timedelta(days=9)
+    _chat_with_signals(engine, "c1", ended)
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "insert into chat_messages (id, session_id, role, content, created_at) "
+                "values ('m1', 'c1', 'user', 'the secret plan', :at)"
+            ),
+            {"at": ended},
+        )
+    _rate_chat(repo, "c1", "erase", ended)
+    repo.set_erase_due("chat", "c1", ended + timedelta(days=7, minutes=30))
+    monkeypatch.setattr(session_export, "transcript_expired", lambda *args: False)
+    assert session_export.export_chat_session_jsonl("c1") is None
+    assert not (tmp_path / "user_sessions" / "owner" / "chat-c1.jsonl").exists()
+
+    seen = []
+    real = session_purge.purge_transcript_files
+
+    def spy(keys):
+        with engine.connect() as conn:
+            seen.append(conn.execute(sa.text("select content from chat_messages")).scalar())
+        return real(keys)
+
+    monkeypatch.setattr(session_purge, "purge_transcript_files", spy)
+    purge.purge_not_saved(7, now=datetime.now(UTC))
+    assert seen == [purge.ERASED]
+
+
+def _rate_chat(repo, chat_id, decision, ended):
+    repo.save_rating(
+        "chat",
+        chat_id,
+        user_id="owner",
+        provider="builtin",
+        status="ok",
+        error=None,
+        categories={},
+        extras={},
+        versions={},
+        checked=[],
+        checked_chars=0,
+        decision=decision,
+        last_event_at=ended,
+        chunks=(),
+        content_seen_at=ended,
+    )
+
+
+def test_an_agent_owner_and_any_participant_can_restrict_a_chat(pg_engine_at_head):
+    from datetime import UTC, datetime
+
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    now = datetime.now(UTC)
+    with pg_engine_at_head.begin() as conn:
+        conn.execute(sa.text("insert into users (id, email) values ('owner', 'owner@example.com')"))
+        conn.execute(
+            sa.text("insert into agents (id, owner_user_id, name, slug) values ('a1', 'builder', 'Helper', 'helper')")
+        )
+        conn.execute(
+            sa.text(
+                "insert into chat_sessions (id, user_email, surface, agent_id, started_at, last_message_at) "
+                "values ('c1', 'owner@example.com', 'api', 'a1', :now, :now)"
+            ),
+            {"now": now},
+        )
+    assert repo.chat_readers(["c1"], "builder", "builder@example.com") == {"c1": "participant"}
+    assert repo.chat_readers(["c1"], "stranger", "stranger@example.com") == {}
+    assert repo.set_chat_restricted("c1", True)
+    assert repo.effective_decisions("chat", ["c1"]) == {"c1": "restrict"}
+    assert repo.set_chat_restricted("c1", False)
+    assert repo.get("chat", "c1") is None

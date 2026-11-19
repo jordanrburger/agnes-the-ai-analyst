@@ -120,3 +120,39 @@ def test_http_provider_returns_validated_rating():
         rating = _rate(_provider(client=client))
     assert rating.status == "ok"
     assert rating.covered_through_key == "k0"
+
+
+def test_http_provider_stops_when_the_run_budget_is_spent():
+    import time
+
+    calls: list[httpx.Request] = []
+
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(503)
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    provider = HttpProvider(
+        URL, lambda: "token-value", timeout_s=120, retries=5, client=client, deadline=time.monotonic() + 0.5
+    )
+    with (
+        patch("src.session_sensitivity.http_provider.is_llm_base_url_host_allowed", return_value=True),
+        patch("src.session_sensitivity.http_provider.time.sleep") as sleep,
+    ):
+        rating = _rate(provider)
+    assert (rating.status, rating.error) == ("error", "run budget spent")
+    assert len(calls) == 1
+    assert sleep.call_args_list == []
+    assert calls[0].extensions["timeout"]["read"] <= 0.5
+
+
+def test_http_provider_refuses_an_answer_over_the_size_cap():
+    from src.session_sensitivity import http_provider
+
+    def handler(request):
+        return httpx.Response(200, content=b"x" * (http_provider.MAX_RESPONSE_BYTES + 1))
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    with patch("src.session_sensitivity.http_provider.is_llm_base_url_host_allowed", return_value=True):
+        rating = _rate(_provider(client=client))
+    assert (rating.status, rating.error) == ("error", "provider answer is too large")
