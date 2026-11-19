@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import itertools
 from types import SimpleNamespace
 from urllib.parse import urlsplit
 
@@ -263,6 +264,58 @@ def test_a_crawl_whose_last_checkpoint_is_older_than_the_stall_threshold_no_long
     assert any(
         f": stalled crawl ignored connection=conn1 drive={DRIVE} crawl_run={run_id} " in m for m in caplog.messages
     )
+
+
+def test_a_failed_file_replay_stops_at_its_budget_starts_with_the_stalest_files_and_still_reads_the_feed(
+    env,  # noqa: F811
+    pg_env,  # noqa: F811
+    monkeypatch,
+    caplog,
+):
+    scopes = [{"source_scope_id": f"folder-{k}", "drive_id": DRIVE, "collection_id": "col_a"} for k in "ab"]
+    source_connections_repo().update("conn1", config={"scopes": scopes})
+    failed = {
+        f"graph:{item_id}": {
+            "state_key": f"{DRIVE}:folder-{folder}",
+            "item": _file(item_id, f"folder-{folder}"),
+            "path": f"{item_id}.docx",
+            "attempts": 1,
+            "error_class": "other",
+            "last_failed_at": failed_at,
+        }
+        for item_id, folder, failed_at in [
+            ("a1", "a", "2026-11-10T00:00:00Z"),
+            ("b2", "b", "2026-11-05T00:00:00Z"),
+            ("b1", "b", "2026-11-01T00:00:00Z"),
+        ]
+    }
+    shard_key = f"sp-delta:{DRIVE}"
+    crawler.save_state("conn1", {"ctags": {}, "failed_items": failed}, shard_key=shard_key)
+    ticks = itertools.count()
+    budget_s = 1.5
+    monkeypatch.setattr(content_delta, "retry_replay_budget_s", lambda: budget_s)
+    monkeypatch.setattr(
+        content_delta,
+        "_Deadline",
+        lambda timeout_s: crawler._Deadline(
+            timeout_s, clock=(lambda: float(next(ticks))) if timeout_s == budget_s else None
+        ),
+    )
+    persisted_when_the_feed_starts: list[set[str]] = []
+    read_feed = content_delta._read_feed
+
+    async def recording_read_feed(run, cursor):
+        persisted_when_the_feed_starts.append(set(crawler.load_state("conn1", shard_key=shard_key)["failed_items"]))
+        return await read_feed(run, cursor)
+
+    monkeypatch.setattr(content_delta, "_read_feed", recording_read_feed)
+    env.page = [_file("item-new", "folder-a")]
+    with caplog.at_level("INFO", logger="connectors.sharepoint"):
+        result = content_delta.run_content_delta("conn1", DRIVE, retry_failed=True)
+    assert result["status"] == "done"
+    assert env.downloads == ["b1", "item-new"]
+    assert persisted_when_the_feed_starts == [{"graph:a1", "graph:b2"}]
+    assert any("replayed failed items" in m and "time_boxed=True" in m for m in caplog.messages)
 
 
 def test_scope_routes_are_resolved_once_and_again_after_the_scope_changes(env, pg_env):  # noqa: F811

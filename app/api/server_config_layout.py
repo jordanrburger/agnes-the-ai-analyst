@@ -3000,6 +3000,15 @@ FIELDS: dict[str, _Field] = {
         "unit": "seconds",
         "help": "A running crawl is shown as stalled when its last checkpoint is older than this many seconds.",
     },
+    "extraction.retry_replay_budget_s": {
+        "label": "Failed-file replay time limit",
+        "area": "server",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "The longest one SharePoint sync run spends retrying files that failed before it reads new changes, "
+        "60 to 86400 seconds. Retries resume with the files tried longest ago on the next run.",
+    },
     "extraction.crawl_overdue_alert_hours": {
         "label": "Alert when a crawl is overdue by",
         "area": "server",

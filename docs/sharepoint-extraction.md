@@ -877,7 +877,10 @@ failure (a conversion crash, a transient download error), including ones
 already given up on after repeated attempts — replayed by `POST
 …/connections/{id}/extract` with `{"retry_failed": true}`
 (`agnes admin sharepoint extract <connection_id> --retry-failed`) BEFORE
-the run's ordinary incremental delta walk. The source card's **Not
+the run's ordinary incremental delta walk. A SharePoint content-delta run
+(document mode) stops that replay after `extraction.retry_replay_budget_s`
+(900 s by default) and reads the feed; the next replay starts with the
+files tried longest ago. The source card's **Not
 indexed** panel shows one action per non-zero category (`Retry failed`,
 `Retry with OCR`); its own **Run now ▾** popover offers `Retry files that
 failed (N)`/`Retry files that came back empty (N)` as checkboxes
