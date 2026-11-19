@@ -5,7 +5,7 @@ import pytest
 
 from src.repositories import chat_admin_changes_repo
 from tests.db_pg._chat_admin_change_world import admin_change_world  # noqa: F401
-from tests.db_pg._chat_admin_change_world import age_request, decide_as, held_request
+from tests.db_pg._chat_admin_change_world import ADMIN_EMAIL, age_request, decide_as, held_request
 
 pytestmark = pytest.mark.pg_only
 
@@ -107,7 +107,9 @@ def test_an_outside_email_goes_to_the_card_after_clearing_unless_the_person_type
     w.record_value("email", "dana@outside.example")
     assert _clear(w).status_code == 200
     assert _transfer(w, "dana@outside.example").status_code == 202
-    chat_message_repo().append_message(session_id=w.session_id, role="user", content="use dana@outside.example")
+    chat_message_repo().append_message(
+        session_id=w.session_id, role="user", content="use dana@outside.example", sender_email=ADMIN_EMAIL
+    )
     assert _transfer(w, "dana@outside.example").status_code != 202
 
 
