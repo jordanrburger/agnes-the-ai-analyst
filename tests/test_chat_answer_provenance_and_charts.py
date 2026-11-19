@@ -292,6 +292,7 @@ def test_the_server_rendered_default_gives_true_chart_guidance_on_a_laptop():
 @pytest.mark.parametrize(
     "heading",
     [
+        pytest.param("Say what you checked, and never save a guess", id="checked-facts"),
         pytest.param("Say where every number came from", id="say-where"),
         pytest.param("Numbers that come from a dashboard or an app", id="dashboard-figure"),
         pytest.param("Dashboards and reports — an artifact, not an app", id="artifact-not-app"),
