@@ -7,6 +7,7 @@ import type {
   MCPSourceInstructions,
   MCPSourceTestResult,
   MCPToolProposal,
+  MemberAccess,
   MySecretStatus,
   MySecretTest,
   UpdateMCPSourceRequest,
@@ -26,6 +27,8 @@ export function mcpSourceDetailApi(api: ApiClient) {
           params: { path: { source_id }, query },
         }),
       ),
+    memberAccess: (source_id: string): Promise<MemberAccess> =>
+      unwrap(api.GET('/api/admin/mcp-sources/{source_id}/member-access', source(source_id))),
     update: (source_id: string, body: UpdateMCPSourceRequest) =>
       unwrap(api.PUT('/api/admin/mcp-sources/{source_id}', { ...source(source_id), body })),
     test: (source_id: string): Promise<MCPSourceTestResult> =>

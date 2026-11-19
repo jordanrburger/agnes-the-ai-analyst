@@ -430,6 +430,23 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   URIs in Google Cloud, and enable the service's MCP API in the same project.
   Without Google sign-in you enter a client from your own Google Cloud
   project by hand, with the scopes filled in.
+  **Connect an MCP server** also opens a catalog of known servers. Pick one
+  and press **Connect**: Agnes adds the source (asking first for any value
+  its address needs, such as an account name, and for a token if it uses one),
+  then **Enable** asks who gets it. The groups start as **Everyone** and
+  **Allow write tools** starts off, so people get the tools that only read.
+  When you press **Enable**, a server that uses a shared token or none is
+  read for its tools right away and the result says how many were found. A
+  server that signs each person in with OAuth says "Enabled for <groups>":
+  people connect from **My connections** with their own account, and its
+  tools appear when the first person signs in. Tools that change data are
+  included only if you turned on **Allow write tools**. To tune single tools,
+  open the source from the last step. The source's page shows **Member
+  Access**, the groups it is enabled for and whether writes are allowed, with
+  **Edit** to change them. From the command line, `agnes admin mcp source
+  member-access set <source> --group <group id>` (or `--group everyone`)
+  does the same, with `--allow-writes` for tools that change data.
+
   Some catalog servers have an address that differs for each customer:
   Salesforce (your My Domain, in a production or a developer org), Snowflake
   (account, database, schema and server name) and Databricks on AWS (your
@@ -440,13 +457,7 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   register an OAuth client automatically: create the client in your own
   Salesforce org (an External Client App) or Snowflake account (a security
   integration) and enter it on the source page.
-  To let groups use a server without choosing its tools first, give it
-  **Member Access** with `agnes admin mcp source member-access set <source>
-  --group <group id>` (or `--group everyone` for every person): people in those
-  groups see it under Settings › Connections
-  and can sign in straight away, and the first person to connect makes its
-  tools available to everyone in the groups. Tools that change data are
-  included only with `--allow-writes`.
+
   Each source shows its **Last check** on [MCP sources](/admin/mcp-sources),
   on its own page and in `agnes admin mcp source list` / `show`: whether the
   latest real call to it got through, how long ago that was, and the last

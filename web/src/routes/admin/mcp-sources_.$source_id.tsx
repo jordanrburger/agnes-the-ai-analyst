@@ -101,6 +101,16 @@ function McpSourceDetailRoute() {
       previousQuery?.queryKey[1] === source_id ? previous : undefined,
   })
   const perUser = query.data?.scope === 'per_user'
+  const access = useQuery({
+    queryKey: [...queryKey, 'member-access'],
+    queryFn: () => client.memberAccess(source_id),
+    retry: false,
+  })
+  const groupList = useQuery({
+    queryKey: ['mcp-source-groups'],
+    queryFn: () => sources.groups(),
+    enabled: access.data?.enabled === true,
+  })
   const my = useQuery({
     queryKey: myKey,
     queryFn: () => client.mySecret(source_id),
@@ -326,6 +336,17 @@ function McpSourceDetailRoute() {
       notes={(d) => <StatusNotes source={d} />}
       sections={(d) =>
         mainSections(d, {
+          memberAccess:
+            access.data && !(access.data.enabled && groupList.isPending)
+              ? {
+                  enabled: access.data.enabled,
+                  allowWrites: access.data.allow_writes,
+                  groups: access.data.group_ids.map((id) => {
+                    const group = groupList.data?.find((candidate) => candidate.id === id)
+                    return { id, name: group ? group.display_name || group.name : id }
+                  }),
+                }
+              : null,
           form: (section) => form.body(section, source_id),
           onSetSecret: async (values) => {
             const value = str(values, 'value')
