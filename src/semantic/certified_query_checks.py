@@ -255,6 +255,17 @@ def _notify(query: dict[str, Any], cert: dict[str, Any], status: str, previous: 
     return True
 
 
+def _current(repo: Any, query: dict[str, Any], cert: dict[str, Any]) -> bool:
+    if (
+        cert.get("revoked_at") is not None
+        or cert["definition_hash"] != query["definition_hash"]
+        or cert["reference_owner_user_id"] != query.get("owner_user_id")
+    ):
+        return False
+    newest = repo.newest_active_certifications([query["id"]]).get(query["id"])
+    return newest is not None and newest["id"] == cert["id"]
+
+
 def run_check(certification_id: str, now: datetime | None = None) -> dict[str, Any]:
     from src.repositories import certified_queries_repo
 
@@ -262,7 +273,7 @@ def run_check(certification_id: str, now: datetime | None = None) -> dict[str, A
     repo = certified_queries_repo()
     cert = repo.get_certification(certification_id)
     query = repo.get(cert["certified_query_id"]) if cert else None
-    if cert is None or query is None:
+    if cert is None or query is None or not _current(repo, query, cert):
         return {"status": "skipped", "reason": "not_current"}
     status, detail = _execute(query, cert)
     outcome = repo.record_check(certification_id, started, status, detail)

@@ -1,15 +1,26 @@
 from __future__ import annotations
 
+import datetime
 from concurrent.futures import ThreadPoolExecutor
 
 import duckdb
 import pytest
 from fastapi import HTTPException
 
-from src.query_inputs import InputRelation
-from tests.test_query_ducklake import _DUCKLAKE_EXTENSION_AVAILABLE, _register_and_rebuild
+from src.query_inputs import ARROW_TYPES, InputRelation
+from tests.conftest import create_mock_extract
+from tests.test_query_ducklake import _DUCKLAKE_EXTENSION_AVAILABLE
 
 SUM_SQL = "SELECT sum(o.total::BIGINT * c.n) AS total FROM orders o CROSS JOIN crm_mrr c"
+TYPED_VALUES = {
+    "VARCHAR": "a",
+    "BIGINT": 3,
+    "DOUBLE": 1.5,
+    "BOOLEAN": True,
+    "DATE": datetime.date(2026, 1, 1),
+    "TIMESTAMP": datetime.datetime(2026, 1, 1, 12, 30),
+    "JSON": '{"count":3}',
+}
 
 
 def _input(*values: int) -> dict[str, InputRelation]:
@@ -22,9 +33,9 @@ def backend(request, tmp_path, monkeypatch):
         pytest.skip("the DuckDB ducklake extension cannot be loaded here")
     import src.analytics_backend as ab
     import src.ducklake_session as ds
-    from src.db import SYSTEM_ADMIN_GROUP, close_system_db, get_system_db
-    from src.repositories.user_group_members import UserGroupMembersRepository
-    from src.repositories.users import UserRepository
+    from src.db import SYSTEM_ADMIN_GROUP, close_system_db
+    from src.orchestrator import SyncOrchestrator
+    from src.repositories import table_registry_repo, user_group_members_repo, user_groups_repo, users_repo
 
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setenv("JWT_SECRET_KEY", "test-secret-key-minimum-32-characters!!")
@@ -39,30 +50,23 @@ def backend(request, tmp_path, monkeypatch):
     ab.reset_analytics_backend_cache()
     ds.close_ducklake_sessions()
     close_system_db()
-    env = {"extracts_dir": tmp_path / "extracts", "analytics_db": str(tmp_path / "analytics" / "server.duckdb")}
-    _register_and_rebuild(env, "keboola", "orders", [{"id": "1", "total": "2"}])
-    conn = get_system_db()
-    try:
-        UserRepository(conn).create(id="admin1", email="admin@test.com", name="Admin")
-        group = conn.execute("SELECT id FROM user_groups WHERE name = ?", [SYSTEM_ADMIN_GROUP]).fetchone()[0]
-        UserGroupMembersRepository(conn).add_member("admin1", group, source="system_seed")
-        admin = UserRepository(conn).get_by_id("admin1")
-    finally:
-        conn.close()
-    yield admin
+    table_registry_repo().register(
+        id="keboola.orders", name="orders", source_type="keboola", bucket="bucket", source_table="orders"
+    )
+    create_mock_extract(tmp_path / "extracts", "keboola", [{"name": "orders", "data": [{"id": "1", "total": "2"}]}])
+    SyncOrchestrator(analytics_db_path=str(tmp_path / "analytics" / "server.duckdb")).rebuild()
+    users_repo().create(id="admin1", email="admin@test.com", name="Admin")
+    admins = user_groups_repo().get_by_name(SYSTEM_ADMIN_GROUP)
+    user_group_members_repo().add_member("admin1", admins["id"], source="system_seed")
+    yield users_repo().get_by_id("admin1")
     ds.close_ducklake_sessions()
     ab.reset_analytics_backend_cache()
 
 
 def _run(admin, sql: str, inputs: dict[str, InputRelation]):
     from app.api.query import run_catalog_query
-    from src.db import get_system_db
 
-    conn = get_system_db()
-    try:
-        return run_catalog_query(sql, user=admin, conn=conn, inputs=inputs)
-    finally:
-        conn.close()
+    return run_catalog_query(sql, user=admin, inputs=inputs)
 
 
 def test_runs_with_the_same_input_name_each_read_only_their_own_rows(backend):
@@ -90,17 +94,26 @@ def test_runs_with_the_same_input_name_each_read_only_their_own_rows(backend):
     assert totals == {n: [[total]] for n, total in expected.items()}
 
 
-def test_inputs_are_refused_on_the_internal_tables_and_remote_engine_paths(backend):
-    from src.db import get_system_db
-    from src.repositories.table_registry import TableRegistryRepository
+def test_an_input_relation_has_the_declared_type_of_every_column(backend):
+    from src import query_inputs
+    from src.db import get_analytics_db_readonly
 
-    conn = get_system_db()
+    columns = tuple((kind.lower(), kind) for kind in ARROW_TYPES)
+    handle = get_analytics_db_readonly()
     try:
-        TableRegistryRepository(conn).register(
-            id="dbx_orders", name="dbx_orders", source_type="databricks", query_mode="remote"
-        )
+        for name, rows in (("filled", (tuple(TYPED_VALUES[kind] for kind in ARROW_TYPES),)), ("empty", ())):
+            query_inputs.register(handle, {name: InputRelation(columns=columns, rows=rows)})
+            described = handle.execute(f"DESCRIBE SELECT * FROM {name}").fetchall()
+            assert [(row[0], row[1]) for row in described] == list(columns)
+        assert handle.execute("SELECT to_json(json) FROM filled").fetchone()[0] == '{"count":3}'
     finally:
-        conn.close()
+        handle.close()
+
+
+def test_inputs_are_refused_on_the_internal_tables_and_remote_engine_paths(backend):
+    from src.repositories import table_registry_repo
+
+    table_registry_repo().register(id="dbx_orders", name="dbx_orders", source_type="databricks", query_mode="remote")
     for sql in (
         "SELECT c.n FROM crm_mrr c JOIN agnes_audit a ON true",
         "SELECT c.n FROM crm_mrr c JOIN dbx_orders d ON true",

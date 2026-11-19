@@ -19,7 +19,7 @@ ARROW_TYPES = {
     "BOOLEAN": pa.bool_(),
     "DATE": pa.date32(),
     "TIMESTAMP": pa.timestamp("us"),
-    "JSON": pa.string(),
+    "JSON": pa.json_(),
 }
 
 

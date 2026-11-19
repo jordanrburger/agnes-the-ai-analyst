@@ -601,3 +601,70 @@ def test_each_failed_or_partial_input_refuses_certification_with_its_code(
         from src.repositories import certified_queries_repo
 
         assert certified_queries_repo().newest_active_certifications([query["id"]]) == {}
+
+
+def test_a_check_never_calls_a_tool_for_a_definition_changed_by_a_new_owner(env, analytics_subs, monkeypatch):
+    client, admin_token, analyst_token = env
+    query = _owned(client, admin_token, sql=KEYED_SQL, inputs=[_keyed_input()])
+    with _upstream(KEYED_ANSWER):
+        assert _certify(client, admin_token, query, rows=KEYED_ROWS).status_code == 200
+    from src.repositories import certified_queries_repo, per_user_secrets_repo
+    from src.semantic import certified_query_checks as checks
+
+    cert_id = certified_queries_repo().newest_active_certifications([query["id"]])[query["id"]]["id"]
+    reassigned = client.put(
+        f"/api/admin/certified-query-owners/{query['id']}", json={"owner": "analyst@test.com"}, headers=_h(admin_token)
+    )
+    assert reassigned.status_code == 200, reassigned.text
+    per_user_secrets_repo().upsert("src_crm", "analyst1", "analyst-token")
+    from tests.conftest import grant_table_via_package
+
+    grant_table_via_package(None, "subs_tbl", "analyst1")
+    edited = client.patch(
+        f"/api/certified-queries/{query['id']}",
+        json={
+            "inputs": [
+                _keyed_input(),
+                _keyed_input(name="crm_other", arguments={"view": "series", "date_from": "2020-01-01"}),
+            ]
+        },
+        headers=_h(analyst_token),
+    )
+    assert edited.status_code == 200, edited.text
+    with _upstream(KEYED_ANSWER) as upstream:
+        assert checks.run_check(cert_id) == {"status": "skipped", "reason": "not_current"}
+    upstream.assert_not_called()
+
+
+def test_an_artifact_cannot_publish_a_certified_query_that_reads_inputs(env, analytics_subs):
+    client, admin_token, _ = env
+    query = _owned(
+        client,
+        admin_token,
+        sql=KEYED_SQL,
+        parameters=PARAMS[:1],
+        inputs=[_keyed_input(arguments={"view": "series"})],
+    )
+    certify = {
+        "reference_params": {"n": 0},
+        "expected_result": {"columns": ["month", "amount", "new_accounts"], "rows": KEYED_ROWS},
+        "expected_definition_hash": query["definition_hash"],
+    }
+    with _upstream(KEYED_ANSWER):
+        certified = client.put(
+            f"/api/certified-queries/{query['id']}/certification", json=certify, headers=_h(admin_token)
+        )
+    assert certified.status_code == 200, certified.text
+    from src.artifacts.certified_entries import pin_entry
+    from src.artifacts.errors import ArtifactError
+    from src.artifacts.queries import validate_manifest
+    from src.repositories import table_registry_repo
+
+    with pytest.raises(ArtifactError) as refused:
+        validate_manifest(
+            [{"name": "cac", "certified_query": "cac", "params": {"n": 0}}],
+            remote_allowed=False,
+            catalog=table_registry_repo(),
+            certified_pinner=pin_entry,
+        )
+    assert (refused.value.code, refused.value.status) == ("certified_query_inputs_not_supported", 422)

@@ -8,5 +8,6 @@
   stops the run with an `input_*` code that names the input (`input_needs_connection`
   carries a link to connect the source). The calls use the `artifacts.limits.max_fetch_*`
   limits, a daily call budget per query and `artifacts.limits.query_timeout_s`, and are
-  audited as `mcp.passthrough_call` with `via` and `run_kind`. Behind the rollout switch
+  audited as `mcp.passthrough_call` with `via` and `run_kind`. An artifact cannot use a
+  certified query with inputs yet (`422 certified_query_inputs_not_supported`). Behind the rollout switch
   `certified_query_mcp_inputs`.
