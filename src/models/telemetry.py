@@ -104,6 +104,7 @@ class UsageEvent(Base):
         Index("idx_usage_events_ref", "source", "ref_id"),
         Index("idx_usage_events_user_id", "user_id"),
         Index("idx_usage_events_session_file", "session_file"),
+        Index("idx_usage_events_occurred_at", "occurred_at"),
     )
 
 
@@ -146,7 +147,7 @@ class UsageSessionSummary(Base):
 
     __table_args__ = (
         Index("idx_usage_session_started_file", "started_at", "session_file"),
-        Index("ix_usage_session_summary_session_id", "session_id"),
+        Index("idx_usage_session_session_id", "session_id"),
     )
 
 
@@ -209,6 +210,7 @@ class UsageTurn(Base):
     __table_args__ = (
         UniqueConstraint("session_file", "turn_uuid", name="uq_usage_turns_file_turn"),
         Index("idx_usage_turns_user_time", "user_id", "occurred_at"),
+        Index("idx_usage_turns_turn_uuid", "turn_uuid"),
     )
 
 

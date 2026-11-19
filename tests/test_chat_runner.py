@@ -180,6 +180,7 @@ def test_install_agnes_cli_invokes_pip_no_deps_system(tmp_path: Path, monkeypatc
         wheel.symlink_to(target)
     monkeypatch.setattr(runner, "_SANDBOX_WHEEL_DIR", str(staging))
     monkeypatch.setattr(runner, "_WHEEL_WAIT_SECONDS", 0)
+    monkeypatch.setattr(runner, "_CLI_INSTALL_STATE_DIR", tmp_path)
 
     captured = {}
     clock_ns = [1_000_000]
@@ -216,6 +217,9 @@ def test_install_agnes_cli_invokes_pip_no_deps_system(tmp_path: Path, monkeypatc
     assert "--break-system-packages" in argv
     assert str(wheel) == argv[-1]
     assert argv[-1].endswith("agnes_the_ai_analyst-0.55.25-py3-none-any.whl")
+    captured.clear()
+    runner._install_agnes_cli(expected_wheel_sha256=expected)
+    assert captured == {}
 
 
 @pytest.mark.parametrize("expected", [False, True])
@@ -228,6 +232,7 @@ def test_install_agnes_cli_swallows_pip_failure(tmp_path: Path, monkeypatch, cap
     wheel.write_bytes(b"PK\x03\x04")
     monkeypatch.setattr(runner, "_SANDBOX_WHEEL_DIR", str(staging))
     monkeypatch.setattr(runner, "_WHEEL_WAIT_SECONDS", 0)
+    monkeypatch.setattr(runner, "_CLI_INSTALL_STATE_DIR", tmp_path)
 
     def _boom(*a, **k):
         raise RuntimeError("pip exploded")

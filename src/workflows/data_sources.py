@@ -13,8 +13,9 @@ from src.workflows.actions.errors import ActionRefused
 logger = logging.getLogger(__name__)
 
 QUERY = "agnes.query"
+RECIPIENTS = "agnes.recipients"
+SQL_CONTRACTS = frozenset({QUERY, RECIPIENTS})
 SEARCH = "agnes.search_collection"
-SWITCH = "workflow_data_reads"
 
 MAX_SQL_CHARS = 20000
 MAX_ROWS = 1000
@@ -27,24 +28,12 @@ DATA_SOURCE_KINDS = ("agnes_table", "collection")
 DATA_DESTINATION_KINDS = ("slack_channel", "linear_issue", "artifact")
 
 
-def enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value(SWITCH))
-
-
 def data_disclosure_pairs() -> frozenset[tuple[str, str]]:
-    if not enabled():
-        return frozenset()
     from app.switches import switch_value
     from src.workflows import contracts as contract_registry
 
-    destinations = set(DATA_DESTINATION_KINDS)
-    if switch_value(contract_registry.EMAIL_SWITCH):
-        destinations.add("email")
-    if switch_value("workflow_jira_actions"):
-        destinations.add("jira_project")
-    if switch_value(contract_registry.PHONE_SWITCH) and switch_value("voice_calls"):
+    destinations = {*DATA_DESTINATION_KINDS, "email", "jira_project"}
+    if switch_value(contract_registry.PHONE_SWITCH):
         destinations.add("phone")
     return frozenset((source, destination) for source in DATA_SOURCE_KINDS for destination in destinations)
 

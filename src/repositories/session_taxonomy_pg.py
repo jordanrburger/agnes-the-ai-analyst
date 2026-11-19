@@ -9,6 +9,7 @@ import sqlalchemy as sa
 from sqlalchemy import Connection, Engine, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
+from src.agent_runs import UNATTENDED_TRIGGER_KINDS
 from src.db_transient import is_transient_db_error
 from src.models.session_taxonomy import SessionTaxonomyEvent, SessionTaxonomyNode
 from src.models.session_topics import SessionTopic, SessionTopicRun
@@ -104,12 +105,29 @@ def not_private_only_sql(alias: str) -> str:
     )
 
 
+def started_by_sql(facet: str) -> str:
+    unattended = ", ".join(f"'{kind}'" for kind in sorted(UNATTENDED_TRIGGER_KINDS))
+    return (
+        f"CASE WHEN {facet}.source <> 'chat' THEN 'person' ELSE coalesce("
+        "(SELECT CASE WHEN bool_or(r.trigger_kind IN ('chat', 'manual')) THEN 'person' "
+        f"WHEN bool_or(r.trigger_kind IN ({unattended})) THEN 'automated' "
+        "WHEN bool_or(r.trigger_kind = 'api') THEN 'api' END "
+        f"FROM agent_runs r WHERE r.session_id = {facet}.thread_id), "
+        f"(SELECT 'automated' FROM chat_sessions s WHERE s.id = {facet}.thread_id "
+        "AND s.delegated_from IS NOT NULL), 'person') END"
+    )
+
+
+def interactive_sql(facet: str) -> str:
+    return f"({started_by_sql(facet)} = 'person' AND coalesce({facet}.turn_count, 1) > 0)"
+
+
 WindowOn = Literal["conversation_end", "conversation_start"]
 
 
 def _window_conversations(window_on: WindowOn = "conversation_end") -> str:
     return (
-        "SELECT f.source, f.thread_id, f.user_id, f.task_succeeded, f.is_technical_failure, "
+        "SELECT f.source, f.thread_id, f.user_id, f.task_succeeded, f.is_technical_failure, f.turn_count, "
         "nullif(btrim(f.failure_type), '') AS failure_type, p.run_id, p.cluster_id, p.topic_id, p.category_id, "
         "p.theme_id, "
         "EXISTS (SELECT 1 FROM memory_item_usage u WHERE u.source = f.source AND u.thread_id = f.thread_id) "
@@ -124,7 +142,8 @@ def _window_conversations(window_on: WindowOn = "conversation_end") -> str:
 def _conversation_outcomes_sql(window_on: WindowOn) -> sa.TextClause:
     return sa.text(
         "SELECT c.source, c.thread_id, c.task_succeeded, c.attributed, c.cluster_id, "
-        "coalesce(t.is_misc, false) AS cluster_is_misc, c.topic_id, c.category_id, c.theme_id "
+        "coalesce(t.is_misc, false) AS cluster_is_misc, c.topic_id, c.category_id, c.theme_id, "
+        f"{interactive_sql('c')} AS interactive "
         f"FROM ({_window_conversations(window_on)}) c "
         "LEFT JOIN session_topics t ON t.run_id = c.run_id AND t.topic_id = c.cluster_id "
         "ORDER BY c.source, c.thread_id"

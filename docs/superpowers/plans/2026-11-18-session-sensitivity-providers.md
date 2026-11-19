@@ -16,7 +16,7 @@ Part 2 (separate plan, after this one lands): wire web chat, Slack, Telegram and
 
 - Rollout switch `session_sensitivity` (exists) gates everything; with it off nothing changes (`CLAUDE.md` rule 19).
 - No customer name, vendor or model name in any shipped file (`CLAUDE.md` rule 9). Built-in questions are generic.
-- Postgres-only app state; schema changes are new Alembic revisions on the current head (do not edit `0577_session_classification` / `0578_session_owner_restricted`; dev images may have applied them). Run `scripts/dev/renumber_migration.py` after every merge of main.
+- Postgres-only app state; schema changes are new Alembic revisions on the current head (do not edit `0586_session_classification` / `0587_session_owner_restricted`; dev images may have applied them). Run `scripts/dev/renumber_migration.py` after every merge of main.
 - Configuration is live `instance.yaml` keys under `session_analysis.sensitivity`; the HTTP provider token is the vault row `session_sensitivity/provider/api_key`. No new environment variables.
 - Every new route: explicit auth, audit posture (`src/audit_posture.py`), REST × CLI × MCP or a reasoned `_EXEMPT` (`tests/test_documentation_api_triple_surface.py`), `docs/api-reference.md`, `make update-openapi-snapshot`.
 - No comments in code; changelog fragment `changelog.d/7110-session-sensitivity-scores.md` (update, not a new one); `GLOSSARY.md` for new user-visible words ("provider", "rating", "checked part").

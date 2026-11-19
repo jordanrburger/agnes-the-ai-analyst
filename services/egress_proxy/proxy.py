@@ -226,9 +226,19 @@ class EgressProxy:
         try:
             writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
             await writer.drain()
+            opening = await self._tunnel_opening(host, port, reader)
+            if opening is None:
+                return
+            up_w.write(opening)
             await asyncio.gather(_pipe(reader, up_w), _pipe(up_r, writer))
         finally:
             _close_all(up_w, writer)
+
+    async def _tunnel_opening(self, host: str, port: int, reader: asyncio.StreamReader) -> bytes | None:
+        return b""
+
+    def _request_refusal(self, host: str, port: int, head: bytes) -> str | None:
+        return None
 
     async def _handle_absolute(self, method: str, target: str, head: bytes, reader, writer) -> None:
         split = urlsplit(target)
@@ -238,6 +248,13 @@ class EgressProxy:
             writer.close()
             return
         port = split.port or 80
+        refusal = self._request_refusal(split.hostname, port, head)
+        if refusal is not None:
+            logger.info("egress DENY %s:%s — %s", split.hostname, port, refusal)
+            writer.write(_deny_response(refusal))
+            await writer.drain()
+            writer.close()
+            return
         decision = await self._decide_off_loop(split.hostname, port)
         self._log(decision, split.hostname, port)
         if not decision.allowed:

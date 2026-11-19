@@ -25,6 +25,8 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
+import fcntl
 import glob
 import hashlib
 import importlib.util
@@ -80,6 +82,7 @@ _SANDBOX_WHEEL_DIR = f"{_BOOT_DIR}/agnes-cli"
 # dir and skip the install. Bounded; on timeout we proceed best-effort.
 # Module-level so tests can zero the wait.
 _WHEEL_WAIT_SECONDS = 60
+_CLI_INSTALL_STATE_DIR = Path(sys.prefix)
 
 # Bounded wait for the manager's workspace-upload sentinel (path arrives via
 # AGNES_WORKSPACE_SYNC_SENTINEL; empty/unset → no wait, e.g. providers that
@@ -309,6 +312,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "agent_exchanges_list",
         "agent_handoff_chain_get",
         "agent_handoff_chains_list",
+        "agent_handoff_permissions_list",
         "approval_level_get",
         "agent_handoffs_list",
         "agent_job_file_download",
@@ -508,6 +512,9 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "wallet_top_spend",
         "whoami",
         "workflow_dsl",
+        "workflow_templates",
+        "workflow_template_get",
+        "workflow_recipients_preview",
         "workflow_form",
         "workflow_form_runs",
         "workflow_list",
@@ -515,6 +522,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "workflow_runs",
         "workflow_runs_summary",
         "workflow_consents",
+        "workflow_consent_request",
         "workflow_deputies",
         "workflow_import_bpmn",
         "workflow_readiness",
@@ -872,6 +880,8 @@ def _mcp_tool_is_read_only(tool_name: str) -> bool:
     if len(parts) != 3 or parts[0] != "mcp":
         return False
     server, tool = parts[1], parts[2]
+    if server == _AGNES_MCP_SERVER_NAME and tool == _STEP_WEB_TOOL:
+        return _action_mode_active() and bool(os.environ.get(_STEP_WEB_HOSTS_ENV, "").strip())
     if server == _FOUNDATION_MCP_SERVER_NAME:
         return tool in _READ_ONLY_FOUNDATION_MCP_TOOLS
     if server == _BROWSER_MCP_SERVER_NAME and _browser_active():
@@ -2554,6 +2564,34 @@ def _activate_preinstalled_cli() -> None:
         os.execv(binary, [binary, *original[1:]])
 
 
+@contextlib.contextmanager
+def _cli_install_lock():
+    try:
+        lock = open(_CLI_INSTALL_STATE_DIR / ".agnes-cli-install.lock", "a")
+    except OSError:
+        yield
+        return
+    with lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def _installed_cli_sha256() -> str | None:
+    try:
+        return (_CLI_INSTALL_STATE_DIR / ".agnes-cli-wheel.sha256").read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+
+
+def _record_installed_cli(sha256: str | None) -> None:
+    marker = _CLI_INSTALL_STATE_DIR / ".agnes-cli-wheel.sha256"
+    with contextlib.suppress(OSError):
+        if sha256 is None:
+            marker.unlink(missing_ok=True)
+        else:
+            marker.write_text(sha256, encoding="utf-8")
+
+
 def _install_agnes_cli(diagnostics: dict | None = None, *, expected_wheel_sha256: str | None = None) -> None:
     if expected_wheel_sha256 and _preinstalled_cli_matches(expected_wheel_sha256):
         _activate_preinstalled_cli()
@@ -2601,31 +2639,12 @@ def _install_agnes_cli(diagnostics: dict | None = None, *, expected_wheel_sha256
         selected = matches[0]
     installing_ns = time.monotonic_ns()
     try:
-        subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "pip",
-                "install",
-                "--no-index",
-                "--disable-pip-version-check",
-                "--no-deps",
-                "--force-reinstall",
-                "--break-system-packages",
-                "--no-compile",
-                selected,
-            ],
-            # stdin MUST be isolated from the parent's fd 0: the runner's
-            # asyncio stdin reader has connect_read_pipe'd fd 0 into
-            # non-blocking mode, and a child inheriting that same fd corrupts
-            # the reader (user_msg frames then never arrive — the agent hangs
-            # with no response). DEVNULL gives pip its own stdin.
-            stdin=subprocess.DEVNULL,
-            stdout=sys.stderr.fileno(),
-            stderr=sys.stderr.fileno(),
-            check=True,
-            timeout=120,
-        )
+        with _cli_install_lock():
+            if expected_wheel_sha256 and _installed_cli_sha256() == expected_wheel_sha256:
+                return
+            _record_installed_cli(None)
+            _run_cli_install(selected)
+            _record_installed_cli(expected_wheel_sha256)
     except Exception as exc:
         print(f"agnes CLI install failed: {exc}", file=sys.stderr, flush=True)
         if expected_wheel_sha256:
@@ -2633,6 +2652,29 @@ def _install_agnes_cli(diagnostics: dict | None = None, *, expected_wheel_sha256
     finally:
         if diagnostics is not None:
             diagnostics["wheel_install_ms"] = _elapsed_ms(installing_ns)
+
+
+def _run_cli_install(selected: str) -> None:
+    subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pip",
+            "install",
+            "--no-index",
+            "--disable-pip-version-check",
+            "--no-deps",
+            "--force-reinstall",
+            "--break-system-packages",
+            "--no-compile",
+            selected,
+        ],
+        stdin=subprocess.DEVNULL,
+        stdout=sys.stderr.fileno(),
+        stderr=sys.stderr.fileno(),
+        check=True,
+        timeout=120,
+    )
 
 
 async def _wait_workspace_ready() -> bool:
@@ -2666,6 +2708,9 @@ async def _wait_workspace_ready() -> bool:
 
 
 _ACTION_MODE_ENV = "AGNES_ACTION_MODE"
+_STEP_WEB_HOSTS_ENV = "AGNES_STEP_WEB_HOSTS"
+_STEP_WEB_TOOL = "web_fetch"
+_STEP_PROXY_ENV = ("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy")
 
 _ACTION_MODE_DISALLOWED_TOOLS = [
     "Bash",
@@ -2770,6 +2815,10 @@ def _agnes_mcp_servers() -> dict:
     }
     if _action_mode_active():
         env[_ACTION_MODE_ENV] = "1"
+        if os.environ.get(_STEP_WEB_HOSTS_ENV, "").strip():
+            for key in (_STEP_WEB_HOSTS_ENV, *_STEP_PROXY_ENV):
+                if value := os.environ.get(key, "").strip():
+                    env[key] = value
     if session_id := os.environ.get("AGNES_SESSION_ID", "").strip():
         env["AGNES_SESSION_ID"] = session_id
     servers: dict = {

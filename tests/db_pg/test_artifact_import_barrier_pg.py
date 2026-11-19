@@ -669,3 +669,15 @@ def test_reader_host_payloads_carry_the_provenance(world):
     page = rc.get(f"/p/{art['share_id']}/versions?format=html")
     assert page.status_code == 200, page.text
     assert "Originally Alice" in page.text
+
+
+def test_a_hidden_artifact_cannot_become_a_workflow(world):
+    from src.repositories import workflows_repo
+    from src.workflows.errors import NotEligible
+
+    c, tok = world
+    art = _publish(c, tok)
+    _set_state(art["id"], "importing")
+    with pytest.raises(NotEligible), _engine().begin() as conn:
+        workflows_repo().create_in(conn, art["id"], "analyst1", 1)
+    assert workflows_repo().get(art["id"]) is None

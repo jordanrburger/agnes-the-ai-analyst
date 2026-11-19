@@ -287,6 +287,7 @@ __all__ = [
     # Admin-triggered process restarts (spec 2026-09-29) — Postgres-only
     "process_restart_requests_repo",
     "telemetry_health_repo",
+    "worker_load_repo",
     # Export-sink watermarks (design 2026-09-08 §3.12, Task 11) — Postgres-only
     "export_watermarks_repo",
     # Per-user Google Workspace group sync clock — Postgres-only
@@ -370,6 +371,7 @@ __all__ = [
     "workflow_triggers_repo",
     "workflow_retention_repo",
     "workflow_job_grants_repo",
+    "service_problem_posts_repo",
     "workflow_job_links_repo",
     "workflow_watch_repo",
     "report_action_runs_repo",
@@ -1050,6 +1052,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "telemetry_health": {
         PG: ("src.repositories.telemetry_health_pg", "TelemetryHealthPgRepository"),
     },
+    "worker_load": {
+        PG: ("src.repositories.worker_load_pg", "WorkerLoadPgRepository"),
+    },
     # Corporate-memory detection run logs (issue #1971 Part 3) — POSTGRES-ONLY,
     # A3 ratchet: no DuckDB backend. Resolving this key on a DuckDB-backed
     # instance raises RequiresPostgresBackend (translated to a typed 501 by
@@ -1401,6 +1406,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "workflow_job_grants": {
         PG: ("src.repositories.workflow_job_grants_pg", "WorkflowJobGrantsPgRepository"),
+    },
+    "service_problem_posts": {
+        PG: ("src.repositories.service_problem_posts_pg", "ServiceProblemPostsPgRepository"),
     },
     "workflow_job_links": {
         PG: ("src.repositories.workflow_job_links_pg", "WorkflowJobLinksPgRepository"),
@@ -2412,6 +2420,10 @@ def telemetry_health_repo() -> Any:
     return _build("telemetry_health")
 
 
+def worker_load_repo() -> Any:
+    return _build("worker_load")
+
+
 # Export-sink watermarks (design 2026-09-08 §3.12, Task 11) — POSTGRES-ONLY,
 # same posture as llm_calls_repo above. The ``conversation-export`` worker
 # job never reaches this factory on a DuckDB-backed instance: it resolves
@@ -2670,7 +2682,6 @@ def artifact_decisions_repo() -> Any:
 
 
 def artifact_access_ends_repo() -> Any:
-    """End dates of an artifact's access targets (PG-only)."""
     return _build("artifact_access_ends")
 
 
@@ -2740,6 +2751,10 @@ def workflow_retention_repo() -> Any:
 
 def workflow_job_grants_repo() -> Any:
     return _build("workflow_job_grants")
+
+
+def service_problem_posts_repo() -> Any:
+    return _build("service_problem_posts")
 
 
 def workflow_job_links_repo() -> Any:

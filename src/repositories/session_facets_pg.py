@@ -22,13 +22,17 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Engine
 
-from src.agent_runs import UNATTENDED_TRIGGER_KINDS
 from src.models.agents import Agent
 from src.models.rbac import User
 from src.models.session_facets import SessionFacet
 from src.models.session_taxonomy import SessionTaxonomyNode
 from src.models.session_topics import SessionTopic, SessionTopicAssignment
-from src.repositories.session_taxonomy_pg import CURRENT_SIGNAL_SQL, not_private_only_sql, not_private_sql
+from src.repositories.session_taxonomy_pg import (
+    CURRENT_SIGNAL_SQL,
+    not_private_only_sql,
+    not_private_sql,
+    started_by_sql,
+)
 from src.session_analysis.record import MULTI_TURN_MIN_TURNS
 
 _DELETE_CHUNK = 1000
@@ -86,19 +90,6 @@ _ORPHANED_ANALYST_THREADS = sa.text(
 
 def _not_private() -> Any:
     return sa.text(not_private_sql(SessionFacet.__tablename__))
-
-
-def started_by_sql(facet: str) -> str:
-    unattended = ", ".join(f"'{kind}'" for kind in sorted(UNATTENDED_TRIGGER_KINDS))
-    return (
-        f"CASE WHEN {facet}.source <> 'chat' THEN 'person' ELSE coalesce("
-        "(SELECT CASE WHEN bool_or(r.trigger_kind IN ('chat', 'manual')) THEN 'person' "
-        f"WHEN bool_or(r.trigger_kind IN ({unattended})) THEN 'automated' "
-        "WHEN bool_or(r.trigger_kind = 'api') THEN 'api' END "
-        f"FROM agent_runs r WHERE r.session_id = {facet}.thread_id), "
-        f"(SELECT 'automated' FROM chat_sessions s WHERE s.id = {facet}.thread_id "
-        "AND s.delegated_from IS NOT NULL), 'person') END"
-    )
 
 
 def _started_by() -> Any:
@@ -453,6 +444,18 @@ class SessionFacetsPgRepository:
         stmt = sa.select(table).where(sa.and_(table.c.source == source, table.c.thread_id.in_(list(thread_ids))))
         with self._engine.connect() as conn:
             return {r.thread_id: dict(r._mapping) for r in conn.execute(stmt)}
+
+    def final_answers(self, thread_ids: list[str], *, chars: int) -> dict[str, str]:
+        wanted = list(dict.fromkeys(t for t in thread_ids if t))
+        if not wanted:
+            return {}
+        stmt = sa.text(
+            "SELECT ids.sid, LEFT(m.content, :chars) FROM unnest(CAST(:ids AS text[])) AS ids(sid) "
+            "JOIN LATERAL (SELECT content FROM chat_messages WHERE session_id = ids.sid AND role = 'assistant' "
+            "AND content IS NOT NULL AND TRIM(content) <> '' ORDER BY created_at DESC, id DESC LIMIT 1) m ON TRUE"
+        )
+        with self._engine.connect() as conn:
+            return {sid: text or "" for sid, text in conn.execute(stmt, {"ids": wanted, "chars": int(chars)})}
 
     def get_cache_keys(self, source: str, thread_ids: list[str]) -> dict[str, tuple[datetime | None, int | None]]:
         """``{thread_id: (conversation_end, prompt_version)}`` for the given threads of one corpus.

@@ -348,6 +348,18 @@ class DispatchGuard:
             logger.warning("could not record the action write for run %s", self.run_id, exc_info=True)
 
 
+def _admitted_step_read(authority: Any, tool: dict[str, Any]) -> bool:
+    if tool.get("mutating") is not False:
+        return False
+    from src.workflows.agent_claims import step_policy
+
+    try:
+        found = step_policy(getattr(authority, "session_id", None))
+    except Exception:
+        return False
+    return found is not None and str(tool.get("tool_id") or "") in found[0]
+
+
 def prepare_guard(
     authority: Any,
     tool: dict[str, Any],
@@ -355,7 +367,7 @@ def prepare_guard(
     arguments: Any,
     recheck: Callable[[dict[str, Any], dict[str, Any], dict[str, Any]], None],
 ) -> DispatchGuard | None:
-    if not getattr(authority, "action_mode", False) or not is_mutating(tool):
+    if not getattr(authority, "action_mode", False) or not is_mutating(tool) or _admitted_step_read(authority, tool):
         return None
     session_id = getattr(authority, "session_id", None)
     if not session_id:

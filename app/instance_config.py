@@ -1550,12 +1550,6 @@ def get_agent_workflows_works() -> bool:
     return exposure.engine_on()
 
 
-def get_workflow_jira_actions_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("workflow_jira_actions"))
-
-
 def get_agnes_features_enabled() -> bool:
     from app.switches import switch_value
 
@@ -3305,23 +3299,18 @@ def get_llm_calls_retention_days() -> int:
         return 0
 
 
-def get_workflow_runs_retention_days() -> int | None:
-    """How many days to keep the detail of finished workflow runs before the daily
-    ``retention-prune`` sweep deletes them.
+WORKFLOW_RUNS_MIN_DAYS = 7
 
-    Reads ``retention.workflow_runs_days``. Unset (the default): runs of instance
-    workflows are kept 30 days and people's workflows forever. A set value applies
-    to every workflow; ``0`` keeps every run forever. Open runs, a workflow's newest
-    50 runs and runs something unresolved still points at are never pruned; the
-    ``workflow.run.finish`` audit record stays. Postgres-only.
-    """
+
+def get_workflow_runs_retention_days() -> int | None:
     val = get_value("retention", "workflow_runs_days", default=None)
     if val is None or val == "":
         return None
     try:
-        return max(int(val), 0)
+        days = int(val)
     except (TypeError, ValueError):
         return None
+    return 0 if days <= 0 else max(days, WORKFLOW_RUNS_MIN_DAYS)
 
 
 def get_artifact_visits_retention_days() -> int:

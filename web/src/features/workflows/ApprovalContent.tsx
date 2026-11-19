@@ -1,6 +1,8 @@
 import { ButtonInline } from '@keboola/design'
 import { useState, type ReactNode } from 'react'
-import { CodeBlock, FactList, Note, type Fact } from '../../patterns'
+import { CodeBlock, FactList, Note, ResultTable, type Fact } from '../../patterns'
+import { pluralize } from '../../patterns/pluralize'
+import { recipientTable } from './RecipientsPreview'
 import {
   envelopeInput,
   escapeHidden,
@@ -136,6 +138,29 @@ export function DestinationView({ destination }: { destination: unknown }) {
   return <JsonValue value={destination} label="Where it goes" />
 }
 
+interface Recipient {
+  key: string
+  name?: string | null
+  email?: string | null
+  phone?: string | null
+}
+
+export function recipientList(payload: unknown): { list: Recipient[]; skipped: number } | null {
+  if (
+    !isObj(payload) ||
+    payload.contract !== 'agnes.recipients' ||
+    !Array.isArray(payload.recipients)
+  )
+    return null
+  const list = payload.recipients.filter(isObj).map((item) => ({
+    key: String(item.key ?? ''),
+    name: typeof item.name === 'string' ? item.name : null,
+    email: typeof item.email === 'string' ? item.email : null,
+    phone: typeof item.phone === 'string' ? item.phone : null,
+  }))
+  return { list, skipped: typeof payload.skipped === 'number' ? payload.skipped : 0 }
+}
+
 export function SentView({
   content,
   label = 'Exactly what is sent',
@@ -145,9 +170,20 @@ export function SentView({
 }) {
   const entries = envelopeInput(content.payload)
   if (!entries) return <JsonValue value={content.payload} label={label} />
+  const people = recipientList(content.payload)
   return (
     <div className="tw:flex tw:flex-col tw:gap-2">
       <ValueRows entries={entries} label={label} />
+      {people ? (
+        <ResultTable
+          label="Who will be contacted"
+          {...recipientTable(people.list)}
+          caption={`${pluralize(people.list.length, 'person', 'people')} on the list${
+            people.skipped > 0 ? `; ${pluralize(people.skipped, 'row')} left out` : ''
+          }. Approving lets the run contact exactly these people.`}
+          empty="Nobody: the query found no one to contact."
+        />
+      ) : null}
       <Note
         tone="neutral"
         details={{
