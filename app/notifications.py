@@ -121,6 +121,7 @@ _REASONS: dict[str, str] = {
 NEEDS_YOU_KINDS: frozenset[str] = frozenset(
     {
         "admin_queue",
+        "admin_change_request",
         "collaborative_session_question",
         "collaborative_session_invitation",
         "artifact_access_request",

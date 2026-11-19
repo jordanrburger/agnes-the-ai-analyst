@@ -261,3 +261,25 @@ def mask_secret_headers(value: Any) -> Any:
             out = dict(value)
         out[key] = masked_item
     return out
+
+
+HIDDEN_FIELD_VALUE = "(hidden)"
+
+
+def mask_credential_fields(value: Any) -> tuple[Any, int]:
+    if isinstance(value, dict):
+        out: dict[Any, Any] = {}
+        hidden = 0
+        for key, child in value.items():
+            if isinstance(key, str) and _is_credential_name(key):
+                out[key] = HIDDEN_FIELD_VALUE
+                hidden += 1
+                continue
+            masked, count = mask_credential_fields(child)
+            out[key] = masked
+            hidden += count
+        return out, hidden
+    if isinstance(value, (list, tuple)):
+        items = [mask_credential_fields(child) for child in value]
+        return [item for item, _ in items], sum(count for _, count in items)
+    return value, 0
