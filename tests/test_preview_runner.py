@@ -49,6 +49,7 @@ class _Client:
         self.started: list[str] = []
         self.removed: list[str] = []
         self.execs: list[list[str]] = []
+        self.leftovers: list[_Container] = []
         outer = self
 
         class _Containers:
@@ -61,7 +62,7 @@ class _Client:
                 return _Container(kwargs["name"], outer, kwargs.get("labels") or {})
 
             def list(self, **kwargs):
-                return []
+                return list(outer.leftovers)
 
         class _Networks:
             def create(self, name, **kwargs):
@@ -104,8 +105,10 @@ def runner(monkeypatch):
         return client
 
     preview_api._session = None
+    preview_api._used.clear()
     yield make
     preview_api._session = None
+    preview_api._used.clear()
 
 
 def _browsers(client: _Client) -> list[dict]:
@@ -167,3 +170,28 @@ def test_reconcile_skips_while_a_shot_runs_and_keeps_the_current_container(runne
         preview_api._shot_lock.release()
     assert preview_api._reconcile_once(client) == 0
     assert preview_api._session is not None and client.removed == []
+
+
+def test_a_sidecar_that_never_took_a_screenshot_never_reconciles_and_the_first_shot_clears_leftovers(
+    runner, monkeypatch
+):
+    import asyncio
+
+    from services.apps_runner import api
+
+    client = runner([_ok()])
+    client.leftovers = [_Container("agnes-preview-old", client, {preview_api.PREVIEW_LABEL: "1"})]
+    docker_calls: list[int] = []
+    monkeypatch.setattr(api, "_docker", lambda: docker_calls.append(1) or client)
+
+    async def stop(_seconds):
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(preview_api.asyncio, "sleep", stop)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(preview_api.reconcile_loop())
+    assert docker_calls == [] and client.removed == []
+
+    preview_api.preview_shot(_payload(), x_runner_token="t")
+
+    assert client.removed == ["agnes-preview-old"] and preview_api._used.is_set()

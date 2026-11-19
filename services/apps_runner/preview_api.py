@@ -38,6 +38,7 @@ _EXIT_TIMEOUT = 137
 _shot_lock = threading.Lock()
 _state_lock = threading.Lock()
 _session: dict[str, Any] | None = None
+_used = threading.Event()
 _generation = 0
 
 
@@ -280,11 +281,24 @@ async def reconcile_loop() -> None:
     from services.apps_runner import api
 
     while True:
-        try:
-            await asyncio.to_thread(_reconcile_once, api._docker())
-        except Exception:  # noqa: BLE001
-            logger.debug("preview reconcile pass failed", exc_info=True)
+        if _used.is_set():
+            try:
+                await asyncio.to_thread(_reconcile_once, api._docker())
+            except Exception:  # noqa: BLE001
+                logger.debug("preview reconcile pass failed", exc_info=True)
         await asyncio.sleep(_RECONCILE_EVERY_SECONDS)
+
+
+def _first_use(client) -> None:
+    if _used.is_set():
+        return
+    _used.set()
+    with _state_lock:
+        session = _session
+    try:
+        _remove_labelled(client, str(session["generation"]) if session is not None else None)
+    except Exception:  # noqa: BLE001
+        logger.debug("preview reconcile on first use failed", exc_info=True)
 
 
 @router.post("/shot")
@@ -295,6 +309,7 @@ def preview_shot(payload: dict = Body(...), x_runner_token: str | None = Header(
     if not _shot_lock.acquire(blocking=False):
         raise HTTPException(status_code=503, detail="preview_busy")
     try:
+        _first_use(client)
         with _state_lock:
             session = _session
         recycled: list[str] = []
@@ -329,6 +344,7 @@ def preview_recycle(payload: dict = Body(default={}), x_runner_token: str | None
     client = _client(x_runner_token)
     reason = str((payload or {}).get("reason") or "requested")[:32]
     with _shot_lock:
+        _first_use(client)
         dropped = _drop_session(client, reason)
     return {"recycled": dropped is not None, "generation": dropped["generation"] if dropped else None}
 
