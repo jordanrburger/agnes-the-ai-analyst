@@ -39,6 +39,15 @@ class Responsibility(BaseModel):
         return value or None
 
 
+class AgentResponsibility(BaseModel):
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
+    proposed_by_agent: bool = Field(
+        description="The agent proposed it; the card reads `proposed by the agent, approved by ‹owner›`."
+    )
+    approved_by: PersonRefOut | None = None
+    approved_at: datetime | None = None
+
+
 class AlsoOwnsItem(BaseModel):
     kind: Literal["metric", "decision_domain", "curated_domain"]
     id: str
@@ -82,7 +91,10 @@ class PeopleSearchRow(BaseModel):
     manager: PersonRefOut | None = None
     accountable: PersonRefOut | None = None
     under: AgentRefOut | None = None
-    responsibilities: list[Responsibility] = Field(default_factory=list)
+    responsibilities: list[AgentResponsibility | Responsibility] = Field(
+        default_factory=list,
+        description="A person's Job Description Responsibilities, or an agent's Responsibilities with who proposed and who approved each.",
+    )
     matched_responsibility: int | None = Field(
         default=None, description="The index of the Responsibility the query matched, when one did."
     )

@@ -28052,6 +28052,10 @@ export interface components {
             slots: components["schemas"]["BuilderSlotOut"][];
             suggestions: string[];
         };
+        AgentCapabilityItem: {
+            description?: string | null;
+            name: string;
+        };
         AgentComputerOut: {
             computer: components["schemas"]["ComputerOut"] | null;
             source: "own" | "shared" | "owner_default" | "none";
@@ -28300,6 +28304,12 @@ export interface components {
             } | null;
             timeout_s: number;
         };
+        AgentResponsibility: {
+            approved_at?: string | null;
+            approved_by?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
+            proposed_by_agent: boolean;
+            text: string;
+        };
         AgentRow: {
             agent_id: string;
             name: string;
@@ -28529,6 +28539,7 @@ export interface components {
         AgentSettingsChangeRequest: {
             agent_id?: string | null;
             patch: components["schemas"]["AgentSettingsPatch"];
+            reason?: string | null;
         };
         AgentSettingsPatch: {
             action_policy?: {
@@ -28537,6 +28548,7 @@ export interface components {
                 } | null;
             } | null;
             backup_user_id?: string | null;
+            capabilities?: components["schemas"]["AgentCapabilityItem"][] | null;
             channels_allowed?: boolean | null;
             check_before?: ("writes" | "outside" | "deletes" | "every_step") | null;
             computer?: string | null;
@@ -28553,6 +28565,7 @@ export interface components {
             parent_agent_id?: string | null;
             paused?: boolean | null;
             plugins?: string[] | null;
+            responsibilities?: string[] | null;
             role?: string | null;
             run_review?: string | null;
             runtime?: string | null;
@@ -43134,7 +43147,7 @@ export interface components {
             name?: string | null;
             not_reported_by?: string | null;
             not_reported_since?: string | null;
-            responsibilities?: components["schemas"]["Responsibility"][];
+            responsibilities?: (components["schemas"]["AgentResponsibility"] | components["schemas"]["Responsibility"])[];
             status?: ("active" | "deactivated" | "not_reported") | null;
             title?: string | null;
             under?: components["schemas"]["AgentRefOut"] | null;
@@ -50181,6 +50194,7 @@ export interface components {
             parent_agent_id?: string | null;
             plugins?: string[] | null;
             plugins_mode?: string | null;
+            responsibilities?: string[] | null;
             role?: string | null;
             run_review?: string | null;
             runtime?: string | null;

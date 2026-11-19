@@ -3828,6 +3828,8 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "agent_creation_undo": "agent.delete",
     "agent_settings_update": "agent.settings_change.apply",
     "agent_settings_undo": "agent.settings_change.undo",
+    "agent_responsibilities_propose": "agent.settings_change.apply",
+    "capability_propose": "agent.settings_change.apply",
     "agent_settings_get": "exempt:self",
     "agent_secret_offer": "exempt:self",
     "connections_list": "exempt:self",

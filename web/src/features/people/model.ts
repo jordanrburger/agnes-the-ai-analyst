@@ -19,6 +19,16 @@ export interface Responsibility {
   cadence: string | null
 }
 
+export interface AgentResponsibility {
+  text: string
+  proposed_by_agent: boolean
+  approved_by: PersonRef | null
+  approved_at: string | null
+}
+
+export const AGENT_RESPONSIBILITY_MAX = 300
+export const AGENT_RESPONSIBILITIES_MAX = 10
+
 export type EscalationRole = 'owner' | 'backup' | 'manager'
 
 export interface EscalationStep {

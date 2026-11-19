@@ -282,6 +282,8 @@ _POSTING_TOOLS = frozenset(
         "agent_settings_update",
         "agent_settings_undo",
         "agent_settings_get",
+        "agent_responsibilities_propose",
+        "capability_propose",
         "agent_secret_offer",
         "hand_off_to_agent",
     )

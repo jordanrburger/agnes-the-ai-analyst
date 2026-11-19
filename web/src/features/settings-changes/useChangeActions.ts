@@ -1,5 +1,5 @@
 import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import {
   AGENT_DELETED_MESSAGE,
   SCHEDULES_CHANGED_MESSAGE,
@@ -36,8 +36,19 @@ const refreshAgent = (queryClient: QueryClient, agentId: string) => {
   tellParent({ type: SCHEDULES_CHANGED_MESSAGE, agentId })
 }
 
+const isChangedSince = (error: unknown): boolean => {
+  const detail = (error as { detail?: unknown } | null)?.detail
+  return (
+    typeof detail === 'object' &&
+    detail !== null &&
+    'code' in detail &&
+    (detail as { code?: unknown }).code === 'changed_since'
+  )
+}
+
 export function useSettingsChange(client: SettingsChangesClient, id: string) {
   const queryClient = useQueryClient()
+  const [stale, setStale] = useState(false)
   const query = useQuery({
     queryKey: ['settings-changes', id],
     queryFn: () => client.detail(id),
@@ -54,11 +65,14 @@ export function useSettingsChange(client: SettingsChangesClient, id: string) {
       queryClient.setQueryData(['settings-changes', id], row)
       toast.success(DONE[action])
     },
-    onError: (error: unknown) => toast.error(changeErrorText(error)),
+    onError: (error: unknown, action) => {
+      if (action !== 'undo' && isChangedSince(error)) setStale(true)
+      toast.error(changeErrorText(error))
+    },
     onSettled: (row) => {
       void queryClient.invalidateQueries({ queryKey: ['settings-changes', id] })
       if (row) refreshAgent(queryClient, row.agent_id)
     },
   })
-  return { query, act }
+  return { query, act, stale }
 }
