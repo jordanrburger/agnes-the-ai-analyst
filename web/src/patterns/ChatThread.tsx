@@ -589,3 +589,65 @@ export function ChatDock({ label, children }: { label: string; children: ReactNo
     </section>
   )
 }
+
+export interface ChatDataColumn {
+  key: string
+  label: string
+  numeric?: boolean
+}
+
+export function ChatDataTable({
+  columns,
+  rows,
+  caption,
+  actions,
+  footer,
+  scroll = false,
+}: {
+  columns: readonly ChatDataColumn[]
+  rows: readonly (readonly string[])[]
+  caption?: ReactNode
+  actions?: ReactNode
+  footer?: ReactNode
+  scroll?: boolean
+}) {
+  return (
+    <figure className="chat-data">
+      {(caption || actions) && (
+        <figcaption className="chat-data__head">
+          <span className="chat-data__caption">{caption}</span>
+          {actions && <span className="chat-data__actions">{actions}</span>}
+        </figcaption>
+      )}
+      <div className={scroll ? 'chat-data__body chat-data__body--scroll' : 'chat-data__body'}>
+        <table className="chat-data__table">
+          <thead>
+            <tr>
+              {columns.map((column) => (
+                <th
+                  key={column.key}
+                  scope="col"
+                  className={column.numeric ? 'chat-data__num' : undefined}
+                >
+                  {column.label}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row, index) => (
+              <tr key={index}>
+                {columns.map((column, at) => (
+                  <td key={column.key} className={column.numeric ? 'chat-data__num' : undefined}>
+                    {row[at]}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {footer && <div className="chat-data__foot">{footer}</div>}
+    </figure>
+  )
+}

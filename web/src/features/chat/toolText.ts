@@ -116,7 +116,7 @@ export const resultView = (result: JsonValue | undefined, isError = false): Resu
   return tableOf(masked) ?? { kind: 'json', text: JSON.stringify(masked, null, 2) }
 }
 
-const cellText = (column: string, value: JsonValue | undefined): string => {
+export const cellText = (column: string, value: JsonValue | undefined): string => {
   if (value === null || value === undefined) return ''
   if (typeof value === 'number' && Number.isFinite(value) && !UNFORMATTED_COLUMN.test(column)) {
     return value !== 0 && Math.abs(value) < 1e-6

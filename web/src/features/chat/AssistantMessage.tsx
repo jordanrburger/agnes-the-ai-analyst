@@ -290,7 +290,12 @@ export const AssistantMessage = ({
                       return <DocumentResults key={extra.key} documents={extra.documents} />
                     if (extra.kind === 'table')
                       return (
-                        <AnswerDataTable key={extra.key} table={extra.table} name={extra.name} />
+                        <AnswerDataTable
+                          key={extra.key}
+                          table={extra.table}
+                          name={extra.name}
+                          title={extra.title}
+                        />
                       )
                     const candidate = pinToHome
                       ? pinCandidates([extra.part], question)[0]

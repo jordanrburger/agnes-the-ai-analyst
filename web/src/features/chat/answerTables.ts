@@ -1,6 +1,6 @@
 import type { ToolPart } from './model'
 import { documentsOf, type FoundDocument } from './foundDocuments'
-import { plainToolName, stepLabels } from './stepLabels'
+import { plainToolName, readableName, stepLabels } from './stepLabels'
 import type { JsonValue } from '../../api/chatFrames'
 import { resultView, unwrapped, type ResultRow } from './toolText'
 
@@ -114,6 +114,11 @@ export const tableCsv = (table: AnswerTable) => delimited(table, ',', csvCell)
 
 export const tableTsv = (table: AnswerTable) => delimited(table, '\t', tsvCell)
 
+const tableTitle = (part: ToolPart) => {
+  const past = stepLabels(part.tool, part.args).past
+  return past === 'Looked up data' ? 'Result' : readableName(past.replace(/^Looked up /, ''))
+}
+
 export const tableFileName = (part: ToolPart) =>
   stepLabels(part.tool, part.args)
     .past.replace(/^Looked up /, '')
@@ -125,7 +130,7 @@ const UNFORMATTED = /(^|_)(id|year|code|zip|postal|phone)$/i
 
 export type AnswerExtra =
   | { kind: 'documents'; key: string; documents: FoundDocument[] }
-  | { kind: 'table'; key: string; table: AnswerTable; name: string }
+  | { kind: 'table'; key: string; table: AnswerTable; name: string; title: string }
   | { kind: 'number'; key: string; value: number; part: ToolPart; column: string; source: string }
 
 const sourceOf = (part: ToolPart) => {
@@ -164,7 +169,13 @@ export const answerExtras = (
             source: sourceOf(part),
           })
       } else if (!isSingleValue(table) && !writtenOut(table, answer)) {
-        shown.push({ kind: 'table', key: part.tool_use_id, table, name: tableFileName(part) })
+        shown.push({
+          kind: 'table',
+          key: part.tool_use_id,
+          table,
+          name: tableFileName(part),
+          title: tableTitle(part),
+        })
       }
     }
     if (shown.length > 0) extras.set(segment.key, shown)

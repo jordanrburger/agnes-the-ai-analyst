@@ -1,4 +1,4 @@
-import { ButtonInline } from '@keboola/design'
+import { Button } from '@keboola/design'
 import { Pin } from '@keboola/design/icons'
 import { formatNumber } from '../../patterns/numberFormat'
 import { PIN_COPY } from './pinHome'
@@ -24,15 +24,16 @@ export const KeyNumberCard = ({
         <span className="chat-key-number__source">{source}</span>
       </span>
       {pin && (
-        <ButtonInline
-          color="muted"
+        <Button
+          variant="invisible"
+          size="small"
           className="chat-key-number__pin"
           disabled={pinned || pinning}
           onClick={() => pinNow(pin)}
         >
           <Pin aria-hidden size={13} />
           {pinned ? PIN_COPY.pinned : PIN_COPY.label}
-        </ButtonInline>
+        </Button>
       )}
     </section>
   )
