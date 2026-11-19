@@ -314,6 +314,10 @@ describe('approvalView in plain words', () => {
       'after quoted parentheses in a substitution',
       `echo "$(echo ')' '"')"; rm -rf /data/exports #'`,
     ],
+    ['inside a default value', 'echo "${DIR:-$(rm -rf /data/exports)}"'],
+    ['after a substitution that prints nothing', '$(true) rm -rf /data/exports'],
+    ['after backticks that print nothing', '`true` rm -rf /data/exports'],
+    ['inside a function', 'cleanup() { rm -rf /data/exports; }; cleanup'],
     [
       'in a case branch inside a substitution',
       'echo "$(case x in x) rm -rf /data/exports;; esac)"',
@@ -337,6 +341,8 @@ describe('approvalView in plain words', () => {
     ['a script named like a delete', 'bash ./rm'],
     ['a printed word after a substitution', 'echo "$(date)" rm'],
     ['a printed word after backticks', 'echo "`date`" rm'],
+    ['an argument handed to a shell string', `bash -c 'echo "$1"' _ 'rm -rf /data/exports'`],
+    ['a quoted word the card cannot read as code', "echo 'esac rm -rf /data/exports'"],
     ['a wrapped command that lists files', 'sudo -u analyst ls /data'],
   ])('does not call %s a delete', (_, command) => {
     expect(bash(command).danger).toBe(false)

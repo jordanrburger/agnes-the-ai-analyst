@@ -199,7 +199,9 @@ const simpleCommands = (script: string) => {
   let word: string | null = null
   let quote: string | null = null
   const enclosing: Enclosing[] = []
+  let unread = false
   const endWord = () => {
+    if (word === 'case' && words.every((before) => LEADERS.has(before))) unread = true
     if (word !== null) words.push(word)
     word = null
   }
@@ -219,8 +221,8 @@ const simpleCommands = (script: string) => {
     const outer = enclosing.pop()
     if (!outer) return
     words = outer.words
-    word = outer.word ?? ''
     quote = outer.quote
+    word = outer.word === null && quote === null ? null : (outer.word ?? '')
   }
   for (let at = 0; at < script.length; at += 1) {
     const char = script.charAt(at)
@@ -232,6 +234,12 @@ const simpleCommands = (script: string) => {
     else if (char === '`' || (char === '$' && next === '(')) {
       enter(char === '`' ? '`' : ')', quote)
       if (char === '$') at += 1
+    } else if (char === '$' && next === '{') {
+      const end = script.indexOf('}', at)
+      const expansion = script.slice(at, end === -1 ? script.length : end + 1)
+      if (end === -1 || /[()`]/.test(expansion)) unread = true
+      word = (word ?? '') + expansion
+      at += expansion.length - 1
     } else if (char === '\\' && next) {
       if (next !== '\n') word = (word ?? '') + next
       at += 1
@@ -257,7 +265,7 @@ const simpleCommands = (script: string) => {
   const closed = quote === null && enclosing.length === 0
   while (enclosing.length > 0) leave()
   endCommand()
-  return { commands, closed }
+  return { commands, sure: closed && !unread }
 }
 
 const programName = (word: string | undefined) => (word ?? '').split('/').pop() ?? ''
@@ -294,17 +302,21 @@ const programs = (words: readonly string[]) => {
 
 const shellScripts = (words: readonly string[]) => {
   const flag = words.findIndex((word) => /^-[A-Za-z]*c[A-Za-z]*$/.test(word))
-  return flag === -1 ? [] : words.slice(flag + 1).filter((word) => !/^[-+]/.test(word))
+  if (flag === -1) return []
+  for (let at = flag; at < words.length; at += 1) {
+    const word = words[at] ?? ''
+    if (!/^[-+]/.test(word)) return [word]
+    if (/^[-+][A-Za-z]*[oO]$/.test(word)) at += 1
+  }
+  return []
 }
-
-const UNREAD_SYNTAX = /\besac\b|\$\{[^}]*\)/
 
 const NAMES_A_DELETE = /(^|[^\w./-])(rm|rmdir|shred|truncate)(\s|$)|\s-delete\b/m
 
 const scriptDeletes = (script: string, nesting: number): boolean => {
-  const { commands, closed } = simpleCommands(script)
+  const { commands, sure } = simpleCommands(script)
   if (commands.some((words) => commandDeletes(words, nesting))) return true
-  return (!closed || UNREAD_SYNTAX.test(script)) && NAMES_A_DELETE.test(script)
+  return !sure && NAMES_A_DELETE.test(script)
 }
 
 const commandDeletes = (words: readonly string[], nesting: number): boolean =>
