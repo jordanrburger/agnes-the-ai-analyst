@@ -36,6 +36,7 @@ export function PassToOwnersDialog({
       busyLabel="Sending…"
       busy={busy}
       confirmDisabled={!ready}
+      confirmDisabledReason="Say why the Decision Owners should decide it first"
       tone="primary"
       initialFocusId="imp-pass-reason"
       error={error}

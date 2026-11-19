@@ -299,6 +299,28 @@ def asks_not_me(ask_id: str = typer.Argument(..., help="Ask id"), as_json: bool 
     _ask_result(api_post(f"/api/memory/question-asks/{ask_id}/not-me"), "pass the question on", as_json)
 
 
+@memory_app.command("waiting")
+def waiting(as_json: bool = typer.Option(False, "--json")):
+    """List what waits on you as a curator or Decision Owner.
+
+    Questions you were asked, proposals you may decide and decision requests for your domains.
+    """
+    resp = api_get("/api/memory/owner-digest")
+    if resp.status_code != 200:
+        _ask_fail(resp, "list what waits on you")
+    data = resp.json()
+    if as_json:
+        typer.echo(_json.dumps(data, indent=2))
+        return
+    items = data.get("items") or []
+    if not items:
+        typer.echo("Nothing waits on you.")
+        return
+    for item in items:
+        mark = "passed on · " if item.get("passed_on") else ""
+        typer.echo(f"{mark}{item['title']} ({item['people']} asked) {item['url']}")
+
+
 @asks_app.command("ask-owners")
 def asks_ask_owners(
     ask_id: str = typer.Argument(..., help="Ask id"),

@@ -256,10 +256,24 @@ def pass_question_on(caller: Caller, question_id: str, domain_id: str, reason: s
         "requested_via": caller.via,
     }
     repo = decision_requests_repo()
+    existing = repo.find_open_for_key(question.question_key)
+    if existing is not None and existing["domain_id"] not in (None, domain_id):
+        raise DecisionError("request_routed_elsewhere", 409)
     filed, created, voted = _state(repo.file_open, row)
+    moved = False
+    if not created:
+        if filed["domain_id"] is None:
+            filed = _state(repo.move, filed["id"], domain_id)
+            moved = True
+        elif filed["domain_id"] != domain_id:
+            raise DecisionError("request_routed_elsewhere", 409)
+        if text not in str(filed.get("context") or ""):
+            context = f"{filed['context']}\n\n{text}" if filed.get("context") else text
+            filed = _state(repo.update_text, filed["id"], {"context": context[:4000]})
     passed = _state(repo.mark_passed, filed["id"], caller.person_id)
-    if created:
+    if created or moved:
         request_notify.routed(passed, owners_for(passed["domain_id"]).user_ids, caller.person_id)
+    if created:
         return passed, OUTCOME_CREATED
     return passed, OUTCOME_VOTED if voted else OUTCOME_ALREADY_VOTED
 

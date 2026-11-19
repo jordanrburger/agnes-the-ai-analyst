@@ -11416,6 +11416,11 @@ answered meanwhile.
 - /api/memory/open-questions/{question_id}/domain
 - /api/memory/open-questions/{question_id}/split
 - /api/memory/open-questions/domain-confirmations
+- /api/memory/owner-digest
+  `GET`: what waits on the caller as a memory-domain owner, the same list as
+  their Owner digest (`{items: [{kind, item_id, title, people, since, url,
+  passed_on, reason}]}`, passed-on items first). Only the caller's own items;
+  `404 not_found` while `memory_business_owner_routing` is off.
 - /api/memory/question-asks
 - /api/memory/question-asks/{ask_id}
 - /api/memory/question-asks/{ask_id}/answer

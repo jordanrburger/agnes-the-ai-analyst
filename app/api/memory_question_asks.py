@@ -198,8 +198,9 @@ def pass_my_question_ask_to_owners(
 ) -> QuestionAskPassedOut:
     """Ask the Decision Owners of the question's domain to decide a question you were asked as one of its curators,
     with a short reason. It becomes a Decision Request routed to them (or joins the one already open for it), shown
-    first in their list, and nobody else is asked it while that request is open. Only a curator of the question's
-    domain (`403 not_a_curator`); `409 ask_settled` once the ask is settled. Needs question asks and business-owner
+    first in their list, and nobody else is asked it while that request is open. An open request with no domain moves
+    to the question's domain and gets the reason added; one in another domain answers `409 request_routed_elsewhere`.
+    Only a curator of the question's domain (`403 not_a_curator`); `409 ask_settled` once the ask is settled. Needs question asks and business-owner
     routing on (`memory_question_routing`, `memory_business_owner_routing`) and company decisions on,
     `404 not_found` otherwise."""
     _require_on()

@@ -7,7 +7,8 @@
   A proposal stays in Review, where a Decision Owner of every one of its domains may approve or reject it, seeing
   an evidence summary; it is never approved automatically while it waits. Each curator, Decision Owner and person
   asked a question gets an Owner digest of what waits on them: the item, how many people asked, since when and a
-  link, with passed-on items first. It arrives weekly by default (`corporate_memory_v2.owner_digest_days`).
+  link, with passed-on items first, each opening from the Inbox. It arrives weekly by default
+  (`corporate_memory_v2.owner_digest_days`), and `agnes memory waiting` lists the same.
   Decision Owners see their domains' open questions on Improvement, read-only, limited to the questions that
   reach them. `agnes memory asks ask-owners` and `agnes admin memory proposals ask-owners` do the same from the
   CLI.

@@ -60,11 +60,12 @@ def pass_to_owners(proposal_id: str, *, actor_id: str, curated: Collection[str] 
         raise HandoffError("reason_too_long", 422)
     repo = improvement_proposals_repo()
     proposal = repo.get(proposal_id, reader=MemoryReader.organisation())
-    if proposal is None:
+    from src.repositories.improvement_proposals_pg import OPEN_STATUSES, TARGET_KIND_MEMORY
+
+    if proposal is None or proposal.get("target_kind") != TARGET_KIND_MEMORY:
         raise HandoffError("proposal_not_found", 404)
     if curated is None or not decidable_domains(proposal, frozenset(curated)):
         raise HandoffError("not_a_curator", 403)
-    from src.repositories.improvement_proposals_pg import OPEN_STATUSES
 
     if proposal.get("status") not in OPEN_STATUSES:
         raise HandoffError("proposal_decided", 409)

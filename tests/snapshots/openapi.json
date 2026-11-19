@@ -91870,6 +91870,17 @@
             ],
             "title": "Data Requests"
           },
+          "decision_owner": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Owner"
+          },
           "metric_notes": {
             "anyOf": [
               {
@@ -103035,6 +103046,94 @@
           "owner"
         ],
         "title": "OwnerBody",
+        "type": "object"
+      },
+      "OwnerDigestItemOut": {
+        "properties": {
+          "item_id": {
+            "title": "Item Id",
+            "type": "string"
+          },
+          "kind": {
+            "description": "An open knowledge question you were asked, a memory proposal you may decide, or a Decision Request for a domain you hold decision rights on.",
+            "enum": [
+              "question",
+              "proposal",
+              "decision_request"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "passed_on": {
+            "description": "A curator asked the Decision Owners to decide it.",
+            "title": "Passed On",
+            "type": "boolean"
+          },
+          "people": {
+            "description": "How many people asked or support it.",
+            "title": "People",
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The curator's reason, when passed on.",
+            "title": "Reason"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When it was first asked or proposed.",
+            "title": "Since"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "description": "Where to open it.",
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "item_id",
+          "title",
+          "people",
+          "url",
+          "passed_on"
+        ],
+        "title": "OwnerDigestItemOut",
+        "type": "object"
+      },
+      "OwnerDigestOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/OwnerDigestItemOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "OwnerDigestOut",
         "type": "object"
       },
       "OwnerOption": {
@@ -254537,6 +254636,62 @@
         ]
       }
     },
+    "/api/memory/owner-digest": {
+      "get": {
+        "description": "What waits on you as an owner of a memory domain, passed-on items first, then the most asked and the oldest:\nthe open questions you were asked, the memory proposals you may decide and the open Decision Requests for the\ndomains you hold decision rights on. The same list as your Owner digest notification, read now. Only your own\nitems; `404 not_found` while business-owner routing (`memory_business_owner_routing`) is off.",
+        "operationId": "get_my_owner_digest_api_memory_owner_digest_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnerDigestOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get My Owner Digest",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
     "/api/memory/pipeline": {
       "get": {
         "description": "Corporate memory's loop health for the last `days` days: runs per stage, cost per purpose, signal volume, knowledge-signal references found against signals stored, Open Knowledge Questions, drops by reason, pending, abandoned and pre-tracking references, which add up to the references found, open proposals whose signal evidence no stored signal backs, how reviewers judged each signal kind with the decisions made without a reviewer counted apart, and whether embeddings or the lexical fallback are in use. Admin only.",
@@ -255674,7 +255829,7 @@
     },
     "/api/memory/question-asks/{ask_id}/decision-owners": {
       "post": {
-        "description": "Ask the Decision Owners of the question's domain to decide a question you were asked as one of its curators,\nwith a short reason. It becomes a Decision Request routed to them (or joins the one already open for it), shown\nfirst in their list, and nobody else is asked it while that request is open. Only a curator of the question's\ndomain (`403 not_a_curator`); `409 ask_settled` once the ask is settled. Needs question asks and business-owner\nrouting on (`memory_question_routing`, `memory_business_owner_routing`) and company decisions on,\n`404 not_found` otherwise.",
+        "description": "Ask the Decision Owners of the question's domain to decide a question you were asked as one of its curators,\nwith a short reason. It becomes a Decision Request routed to them (or joins the one already open for it), shown\nfirst in their list, and nobody else is asked it while that request is open. An open request with no domain moves\nto the question's domain and gets the reason added; one in another domain answers `409 request_routed_elsewhere`.\nOnly a curator of the question's domain (`403 not_a_curator`); `409 ask_settled` once the ask is settled. Needs question asks and business-owner\nrouting on (`memory_question_routing`, `memory_business_owner_routing`) and company decisions on,\n`404 not_found` otherwise.",
         "operationId": "pass_my_question_ask_to_owners_api_memory_question_asks__ask_id__decision_owners_post",
         "parameters": [
           {

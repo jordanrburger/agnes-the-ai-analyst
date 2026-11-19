@@ -86,32 +86,41 @@ def payload(items: Sequence[Waiting], index: int) -> dict[str, Any]:
     }
 
 
-def _question_items() -> dict[str, list[Waiting]]:
-    from src.corporate_memory.open_questions import routed_open_groups
-    from src.corporate_memory.question_asks import INBOX
+def _question_items(only: str | None = None) -> dict[str, list[Waiting]]:
+    from src.corporate_memory.open_questions import OpenQuestion, routed_open_groups
+    from src.corporate_memory.question_asks import INBOX, meant_for_ids
     from src.corporate_memory.question_inbox import inbox_path
-    from src.repositories import memory_question_asks_repo
+    from src.repositories import memory_question_asks_repo, users_repo
 
     repo = memory_question_asks_repo()
     rows = repo.open_for_keys(repo.open_question_keys(channel=INBOX), channel=INBOX)
     if not rows:
         return {}
     groups = {wording.question_id: group for group in routed_open_groups() for wording in group.wordings}
-    found: dict[str, list[Waiting]] = {}
+    asked: dict[str, list[tuple[dict[str, Any], OpenQuestion]]] = {}
     for row in rows:
         group = groups.get(str(row["question_id"]))
-        if group is None:
+        if group is not None and (only is None or str(row["user_id"]) == only):
+            asked.setdefault(str(row["user_id"]), []).append((row, group))
+    found: dict[str, list[Waiting]] = {}
+    for user_id, pairs in asked.items():
+        user = users_repo().get_by_id(user_id)
+        if user is None:
             continue
-        found.setdefault(str(row["user_id"]), []).append(
-            Waiting(
-                kind=QUESTION,
-                item_id=str(row["id"]),
-                title=group.subject,
-                people=group.distinct_users,
-                since=group.first_seen_at or row["asked_at"],
-                url=inbox_path(),
+        reachable = meant_for_ids(user, [group for _row, group in pairs])
+        for row, group in pairs:
+            if group.question_id not in reachable:
+                continue
+            found.setdefault(user_id, []).append(
+                Waiting(
+                    kind=QUESTION,
+                    item_id=str(row["id"]),
+                    title=group.subject,
+                    people=group.distinct_users,
+                    since=group.first_seen_at or row["asked_at"],
+                    url=inbox_path(),
+                )
             )
-        )
     return found
 
 
@@ -139,7 +148,7 @@ def _proposal_item(proposal: Mapping[str, Any], *, passed_on: bool) -> Waiting:
     )
 
 
-def _proposal_items(owners: Mapping[str, Sequence[str]]) -> dict[str, list[Waiting]]:
+def _proposal_items(owners: Mapping[str, Sequence[str]], only: str | None = None) -> dict[str, list[Waiting]]:
     from src.corporate_memory.curator_queue import decidable_domains, open_memory_proposals
     from src.corporate_memory.owner_handoff import decision_owner_may_decide, passed
     from src.corporate_memory.who_decides import curated_domains_by_person
@@ -147,6 +156,8 @@ def _proposal_items(owners: Mapping[str, Sequence[str]]) -> dict[str, list[Waiti
     proposals = open_memory_proposals()
     found: dict[str, list[Waiting]] = {}
     for user_id, curated in curated_domains_by_person().items():
+        if only is not None and user_id != only:
+            continue
         for proposal in proposals:
             if not passed(proposal) and decidable_domains(proposal, curated):
                 found.setdefault(user_id, []).append(_proposal_item(proposal, passed_on=False))
@@ -214,20 +225,23 @@ def _decisions_on() -> bool:
     return bool(get_company_decisions_enabled())
 
 
-def waiting_by_owner() -> dict[str, list[Waiting]]:
+def waiting_by_owner(only: str | None = None) -> dict[str, list[Waiting]]:
     from src.company_decisions.routing import owners_by_domain
 
-    owners = owners_by_domain()
+    owners = {
+        domain_id: [user_id for user_id in user_ids if only is None or user_id == only]
+        for domain_id, user_ids in owners_by_domain().items()
+    }
     requests = open_requests() if _decisions_on() else []
     merged: dict[str, list[Waiting]] = {}
-    for part in (_question_items(), _proposal_items(owners), _request_items(requests, owners)):
+    for part in (_question_items(only), _proposal_items(owners, only), _request_items(requests, owners)):
         for user_id, items in part.items():
             merged.setdefault(user_id, []).extend(items)
     return {user_id: ordered(items) for user_id, items in merged.items()}
 
 
 def waiting_for(user_id: str) -> list[Waiting]:
-    return waiting_by_owner().get(user_id, [])
+    return waiting_by_owner(only=user_id).get(user_id, [])
 
 
 def _active(user_id: str) -> bool:

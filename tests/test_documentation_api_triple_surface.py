@@ -4801,6 +4801,10 @@ _EXEMPT: dict[str, str] = {
     "/api/memory/source-gaps/merge": (
         "admin merges open source gaps into one; CLI only (agnes admin memory gaps merge), never MCP (spec §7)"
     ),
+    "/api/memory/owner-digest": (
+        "a person reads what waits on them as a memory-domain owner; CLI only (agnes memory waiting), "
+        "never MCP: it lists their own review work, not knowledge an agent uses (spec §7)"
+    ),
     "/api/memory/question-asks": (
         "a person lists the open knowledge questions they were asked; CLI only (agnes memory asks list), "
         "never MCP: an answer or merge is the person's own act, never an agent's (spec §7)"

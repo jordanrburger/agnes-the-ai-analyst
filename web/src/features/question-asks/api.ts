@@ -61,6 +61,8 @@ const ERROR_TEXT: Record<string, string> = {
   not_a_curator: "Only a curator of this question's area can ask its Decision Owners to decide it.",
   reason_required: 'Say why the Decision Owners should decide it, then send it again.',
   reason_too_long: 'The reason is too long. Shorten it to 280 characters and send it again.',
+  request_routed_elsewhere:
+    'This question already waits for a decision in another area. Ask an admin to move it there.',
 }
 
 export function askErrorText(error: unknown): string {

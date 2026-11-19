@@ -1342,6 +1342,20 @@ class TestMemoryQuestionAsksSmoke:
         assert responses[0].json() == {"asks": []}
 
 
+class TestMemoryOwnerDigestSmoke:
+    def test_the_route_answers_on_both_backends(self, seeded_app_both, monkeypatch):
+        from src.corporate_memory import question_routing
+
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        assert c.get("/api/memory/owner-digest", headers=h).status_code == 404
+        monkeypatch.setattr(question_routing, "owners_on", lambda: True)
+        response = c.get("/api/memory/owner-digest", headers=h)
+        if seeded_app_both["backend"] == "duckdb":
+            assert response.status_code == 501, response.text
+            return
+        assert (response.status_code, response.json()) == (200, {"items": []}), response.text
+
+
 class TestMemorySourceGapsSmoke:
     def test_every_route_answers_on_both_backends(self, seeded_app_both, monkeypatch):
         from app import switches

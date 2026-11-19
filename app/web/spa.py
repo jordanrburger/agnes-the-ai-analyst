@@ -2269,6 +2269,8 @@ def _memory_review_roles(user: dict[str, Any]) -> dict[str, Any]:
         roles["curator_routing"] = True
     if _corporate_memory_available() and switch_value("memory_business_owner_routing"):
         roles["business_owner_routing"] = True
+        if _decision_owner_reads_questions(user):
+            roles["decision_owner"] = True
     if _corporate_memory_available() and switch_value("memory_question_decide"):
         from src.semantic.effective import annotations_enabled
 

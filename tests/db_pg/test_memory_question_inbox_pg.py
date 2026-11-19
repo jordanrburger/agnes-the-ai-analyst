@@ -439,3 +439,46 @@ def test_only_a_curator_of_the_domain_may_ask_its_decision_owners(ask_world, mon
     with pytest.raises(OpenQuestionError) as refused:
         question_inbox.pass_on(ask["id"], user=_person("owner"), reason="A partner decides this")
     assert refused.value.code == "not_a_curator"
+
+
+def test_passing_on_moves_an_open_domainless_request_to_the_curators_domain(ask_world, monkeypatch):
+    from src.corporate_memory import question_inbox, question_routing
+    from src.corporate_memory.open_questions import find_open_question
+    from src.repositories import decision_requests_repo, memory_domains_repo, memory_question_asks_repo
+    from src.repositories.decision_requests_pg import ORIGIN_OPEN_QUESTION, new_request_id
+
+    memory_domains_repo().ensure_seed(
+        domain_id="md_fin", slug="finance", name="Net revenue retention include churned accounts"
+    )
+    for module in (question_routing, question_inbox):
+        monkeypatch.setattr(module, "owners_on", lambda: True)
+    monkeypatch.setattr("app.instance_config.get_company_decisions_enabled", lambda: True)
+    monkeypatch.setattr(question_inbox, "_metrics", lambda: [])
+    monkeypatch.setattr(question_inbox, "_curators_by_domain", lambda: {"md_fin": ["curator"]})
+    _signal(NRR, "asker", "c1")
+    question_inbox.run_asks()
+    ask = memory_question_asks_repo().open_for_user("curator", channel="inbox")[0]
+    question = find_open_question(ask["question_id"])
+    filed, _created, _voted = decision_requests_repo().file_open(
+        {
+            "id": new_request_id(),
+            "question": question.subject,
+            "question_key": question.question_key,
+            "context": None,
+            "readings": [],
+            "domain_id": None,
+            "origin": ORIGIN_OPEN_QUESTION,
+            "origin_ref": question.question_id,
+            "requested_by": "admin",
+            "requested_via": "web",
+        }
+    )
+
+    _settled, request = question_inbox.pass_on(ask["id"], user=_person("curator"), reason="A partner decides this")
+
+    assert request["id"] == filed["id"]
+    assert (request["domain_id"], request["context"], request["passed_by"]) == (
+        "md_fin",
+        "A partner decides this",
+        "curator",
+    )

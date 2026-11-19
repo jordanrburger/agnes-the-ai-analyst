@@ -16687,6 +16687,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/memory/owner-digest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_my_owner_digest_api_memory_owner_digest_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/memory/pipeline": {
         parameters: {
             query?: never;
@@ -39966,6 +39982,7 @@ export interface components {
             curator: boolean;
             curator_routing?: boolean | null;
             data_requests?: boolean | null;
+            decision_owner?: boolean | null;
             metric_notes?: boolean | null;
             metric_owner: boolean;
             question_decide?: boolean | null;
@@ -41654,6 +41671,19 @@ export interface components {
         };
         OwnerBody: {
             owner: string;
+        };
+        OwnerDigestItemOut: {
+            item_id: string;
+            kind: "question" | "proposal" | "decision_request";
+            passed_on: boolean;
+            people: number;
+            reason?: string | null;
+            since?: string | null;
+            title: string;
+            url: string;
+        };
+        OwnerDigestOut: {
+            items: components["schemas"]["OwnerDigestItemOut"][];
         };
         OwnerOption: {
             display_name: string;
@@ -106701,6 +106731,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MemoryOverviewResponse"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_my_owner_digest_api_memory_owner_digest_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnerDigestOut"];
                 };
             };
             401: {
