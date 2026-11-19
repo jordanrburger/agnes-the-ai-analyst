@@ -25557,6 +25557,7 @@ async def admin_retry_store_submission(
     is what keeps a Private item's live bundle quarantined, as for rescan.
     """
     from app.api.store import (
+        _hold_entity_write_lock,
         _plugin_dir,
         _submission_plugin_dir,
         _version_no_for_submission,
@@ -25572,11 +25573,7 @@ async def admin_retry_store_submission(
     sub = subs.get(submission_id)
     if sub is None:
         raise HTTPException(status_code=404, detail="submission_not_found")
-    if sub["status"] not in {"review_error", "blocked_llm", "pending_llm", "unpublished"}:
-        raise HTTPException(
-            status_code=409,
-            detail=f"cannot_retry_status:{sub['status']}",
-        )
+    _require_retryable_status(sub)
     entity_id = sub.get("entity_id")
     if not entity_id:
         raise HTTPException(
@@ -25603,20 +25600,26 @@ async def admin_retry_store_submission(
     if not plugin_dir.exists():
         raise HTTPException(status_code=410, detail="bundle_missing")
 
-    review_token = _claim_review_slot(submission_id)
-    try:
-        if ent:
-            _refuse_reopening_blocked_bundle(ent, submission_id, subs)
-        subs.update_status(submission_id, status="pending_llm")
-        audit_repo().log(
-            user_id=user["id"],
-            action="store.submission.retry",
-            resource=f"store_submission:{submission_id}",
-            params={"entity_id": entity_id},
-        )
-    except BaseException:
-        review_marker.clear(submission_id, review_token)
-        raise
+    async with _hold_entity_write_lock(entity_id):
+        current = subs.get(submission_id)
+        if current is None:
+            raise HTTPException(status_code=404, detail="submission_not_found")
+        _require_retryable_status(current)
+        ent = store_entities_repo().get(entity_id) or {}
+        review_token = _claim_review_slot(submission_id)
+        try:
+            if ent:
+                _refuse_reopening_blocked_bundle(ent, submission_id, subs)
+            subs.update_status(submission_id, status="pending_llm")
+            audit_repo().log(
+                user_id=user["id"],
+                action="store.submission.retry",
+                resource=f"store_submission:{submission_id}",
+                params={"entity_id": entity_id},
+            )
+        except BaseException:
+            review_marker.clear(submission_id, review_token)
+            raise
     background.add_task(
         run_llm_review,
         submission_id,
@@ -25628,6 +25631,14 @@ async def admin_retry_store_submission(
         reuse_earlier=False,
     )
     return {"ok": True, "submission_id": submission_id, "status": "pending_llm"}
+
+
+def _require_retryable_status(sub: dict) -> None:
+    if sub["status"] not in {"review_error", "blocked_llm", "pending_llm", "unpublished"}:
+        raise HTTPException(
+            status_code=409,
+            detail=f"cannot_retry_status:{sub['status']}",
+        )
 
 
 @router.delete("/store/submissions/{submission_id}", status_code=204)
