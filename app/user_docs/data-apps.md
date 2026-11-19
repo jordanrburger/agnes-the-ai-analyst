@@ -75,12 +75,13 @@ code, starts the app and shows you a live preview inside the conversation.
 
 You can come back to the same conversation, or a new one, later and ask for
 further changes; the draft-then-publish loop is the same every time. Already
-have an app open? Its detail page offers **Discuss in {{ brand }}** in the **⋯**
+have an app open? Its detail page offers **Discuss in Agnes** in the overflow
 menu, which opens [New chat](/chat) with that app already in hand, so you can
 skip re-describing which one you mean. It is offered to the app's owner, its
 collaborators and an admin whose reach covers the app, and only to people who
-can use chat. A [linked app](#linking-an-app-that-runs-elsewhere) does not offer
-it, and it appears only where your admin has turned it on.
+can use chat. Starting it also needs the **Build apps** permission described in
+[Who can build one](#who-can-build-one); without it the chat is refused. A
+[linked app](#linking-an-app-that-runs-elsewhere) does not offer it, and it appears only where your admin has turned it on.
 
 ## Sharing an app
 
