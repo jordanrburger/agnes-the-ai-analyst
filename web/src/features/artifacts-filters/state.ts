@@ -70,11 +70,11 @@ export type FiltersSearch = {
 } & Partial<Record<FacetKey, string>>
 
 export const PLACE_TITLES: Record<Place, string> = {
-  all: 'All I can see',
-  mine: 'My work',
-  shared: 'Sent to me',
+  all: 'All',
+  mine: 'Mine',
+  shared: 'Shared with me',
   watching: 'Watching',
-  recent: 'Recently opened',
+  recent: 'Recent',
   trash: 'Trash',
   instance: 'All on instance',
   systems: 'Systems',
@@ -198,7 +198,10 @@ export function validateSearch(raw: Record<string, unknown>): FiltersSearch {
     const sel = legacySel(raw.view, text(raw.sel))
     return { view: SYSTEMS_VIEW, ...(q ? { q } : {}), ...(sel ? { sel } : {}) }
   }
-  if (isRecentView(raw.view)) return { view: RECENT_VIEW }
+  if (isRecentView(raw.view)) {
+    const q = text(raw.q)
+    return { view: RECENT_VIEW, ...(q ? { q } : {}) }
+  }
   const out: FiltersSearch = {}
   const view = SCOPES.find((s) => s === raw.view)
   if (view) out.view = view

@@ -488,6 +488,29 @@ class TestCapabilityEvidence:
         capabilities_repo().update(proposal["id"], expect_states=("proposed",), state="dismissed")
         assert run_capability_evidence({})["proposed"] == 0
 
+    def test_accepting_a_proposal_links_the_confirmed_help_and_resolves_its_notification(self, world):
+        from app.worker.kinds_capability_evidence import run_capability_evidence
+        from src.repositories import capabilities_repo, help_records_repo, notifications_inbox_repo
+
+        client, _tmp, engine = world
+        self._topic(engine, "topic_refunds", "Refund disputes", ["s1", "s2", "s3"])
+        for n, helped in enumerate(("p1", "p2", "p3"), start=1):
+            self._confirmed_help(engine, f"hr{n}", helped, f"s{n}")
+        assert run_capability_evidence({})["proposed"] == 1
+        [proposal] = capabilities_repo().for_holders([("person", "owner1")], ("proposed",))[("person", "owner1")]
+
+        accepted = client.put(
+            f"/api/directory/me/capabilities/{proposal['id']}",
+            json={"accept": True},
+            headers=_auth("owner1", "owner1@test.com"),
+        )
+        assert accepted.status_code == 200, accepted.text
+        assert {help_records_repo().get(f"hr{n}")["capability_id"] for n in (1, 2, 3)} == {proposal["id"]}
+        assert accepted.json()["state"] == "confirmed"
+        rows = notifications_inbox_repo().list_for_user("owner1", limit=50)
+        [notice] = [r for r in rows if r["kind"] == "capability_proposal"]
+        assert notice["resolved_at"] is not None
+
     def test_a_help_record_links_a_capability_and_the_switch_closes_everything(self, world):
         from app.auth.dependencies import get_current_user
         from app.auth.session_principal import AgentPrincipal

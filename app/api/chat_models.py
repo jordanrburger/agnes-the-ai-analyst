@@ -539,6 +539,7 @@ class AgentHandoffPermission(BaseModel):
     state: str
     from_agent: str
     to_agent: str
+    other_owner: str | None = None
 
 
 class AgentHandoffChainAgent(BaseModel):

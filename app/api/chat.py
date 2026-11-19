@@ -87,6 +87,7 @@ from app.chat.frame_seq import stamp_frame
 from app.chat.history_list import answered, curate_history, default_agent_ids, read_heads
 from app.chat.manager import (
     APPROVAL_DECISIONS,
+    DELIVERY_FAILED_AFTER_PERSIST_MESSAGE,
     SENDER_LIMIT_REASONS,
     ChatManager,
     ChatShuttingDown,
@@ -178,7 +179,6 @@ router = APIRouter(prefix="/api/chat", tags=["chat"])
 # the exception text, per the security playbook's "no internals to the
 # client" rule; the traceback goes to the server log instead.
 _DELIVERY_FAILED_MESSAGE = "Your message could not be delivered. Please try again."
-_DELIVERY_FAILED_AFTER_PERSIST_MESSAGE = "Your message was saved, but the agent did not receive it. Send it again."
 
 
 def chat_is_available(app: Any) -> bool:
@@ -3122,9 +3122,9 @@ async def list_skills(
     ``commands`` carries the slash commands the caller's stack plugins ship
     (``commands/*.md``). Their token, unlike a skill's, depends on how the
     plugin was delivered — ``/<plugin>:<command>`` where Agnes installed a real
-    plugin (docker), ``/<command>`` where it could only flatten the plugin
-    into project files (kai-agent), and none at all on the Copilot engine, which
-    loads a plugin's skills only. ``list_marketplace_commands`` documents the
+    plugin (docker, and the Copilot engine, where Agnes expands the command
+    itself), ``/<command>`` where it could only flatten the plugin into project
+    files (kai-agent). ``list_marketplace_commands`` documents the
     CLI handshake that table was verified against. Plugin AGENTS are delivered
     but deliberately not listed: they are dispatched by the Task tool, not by a
     slash command.
@@ -4475,7 +4475,7 @@ async def _answer_delivery_failed(
         # submit that never got that far goes back into the composer for a
         # retry (a retry of a persisted one would land a second row).
         "persisted": persisted,
-        "message": _DELIVERY_FAILED_AFTER_PERSIST_MESSAGE if persisted else _DELIVERY_FAILED_MESSAGE,
+        "message": DELIVERY_FAILED_AFTER_PERSIST_MESSAGE if persisted else _DELIVERY_FAILED_MESSAGE,
     }
     if client_msg_id:
         frame["client_msg_id"] = client_msg_id
@@ -5057,6 +5057,8 @@ async def _deliver_user_msg(
                                 "companion_access_revoked": "companion_access",
                                 "agent_access_revoked": "agent_access",
                                 "topic_closed": "topic_closed",
+                                "message_too_long": "message_too_long",
+                                "message_empty": "message_empty",
                             }.get(str(exc), "sender_limit"),
                         },
                     )
@@ -5241,10 +5243,12 @@ async def _admit_on_socket(
     raw_id = frame.get("client_msg_id")
     client_id = raw_id if isinstance(raw_id, str) and 0 < len(raw_id) <= 128 and raw_id.strip() else None
 
-    async def refuse(reason: str) -> None:
+    async def refuse(reason: str, message: str | None = None) -> None:
         answer: dict[str, Any] = {"type": "user_message_nack", "reason": reason}
         if client_id:
             answer["client_msg_id"] = client_id
+        if message:
+            answer["message"] = message
         await _send_answer_frame(ws, chat_id, answer)
 
     if type(frame.get("admission_protocol")) is not int or frame["admission_protocol"] != 1:
@@ -5398,7 +5402,8 @@ async def _admit_on_socket(
         raise
     except RuntimeError as exc:
         if str(exc) in SENDER_LIMIT_REASONS:
-            await refuse(str(exc))
+            refusal = content_refusal(text)
+            await refuse(str(exc), refusal["message"] if refusal is not None else None)
         elif not saved:
             await _answer_delivery_failed(ws, chat_id, client_msg_id=client_id)
         else:

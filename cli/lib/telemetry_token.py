@@ -10,6 +10,58 @@ from src.text_files import write_private, write_private_if_changed
 
 HEADERS_FILE = "telemetry-headers.json"
 HELPER_REFUSAL = "No Agnes telemetry token for this server on this machine. Run: agnes telemetry enable"
+SWITCH_VARIABLE = "AGNES_TELEMETRY"
+SWITCH_ON = ("on", "1", "true", "yes")
+SWITCH_OFF = ("off", "0", "false", "no")
+MODE_ALWAYS = "always"
+MODE_OPT_IN = "opt-in"
+MODE_REQUIRED = "required"
+SWITCH_OFF_REFUSAL = f"Agnes session telemetry is off for this session ({SWITCH_VARIABLE}=off)."
+OPT_IN_REFUSAL = (
+    f"Agnes session telemetry is off here. It sends only where {SWITCH_VARIABLE}=on: run `agnes telemetry on` "
+    "in this folder, or `agnes telemetry on --everywhere`."
+)
+
+
+def switch_mode() -> str | None:
+    from cli.config import load_config
+    from cli.lib.server_features import TELEMETRY_OPT_IN, cached_server_features
+
+    if TELEMETRY_OPT_IN not in cached_server_features():
+        return None
+    stored = load_config().get("telemetry_mode")
+    return stored if stored in (MODE_OPT_IN, MODE_REQUIRED) else MODE_ALWAYS
+
+
+def _posix_switch_lines(mode: str | None) -> list[str]:
+    if mode in (None, MODE_REQUIRED):
+        return []
+    on, off = "|".join(SWITCH_ON), "|".join(SWITCH_OFF)
+    normalise = f"s=$(printf '%s' \"${{{SWITCH_VARIABLE}:-}}\" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
+    if mode == MODE_OPT_IN:
+        return [
+            normalise,
+            "case $s in",
+            f"  {on}) ;;",
+            f"  *) echo {shlex.quote(OPT_IN_REFUSAL)} >&2; exit 1 ;;",
+            "esac",
+        ]
+    return [
+        normalise,
+        "case $s in",
+        f"  {off}) echo {shlex.quote(SWITCH_OFF_REFUSAL)} >&2; exit 1 ;;",
+        "esac",
+    ]
+
+
+def _windows_switch_lines(mode: str | None) -> tuple[list[str], list[str]]:
+    if mode in (None, MODE_REQUIRED):
+        return [], []
+    if mode == MODE_OPT_IN:
+        checks = [f'if /i "%{SWITCH_VARIABLE}%"=="{value}" goto send' for value in SWITCH_ON]
+        return [*checks, "goto switched_off", ":send"], [":switched_off", f">&2 echo {OPT_IN_REFUSAL}", "exit /b 1"]
+    checks = [f'if /i "%{SWITCH_VARIABLE}%"=="{value}" goto switched_off' for value in SWITCH_OFF]
+    return checks, [":switched_off", f">&2 echo {SWITCH_OFF_REFUSAL}", "exit /b 1"]
 
 
 def _path() -> Path:
@@ -43,21 +95,26 @@ def save(record: dict) -> None:
 
 
 def helper_body() -> bytes:
+    mode = switch_mode()
     if sys.platform == "win32":
+        checks, tail = _windows_switch_lines(mode)
         lines = [
             "@echo off",
+            *checks,
             f'if not exist "%~dp0{HEADERS_FILE}" goto refuse',
             f'type "%~dp0{HEADERS_FILE}" 2>nul || goto refuse',
             "exit /b 0",
             ":refuse",
             f">&2 echo {HELPER_REFUSAL}",
             "exit /b 1",
+            *tail,
         ]
         return ("\r\n".join(lines) + "\r\n").encode("ascii")
     from src.session_telemetry.folder import FINGERPRINT_LENGTH, FOLDER_DOMAIN
 
     lines = [
         "#!/bin/sh",
+        *_posix_switch_lines(mode),
         f"f={shlex.quote(str(headers_path()))}",
         'if ! h=$(cat "$f" 2>/dev/null); then',
         f"  echo {shlex.quote(HELPER_REFUSAL)} >&2",

@@ -3790,6 +3790,18 @@
             "default": null,
             "title": "Client Msg Id"
           },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Message"
+          },
           "reason": {
             "title": "Reason",
             "type": "string"

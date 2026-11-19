@@ -15,7 +15,7 @@
 - Work in this checkout (`.worktrees/w11-one-sync`, branch `zdeneksrotyr-teag-1705-w11-one-sync`, stacked on W10). Stage explicit paths, never `git add -A`. Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 - No comments, `TODO`s or commented-out code on added or changed lines (CLAUDE.md rule 2); the why goes in the PR description.
 - One changelog fragment `changelog.d/teag-1705-w11a-sources-of-people.md`; never edit `CHANGELOG.md` (rule 3).
-- Schema changes only as one Alembic revision chained to `migrations/HEAD` with an exact `downgrade()`, an empty `migrations/shipped/<revision id>` marker, `migrations/HEAD` updated, and the SQLAlchemy models in `src/models/directory.py` updated (rule 4). If `migrations/HEAD` is no longer `0587_directory_changes` when you start, create the revision on the current head and run `scripts/dev/renumber_migration.py`.
+- Schema changes only as one Alembic revision chained to `migrations/HEAD` with an exact `downgrade()`, an empty `migrations/shipped/<revision id>` marker, `migrations/HEAD` updated, and the SQLAlchemy models in `src/models/directory.py` updated (rule 4). If `migrations/HEAD` is no longer `0601_directory_changes` when you start, create the revision on the current head and run `scripts/dev/renumber_migration.py`.
 - Every new route: `require_admin` plus `require_directory` and `require_people`, a `CATALOG` action and a posture entry in `src/audit_posture.py` (rule 7).
 - REST × CLI × MCP × docs change together (rule 8). Setting the main source is not an MCP tool; the exemption is written in the MCP preview tool's docstring and in `docs/api-reference.md`.
 - Tests are basic coverage of each new rule (rule 13). API tests use `build_seeded_client` (as the directory tests do) and the smoke test uses `seeded_app_both`.
@@ -52,8 +52,8 @@
 ### Task 1: Schema for main source, held fields, provider ranks, removed rows and review edits
 
 **Files:**
-- Create: `migrations/versions/0588_directory_main_source.py`
-- Create: `migrations/shipped/0588_directory_main_source` (empty)
+- Create: `migrations/versions/0602_directory_main_source.py`
+- Create: `migrations/shipped/0602_directory_main_source` (empty)
 - Modify: `migrations/HEAD`
 - Modify: `src/models/directory.py` (`OrgSource`, `DirectorySourceRow`, `DirectoryAdminEdit`)
 - Test: `tests/db_pg/test_alembic_0588_directory_main_source_roundtrip.py`
@@ -63,7 +63,7 @@
 
 - [ ] **Step 1: Write the failing roundtrip test**
 
-Mirror `tests/db_pg/test_alembic_0583_directory_source_kinds_roundtrip.py` (`_cfg`, `command.upgrade/downgrade`), `_PREV = "0587_directory_changes"`, `_THIS = "0588_directory_main_source"`.
+Mirror `tests/db_pg/test_alembic_0583_directory_source_kinds_roundtrip.py` (`_cfg`, `command.upgrade/downgrade`), `_PREV = "0601_directory_changes"`, `_THIS = "0602_directory_main_source"`.
 
 ```python
 def test_main_source_held_fields_removed_rows_and_admin_holds_leave_on_a_downgrade_and_come_back_on_the_upgrade(pg_engine):
@@ -89,11 +89,11 @@ def test_main_source_held_fields_removed_rows_and_admin_holds_leave_on_a_downgra
 - [ ] **Step 2: Run it to verify it fails**
 
 Run: `AGNES_SKIP_DISK_CHECK=1 PYTHONPATH=$PWD PATH=$V/bin:$PATH $V/bin/python -m pytest tests/db_pg/test_alembic_0588_directory_main_source_roundtrip.py -q -p no:cacheprovider`
-Expected: FAIL, `Can't locate revision identified by '0588_directory_main_source'`.
+Expected: FAIL, `Can't locate revision identified by '0602_directory_main_source'`.
 
-- [ ] **Step 3: Write `migrations/versions/0588_directory_main_source.py`**
+- [ ] **Step 3: Write `migrations/versions/0602_directory_main_source.py`**
 
-`revision = "0588_directory_main_source"`, `down_revision = "0587_directory_changes"`. Upgrade: the columns, index and checks above; backfill `UPDATE org_sources SET rank = n` for `kind = 'sync'` with `row_number() OVER (ORDER BY array_position(ARRAY['sync:entra','sync:okta','sync:google'], source), source)`; then restore from `directory_downgrade_stash` (create it with the same `CREATE TABLE IF NOT EXISTS` as `ENSURE_STASH` in `0583_directory_source_kinds.py`) the stash fields `w11a_main` (key source), `w11a_held_empty` (key source, value array), `w11a_sync_rank` (key source), `w11a_removed_row` (key `source|person_id`, value `to_jsonb(row)`, re-inserted with `ON CONFLICT (source, person_id) DO UPDATE SET removed_at = EXCLUDED.removed_at`) and `w11a_edit` (key `person_id|field`), then delete those stash rows. Downgrade, in order: stash all five kinds, delete `directory_admin_edits` with field `included`/`ignored`, restore the old field check, delete source rows with `removed_at IS NOT NULL`, drop the index and the column, set `rank = NULL` for `kind = 'sync'`, drop the two checks, the index and the two `org_sources` columns. Write `migrations/HEAD` = `0588_directory_main_source` and the empty marker. Mirror every object in `src/models/directory.py` (`OrgSource.main`, `OrgSource.held_empty: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, server_default=text("'{}'::text[]"))`, the index and checks in `__table_args__`; `DirectorySourceRow.removed_at`; the widened check on `DirectoryAdminEdit`).
+`revision = "0602_directory_main_source"`, `down_revision = "0601_directory_changes"`. Upgrade: the columns, index and checks above; backfill `UPDATE org_sources SET rank = n` for `kind = 'sync'` with `row_number() OVER (ORDER BY array_position(ARRAY['sync:entra','sync:okta','sync:google'], source), source)`; then restore from `directory_downgrade_stash` (create it with the same `CREATE TABLE IF NOT EXISTS` as `ENSURE_STASH` in `0597_directory_source_kinds.py`) the stash fields `w11a_main` (key source), `w11a_held_empty` (key source, value array), `w11a_sync_rank` (key source), `w11a_removed_row` (key `source|person_id`, value `to_jsonb(row)`, re-inserted with `ON CONFLICT (source, person_id) DO UPDATE SET removed_at = EXCLUDED.removed_at`) and `w11a_edit` (key `person_id|field`), then delete those stash rows. Downgrade, in order: stash all five kinds, delete `directory_admin_edits` with field `included`/`ignored`, restore the old field check, delete source rows with `removed_at IS NOT NULL`, drop the index and the column, set `rank = NULL` for `kind = 'sync'`, drop the two checks, the index and the two `org_sources` columns. Write `migrations/HEAD` = `0602_directory_main_source` and the empty marker. Mirror every object in `src/models/directory.py` (`OrgSource.main`, `OrgSource.held_empty: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, server_default=text("'{}'::text[]"))`, the index and checks in `__table_args__`; `DirectorySourceRow.removed_at`; the widened check on `DirectoryAdminEdit`).
 
 - [ ] **Step 4: Run the migration tests**
 
@@ -103,7 +103,7 @@ Expected: PASS.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add migrations/versions/0588_directory_main_source.py migrations/shipped/0588_directory_main_source migrations/HEAD src/models/directory.py tests/db_pg/test_alembic_0588_directory_main_source_roundtrip.py
+git add migrations/versions/0602_directory_main_source.py migrations/shipped/0602_directory_main_source migrations/HEAD src/models/directory.py tests/db_pg/test_alembic_0588_directory_main_source_roundtrip.py
 git commit -m "W11a: schema for the main source, held fields, provider ranks and removed rows"
 ```
 

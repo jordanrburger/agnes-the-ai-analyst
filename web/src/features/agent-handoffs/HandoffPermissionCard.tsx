@@ -51,6 +51,9 @@ export const HandoffPermissionCard = ({
     <ChatNotice tone={open ? 'warn' : 'info'}>
       <div className="tw:flex tw:flex-col tw:gap-2">
         <span>{permissionOutcome(state, permission.from_agent, permission.to_agent)}</span>
+        {open && permission.other_owner && (
+          <span>{`${permission.other_owner} will be able to read the goal.`}</span>
+        )}
         {open && <span>{ONCE_NOTE}</span>}
         {open && (
           <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">

@@ -666,6 +666,7 @@ SHAREPOINT_SERVER_WRITTEN_CONFIG_KEYS = (
     "retired_scope_collections",
     "manual_sites",
     "acl_site_group_map",
+    "site_registration",
 )
 
 
@@ -1558,8 +1559,6 @@ async def add_manual_site(
 
     manual_sites = [s for s in _manual_sites(row) if s.get("id") != site["id"]]
     manual_sites.append(site)
-    # See SHAREPOINT_SERVER_WRITTEN_CONFIG_KEYS's docstring above if you are
-    # adding a new key here rather than editing this one.
     new_config = {**(row.get("config") or {}), "manual_sites": manual_sites}
     source_connections_repo().update(connection_id, config=new_config)
     return site
