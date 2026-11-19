@@ -118,7 +118,7 @@ default. **Direct extract
 plain full refresh there reads the table row by row through the DuckDB Keboola
 extension, so registering a large table that way returns a warning. The row
 count that triggers it is the `Warn when a large Keboola table is registered as
-Direct extract` setting on [Instance settings](/admin/server-config).
+Direct extract` setting on [Instance settings](/admin/server-config); 0 turns the warning off.
 
 The day settings of an incremental or partitioned table have ranges: the
 incremental window from 0 days, the first-sync history from 1 to 36500 days
