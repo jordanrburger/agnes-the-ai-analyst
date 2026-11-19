@@ -3567,8 +3567,7 @@ class _Ingestor:
                 from src.repositories import corpus_files_repo
 
                 row = corpus_files_repo().get(file_id)
-                reason = ((row or {}).get("processing_detail") or {}).get("reason", "unknown reason")
-                raise RuntimeError(f"ingest_file rejected {filename}: {reason}")
+                raise failure_class.ingest_rejected(filename, (row or {}).get("processing_detail"))
         return file_id, not existed
 
     @_within_item_db_bound
@@ -5234,7 +5233,7 @@ def _clear_empty(state: Dict[str, Any], stable_id: str) -> bool:
 
 
 def _doomed_classification(entry: Dict[str, Any]) -> Optional[str]:
-    """Whether ``(error_class, attempts)`` ALONE — no cTag, no
+    """Whether a failed-item entry's recorded history ALONE — no cTag, no
     ``force_reprocess`` — is trusted doomed, and under which rule.
 
     Returns a ``reason_type`` (``"doomed"`` for a
