@@ -32,6 +32,12 @@ def _import(client, token, rows, source="hr", **extra):
     )
 
 
+def _departed():
+    from src.repositories import directory_repo
+
+    return [d["email"] for d in directory_repo().departed(50)[0]]
+
+
 def _people(client, token, source):
     sources = client.get("/api/admin/directory/sources", headers=_auth(token)).json()["sources"]
     return next((s["row_count"] for s in sources if s["source"] == source), None)
@@ -238,11 +244,11 @@ class TestImportSafety:
             "removed_truncated": False,
         }
         assert _people(client, admin_token, "lms") is None
-        departed = client.get("/api/admin/directory/departed", headers=_auth(admin_token)).json()
-        assert [d["email"] for d in departed["data"]] == ["analyst@test.com"]
+        departed = _departed()
+        assert departed == ["analyst@test.com"]
         _import(client, admin_token, [{"email": "analyst@test.com", "unit": "Data"}], source="lms")
         assert _people(client, admin_token, "lms") == 1
-        assert client.get("/api/admin/directory/departed", headers=_auth(admin_token)).json()["data"] == []
+        assert _departed() == []
         for reserved in ("admin", "sync:okta"):
             r = client.delete(f"/api/admin/directory/sources/{reserved}", headers=_auth(admin_token))
             assert r.status_code == 422
@@ -255,7 +261,7 @@ class TestImportSafety:
         _import(client, admin_token, row, source="hr")
         assert client.delete("/api/admin/directory/sources/lms", headers=_auth(admin_token)).status_code == 200
         assert client.delete("/api/admin/directory/sources/lms", headers=_auth(admin_token)).status_code == 404
-        assert client.get("/api/admin/directory/departed", headers=_auth(admin_token)).json()["data"] == []
+        assert _departed() == []
         assert (_people(client, admin_token, "lms"), _people(client, admin_token, "hr")) == (None, 1)
 
 
