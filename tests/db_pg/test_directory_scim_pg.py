@@ -248,12 +248,19 @@ def test_a_scim_user_with_a_taken_email_waits_for_an_admin_and_links_with_its_re
     assert scim.scalar("SELECT count(*) FROM directory_scim_resources WHERE source = 'okta-scim'") == 2
 
     holder = scim.scalar("SELECT id FROM directory_people WHERE lower(primary_email) = 'cleo@x.example'")
+    refused = scim.client.post(
+        f"/api/admin/directory/people/{holder}/link", json={"unmatched_id": item["id"]}, headers=auth
+    )
+    assert refused.status_code == 409 and refused.json()["detail"]["error"] == "directory_person_has_record"
+    cleo = scim.call("GET", "/Users", params={"filter": 'userName eq "cleo@x.example"'}).json()["Resources"][0]
+    assert scim.call("DELETE", f"/Users/{cleo['id']}").status_code == 204
+    assert scim.scalar("SELECT count(*) FROM directory_scim_resources WHERE source = 'okta-scim'") == 1
     linked = scim.client.post(
         f"/api/admin/directory/people/{holder}/link", json={"unmatched_id": item["id"]}, headers=auth
     )
     assert linked.status_code == 200, linked.text
     assert scim.call("GET", f"/Users/{item['external_id']}").json()["userName"] == "ada.second@x.example"
-    assert scim.scalar("SELECT count(*) FROM directory_scim_resources WHERE source = 'okta-scim'") == 3
+    assert scim.scalar("SELECT count(*) FROM directory_scim_resources WHERE source = 'okta-scim'") == 2
     assert scim.scalar("SELECT count(*) FROM directory_sync_rows WHERE source = 'okta-scim'") == 0
 
     gone = scim.client.delete(
@@ -261,7 +268,7 @@ def test_a_scim_user_with_a_taken_email_waits_for_an_admin_and_links_with_its_re
     )
     assert gone.status_code == 200, gone.text
     assert scim.call("GET", f"/Users/{item['external_id']}").status_code == 404
-    assert scim.scalar("SELECT count(*) FROM directory_scim_resources WHERE source = 'okta-scim'") == 2
+    assert scim.scalar("SELECT count(*) FROM directory_scim_resources WHERE source = 'okta-scim'") == 1
     assert [i["id"] for i in scim.admin("GET", "/api/admin/directory/unmatched").json()["data"]] == [item["id"]]
 
 
@@ -289,3 +296,66 @@ def test_a_duplicate_employee_number_is_named_and_every_write_records_when_it_ha
     created = scim.call("GET", "/Users", params={"filter": 'userName eq "dora@x.example"'}).json()["Resources"][0]
     assert scim.call("DELETE", f"/Users/{created['id']}").status_code == 204
     assert scim.admin("GET", "/api/admin/directory/sources/hr-scim").json()["last_event_at"] >= stamped
+
+
+def test_a_patch_on_one_email_leaves_the_others_and_a_removed_status_source_returns_the_person(scim):
+    scim.add_source("hr-scim")
+    created = scim.call(
+        "POST",
+        "/Users",
+        {
+            "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
+            "userName": "ana@x.example",
+            "emails": [
+                {"value": "ana@x.example", "type": "work", "primary": True},
+                {"value": "ana@home.example", "type": "home"},
+            ],
+            "active": True,
+        },
+    )
+    assert created.status_code == 201, created.text
+    scim_id = created.json()["id"]
+    patched = scim.call(
+        "PATCH",
+        f"/Users/{scim_id}",
+        {"Operations": [{"op": "remove", "path": 'emails[value eq "ana@home.example"]'}]},
+    )
+    assert patched.status_code == 200, patched.text
+    assert [e["value"] for e in patched.json()["emails"]] == ["ana@x.example"]
+    swapped = scim.call(
+        "PATCH",
+        f"/Users/{scim_id}",
+        {
+            "Operations": [
+                {
+                    "op": "replace",
+                    "path": 'emails[type eq "work"]',
+                    "value": [{"value": "ana2@x.example", "type": "work"}],
+                }
+            ]
+        },
+    )
+    assert swapped.status_code == 200, swapped.text
+    assert [e["value"] for e in swapped.json()["emails"]] == ["ana2@x.example"]
+
+    person = scim.scalar("SELECT person_id FROM directory_source_rows WHERE source = 'hr-scim'")
+    assert scim.call(
+        "PATCH", f"/Users/{scim_id}", {"Operations": [{"op": "replace", "path": "active", "value": False}]}
+    )
+    assert scim.scalar("SELECT status FROM directory_people WHERE id = :p", p=person) == "departed"
+    with scim.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO org_sources (source, generated_at, imported_at, row_count, matched_count, "
+                "unmatched_count, kind, rank, version) VALUES ('file-hr', now(), now(), 1, 1, 0, 'import', 9, 1)"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO directory_source_rows (source, person_id, email, fields, present_fields) "
+                "VALUES ('file-hr', :p, 'ana2@x.example', '{}', '{}')"
+            ),
+            {"p": person},
+        )
+    assert scim.admin("DELETE", "/api/admin/directory/sources/hr-scim").status_code == 200
+    assert scim.scalar("SELECT status FROM directory_people WHERE id = :p", p=person) == "active"

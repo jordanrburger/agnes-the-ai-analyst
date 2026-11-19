@@ -110,9 +110,14 @@ async def _json(request: Request) -> Any:
     declared = request.headers.get("content-length")
     if declared and declared.isdigit() and int(declared) > MAX_BODY_BYTES:
         raise ScimError(413, "The body is too large.", "tooMany")
-    raw = await request.body()
-    if len(raw) > MAX_BODY_BYTES:
-        raise ScimError(413, "The body is too large.", "tooMany")
+    chunks: list[bytes] = []
+    size = 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > MAX_BODY_BYTES:
+            raise ScimError(413, "The body is too large.", "tooMany")
+        chunks.append(chunk)
+    raw = b"".join(chunks)
     import json
 
     try:

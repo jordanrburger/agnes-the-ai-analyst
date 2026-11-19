@@ -505,7 +505,9 @@ def recompute_departure(conn: sa.Connection, person_ids: set[str]) -> dict[str, 
                  FROM directory_source_rows r
                  WHERE r.person_id = ANY(:ids) AND r.employment_status IS NOT NULL),
                s AS (
-                 SELECT person_id, bool_and(gone) AS gone FROM held GROUP BY person_id)
+                 SELECT p.id AS person_id, COALESCE(bool_and(h.gone), false) AS gone
+                 FROM directory_people p LEFT JOIN held h ON h.person_id = p.id
+                 WHERE p.id = ANY(:ids) GROUP BY p.id)
                UPDATE directory_people p SET
                  status = CASE WHEN s.gone THEN 'departed' ELSE 'active' END,
                  departed_at = CASE WHEN s.gone THEN COALESCE(p.departed_at, now()) END

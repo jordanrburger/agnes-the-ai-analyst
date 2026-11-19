@@ -575,7 +575,7 @@ def link_directory_person(
     _gate: None = Depends(require_directory),
     _people: None = Depends(require_people),
 ) -> DirectoryPersonOut:
-    """Tell the directory who someone is. `user_id` (an account id or its email) links the Agnes account to this person, whatever email it has; the account's address becomes an alias of the person when nobody holds it. `unmatched_id` pairs a provider record from `GET /unmatched` with this person: the provider's id is bound to the person from now on, its values fill what imports and admin edits leave empty, and a different email of the record becomes an alias instead of renaming the person. Send either or both. `{person}` is an email or a person id (an email nobody in the directory has is accepted when an account has it, otherwise `404 directory_person_not_found`). `404 directory_user_not_found`, `409 directory_user_already_linked` (another person holds that account), `404 directory_unmatched_not_found`, `409 directory_identity_taken` (the provider id belongs to another person), `422 directory_link_nothing_to_set`. Answers the person with their `aliases` and `linked` records. Undo with `DELETE /api/admin/directory/people/{person}/link`. While the directory is switched off on the instance it answers `409 directory_disabled`. While the People section is off it answers `409 people_disabled`."""
+    """Tell the directory who someone is. `user_id` (an account id or its email) links the Agnes account to this person, whatever email it has; the account's address becomes an alias of the person when nobody holds it. `unmatched_id` pairs a provider record from `GET /unmatched` with this person: the provider's id is bound to the person from now on, its values fill what imports and admin edits leave empty, and a different email of the record becomes an alias instead of renaming the person. Send either or both. `{person}` is an email or a person id (an email nobody in the directory has is accepted when an account has it, otherwise `404 directory_person_not_found`). `404 directory_user_not_found`, `409 directory_user_already_linked` (another person holds that account), `404 directory_unmatched_not_found`, `409 directory_identity_taken` (the provider id belongs to another person), `409 directory_person_has_record` (the person already has a record from that source), `409 directory_user_name_taken` (another SCIM user of the source has that user name), `422 directory_link_nothing_to_set`. Answers the person with their `aliases` and `linked` records. Undo with `DELETE /api/admin/directory/people/{person}/link`. While the directory is switched off on the instance it answers `409 directory_disabled`. While the People section is off it answers `409 people_disabled`."""
     if not body.user_id and not body.unmatched_id:
         raise _invalid("directory_link_nothing_to_set", "Send user_id, unmatched_id or both.")
     found = _find_person(person, create=True)
@@ -606,6 +606,22 @@ def link_directory_person(
             detail={
                 "error": "directory_unmatched_not_found",
                 "message": "That record is not waiting in the unmatched list.",
+            },
+        )
+    if outcome == "person_has_record":
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "directory_person_has_record",
+                "message": "That person already has a record from this source; unlink it first.",
+            },
+        )
+    if outcome == "user_name_taken":
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "directory_user_name_taken",
+                "message": "Another SCIM user of this source already has that user name.",
             },
         )
     if outcome == "identity_taken":

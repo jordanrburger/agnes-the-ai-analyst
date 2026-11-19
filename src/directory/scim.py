@@ -4,6 +4,7 @@ import re
 import time
 import uuid
 from datetime import UTC, datetime
+from collections.abc import Callable
 from typing import Any
 
 from src.directory.sources.hr import HrRow
@@ -207,25 +208,61 @@ def _set_attribute(raw: dict[str, Any], path: str, value: Any, *, remove: bool) 
         raw["displayName" if attr == "displayname" else "title"] = None if remove else _text(value, attr)
     elif attr == "name":
         if sub:
-            key = {"givenname": "givenName", "familyname": "familyName", "formatted": "formatted"}.get(sub)
-            if key:
+            name_key = {"givenname": "givenName", "familyname": "familyName", "formatted": "formatted"}.get(sub)
+            if name_key:
                 if remove or not value:
-                    raw["name"].pop(key, None)
+                    raw["name"].pop(name_key, None)
                 else:
-                    raw["name"][key] = _text(value, f"name.{sub}")
+                    raw["name"][name_key] = _text(value, f"name.{sub}")
         else:
             raw["name"] = {} if remove else _name(value)
     elif attr == "emails":
-        if remove and not selector:
-            raw["emails"] = []
-        elif selector or sub == "value":
-            wanted = re.search(r'type\s+eq\s+"([^"]*)"', selector or "", re.IGNORECASE)
-            kind = wanted.group(1).lower() if wanted else "work"
-            raw["emails"] = [e for e in raw["emails"] if e["type"].lower() != kind]
-            if not remove and value:
-                raw["emails"].append({"value": _text(value, "emails.value"), "type": kind, "primary": kind == "work"})
-        else:
-            raw["emails"] = _emails(value if isinstance(value, list) else [value])
+        _set_emails(raw, selector, sub, value, remove=remove)
+
+
+_EMAIL_SELECTOR = re.compile(r'^\s*(?P<key>type|value)\s+eq\s+"(?P<wanted>[^"]*)"\s*$', re.IGNORECASE)
+
+
+def _email_matcher(selector: str | None, sub: str | None, path_text: str) -> Callable[[dict[str, Any]], bool] | None:
+    if selector is None:
+        return (lambda e: e["type"].lower() == "work") if sub == "value" else None
+    found = _EMAIL_SELECTOR.match(selector)
+    if found is None:
+        raise ScimError(400, f"The filter in {path_text!r} is not supported; use type eq or value eq.", "invalidPath")
+    key, wanted = found.group("key").lower(), found.group("wanted").lower()
+    return lambda e: str(e[key]).strip().lower() == wanted
+
+
+def _set_emails(raw: dict[str, Any], selector: str | None, sub: str | None, value: Any, *, remove: bool) -> None:
+    matches = _email_matcher(selector, sub, f"emails[{selector}]")
+    entries = raw["emails"]
+    if matches is None:
+        raw["emails"] = [] if remove else _emails(value if isinstance(value, list) else [value])
+        return
+    if remove:
+        raw["emails"] = [e for e in entries if not matches(e)]
+        return
+    if sub:
+        if sub not in ("value", "type", "primary"):
+            raise ScimError(400, f"emails.{sub} cannot be set.", "invalidPath")
+        hit = [e for e in entries if matches(e)]
+        if sub == "primary":
+            flag = _flag(value)
+            for e in hit:
+                e["primary"] = flag
+        elif hit:
+            for e in hit:
+                e[sub] = _text(value, f"emails.{sub}")
+        elif selector and sub == "value":
+            kind = _EMAIL_SELECTOR.match(selector)
+            made = {"value": _text(value, "emails.value"), "type": "work", "primary": False}
+            if kind and kind.group("key").lower() == "type":
+                made["type"] = kind.group("wanted").lower()
+            made["primary"] = made["type"] == "work"
+            entries.append(made)
+        return
+    incoming = _emails(value if isinstance(value, list) else [value])
+    raw["emails"] = [e for e in entries if not matches(e)] + incoming
 
 
 def apply_patch(raw: dict[str, Any], body: Any) -> dict[str, Any]:

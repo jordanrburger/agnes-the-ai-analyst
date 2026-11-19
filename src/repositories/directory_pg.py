@@ -30,12 +30,14 @@ from src.directory.pairing import (
     add_identity,
     apply_user,
     email_holders,
+    has_other_identity,
     listed_from_profile,
     people_referring_to,
     provider_of,
     recompute_departure,
 )
 from src.directory.unmatched import provider_for
+from src.repositories.directory_scim_pg import insert_in, update_in
 from src.directory.hr_pairing import (
     IDENTITY_KIND,
     _merged,
@@ -342,6 +344,24 @@ def drop_source(conn: sa.Connection, source: str) -> list[str] | None:
     return sorted(r[0] for r in removed)
 
 
+def _due_for_derive(conn: sa.Connection, grace: int) -> set[str]:
+    return {
+        r[0]
+        for r in conn.execute(
+            sa.text(
+                """SELECT p.id FROM directory_people p
+                   WHERE p.status = 'departed' AND p.departed_at IS NOT NULL
+                     AND ((p.departed_at + make_interval(days => :grace) <= now()
+                           AND EXISTS (SELECT 1 FROM user_org_attributes a WHERE a.email = lower(p.primary_email)))
+                       OR (p.departed_at + make_interval(days => :grace) > now()
+                           AND NOT EXISTS (SELECT 1 FROM user_org_attributes a
+                                           WHERE a.email = lower(p.primary_email))))"""
+            ),
+            {"grace": grace},
+        ).all()
+    }
+
+
 def write_source_rows(
     conn: sa.Connection,
     *,
@@ -354,11 +374,11 @@ def write_source_rows(
 ) -> dict[str, Any]:
     conn.execute(
         sa.text(
-            """INSERT INTO org_sources
+            f"""INSERT INTO org_sources
                  (source, generated_at, imported_at, imported_by, row_count, matched_count, unmatched_count,
                   kind, rank, version)
                VALUES (:source, COALESCE(CAST(:generated_at AS timestamptz), now()), now(), :imported_by, 0, 0, 0, 'import',
-                       COALESCE((SELECT max(rank) FROM org_sources WHERE kind = 'import'), 0) + 1, 1)
+                       COALESCE((SELECT max(rank) FROM org_sources WHERE kind IN ({_RANKED_KINDS_SQL})), 0) + 1, 1)
                ON CONFLICT (source) DO UPDATE SET
                  generated_at = COALESCE(CAST(:generated_at AS timestamptz), org_sources.generated_at),
                  imported_at = EXCLUDED.imported_at,
@@ -1007,21 +1027,7 @@ class DirectoryPgRepository:
             flips = recompute_departure(conn, touched)
             result["departed"] = [p for p, status in flips.items() if status == "departed"]
             result["returned"] = [p for p, status in flips.items() if status == "active"]
-            due = {
-                r[0]
-                for r in conn.execute(
-                    sa.text(
-                        """SELECT p.id FROM directory_people p
-                           WHERE p.status = 'departed' AND p.departed_at IS NOT NULL
-                             AND ((p.departed_at + make_interval(days => :grace) <= now()
-                                   AND EXISTS (SELECT 1 FROM user_org_attributes a WHERE a.email = lower(p.primary_email)))
-                               OR (p.departed_at + make_interval(days => :grace) > now()
-                                   AND NOT EXISTS (SELECT 1 FROM user_org_attributes a
-                                                   WHERE a.email = lower(p.primary_email))))"""
-                    ),
-                    {"grace": grace},
-                ).all()
-            }
+            due = _due_for_derive(conn, grace)
             result["expired"] = len(due - touched)
             derive(conn, touched | due, locked=True)
             if header:
@@ -1059,6 +1065,14 @@ class DirectoryPgRepository:
                 {"s": source, "email": normalize_email(email)},
             ).first()
         return found[0] if found else None
+
+    def expire_departures(self) -> int:
+        with self._engine.begin() as conn:
+            _lock_all(conn)
+            due = _due_for_derive(conn, departure_grace_days())
+            if due:
+                derive(conn, due, locked=True)
+        return len(due)
 
     def mark_account_gone(self, source: str, email: str) -> bool:
         email = normalize_email(email)
@@ -1229,6 +1243,19 @@ class DirectoryPgRepository:
         bound = _holder(conn, identity, external_id, source)
         if bound and bound != person_id:
             return "identity_taken"
+        if has_other_identity(conn, person_id, identity, external_id, source):
+            return "person_has_record"
+        scim = profile.get("scim")
+        if held["kind"] == "scim" and isinstance(scim, dict):
+            clash = conn.execute(
+                sa.text(
+                    "SELECT 1 FROM directory_scim_resources WHERE source = :s AND lower(user_name) = lower(:u) "
+                    "AND scim_id <> CAST(:i AS uuid)"
+                ),
+                {"s": source, "u": scim["user_name"], "i": external_id},
+            ).first()
+            if clash:
+                return "user_name_taken"
         add_identity(conn, person_id, identity, external_id, source)
         conn.execute(
             sa.text("UPDATE directory_unmatched SET person_id = :p WHERE id = :id"), {"p": person_id, "id": held["id"]}
@@ -1239,25 +1266,21 @@ class DirectoryPgRepository:
         if applied.outcome != "applied" or applied.person_id != person_id:
             raise ValueError("A record that is linked pairs with the person it is linked to.")
         write_source_row(conn, source, person_id, row, manager)
-        scim = profile.get("scim")
         if held["kind"] == "scim" and isinstance(scim, dict):
-            conn.execute(
-                sa.text(
-                    """INSERT INTO directory_scim_resources
-                         (source, scim_id, person_id, external_id, user_name, active, raw)
-                       VALUES (:s, CAST(:i AS uuid), :p, :e, :u, :a, CAST(:raw AS jsonb))
-                       ON CONFLICT DO NOTHING"""
-                ),
-                {
-                    "s": source,
-                    "i": external_id,
-                    "p": person_id,
-                    "e": scim.get("external_id"),
-                    "u": scim["user_name"],
-                    "a": bool(scim.get("active", True)),
-                    "raw": json.dumps(scim["raw"]),
-                },
-            )
+            fields = {
+                "external_id": scim.get("external_id"),
+                "user_name": scim["user_name"],
+                "active": bool(scim.get("active", True)),
+                "raw": scim["raw"],
+            }
+            current = conn.execute(
+                sa.text("SELECT 1 FROM directory_scim_resources WHERE source = :s AND scim_id = CAST(:i AS uuid)"),
+                {"s": source, "i": external_id},
+            ).first()
+            if current:
+                update_in(conn, source, external_id, person_id, **fields)
+            else:
+                insert_in(conn, source, external_id, person_id, **fields)
         touched = applied.touched | {person_id}
         recompute_departure(conn, touched)
         derive(conn, touched, locked=True)

@@ -5410,7 +5410,7 @@ records directory sync could not pair with exactly one person (`id`, `provider`,
 `ambiguous`, `email_taken`, `no_email` or `duplicate_employee_id` (a SCIM record whose employee number another record of the same source already holds), the reported `title`, `unit_path`, `manager_email`, `aliases` and `account_status`, and the
 `candidates` it might be), audited as `directory.unmatched_read`. `POST /people/{person}/link` takes `user_id` (an account id or its email) and/or
 `unmatched_id` and links the account or the provider record to the person (`404 directory_user_not_found`, `404 directory_unmatched_not_found`,
-`409 directory_user_already_linked`, `409 directory_identity_taken`, `422 directory_link_nothing_to_set`), audited as `directory.link`;
+`409 directory_user_already_linked`, `409 directory_identity_taken`, `409 directory_person_has_record`, `409 directory_user_name_taken`, `422 directory_link_nothing_to_set`), audited as `directory.link`;
 `DELETE /people/{person}/link` undoes it, with `?unmatched_id=` for a provider record (`404 directory_link_not_found`), audited as
 `directory.unlink`. `POST /people/{person}/aliases` takes `{"email"}` and `DELETE /people/{person}/aliases/{email}` removes one
 (`409 directory_alias_taken`, `422 directory_alias_invalid`, `404 directory_alias_not_found`), audited as `directory.alias`; the person
