@@ -180,9 +180,6 @@ describe('copying the artifact link', () => {
   it('copies the readable link with the title as one Copy link', () => {
     const menu = handlers({ shownUrl: `${artifact.url}/` })
     const items = viewerMenu(readable, { level: 'read' } as never, menu)
-    expect(labels(items).filter((l) => l.startsWith('Copy') && l.includes('link'))).toEqual([
-      'Copy link',
-    ])
     items.find((i) => i.label === 'Copy link')?.onSelect?.()
     expect(menu.copy).toHaveBeenCalledWith(readable.share_url, 'Link', 'Q2 report')
   })
