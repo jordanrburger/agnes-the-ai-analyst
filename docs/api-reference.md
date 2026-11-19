@@ -2159,7 +2159,10 @@ admin granted it directly stay). Its webhooks are removed (they post to addresse
 owner chose), live agent PATs are revoked and the new owner
 gets an `agent_transferred` Inbox notice. On Postgres the agents that sat under
 it (`parent_agent_id`) stay with their owner and are detached from it, each
-keeping its own unit, and the agent itself no longer sits under the agent it
+staying in the unit it was in (a unit it followed from the agent becomes its
+own; one that sat in an agent-led unit, which it leaves, keeps the unit that
+agent-led unit sits in; worked out in the transfer's own transaction, under the
+same lock as placement changes), and the agent itself no longer sits under the agent it
 sat under, so a parent never belongs to another owner. The agent takes its
 place from the new owner: its own unit (`unit_path`) is cleared so it sits in
 the new owner's unit, the agent-led unit it led is removed and its backup is
@@ -5611,7 +5614,7 @@ else `null` (show the email). Help Records' `helper` and `helped` and a Capabili
 `name` when the person's own account name is the one shown.
 `GET /unit?name=` answers one unit: its path, the units directly below it, `member_count` (people in it or
 below, the count the Units tree shows), `direct_member_count` and `direct_members` (only the people whose own
-unit it is); with the People section off it names no lead, because the imported directory records none for a unit of people; with it on the answer is also the unit's home (below); `name` may be a path with ` / ` between levels (a
+unit it is; while the `people` switch is off, `members` in their place); with the People section off it names no lead, because the imported directory records none for a unit of people; with it on the answer is also the unit's home (below); `name` may be a path with ` / ` between levels (a
 name that itself contains ` / ` is tried as a literal unit name first), and a bare name found in
 several branches answers `409 directory_unit_ambiguous` with the paths. A person imported with a
 unit but no path is counted and listed where the Units tree puts them: under the only branch with
@@ -5644,8 +5647,12 @@ on); while it is off, the directory included, every route here answers `409 peop
 tools `directory_search`, `directory_units`, `directory_reporting_lines`, `directory_route`, `directory_resolve`, `directory_changes`, `directory_job_description`,
 `directory_job_description_set`, `directory_correction_report` and the three `admin_directory_*` queue tools are hidden, and `GET /api/directory/person` answers exactly what it
 answers without it: the People fields (`job_description`, `responsibilities`, `agents`, `helped_count`, `capabilities`, `field_sources` and the rest) are absent from the card, its manager,
-its reports and the members of `GET /api/directory/unit`, not empty. Postgres app-state only
-(`501 requires_postgres_backend` otherwise). Any signed-in person reads them.
+its reports and the members of `GET /api/directory/unit`, not empty, and `GET /api/directory/unit` lists
+the people whose own unit it is under `members`, without `direct_member_count` and `direct_members`, as it
+did before the People section. Postgres app-state only (`501 requires_postgres_backend` otherwise). Any
+signed-in person reads them. An agent session reads a person's card as its person does; an agent shared with
+someone lists only the agents both that person and its owner may run, with no `ask_agent` and nobody's
+proposed Capabilities.
 
 `GET /people?q=&view=everyone|my_unit|leads&unit=&include_agents=&limit=&cursor=` finds colleagues: every
 word of `q` must appear in a name (the account's or the directory's), email, title, unit path or
@@ -5815,11 +5822,13 @@ accountable}, topic, confirmations, kinds, last_evidence_at, holder_agreed_at, m
 
 `GET /capabilities?q=&person=&agent_id=&limit=&cursor=` answers who can help with something: the
 declared, confirmed and stale Capabilities of people and of the agents the caller may run or owns (an
-agent session: people's and its own), every word of `q` in the name or description, confirmed first (more
+agent session: what its person sees, with the topics, evidence kinds and proposals of its person and of its
+own agent only; its person's other agents show as to anyone who may run them), every word of `q` in the name or description, confirmed first (more
 confirmations, then more recent work), then declared, then stale, and within that the holders nearest
 the caller in the directory. `person` (an email) or `agent_id` keeps one holder; members of
 `people.hidden_groups` are left out. `GET /me/capabilities?agent_id=&state=&limit=&cursor=` lists the caller's own and
-their agents' in every state, newest first (`403 capability_holder_forbidden` for an agent not theirs). Both lists answer `{data, has_more, next_cursor, total}`.
+their agents' in every state, newest first (`403 capability_holder_forbidden` for an agent not theirs); an
+agent session lists its person's and its own agent's only. Both lists answer `{data, has_more, next_cursor, total}`.
 `POST /me/capabilities` (`{name 1..80, description? ≤500, topic_id?, agent_id?}`, answers `201`) declares
 one for the caller or an agent they own; `PUT /me/capabilities/{capability_id}` (`{name?, description?,
 topic_id?, accept}`) edits it, and `accept: true` takes a proposal as the holder's own and links the
@@ -13593,7 +13602,7 @@ only — mutations and token issuance stay owner-or-admin. For a caller who is n
 
 - /api/v1/agents/{agent_id}/action-tools
 
-While the `people` switch is on (Postgres only), `GET /api/v1/agents/{agent_id}` and every row of `GET /api/v1/agents/index` carry `accountability`: `{owner: {email, user_id, name}, backup, parent: {id, name}, unit_path, unit_source: "agent"|"parent"|"owner"|"agent_led", escalation: [{role: "owner"|"backup"|"manager", person}], children: [{id, name}], trust, leads_unit}`. `unit_path` is the agent's own unit, else its parent agent's, else its owner's; `escalation` lists the owner, then the backup, then the owner's manager from the directory, leaving out missing steps; `children` lists only the agents under it the caller may see. The key is absent while the switch is off. An agent's place is set from chat as a Settings Change (`/api/v1/agent-settings-changes`) and from the web through `PUT /api/v1/agents/{agent_id}` (below).
+While the `people` switch is on (Postgres only), `GET /api/v1/agents/{agent_id}` and every row of `GET /api/v1/agents/index` carry `accountability`: `{owner: {email, user_id, name}, backup, parent: {id, name}, unit_path, unit_source: "agent"|"parent"|"owner"|"agent_led", escalation: [{role: "owner"|"backup"|"manager", person}], children: [{id, name}], trust, leads_unit}`. `unit_path` is the agent's own unit, else its parent agent's, else its owner's; `escalation` lists the owner, then the backup, then the owner's manager from the directory, leaving out missing steps; `children` lists only the agents under it the caller may see. The key is absent while the switch is off. An agent's place is set from chat as a Settings Change (`/api/v1/agent-settings-changes`), and from the web and the CLI through `PUT /api/v1/agents/{agent_id}` (below; `agnes agent update --parent-agent`, `--unit`, `--backup`, `--leads-unit` and their `--clear-` forms).
 
 On a row the caller does not own, `slug` carries the agent's id (the owner's slug is only unique inside the owner's namespace) and the additive `owner_slug` carries the real slug so a client can match what a person sees in the web UI; own rows and the admin-manageable system agents have no `owner_slug`.
 
@@ -14682,7 +14691,7 @@ An agent that cannot finish a task without a person can ask one of its **contact
 
 `DELETE /api/v1/agents/{agent_id}/contacts/{email}` — `204`; `404 contact_not_found`. Questions already open stay open and can still be answered. Owner only. Audited as `agent.contact.remove`. CLI `agnes agent contact remove`.
 
-`POST /api/v1/agent-tasks/ask` — `{contact_email, question, tried}` → `200 {question_id, state, asked_of, expires_at, task_state, replayed, message}`. The running agent's own tool (`ask_contact`), authenticated by the session credential of a live unattended run of the agent's owner that holds a task. `tried` (what the agent already tried) is required. In one transaction it records the question, posts a card in the contact's main conversation with the agent and a copy in the owner's task topic, adds an Inbox item for the contact (a Slack link as well when Slack is set up and the person linked it), puts the task to `waiting_for_answer` and marks the run yielded. From then on every tool, MCP and model call of that run is refused (`401 This run has finished its task` on a session token, `403 task_yielded` on a broker ticket), so the run can only end. A repeat from the same run returns the same question with `replayed: true`. Reminder and expiry deadlines are working days (Monday to Friday) in the contact's time zone, no holidays: `autonomous_agent.question_reminder_working_days` (default 1) and `autonomous_agent.question_expiry_working_days` (default 3). `contact_email` may be the agent's owner, who is always askable without a contact row; with the People section on, an unanswered question to the owner is handed to the agent's backup and then up the owner's manager line after `people.handover_after_hours` working hours (see the answer route). Errors: `403 contact_not_allowed` (not the owner and not on the list, inactive or no longer able to run the agent), `409 ask_requires_task`, `409 task_not_running`, `409 task_already_delivered`, `409 question_limit_reached`, `403 agent_paused`, `409 autonomous_agent_disabled`, `422 question_required|tried_required|question_too_long|tried_too_long`. A run that asked cannot deliver (`409 task_waiting_for_answer`), and its refused calls are not reported to the owner as a failed schedule. Audited as `agent.question.ask`. MCP `ask_contact`.
+`POST /api/v1/agent-tasks/ask` — `{contact_email, question, tried}` → `200 {question_id, state, asked_of, expires_at, task_state, replayed, message}`. The running agent's own tool (`ask_contact`), authenticated by the session credential of a live unattended run of the agent's owner that holds a task. `tried` (what the agent already tried) is required. In one transaction it records the question, posts a card in the contact's main conversation with the agent and a copy in the owner's task topic, adds an Inbox item for the contact (a Slack link as well when Slack is set up and the person linked it), puts the task to `waiting_for_answer` and marks the run yielded. From then on every tool, MCP and model call of that run is refused (`401 This run has finished its task` on a session token, `403 task_yielded` with the header `x-agnes-run-refusal: task_yielded` on a broker ticket), so the run can only end. A repeat from the same run returns the same question with `replayed: true`. Reminder and expiry deadlines are working days (Monday to Friday) in the contact's time zone, no holidays: `autonomous_agent.question_reminder_working_days` (default 1) and `autonomous_agent.question_expiry_working_days` (default 3). `contact_email` may be the agent's owner, who is always askable without a contact row; with the People section on, an unanswered question to the owner is handed to the agent's backup and then up the owner's manager line after `people.handover_after_hours` working hours (see the answer route). Errors: `403 contact_not_allowed` (not the owner and not on the list, inactive or no longer able to run the agent), `409 ask_requires_task`, `409 task_not_running`, `409 task_already_delivered`, `409 question_limit_reached`, `403 agent_paused`, `409 autonomous_agent_disabled`, `422 question_required|tried_required|question_too_long|tried_too_long`. A run that asked cannot deliver (`409 task_waiting_for_answer`), and its refused calls are not reported to the owner as a failed schedule. Audited as `agent.question.ask`. MCP `ask_contact`.
 
 `POST /api/v1/agent-questions/{question_id}/answer` — `{text}` → `200 {status, reason?}`. Only the person the question was addressed to, or a person it was handed over to, with their own session or personal access token (a sandbox, session-bound or agent credential gets `403`; any other person gets `404 question_not_found`). With the People section on, a question to the agent's owner that stays unanswered for `people.handover_after_hours` working hours (default 4) is handed to the agent's backup, then to the owner's manager and up the line; each person it reaches gets a card in their chat and an Inbox item that says why, everyone it was handed to may answer, the first answer counts and `answered_by` records who gave it. Approval questions of an Agent Exchange are not handed over. The chat message card carries `why` for a person it was handed to, and the task's `question` carries `handed_to` (role, person and time of each hand-over). The question's stored state decides, never a timestamp: an `open` question takes the answer (`accepted`), the task goes back to `queued` and the sweep starts it in a new run that receives the answer as quoted data; an `expired` question keeps the first answer and shows it to the owner without reopening the task (`late`: a message in the owner's topic, or an Inbox item that carries the question and the answer when the topic is closed); an answered one, or an expired one that already holds a late answer, ignores the answer (`ignored`, `reason: already_answered`; `question_cancelled` when the task was cancelled). An answer to an open question during a pause is accepted and the task starts after the agent is resumed. `422 answer_required|answer_too_long`. Audited as `agent.question.answer`. CLI `agnes agent question answer`; no MCP tool by design.
 

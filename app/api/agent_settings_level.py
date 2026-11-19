@@ -11,7 +11,7 @@ ALWAYS = "always"
 CRITICAL = "critical"
 BROWSER_ONLY = "browser_only"
 BROWSER_ONLY_FIELDS = ("triggers",)
-SCHEDULE_TERMS = ("schedule", "prompt")
+SCHEDULE_TERMS = ("schedule", "timezone", "prompt")
 
 
 def enabled() -> bool:

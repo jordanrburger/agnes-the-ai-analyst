@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
@@ -501,13 +502,13 @@ def test_the_questions_of_a_task_are_capped(world, monkeypatch):
     assert capped.value.code == "question_limit_reached"
 
 
-def _close_with_engine_error(world, run_id):
+def _close_with_engine_error(world, run_id, code="engine_error"):
     from app.chat.agent_run_close import close_agent_run_for_job
     from app.worker.kinds import TURN_FAILED_ERROR_PREFIX
 
     job_id = f"job_{uuid.uuid4().hex[:12]}"
     _run(world, "UPDATE agent_runs SET job_id = :j, status = 'running' WHERE id = :r", j=job_id, r=run_id)
-    error = TURN_FAILED_ERROR_PREFIX + '{"code": "engine_error", "message": "engine failed", "usage": {}}'
+    error = TURN_FAILED_ERROR_PREFIX + json.dumps({"code": code, "message": "engine failed", "usage": {}})
     close_agent_run_for_job({"id": job_id, "kind": "agent_response", "payload_json": {}}, "failed", error=error)
     return world.runs.get(run_id)
 
@@ -594,7 +595,8 @@ def test_a_run_that_delivered_its_result_is_not_recorded_as_failed(world):
     assert _task_state(world, task["task_id"]) == "done"
 
 
-def test_a_run_that_yielded_to_wait_is_not_recorded_as_failed_and_reads_as_waiting(world):
+@pytest.mark.parametrize("code", ["engine_error", "task_yielded"])
+def test_a_run_that_yielded_to_wait_is_not_recorded_as_failed_and_reads_as_waiting(world, code):
     from src.agent_runs import TASK_STILL_WAITING, end_reason
     from src.agent_tasks.commands import wait_task
     from src.repositories import agent_tasks_repo
@@ -602,7 +604,7 @@ def test_a_run_that_yielded_to_wait_is_not_recorded_as_failed_and_reads_as_waiti
     run_id, task = _hold(world)
     wait_task(run_id=run_id, caller_user_id=OWNER_ID, until="2h", note="Waiting for Finance Desk")
 
-    row = _close_with_engine_error(world, run_id)
+    row = _close_with_engine_error(world, run_id, code)
 
     assert row["status"] == "succeeded"
     assert row["error_code"] is None
@@ -738,3 +740,16 @@ def test_with_people_off_a_due_question_stays_with_its_addressee(world):
     _make_due(world, owner_question)
     assert "question_handed" not in sweep()
     assert _scalar(world, "SELECT addressee_user_id FROM agent_questions WHERE id = :i", i=owner_question) == OWNER_ID
+
+
+def test_a_copilot_failure_after_a_wait_yield_still_fails(world):
+    from src.agent_tasks.commands import wait_task
+
+    run_id, _task = _hold(world)
+    wait_task(run_id=run_id, caller_user_id=OWNER_ID, until="2h", note="Waiting for Finance Desk")
+
+    row = _close_with_engine_error(world, run_id, "copilot_error")
+
+    assert row["status"] == "failed"
+    assert row["error_code"] == "copilot_error"
+    assert row["report_kind"] == "problem"

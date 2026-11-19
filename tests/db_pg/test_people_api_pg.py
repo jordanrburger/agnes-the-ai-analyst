@@ -186,6 +186,7 @@ class TestPeopleSearchAndJobDescription:
             5,
             ["admin@test.com", "flat@test.com"],
         )
+        assert "members" not in page
 
         apart = [*flat, {"email": "sales@test.com", "unit_path": ["Sales", "Controlling"]}]
         assert _import(client, admin_token, apart, source="it").status_code == 200
@@ -781,6 +782,70 @@ class TestAgentPlace:
         nobody = create_access_token("nobody1", "nobody@test.com")
         stray = world.client.put("/api/v1/agents/ag_nobody", json={"leads_unit": "Nowhere"}, headers=_auth(nobody))
         self._refused(stray, "agent_unit_lead_invalid", "owner_without_unit")
+
+    def test_a_transfer_keeps_the_agents_under_it_in_the_unit_they_were_in(self, tmp_path, monkeypatch, pg_engine):
+        from src.repositories import agent_place_repo, agents_repo
+
+        world = self._world(tmp_path, monkeypatch, pg_engine)
+        ids = world.ids
+        ids["D"] = str(uuid.uuid4())
+        agents_repo().create(id=ids["D"], owner_user_id="analyst1", name="Agent D", slug="agent-d", status="ready")
+        audit = ["Finance", "Controlling", "Audit"]
+        for key, patch in (
+            ("A", {"unit_path": audit, "leads_unit": "Refunds desk"}),
+            ("B", {"parent_agent_id": ids["A"]}),
+            ("C", {"unit_path": audit}),
+            ("D", {"parent_agent_id": ids["C"]}),
+        ):
+            done = self._change(world, key, patch)
+            assert done.status_code == 201 and done.json()["status"] == "applied", done.text
+
+        def place(key):
+            shown = world.client.get(f"/api/v1/agents/{ids[key]}", headers=_auth(world.owner)).json()
+            return shown["accountability"]["unit_path"], shown["accountability"]["unit_source"]
+
+        assert place("B") == ([*audit, "Refunds desk"], "agent_led")
+        assert place("D") == (audit, "parent")
+        assert agent_place_repo().places([ids["B"], ids["D"]]) == {
+            ids["B"]: {"parent_agent_id": ids["A"], "unit_path": None},
+            ids["D"]: {"parent_agent_id": ids["C"], "unit_path": None},
+        }
+        for key in ("A", "C"):
+            moved = world.client.post(
+                f"/api/admin/agents/{ids[key]}/transfer-ownership",
+                json={"new_owner_user_id": "petra1"},
+                headers=_auth(world.admin),
+            )
+            assert moved.status_code == 200, moved.text
+        assert (place("B"), place("D")) == ((audit, "agent"), (audit, "agent"))
+        assert agents_repo().get_by_id(ids["B"])["owner_user_id"] == "analyst1"
+
+    def test_a_transfer_reads_the_units_under_it_after_a_placement_change_committed_meanwhile(
+        self, tmp_path, monkeypatch, pg_engine
+    ):
+        from src import agents_managed
+        from src.repositories import agent_place_repo
+
+        world = self._world(tmp_path, monkeypatch, pg_engine)
+        ids = world.ids
+        audit, controlling = ["Finance", "Controlling", "Audit"], ["Finance", "Controlling"]
+        for key, patch in (("A", {"unit_path": audit}), ("B", {"parent_agent_id": ids["A"]})):
+            done = self._change(world, key, patch)
+            assert done.status_code == 201 and done.json()["status"] == "applied", done.text
+        real = agents_managed.assert_unmanaged
+
+        def moved_meanwhile(agent_id):
+            agent_place_repo().set_place(ids["A"], parent_agent_id=None, unit_path=controlling, owner_id="analyst1")
+            real(agent_id)
+
+        monkeypatch.setattr(agents_managed, "assert_unmanaged", moved_meanwhile)
+        moved = world.client.post(
+            f"/api/admin/agents/{ids['A']}/transfer-ownership",
+            json={"new_owner_user_id": "petra1"},
+            headers=_auth(world.admin),
+        )
+        assert moved.status_code == 200, moved.text
+        assert agent_place_repo().places([ids["B"]])[ids["B"]] == {"parent_agent_id": None, "unit_path": controlling}
 
     def test_place_keys_are_refused_while_people_is_off(self, tmp_path, monkeypatch, pg_engine):
         world = self._world(tmp_path, monkeypatch, pg_engine)

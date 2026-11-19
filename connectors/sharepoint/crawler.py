@@ -135,7 +135,7 @@ from connectors.sharepoint.shard_plan import (
     bundle_whole_scope_shards,
     compute_shard_plan,
 )
-from connectors.sharepoint.source_link import item_modified_at, item_source_url, sync_source_url
+from connectors.sharepoint.source_link import is_older_revision, item_modified_at, item_source_url, sync_source_url
 from src.repositories.extraction_runs_pg import PARTIAL_SHARD_RERUN_KEY
 
 logger = logging.getLogger(__name__)
@@ -3532,25 +3532,28 @@ class _Ingestor:
         from app.api.collections import _upsert_corpus_file
         from src.file_storage import store_corpus_bytes
 
-        stored = store_corpus_bytes(collection_id, filename, markdown.encode("utf-8"))
-        existed = self._sources_repo.resolve(collection_id, stable_id) is not None
-        file_id, needs_processing, _claims_purged = _upsert_corpus_file(
-            collection_id,
-            path=path,
-            stable_id=stable_id,
-            # The content hash of the ORIGINAL source bytes, not of the
-            # markdown — `corpus_files.sha256` already holds the latter.
-            source_doc_id=source_sha256[:16],
-            source_sha256_meta=source_sha256,
-            filename=filename,
-            sha256=stored.sha256,
-            file_type=stored.ext.lstrip(".") or None,
-            size_bytes=stored.size_bytes,
-            storage_path=stored.storage_path,
-            sources_repo=self._sources_repo,
-            sp_origin="sharepoint",
-        )
-        sync_source_url(self._sources_repo, corpus_file_id=file_id, source_url=source_url, modified_at=modified_at)
+        with self._sources_repo.document_write_lock(collection_id, stable_id) as stored_modified_at:
+            current_id = self._sources_repo.resolve(collection_id, stable_id)
+            if current_id is not None and is_older_revision(modified_at, stored_modified_at):
+                logger.info("sharepoint ingest: a revision older than the stored one was not written")
+                return current_id, False
+            existed = current_id is not None
+            stored = store_corpus_bytes(collection_id, filename, markdown.encode("utf-8"))
+            file_id, needs_processing, _claims_purged = _upsert_corpus_file(
+                collection_id,
+                path=path,
+                stable_id=stable_id,
+                source_doc_id=source_sha256[:16],
+                source_sha256_meta=source_sha256,
+                filename=filename,
+                sha256=stored.sha256,
+                file_type=stored.ext.lstrip(".") or None,
+                size_bytes=stored.size_bytes,
+                storage_path=stored.storage_path,
+                sources_repo=self._sources_repo,
+                sp_origin="sharepoint",
+            )
+            sync_source_url(self._sources_repo, corpus_file_id=file_id, source_url=source_url, modified_at=modified_at)
         if needs_processing:
             from src.ingest.runner import ingest_file
 

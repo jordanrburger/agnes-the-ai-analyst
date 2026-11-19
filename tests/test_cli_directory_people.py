@@ -277,3 +277,11 @@ def test_changes_prints_one_line_per_change_and_turns_7d_into_a_time(monkeypatch
     assert "2026-11-12 Bo title: Analyst -> Lead" in shown.output
     assert "2026-11-10 cy@example.com joined" in shown.output
     assert seen["since"].endswith("+00:00") or seen["since"].endswith("Z")
+
+
+def test_a_unit_answered_without_the_people_section_lists_its_members(monkeypatch):
+    unit = {"unit": "Eng", "unit_path": ["Eng"], "sub_units": [], "member_count": 1, "members": [_CARD]}
+    result = _run(monkeypatch, "api_get", Reply(200, unit), ["unit", "Eng"])
+    assert result.exit_code == 0, result.output
+    assert "1 directly in it" in result.output
+    assert "Ann" in result.output
