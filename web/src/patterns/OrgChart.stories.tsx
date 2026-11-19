@@ -1,0 +1,111 @@
+import type { Meta, StoryObj } from '@storybook/react-vite'
+import {
+  OrgChart,
+  OrgChartChip,
+  OrgChartControls,
+  type OrgChartNode,
+  type OrgChartTree,
+} from './OrgChart'
+
+function card(
+  id: string,
+  title: string,
+  childCount: number,
+  extra: Partial<OrgChartNode> = {},
+): OrgChartNode {
+  return {
+    id,
+    title,
+    subtitle: 'Finance',
+    childCount,
+    missing: 0,
+    toggleLabel: `Show who is under ${title}`,
+    groupLabel: `Under ${title}`,
+    loadingLabel: `Loading ${title}`,
+    moreLabel: 'Show more',
+    stubLabel: '+ 2 more here',
+    href: '#',
+    ...extra,
+  }
+}
+
+const NODES = [
+  card('ava', 'Ava Novak', 3, { subtitle: 'Head of Finance', note: '3 reports · 9 in all' }),
+  card('ben', 'Ben Král', 2, { current: true, title: 'Ben Král (you)' }),
+  card('cleo', 'Cleo Dvořák', 4, { note: '+ 4 reports · 12 in all' }),
+  card('dan', 'Dan Marek', 0),
+  card('eva', 'Eva Horák', 0),
+  card('desk', 'Release Desk', 2, {
+    kind: 'accent',
+    subtitle: 'Agent-led · Accountable: Ava Novak',
+    group: {
+      title: 'Release Desk',
+      caption: 'agent-led unit',
+      detail: 'led by Release Desk · accountable Ava Novak',
+    },
+  }),
+  card('fix', 'Fixer', 0, { kind: 'accent', subtitle: 'Accountable: Ava Novak' }),
+  card('check', 'Checker', 0, { kind: 'accent', subtitle: 'Accountable: Ava Novak' }),
+]
+
+const TREE: OrgChartTree = {
+  nodes: new Map(NODES.map((node) => [node.id, node])),
+  children: new Map([
+    ['ava', ['ben', 'cleo', 'desk']],
+    ['ben', ['dan', 'eva']],
+    ['desk', ['fix', 'check']],
+  ]),
+  roots: ['ava'],
+}
+
+const closed = new Set(['cleo'])
+
+const base = {
+  label: 'Reporting lines',
+  tree: TREE,
+  isOpen: (id: string) => !closed.has(id),
+  onToggle: () => undefined,
+  onLoadMore: () => undefined,
+  loading: new Set<string>(),
+  failed: new Map<string, string>(),
+  retryLabel: 'This could not be loaded. Press Enter to try again.',
+  path: new Set(['ava', 'ben']),
+  active: 'ben',
+  resetKey: 'story',
+}
+
+const meta = {
+  title: 'Patterns/OrgChart',
+  component: OrgChart,
+  args: base,
+} satisfies Meta<typeof OrgChart>
+
+export default meta
+type Story = StoryObj<typeof meta>
+
+export const Default: Story = {}
+
+export const PathView: Story = {
+  args: { stubs: new Map([['ava', 'ben']]), onStub: () => undefined },
+}
+
+export const StartedFromAPerson: Story = { args: { start: 'ava' } }
+
+export const WithControls: Story = {
+  render: (args) => (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <OrgChartControls
+        chip={
+          <OrgChartChip
+            label="From: Ava Novak"
+            clearLabel="Back to the top"
+            onClear={() => undefined}
+          />
+        }
+        onExpandAll={() => undefined}
+        onCollapseAll={() => undefined}
+      />
+      <OrgChart {...args} />
+    </div>
+  ),
+}

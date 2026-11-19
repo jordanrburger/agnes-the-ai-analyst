@@ -368,14 +368,6 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
         "essential": 11,
     },
-    "chat.bootstrap_marketplace": {
-        "label": "Use people's installed skills in chat",
-        "area": "chat",
-        "group": "Chat",
-        "tier": "advanced",
-        "help": "Skills people added from the Store show up in chat's / menu.",
-        "control": "toggle",
-    },
     "chat.llm.provider": {
         "label": "Where chat's model calls go",
         "area": "chat",
@@ -3000,6 +2992,15 @@ FIELDS: dict[str, _Field] = {
         "unit": "seconds",
         "help": "A running crawl is shown as stalled when its last checkpoint is older than this many seconds.",
     },
+    "extraction.retry_replay_budget_s": {
+        "label": "Failed-file replay time limit",
+        "area": "server",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "The longest one SharePoint sync run spends retrying files that failed before it reads new changes, "
+        "60 to 86400 seconds. Retries resume with the files tried longest ago on the next run.",
+    },
     "extraction.crawl_overdue_alert_hours": {
         "label": "Alert when a crawl is overdue by",
         "area": "server",
@@ -3979,6 +3980,16 @@ FIELDS: dict[str, _Field] = {
         "help": "Accepts an MCP access token in the web address as well as the "
         "header. Off by default because addresses leak into logs and "
         "browser history.",
+    },
+    "mcp.refresh_reuse_ends_grant": {
+        "label": "Disconnect a tool that reuses an old token",
+        "area": "integrations",
+        "group": "MCP access",
+        "tier": "advanced",
+        "help": "When an AI tool presents a refresh token it already exchanged, more than a minute later, "
+        "disconnect that tool for that person. The attempt is always refused and recorded in the audit "
+        "log. Off by default because tools running several sessions on one sign-in can trip it in "
+        "normal use.",
     },
     "mcp.passthrough_max_chars": {
         "label": "Largest MCP tool result",

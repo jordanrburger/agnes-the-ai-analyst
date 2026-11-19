@@ -1800,6 +1800,7 @@ extraction:
   # lease is derived from this value plus a margin.
   timeout_s: 3600
   folder_reindex_timeout_s: 900
+  retry_replay_budget_s: 900
   # Built-in crawler tuning.
   crawler:
     # Per-file size cap in MB; larger files are skipped AND counted in the

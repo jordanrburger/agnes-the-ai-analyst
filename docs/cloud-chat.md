@@ -1015,11 +1015,9 @@ whatever template it comes from, override mode included (TEAG-375, #3613):
 An operator template whose `settings.json` is not a JSON object is shipped
 untouched, as for plugin hooks, and gets neither rail.
 
-Delivery is gated by `chat.bootstrap_marketplace` (the
-`chat_bootstrap_marketplace` switch), **on** by default. Turning it off also
-removes marketplace entries from the slash menu — the menu never offers what
-nothing delivers, which is the bug this replaced: it listed skills while nothing
-installed them, so picking one answered `Unknown command: /<skill>`. The earlier
+Delivery is always on, and the slash menu offers exactly what is delivered. It
+replaced a menu that listed skills while nothing installed them, so picking one
+answered `Unknown command: /<skill>`. The earlier
 attempt ran `agnes refresh-marketplace --bootstrap` *inside* the sandbox to
 clone the marketplace, which cannot work from there — the git endpoint is
 PAT-gated, the sandbox deliberately holds no PAT, and the in-sandbox relay

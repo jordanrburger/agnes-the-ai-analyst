@@ -583,13 +583,6 @@ class TestMarketplaceCommands:
 
         assert out == [{"name": "kbl:kbl-ship", "description": "Ship it.", "source": "marketplace"}]
 
-    def test_delivery_none_offers_no_commands(self, db_conn, tmp_path, monkeypatch):
-        from app.chat.skills_catalog import DELIVERY_NONE
-
-        self._seed(db_conn, tmp_path, monkeypatch)
-
-        assert merged_commands(db_conn, {"id": "u1"}, delivery=DELIVERY_NONE) == []
-
     def test_no_plugins_yields_no_commands(self, db_conn):
         assert merged_commands(db_conn, {"id": "nobody"}) == []
 
@@ -726,32 +719,19 @@ class TestMarketplaceCommands:
 
 
 class _Cfg:
-    def __init__(self, bootstrap_marketplace: bool, provider: str = "docker", harness: str = "claude-code"):
-        self.bootstrap_marketplace = bootstrap_marketplace
+    def __init__(self, provider: str = "docker", harness: str = "claude-code"):
         self.provider = provider
         self.harness = harness
 
 
 class TestMarketplaceDelivery:
-    def test_no_chat_runtime_delivers_nothing(self):
-        """No config loaded → nothing to deliver into. Offering the skills anyway
-        is the failure mode, so `None` must not resolve to a delivering value."""
-        from app.chat.skills_catalog import DELIVERY_NONE, marketplace_delivery
-
-        assert marketplace_delivery(None) == DELIVERY_NONE
-
-    def test_flag_off_delivers_nothing(self):
-        from app.chat.skills_catalog import DELIVERY_NONE, marketplace_delivery
-
-        assert marketplace_delivery(_Cfg(False)) == DELIVERY_NONE
-
     def test_a_sandbox_agnes_enters_gets_real_plugins(self):
         """Agnes ships the marketplace as a directory and the sandbox's own CLI
         installs from it offline — so hooks, MCP servers and the `<plugin>:<name>`
         namespace all survive."""
         from app.chat.skills_catalog import DELIVERY_PLUGIN, marketplace_delivery
 
-        assert marketplace_delivery(_Cfg(True, "docker")) == DELIVERY_PLUGIN
+        assert marketplace_delivery(_Cfg("docker")) == DELIVERY_PLUGIN
 
     def test_the_embedded_engine_gets_flattened_components(self):
         """kai-agent runs the agent in a sandbox Agnes never enters, so a plugin
@@ -759,40 +739,15 @@ class TestMarketplaceDelivery:
         components ride the workspace tarball as loose project files instead."""
         from app.chat.skills_catalog import DELIVERY_PROJECT, marketplace_delivery
 
-        assert marketplace_delivery(_Cfg(True, "kai-agent")) == DELIVERY_PROJECT
+        assert marketplace_delivery(_Cfg("kai-agent")) == DELIVERY_PROJECT
 
     def test_the_copilot_harness_gets_plugin_skills_only(self):
         from app.chat.skills_catalog import DELIVERY_SKILLS, marketplace_delivery
 
-        assert marketplace_delivery(_Cfg(True, "docker", "copilot")) == DELIVERY_SKILLS
+        assert marketplace_delivery(_Cfg("docker", "copilot")) == DELIVERY_SKILLS
 
 
 class TestMenuNeverOffersAnUndeliveredSkill:
-    def test_delivery_none_omits_the_marketplace_source(self, db_conn, tmp_path, monkeypatch):
-        """The bug this change exists to remove: with nothing delivering
-        marketplace skills, a menu row for one inserts `/name` and the agent
-        answers "Unknown command"."""
-        from app.chat.skills_catalog import DELIVERY_NONE
-
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        template = tmp_path / "bundled"
-        _write_skill_md(template / ".claude" / "skills" / "bundled-one" / "SKILL.md", name="bundled-one")
-
-        _register_marketplace(db_conn, id="mkt", plugins=[{"name": "p1", "version": "1.0"}])
-        _make_user(db_conn, user_id="u1", email="u1@x")
-        _grant_and_subscribe(db_conn, user_id="u1", marketplace="mkt", plugin="p1")
-
-        from app.utils import get_marketplaces_dir
-
-        _write_skill_md(
-            get_marketplaces_dir() / "mkt" / "plugins" / "p1" / "skills" / "keboola-cli" / "SKILL.md",
-            name="keboola-cli",
-        )
-
-        out = merged_skills(template, db_conn, {"id": "u1"}, delivery=DELIVERY_NONE)
-
-        assert [s["name"] for s in out] == ["bundled-one"]
-
     def test_delivery_project_offers_them(self, db_conn, tmp_path, monkeypatch):
         from app.chat.skills_catalog import DELIVERY_PROJECT
 

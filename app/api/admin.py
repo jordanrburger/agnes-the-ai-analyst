@@ -4668,6 +4668,19 @@ def _validate_extraction_section(sections: dict[str, dict[str, Any]]) -> None:
                 ),
             )
 
+    retry_replay_budget_s = patch.get("retry_replay_budget_s")
+    if retry_replay_budget_s is not None:
+        if not isinstance(retry_replay_budget_s, int) or isinstance(retry_replay_budget_s, bool):
+            raise HTTPException(status_code=422, detail="extraction.retry_replay_budget_s must be an integer")
+        if not (_EXTRACTION_TIMEOUT_MIN <= retry_replay_budget_s <= _EXTRACTION_TIMEOUT_MAX):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"extraction.retry_replay_budget_s must be between {_EXTRACTION_TIMEOUT_MIN} and "
+                    f"{_EXTRACTION_TIMEOUT_MAX} (got {retry_replay_budget_s})"
+                ),
+            )
+
     overdue_hours = patch.get("crawl_overdue_alert_hours")
     if overdue_hours is not None:
         if not isinstance(overdue_hours, int) or isinstance(overdue_hours, bool):
@@ -5980,18 +5993,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "ON by default: a tool call the agent asks about is routed to an "
                 "approval card. Turning it OFF denies those calls instead — the agent cannot run them. "
-                "Resolved from the same overlay-only source as chat.enabled."
-            ),
-        },
-        "bootstrap_marketplace": {
-            "kind": "bool",
-            "default": _flag_default("chat", "bootstrap_marketplace", True),
-            "hint": (
-                "ON by default: the skills in a user's stack are materialized into "
-                "their chat session, so the composer's /<skill-name> menu entries "
-                "actually resolve. Turning it OFF removes marketplace skills from "
-                "that menu too — the menu never offers what nothing delivers. "
-                "With chat.harness copilot plugin skills, slash commands, agents, MCP servers and the hooks Copilot can run are delivered. "
                 "Resolved from the same overlay-only source as chat.enabled."
             ),
         },
@@ -10395,6 +10396,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "POST /api/admin/sharepoint/extraction/runs/{run_id}/cancel."
             ),
         },
+        "retry_replay_budget_s": {
+            "kind": "int",
+            "default": 900,
+            "hint": (
+                "The longest one SharePoint content-delta run spends replaying previously failed "
+                "files before it reads the change feed, in seconds. The replay starts with the "
+                "files that were tried longest ago, so a backlog larger than the budget is worked "
+                "through over several runs instead of holding up new changes. Must be between 60 "
+                "and 86400 (24h). Read on every run."
+            ),
+        },
         "crawl_overdue_alert_hours": {
             "kind": "int",
             "default": 24,
@@ -12704,6 +12716,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "and Referer headers (CWE-598). Turn it on only for a client "
                 "that genuinely cannot set the Authorization header; every "
                 "connection snippet Agnes hands out is header-based already."
+            ),
+        },
+        "refresh_reuse_ends_grant": {
+            "kind": "bool",
+            "default": _flag_default("mcp", "refresh_reuse_ends_grant", False),
+            "hint": (
+                "Disconnect an AI tool for a person when it presents a refresh token it already exchanged, "
+                "more than a minute after the exchange. The attempt is always refused and recorded as "
+                "mcp_oauth.refresh_reuse; on also ends the tool's grant and the person signs it in again. "
+                "Tools running several sessions on one sign-in can trip it in normal use, so read the audit "
+                "log before turning it on. Postgres-backed instances only."
             ),
         },
         "passthrough_max_chars": {
@@ -15062,6 +15085,10 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
     ),
     ("features", "memory_curator_tools"): (
         "it is ignored; domain curators have their review tools on every instance. Send null to remove a leftover value."
+    ),
+    ("chat", "bootstrap_marketplace"): (
+        "it is ignored; the marketplace skills a person may use are always delivered into their chat sessions. "
+        "Send null to remove a leftover value."
     ),
 }
 
@@ -25935,13 +25962,13 @@ async def run_retention_prune(
         get_sync_history_retention_days,
         get_web_journey_retention_days,
     )
-    from src.session_sensitivity_purge import retention_days
     from src.audit_retention import (
         NOTIFICATION_RETENTION_DAYS,
         SESSION_ANALYSIS_ORPHAN_GRACE_DAYS,
         TELEMETRY_BATCH_RETENTION_DAYS,
         run_retention_sweep,
     )
+    from src.session_sensitivity_purge import retention_days
 
     windows = {
         "sync_history": get_sync_history_retention_days(),
