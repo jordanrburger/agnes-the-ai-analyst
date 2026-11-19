@@ -368,14 +368,6 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
         "essential": 11,
     },
-    "chat.bootstrap_marketplace": {
-        "label": "Use people's installed skills in chat",
-        "area": "chat",
-        "group": "Chat",
-        "tier": "advanced",
-        "help": "Skills people added from the Store show up in chat's / menu.",
-        "control": "toggle",
-    },
     "chat.llm.provider": {
         "label": "Where chat's model calls go",
         "area": "chat",

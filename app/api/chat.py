@@ -3072,15 +3072,6 @@ async def delete_session_permanently(
 
 
 def _chat_config_for_delivery(request: Request):
-    """The chat config the delivery gate must be resolved against.
-
-    ``app.main`` always sets ``app.state.chat_config`` (chat-enabled or not), so
-    the state read is the normal path. The fallback re-reads the same overlay
-    file it loads from, which is also what ``app/api/kai.py`` reads when it
-    builds the workspace archive — so a harness that mounts this router without
-    app state still resolves the flag the way the delivering side will, instead
-    of silently reporting "nothing is delivered".
-    """
     cfg = getattr(request.app.state, "chat_config", None)
     if cfg is not None:
         return cfg
@@ -3109,12 +3100,6 @@ async def list_skills(
     present in both sources, the marketplace entry wins (it is the more
     user-specific grant). Either source failing to list degrades non-fatally —
     a warning is logged and the other source's skills still come back.
-
-    The marketplace source is offered only when something actually delivers it
-    (``chat.bootstrap_marketplace``; ``marketplace_delivery`` resolves the
-    mechanism per provider). With the flag off, those rows are omitted rather
-    than advertised — a menu entry the agent has never been given resolves to
-    "Unknown command" when the user picks it.
 
     Names are bare ``/<skill-name>`` tokens on every delivery path, never
     ``<plugin>:<skill>`` — verified against the sandboxed CLI's own command

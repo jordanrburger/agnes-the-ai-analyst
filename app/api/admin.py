@@ -5996,18 +5996,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Resolved from the same overlay-only source as chat.enabled."
             ),
         },
-        "bootstrap_marketplace": {
-            "kind": "bool",
-            "default": _flag_default("chat", "bootstrap_marketplace", True),
-            "hint": (
-                "ON by default: the skills in a user's stack are materialized into "
-                "their chat session, so the composer's /<skill-name> menu entries "
-                "actually resolve. Turning it OFF removes marketplace skills from "
-                "that menu too — the menu never offers what nothing delivers. "
-                "With chat.harness copilot plugin skills, slash commands, agents, MCP servers and the hooks Copilot can run are delivered. "
-                "Resolved from the same overlay-only source as chat.enabled."
-            ),
-        },
         "broker_admin_reads": {
             "kind": "bool",
             "default": _flag_default("chat", "broker_admin_reads", True),
@@ -15086,6 +15074,10 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
     ),
     ("features", "memory_curator_tools"): (
         "it is ignored; domain curators have their review tools on every instance. Send null to remove a leftover value."
+    ),
+    ("chat", "bootstrap_marketplace"): (
+        "it is ignored; the marketplace skills a person may use are always delivered into their chat sessions. "
+        "Send null to remove a leftover value."
     ),
 }
 

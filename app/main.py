@@ -2813,14 +2813,11 @@ async def lifespan(app):
                     import shutil
 
                     from app.chat.marketplace_payload import export_marketplace_tree, skills_only_unloaded_components
-                    from app.chat.skills_catalog import DELIVERY_NONE, DELIVERY_SKILLS, marketplace_delivery
+                    from app.chat.skills_catalog import DELIVERY_SKILLS, marketplace_delivery
                     from src.db import get_system_db
                     from src.repositories import use_pg, users_repo
 
-                    if (
-                        app.state.chat_config.provider == "kai-agent"
-                        or marketplace_delivery(app.state.chat_config) == DELIVERY_NONE
-                    ):
+                    if app.state.chat_config.provider == "kai-agent":
                         shutil.rmtree(dest, ignore_errors=True)
                         return []
                     user = users_repo().get_by_email(identity) if isinstance(identity, str) else identity
@@ -2844,15 +2841,11 @@ async def lifespan(app):
                     return names
 
                 def _marketplace_fingerprint(identity: object) -> str:
-                    from app.chat.skills_catalog import DELIVERY_NONE, marketplace_delivery
                     from app.marketplace_server.packager import compute_etag_for_user
                     from src.db import get_system_db
                     from src.repositories import use_pg, users_repo
 
-                    if (
-                        app.state.chat_config.provider == "kai-agent"
-                        or marketplace_delivery(app.state.chat_config) == DELIVERY_NONE
-                    ):
+                    if app.state.chat_config.provider == "kai-agent":
                         return ""
                     user = users_repo().get_by_email(identity) if isinstance(identity, str) else identity
                     if user is None:
