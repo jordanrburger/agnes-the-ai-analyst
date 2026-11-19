@@ -113,7 +113,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict
 
-from app.api._plain_name import plain_name
+from app.api._plain_name import is_plain_name, plain_name
 from app.auth.access import require_admin
 from app.keboola_identity import project_identity
 from app.resource_types import ResourceType
@@ -1388,7 +1388,7 @@ def _update_connection_under_lease(
         try:
             name = None if body.name == stored else plain_name(body.name)
         except HTTPException:
-            if body.name.strip() != stored.strip():
+            if body.name.strip() != stored.strip() or is_plain_name(stored):
                 raise
             name = None
         body = body.model_copy(update={"name": name})

@@ -504,6 +504,8 @@ class TestSourceConnectionsUpdate:
         source_connections_repo().update(ok.json()["id"], name="\tProduction")
         cleaned = c.put(f"{BASE}/{ok.json()['id']}", json={"name": "Production"}, headers=headers)
         assert cleaned.status_code == 200 and cleaned.json()["name"] == "Production"
+        tabbed = c.put(f"{BASE}/{ok.json()['id']}", json={"name": "\tProduction"}, headers=headers)
+        assert tabbed.status_code == 422, tabbed.text
 
     def test_update_rename_to_existing_name_returns_409(self, seeded_app):
         c = seeded_app["client"]
