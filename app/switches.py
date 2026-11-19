@@ -2525,6 +2525,30 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="memory_business_owner_routing",
+        purpose="rollout",
+        issue=3258,
+        introduced="2026-11-18",
+        config_keys=("corporate_memory_v2", "business_owner_routing"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Routes Open Knowledge Questions and memory proposals to the business owners of their Memory Domain. "
+            "Question asks try a metric owner, then the domain's curators, then people who taught on the topic, "
+            "then the domain's Decision Owners, then admins. A curator can ask the domain's Decision Owners to "
+            "decide a question or a proposal, with a short reason; it becomes a Decision Request that the "
+            "Decision Owners see first. Every owner gets an Owner digest of what waits on them, every "
+            "`corporate_memory_v2.owner_digest_days` days (default 7): the item, how many people asked, since "
+            "when and a link. Decision Owners see their domains' open questions on the Improvement page, and "
+            "admins still see every question. Needs `corporate_memory_v2` on. Postgres-only. Makes no LLM calls. "
+            "Off: asks, proposals and Decision Requests route as before and no digest is sent."
+        ),
+    ),
+    Switch(
         name="memory_curator_routing",
         purpose="rollout",
         issue=3258,
@@ -3115,6 +3139,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="mcp_refresh_reuse_ends_grant",
+        purpose="config",
+        config_keys=("mcp", "refresh_reuse_ends_grant"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "What happens when an AI tool connected over MCP presents a refresh token it already exchanged "
+            "for a new one, more than a minute after the exchange: a sign that the token was copied, or of a "
+            "tool that keeps an old token. The attempt is always refused and recorded in the audit log as "
+            "mcp_oauth.refresh_reuse. On: it also disconnects that tool for that person, who signs the tool "
+            "in again. Off: nothing else changes. Tools that run several sessions on one sign-in can "
+            "present old tokens in normal use, so read the audit log before turning this on. Requires a "
+            "Postgres-backed instance; on DuckDB reuse is neither recorded nor acted on."
+        ),
+    ),
+    Switch(
         name="kai_broker_mcp_enabled",
         purpose="config",
         config_keys=("kai", "broker_mcp_enabled"),
@@ -3375,9 +3419,12 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "A certified query may declare `inputs`: calls to read-only passthrough tools of MCP sources with "
             "per-person sign-in, each written like an Artifact fetch, whose rows the query's SQL reads by the "
-            "input's name. Inputs are stored, validated as the editing person and part of the definition hash; "
-            "they are not run yet, so certifying a query with inputs answers `422 inputs_not_executable`. "
-            "Off: creating or editing a query with inputs, and certifying one, answers `422 feature_disabled`. "
+            "input's name. Inputs are stored, validated as the editing person and part of the definition hash. "
+            "Certifying calls each input as the query owner and the daily check as the reference owner, with "
+            "that person's own sign-in; a failed, throttled, capped or incomplete input fails the run with an "
+            "`input_*` code. A query with inputs is in the daily sweep even when no artifact uses it. "
+            "Off: creating or editing a query with inputs, and certifying one, answers `422 feature_disabled`, "
+            "and its daily check records `error` with reason `feature_disabled`. "
             "Needs `metric_governance` on."
         ),
     ),
@@ -3837,6 +3884,51 @@ SWITCHES: tuple[Switch, ...] = (
             "that relationship, the model emits the relationship for every such row, quoting the row "
             "as its evidence. Driven by the ontology's relationship types, never by column names. "
             "Off: the model treats two names in one row as co-occurrence and emits no relationship."
+        ),
+    ),
+    Switch(
+        name="extraction_facts_table_row_edges",
+        purpose="rollout",
+        introduced="2026-11-18",
+        issue=7758,
+        config_keys=("extraction", "facts", "table_row_edges_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Fact extraction reads every table row as a statement with a revised rule: a column header that "
+            "names only an entity type fits every relationship type between those types; a relationship type "
+            "that records something negative, ended, trialled, rejected, former, proposed or alternative is used "
+            "only when the row, its header or the document's own words say so; and when exactly one other type "
+            "joins the row's entity types the row states it, while two or more with no header to choose emit no "
+            "relationship. Replaces the extraction_facts_table_relationships rule when both are on and changes "
+            "the prompt fingerprint. Off: the prompt is unchanged."
+        ),
+    ),
+    Switch(
+        name="extraction_facts_table_reask",
+        purpose="rollout",
+        introduced="2026-11-18",
+        issue=7758,
+        config_keys=("extraction", "facts", "table_reask_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Fact extraction asks once more about a table part whose reply ties under half the rows of its "
+            "tables that can state a fact: tables whose header names a relationship type's source and target "
+            "entity types, or an entity type and one of its attributes. A document whose tables fit in one part "
+            "is checked the same way, with its first call unchanged. At most "
+            "extraction.facts.table_reask_max_per_document re-asks per document and "
+            "extraction.facts.table_reask_max_per_run per pass; the run report counts table_parts_reasked and "
+            "table_reasks_capped. Needs extraction_facts_table_parts. Off: only a part whose rows yield no fact "
+            "is asked again."
         ),
     ),
     Switch(
@@ -6898,7 +6990,8 @@ SWITCHES: tuple[Switch, ...] = (
         config_keys=("features", "ai_settings_redesign"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
+        default_on_since="2026-11-19",
         effect="live",
         category="product",
         editable=True,
@@ -6916,10 +7009,10 @@ SWITCHES: tuple[Switch, ...] = (
             "The area's summary names what Agnes's own work and chat run on. "
             "The list also lets chat use the main provider: **Use the main provider** saves `chat.llm.provider: "
             "main` (chat's Claude calls then go to an Anthropic or Vertex main provider with its key or its "
-            "`ai.vertex` project, after a restart) and **Give chat its own provider** unsets it; saving `main` is "
-            "refused while this switch is off (`chat_main_provider_switch_off`), turning this switch off while "
-            "`chat.llm.provider` is `main`, or while a change of it still waits for a restart, is refused with the "
-            "same code, and with the switch off chat does not start on `main`. "
+            "`ai.vertex` project, from chat's next call) and **Give chat its own provider** unsets it; saving `main` "
+            "is refused while this switch is off (`chat_main_provider_switch_off`), turning this switch off while "
+            "`chat.llm.provider` is `main` is refused with the same code, and with the switch off chat does not "
+            "start on `main`. "
             "`GET /api/admin/server-config/overview` adds `ai_providers`, `ai_chat` and `ai_chat_main`. The forms "
             "save through the same `POST /api/admin/server-config` and key routes as before. Off: the AI and Server "
             "areas as before and the three fields are null. Read on every request."

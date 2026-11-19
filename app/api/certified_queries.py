@@ -29,6 +29,8 @@ from src.semantic import certified_query_checks as checks
 from src.semantic import certified_result as results
 from src.semantic.execution_category import CategorizedHTTPException, execution_failure_category
 from src.semantic.certified_query import CertifiedQueryError
+from src.query_inputs import InputRelation
+from src.query_inputs import input_refusal
 
 router = APIRouter(tags=["certified-queries"], dependencies=[Depends(require_metric_governance)])
 admin_router = APIRouter(
@@ -142,8 +144,8 @@ class CertifiedQueryCheckHealth(BaseModel):
     last_check_at: datetime | None = None
     next_sweep_at: datetime | None = Field(
         default=None,
-        description="Estimate of the next scheduled check sweep; null when no artifact uses the query, "
-        "because an unused query is not checked automatically.",
+        description="Estimate of the next scheduled check sweep; null when no artifact uses the query and it "
+        "has no inputs, because such a query is not checked automatically.",
     )
 
 
@@ -363,9 +365,7 @@ def _detail(query: dict[str, Any], user: Any, reach: _Reach) -> dict[str, Any]:
     body["linked_metric_ids"] = _linked_metric_ids(query["id"], user, reach)
     body["check"] = None
     if cert is not None:
-        body["check"] = checks.evaluate_health(
-            query, cert, repo.get_check(cert["id"]), datetime.now(UTC)
-        ).as_dict()
+        body["check"] = checks.evaluate_health(query, cert, repo.get_check(cert["id"]), datetime.now(UTC)).as_dict()
         body["check"]["next_sweep_at"] = checks.next_scheduled_sweep(query["id"], datetime.now(UTC))
     if cert is not None and can_see_reference(user, cert):
         body["reference"] = {
@@ -456,14 +456,31 @@ def _detail_text(detail: Any) -> str:
     return str(detail)[:500]
 
 
-def _run_as_owner(owner: dict[str, Any], sql: str) -> results.Tabular:
+def _fetch_inputs_as_owner(
+    query: dict[str, Any], specs: list[binder.ParamSpec], values: dict[str, Any], owner: dict[str, Any]
+) -> query_inputs.FetchedInputs:
+    try:
+        return query_inputs.fetch(query, specs, values, owner, query_inputs.RUN_CERTIFY)
+    except CertifiedQueryError as exc:
+        raise _invalid(exc) from None
+
+
+def _run_as_owner(owner: dict[str, Any], sql: str, inputs: dict[str, InputRelation] | None = None) -> results.Tabular:
     from app.api.query import run_catalog_query
 
     try:
         outcome = run_catalog_query(
-            sql, user=owner, max_rows=results.MAX_ROWS, timeout_s=EXECUTION_TIMEOUT_S, shared_identity=False
+            sql,
+            user=owner,
+            max_rows=results.MAX_ROWS,
+            timeout_s=EXECUTION_TIMEOUT_S,
+            shared_identity=False,
+            inputs=inputs,
         )
     except HTTPException as exc:
+        refused = input_refusal(exc.detail)
+        if refused is not None:
+            raise _coded(422, refused["error"], _detail_text(refused), input=refused.get("input")) from None
         raise _execution_failed(_detail_text(exc.detail), getattr(exc, "failure_category", None)) from None
     except Exception as exc:  # noqa: BLE001
         raise _execution_failed(_detail_text(str(exc)), execution_failure_category(exc)) from None
@@ -715,17 +732,15 @@ def certify_certified_query(
     `expected_result` under `tolerance`. A mismatch answers 422 `reference_mismatch` with a
     bounded diff, a run that fails answers 422 `reference_execution_failed`, and 409
     `definition_changed` means the definition or the owner moved since the review.
+    A query with inputs first calls each input's tool as the owner, with the owner's own
+    sign-in; an input that fails or returns only part of its rows answers 422 with an
+    `input_*` code, the `input` name, `fetch_kind` and `fetch_reason`.
     """
     reach = _Reach(user, conn)
     query = _load_managed(query_id, user, reach)
-    if query.get("inputs"):
-        if not query_inputs.enabled():
-            raise _inputs_disabled()
-        raise _coded(
-            422,
-            "inputs_not_executable",
-            "inputs cannot be executed yet, so a certified query with inputs cannot be certified",
-        )
+    has_inputs = bool(query.get("inputs"))
+    if has_inputs and not query_inputs.enabled():
+        raise _inputs_disabled()
     owner_id = query.get("owner_user_id")
     if owner_id is None:
         raise _coded(409, "owner_required", "an admin must assign an owner to the query before it is certified")
@@ -742,7 +757,8 @@ def certify_certified_query(
     try:
         specs = binder.normalize_parameters(query["parameters"])
         template = binder.parse_template(query["sql"])
-        bound = binder.bind(query["sql"], specs, body.reference_params)
+        input_bindings = query_inputs.bound_names(query.get("inputs"), specs)
+        bound = binder.bind(query["sql"], specs, body.reference_params, input_bindings)
         expected = results.normalize_expected(body.expected_result)
         tolerance = results.parse_tolerance(body.tolerance)
         results.require_order_for_tolerance(expected, tolerance, template.ordered)
@@ -750,12 +766,14 @@ def certify_certified_query(
         raise _invalid(exc) from None
     from src.artifacts.queries import InvalidQueries, validate_manifest
 
+    catalog = query_inputs.InputSkippingCatalog(reach.catalog, query_inputs.names(query.get("inputs")))
     try:
-        validate_manifest([{"name": "certified_query", "sql": bound.sql}], remote_allowed=False, catalog=reach.catalog)
+        validate_manifest([{"name": "certified_query", "sql": bound.sql}], remote_allowed=False, catalog=catalog)
     except InvalidQueries as exc:
         findings = getattr(exc, "findings", None) or []
         raise _coded(422, "invalid_sql", str(findings[0]["error"] if findings else exc)[:500]) from None
-    actual = _run_as_owner(owner, bound.sql)
+    fetched = _fetch_inputs_as_owner(query, specs, bound.values, owner) if has_inputs else None
+    actual = _run_as_owner(owner, bound.sql, fetched.relations if fetched is not None else None)
     try:
         comparison = results.compare(expected, actual, ordered=template.ordered, tolerance=tolerance)
     except CertifiedQueryError as exc:

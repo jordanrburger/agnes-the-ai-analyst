@@ -238,6 +238,24 @@ them, while the browser pages still show an admin everything.
   relationship is recorded. A column header that names some other relation,
   such as a competitor, records none. Documents already read get the rule only
   when you read them again.
+- **Revised table row rule** in Instance settings (off by default) replaces
+  the rule above, whether or not it is on. A column header that only names the
+  kind of thing in its column, such as Material, fits every relationship your
+  ontology has between those kinds. A relationship that records something
+  negative, such as a material trialled and not adopted, is recorded only when
+  the row, its header or the document says so. When exactly one other
+  relationship fits, the row records it; when two or more fit and the header
+  doesn't say which, the row records none. Documents already read get the rule
+  only when you read them again.
+- **Ask again about short table replies** in Instance settings (off by default,
+  needs **Read long tables in parts**) reads a table part once more when its
+  reply yields facts from fewer than half of the rows that can state one: rows
+  of a table whose header names two kinds of thing your ontology relates, or a
+  kind of thing and one of its attributes. A table short enough to read whole
+  counts as one table part, and its first read is unchanged. **Table re-asks per
+  document** (2 by default) and **Table re-asks per pass** (200 by default) cap
+  how many are made, and the run's report counts table parts asked again and
+  re-asks skipped by the cap.
 - **Coverage manifest** in Instance settings (off by default) records, for each
   document extraction reads, what it said that no kept fact holds: table rows
   no fact ties, and amounts, ids and person names no fact holds. It stores

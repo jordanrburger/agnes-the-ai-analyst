@@ -135,12 +135,21 @@ def secret_status(chat_config: Any) -> dict:
         "provider": provider,
         "llm_provider": llm_provider,
         "follows_main": follows_main,
+        "gateway_provider": _gateway_provider(llm_provider),
         "runs_without_claude": runs_without_claude,
         "secrets": secrets,
         "missing": missing,
         "ready": enabled and not missing,
         "unmetered_caps": unmetered,
     }
+
+
+def _gateway_provider(llm_provider: str) -> str | None:
+    from app.chat.llm_gateway import PROVIDER, configured_provider, saved_provider
+
+    if llm_provider != PROVIDER and saved_provider() != PROVIDER:
+        return None
+    return configured_provider() or None
 
 
 def _provider_keys_set() -> bool:

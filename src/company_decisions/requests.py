@@ -28,6 +28,7 @@ from src.repositories.decision_requests_pg import (
 )
 
 MAX_READINGS = 5
+PASS_REASON_MAX = 280
 OUTCOME_CREATED = "created"
 OUTCOME_VOTED = "voted"
 OUTCOME_ALREADY_VOTED = "already_voted"
@@ -95,7 +96,7 @@ def can_see(caller: Caller, request: dict[str, Any], voters: set[str] | None = N
 
 
 def redacted(request: dict[str, Any]) -> dict[str, Any]:
-    return {**request, "context": None, "readings": [], "origin_ref": None}
+    return {**request, "context": None, "readings": [], "origin_ref": None, "passed_by": None}
 
 
 def can_decide(caller: Caller, request: dict[str, Any]) -> bool:
@@ -141,8 +142,15 @@ def list_requests(
         reach_domain_ids=frozenset() if caller.audience is None else caller.audience.domain_ids,
         reach_domainless=caller.audience is not None and not caller.audience.restricted,
         requester_unrestricted=caller.person_credential,
+        passed_first=_owners_on(),
     )
     return rows[:limit], len(rows) > limit
+
+
+def _owners_on() -> bool:
+    from src.corporate_memory.question_routing import owners_on
+
+    return owners_on()
 
 
 def _check_rate(person: str) -> None:
@@ -219,6 +227,45 @@ def file_request(caller: Caller, payload: dict[str, Any]) -> tuple[dict[str, Any
         request_notify.routed(filed, owners_for(filed["domain_id"]).user_ids, caller.person_id)
         return filed, OUTCOME_CREATED
     return filed, OUTCOME_VOTED if voted else OUTCOME_ALREADY_VOTED
+
+
+def pass_question_on(caller: Caller, question_id: str, domain_id: str, reason: str) -> tuple[dict[str, Any], str]:
+    from src.corporate_memory.open_questions import OpenQuestionError, find_open_question
+
+    if caller.person_id is None or not caller.person_credential:
+        raise DecisionError("person_required", 403)
+    text = " ".join(str(reason or "").split())
+    if not text:
+        raise DecisionError("reason_required", 422)
+    if len(text) > PASS_REASON_MAX:
+        raise DecisionError("reason_too_long", 422)
+    try:
+        question = find_open_question(question_id)
+    except OpenQuestionError as exc:
+        raise DecisionError(exc.code, exc.status) from exc
+    row: dict[str, Any] = {
+        "id": new_request_id(),
+        "question": question.subject[:500],
+        "question_key": question.question_key,
+        "context": text,
+        "readings": [],
+        "domain_id": _domain(domain_id),
+        "origin": ORIGIN_OPEN_QUESTION,
+        "origin_ref": question.question_id,
+        "requested_by": caller.person_id,
+        "requested_via": caller.via,
+    }
+    repo = decision_requests_repo()
+    existing = repo.find_open_for_key(question.question_key)
+    if existing is not None and existing["domain_id"] not in (None, domain_id):
+        raise DecisionError("request_routed_elsewhere", 409)
+    filed, created, voted = _state(repo.file_open, row)
+    passed, moved = _state(repo.hand_off, filed["id"], domain_id=domain_id, user_id=caller.person_id, reason=text)
+    if created or moved:
+        request_notify.routed(passed, owners_for(passed["domain_id"]).user_ids, caller.person_id)
+    if created:
+        return passed, OUTCOME_CREATED
+    return passed, OUTCOME_VOTED if voted else OUTCOME_ALREADY_VOTED
 
 
 def confirm_request(caller: Caller, request_id: str) -> tuple[dict[str, Any], str]:

@@ -266,7 +266,9 @@ A person's page, reached from [People](/admin/users), lists their groups,
 their effective access and their access tokens, so you can offboard someone
 from one place. The same page lets you correct the person's display name.
 Accounts are deactivated from [People](/admin/users). To review personal
-access tokens across the whole instance, open [Tokens](/admin/tokens).
+access tokens across the whole instance, open [Tokens](/admin/tokens): its
+counts cover every token, the list shows the newest first and loads older
+ones as you scroll, and searching by owner email finds any of them.
 Memberships synced from your directory are removed at the source, as
 described above. With super admin mode on, a super admin, or anyone who holds
 Transcript access or Audit log access, can be reset, deleted, deactivated or

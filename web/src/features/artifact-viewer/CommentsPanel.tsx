@@ -1,18 +1,10 @@
-import {
-  Button,
-  DropdownMenu,
-  FormGroup,
-  Label,
-  Select,
-  TextInput,
-  Textarea,
-} from '@keboola/design'
-import { ChevronDown, MessageSquare } from '@keboola/design/icons'
+import { Button, FormGroup, Label, Select, TextInput, Textarea } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouteContext } from '@tanstack/react-router'
 import {
   useEffect,
   useId,
+  useMemo,
   useState,
   type Dispatch,
   type ReactNode,
@@ -25,12 +17,14 @@ import {
   ConfirmAction,
   copyText,
   DialogShell,
+  type Facet,
+  type FacetSelection,
   Note,
   type OverflowMenuItem,
+  PanelFilter,
   StateView,
   relativeAgo,
 } from '../../patterns'
-import { SectionEmpty } from '../../patterns/SectionEmpty'
 import { toast } from '../../patterns/toast'
 import { VIEWER_KEYS } from './api'
 import { reviewHref } from './arrival'
@@ -42,6 +36,8 @@ import { CommentText } from '../artifact-detail/CommentText'
 type Thread = components['schemas']['ArtifactCommentThread']
 type Comments = components['schemas']['ArtifactCommentsResponse']
 type Filter = 'open' | 'addressed' | 'dismissed' | 'all'
+type Status = Exclude<Filter, 'all'>
+type Order = 'newest' | 'oldest'
 
 export interface Passage {
   exact: string
@@ -49,12 +45,71 @@ export interface Passage {
   suffix: string
 }
 
-const FILTERS: Filter[] = ['open', 'addressed', 'dismissed', 'all']
-const FILTER_WORDS: Record<Filter, string> = {
+const STATUSES: Status[] = ['open', 'addressed', 'dismissed']
+const STATUS_WORDS: Record<Status, string> = {
   open: 'Open',
   addressed: 'Resolved',
   dismissed: 'Dismissed',
-  all: 'All comments',
+}
+const ORDERS = [
+  { value: 'newest', label: 'Newest first' },
+  { value: 'oldest', label: 'Oldest first' },
+] as const
+const OPEN_ONLY: FacetSelection = { status: ['open'] }
+
+function threadStatus(t: Thread): Status {
+  return t.status === 'addressed' || t.status === 'dismissed' ? t.status : 'open'
+}
+
+const STATUS_FACETS: Facet<Thread>[] = [
+  {
+    key: 'status',
+    label: 'Status',
+    single: true,
+    options: STATUSES,
+    order: STATUSES,
+    values: (t) => [threadStatus(t)],
+    display: (v) => STATUS_WORDS[v as Status] ?? v,
+  },
+]
+
+type Person = { author_name?: string | null; author_user_id?: string | null }
+
+function personName(p: Person): string {
+  return (p.author_name ?? '').trim() || 'A reader'
+}
+
+function personKey(p: Person): string {
+  return p.author_user_id ? `u:${p.author_user_id}` : `n:${personName(p)}`
+}
+
+function participants(t: Thread): string[] {
+  return [...new Set([t, ...(t.replies ?? [])].map(personKey))]
+}
+
+function peopleNames(threads: Thread[]): Map<string, string> {
+  const names = new Map<string, string>()
+  for (const t of threads)
+    for (const p of [t, ...(t.replies ?? [])]) names.set(personKey(p), personName(p))
+  return names
+}
+
+function facetsFor(threads: Thread[]): Facet<Thread>[] {
+  const names = peopleNames(threads)
+  return [
+    ...STATUS_FACETS,
+    {
+      key: 'people',
+      label: 'People',
+      multi: true,
+      values: participants,
+      display: (v) => names.get(v) ?? v,
+    },
+  ]
+}
+
+function samePassage(a: Passage | null, b: Passage | null): boolean {
+  return !!a && !!b && a.exact === b.exact && a.prefix === b.prefix && a.suffix === b.suffix
 }
 
 export function commentsApi(api: ApiClient, id: string) {
@@ -155,16 +210,39 @@ function useComposerImages(
 type Pending = { thread: Thread; kind: 'dismiss' | 'withdraw' | 'address' | 'delete' } | null
 
 export function useComments(ctx: CommentsContext) {
-  const [filter, setFilter] = useState<Filter>('open')
+  const [selection, setSelection] = useState<FacetSelection>(OPEN_ONLY)
+  const [order, setOrder] = useState<Order>('newest')
+  const [draft, setDraft] = useState('')
+  const [title, setTitle] = useState('')
+  const [offer, setOffer] = useState<Passage | null>(null)
   const client = commentsApi(ctx.api, ctx.id)
   const queryClient = useQueryClient()
   const allPages = Object.keys(ctx.pages ?? {}).length > 0
   const query = useQuery({
-    queryKey: [...VIEWER_KEYS.threads(ctx.id), 'panel', filter, allPages],
-    queryFn: () => client.list(filter, allPages),
+    queryKey: [...VIEWER_KEYS.threads(ctx.id), 'panel', 'all', allPages],
+    queryFn: () => client.list('all', allPages),
     enabled: !!ctx.id,
   })
   const counts = query.data?.counts
+  const threads = useMemo(() => query.data?.data ?? [], [query.data])
+  const visible = useMemo(() => {
+    const statuses = selection.status ?? []
+    const people = selection.people ?? []
+    const rows = threads.filter(
+      (t) =>
+        (statuses.length === 0 || statuses.includes(threadStatus(t))) &&
+        (people.length === 0 || participants(t).some((n) => people.includes(n))),
+    )
+    const at = (t: Thread) => (t.created_at ? Date.parse(String(t.created_at)) || 0 : 0)
+    return [...rows].sort((a, b) => (order === 'newest' ? at(b) - at(a) : at(a) - at(b)))
+  }, [threads, selection, order])
+  const statusPick = selection.status?.length === 1 ? (selection.status[0] as Status) : null
+  const filter: Filter = statusPick ?? 'all'
+  const showOpen = () =>
+    setSelection((now) =>
+      now.status?.length && !now.status.includes('open') ? { ...now, status: ['open'] } : now,
+    )
+  const showAll = () => setSelection({})
   const refresh = () => queryClient.invalidateQueries({ queryKey: VIEWER_KEYS.threads(ctx.id) })
   const status = useMutation({
     mutationFn: (v: { thread: Thread; body: Record<string, unknown>; done: string }) =>
@@ -193,11 +271,31 @@ export function useComments(ctx: CommentsContext) {
   const [pending, setPending] = useState<Pending>(null)
   const [active, setActive] = useState<string | null>(null)
   const [passage, setPassage] = useState<Passage | null>(null)
+  const select = (next: Passage) => {
+    if (!draft.trim() && !title.trim()) {
+      setPassage(next)
+      setOffer(null)
+    } else setOffer(samePassage(next, passage) ? null : next)
+  }
   return {
     passage,
     setPassage,
+    select,
+    offer,
+    setOffer,
+    draft,
+    setDraft,
+    title,
+    setTitle,
     filter,
-    setFilter,
+    selection,
+    setSelection,
+    order,
+    setOrder,
+    showOpen,
+    showAll,
+    threads,
+    visible,
     query,
     counts,
     status,
@@ -213,38 +311,44 @@ export function useComments(ctx: CommentsContext) {
 
 export type CommentsState = ReturnType<typeof useComments>
 
-export function CommentsBody({ ctx, state }: { ctx: CommentsContext; state: CommentsState }) {
-  const { query, counts, filter, setFilter, remove } = state
+export function CommentsBody({
+  ctx,
+  state,
+  composer,
+}: {
+  ctx: CommentsContext
+  state: CommentsState
+  composer?: ReactNode
+}) {
+  const { query, filter, remove, threads, visible, selection } = state
   const data = query.data
   const scopeOwn = data?.scope === 'own'
+  const facets = useMemo(() => facetsFor(threads), [threads])
+  const ownNote = scopeOwn ? ' You see only your own comments; editors see all of them.' : ''
+  const openOnly =
+    filter === 'open' && !(selection.people ?? []).length && (selection.status ?? []).length === 1
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">
-      {(filter !== 'open' || (counts?.addressed ?? 0) + (counts?.dismissed ?? 0) > 0) && (
-        <div className="tw:flex tw:justify-end">
-          <DropdownMenu>
-            <DropdownMenu.Trigger asChild>
-              <Button
-                type="button"
-                variant="invisible"
-                size="small"
-                aria-label={filter === 'all' ? 'All comments' : `${FILTER_WORDS[filter]} comments`}
-              >
-                {FILTER_WORDS[filter]}
-                <ChevronDown aria-hidden size={14} />
-              </Button>
-            </DropdownMenu.Trigger>
-            <DropdownMenu.Content align="end">
-              <DropdownMenu.RadioGroup value={filter} onValueChange={(v) => setFilter(v as Filter)}>
-                {FILTERS.map((f) => (
-                  <DropdownMenu.RadioItem key={f} value={f}>
-                    {FILTER_WORDS[f]}
-                    {f !== 'all' && counts ? ` · ${counts[f] ?? 0}` : ''}
-                  </DropdownMenu.RadioItem>
-                ))}
-              </DropdownMenu.RadioGroup>
-            </DropdownMenu.Content>
-          </DropdownMenu>
-        </div>
+      {composer}
+      {threads.length > 0 && (
+        <PanelFilter
+          filter={{
+            label: 'Filter comments',
+            facets,
+            rows: threads,
+            selection,
+            onChange: state.setSelection,
+          }}
+          display={{
+            ordering: {
+              items: ORDERS,
+              value: state.order,
+              onChange: (next) => state.setOrder(next === 'oldest' ? 'oldest' : 'newest'),
+            },
+            changed: state.order !== 'newest',
+            onReset: () => state.setOrder('newest'),
+          }}
+        />
       )}
       {query.isPending ? (
         <StateView state="loading" message="Loading comments…" />
@@ -258,21 +362,26 @@ export function CommentsBody({ ctx, state }: { ctx: CommentsContext; state: Comm
             </Button>
           }
         />
-      ) : data && data.data.length === 0 ? (
-        <SectionEmpty
-          icon={<MessageSquare />}
-          title={filter === 'open' ? 'No open comments' : 'No comments here'}
-        >
-          {[
-            filter === 'open' && data.may_comment ? (ctx.emptyHint ?? commentHint()) : null,
-            scopeOwn ? 'You see only your own comments; editors see all of them.' : null,
-          ]
-            .filter(Boolean)
-            .join(' ') || null}
-        </SectionEmpty>
+      ) : threads.length === 0 ? (
+        <StateView
+          state="empty"
+          title="No comments yet"
+          message={`${data?.may_comment ? (ctx.emptyHint ?? commentHint()) : ''}${ownNote}`}
+        />
+      ) : visible.length === 0 ? (
+        <StateView
+          state="empty"
+          title={openOnly ? 'No open comments' : 'No comments match these filters'}
+          message={ownNote.trim() || undefined}
+          action={
+            <Button variant="secondary" size="small" onClick={state.showAll}>
+              {openOnly ? 'Show all comments' : 'Clear filters'}
+            </Button>
+          }
+        />
       ) : (
         <div className="tw:flex tw:flex-col tw:gap-2">
-          {data?.data.map((t) => (
+          {visible.map((t) => (
             <CommentRow key={t.id} t={t} ctx={ctx} state={state} />
           ))}
         </div>
@@ -329,8 +438,8 @@ function statusText(t: Thread): string | null {
 
 export function commentHint(touch = isTouchScreen()): string {
   return touch
-    ? 'Long-press text in the page to comment on it, or write a comment below.'
-    : 'Select text in the page to comment on it, or write a comment below.'
+    ? 'Long-press text in the page to comment on it, or write a comment above.'
+    : 'Select text in the page to comment on it, or write a comment above.'
 }
 
 function isTouchScreen(): boolean {
@@ -505,7 +614,7 @@ function CommentRow({ t, ctx, state }: { t: Thread; ctx: CommentsContext; state:
     })
   const isActive = state.active === t.id
   const subPage = t.page_id ? (ctx.pages?.[t.page_id] ?? null) : null
-  const mayReply = open && state.query.data?.may_comment !== false
+  const mayReply = state.query.data?.may_comment !== false
   return (
     <CommentThread
       author={{ name: t.author_name || 'A reader' }}
@@ -652,8 +761,10 @@ export function CommentComposer({
 }) {
   const titleId = useId()
   const bodyId = useId()
-  const [title, setTitle] = useState('')
-  const [body, setBody] = useState('')
+  const title = state.title
+  const setTitle = state.setTitle
+  const body = state.draft
+  const setBody = state.setDraft
   const withImages = imagesEnabled && !!artifactId
   const [open, setOpen] = useState(false)
   const passage = state.passage
@@ -681,7 +792,8 @@ export function CommentComposer({
       setBody('')
       setOpen(false)
       state.setPassage(null)
-      state.setFilter('open')
+      state.setOffer(null)
+      state.showOpen()
       void state.refresh()
     },
   })
@@ -715,6 +827,25 @@ export function CommentComposer({
           </Button>
         </div>
       )}
+      {state.offer && (
+        <Note
+          tone="neutral"
+          actions={[
+            {
+              label: 'Move it there',
+              onClick: () => {
+                state.setPassage(state.offer)
+                state.setOffer(null)
+              },
+            },
+          ]}
+          onDismiss={() => state.setOffer(null)}
+        >
+          {passage
+            ? 'You selected other text. Your comment stays on the passage above.'
+            : 'You selected text. Your comment stays on the whole page.'}
+        </Note>
+      )}
       {expanded && !passage && (
         <FormGroup state={server.at('title') ? 'error' : 'default'}>
           <Label htmlFor={titleId}>Title (optional)</Label>
@@ -732,7 +863,7 @@ export function CommentComposer({
           id={bodyId}
           key={passage ? passage.exact : 'page'}
           autoFocus={passage !== null}
-          minRows={expanded ? 3 : 1}
+          minRows={expanded ? 3 : 2}
           value={body}
           placeholder={passage ? 'Comment on this passage…' : `${whole}…`}
           onFocus={() => setOpen(true)}
@@ -761,15 +892,15 @@ export function CommentComposer({
         )}
       </FormGroup>
       {server.rest && <Note tone="danger">{server.rest}</Note>}
-      {expanded && (
-        <div className="tw:flex tw:justify-end tw:gap-2">
-          {withImages && (
-            <AddImageButton
-              size="small"
-              disabledReason={post.isPending ? 'Posting the comment.' : undefined}
-              onFiles={images.add}
-            />
-          )}
+      <div className="tw:flex tw:justify-end tw:gap-2">
+        {withImages && (
+          <AddImageButton
+            size="small"
+            disabledReason={post.isPending ? 'Posting the comment.' : undefined}
+            onFiles={images.add}
+          />
+        )}
+        {expanded && (
           <Button
             variant="invisible"
             size="small"
@@ -779,23 +910,24 @@ export function CommentComposer({
               setTitle('')
               setBody('')
               state.setPassage(null)
+              state.setOffer(null)
               post.reset()
             }}
           >
             Cancel
           </Button>
-          <Button
-            size="small"
-            disabled={post.isPending}
-            disabledReason={
-              images.uploading ? UPLOAD_WAIT : body.trim() ? undefined : 'Write a comment first.'
-            }
-            onClick={submit}
-          >
-            {post.isPending ? 'Posting…' : 'Post'}
-          </Button>
-        </div>
-      )}
+        )}
+        <Button
+          size="small"
+          disabled={post.isPending}
+          disabledReason={
+            images.uploading ? UPLOAD_WAIT : body.trim() ? undefined : 'Write a comment first.'
+          }
+          onClick={submit}
+        >
+          {post.isPending ? 'Posting…' : 'Post'}
+        </Button>
+      </div>
     </div>
   )
 }

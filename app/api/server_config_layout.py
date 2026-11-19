@@ -375,7 +375,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "The AI platform chat sends its model calls to. A gateway is one your organization runs, such as a "
         "LiteLLM proxy; nothing then goes to the AI company directly. Choosing a gateway your instance does not use "
-        "yet asks you to confirm it as a new subprocessor. Applies after a restart.",
+        "yet asks you to confirm it as a new subprocessor. Applies from the next message.",
         "control": "radio",
         "option_labels": {
             "anthropic": ["Anthropic", "The Anthropic API, with the chat key"],
@@ -392,6 +392,16 @@ FIELDS: dict[str, _Field] = {
         "help": "The address chat sends its model calls to when they go to your LLM gateway, the part before "
         "/v1/messages, for example https://llm-gateway.example.com. Whoever runs the server must allow its host. "
         "Add the gateway's key on the Chat key card.",
+        "control": "text",
+    },
+    "chat.llm.gateway.provider": {
+        "label": "LLM gateway provider",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "The name of an AI provider that also speaks the Anthropic format, from the AI providers list. When "
+        "set, chat sends its Claude calls to that provider's Anthropic address with its key, and the gateway address "
+        "above and the chat gateway key are not used.",
         "control": "text",
     },
     "features.chat_llm_gateway_enabled": {
@@ -873,7 +883,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Certified queries",
         "tier": "advanced",
         "help": "Time of day (HH:MM, UTC) when the daily sweep re-runs every certified query an "
-        "artifact uses. Only a daily time is accepted. Moving it later can leave a check "
+        "artifact uses or that has inputs. Only a daily time is accepted. Moving it later can leave a check "
         "overdue until the sweep next runs.",
         "control": "text",
     },
@@ -1723,14 +1733,16 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "Integrations",
         "tier": "advanced",
-        "help": "The most pages one MCP tool fetch may read in a refresh, 1 to 100. Checked when a version is published.",
+        "help": "The most pages one MCP tool fetch, or certified query input, may read in a run, 1 to 100. "
+        "Checked when a version is published or a certified query is saved.",
     },
     "artifacts.limits.max_fetch_rows": {
         "label": "Rows per MCP tool fetch",
         "area": "server",
         "group": "Integrations",
         "tier": "advanced",
-        "help": "The most rows one MCP tool fetch may return, 1 to 1,000,000. A fetch over it fails.",
+        "help": "The most rows one MCP tool fetch or certified query input may return, 1 to 1,000,000. "
+        "A fetch over it fails.",
     },
     "artifacts.limits.max_fetch_bytes": {
         "label": "Largest MCP tool fetch",
@@ -1738,7 +1750,8 @@ FIELDS: dict[str, _Field] = {
         "group": "Integrations",
         "tier": "advanced",
         "unit": "bytes",
-        "help": "The most data one MCP tool fetch may read, 64 KiB to 64 MiB. A fetch over it fails.",
+        "help": "The most data one MCP tool fetch or certified query input may read, 64 KiB to 64 MiB. "
+        "A fetch over it fails.",
     },
     "artifacts.limits.max_fetch_run_bytes": {
         "label": "Largest MCP tool fetches per refresh",
@@ -1746,23 +1759,24 @@ FIELDS: dict[str, _Field] = {
         "group": "Integrations",
         "tier": "advanced",
         "unit": "bytes",
-        "help": "The most data all MCP tool fetches of one reader's refresh may read together, 64 KiB to 256 MiB.",
+        "help": "The most data all MCP tool fetches of one reader's refresh, or all inputs of one certified "
+        "query run, may read together, 64 KiB to 256 MiB.",
     },
     "artifacts.limits.max_fetch_calls_per_day": {
         "label": "MCP tool calls per report per day",
         "area": "server",
         "group": "Integrations",
         "tier": "advanced",
-        "help": "How many MCP tool calls one report's fetches may make per day, every page counted, for all "
-        "readers together.",
+        "help": "How many MCP tool calls one report's fetches, or one certified query's inputs, may make per "
+        "day, every page counted, for all readers together.",
     },
     "artifacts.limits.max_fetch_page_concurrency": {
         "label": "Parallel MCP tool calls per refresh",
         "area": "server",
         "group": "Integrations",
         "tier": "advanced",
-        "help": "The most MCP tool calls one reader's refresh makes at once, across all its fetches and pages, "
-        "1 to 10.",
+        "help": "The most MCP tool calls one reader's refresh, or one certified query run, makes at once, "
+        "across all its fetches and pages, 1 to 10.",
     },
     "artifacts.limits.max_rows_per_query": {
         "label": "Rows per live-data query",
@@ -3190,6 +3204,39 @@ FIELDS: dict[str, _Field] = {
         "ontology relationship yields that relationship, quoting the row.",
         "control": "toggle",
     },
+    "extraction.facts.table_row_edges_enabled": {
+        "label": "Revised table row rule",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "help": "Reads table rows with the revised rule: a negative or not-adopted relationship only when "
+        "the text says so, and the one fitting relationship otherwise.",
+        "control": "toggle",
+    },
+    "extraction.facts.table_reask_enabled": {
+        "label": "Ask again about short table replies",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "help": "Asks once more about a table part whose reply ties under half the rows that can state a fact.",
+        "control": "toggle",
+    },
+    "extraction.facts.table_reask_max_per_document": {
+        "label": "Table re-asks per document",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "unit": "parts",
+        "help": "Most table parts of one document asked again.",
+    },
+    "extraction.facts.table_reask_max_per_run": {
+        "label": "Table re-asks per pass",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "unit": "parts",
+        "help": "Most table parts asked again in one extraction pass.",
+    },
     "extraction.facts.coverage_manifest_enabled": {
         "label": "Coverage manifest",
         "area": "knowledge",
@@ -3468,7 +3515,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Optional pages",
         "tier": "advanced",
         "help": "A certified query may declare read-only MCP tool calls as named inputs its SQL reads. "
-        "They are checked and stored but not run yet. Needs metric governance. Off by default.",
+        "Certifying and the daily check call them as the query owner. Needs metric governance. Off by default.",
         "control": "toggle",
     },
     "features.agnes_features": {
@@ -3980,6 +4027,16 @@ FIELDS: dict[str, _Field] = {
         "help": "Accepts an MCP access token in the web address as well as the "
         "header. Off by default because addresses leak into logs and "
         "browser history.",
+    },
+    "mcp.refresh_reuse_ends_grant": {
+        "label": "Disconnect a tool that reuses an old token",
+        "area": "integrations",
+        "group": "MCP access",
+        "tier": "advanced",
+        "help": "When an AI tool presents a refresh token it already exchanged, more than a minute later, "
+        "disconnect that tool for that person. The attempt is always refused and recorded in the audit "
+        "log. Off by default because tools running several sessions on one sign-in can trip it in "
+        "normal use.",
     },
     "mcp.passthrough_max_chars": {
         "label": "Largest MCP tool result",
@@ -8383,6 +8440,23 @@ FIELDS: dict[str, _Field] = {
         "help": "Ask each open question's metric owner, a person who taught on its topic, its domain's curators or an "
         "admin, in their inbox, with Answer, Not me and Dismiss. Three asks a week at most per person.",
         "control": "toggle",
+    },
+    "corporate_memory_v2.business_owner_routing": {
+        "label": "Route to business owners",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Ask each domain's curators, then its Decision Owners, about open questions; let curators ask the "
+        "Decision Owners to decide a question or proposal; send each owner a digest of what waits on them.",
+        "control": "toggle",
+    },
+    "corporate_memory_v2.owner_digest_days": {
+        "label": "Owner digest every (days)",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "How often each owner gets the digest of what waits on them. Between 1 and 30 days.",
+        "control": "number",
     },
     "corporate_memory_v2.curator_routing": {
         "label": "Route open questions and source gaps to curators",

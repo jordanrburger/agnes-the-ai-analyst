@@ -117,6 +117,7 @@ class TestAuthLogin:
         assert mint_call[0][0] == "/auth/tokens"
         assert mint_call[1]["headers"] == {"Authorization": "Bearer sessionJWT"}
         assert mint_call[1]["json"]["expires_in_days"] == 30
+        assert mint_call[1]["json"]["surface"] == "stack"
 
     def test_login_password_mode_fails_when_no_personal_token_is_minted(self, monkeypatch):
         monkeypatch.setenv("AGNES_SERVER", "https://example.test")

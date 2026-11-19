@@ -116,3 +116,8 @@ cliSupport -> apiInstanceAdmin "Health and doctor" "HTTPS"
 cliSupport -> apiIssues "Issue reports" "HTTPS"
 cliSupport -> apiOnboarding "Notifications and what's new" "HTTPS"
 cliSupport -> localAnalytics "Counts locally present tables" "DuckDB"
+
+cliKnowledge -> apiDirectory "agnes directory person and unit" "HTTPS"
+cliKnowledge -> apiPeople "agnes directory search, units, reporting-lines, job-description and correction; agnes help-records list, decide and record" "HTTPS"
+cliAdminData -> apiDirectory "agnes admin directory import and sources" "HTTPS"
+cliAdminData -> apiPeople "agnes admin directory corrections, decide and orphans" "HTTPS"

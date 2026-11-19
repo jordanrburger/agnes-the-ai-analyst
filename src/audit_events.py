@@ -492,6 +492,14 @@ CATALOG: dict[str, AuditEvent] = {
         "A person cleared a conversation's context with /clear: its sandbox started afresh without the earlier messages.",
     ),
     "chat.session_killed": AuditEvent("chat.session_killed", "mutation", "A chat session was force-killed."),
+    "chat.start.refused": AuditEvent(
+        "chat.start.refused",
+        "system",
+        "Chat's start-up refused to start for lack of a Claude credential, so it starts only after a restart once that changes.",
+    ),
+    "chat.start.allowed": AuditEvent(
+        "chat.start.allowed", "system", "Chat's start-up Claude credential gate let chat through."
+    ),
     "chat.session_segment_renewed": AuditEvent(
         "chat.session_segment_renewed",
         "mutation",
@@ -2989,6 +2997,12 @@ CATALOG: dict[str, AuditEvent] = {
     "mcp_oauth.consent_decision": AuditEvent(
         "mcp_oauth.consent_decision", "auth", "A user approved or denied an MCP OAuth client's consent request."
     ),
+    "mcp_oauth.refresh_reuse": AuditEvent(
+        "mcp_oauth.refresh_reuse",
+        "auth",
+        "An MCP OAuth client presented a refresh token it had already exchanged; grant_ended says whether "
+        "its grant was ended.",
+    ),
     "auth.magic_link_sent": AuditEvent("auth.magic_link_sent", "auth", "A sign-in magic link was minted and mailed."),
     "password_reset_requested": AuditEvent("password_reset_requested", "auth", "A password-reset link was requested."),
     "logout": AuditEvent("logout", "auth", "A user signed out."),
@@ -3390,6 +3404,17 @@ CATALOG: dict[str, AuditEvent] = {
         "memory.question_ask_passed",
         "mutation",
         "A person said they were not the one to answer an open knowledge question they were asked.",
+    ),
+    "memory.question_ask_passed_to_owners": AuditEvent(
+        "memory.question_ask_passed_to_owners",
+        "mutation",
+        "A curator asked the Decision Owners of an open knowledge question's domain to decide it, as a Decision "
+        "Request.",
+    ),
+    "memory.proposal_passed_to_owners": AuditEvent(
+        "memory.proposal_passed_to_owners",
+        "mutation",
+        "A curator asked the Decision Owners of a memory proposal's domains to decide it.",
     ),
     "memory.question_ask_dismissed": AuditEvent(
         "memory.question_ask_dismissed",
