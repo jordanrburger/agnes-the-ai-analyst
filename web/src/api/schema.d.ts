@@ -137423,6 +137423,7 @@ export interface operations {
             query?: {
                 limit?: number;
                 offset?: number;
+                user_id?: string | null;
             };
             header?: {
                 authorization?: string | null;
