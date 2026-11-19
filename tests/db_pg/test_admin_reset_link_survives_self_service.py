@@ -51,4 +51,4 @@ def test_anonymous_reset_request_leaves_the_admin_link_valid_and_either_link_ret
     client.cookies.clear()
     stale = _confirm(client, "target@example.com", self_service_token, "self-service-password-1")
     assert stale.status_code == 400, stale.text
-    assert "Invalid or expired reset link." in stale.text
+    assert "access_token" not in stale.cookies
