@@ -7,6 +7,7 @@ import { SealedBlock, type BlockComponents } from './SealedBlock'
 import { useStreamSealing } from './streamSealing'
 import { stripTrailerFences } from './trailerFences'
 import { fenceRawSvg } from './rawSvgFence'
+import { repairIconTokens } from './iconTokens'
 
 const HELD_FENCES = [...DIAGRAM_LANGUAGES, 'svg', 'sources', 'next_actions', 'run_report']
 
@@ -25,7 +26,7 @@ export const AnswerMarkdown = ({
   const caretMoment = next && streaming ? 'writing' : undefined
   const sealing = useStreamSealing()
   const { sealed, tail } = useMemo(() => {
-    const stripped = stripTrailerFences(text)
+    const stripped = repairIconTokens(stripTrailerFences(text))
     const answer = rawSvg ? fenceRawSvg(stripped) : stripped
     return sealing ? splitSealedBlocks(answer) : { sealed: [], tail: answer }
   }, [text, sealing, rawSvg])
