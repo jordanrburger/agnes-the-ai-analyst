@@ -30,14 +30,13 @@ import time
 import uuid
 import zipfile
 from collections.abc import Iterable, Iterator
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import quote
 
 import anyio
-import anyio.from_thread
 import duckdb
 from fastapi import (
     APIRouter,
@@ -950,28 +949,13 @@ async def _hold_entity_write_lock(entity_id: str):
     ``version_history``. Outside this section the request can hit the
     DB freely.
     """
-    lock = await _entity_write_lock(entity_id)
-    async with lock:
-        yield
-
-
-async def _entity_write_lock(entity_id: str) -> asyncio.Lock:
     async with _entity_write_locks_guard:
         lock = _entity_write_locks.get(entity_id)
         if lock is None:
             lock = asyncio.Lock()
             _entity_write_locks[entity_id] = lock
-    return lock
-
-
-@contextmanager
-def _hold_entity_write_lock_from_thread(entity_id: str) -> Iterator[None]:
-    lock = anyio.from_thread.run(_entity_write_lock, entity_id)
-    anyio.from_thread.run(lock.acquire)
-    try:
+    async with lock:
         yield
-    finally:
-        anyio.from_thread.run_sync(lock.release)
 
 
 def _find_reusable_approved_verdict(
@@ -5192,6 +5176,16 @@ async def set_entity_publisher(
     re-synced from the identity provider, so a derived value would silently
     reclassify already-published skills when an author changes groups.
     """
+    async with _hold_entity_write_lock(entity_id):
+        return _set_entity_publisher_locked(entity_id, payload, user, conn)
+
+
+def _set_entity_publisher_locked(
+    entity_id: str,
+    payload: PublisherUpdateRequest,
+    user: dict,
+    conn: duckdb.DuckDBPyConnection,
+) -> StoreEntityResponse:
     repo = store_entities_repo()
     entity = repo.get(entity_id)
     if not entity:
@@ -6271,98 +6265,96 @@ async def import_bundle(
         raise HTTPException(status_code=400, detail="invalid_mode")
 
     async with _bundle_import_lock:
-        return await run_in_threadpool(_import_bundle_locked, file, mode, user, conn)
+        extract_root = Path(tempfile.mkdtemp(prefix="agnes_store_import_"))
+        try:
+            entries = await run_in_threadpool(_extract_import_bundle, file, extract_root)
+
+            imported = replaced = skipped = stubs = 0
+            errors: list[dict] = []
+            for entry in entries:
+                if not isinstance(entry, dict) or not entry.get("entity_id"):
+                    errors.append({"entry": entry, "error": "entry_missing_id"})
+                    continue
+                try:
+                    async with _hold_entity_write_lock(str(entry["entity_id"])):
+                        outcome, sc = await run_in_threadpool(
+                            _import_one_entry,
+                            conn,
+                            entry,
+                            extract_root,
+                            mode=mode,
+                            actor_user_id=user["id"],
+                        )
+                except HTTPException:
+                    raise
+                except Exception as exc:
+                    errors.append({"entity_id": entry.get("entity_id"), "error": str(exc)})
+                    continue
+                stubs += sc
+                if outcome == "imported":
+                    imported += 1
+                elif outcome == "replaced":
+                    replaced += 1
+                elif outcome == "skipped":
+                    skipped += 1
+
+            await run_in_threadpool(
+                _audit,
+                conn,
+                user["id"],
+                "store.bundle.import",
+                "bundle",
+                {
+                    "mode": mode,
+                    "imported": imported,
+                    "replaced": replaced,
+                    "skipped": skipped,
+                    "stub_users_created": stubs,
+                    "errors": len(errors),
+                },
+            )
+            _invalidate_etag()
+            return ImportBundleResponse(
+                imported=imported,
+                replaced=replaced,
+                skipped=skipped,
+                stub_users_created=stubs,
+                errors=errors,
+            )
+        finally:
+            await _remove_trees_off_loop(extract_root)
 
 
 _bundle_import_lock = asyncio.Lock()
 
 
-def _import_bundle_locked(
-    file: UploadFile,
-    mode: str,
-    user: dict,
-    conn: duckdb.DuckDBPyConnection,
-) -> ImportBundleResponse:
+def _extract_import_bundle(file: UploadFile, extract_root: Path) -> list:
     tmp, _ = _copy_upload_to_temp(file, MAX_ZIP_SIZE * 4, suffix=".zip")
     tmp.close()
-    extract_root = Path(tempfile.mkdtemp(prefix="agnes_store_import_"))
     try:
-        try:
-            with zipfile.ZipFile(tmp.name, "r") as zf:
-                _safe_zip_extract(zf, extract_root)
-        except zipfile.BadZipFile:
-            raise HTTPException(status_code=422, detail="zip_invalid")
-        finally:
-            Path(tmp.name).unlink(missing_ok=True)
-
-        manifest_path = extract_root / "manifest.json"
-        if not manifest_path.is_file():
-            raise HTTPException(status_code=422, detail="manifest_missing")
-        try:
-            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            raise HTTPException(status_code=422, detail="manifest_invalid")
-        if not isinstance(manifest, dict) or manifest.get("format") != BUNDLE_FORMAT_VERSION:
-            raise HTTPException(
-                status_code=422,
-                detail=f"manifest_unsupported_format (expected {BUNDLE_FORMAT_VERSION})",
-            )
-        entries = manifest.get("entries") or []
-        if not isinstance(entries, list):
-            raise HTTPException(status_code=422, detail="manifest_entries_invalid")
-
-        imported = replaced = skipped = stubs = 0
-        errors: list[dict] = []
-        for entry in entries:
-            if not isinstance(entry, dict) or not entry.get("entity_id"):
-                errors.append({"entry": entry, "error": "entry_missing_id"})
-                continue
-            try:
-                with _hold_entity_write_lock_from_thread(str(entry["entity_id"])):
-                    outcome, sc = _import_one_entry(
-                        conn,
-                        entry,
-                        extract_root,
-                        mode=mode,
-                        actor_user_id=user["id"],
-                    )
-            except HTTPException:
-                raise
-            except Exception as exc:
-                errors.append({"entity_id": entry.get("entity_id"), "error": str(exc)})
-                continue
-            stubs += sc
-            if outcome == "imported":
-                imported += 1
-            elif outcome == "replaced":
-                replaced += 1
-            elif outcome == "skipped":
-                skipped += 1
-
-        _audit(
-            conn,
-            user["id"],
-            "store.bundle.import",
-            "bundle",
-            {
-                "mode": mode,
-                "imported": imported,
-                "replaced": replaced,
-                "skipped": skipped,
-                "stub_users_created": stubs,
-                "errors": len(errors),
-            },
-        )
-        _invalidate_etag()
-        return ImportBundleResponse(
-            imported=imported,
-            replaced=replaced,
-            skipped=skipped,
-            stub_users_created=stubs,
-            errors=errors,
-        )
+        with zipfile.ZipFile(tmp.name, "r") as zf:
+            _safe_zip_extract(zf, extract_root)
+    except zipfile.BadZipFile:
+        raise HTTPException(status_code=422, detail="zip_invalid")
     finally:
-        shutil.rmtree(extract_root, ignore_errors=True)
+        Path(tmp.name).unlink(missing_ok=True)
+
+    manifest_path = extract_root / "manifest.json"
+    if not manifest_path.is_file():
+        raise HTTPException(status_code=422, detail="manifest_missing")
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise HTTPException(status_code=422, detail="manifest_invalid")
+    if not isinstance(manifest, dict) or manifest.get("format") != BUNDLE_FORMAT_VERSION:
+        raise HTTPException(
+            status_code=422,
+            detail=f"manifest_unsupported_format (expected {BUNDLE_FORMAT_VERSION})",
+        )
+    entries = manifest.get("entries") or []
+    if not isinstance(entries, list):
+        raise HTTPException(status_code=422, detail="manifest_entries_invalid")
+    return entries
 
 
 # ---------------------------------------------------------------------------
