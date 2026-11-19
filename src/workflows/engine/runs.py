@@ -646,7 +646,9 @@ def _inspect_full(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, A
     result["console"] = console.detail_view(snapshot, shown, invocations)
     from src.workflows.engine.rerun import rerun_view
 
-    result["console"]["rerun"] = rerun_view(user, caller_user_id, tree[0], tree, steps, snapshot["definition"])
+    result["console"]["rerun"] = rerun_view(
+        user, caller_user_id, tree[0], tree, steps, snapshot["definition"], snapshot["invocations"]
+    )
     if not at_least(_level(user, tree[0]["artifact_id"]), "read"):
         result["console"]["definition"] = None
     return result

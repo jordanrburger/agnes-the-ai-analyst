@@ -5,6 +5,7 @@ from typing import Any
 
 from src.job_priority import PERSON_STARTED
 from src.repositories.workflow_engine_pg import OpenRunExists
+from src.workflows.engine.coordinator import rerun_source_steps
 from src.workflows.engine.jobs import kick_run
 from src.workflows.engine.runs import RunRefused, authorize_run, internal_step, run_for
 from src.workflows.errors import ActivationInactive, NotEligible, RerunRefused, WorkflowError, WorkflowPaused
@@ -47,11 +48,13 @@ def failure_problem(
     return None
 
 
-def taken_over(source: dict[str, Any], steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def taken_over(
+    source: dict[str, Any], steps: list[dict[str, Any]], invocations: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
     return [
         step
-        for step in steps
-        if step["run_id"] == source["id"] and step["state"] == "succeeded" and not internal_step(step["step_path"])
+        for step in rerun_source_steps(source["id"], steps, invocations)
+        if step["state"] == "succeeded" and not internal_step(step["step_path"])
     ]
 
 
@@ -78,6 +81,12 @@ def _source(run_id: str) -> tuple[dict[str, Any], list[dict[str, Any]], list[dic
     run = run_for(run_id)
     root = run if run["parent_run_id"] is None else run_for(run["root_run_id"])
     return run, engine.tree(root["id"]), engine.steps_for_root(root["id"]), engine.definition_for(root["activation_id"])
+
+
+def _invocations(root_run_id: str) -> list[dict[str, Any]]:
+    from src.repositories import workflow_engine_repo
+
+    return workflow_engine_repo().invocations_for_root(root_run_id)
 
 
 def _refusal(exc: RerunRefused) -> RunRefused:
@@ -133,7 +142,7 @@ def start_rerun(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, Any
         "created": True,
         "takes_over": [
             {"step_path": step["step_path"], "branch": step["branch"], "iteration": step["iteration"]}
-            for step in taken_over(run, steps)
+            for step in taken_over(run, steps, _invocations(run["root_run_id"]))
         ],
     }
 
@@ -145,6 +154,7 @@ def rerun_view(
     tree: list[dict[str, Any]],
     steps: list[dict[str, Any]],
     row: dict[str, Any] | None,
+    invocations: list[dict[str, Any]],
 ) -> dict[str, Any] | None:
     from src.repositories import workflow_runs_repo
 
@@ -177,7 +187,7 @@ def rerun_view(
         "run_id": existing,
         "allowed": allowed,
         "problem": {"code": problem[0], "message": problem[1]} if problem else None,
-        "takes_over": [step["id"] for step in taken_over(root, steps)],
+        "takes_over": [step["id"] for step in taken_over(root, steps, invocations)],
     }
 
 

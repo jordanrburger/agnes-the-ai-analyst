@@ -6,7 +6,7 @@ import pytest
 import sqlalchemy as sa
 
 from src.workflows.engine.deterministic import Scripted
-from src.workflows.engine.executors import StepFailed
+from src.workflows.engine.executors import SendResult, StepFailed
 from src.workflows.engine.rerun import start_rerun
 from src.workflows.engine.runs import RunRefused
 from tests.db_pg.test_workflows_engine_pg import _artifacts_env, _claim_authority_is_not_under_test, _drive, _root
@@ -68,6 +68,35 @@ def test_a_rerun_takes_over_the_finished_branch_and_runs_the_failed_step_once(sv
     assert _refusal(source).code == "already_rerun"
     assert _refusal(source).run_id == rerun["id"]
     assert _refusal(rerun["id"]).code == "not_failed"
+
+
+@pytest.mark.parametrize(("outcome", "sent_again"), [("accepted", []), ("not_sent", ["tell"])])
+def test_a_rerun_takes_over_a_send_settled_as_sent_after_the_run_failed(svc, outcome, sent_again):
+    from src.repositories import workflow_engine_repo
+    from src.workflows import reconcile
+
+    _, activation = _save(svc, FORKED)
+    source = _root(activation)
+    first = Scripted(
+        sends={"tell": [SendResult("unknown", output={"ts": "1.2"}, provider_ref="slack-1", error="timeout")]},
+        steps={"draft": [StepFailed("model down")]},
+    )
+    assert _drive(source, first).state == "failed"
+    assert _refusal(source).code == "source_in_flight"
+    (unknown,) = workflow_engine_repo().invocations_for_root(source)
+    reconcile.reconcile_invocation(
+        user_id=OWNER, run_id=source, invocation_id=unknown["id"], outcome=outcome, note=None
+    )
+
+    rerun = _rerun(source)
+    second = Scripted(outputs={"draft": {"ok": True}, "publish": {"ok": True}})
+    assert _drive(rerun["id"], second).state == "succeeded"
+    assert [name for name, _ in second.delivered] == sent_again
+    assert ({step["step_path"] for step in rerun["takes_over"]} == {"tell"}) is (outcome == "accepted")
+    if outcome == "accepted":
+        tell = _steps(rerun["id"])["tell"]
+        assert (tell["state"], tell["output"]) == ("succeeded", {"ts": "1.2", "ref": "slack-1"})
+        assert tell["decision"]["taken_over"] is True
 
 
 def test_a_rerun_waits_for_what_is_in_flight_and_tells_the_owner_about_a_deputy(svc, pg_engine):
