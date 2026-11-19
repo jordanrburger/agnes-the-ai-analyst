@@ -40,6 +40,7 @@ MAX_FILE_ID_ARRAY = 100_000
 EDGE_WALK_PROBE_MS = 2_000
 WIDE_READER_SHARE = 0.5
 SUPERSET_MAX_CLAIMS = 50_000
+TYPED_CANDIDATES_MAX = 10_000
 FOLDER_COUNT_KEYS = ("files_seen", "files_indexed", "files_unchanged", "files_failed", "files_removed")
 SEARCH_WORK_MEM = "16MB"
 _RAISE_WORK_MEM = sa.text(
@@ -253,7 +254,8 @@ def _edge_plans(
 ) -> list[EdgePlan]:
     walk = _walk_edge_page(edge_type, node_pin, gate, endpoint_visible, src_type, dst_type)
     if node_pin is None and _type_first_plan(scope, conn, edge_type, src_type, dst_type):
-        page = _type_first_edge_page(scope, edge_type, gate, endpoint_visible, src_type, dst_type)
+        typed = _typed_candidates_are_few(conn, edge_type, src_type, dst_type)
+        page = _type_first_edge_page(scope, edge_type, gate, endpoint_visible, src_type, dst_type, typed=typed)
         first = EdgePlan(Sql(page.text, {**page.params, "edge_type": edge_type}))
         if scope.sp_active:
             return [first]
@@ -294,6 +296,17 @@ def _walk_edge_page(
     )
 
 
+def _typed_candidates_are_few(conn: Any, edge_type: str, src_type: str | None, dst_type: str | None) -> bool:
+    if not (src_type or dst_type):
+        return False
+    typed = with_endpoint_types(edges_of_type(edge_type), src_type, dst_type)
+    found = conn.execute(
+        sa.text(f"SELECT COUNT(*) FROM ({typed} LIMIT :typed_cap) typed_edges"),
+        {**typed.params, "typed_cap": TYPED_CANDIDATES_MAX + 1},
+    ).scalar()
+    return int(found) <= TYPED_CANDIDATES_MAX
+
+
 def _type_first_plan(scope: ReadScope, conn: Any, edge_type: str, src_type: str | None, dst_type: str | None) -> bool:
     if scope.sp_active:
         return _type_first_edges()
@@ -323,8 +336,11 @@ def _type_first_edge_page(
     endpoint_visible: Callable[[str], Sql],
     src_type: str | None,
     dst_type: str | None,
+    *,
+    typed: bool,
 ) -> Sql:
-    visible = gate(scope.edges_of_type_candidates(edge_type, None, None, src_type=src_type, dst_type=dst_type))
+    endpoint_types = {"src_type": src_type, "dst_type": dst_type} if typed else {}
+    visible = gate(scope.edges_of_type_candidates(edge_type, None, None, **endpoint_types))
     late = not scope.sp_active
     selected = gated_edges_select(None, None) if late else gated_edges_select(src_type, dst_type)
     src_ok, dst_ok = endpoint_visible("g.src"), endpoint_visible("g.dst")
@@ -1201,6 +1217,8 @@ class ReadScope:
 
     def search_candidates(self, filter_count: int, withheld_sql: str, type_sql: str) -> tuple[Sql, Sql]:
         if filter_count:
+            if self.all_evidence:
+                return Sql("nodes"), Sql(withheld_sql)
             return Sql("nodes"), self._filter_value_narrowing(withheld_sql, filter_count)
         return self._search_node_source(type_sql), self.node_visible("f.id")
 
