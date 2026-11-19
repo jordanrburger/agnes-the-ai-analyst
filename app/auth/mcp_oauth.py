@@ -49,6 +49,7 @@ import logging
 import secrets
 import time
 import uuid
+from datetime import datetime
 from urllib.parse import quote, urlparse
 
 from mcp.server.auth.provider import (
@@ -322,6 +323,16 @@ def _active_subject(subject: str | None) -> dict | None:
     return user
 
 
+def _session_ended(subject: str | None, issued_at: datetime | None) -> bool:
+    if not subject:
+        return False
+    from app.auth.pat_resolver import session_revoked
+    from src.repositories import users_repo
+
+    user = users_repo().get_by_id(subject)
+    return bool(user) and session_revoked(user, issued_at)
+
+
 def _subject_may_connect(client_id: str, subject: str | None) -> bool:
     if client_id in _BROKER_CLIENT_IDS and subject and subject.startswith(AGENT_SESSION_SUBJECT_PREFIX):
         return True
@@ -336,6 +347,8 @@ def _verified_access_token(token: str) -> AccessToken | None:
         return _access_token_from_pat(token)
     access = _live_access_token(token, row)
     if access is None or not _subject_may_connect(access.client_id, access.subject):
+        return None
+    if _session_ended(access.subject, row.get("created_at")):
         return None
     return access
 
@@ -632,6 +645,8 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
             return None
         exp = row.get("expires_at")
         if exp is not None and exp < int(time.time()):
+            return None
+        if await run_in_threadpool(_session_ended, row.get("subject"), row.get("created_at")):
             return None
         return RefreshToken(
             # RAW token, not row["token"] (the stored digest): the SDK passes it

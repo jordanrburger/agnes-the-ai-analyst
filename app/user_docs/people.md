@@ -1,0 +1,385 @@
+---
+title: People
+summary: Find who is who, whom they report to, what they answer for and which agents they run; write your own Job Description; let an agent lead a unit; declare Capabilities and confirm when someone helped you.
+section: Getting started
+order: 18
+requires: people
+---
+
+[People](/people) is where everyone signed in finds a colleague: where they sit
+in the company, whom they report to, what they answer for, which agents they
+run and how many people those agents helped. It shows what the directory and
+the agents already know. It never changes who may reach what: access still
+comes only through groups.
+
+The directory itself, where people sit and whom they report to, is imported by
+an admin from the system that knows the organization, usually HR. A person the
+import does not know appears as **Not in the directory**: they have a card, but
+no unit and no manager. A source that names a person replaces all their fields.
+
+Everywhere People names a person it uses one name: the name on their Agnes
+account, else the name the directory has for them (an import, the identity
+provider or an admin's correction), else their email.
+
+## Reporting lines, People and Units
+
+Three tabs sit under the page title. **Reporting lines** is what opening
+People shows: who reports to whom as a chart from the top, cards joined by lines, with **Show as list** for the same people as a list of cards (a phone opens the list; **Show as chart** switches back). The tree
+holds the people in the directory; a line under it says how many people have an
+account but are not in the directory and opens their list under Units. It opens
+on the top of the company and your own line: the people above you, the
+colleagues who share your manager and the people who report to you, with the
+path down to your card drawn in colour and your card marked **(you)**. If you
+are not in the directory yet, it opens from the top and says so. The chart opens on your line: each person above you and you, in a narrow
+column from the top, with a card such as **+ 7 more here** beside each of them
+in place of their peers, so the top and your card fit on screen together; click
+the card to show those peers. Your own direct reports stay visible. **Expand
+all** and **Collapse all** (which returns to your line) sit above the chart
+with **From:**, which names where the chart starts (× goes back to the top), and
+**Display**, which shows or hides agents and sets how many levels open (2 to 5, 3
+by default). **Expand all** opens branches level by level up to about 150 cards,
+keeps the card you were looking at where it was on screen, and then says
+"Showing N of M people" with **Expand more** to continue. The chart scrolls
+sideways inside its frame when the company is wide. An agent's card says
+"Accountable:" and the person who answers for it, like the list. A closed card
+says how many people report to it and, with agents shown, how many agents the person is accountable for that you may
+see, at any depth (agents never count as reports; it is the number on their card),
+or how many sit under it in all; opening it
+loads them, and **Show N more direct reports** under a card loads the rest of a
+branch you only see part of, so a company of any size opens at once. A large
+top of the company comes fifty cards at a time, the biggest branches first, with
+**Show N more at the top**. **Find a person** opens that person's line the same
+way, and Back returns to where you were. The chart and the list are each one stop for the Tab key:
+the arrow keys move between cards, Right opens a card or moves into it, Left
+closes it or goes to the card above, Home and End jump to the first and last
+card, and typing a letter jumps to the next name starting with it. Someone at
+the top whose manager is not in the directory, or whose reporting line loops
+back to them, including someone recorded as their own manager, says so on their
+card. **Show their reporting line** in the ⋯ of a lead's card starts the
+tree from them, **From the top** goes back and **Collapse all** closes every
+card except the open line: yours, or the person you found. The **People and
+agents** view adds each agent under the agent it sits under or the person who
+answers for it, and marks an agent that leads a unit **Agent-led**. A card opens
+the person's page; a wrong line is fixed with **Report a correction** there.
+With nobody in the directory yet, the page says so and an admin finds the way
+to Admin → Directory there.
+**People** is the list of everyone, with search and the Everyone, My unit,
+Leads and Agents views. **Units** lists the company's units beside the one you
+open, with **Find a unit** above them and **Not in the directory** at the end
+for the accounts the directory does not know yet. **My card** in the header
+opens your own card. A unit's agent count is the ready agents you may run; an
+agent you cannot run is not counted, the same as in the list, and an admin with
+admin rights active sees all of them. A **private
+agents** number shows only on your own card and to an admin with admin rights
+active; on anyone else's card there is none, so nobody learns that a colleague
+has private or draft agents.
+
+## Finding someone
+
+The search box takes any words: a name, a title, a unit, or something a person
+answers for. Case and accents do not matter, and every word has to match. When
+a word matches a line of someone's Job Description, that person comes first and
+the matching line is highlighted on their row.
+
+The views pick who is listed, each with how many match: **Everyone**, **My
+unit** (the people in your own unit), **Leads** (everyone who is somebody's
+manager) and **Agents** (the agents you may run or own). The Filter narrows the
+list to one unit and the units below it, and **Show agents** adds the agents
+you may run or own to the same list, each with the Agent mark, what it does,
+and the person who answers for it.
+
+The whole row opens the person's page. Settled rows carry nothing; a row says
+**Needs you** only for an agent of yours that is waiting for you, and **Needs
+‹first name›** for someone else's.
+
+## A person's page
+
+The header says the title, whom they report to, how many people report to them,
+how many agents they run, and how many people their agents helped in the last
+ninety days. Below it:
+
+- **Responsibilities**: the lines of their Job Description, with a note and how often
+  each comes up.
+- **Also owns in Agnes**: what the records say they own that you can see, such
+  as a metric they are the owner of or a knowledge domain they decide for. A
+  metric or domain you have no access to is not listed. This is read from those
+  records, not edited here.
+- **Team**: whom they report to and their direct reports. Each opens that
+  person's page.
+- **Agents**: the agents they run that you may use or own, with the agent's
+  one-line job, what it checks with its owner before acting, and, when it sits
+  under another agent, which one. Agents only they can use are neither named
+  nor counted.
+
+The list shows what each person answers for and how many agents they run in
+their own columns; resting on a face shows their title, unit, manager and
+Responsibilities without opening the card. A search for an agent-led unit's
+name finds the person who answers for it, and with agents shown, its agents.
+
+The facts column holds their unit, title and manager, each with the source it
+came from (an import, an admin edit or the directory sync), where their name
+comes from when it is not their account's (**Name from**), their email, when
+the directory last changed them, and the backup for their agents.
+
+**Ask ‹agent›** starts a chat with one of their agents you may run. **Report a
+correction**, in the header of every card, sends the admins a wrong manager,
+unit or title, or for someone whose account has no name a wrong name, with
+the value you think is right; you hear back in your Inbox when they apply or
+decline it. A manager is given by email address. Reporting the same thing again
+while your first report is still open does not make a second one. You can send
+ten reports a day. A card with no Job Description says
+so under **Responsibilities**.
+
+## Your Job Description
+
+Open your own card and choose **Edit job description**. The text is yours to
+write: your role, what you own, what people should contact you about and what
+you do not handle. Add **Responsibility** lines, one per thing you answer for,
+with a short note and how often it comes up; search uses them to find you. Up
+to twenty lines of a hundred and twenty characters each.
+
+The same dialog has **Show how many people my agents helped**. Turn it off and
+your card shows no count; the records themselves are unaffected.
+
+## An agent's place
+
+Every agent sits under the person who answers for it, its owner, and that
+person is named wherever the agent appears. An agent has an owner and a
+**Backup**, never a manager, and nobody reports to an agent.
+
+An owner can give an agent a place beyond the default:
+
+- **Under another agent** of the same owner. The agent then follows that
+  agent's unit, and escalation from it runs through the agent above.
+- **A unit** below the owner's own, for an agent that works for one team of
+  theirs. An owner places an agent only in their own unit or a unit below it,
+  so an agent, and a unit it leads, always sits under the person who answers
+  for it; an admin can place an agent in any unit while their admin rights
+  are not paused, from the agent's own page (a change an agent makes in chat is
+  checked as an owner's). Placing it moves neither
+  accountability nor access: the owner still answers for it, and the unit's
+  people can use it only if the owner also shares it with their group.
+- **A backup**: one of the agent's contacts, who answers for it when the owner
+  cannot, and who is offered first when the owner leaves. When the backup's
+  account is deactivated they stop being the backup of every agent, and the
+  agent's page shows **No backup** until the owner names another.
+
+You set these in two ways. On the agent's page, the **Place** section lists
+Unit ("Owner's unit · Controlling", or "… · follows ‹agent›" when it sits under
+another agent), Accountable person, Backup, Under, who answers for it, and the
+agents under it; as the owner you see **Change** next to Unit, Backup and Under,
+each change is applied at once and the toast offers **Undo**. The backup must
+already be one of the agent's Agent Contacts, and Under lists only your other
+ready agents. Or you ask your agent in chat ("put the refund monitor under the
+controlling agent and make Petra its backup"); that change is applied at once
+with Undo, like every other change to an agent's settings, and a change asked
+from a scheduled run or by another agent waits for you to confirm it.
+
+Escalation from an agent goes to its owner, then to the backup, then to the
+owner's manager from the directory. A backup or manager whose account is
+deactivated is left out. A deactivated person who is still in the directory
+keeps their name in People search, marked **No longer active**: their card, row
+and place in the reporting lines stay, but their Responsibilities and
+Capabilities are gone. A person whose identity provider stopped reporting them
+shows **Not reported by ‹provider› since ‹date›** in the same places (and
+nothing else changes about them) until the provider reports them again. The CLI
+prints the same words and `--json` and MCP carry the `status` field.
+
+## Agent-led units
+
+An agent can lead a unit of agents: a Refunds desk, say, with the agents that
+do refunds under it. The unit sits under the lead agent's own unit in Units and
+in the tree, marked **Agent-led**, and shows the lead agent and the person who
+answers for it. When the lead is an agent you cannot see (not shared with you,
+or still a draft), you do not see the unit at all, in Units, in the tree or in
+search, nor the agents under it; its owner, the people the lead is shared with
+and admins see it. Its members are the agents under its lead, and only agents: a
+person is never a member, so nobody reports to an agent. It counts toward its
+parent unit's agents, not its people.
+
+To start one, ask the agent in chat ("let the refund monitor lead a unit called
+Refunds desk"), or set **Leads unit** in the agent's Place section. A new name
+renames the unit; clearing it removes the unit and leaves the agents where they
+were, under the agent. The Personal agent cannot lead a unit, and two units in
+the same unit cannot share a name, nor can a unit and the unit it sits in. An agent leads a unit only when the
+directory places its owner in a unit, so a unit always sits under the person
+who answers for it; an admin can make any agent lead one.
+
+To add an agent, put it under the lead. A unit led by an agent cannot be picked
+for an agent directly. When an agent joins, the lead is told in its own
+conversation with its owner. Every change offers **Undo**.
+
+Leading a unit moves neither access nor accountability: the owner of the lead
+answers for the unit, and each member keeps its own owner.
+
+## Help Records
+
+At the end of a run or a chat in which an agent did something concrete for the
+person it works for, it can record one line saying so. That person gets an
+Inbox item, **‹owner›'s agent says it helped you**, with the line the agent
+wrote and the buttons **Yes**, **No** and a hide mark.
+
+- **Yes** confirms it. The agent owner's card then counts you among the people
+  their agents helped, for ninety days. The line itself is seen only by the two
+  of you.
+- **No** keeps the record between the two of you and counts nothing.
+- Hiding it removes it from both of you.
+
+After you decide, the item says what others now see: "…card now counts you
+among the people their agents helped. Only the two of you see this line.",
+"Nothing is counted." or "Hidden from both of you."
+
+An agent may record at most three Help Records in one session, never for its
+own owner, and never by quoting the conversation: it says in its own words what
+it did.
+
+Help Records come with the **People section**, which an admin switches on in
+[Instance settings](/admin/server-config). While it is off, agents cannot
+record help and cards show no helped count.
+
+## Capabilities
+
+A **Capability** is one kind of work a person or an agent can be asked for,
+declared by its holder and confirmed by the people who received that work. A
+person's page lists them as **Confirmed by N people**, **Declared, not yet
+confirmed by anyone** or **Stale**. The holder's own agreement is separate from
+that: a Capability can be agreed by its holder and still be confirmed by nobody.
+
+On your own page choose **Declare a capability**, give it a name and a line on
+what it covers, and **Edit** or **Retire** it later from its menu. An agent's
+owner does the same on the agent's page. The command line does the same with
+`agnes capabilities`.
+
+When someone received work from a person or an agent that declared a
+Capability, Agnes asks them in their Inbox: **Did ‹name› help you?** **Yes**
+confirms it, **Not really** closes the question, and **This is about…** picks
+which of the holder's Capabilities the work was. You are asked only about
+people and agents who declared something, at most two questions every six
+hours, and never twice about the same piece of work.
+
+The work that counts is what Agnes already records: a Help Record you
+confirmed, an artifact you read that someone else made, an Agent Question
+someone answered for you, a task an agent delivered or a delegation it served,
+memory someone taught, a certification someone resolved, and a thumbs-up on an
+agent's answer. Agnes never reads a conversation to find them; it looks only at
+who did what, and when.
+
+When people have confirmed help that fits no declared Capability, the holder
+gets a proposal on their page: **People confirmed you helped with ‹topic›**,
+with **Add**, **Rename** and **Dismiss**. A dismissed proposal comes back only
+once twice the evidence has come in.
+
+A Capability with no new confirmation for 180 days becomes **Stale**, and one
+stale for twice as long is retired.
+
+Who sees what: a person's Capabilities, everyone signed in; an agent's,
+whoever may run that agent; which piece of work confirmed it, only the person
+who received it; proposals and dismissed ones, only the holder; admins see
+counts only.
+
+"Who can help with…" is `agnes directory capabilities "refunds"` or the MCP
+tool `find_capability`, confirmed Capabilities first. People search ranks a
+confirmed Capability above a Responsibility line. Capabilities grant nothing
+and change no delegation.
+
+Capabilities come with the **People section**, which an admin switches on in
+[Instance settings](/admin/server-config).
+
+## From the command line and MCP
+
+The same lookups are commands and tools, so a script or an agent answers "who
+should I ask about this" from them:
+
+```bash
+agnes directory search "refunds"
+agnes directory units
+agnes directory person someone@example.com
+agnes directory job-description show
+agnes directory job-description set --file my-job.md
+agnes directory correction someone@example.com --field manager --proposed lead@example.com
+agnes help-records list
+agnes help-records decide RECORD_ID confirm
+agnes directory capabilities "refunds"
+agnes capabilities declare "Refund disputes"
+agnes capabilities confirm KEY
+```
+
+The MCP tools are `directory_search`, `directory_units`, `directory_person`,
+`directory_unit` (pass the unit's name or path as `unit`), `directory_job_description`, `directory_job_description_set`,
+`directory_correction_report`, `record_help`, `help_records_list`,
+`help_record_decide`, `find_capability`, `capabilities_list`,
+`capability_declare` and `capability_confirm`. Use `directory_search` to look
+someone up by name, title or unit, or to find who answers for an area, and
+`find_capability` to find who can be asked for a kind of work. Admins also have
+`admin_directory_corrections`, `admin_directory_correction_decide` and
+`admin_directory_orphans`, which do what Review and the orphaned agents list do
+here, and decide a report only when the admin tells the agent to. An agent reads the directory as the person it runs for,
+so it sees exactly what that person would see here.
+
+## For admins: corrections and orphaned agents
+
+The import of the directory and how to keep it current are in
+[Admin guide: the directory](/documentation/admin-directory). Directory sync can
+fill managers, titles and units from your identity provider: see
+[Directory sync](/documentation/admin-directory#directory-sync) there. [Admin → Directory](/admin/directory) lists the
+directory sources in their order (admin edits first, then imports, newest
+first, then directory sync), each with how many people it knows and when it was
+last updated, and a provider that is not connected yet with **Connect**. Under
+them, **Settings** shows who is left out of People and whether help counts show
+on cards, with **Change** to Admin → Settings → Privacy. At the top it shows the
+two things that need an admin:
+
+- **N correction reports · Review.** Review shows the reports a hundred at a
+  time, with how many of all of them are shown and **Show more reports**, each with the current
+  value and where it came from ("from the hr import", "an admin edit"), the
+  proposed value, the reporter and their note. **Apply** writes the value as an
+  admin edit of that one field for that one person, which a later import or
+  sync never overwrites. Their other fields keep their source and keep
+  updating, and when the import that supplied the person no longer lists them,
+  they leave the directory with the correction; a person an admin added by
+  hand stays. **Decline** closes the report. The reporter hears back in their Inbox
+  either way. A report about "other" cannot be applied: change it in the source
+  and decline the report.
+- **N agents have no active accountable person · Transfer.** When a person's account is
+  deactivated, their agents are listed, each with a choice of "Backup · ‹name›"
+  or "Manager · ‹name›", only while that person's account is active; a person's
+  own Chief of Staff is never listed. **Transfer** moves each agent on its own:
+  it keeps its configuration, schedules, memories and the groups it is shared
+  with, its run history moves to the new owner, and from then on it reaches
+  only what the new owner can; its live agent tokens are revoked and its
+  webhooks removed. An agent whose transfer fails stays in the list with the
+  reason, and one with no candidate links to Admin → Agents. When super admin
+  mode is on, only a super admin can transfer.
+
+  The agents that sat under a transferred agent are detached from it: they stay
+  with their owner, keep their own unit and sit directly under their owner from
+  then on, because an agent never sits under another person's agent. For the
+  same reason the transferred agent no longer sits under the agent it sat
+  under. It takes its place from the new owner: it sits in the new owner's
+  unit, no longer leads an agent-led unit, and has no backup until the new
+  owner names one. A transfer that fails changes none of this.
+
+  When an agent is deleted, the agents that sat under it move up to the agent
+  it sat under, or, when it sat under none, sit directly under their owner in
+  the unit it was placed in. An agent-led unit it led is removed.
+
+Two settings in [Instance settings](/admin/server-config) shape what everyone
+sees:
+
+- **Show helped counts on cards** (`capabilities.help_counts`, on by default).
+  Turn it off and no card shows how many people someone helped; the Help
+  Records themselves stay.
+- **Evidence before a Capability is proposed** (`capabilities.propose_after`,
+  3 by default): how many confirmed pieces of work on one topic make a proposal.
+- **Days before a Capability goes stale** (`capabilities.stale_after_days`, 180
+  by default): days without a new confirmation before a Capability is stale.
+- **Groups left out of the People section** (`people.hidden_groups`, empty by
+  default). Members of these groups, external guests for example, are not
+  listed, not counted in the units and not found by anyone else. Their own card
+  tells them they are left out. The people who report to a hidden person still
+  see them as their manager on their own card.
+
+People is switched on by an admin under **People section** in
+[Instance settings](/admin/server-config); it needs the Postgres app-state
+backend. That one switch also covers the directory, Capabilities, Help Records
+and directory sync.
