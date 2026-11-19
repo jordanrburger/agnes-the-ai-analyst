@@ -16,12 +16,17 @@ from scripts.eval.wide_company.layer_load import _database_env
 
 EXPORT_FILE = "merged_facts.duckdb"
 EXPORT_MANIFEST = "merged_facts.json"
-EXPORT_VERSION = "test-a-merged-facts-1"
+EXPORT_VERSION = "test-a-merged-facts-2"
 
 SOURCE_QUERIES = {
     "facts": "SELECT id, type FROM facts ORDER BY id",
     "aliases": "SELECT fact_id, natural_key FROM node_aliases ORDER BY fact_id, natural_key",
     "edges": "SELECT id, src, type, dst FROM edges ORDER BY id",
+    "alias_sources": (
+        "SELECT a.fact_id, s.natural_key, k.name FROM node_alias_sources s "
+        "JOIN node_aliases a ON a.type = s.type AND a.natural_key = s.natural_key "
+        "JOIN file_corpora k ON k.id = s.corpus_id ORDER BY 1, 2, 3"
+    ),
     "claims": (
         "SELECT c.id, c.fact_id, c.edge_id, k.name, f.filename, c.document_date::text, c.attrs::text, c.quote "
         "FROM claims c JOIN corpus_files f ON f.id = c.corpus_file_id JOIN file_corpora k ON k.id = c.corpus_id "
@@ -32,6 +37,7 @@ TABLES = {
     "facts": "id VARCHAR, type VARCHAR",
     "aliases": "fact_id VARCHAR, natural_key VARCHAR",
     "edges": "id VARCHAR, src VARCHAR, type VARCHAR, dst VARCHAR",
+    "alias_sources": "fact_id VARCHAR, natural_key VARCHAR, audience VARCHAR",
     "claims": (
         "id VARCHAR, fact_id VARCHAR, edge_id VARCHAR, audience VARCHAR, document VARCHAR, "
         "document_date VARCHAR, attrs VARCHAR, quote VARCHAR"
@@ -46,7 +52,10 @@ VISIBLE_SQL = {
             UNION SELECT e.dst FROM src.edges e JOIN readable r ON r.edge_id = e.id
         )
         SELECT f.id, f.type, string_agg(a.natural_key, '; ' ORDER BY a.natural_key) AS names
-        FROM src.facts f JOIN shown s ON s.id = f.id LEFT JOIN src.aliases a ON a.fact_id = f.id
+        FROM src.facts f JOIN shown s ON s.id = f.id
+        LEFT JOIN (
+            SELECT DISTINCT fact_id, natural_key FROM src.alias_sources WHERE list_contains($readable, audience)
+        ) a ON a.fact_id = f.id
         GROUP BY f.id, f.type ORDER BY f.id
     """,
     "fact_attributes": """
@@ -85,6 +94,7 @@ def _source_rows(url: str) -> dict[str, list[tuple[Any, ...]]]:
             raise CheckRefused("some claims carry an audience tag, which this export doesn't apply")
         rows = {name: [tuple(r) for r in pg.execute(sql).fetchall()] for name, sql in SOURCE_QUERIES.items()}
     rows["claims"] = [(r[0], r[1], r[2], _audience(str(r[3])), *r[4:]) for r in rows["claims"]]
+    rows["alias_sources"] = [(r[0], r[1], _audience(str(r[2]))) for r in rows["alias_sources"]]
     return rows
 
 
@@ -180,6 +190,7 @@ def verify_export(driver: Any, lock: Lock, export: Path) -> dict[str, Any]:
 def export_facts(lock_path: Path, base_url: str, instance_dir: Path, out: Path) -> dict[str, Any]:
     lock = load_lock(lock_path)
     verify_lock(lock)
+    (out / EXPORT_MANIFEST).unlink(missing_ok=True)
     url = _database_env(instance_dir)["DATABASE_URL"].replace("postgresql+psycopg://", "postgresql://")
     rows = _source_rows(url)
     path = write_export(rows, out)
@@ -188,6 +199,7 @@ def export_facts(lock_path: Path, base_url: str, instance_dir: Path, out: Path) 
     manifest = {
         "version": EXPORT_VERSION,
         "lock": lock.sha256,
+        "seed": int(lock.raw["seed"]),
         "content_sha256": _content_sha(rows),
         "counts": {name: len(r) for name, r in rows.items()},
         **checked,
@@ -196,8 +208,13 @@ def export_facts(lock_path: Path, base_url: str, instance_dir: Path, out: Path) 
     return {"export": str(path), **manifest}
 
 
-def load_manifest(out: Path) -> dict[str, Any]:
+def load_manifest(out: Path, lock: Lock) -> dict[str, Any]:
     path = out / EXPORT_MANIFEST
     if not (out / EXPORT_FILE).exists() or not path.exists():
         raise CheckRefused(f"no merged facts export at {out}; run `wide_company export-facts` first")
-    return dict(json.loads(path.read_text(encoding="utf-8")))
+    manifest = dict(json.loads(path.read_text(encoding="utf-8")))
+    if manifest.get("version") != EXPORT_VERSION:
+        raise CheckRefused(f"{out} holds a {manifest.get('version')} export, not {EXPORT_VERSION}; export it again")
+    if manifest.get("seed") != int(lock.raw["seed"]):
+        raise CheckRefused(f"{out} holds the facts of world {manifest.get('seed')}, not of {lock.raw['seed']}")
+    return manifest

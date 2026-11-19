@@ -248,17 +248,17 @@ def _write_facts(facts: Path, readable: frozenset[str], workspace: Path) -> int:
     return sum(len(rows) for _, rows in tables.values())
 
 
-def _facts_sha(facts: Path | None) -> str | None:
+def _facts_sha(facts: Path | None, lock: Lock) -> str | None:
     if facts is None:
         return None
     from scripts.eval.wide_company.facts_export import load_manifest
 
-    return str(load_manifest(facts)["content_sha256"])
+    return str(load_manifest(facts, lock)["content_sha256"])
 
 
 def build_workspace(lock: Lock, asker: str, root: Path, facts: Path | None = None) -> Path:
     documents = visible_documents(lock, asker)
-    facts_sha = _facts_sha(facts)
+    facts_sha = _facts_sha(facts, lock)
     digest = hashlib.sha256(
         _canonical(
             [
@@ -555,7 +555,7 @@ def _run(
         "answer_budget_usd": request.answer_budget_usd,
         "time_limit_s": time_limit,
     }
-    facts_sha = _facts_sha(request.facts)
+    facts_sha = _facts_sha(request.facts, lock)
     if facts_sha:
         identity["facts"] = facts_sha
     checkpoint = Checkpoint.open(request.out / CHECKPOINT_FILE, identity, (0.0, 0), None)
