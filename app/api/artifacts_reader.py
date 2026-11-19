@@ -852,7 +852,11 @@ def _insertion_point(prefix: bytes) -> int:
     return open_end if open_end is not None else 0
 
 
-def _with_head_snippet(iterator: Iterator[bytes], snippet: bytes) -> Iterator[bytes]:
+_PAPER_SNIPPET = b"<style>:where(html){background:#fff;color-scheme:light}</style>"
+_DARK_AWARE = re.compile(rb"color-scheme|/ds/[^\"'\s]+/css", re.IGNORECASE)
+
+
+def _with_head_snippet(iterator: Iterator[bytes], snippet: bytes, *, paper: bool = False) -> Iterator[bytes]:
     """The document with ``snippet`` spliced in right after ``<head>``.
 
     The one place the reader looks inside the author's bytes, and only as far
@@ -874,7 +878,8 @@ def _with_head_snippet(iterator: Iterator[bytes], snippet: bytes) -> Iterator[by
                     break
                 buffered += chunk
             at = _insertion_point(buffered)
-            yield buffered[:at] + snippet + buffered[at:]
+            extra = _PAPER_SNIPPET if paper and not _DARK_AWARE.search(buffered) else b""
+            yield buffered[:at] + snippet + extra + buffered[at:]
             if not exhausted:
                 yield from iterator
         finally:
@@ -2838,7 +2843,9 @@ def _viewer_forward(request: Request, ctx: ReaderContext, place: viewer_links.Pl
 
         if (ctx.binding or {}).get("sb") != "cookie" or effective_level(ctx.user, ctx.artifact) is None:
             return None
-        target = viewer_links.viewer_url(origin, str(ctx.artifact["id"]), place, full_page=_opens_full_page(ctx.artifact))
+        target = viewer_links.viewer_url(
+            origin, str(ctx.artifact["id"]), place, full_page=_opens_full_page(ctx.artifact)
+        )
     else:
         member = request.cookies.get(cookie_name(request, viewer_links.MEMBER_COOKIE))
         if not (member or unlocked) or not viewer_links.opened_in_tab(request, strict=True):
@@ -3800,7 +3807,7 @@ def version_embed(
     head = (_passage_snippet() if mode == "view" else b"") + _ai_snippet(ctx, number)
     if inert == "1" and scheme in pages.PREVIEW_SCHEMES:
         head = (pages.preview_scheme_script_tag(scheme) + "\n").encode("utf-8") + head
-    body = _with_head_snippet(stream, head)
+    body = _with_head_snippet(stream, head, paper=mode == "view")
     diff_tail = _embed_diff_tail(ctx, number, vs)
     if diff_tail:
         body = _chain(body, diff_tail)
@@ -3955,7 +3962,7 @@ def page_version_embed(
         page_id,
     )
     if mode == "view":
-        body = _with_head_snippet(body, _passage_snippet())
+        body = _with_head_snippet(body, _passage_snippet(), paper=True)
     diff_tail = _page_embed_diff_tail(ctx, page_id, row, vs)
     if diff_tail:
         body = _chain(body, diff_tail)
@@ -4608,7 +4615,10 @@ def reader_sign_in(request: Request, page: str = "", ctx: ReaderContext = _READ)
     origin = main_origin()
     if origin and ctx.user is not None and effective_level(ctx.user, ctx.artifact):
         target = viewer_links.viewer_url(
-            origin, str(ctx.artifact["id"]), viewer_links.Place(page_id=page_id), full_page=_opens_full_page(ctx.artifact)
+            origin,
+            str(ctx.artifact["id"]),
+            viewer_links.Place(page_id=page_id),
+            full_page=_opens_full_page(ctx.artifact),
         )
     response = RedirectResponse(target, status_code=302)
     apply_chrome_headers(response)

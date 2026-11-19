@@ -224,8 +224,9 @@ there is usually another route.
 
 When {{ brand }} needs a decision from you, it can ask up to four questions in
 one card. Pick an option for each, or several where the question allows it,
-or type your own answer. If you skip the questions, {{ brand }} carries on
-with its best judgment. If nobody answers for a long time, it stops and waits
+or type your own answer. If you skip one question and answer the others,
+{{ brand }} is told which one you skipped. If you skip the questions, {{ brand }}
+carries on with its best judgment. If nobody answers for a long time, it stops and waits
 for your reply.
 
 ### When {{ brand }} asks for permission

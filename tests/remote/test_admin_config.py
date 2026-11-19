@@ -45,6 +45,7 @@ EXCLUDED_FROM_SWEEP = {
     "copilot_model_choice": "needs a Copilot chat session and a model listed in chat.copilot.choice.models",
     "copilot_model_providers": "needs a Copilot chat session and a named provider with a real key; its broker route takes a sandbox ticket, so the personas have nothing to probe",
     "confluence_import": "its surfaces are routes on the pages of one existing artifact, and the shared instance seeds none",
+    "mcp_refresh_reuse_ends_grant": "gates no page or route, only what the MCP token endpoint does with a reused refresh token; covered by tests/db_pg/test_mcp_oauth_refresh_reuse_pg.py",
     "artifact_space_map": (
         "requires seeded Spaces and both parent gates; enabling it exposes direct member titles to existing "
         "Space audiences while other shared-instance readers run; covered by isolated map acceptance"
@@ -65,6 +66,7 @@ EXCLUDED_FROM_SWEEP = {
     "microsoft_group_sync": "an auth surface, not toggled on a shared instance",
     "sso_group_sync": "an auth surface, not toggled on a shared instance",
     "google_group_source": "an auth surface, not toggled on a shared instance",
+    "okta_groups_upfront": "needs a live Okta tenant; covered by the Okta group source tests",
     "data_sync_cancel": "turning it on lets the sweep's admin persona stop a data sync running on the shared instance",
     "sharepoint_scope_load": "its surfaces act on a SharePoint connection, and the shared instance has none",
     "sharepoint_site_registration": "its surfaces act on a SharePoint connection, and the shared instance has none",
@@ -374,6 +376,7 @@ SWEEP: dict[str, SweptFlag] = {
         surface_needs_on=("artifacts",),
     ),
     "artifact_mcp_live_data": SweptFlag(("features", "artifact_mcp_live_data")),
+    "certified_query_mcp_inputs": SweptFlag(("features", "certified_query_mcp_inputs")),
     "artifact_reader_parameters": SweptFlag(("features", "artifact_reader_parameters")),
     "artifact_static_previews": SweptFlag(("features", "artifact_static_previews")),
     "artifact_viewer": SweptFlag(("features", "artifact_viewer")),
@@ -563,9 +566,7 @@ SWEEP: dict[str, SweptFlag] = {
     "memory_team_hint_scope": SweptFlag(
         ("features", "memory_team_hint_scope"), inert_while_off=("corporate_memory_v2",)
     ),
-    "memory_group_checks": SweptFlag(
-        ("features", "memory_group_checks"), inert_while_off=("corporate_memory_v2",)
-    ),
+    "memory_group_checks": SweptFlag(("features", "memory_group_checks"), inert_while_off=("corporate_memory_v2",)),
     "memory_impact_honest_numbers": SweptFlag(
         ("corporate_memory_v2", "impact_honest_numbers"), inert_while_off=("corporate_memory_v2",)
     ),
@@ -690,6 +691,7 @@ SWEEP: dict[str, SweptFlag] = {
             ),
         ),
     ),
+    "session_sensitivity": SweptFlag(("session_analysis", "sensitivity", "enabled")),
     "session_analysis_snapshots": SweptFlag(
         ("session_analysis", "snapshots", "enabled"),
         (
