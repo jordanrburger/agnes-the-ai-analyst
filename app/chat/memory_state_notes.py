@@ -33,7 +33,7 @@ def _written_note(part: Any, *, engine: bool) -> tuple[str, tuple[State, str | N
     if bare_tool_name(part.get("tool"), engine=engine) != "remember":
         return None
     result = tool_result_object(part.get("result"))
-    if not isinstance(result, dict) or result.get("ok") is not True or result.get("scope") == "organization":
+    if not isinstance(result, dict) or result.get("ok") is not True:
         return None
     note_id, status = result.get("id"), result.get("status")
     if not isinstance(note_id, str) or not note_id or status not in _TOLD_STATUSES:
@@ -63,6 +63,12 @@ def current_states(chat_id: str, agent_id: str, written: dict[str, tuple[State, 
     )
     repo = memory_notes_repo()
     rows = {note_id: repo.get(note_id, reader=reader) for note_id in written}
+    earlier = {
+        str(row["replaces_id"]): repo.get(str(row["replaces_id"]), reader=reader)
+        for row in rows.values()
+        if row is not None and row.get("replaces_id") and str(row["replaces_id"]) not in rows
+    }
+    lookup = {**earlier, **rows}
     states: dict[str, State] = {}
     for note_id, (told, _replaces) in written.items():
         row = rows[note_id]
@@ -72,7 +78,7 @@ def current_states(chat_id: str, agent_id: str, written: dict[str, tuple[State, 
             states[note_id] = (DELETED, told[1], told[2], False)
             continue
         status = row.get("status")
-        if status == "archived" and _replaced_by_active(note_id, written, rows):
+        if status == "archived" and _replaced_in_chat(note_id, written):
             status = REPLACED
         elif status not in (ACTIVE, PENDING, SUGGESTED):
             status = REMOVED
@@ -80,18 +86,13 @@ def current_states(chat_id: str, agent_id: str, written: dict[str, tuple[State, 
             str(status),
             int(row.get("current_revision") or 1),
             str(row.get("content") or ""),
-            bool(row.get("replaces_id")),
+            (lookup.get(str(row.get("replaces_id"))) or {}).get("status") == ACTIVE,
         )
     return states
 
 
-def _replaced_by_active(
-    note_id: str, written: dict[str, tuple[State, str | None]], rows: dict[str, dict[str, Any] | None]
-) -> bool:
-    return any(
-        replaces == note_id and (rows.get(other) or {}).get("status") == ACTIVE
-        for other, (_told, replaces) in written.items()
-    )
+def _replaced_in_chat(note_id: str, written: dict[str, tuple[State, str | None]]) -> bool:
+    return any(replaces == note_id for _told, replaces in written.values())
 
 
 def unsaid(current: dict[str, State], told: dict[str, State]) -> list[tuple[str, State, State]]:
