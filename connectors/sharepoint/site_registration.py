@@ -135,32 +135,34 @@ def purge_collection_files(collection_id: str, *, trigger: str, sharepoint_only:
     from src.repositories import corpus_files_repo
 
     files = corpus_files_repo()
-    seen: set = set()
-    kept = 0
     purged = 0
     while True:
-        batch = [
-            row
-            for row in files.list_for_corpus(collection_id, limit=_PURGE_BATCH, offset=kept)
-            if row["id"] not in seen
-        ]
-        if not batch:
-            break
-        for listed in batch:
-            seen.add(listed["id"])
-            if sharepoint_only and listed.get("sp_origin") != "sharepoint":
-                kept += 1
-                continue
-            source_stable_id = _resolve_source_stable_id(listed["id"])
-            with _corpus_file_write_lock:
-                row = files.get(listed["id"])
-                if row is None:
-                    continue
-                if row.get("corpus_id") != collection_id:
+        seen: set = set()
+        kept = 0
+        swept = 0
+        while True:
+            batch = [
+                row
+                for row in files.list_for_corpus(collection_id, limit=_PURGE_BATCH, offset=kept)
+                if row["id"] not in seen
+            ]
+            if not batch:
+                break
+            for listed in batch:
+                seen.add(listed["id"])
+                if sharepoint_only and listed.get("sp_origin") != "sharepoint":
                     kept += 1
                     continue
-                _purge_file_row_with_event(collection_id, row, source_stable_id=source_stable_id)
-            purged += 1
+                source_stable_id = _resolve_source_stable_id(listed["id"])
+                with _corpus_file_write_lock:
+                    row = files.get(listed["id"])
+                    if row is None or row.get("corpus_id") != collection_id:
+                        continue
+                    _purge_file_row_with_event(collection_id, row, source_stable_id=source_stable_id)
+                swept += 1
+        purged += swept
+        if not swept:
+            break
     if purged:
         _sweep_facts_orphans_after_delete(trigger=trigger)
     return purged
