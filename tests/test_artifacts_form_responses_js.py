@@ -1156,6 +1156,18 @@ const scenarios = {
     const reloaded = D.store(key, 'g:me').unacked().q;
     return {edited, cleared, reloaded};
   },
+  async an_edit_after_loading_the_same_text_from_a_faster_device_comes_after_its_time() {
+    const key = 'agnes.draft.v1:s1:27::g:me';
+    store.set(key, JSON.stringify({fields: {q: {v: 'same', rev: 1, at: 1000, deleted: false}}, acked: {q: 1}}));
+    const realNow = Date.now;
+    Date.now = () => 2000;
+    const tab = D.store(key, 'g:me');
+    const shown = tab.load({q: {v: 'same', rev: 3, at: 9000, deleted: false}}, tab.since());
+    tab.set('q', 'slower device edit');
+    const edited = tab.unacked().q;
+    Date.now = realNow;
+    return {shown, edited};
+  },
   async loading_after_a_sign_out_marker_restores_nothing() {
     const key = 'agnes.draft.v1:s1:24::g:me';
     const tab = D.store(key, 'g:me');
@@ -1574,6 +1586,12 @@ def test_a_new_edit_and_clear_come_after_the_fields_last_edit_even_with_a_clock_
     assert result["edited"]["v"] == "later edit" and result["edited"]["at"] > 5000
     assert result["cleared"]["deleted"] is True and result["cleared"]["at"] > result["edited"]["at"]
     assert result["reloaded"] == result["cleared"]
+
+
+def test_an_edit_after_loading_the_same_text_from_a_faster_device_comes_after_its_time():
+    result = _chrome("an_edit_after_loading_the_same_text_from_a_faster_device_comes_after_its_time")
+    assert result["shown"] is None
+    assert result["edited"]["v"] == "slower device edit" and result["edited"]["at"] > 9000
 
 
 def test_loading_the_server_copy_after_a_sign_out_restores_nothing():

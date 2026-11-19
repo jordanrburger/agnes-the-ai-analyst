@@ -306,6 +306,7 @@
         if (place) { record = merge(record, parse(read())); }
         var before = since && typeof since === "object" ? since : null;
         var shown = {};
+        var timed = false;
         Object.keys(record.fields).concat(Object.keys(incoming)).forEach(function (key) {
           if (key.length > KEY_CHARS || Object.prototype.hasOwnProperty.call(shown, key)) { return; }
           var mine = record.fields[key];
@@ -325,7 +326,10 @@
           }
           var deleted = raw.deleted === true;
           var value = deleted ? "" : raw.v;
-          if (mine && mine.v === value && mine.deleted === deleted) { return; }
+          if (mine && mine.v === value && mine.deleted === deleted) {
+            if ((Number(raw.at) || 0) > mine.at) { mine.at = Number(raw.at); timed = true; }
+            return;
+          }
           var rev = mine ? Math.max(raw.rev, mine.rev + 1) : raw.rev;
           record.fields[key] = { v: value, rev: rev, at: Number(raw.at) || 0, deleted: deleted };
           record.acked[key] = rev;
@@ -333,12 +337,11 @@
         });
         sizes = {};
         prune(record);
-        if (Object.keys(shown).length) {
+        if (Object.keys(shown).length || timed) {
           dirty = true;
           save();
-          return shown;
         }
-        return null;
+        return Object.keys(shown).length ? shown : null;
       },
       ack: function (revs, sent) {
         Object.keys(revs || {}).forEach(function (key) {
