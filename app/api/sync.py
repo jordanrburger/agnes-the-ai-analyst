@@ -1138,7 +1138,7 @@ _KILL_GRACE_SEC = 5
 
 def _raise_if_cancelled(cancel_event: threading.Event | None) -> None:
     if cancel_event is not None and cancel_event.is_set():
-        raise SyncCancelled("data sync cancelled by an admin")
+        raise SyncCancelled("data sync stopped: its job was cancelled or its lease was lost")
 
 
 def _communicate_unless_cancelled(
@@ -1389,7 +1389,7 @@ _leave(compute_exit_code(result, len(configs)))
     except SyncCancelled:
         _terminate_process_group(proc)
         _discard_cancelled_extraction(env)
-        print("[SYNC] Extractor cancelled by an admin — process group killed", file=_sys.stderr, flush=True)
+        print("[SYNC] Extractor stopped (job cancelled or lease lost) — process group killed", file=_sys.stderr, flush=True)
         raise
     except subprocess.TimeoutExpired:
         _terminate_process_group(proc)
@@ -2677,7 +2677,7 @@ def _run_sync(
         return not transient_errors
 
     except SyncCancelled:
-        print("[SYNC] cancelled by an admin — remaining steps skipped", file=_sys.stderr, flush=True)
+        print("[SYNC] stopped (job cancelled or lease lost) — remaining steps skipped", file=_sys.stderr, flush=True)
         raise
     except subprocess.TimeoutExpired as e:
         _raise_if_cancelled(cancel_event)
