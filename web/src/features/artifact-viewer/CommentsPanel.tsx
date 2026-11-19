@@ -7,10 +7,17 @@ import {
   TextInput,
   Textarea,
 } from '@keboola/design'
-import { ChevronDown } from '@keboola/design/icons'
+import { ChevronDown, MessageSquare } from '@keboola/design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouteContext } from '@tanstack/react-router'
-import { useId, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react'
+import {
+  useEffect,
+  useId,
+  useState,
+  type Dispatch,
+  type ReactNode,
+  type SetStateAction,
+} from 'react'
 import type { ApiClient } from '../../api/client'
 import type { components } from '../../api/schema'
 import {
@@ -23,6 +30,7 @@ import {
   StateView,
   relativeAgo,
 } from '../../patterns'
+import { SectionEmpty } from '../../patterns/SectionEmpty'
 import { toast } from '../../patterns/toast'
 import { VIEWER_KEYS } from './api'
 import { reviewHref } from './arrival'
@@ -251,11 +259,17 @@ export function CommentsBody({ ctx, state }: { ctx: CommentsContext; state: Comm
           }
         />
       ) : data && data.data.length === 0 ? (
-        <StateView
-          state="empty"
+        <SectionEmpty
+          icon={<MessageSquare />}
           title={filter === 'open' ? 'No open comments' : 'No comments here'}
-          message={`${filter === 'open' && data.may_comment ? (ctx.emptyHint ?? 'Select text in the page to comment on it, or write a comment below.') : ''}${scopeOwn ? ' You see only your own comments; editors see all of them.' : ''}`}
-        />
+        >
+          {[
+            filter === 'open' && data.may_comment ? (ctx.emptyHint ?? commentHint()) : null,
+            scopeOwn ? 'You see only your own comments; editors see all of them.' : null,
+          ]
+            .filter(Boolean)
+            .join(' ') || null}
+        </SectionEmpty>
       ) : (
         <div className="tw:flex tw:flex-col tw:gap-2">
           {data?.data.map((t) => (
@@ -286,7 +300,7 @@ export function CommentsBody({ ctx, state }: { ctx: CommentsContext; state: Comm
           body={
             state.pending.kind === 'dismiss'
               ? 'It stays in the list as dismissed; its author can see that.'
-              : 'It stays in the list as withdrawn.'
+              : 'Editors stop treating it as open. It stays in the list as withdrawn, so the discussion keeps its history. Delete removes it for good.'
           }
           confirmLabel={state.pending.kind === 'dismiss' ? 'Dismiss' : 'Withdraw'}
           busy={state.status.isPending}
@@ -308,8 +322,22 @@ export function CommentsBody({ ctx, state }: { ctx: CommentsContext; state: Comm
 
 function statusText(t: Thread): string | null {
   if (t.status === 'addressed') return `Resolved in v${t.addressed_in_version ?? '?'}`
-  if (t.status === 'dismissed') return 'Dismissed'
+  if (t.status === 'dismissed')
+    return t.status_by && t.status_by === t.author_user_id ? 'Withdrawn' : 'Dismissed'
   return null
+}
+
+export function commentHint(touch = isTouchScreen()): string {
+  return touch
+    ? 'Long-press text in the page to comment on it, or write a comment below.'
+    : 'Select text in the page to comment on it, or write a comment below.'
+}
+
+function isTouchScreen(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    window.matchMedia?.('(hover: none) and (pointer: coarse)').matches === true
+  )
 }
 
 function quoteOf(t: Thread): string | undefined {
@@ -339,10 +367,9 @@ function ReplyBox({
   const withImages = ctx.imagesEnabled === true
   const send = useMutation({
     mutationFn: () => state.client.reply(t.id, text.trim()),
-    meta: { errorShownInline: true },
+    meta: { errorShownInline: true, success: { inPlace: true } },
     onSuccess: () => {
       setText('')
-      toast.success('Reply posted')
       onDone()
       void state.refresh()
     },
@@ -465,7 +492,7 @@ function CommentRow({ t, ctx, state }: { t: Thread; ctx: CommentsContext; state:
     })
   if (!ctx.manage && t.mine && open)
     items.push({
-      label: 'Withdraw',
+      label: 'Withdraw…',
       separator: items.length > 0,
       onSelect: () => state.setPending({ thread: t, kind: 'withdraw' }),
     })
@@ -648,13 +675,12 @@ export function CommentComposer({
               ...(page ? { page_id: page.id } : {}),
             },
       ),
-    meta: { errorShownInline: true },
+    meta: { errorShownInline: true, success: { inPlace: true } },
     onSuccess: () => {
       setTitle('')
       setBody('')
       setOpen(false)
       state.setPassage(null)
-      toast.success('Comment posted')
       state.setFilter('open')
       void state.refresh()
     },
@@ -666,6 +692,10 @@ export function CommentComposer({
     post.isPending ? 'Wait until the comment is posted, then add the image.' : null,
   )
   const server = placeErrors(post.error, { title: [], body: [] })
+  const root = useToastClearance()
+  const submit = () => {
+    if (body.trim() && !images.uploading && !post.isPending) post.mutate()
+  }
   if (trashed)
     return <StateView state="empty" message="It’s in the trash and takes no new comments." />
   if (state.query.data && !state.query.data.may_comment)
@@ -674,7 +704,7 @@ export function CommentComposer({
   const whole = page ? `Comment on ${page.title || 'this page'}` : 'Comment on the whole page'
   const label = passage ? 'Comment on the selected passage' : whole
   return (
-    <div className="tw:flex tw:flex-col tw:gap-2" {...(withImages ? images.form : {})}>
+    <div ref={root} className="tw:flex tw:flex-col tw:gap-2" {...(withImages ? images.form : {})}>
       {passage && (
         <div className="tw:flex tw:flex-col tw:items-start tw:gap-1">
           <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
@@ -707,6 +737,11 @@ export function CommentComposer({
           placeholder={passage ? 'Comment on this passage…' : `${whole}…`}
           onFocus={() => setOpen(true)}
           onValueChange={setBody}
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey)) return
+            event.preventDefault()
+            submit()
+          }}
           maxLength={204800}
         />
         {expanded && (
@@ -755,7 +790,7 @@ export function CommentComposer({
             disabledReason={
               images.uploading ? UPLOAD_WAIT : body.trim() ? undefined : 'Write a comment first.'
             }
-            onClick={() => post.mutate()}
+            onClick={submit}
           >
             {post.isPending ? 'Posting…' : 'Post'}
           </Button>
@@ -763,4 +798,32 @@ export function CommentComposer({
       )}
     </div>
   )
+}
+
+function useToastClearance() {
+  const [el, setEl] = useState<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const html = document.documentElement
+    const place = () => {
+      const top = el.getBoundingClientRect().top
+      if (top <= 0) return
+      html.style.setProperty(
+        '--comment-composer-clearance',
+        `${Math.round(window.innerHeight - top)}px`,
+      )
+      html.dataset.commentComposer = ''
+    }
+    place()
+    const observer = new ResizeObserver(place)
+    observer.observe(el)
+    window.addEventListener('resize', place)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', place)
+      delete html.dataset.commentComposer
+      html.style.removeProperty('--comment-composer-clearance')
+    }
+  }, [el])
+  return setEl
 }

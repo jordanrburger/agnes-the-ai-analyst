@@ -76,7 +76,7 @@ export function ShareRequests({
             result.status === 'resolved'
               ? `${name} already had access, so nothing was changed`
               : decision === 'approve'
-                ? `Shared with ${name} as ${requestRoleLabel(result.granted_level ?? level)}`
+                ? `Approved. ${name} can open it as ${requestRoleLabel(result.granted_level ?? level)}`
                 : `Declined ${name}'s request`,
           )
           setHidden((current) => ({ ...current, [id]: true }))
@@ -139,7 +139,7 @@ export function ShareRequests({
     controls?.begin()
     setPhases((current) => ({ ...current, [request.id]: { decision, level, sending: false } }))
     entry.dismiss = toast(
-      decision === 'approve' ? `Sharing with ${name}…` : `Declining ${name}'s request…`,
+      decision === 'approve' ? `Approving ${name}…` : `Declining ${name}'s request…`,
       '',
       {
         action: { label: 'Undo', onClick: () => undo(request.id) },
@@ -173,10 +173,6 @@ export function ShareRequests({
         style={{ color: 'var(--ds-text-secondary)' }}
       >
         Waiting for access · {formatNumber(pendingRows.length)}
-        <span className="tw:font-normal" style={{ color: 'var(--ds-text-muted)' }}>
-          {' '}
-          · Share and Decline apply right away
-        </span>
       </h3>
       {(pendingRows.length > QUICK_FILTER_THRESHOLD || term !== '') && (
         <ListSearch
@@ -199,7 +195,7 @@ export function ShareRequests({
                 title={name}
                 sub={
                   phase.decision === 'approve'
-                    ? `${requestRoleLabel(phase.level)} · Sharing…`
+                    ? `${requestRoleLabel(phase.level)} · Approving…`
                     : 'Declining…'
                 }
                 action={
@@ -209,7 +205,7 @@ export function ShareRequests({
                       size="small"
                       aria-label={
                         phase.decision === 'approve'
-                          ? `Undo sharing with ${name}`
+                          ? `Undo approving ${name}'s request`
                           : `Undo declining ${name}'s request`
                       }
                       onClick={() => undo(request.id)}
@@ -261,10 +257,10 @@ export function ShareRequests({
                   <Button
                     variant="secondary"
                     size="small"
-                    aria-label={`Share with ${name}`}
+                    aria-label={`Approve ${name}'s request`}
                     onClick={() => answer(request, 'approve')}
                   >
-                    {quickShare ? 'Share' : 'Share as Reader'}
+                    Approve
                   </Button>
                 </div>
               }

@@ -12,7 +12,6 @@ const handlers = (over: Partial<MenuHandlers> = {}): MenuHandlers => ({
   narrow: false,
   brand: 'Agnes',
   copy: vi.fn(),
-  watch: vi.fn(),
   settings: vi.fn(),
   rename: vi.fn(),
   rotate: vi.fn(),
@@ -72,7 +71,7 @@ describe('offer ownership menu item', () => {
       { level: 'owner' } as never,
       handlers({ offer: { open, review: vi.fn(), waiting: false } }),
     )
-    const item = items.find((i) => i.label === 'Offer ownership…')
+    const item = items.find((i) => i.label === 'Make owner…')
     item?.onSelect?.()
     expect(open).toHaveBeenCalled()
   })
@@ -85,7 +84,7 @@ describe('offer ownership menu item', () => {
       { level: 'owner' } as never,
       handlers({ offer: { open, review, waiting: true } }),
     )
-    expect(labels(items)).not.toContain('Offer ownership…')
+    expect(labels(items)).not.toContain('Make owner…')
     const item = items.find((i) => i.label === 'Ownership offer waiting…')
     expect(item?.disabled).toBeFalsy()
     item?.onSelect?.()
@@ -95,7 +94,7 @@ describe('offer ownership menu item', () => {
 
   it('stays out of the menu without a handler or in the trash', () => {
     const none = labels(viewerMenu(artifact, { level: 'owner' } as never, handlers()))
-    expect(none).not.toContain('Offer ownership…')
+    expect(none).not.toContain('Make owner…')
     const trashed = labels(
       viewerMenu(
         { ...artifact, status: 'trashed' } as ArtifactView,
@@ -103,7 +102,7 @@ describe('offer ownership menu item', () => {
         handlers({ offer: { open: vi.fn(), review: vi.fn(), waiting: false } }),
       ),
     )
-    expect(trashed).not.toContain('Offer ownership…')
+    expect(trashed).not.toContain('Make owner…')
   })
 })
 

@@ -80,6 +80,8 @@ html.agnes-presenting.agnes-present-scroll body {
 }
 .agnes-present-chrome[hidden] { display: none; }
 .agnes-present-chrome button {
+  flex-shrink: 0;
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   justify-content: center;

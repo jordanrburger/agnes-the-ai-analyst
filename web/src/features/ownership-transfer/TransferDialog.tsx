@@ -19,6 +19,7 @@ export interface TransferDialogProps {
   open: boolean
   onClose: () => void
   facts?: { brand: string }
+  initialPerson?: PersonOption | null
 }
 
 const BODY =
@@ -42,13 +43,14 @@ export function TransferDialog({
   open,
   onClose,
   facts,
+  initialPerson = null,
 }: TransferDialogProps) {
   const personId = useId()
   const messageId = useId()
   const queryClient = useQueryClient()
   const client = useMemo(() => ownershipTransferApi(api), [api])
   const people = useMemo(() => artifactDetailApi(api), [api])
-  const [person, setPerson] = useState<PersonOption | null>(null)
+  const [person, setPerson] = useState<PersonOption | null>(initialPerson)
   const [message, setMessage] = useState('')
   const search = useCallback(
     async (term: string): Promise<PersonOption[]> =>

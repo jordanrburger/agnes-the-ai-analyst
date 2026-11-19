@@ -47,6 +47,7 @@ export interface WatchChannelDialogProps {
   agentProfiles: boolean
   canManage?: boolean
   quick?: boolean
+  events?: WatchEvent[]
   onWatched: (
     channelId: string,
     isDefault: boolean,
@@ -66,6 +67,7 @@ export function WatchChannelDialog({
   agentProfiles,
   canManage = false,
   quick = false,
+  events: quickEvents,
   onWatched,
 }: WatchChannelDialogProps) {
   const api = watchChannelApi(client)
@@ -103,7 +105,7 @@ export function WatchChannelDialog({
             <Modal.Header description={artifact.title}>Tell me when this changes?</Modal.Header>
           ) : (
             <Modal.Header description={<>{artifact.title} — where should its changes go?</>}>
-              Watch this artifact
+              Follow this artifact
             </Modal.Header>
           )}
           {open && (
@@ -112,6 +114,7 @@ export function WatchChannelDialog({
               artifactId={artifact.id}
               canManage={canManage}
               quick={quick}
+              quickEvents={quickEvents}
               channels={channels.data}
               channelsError={channels.error}
               taken={taken}
@@ -153,6 +156,7 @@ interface WatchFormProps {
   artifactId: string
   canManage: boolean
   quick: boolean
+  quickEvents?: WatchEvent[]
   channels: WatchChannelsResponse | undefined
   channelsError: unknown
   taken: ReadonlySet<string> | undefined
@@ -176,6 +180,7 @@ function WatchForm({
   artifactId,
   canManage,
   quick,
+  quickEvents,
   channels,
   channelsError,
   taken,
@@ -245,7 +250,7 @@ function WatchForm({
     if (!plan || plan.kind === 'none' || plan.kind === 'watching') return
     setError(null)
     setBusy(true)
-    const chosen: WatchEvent[] = ['version', 'comment']
+    const chosen: WatchEvent[] = quickEvents ?? ['version', 'comment']
     try {
       let channelId: string
       let kind: ChannelKind = 'agent'
@@ -434,7 +439,7 @@ function WatchForm({
           }
           onClick={() => void (showAdvanced ? submit() : quickSubmit())}
         >
-          {quick ? 'Watch' : 'Watch this artifact'}
+          {quick ? 'Follow' : 'Follow this artifact'}
         </Button>
       </Modal.Footer>
     </>

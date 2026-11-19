@@ -1,5 +1,5 @@
 import { Badge, Button, Select } from '@keboola/design'
-import { XIcon } from '@keboola/design/icons'
+import { Calendar, XIcon } from '@keboola/design/icons'
 import {
   IconButton,
   LongList,
@@ -8,7 +8,7 @@ import {
   StateView,
   matchesAllTerms,
 } from '../../patterns'
-import type { PeopleEditor } from '../share-dialog/ShareDialog'
+import type { PeopleEditor, ShareOwnership } from '../share-dialog/ShareDialog'
 import { ROLE_ITEMS } from './access'
 import { AccessEndField, endedAccess } from './AccessEndField'
 
@@ -17,11 +17,13 @@ export interface PeopleRowsProps {
   dating: string | null
   onDating: (key: string | null) => void
   isNew: (personId: string) => boolean
+  ownership?: ShareOwnership
 }
 
 const key = (personId: string) => `person:${personId}`
+const MAKE_OWNER = 'make-owner'
 
-export function PeopleRows({ editor, dating, onDating, isNew }: PeopleRowsProps) {
+export function PeopleRows({ editor, dating, onDating, isNew, ownership }: PeopleRowsProps) {
   if (editor.people.length === 0) return null
   return (
     <LongList
@@ -37,6 +39,11 @@ export function PeopleRows({ editor, dating, onDating, isNew }: PeopleRowsProps)
           visible.map((person) => {
             const ended = endedAccess(person.endsAt)
             const showEnd = Boolean(person.endsAt) || dating === key(person.id)
+            const offered = ownership?.offeredTo === person.id
+            const roleItems =
+              ownership?.onMakeOwner && !offered
+                ? [...ROLE_ITEMS, { value: MAKE_OWNER, label: 'Make owner…' }]
+                : ROLE_ITEMS
             return (
               <div
                 key={person.id}
@@ -71,25 +78,50 @@ export function PeopleRows({ editor, dating, onDating, isNew }: PeopleRowsProps)
                       {person.email}
                     </span>
                   )}
+                  {offered && ownership && (
+                    <span className="tw:flex tw:items-center tw:gap-1 tw:text-xs tw:text-muted-foreground">
+                      Ownership offered
+                      {ownership.onCancel && (
+                        <>
+                          {' · '}
+                          <Button
+                            type="button"
+                            variant="invisible"
+                            size="small"
+                            disabled={ownership.cancelling}
+                            aria-label={`Cancel the ownership offer to ${person.name}`}
+                            onClick={ownership.onCancel}
+                          >
+                            {ownership.cancelling ? 'Cancelling…' : 'Cancel'}
+                          </Button>
+                        </>
+                      )}
+                    </span>
+                  )}
                 </span>
                 <span className="tw:flex tw:shrink-0 tw:items-center tw:gap-1">
-                  {!ended && !showEnd && (
+                  {!ended && !person.endsAt && (
                     <Button
                       type="button"
                       variant="invisible"
                       size="small"
                       aria-label={`Add an access end date for ${person.name}`}
-                      onClick={() => onDating(key(person.id))}
+                      aria-expanded={dating === key(person.id)}
+                      onClick={() => onDating(dating === key(person.id) ? null : key(person.id))}
                     >
+                      <Calendar aria-hidden size={14} />
                       Add end date
                     </Button>
                   )}
                   {!ended && (
                     <Select
                       aria-label={`Role for ${person.name}`}
-                      items={ROLE_ITEMS}
+                      items={roleItems}
                       value={person.level}
-                      onValueChange={(level) => level && editor.setLevel(person.id, level)}
+                      onValueChange={(level) => {
+                        if (level === MAKE_OWNER) ownership?.onMakeOwner?.(person)
+                        else if (level) editor.setLevel(person.id, level)
+                      }}
                     />
                   )}
                   <span className="share-row__remove">

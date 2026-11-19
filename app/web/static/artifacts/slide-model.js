@@ -16,8 +16,9 @@
  *      one hidden page.
  *   2. Depth-0 `<hr>` runs.
  *   3. Depth-0 headings, at the highest level (numerically lowest) that
- *      occurs more than once. Content before the first such heading is its
- *      own, first slide (a "preamble"), dropped when empty.
+ *      occurs more than once, else the highest level after the first
+ *      heading (a title followed by sections). Content before the first such
+ *      heading is its own, first slide (a "preamble"), dropped when empty.
  *   4. Otherwise one slide covering the whole document.
  */
 (function (global) {
@@ -132,6 +133,12 @@
     var splitLevel = null;
     for (var l = 0; l < levels.length; l++) {
       if (counts[levels[l]] > 1) { splitLevel = levels[l]; break; }
+    }
+    if (splitLevel === null) {
+      var later = zero.map(function (i) { return headingLevel(nodes[i]); })
+        .filter(function (lvl) { return lvl !== null; })
+        .slice(1);
+      if (later.length) { splitLevel = Math.min.apply(null, later); }
     }
     if (splitLevel === null) { return null; }
     var boundaries = zero.filter(function (i) { return headingLevel(nodes[i]) === splitLevel; });
