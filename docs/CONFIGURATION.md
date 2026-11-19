@@ -1205,10 +1205,12 @@ into these limits: build the index rather than raising the limits. Check with
 
 The statement migration 0369 logs builds the index on every partition in one
 go and blocks telemetry inserts while it runs, so run it only in a maintenance
-window. To build it while telemetry keeps arriving, create the parent alone with
-`create index if not exists ix_telemetry_batches_session_refs on only
-telemetry_batches using gin (session_refs) where session_refs is not null`; it
-stays not valid until every partition has its index attached. Then list the
+window. To build it while telemetry keeps arriving, create the parent alone, in
+its own short transaction after `set lock_timeout = '2s'` so it gives up instead
+of queueing inserts behind it (retry when it times out), with `create index if
+not exists ix_telemetry_batches_session_refs on only telemetry_batches using gin
+(session_refs) where session_refs is not null`; it stays not valid until every
+partition has its index attached. Then list the
 partitions with no attached index: `select c.inhrelid::regclass from pg_inherits
 c where c.inhparent = 'telemetry_batches'::regclass and not exists (select 1
 from pg_inherits i join pg_index x on x.indexrelid = i.inhrelid where
@@ -1219,7 +1221,9 @@ or build one outside a transaction with `create index concurrently
 <partition>_session_refs_idx on <partition> using gin (session_refs) where
 session_refs is not null`; attach it with `alter index
 ix_telemetry_batches_session_refs attach partition <partition>_session_refs_idx`.
-When the list is empty, `indisvalid` of the parent is true. The same steps
+A cancelled concurrent build leaves an index that is not valid under that name:
+drop it with `drop index concurrently <partition>_session_refs_idx` and build it
+again. When the list is empty, `indisvalid` of the parent is true. The same steps
 repair a parent that is listed but not valid.
 
 ---

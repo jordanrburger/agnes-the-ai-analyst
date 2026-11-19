@@ -7,8 +7,8 @@
   today first, then one earlier day at a time, through the identity's latest 100 sessions
   (was 500), and stops searching older days once it has enough (tens of
   milliseconds measured on a large instance with the telemetry batch index;
-  migration 0369 skips that index on large instances, so where it did, build
-  it off-peak). Each query is also cut off after
+  migration 0369 skips that index on large instances; where it did, build it
+  as the server configuration guide describes). Each query is also cut off after
   `session_telemetry.claims_statement_timeout_s` (10 s) or when the
   `session_telemetry.claims_read_timeout_s` (20 s) shared by all of them runs
   out, and the read then answers `503 identity_claims_timeout`; both are set in

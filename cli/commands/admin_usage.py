@@ -1591,9 +1591,9 @@ def claims(
         typer.echo(json.dumps(data, indent=2, default=str))
         return
     if not data["batches"]:
-        state = "past retention" if data["past_retention"] else "no matching batches found"
+        state = "past retention" if data["past_retention"] else "none found through its latest sessions"
         typer.echo(
-            f"no stored batches: this identity was last seen {data['last_seen_at']} and batches are kept "
+            f"no matching batches: this identity was last seen {data['last_seen_at']} and batches are kept "
             f"{data['retention_days']} days ({state})"
         )
         typer.echo("source: server")
