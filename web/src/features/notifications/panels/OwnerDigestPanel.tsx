@@ -1,7 +1,7 @@
 import { Button } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate, useSearch } from '@tanstack/react-router'
-import type { MouseEvent } from 'react'
+import { useState, type MouseEvent } from 'react'
 import { unwrap } from '../../../api/errors'
 import type { ApiClient } from '../../../api/client'
 import type { components } from '../../../api/schema'
@@ -17,6 +17,7 @@ import {
   pluralize,
 } from '../../../patterns'
 import type { NotificationItem } from '../api'
+import { QuestionAskPanel } from './QuestionAskPanel'
 
 type DigestItem = components['schemas']['OwnerDigestItemOut']
 
@@ -35,6 +36,7 @@ function sub(entry: DigestItem): string {
 
 export function OwnerDigestPanel({ api, item, now, onOpenPage }: OwnerDigestPanelProps) {
   const query = (useSearch({ strict: false }) as { find?: string }).find ?? ''
+  const [askId, setAskId] = useState<string | null>(null)
   const navigate = useNavigate()
   const setQuery = (find: string) =>
     void navigate({
@@ -58,6 +60,15 @@ export function OwnerDigestPanel({ api, item, now, onOpenPage }: OwnerDigestPane
           </Button>
         }
       />
+    )
+  if (askId)
+    return (
+      <>
+        <Button variant="invisible" size="small" onClick={() => setAskId(null)}>
+          Back to what waits on you
+        </Button>
+        <QuestionAskPanel key={askId} api={api} item={item} askId={askId} now={now} />
+      </>
     )
   const items = digest.data.data
   const shown = query.trim()
@@ -101,7 +112,8 @@ export function OwnerDigestPanel({ api, item, now, onOpenPage }: OwnerDigestPane
           onClick={(event: MouseEvent<HTMLAnchorElement>) => {
             if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
             event.preventDefault()
-            onOpenPage(item, entry.url)
+            if (entry.kind === 'question') setAskId(entry.item_id)
+            else onOpenPage(item, entry.url)
           }}
         />
       ))}
