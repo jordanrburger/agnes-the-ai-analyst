@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import datetime
 from typing import Any
@@ -19,6 +20,12 @@ _MESSAGES = ChatMessage.__table__
 VALUE_CAP = 20_000
 CAP_SENTINEL = b"\x00" * 8
 PERSON_WROTE_LIMIT = 50
+
+
+def _boundary_pattern(value: str) -> str:
+    escaped = re.sub(r"([\x00-\x2f\x3a-\x40\x5b-\x60\x7b-\x7f])", r"\\\1", value)
+    edge = "[^a-z0-9_.:/-]"
+    return f"(^|{edge}){escaped}[.:/]*($|{edge})"
 
 
 class ChatOutsideContentPgRepository:
@@ -141,13 +148,15 @@ class ChatOutsideContentPgRepository:
         candidates = [v.lower() for v in values[:PERSON_WROTE_LIMIT] if v]
         if not candidates:
             return set()
-        candidate = sa.func.unnest(sa.bindparam("vals", candidates, type_=ARRAY(sa.Text))).column_valued("v")
-        stmt = sa.select(candidate).where(
-            sa.exists().where(
-                _MESSAGES.c.session_id == session_id,
-                _MESSAGES.c.role == "user",
-                sa.func.strpos(sa.func.lower(_MESSAGES.c.content), candidate) > 0,
-            )
+        patterns = [_boundary_pattern(v) for v in candidates]
+        stmt = sa.text(
+            "SELECT t.v FROM unnest(:vals, :pats) AS t(v, p) WHERE EXISTS ("
+            "SELECT 1 FROM chat_messages m WHERE m.session_id = :sid AND m.role = 'user' "
+            "AND lower(m.content) ~ t.p)"
+        ).bindparams(
+            sa.bindparam("vals", candidates, type_=ARRAY(sa.Text)),
+            sa.bindparam("pats", patterns, type_=ARRAY(sa.Text)),
+            sa.bindparam("sid", session_id),
         )
         with self._engine.connect() as conn:
             return {r[0] for r in conn.execute(stmt)}

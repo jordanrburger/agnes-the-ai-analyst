@@ -16,6 +16,7 @@ from src.chat_admin_categories import (
     ADMIN_ON_REFUSAL,
     ADMIN_WRITE_TOOL_CATEGORIES,
     BODY_CLASSIFIERS,
+    FIXED_DENY_ROUTES,
     JOB_KIND_CATEGORIES,
     ROUTE_CATEGORIES,
     category_for,
@@ -35,7 +36,11 @@ def _all_write_routes(app):
 
 
 def _admin_write_routes(app):
-    return [(k, route_fixed_reason(r) is not None) for k, r in _write_routes(app) if route_is_admin(r)]
+    return [
+        (k, route_fixed_reason(r) is not None or k in FIXED_DENY_ROUTES)
+        for k, r in _write_routes(app)
+        if route_is_admin(r)
+    ]
 
 
 def _category_or_body(key):
@@ -93,7 +98,7 @@ def test_every_registered_job_kind_has_a_category():
 
 def test_every_rule_names_a_live_route(shared_app):
     live = {k for k, _ in _all_write_routes(shared_app)}
-    assert set(ROUTE_CATEGORIES) | set(BODY_CLASSIFIERS) | set(ADMIN_ON_REFUSAL) <= live
+    assert set(ROUTE_CATEGORIES) | set(BODY_CLASSIFIERS) | set(ADMIN_ON_REFUSAL) | set(FIXED_DENY_ROUTES) <= live
 
 
 def test_opt_in_routes_take_a_json_body(shared_app):
@@ -154,3 +159,14 @@ def test_body_classifiers(shared_app, monkeypatch):
 @pytest.mark.parametrize("method,template", [("POST", "/api/admin/register-table"), ("POST", "/api/data-apps")])
 def test_category_for(method, template):
     assert category_for(method, template) in CATEGORIES
+
+
+def test_break_glass_routes_are_fixed_deny(shared_app, monkeypatch):
+    _mode(monkeypatch, False)
+    for method, path in [
+        ("POST", "/api/admin/super-admins"),
+        ("DELETE", "/api/admin/super-admins/u1"),
+        ("POST", "/api/admin/graph/records/reconcile"),
+    ]:
+        rc = classify(shared_app, method, path)
+        assert (rc.kind, rc.reason) == ("fixed_deny", "break_glass")

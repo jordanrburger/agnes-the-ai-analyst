@@ -174,7 +174,16 @@ def chat_admin_writes_on() -> bool:
         return False
     if not switch_value(CHAT_ADMIN_READS_SWITCH) or not switch_value("chat_broker_admin_reads"):
         return False
-    return bool(use_pg())
+    if not use_pg():
+        return False
+    try:
+        if switch_value("data_apps_allow_same_origin"):
+            return False
+    except KeyError:
+        return False
+    from app.secrets_vault import can_store_secrets
+
+    return bool(can_store_secrets())
 
 
 def _session_is_live(session_id: str) -> bool:
@@ -223,11 +232,27 @@ def chat_admin_change_eligibility(payload: Optional[dict], method: str) -> Optio
     return "eligible"
 
 
-def verified_admin_change(request: Any) -> Optional[dict]:
+def mark_matches_credential(mark: dict, payload: Optional[dict]) -> bool:
+    if not payload:
+        return False
+    user_id, session_id = mark.get("user_id"), mark.get("chat_session_id")
+    if not user_id or not session_id:
+        return False
+    return str(user_id) == str(payload.get("sub") or "") and str(session_id) == str(
+        payload.get("chat_session_id") or ""
+    )
+
+
+def verified_admin_change(request: Any, payload: Optional[dict] = None, *, bound: bool = False) -> Optional[dict]:
     state = getattr(request, "state", None)
     mark = getattr(state, ADMIN_CHANGE_MARK, None) if state is not None else None
     if not isinstance(mark, dict):
         return None
-    if not mark.get("id") or not mark.get("category") or not mark.get("policy"):
+    if not mark.get("id") or not mark.get("category"):
+        return None
+    policy = mark.get("policy")
+    if not (policy == "allow" or (policy == "ask" and mark.get("approved") is True)):
+        return None
+    if (bound or payload is not None) and not mark_matches_credential(mark, payload):
         return None
     return mark

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+import json
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -14,6 +16,25 @@ _LISTED = tuple(c for c in _TABLE.c if c.name not in ("request_encrypted", "resu
 _STALE_APPROVED = timedelta(minutes=5)
 _RESULT_RETENTION = timedelta(hours=1)
 _TERMINAL = ("executed", "failed", "declined", "expired")
+
+
+def _seal(payload: dict[str, Any] | bytes | None) -> bytes | None:
+    if payload is None:
+        return None
+    from app.secrets_vault import encrypt_secret
+
+    if isinstance(payload, (bytes, bytearray)):
+        return encrypt_secret(json.dumps({"b64": base64.b64encode(bytes(payload)).decode("ascii")}))
+    return encrypt_secret(json.dumps({"json": payload}))
+
+
+def _unseal(token: Any) -> dict[str, Any] | bytes | None:
+    if token is None:
+        return None
+    from app.secrets_vault import decrypt_secret
+
+    data = json.loads(decrypt_secret(bytes(token)))
+    return base64.b64decode(data["b64"]) if "b64" in data else data["json"]
 
 
 class ChatAdminChangesPgRepository:
@@ -60,7 +81,7 @@ class ChatAdminChangesPgRepository:
         route_template: str | None,
         content_type: str | None,
         request_digest: str,
-        request_encrypted: bytes | None,
+        request: dict[str, Any] | bytes | None,
         preview: dict[str, Any] | None,
         expires_at: datetime,
         now: datetime,
@@ -82,7 +103,7 @@ class ChatAdminChangesPgRepository:
                 route_template=route_template,
                 content_type=content_type,
                 request_digest=request_digest,
-                request_encrypted=request_encrypted,
+                request_encrypted=_seal(request),
                 preview=preview,
                 state="pending",
                 created_at=now,
@@ -124,7 +145,7 @@ class ChatAdminChangesPgRepository:
                 route_template=route_template,
                 content_type=content_type,
                 request_digest=request_digest,
-                request_encrypted=request_encrypted,
+                request=request,
                 preview=preview,
                 expires_at=expires_at,
                 now=now,
@@ -183,6 +204,20 @@ class ChatAdminChangesPgRepository:
         with self._engine.connect() as conn:
             row = conn.execute(sa.select(*_TABLE.c).where(_TABLE.c.id == change_id)).mappings().first()
         return dict(row) if row else None
+
+    def get_request(self, change_id: str) -> dict[str, Any] | bytes | None:
+        with self._engine.connect() as conn:
+            token = conn.execute(
+                sa.select(_TABLE.c.request_encrypted).where(_TABLE.c.id == change_id)
+            ).scalar_one_or_none()
+        return _unseal(token)
+
+    def get_result(self, change_id: str) -> dict[str, Any] | bytes | None:
+        with self._engine.connect() as conn:
+            token = conn.execute(
+                sa.select(_TABLE.c.result_encrypted).where(_TABLE.c.id == change_id)
+            ).scalar_one_or_none()
+        return _unseal(token)
 
     def list_for_session(self, chat_session_id: str, user_id: str, *, limit: int = 50) -> list[dict[str, Any]]:
         stmt = (
@@ -331,7 +366,7 @@ class ChatAdminChangesPgRepository:
         state_reason: str | None = None,
         result_status: int | None = None,
         result_content_type: str | None = None,
-        result_encrypted: bytes | None = None,
+        result: dict[str, Any] | bytes | None = None,
         result_truncated: bool = False,
     ) -> dict[str, Any] | None:
         if state not in ("executed", "failed"):
@@ -339,13 +374,14 @@ class ChatAdminChangesPgRepository:
         return self._transition(
             change_id,
             from_states=("approved",),
+            extra_where=[_TABLE.c.execution_started_at.is_not(None)],
             values={
                 "state": state,
                 "state_reason": state_reason,
                 "executed_at": now,
                 "result_status": result_status,
                 "result_content_type": result_content_type,
-                "result_encrypted": result_encrypted,
+                "result_encrypted": _seal(result),
                 "result_truncated": result_truncated,
             },
             terminal=True,

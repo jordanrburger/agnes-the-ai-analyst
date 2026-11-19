@@ -32,6 +32,12 @@ BODY_CLASSIFIERS: dict[str, Callable[[Any], str]] = {
     "POST /api/admin/configure": _configure_body_category,
 }
 
+FIXED_DENY_ROUTES: dict[str, str] = {
+    "POST /api/admin/super-admins": "break_glass",
+    "DELETE /api/admin/super-admins/{user_id}": "break_glass",
+    "POST /api/admin/graph/records/reconcile": "break_glass",
+}
+
 ADMIN_ON_REFUSAL: dict[str, str] = {"POST /api/data-apps": "data_apps"}
 
 ROUTE_CATEGORIES: dict[str, str] = {
@@ -114,7 +120,6 @@ ROUTE_CATEGORIES: dict[str, str] = {
     "PUT /api/admin/grants/{grant_id}": "authority_graph",
     "POST /api/admin/grants:batch": "authority_graph",
     "POST /api/admin/graph/alias-provenance/rebuild": "knowledge",
-    "POST /api/admin/graph/records/reconcile": "knowledge",
     "POST /api/admin/graph/records/remove": "deletes_and_purges",
     "POST /api/admin/graph/stats/rebuild": "knowledge",
     "DELETE /api/admin/group-sources/entra/bindings/{user_id}": "deletes_and_purges",
@@ -342,8 +347,6 @@ ROUTE_CATEGORIES: dict[str, str] = {
     "POST /api/admin/store/submissions/{submission_id}/override": "instance_config",
     "POST /api/admin/store/submissions/{submission_id}/rescan": "knowledge",
     "POST /api/admin/store/submissions/{submission_id}/retry": "knowledge",
-    "POST /api/admin/super-admins": "authority_graph",
-    "DELETE /api/admin/super-admins/{user_id}": "deletes_and_purges",
     "DELETE /api/admin/support-secrets/{name}": "deletes_and_purges",
     "PUT /api/admin/support-secrets/{name}": "secrets_and_sign_in",
     "DELETE /api/admin/teams-secrets/{name}": "deletes_and_purges",

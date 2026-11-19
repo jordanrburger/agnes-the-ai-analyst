@@ -100,7 +100,9 @@ def require_person_ok(request: Request, user: Any, *, what: str, resource: str, 
 
     if not approval_level.enabled() or not is_agent_credential(request, user):
         return
-    mark = verified_admin_change(request)
+    from app.auth.dependencies import _request_credential
+
+    mark = verified_admin_change(request, _request_credential(request)[1], bound=True)
     if mark is not None and mark.get("policy") == "ask" and mark.get("approved") is True:
         return
     session_id = credential_chat_session_id(request)

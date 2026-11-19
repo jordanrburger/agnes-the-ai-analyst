@@ -25,7 +25,7 @@ def test_trust_lists_are_lowercased_and_an_empty_domain_list_trusts_none(monkeyp
         },
     )
     trust = chat_admin_trust()
-    assert trust.trusted_connectors == frozenset({"docs"})
+    assert trust.trusted_connectors == frozenset({"Docs"})
     assert trust.trusted_email_domains == frozenset()
     assert trust.trusted_web_prefixes == ("https://docs.example.com/",)
     assert trust.mail_connectors == frozenset()
@@ -47,3 +47,13 @@ def test_protected_key_detection_covers_exact_keys_and_whole_sections():
     assert patch_touches_protected({"chat_admin_policy": {"accounts": "allow"}})
     assert patch_touches_protected({"features": None})
     assert not patch_touches_protected({"features": {"news_enabled": True}, "chat": {"max_message_chars": 10}})
+
+
+def test_an_empty_or_replaced_protected_subtree_still_touches_the_key():
+    assert patch_touches_protected({"auth": {"allowed_domain": {}}})
+    assert patch_touches_protected({"auth": {"allowed_domain": []}})
+    assert patch_touches_protected({"auth": {"allowed_domain": None}})
+    assert patch_touches_protected({"chat_admin_policy": {}})
+    assert patch_touches_protected({"features": {"approval_levels": True}})
+    assert not patch_touches_protected({"auth": {"other": {}}})
+    assert not patch_touches_protected({})

@@ -35,7 +35,8 @@ FREE_TEXT_KEYS = frozenset(
 _EMAIL = re.compile(r"(?:mailto:)?[\w.+\-%]+@[\w\-]+(?:\.[\w\-]+)+")
 _URL_HOST = re.compile(r"[a-zA-Z][a-zA-Z0-9+.\-]*://(?:[^/\s@?#]*@)?([^/\s:?#]+)")
 _UUID = re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b")
-_TOKEN_SPLIT = re.compile(r"[\s\"'`<>()\[\]{},;|]+")
+_TOKEN_SPLIT = re.compile(r"[\s=*&#?,;()\[\]{}<>\"'`|]+")
+_TOKEN_CHARS = re.compile(r"[A-Za-z0-9_.\-:/]+")
 _EDGE_PUNCT = "\"'`.,;:!?()[]{}<>\\/ \t\r\n"
 
 
@@ -53,7 +54,7 @@ def _idna(domain: str) -> str:
 
 
 def normalize(kind: str, raw: str) -> str:
-    value = unquote(raw).strip().lower()
+    value = raw.strip().lower()
     if kind == "email":
         if value.startswith("mailto:"):
             value = value[len("mailto:") :]
@@ -78,41 +79,53 @@ def value_hash(v: Value) -> bytes:
     return hashlib.sha256(f"{v.kind}:{v.normalized}".encode()).digest()[:8]
 
 
+def _bounded(text: str) -> str:
+    return text.encode("utf-8", "ignore")[:MAX_SCAN_BYTES].decode("utf-8", "ignore")
+
+
+def _add_host(found: set[Value], host: str) -> None:
+    if not host:
+        return
+    found.add(Value("host", host))
+    if MIN_ID <= len(host) <= MAX_ID:
+        found.add(Value("identifier", host))
+
+
 def extract_from_text(text: str) -> set[Value]:
-    text = text[:MAX_SCAN_BYTES]
+    text = unquote(_bounded(text))
     found: set[Value] = set()
     for m in _EMAIL.finditer(text):
-        found.add(Value("email", normalize("email", m.group(0))))
+        email = normalize("email", m.group(0))
+        found.add(Value("email", email))
+        _add_host(found, email.rpartition("@")[2])
     for m in _URL_HOST.finditer(text):
-        host = normalize("host", m.group(1))
-        if host:
-            found.add(Value("host", host))
+        _add_host(found, normalize("host", m.group(1)))
     for m in _UUID.finditer(text):
         found.add(Value("uuid", normalize("uuid", m.group(0))))
     for token in _TOKEN_SPLIT.split(text):
         ident = normalize("identifier", token)
-        if MIN_ID <= len(ident) <= MAX_ID:
+        if MIN_ID <= len(ident) <= MAX_ID and _TOKEN_CHARS.fullmatch(ident) and any(not c.isalpha() for c in ident):
             found.add(Value("identifier", ident))
     return found
 
 
-def _walk(node: Any, key: str | None, out: set[Value]) -> None:
+def _walk(node: Any, key: str | None, out: set[Value], *, body: bool) -> None:
     if isinstance(node, str):
-        if key is None or key.lower() not in FREE_TEXT_KEYS:
+        if not (body and key is not None and key.lower() in FREE_TEXT_KEYS):
             out |= extract_from_text(node)
     elif isinstance(node, dict):
         for k, v in node.items():
-            _walk(v, str(k), out)
+            _walk(v, str(k), out, body=body)
     elif isinstance(node, (list, tuple)):
         for v in node:
-            _walk(v, key, out)
+            _walk(v, key, out, body=body)
 
 
 def extract_from_request(path_params: dict[str, str], query: list[tuple[str, str]], body: Any) -> set[Value]:
     out: set[Value] = set()
     for k, v in path_params.items():
-        _walk(v, k, out)
+        _walk(v, k, out, body=False)
     for k, v in query:
-        _walk(v, k, out)
-    _walk(body, None, out)
+        _walk(v, k, out, body=False)
+    _walk(body, None, out, body=True)
     return out

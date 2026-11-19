@@ -998,6 +998,9 @@ git commit -m "feat(chat): TEAG-2262 decide and replay an asked admin change; ex
 
 ---
 
+**Review follow-ups:**
+- The sweep also deletes the `chat_outside_content` and `chat_outside_values` rows of conversations that no longer exist.
+
 ### Task 11: Routes
 
 Size M. Wave E. Per-task review: yes (auth, audit).

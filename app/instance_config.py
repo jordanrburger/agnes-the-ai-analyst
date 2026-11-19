@@ -2664,12 +2664,13 @@ class ChatAdminTrust:
     trusted_web_prefixes: tuple[str, ...]
 
 
-def _trust_list(value: Any) -> list[str]:
+def _trust_list(value: Any, *, lower: bool = True) -> list[str]:
     if isinstance(value, str):
         value = value.split(",")
     if not isinstance(value, (list, tuple, set, frozenset)):
         return []
-    return [str(item).strip().lower() for item in value if isinstance(item, str) and item.strip()]
+    items = [str(item).strip() for item in value if isinstance(item, str) and item.strip()]
+    return [item.lower() for item in items] if lower else items
 
 
 def chat_admin_trust() -> ChatAdminTrust:
@@ -2678,8 +2679,8 @@ def chat_admin_trust() -> ChatAdminTrust:
         section = {}
     domains = section.get("trusted_email_domains")
     return ChatAdminTrust(
-        trusted_connectors=frozenset(_trust_list(section.get("trusted_connectors"))),
-        mail_connectors=frozenset(_trust_list(section.get("mail_connectors"))),
+        trusted_connectors=frozenset(_trust_list(section.get("trusted_connectors"), lower=False)),
+        mail_connectors=frozenset(_trust_list(section.get("mail_connectors"), lower=False)),
         trusted_email_domains=frozenset(_trust_list(domains) if domains is not None else get_allowed_domains()),
         trusted_web_prefixes=tuple(_trust_list(section.get("trusted_web_prefixes"))),
     )
