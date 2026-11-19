@@ -3,6 +3,7 @@ from __future__ import annotations
 import html
 import logging
 from datetime import UTC, datetime
+from urllib.parse import urlsplit
 
 from src.artifacts.access_request_notify import EXCERPT_MAX, neutralise_chat, notify_base_url
 from src.notification_wording import person_name, row_body
@@ -41,6 +42,19 @@ def _absolute(path: str) -> str:
     return f"{notify_base_url()}{path}"
 
 
+def _answer_elsewhere(url: str, readable: bool) -> str:
+    from app.instance_config import get_instance_name
+
+    site = get_instance_name()
+    host = urlsplit(url).netloc
+    if host:
+        site = f"{site} ({host})"
+    where = "Needs you in your Inbox"
+    if readable:
+        where += " or the banner on the artifact page"
+    return f"You can also answer in {site}: open {where}, or use the command agnes artifact transfer list."
+
+
 def _can_read(user: dict, artifact: dict) -> bool:
     from app.artifacts.access import effective_level
 
@@ -58,21 +72,22 @@ def _chat_text(lines: list[str], message: str, url: str, *, slack: bool) -> str:
     return "\n".join(parts)
 
 
-def _offer_email(name: str, title: str, message: str, url: str) -> tuple[str, str]:
+def _offer_email(name: str, title: str, message: str, url: str, readable: bool) -> tuple[str, str]:
     from app.auth.email_templates import Quote, Text, compose_email
 
     note = (
         f"As owner you decide who can see and edit it. {name} stays on as an Editor. Nothing changes until you accept."
     )
     blocks: list = [Quote(name, message[:EXCERPT_MAX])] if message else []
-    blocks.append(Text(note, html.escape(note)))
+    elsewhere = _answer_elsewhere(url, readable)
+    blocks.extend([Text(note, html.escape(note)), Text(elsewhere, html.escape(elsewhere))])
     return compose_email(
         preheader=_one_line(message)[:140] if message else "Nothing changes until you accept.",
         heading=f"{name} wants to make you the owner of “{title}”",
         blocks=blocks,
         cta=("Accept ownership", url),
         secondary=("Decline", url),
-        why=f"You're getting this because {name} offered you ownership. You can also answer from your Inbox.",
+        why=f"You're getting this because {name} offered you ownership.",
     )
 
 
@@ -165,7 +180,7 @@ def _notify_target(transfer_id: str) -> None:
         lines,
         message,
         url,
-        _offer_email(name, title, message, url),
+        _offer_email(name, title, message, url, readable),
     )
 
 
