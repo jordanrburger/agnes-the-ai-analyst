@@ -718,18 +718,19 @@ def test_a_checked_session_asked_new_questions_makes_progress_over_cut_off_runs(
 
 def test_http_provider_sends_sessions_at_once(job, monkeypatch):
     import json
-    import time
+    import threading
 
     import httpx
 
     from app.worker import kinds_session_sensitivity
     from src.session_sensitivity.http_provider import HttpProvider
 
-    overlap = _Overlap(pause=0.2)
+    overlap = _Overlap()
+    together = threading.Barrier(3, timeout=5)
 
     def answer(request):
         with overlap:
-            time.sleep(overlap.pause)
+            together.wait()
         events = json.loads(request.content)["events"]
         no = {"score": 0.0, "decision": "no"}
         return httpx.Response(
