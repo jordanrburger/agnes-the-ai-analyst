@@ -1495,6 +1495,114 @@ async def test_copilot_mcp_gate_pairs_overlapping_server_names_by_execution(tmp_
     assert not any(frame["type"] == "approval_request" for frame in frames)
 
 
+class _RecordingGate:
+    def __init__(self):
+        self.checked = []
+
+    async def check(self, call, tool_id, context):
+        self.checked.append((call["tool_name"], tool_id))
+        return {"hookSpecificOutput": {"permissionDecision": "allow"}}
+
+
+def _passthrough_bridge(tmp_path, servers=("agnes",)):
+    frames = []
+    gate = _RecordingGate()
+    bridge = CopilotBridge(frames.append, tmp_path, gate, None, TurnStopSignal(), 8)
+    bridge.mcp_servers = frozenset(servers)
+    bridge.begin("t", "claude-opus-5-5", "high")
+
+    def start(call_id, tool_name, server, tool, arguments=None):
+        bridge.observe(
+            {
+                "type": "tool.execution_start",
+                "data": {
+                    "toolCallId": call_id,
+                    "toolName": tool_name,
+                    "mcpServerName": server,
+                    "mcpToolName": tool,
+                    "arguments": arguments or {"q": 1},
+                },
+            }
+        )
+
+    return bridge, gate, frames, start
+
+
+@pytest.mark.anyio
+async def test_copilot_mcp_gate_pairs_a_dotted_passthrough_call_under_its_real_name(tmp_path):
+    bridge, gate, frames, start = _passthrough_bridge(tmp_path)
+    hooked = []
+
+    async def run(event, name, fields):
+        hooked.append((event, name, fields.get("tool_name")))
+        return SimpleNamespace(blocked=False, reason="", context="")
+
+    bridge.plugin_hooks = SimpleNamespace(run=run)
+
+    start("crm-1", "agnes-Src-tool", "agnes", "Src.tool")
+    assert frames[-1]["type"] == "tool_call"
+    assert frames[-1]["tool"] == "mcp__agnes__Src.tool"
+
+    call = {"toolName": "agnes-Src-tool", "toolArgs": {"q": 1}}
+    assert (await bridge.pre_tool(dict(call), {}))["permissionDecision"] == "allow"
+    assert gate.checked == [("mcp__agnes__Src.tool", "crm-1")]
+    await bridge.post_tool({**call, "toolResult": {"rows": []}}, {})
+    await bridge.post_tool({**call, "error": "boom"}, {})
+    assert hooked == [
+        ("PreToolUse", "mcp__agnes__Src.tool", "mcp__agnes__Src.tool"),
+        ("PostToolUse", "mcp__agnes__Src.tool", "mcp__agnes__Src.tool"),
+        ("PostToolUseFailure", "mcp__agnes__Src.tool", "mcp__agnes__Src.tool"),
+    ]
+
+    start("other-1", "other-Src-tool", "other", "Src.tool")
+    assert frames[-1]["tool"] == "unauthorized_tool"
+    start("found-1", "agnes-foundation-Src-tool", "agnes-foundation", "Src.tool")
+    assert frames[-1]["tool"] == "unauthorized_tool"
+    start("mismatch-1", "Bash", "agnes", "Src.tool")
+    assert frames[-1]["tool"] == "unauthorized_tool"
+
+
+@pytest.mark.anyio
+async def test_copilot_mcp_gate_denies_passthrough_calls_whose_real_names_differ(tmp_path, monkeypatch):
+    from app.chat import copilot_runtime
+
+    monkeypatch.setattr(copilot_runtime, "_PAIRING_WAIT_SECONDS", 0.05)
+    bridge, gate, frames, start = _passthrough_bridge(tmp_path)
+    call = {"toolName": "agnes-A-b-c", "toolArgs": {"q": 1}}
+
+    start("same-1", "agnes-A-b-c", "agnes", "A.b-c")
+    start("same-2", "agnes-A-b-c", "agnes", "A.b-c")
+    assert (await bridge.pre_tool(dict(call), {}))["permissionDecision"] == "allow"
+    assert (await bridge.pre_tool(dict(call), {}))["permissionDecision"] == "allow"
+    assert gate.checked == [("mcp__agnes__A.b-c", "same-1"), ("mcp__agnes__A.b-c", "same-2")]
+
+    start("left-1", "agnes-A-b-c", "agnes", "A.b-c")
+    start("right-1", "agnes-A-b-c", "agnes", "A-b.c")
+    frames.clear()
+    denied = await bridge.pre_tool(dict(call), {})
+    assert denied["permissionDecision"] == "deny"
+    assert len(gate.checked) == 2
+    assert frames[-1] == {"type": "tool_denied", "turn_id": "t", "tool": "agnes-A-b-c", "reason": "unpaired"}
+
+
+def test_copilot_subagent_tools_offer_a_dotted_passthrough_tool():
+    from app.chat.copilot_runtime import _custom_agents, _disallowed_rules
+
+    files = [
+        {"name": "crm", "description": "d", "prompt": "p", "tools": "mcp__agnes__Src.tool, mcp__agnes__catalog"},
+        {"name": "blocked", "description": "d", "prompt": "p", "tools": "mcp__agnes__Src.tool, mcp__agnes__catalog"},
+        {"name": "other", "description": "d", "prompt": "p", "tools": "mcp__plugin_p_db__Src.tool"},
+    ]
+    denials = {"blocked": _disallowed_rules("mcp__agnes__Src.tool")}
+    servers = frozenset({"agnes", "plugin_p_db"})
+
+    assert [agent["tools"] for agent in _custom_agents(files, denials, servers)] == [
+        ["agnes-Src-tool", "agnes-catalog"],
+        ["agnes-catalog"],
+        [],
+    ]
+
+
 @pytest.mark.anyio
 async def test_copilot_questions_carry_several_answers_and_a_dismissal_continues_the_turn(tmp_path):
     frames = []

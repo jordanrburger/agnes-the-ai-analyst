@@ -51,6 +51,7 @@ _DEFAULT_BACKGROUND_FRACTION = 0.8
 _MAX_QUESTIONS = 4
 _MAX_QUESTION_OPTIONS = 4
 _AGNES_SERVERS = ("agnes-foundation", "agnes")
+_PASSTHROUGH_SERVER = "agnes"
 _ROUTING_TOOL = "request_model_tier"
 _ROUTING_TIERS = {"light": 0, "standard": 1, "heavy": 2}
 _ROUTING_REASONS = frozenset({"routine", "analysis", "reasoning", "verification", "recovery"})
@@ -179,6 +180,17 @@ def mcp_tool_candidates(name: str, *, servers: Iterable[str]) -> list[str]:
                 if candidate is not None and candidate not in candidates:
                     candidates.append(candidate)
     return candidates
+
+
+def passthrough_tool(name: str, server: Any, tool: Any, *, servers: Iterable[str]) -> tuple[str, str] | None:
+    known = frozenset(servers)
+    if server != _PASSTHROUGH_SERVER or server not in known or not isinstance(tool, str):
+        return None
+    if "." not in tool or not re.fullmatch(r"[A-Za-z0-9_.-]+", tool):
+        return None
+    prefix = f"mcp__{server}__"
+    paired = next((item for item in mcp_tool_candidates(name, servers=known) if item.startswith(prefix)), None)
+    return None if paired is None else (paired, prefix + tool)
 
 
 def _questions(value: Any) -> list[dict]:
@@ -522,6 +534,7 @@ class CopilotBridge:
         self.tools: dict[str, str] = {}
         self.completed_tools: set[str] = set()
         self.call_inputs: dict[str, str] = {}
+        self.paired_names: dict[str, str] = {}
         self.claimed_calls: set[str] = set()
         self.approved_calls: set[str] = set()
         self.call_registered = asyncio.Event()
@@ -659,6 +672,7 @@ class CopilotBridge:
         self.tools.clear()
         self.completed_tools.clear()
         self.call_inputs.clear()
+        self.paired_names.clear()
         self.claimed_calls.clear()
         self.approved_calls.clear()
         from app.chat import runner
@@ -861,6 +875,8 @@ class CopilotBridge:
                 )
                 return _deny("unpaired", "The tool call cannot be uniquely paired with its registered execution")
             self.claimed_calls.add(tool_id)
+            if name.startswith("mcp__") and tool_id in self.call_inputs:
+                self.paired_names[self.call_inputs[tool_id]] = name
             if _disallowed(name, rules):
                 return _deny("subagent_disallowed", "This subagent may not use this tool")
         allowed = await self.pre_tool_hooks(name, args)
@@ -890,10 +906,15 @@ class CopilotBridge:
         return {"session_id": self.native_session_id or "", **fields}
 
     async def post_tool(self, data: dict, context: dict) -> dict | None:
-        name = canonical_tool(str(data.get("toolName", "")), servers=self.known_servers())
+        args = data.get("toolArgs")
+        args = args if isinstance(args, dict) else {}
+        requested = str(data.get("toolName", ""))
+        servers = self.known_servers()
+        keys = [self.permission_key(item, args) for item in mcp_tool_candidates(requested, servers=servers)]
+        paired = {self.paired_names[key] for key in keys if key in self.paired_names}
+        name = paired.pop() if len(paired) == 1 else canonical_tool(requested, servers=servers)
         if name is None or self.cancelled:
             return None
-        args = data.get("toolArgs") if isinstance(data.get("toolArgs"), dict) else {}
         failed = "error" in data and "toolResult" not in data
         event = "PostToolUseFailure" if failed else "PostToolUse"
         outcome = data.get("error") if failed else data.get("toolResult")
@@ -978,6 +999,8 @@ class CopilotBridge:
                 if value in keys and ident not in self.claimed_calls
             ]
             if len({value for _ident, value in matches}) > 1:
+                return ""
+            if len({self.tools.get(ident) for ident, _value in matches}) > 1:
                 return ""
             ident = matches[0][0] if matches else ""
             remaining = deadline - time.monotonic()
@@ -1475,18 +1498,25 @@ class CopilotBridge:
             return
         if kind == "tool.execution_start":
             tool_id = data.get("toolCallId", "")
+            servers = self.known_servers()
             name = (
                 canonical_tool(
                     data.get("toolName", ""),
                     data.get("mcpServerName"),
                     data.get("mcpToolName"),
-                    servers=self.known_servers(),
+                    servers=servers,
                 )
                 or "unauthorized_tool"
             )
+            paired_name = name
+            passthrough = passthrough_tool(
+                str(data.get("toolName", "")), data.get("mcpServerName"), data.get("mcpToolName"), servers=servers
+            )
+            if passthrough is not None:
+                paired_name, name = passthrough
             self.tools[tool_id] = name
             if tool_id and name != "unauthorized_tool":
-                self.call_inputs[tool_id] = self.permission_key(name, data.get("arguments") or {})
+                self.call_inputs[tool_id] = self.permission_key(paired_name, data.get("arguments") or {})
                 self.wake_pairing()
             args = data.get("arguments", {})
             if name == "Task" and isinstance(args, dict):
@@ -2169,6 +2199,9 @@ def _subagent_tool(name: str, servers: frozenset[str]) -> str | None:
     server, _, tool = name.removeprefix("mcp__").partition("__")
     if name.startswith("mcp__") and server in servers and re.fullmatch(r"[A-Za-z0-9_-]+", tool):
         return f"{server}-{tool}"
+    offered = f"{server}-{tool.replace('.', '-')}"
+    if name.startswith("mcp__") and passthrough_tool(offered, server, tool, servers=servers) is not None:
+        return offered
     return None
 
 
