@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sqlalchemy as sa
 import yaml
 
 from ._parity_sweep_util import build_seeded_client
@@ -341,6 +342,12 @@ def test_imports_a_revert_discarded_read_superseded_until_the_revert_is_reverted
     assert final[undo["plan_id"]][0] == "reverted"
     assert client.post(f"{BASE}/hr/imports/{ids['fourth']}/revert", headers=admin).status_code == 409
     assert client.get(f"{BASE}/hr/imports/{ids['fourth']}", headers=admin).json()["status"] == "superseded"
+
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM directory_imports WHERE id = :id"), {"id": ids["second"]})
+    pruned = states()
+    for later in ("third", "fourth"):
+        assert pruned[ids[later]] == ("superseded", False, again["plan_id"])
 
 
 def test_a_settings_change_makes_an_open_plan_stale_and_a_root_unit_correction_is_a_change(

@@ -174,7 +174,7 @@ def superseded_imports(conn: sa.Connection, source: str) -> dict[str, dict[str, 
     discarded: dict[str, dict[str, Any]] = {}
     for e in events:
         before[e["id"]] = force
-        if e["reverts"] is None:
+        if e["reverts"] is None and e["undone"] is None and e["undone_at"] is None:
             force = force | {e["id"]}
             continue
         if e["reverts"] in before:
