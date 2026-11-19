@@ -15,6 +15,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Awaitable, Callable, Iterable
 
+from src.artifacts.queries import MAX_FETCH_COLUMNS, NAME_RE
 from src.request_memo import without_request_memo
 from app.services.passthrough_call import (
     FORBIDDEN,
@@ -228,6 +229,8 @@ def fetch_digest(fetch: dict[str, Any], run_date: date, limits: FetchLimits | No
     ]
     if fetch.get("missing_rows_are_empty") is True:
         material.append(["missing_rows_are_empty", True])
+    if fetch.get("key_column") is not None:
+        material.append(["key_column", fetch.get("key_column")])
     return hashlib.sha256(_canonical(material).encode("utf-8")).hexdigest()
 
 
@@ -253,12 +256,12 @@ def _at(value: Any, path: str) -> Any:
 
 def _page_rows(spec: _Spec, data: Any) -> tuple[Any, bool]:
     rows = _at(data, spec.rows_path)
-    if not spec.missing_rows_are_empty or isinstance(rows, list):
+    if not spec.missing_rows_are_empty or isinstance(rows, spec.rows_shape):
         return rows, False
     head, _, leaf = spec.rows_path.rpartition(".")
     parent = _at(data, head) if head else data
     if isinstance(parent, dict) and parent.get(leaf) is None:
-        return [], True
+        return spec.rows_shape(), True
     return rows, False
 
 
@@ -367,6 +370,31 @@ class _Spec:
     max_pages: int
     dedupe_index: int | None
     missing_rows_are_empty: bool = False
+    key_column: str | None = None
+
+    @property
+    def rows_shape(self) -> type[list[Any]] | type[dict[str, Any]]:
+        return list if self.key_column is None else dict
+
+    @property
+    def table_columns(self) -> tuple[tuple[str, str], ...]:
+        declared = tuple((c.name, c.type) for c in self.columns)
+        return declared if self.key_column is None else ((self.key_column, "VARCHAR"), *declared)
+
+
+def _key_column(fetch: dict[str, Any], names: list[str]) -> str | None:
+    key_column = fetch.get("key_column")
+    if key_column is None:
+        return None
+    if not isinstance(key_column, str) or not NAME_RE.fullmatch(key_column):
+        raise FetchSpecError("fetch_spec_invalid", "key_column must match ^[a-z][a-z0-9_]{0,63}$")
+    if key_column in names:
+        raise FetchSpecError("fetch_spec_invalid", f"key_column {key_column!r} is also a declared column")
+    if len(names) + 1 > MAX_FETCH_COLUMNS:
+        raise FetchSpecError(
+            "fetch_spec_invalid", f"the declared columns and key_column must be at most {MAX_FETCH_COLUMNS} columns"
+        )
+    return key_column
 
 
 def _spec(fetch: dict[str, Any], run_date: date, limits: FetchLimits) -> _Spec:
@@ -390,12 +418,14 @@ def _spec(fetch: dict[str, Any], run_date: date, limits: FetchLimits) -> _Spec:
     names = [c.name for c in columns]
     if len(set(names)) != len(names):
         raise FetchSpecError("fetch_spec_invalid", "column names must be unique")
+    key_column = _key_column(fetch, names)
+    row_names = names if key_column is None else [key_column, *names]
     dedupe_on = fetch.get("dedupe_on")
     dedupe_index = None
     if dedupe_on is not None:
-        if dedupe_on not in names:
+        if dedupe_on not in row_names:
             raise FetchSpecError("fetch_spec_invalid", f"dedupe_on {dedupe_on!r} is not a declared column")
-        dedupe_index = names.index(dedupe_on)
+        dedupe_index = row_names.index(dedupe_on)
     arguments = resolve_arguments(fetch.get("arguments") or {}, run_date)
     if not isinstance(arguments, dict):
         raise FetchSpecError("fetch_arguments_invalid", "arguments must be an object")
@@ -436,15 +466,21 @@ def _spec(fetch: dict[str, Any], run_date: date, limits: FetchLimits) -> _Spec:
         max_pages=1 if paging is None else min(max_pages, limits.max_pages),
         dedupe_index=dedupe_index,
         missing_rows_are_empty=fetch.get("missing_rows_are_empty") is True,
+        key_column=key_column,
     )
 
 
-def _extract(spec: _Spec, rows: list[Any], offset: int) -> list[tuple[Any, ...]]:
+def _entries(spec: _Spec, rows: list[Any] | dict[str, Any]) -> Iterable[tuple[list[Any], Any]]:
+    if isinstance(rows, dict):
+        return (([key], value) for key, value in rows.items())
+    return (([], row) for row in rows)
+
+
+def _extract(spec: _Spec, rows: list[Any] | dict[str, Any], offset: int) -> list[tuple[Any, ...]]:
     out: list[tuple[Any, ...]] = []
-    for position, row in enumerate(rows):
+    for position, (values, row) in enumerate(_entries(spec, rows)):
         if not isinstance(row, dict):
             raise FetchSpecError("fetch_shape_changed", f"fetch {spec.name}: row {offset + position} is not an object")
-        values: list[Any] = []
         for column in spec.columns:
             raw = _at(row, column.path)
             if raw is _MISSING:
@@ -795,7 +831,7 @@ async def _fetch_one(
         spec = _spec(fetch, run_date, state.limits)
     except (FetchSpecError, TypeError, ValueError) as exc:
         return FetchResult(name, INVALID, declared, reason=getattr(exc, "code", "fetch_spec_invalid"), message=str(exc))
-    columns = tuple((c.name, c.type) for c in spec.columns)
+    columns = spec.table_columns
     pages = 0
     tally = _Tally()
     ahead: dict[int, asyncio.Task] = {}
@@ -857,9 +893,10 @@ async def _fetch_one(
                 pages += 1
                 report(pages, _expected_pages(spec, pages, first_page, last_hinted, last_allowed))
                 page_rows, empty_answer = _page_rows(spec, data)
-                if not isinstance(page_rows, list):
+                if not isinstance(page_rows, spec.rows_shape):
+                    shape = "a list" if spec.key_column is None else "an object"
                     raise FetchSpecError(
-                        "fetch_not_tabular", f"fetch {spec.name}: {spec.rows_path!r} is not a list in the answer"
+                        "fetch_not_tabular", f"fetch {spec.name}: {spec.rows_path!r} is not {shape} in the answer"
                     )
                 extracted = await _sync(state, _extract, spec, page_rows, raw_count)
                 _check_deadline(state)
@@ -957,7 +994,7 @@ def _next_page(
     spec: _Spec,
     paging: dict[str, Any],
     data: Any,
-    page_rows: list[Any],
+    page_rows: list[Any] | dict[str, Any],
     arguments: dict[str, Any],
     seen_cursors: set[Any],
 ) -> tuple[bool, dict[str, Any]]:
@@ -985,9 +1022,11 @@ def _next_page(
 
 def _declared_columns(fetch: dict[str, Any]) -> tuple[tuple[str, str], ...]:
     raw = fetch.get("columns")
+    key_column = fetch.get("key_column")
+    key = ((key_column, "VARCHAR"),) if isinstance(key_column, str) and key_column else ()
     if not isinstance(raw, list):
-        return ()
-    return tuple((str(c.get("name")), str(c.get("type"))) for c in raw if isinstance(c, dict))
+        return key
+    return key + tuple((str(c.get("name")), str(c.get("type"))) for c in raw if isinstance(c, dict))
 
 
 def _artifact_id(attribution: Any) -> str:
