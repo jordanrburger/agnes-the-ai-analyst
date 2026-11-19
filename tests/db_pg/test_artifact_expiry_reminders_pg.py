@@ -147,12 +147,14 @@ def test_inside_the_window_claims_and_sends_expiring(repo, svc, sent):
     assert result["delivered"] == 1
     (mail,) = sent["email"]
     assert mail["to"] == "owner@example.com"
-    assert mail["subject"] == "“Q3 <plan>” expires on 2099-10-09"
+    assert mail["subject"] == "“Q3 <plan>” expires in 13 days"
     assert "https://agnes.example.com/artifacts/p1#lifecycle" in mail["text"]
-    # The title is escaped in HTML, and the link is labelled "Review expiry".
+    assert "Expires Fri 9 Oct 2099" in mail["text"]
     assert "Q3 &lt;plan&gt;" in mail["html"] and "<plan>" not in mail["html"]
-    assert ">Review expiry</a>" in mail["html"]
-    assert sent["telegram"] == [("owner", mail["text"])]
+    assert ">Change expiry date</a>" in mail["html"]
+    assert sent["telegram"] == [
+        ("owner", "“Q3 <plan>” expires on 2099-10-09\nReview expiry: https://agnes.example.com/artifacts/p1#lifecycle")
+    ]
 
 
 def test_last_day_is_still_expiring(repo, svc, sent):
@@ -164,7 +166,8 @@ def test_past_the_deadline_after_downtime_sends_only_expired(repo, svc, sent):
     _run(repo, svc, DEADLINE + timedelta(days=3))
     assert [n["phase"] for n in _notices(repo)] == ["expired"]
     (mail,) = sent["email"]
-    assert mail["subject"] == "“Q3 <plan>” expired on 2099-10-09"
+    assert mail["subject"] == "“Q3 <plan>” expired"
+    assert "Expired Fri 9 Oct 2099" in mail["text"]
 
 
 def test_exactly_once_across_runs(repo, svc, sent):
@@ -462,7 +465,7 @@ def test_title_whitespace_is_collapsed(repo, svc, sent):
         conn.execute(sa.text("UPDATE artifacts SET title = :t WHERE id = 'p1'"), {"t": "Q3\n\n  plan\tfinal"})
     _run(repo, svc, DEADLINE - timedelta(days=1))
     (mail,) = sent["email"]
-    assert mail["subject"] == "“Q3 plan final” expires on 2099-10-09"
+    assert mail["subject"] == "“Q3 plan final” expires today"
     assert sent["telegram"][0][1].startswith("“Q3 plan final” expires on")
 
 

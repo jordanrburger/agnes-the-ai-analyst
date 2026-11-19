@@ -409,8 +409,8 @@ def test_offer_text_is_escaped_for_email_and_neutralised_for_chat_and_capped(env
     env["real"]["target"](tid)
     ((recipient, subject, text, html_body),) = sent["email"]
     assert recipient == "bob1"
-    for part in ("Acme <Analyst> (acme.example.com:8443)", "agnes artifact transfer list"):
-        assert part in text and html.escape(part) in html_body
+    assert "Acme <Analyst> · acme.example.com" in text and html.escape("Acme <Analyst>") in html_body
+    assert "agnes artifact transfer list" not in text
     assert "<script>" not in html_body and "&lt;script&gt;" in html_body
     assert "<b>Boss</b>" not in html_body and "&lt;b&gt;Boss&lt;/b&gt;" in html_body
     ((chat_to, chat_text, slack_text),) = sent["chat"]

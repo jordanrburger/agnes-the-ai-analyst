@@ -30,6 +30,7 @@ from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
 
 _FONT_STACK = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif"
+_MONO_STACK = "ui-monospace,'SF Mono',Menlo,Consolas,monospace"
 
 _CANVAS = "#f4f5f8"
 _CARD = "#ffffff"
@@ -38,6 +39,7 @@ _TEXT = "#3d4256"
 _MUTED = "#6b7085"
 _LINE = "#e6e8ef"
 _LINK = "#4338ca"
+_TINT = "#f2f3f8"
 
 _DARK_CSS = (
     ":root{color-scheme:light dark;supported-color-schemes:light dark}"
@@ -52,6 +54,12 @@ _DARK_CSS = (
     ".x-btn a{color:#0e1020!important}"
     ".x-link{color:#a5b4fc!important}"
     ".x-mark{background:#eef0f6!important;color:#0e1020!important}"
+    ".x-tint{background:#22252f!important}"
+    ".x-btn2{border-color:#3a3e4c!important}"
+    ".x-btn2 a{color:#eef0f6!important}"
+    ".x-ok{background:#12301f!important;color:#86efac!important}"
+    ".x-warn{background:#3a2a12!important;color:#ffcf8a!important}"
+    ".x-danger{background:#3b1717!important;color:#fca5a5!important}"
     "}"
 )
 
@@ -129,7 +137,65 @@ class Facts:
     rows: Sequence[tuple[str, str]]
 
 
-Block = Text | Steps | Facts
+@dataclass(frozen=True)
+class Card:
+    title: str
+    kind: str = ""
+    snippet: str = ""
+    meta: str = ""
+
+
+@dataclass(frozen=True)
+class Quote:
+    author: str
+    text: str
+
+
+@dataclass(frozen=True)
+class Code:
+    value: str
+
+
+@dataclass(frozen=True)
+class Notice:
+    text: str
+    tone: str = "ok"
+
+
+Block = Text | Steps | Facts | Card | Quote | Code | Notice
+
+_TONES = {
+    "ok": ("#e7f6ee", "#166534", "x-ok"),
+    "warn": ("#fff4e5", "#8a4b00", "x-warn"),
+    "danger": ("#fdecec", "#991b1b", "x-danger"),
+}
+
+
+def human_day(moment: datetime) -> str:
+    """``datetime`` → "Sat 21 Nov 2026", for deadlines that fall on a whole day."""
+    at = moment.astimezone(UTC)
+    return f"{at:%a} {at.day} {at:%b %Y}"
+
+
+def days_phrase(days: int) -> str:
+    """Whole days until something happens → "today", "tomorrow", "in 3 days"."""
+    if days <= 0:
+        return "today"
+    return "tomorrow" if days == 1 else f"in {days} days"
+
+
+def _initials(name: str) -> str:
+    parts = name.replace("@", " ").split()
+    return "".join(part[0] for part in parts[:2]).upper() or "?"
+
+
+def _tinted(inner: str, padding: str = "16px 18px", align: str = "") -> str:
+    align_attr = f' align="{align}"' if align else ""
+    return (
+        f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 20px;"><tr>'
+        f'<td class="x-tint"{align_attr} style="background-color:{_TINT};border-radius:12px;padding:{padding};">'
+        f"{inner}</td></tr></table>"
+    )
 
 
 def _text_html(block: Text) -> str:
@@ -162,20 +228,116 @@ def _facts_html(block: Facts) -> str:
     return f'<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 20px;">{rows}</table>'
 
 
+def _card_html(block: Card) -> str:
+    rows = ""
+    if block.kind:
+        rows += (
+            f'<p class="x-muted" style="margin:0 0 4px;font-size:12px;font-weight:600;letter-spacing:.4px;'
+            f'text-transform:uppercase;color:{_MUTED};">{_esc(block.kind)}</p>'
+        )
+    rows += (
+        f'<p class="x-ink" style="margin:0;font-size:16px;line-height:1.4;font-weight:600;color:{_INK};">'
+        f"{_esc(block.title)}</p>"
+    )
+    if block.snippet:
+        rows += (
+            f'<p class="x-text" style="margin:6px 0 0;font-size:14px;line-height:1.55;color:{_TEXT};">'
+            f"{_esc(block.snippet)}</p>"
+        )
+    if block.meta:
+        rows += f'<p class="x-muted" style="margin:8px 0 0;font-size:13px;color:{_MUTED};">{_esc(block.meta)}</p>'
+    return _tinted(rows)
+
+
+def _quote_html(block: Quote) -> str:
+    avatar = (
+        f'<td width="38" valign="top" style="padding-right:10px;"><div class="x-mark" style="width:28px;height:28px;'
+        f"border-radius:14px;background-color:{_INK};color:#ffffff;font-size:11px;font-weight:700;line-height:28px;"
+        f'text-align:center;">{_esc(_initials(block.author))}</div></td>'
+    )
+    body = (
+        f'<td valign="top"><p class="x-ink" style="margin:0 0 4px;font-size:14px;font-weight:600;color:{_INK};">'
+        f"{_esc(block.author)}</p>"
+        f'<p class="x-text" style="margin:0;font-size:15px;line-height:1.55;color:{_TEXT};white-space:pre-wrap;">'
+        f"{_esc(block.text)}</p></td>"
+    )
+    return _tinted(
+        f'<table role="presentation" cellpadding="0" cellspacing="0"><tr>{avatar}{body}</tr></table>', "14px 16px"
+    )
+
+
+def _code_html(block: Code) -> str:
+    return _tinted(
+        f'<span class="x-ink" style="font-family:{_MONO_STACK};font-size:30px;font-weight:600;letter-spacing:8px;'
+        f'color:{_INK};">{_esc(block.value)}</span>',
+        "18px",
+        "center",
+    )
+
+
+def _notice_html(block: Notice) -> str:
+    background, ink, css = _TONES[block.tone]
+    return (
+        f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 20px;"><tr>'
+        f'<td class="{css}" style="background-color:{background};color:{ink};border-radius:10px;padding:12px 14px;'
+        f'font-size:14px;line-height:1.5;">{_esc(block.text)}</td></tr></table>'
+    )
+
+
+def _badge_html(badge: tuple[str, str] | None) -> str:
+    if not badge:
+        return ""
+    label, tone = badge
+    background, ink, css = _TONES[tone]
+    return (
+        f'<p style="margin:0 0 12px;"><span class="{css}" style="display:inline-block;background-color:{background};'
+        f'color:{ink};border-radius:999px;padding:3px 10px;font-size:12px;font-weight:600;">{_esc(label)}</span></p>'
+    )
+
+
+_BLOCK_HTML = {
+    Text: _text_html,
+    Steps: _steps_html,
+    Facts: _facts_html,
+    Card: _card_html,
+    Quote: _quote_html,
+    Code: _code_html,
+    Notice: _notice_html,
+}
+
+
 def _block_html(block: Block) -> str:
-    if isinstance(block, Steps):
-        return _steps_html(block)
-    if isinstance(block, Facts):
-        return _facts_html(block)
-    return _text_html(block)
+    return _BLOCK_HTML[type(block)](block)  # type: ignore[operator]
 
 
 def _block_text(block: Block) -> str:
+    if isinstance(block, Text):
+        return block.plain
     if isinstance(block, Steps):
         return "What happens next:\n" + "\n".join(f"{n}. {item}" for n, item in enumerate(block.items, 1))
     if isinstance(block, Facts):
         return "\n".join(f"{label}: {value}" for label, value in block.rows)
-    return block.plain
+    if isinstance(block, Card):
+        return "\n".join(part for part in (block.kind, block.title, block.snippet, block.meta) if part)
+    if isinstance(block, Quote):
+        return f"{block.author}:\n{block.text}"
+    if isinstance(block, Code):
+        return block.value
+    return block.text
+
+
+def _button_html(label: str, url: str, *, primary: bool) -> str:
+    if primary:
+        cell = f'class="x-btn" style="background-color:{_INK};border-radius:10px;"'
+        link_style = "padding:12px 22px;color:#ffffff;"
+    else:
+        cell = f'class="x-btn2" style="border:1px solid {_LINE};border-radius:10px;"'
+        link_style = f"padding:11px 20px;color:{_INK};"
+    return (
+        f"<td {cell}>"
+        f'<a href="{_esc(url)}" style="display:inline-block;{link_style}font-family:{_FONT_STACK};'
+        f'font-size:15px;font-weight:600;text-decoration:none;">{_esc(label)}</a></td>'
+    )
 
 
 def _render(
@@ -187,16 +349,21 @@ def _render(
     why: str,
     cta_label: str | None = None,
     cta_url: str | None = None,
+    secondary: tuple[str, str] | None = None,
     validity: str | None = None,
+    expiry_note: str | None = None,
+    badge: tuple[str, str] | None = None,
     host: str | None = None,
 ) -> tuple[str, str]:
     """Shared layout → ``(body_text, body_html)``."""
-    validity_line = f"This link works once and expires in {validity}." if validity else ""
+    validity_line = expiry_note or (f"This link works once and expires in {validity}." if validity else "")
     footer_host = f"{instance_name} · {host}" if host else instance_name
 
-    text_parts = [heading, *(_block_text(block) for block in blocks)]
+    text_parts = [*([badge[0]] if badge else []), heading, *(_block_text(block) for block in blocks)]
     if cta_label and cta_url:
         text_parts.append(f"{cta_label}:\n{cta_url}")
+    if secondary:
+        text_parts.append(f"{secondary[0]}:\n{secondary[1]}")
     if validity_line:
         text_parts.append(validity_line)
     text_parts.extend(["--", why, footer_host])
@@ -204,18 +371,18 @@ def _render(
 
     cta_html = ""
     if cta_label and cta_url:
-        url = _esc(cta_url)
+        buttons = _button_html(cta_label, cta_url, primary=True)
+        if secondary:
+            buttons += '<td width="10"></td>' + _button_html(*secondary, primary=False)
         cta_html = (
-            f'<table role="presentation" cellpadding="0" cellspacing="0" style="margin:4px 0 0;"><tr>'
-            f'<td class="x-btn" style="background-color:{_INK};border-radius:10px;">'
-            f'<a href="{url}" style="display:inline-block;padding:12px 22px;font-family:{_FONT_STACK};'
-            f'font-size:15px;font-weight:600;color:#ffffff;text-decoration:none;">{_esc(cta_label)}</a></td>'
+            f'<table role="presentation" cellpadding="0" cellspacing="0" style="margin:4px 0 0;"><tr>{buttons}'
             f"</tr></table>"
         )
         if validity_line:
             cta_html += (
                 f'<p class="x-muted" style="margin:14px 0 0;font-size:13px;color:{_MUTED};">{_esc(validity_line)}</p>'
             )
+        url = _esc(cta_url)
         cta_html += (
             f'<p class="x-muted" style="margin:14px 0 0;font-size:12px;line-height:1.5;color:{_MUTED};">'
             f"Button not working? Paste this into your browser:<br>"
@@ -249,7 +416,7 @@ def _render(
         </tr>
         <tr>
           <td class="x-card" style="background-color:{_CARD};border-radius:16px;padding:32px 32px 28px;font-family:{_FONT_STACK};">
-            <h1 class="x-ink" style="margin:0 0 12px;font-size:22px;line-height:1.3;font-weight:700;color:{_INK};">{_esc(heading)}</h1>
+            {_badge_html(badge)}<h1 class="x-ink" style="margin:0 0 12px;font-size:22px;line-height:1.3;font-weight:700;color:{_INK};">{_esc(heading)}</h1>
             {"".join(_block_html(block) for block in blocks)}{cta_html}
           </td>
         </tr>
@@ -267,6 +434,37 @@ def _render(
 </html>
 """
     return body_text, body_html
+
+
+def compose_email(
+    *,
+    preheader: str,
+    heading: str,
+    blocks: Sequence[Block],
+    why: str,
+    cta: tuple[str, str] | None = None,
+    secondary: tuple[str, str] | None = None,
+    expiry_note: str | None = None,
+    badge: tuple[str, str] | None = None,
+) -> tuple[str, str]:
+    """Any notification email in the shared layout → ``(body_text, body_html)``.
+
+    ``cta`` and ``secondary`` are ``(label, absolute url)``; the footer's host
+    comes from the primary button's url.
+    """
+    return _render(
+        instance_name=_instance_name(),
+        preheader=preheader,
+        heading=heading,
+        blocks=blocks,
+        why=why,
+        cta_label=cta[0] if cta else None,
+        cta_url=cta[1] if cta else None,
+        secondary=secondary,
+        expiry_note=expiry_note,
+        badge=badge,
+        host=_link_host(cta[1]) if cta else None,
+    )
 
 
 def _connect_step(name: str) -> str:
