@@ -309,12 +309,6 @@ def test_a_mailbox_changed_since_the_send_is_not_read(monkeypatch):
     assert result.outcome == "rejected" and "mailbox" in result.error
 
 
-def test_find_replies_is_refused_while_its_switch_is_off(monkeypatch):
-    monkeypatch.setattr("app.switches.switch_value", lambda name: name == "agent_workflows")
-    with pytest.raises(ActionBlocked):
-        email.EmailFindReplies().plan(_ctx())
-
-
 def test_a_recovered_send_gets_its_message_id_from_the_plan():
     plan = _plan()
     recoverable = EffectPlan(**{**plan.__dict__, "recovery_output": {"ref": MESSAGE_ID, "message_id": MESSAGE_ID}})
@@ -380,7 +374,7 @@ def _planning_ctx(root_run_id="root", key="do[0].note#0"):
 
 @pytest.fixture
 def planning(monkeypatch):
-    monkeypatch.setattr("app.switches.switch_value", lambda name: name in {"agent_workflows", "workflow_email_send"})
+    monkeypatch.setattr("app.switches.switch_value", lambda name: name == "agent_workflows")
     monkeypatch.setattr("app.auth._common.smtp_configured", lambda: True)
     monkeypatch.setattr("app.auth._common.smtp_from_address", lambda: "noreply@agnes.invalid")
     monkeypatch.setattr("src.artifacts.secrets.get_signing_secret", lambda: "signing-secret-one")

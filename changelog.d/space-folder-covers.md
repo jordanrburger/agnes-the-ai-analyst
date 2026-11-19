@@ -11,8 +11,8 @@
   show as "12 opens" where the owner counts them and are left out elsewhere.
   Access is now off by default on cards; the list keeps its Access column. A new
   **Spaces** Display option (on by default) controls the space line. Clicking a
-  space opens the list filtered to it in place, with the space's name as the
-  page title; the space's own page is still in the menu. In the default order
+  space opens it in the viewer, with its artifacts in the Contents tree on the
+  left, so you move between them without leaving the space. In the default order
   spaces are listed first, and they use a folder icon in lists, pickers and the
   viewer's Contents panel instead of the layers icon, which already means saved
   views.

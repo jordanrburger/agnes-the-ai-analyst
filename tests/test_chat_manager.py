@@ -1792,6 +1792,56 @@ def test_double_crash_dies_after_three(manager: ChatManager):
     asyncio.run(go())
 
 
+def test_a_respawned_runner_that_exits_before_its_tickets_is_still_watched(manager: ChatManager):
+    from src.computers.runner_client import ComputersRunnerError
+
+    class ExitedOnStart(FakeHandle):
+        def __init__(self) -> None:
+            super().__init__()
+            self.killed = True
+
+        @property
+        def stdin(self):
+            class Refused:
+                def write(self, b: bytes) -> None:
+                    return None
+
+                async def drain(self) -> None:
+                    raise ComputersRunnerError(409, "session_exited")
+
+            return Refused()
+
+    handles = [FakeHandle(), ExitedOnStart(), FakeHandle()]
+    spawn_calls = iter(handles)
+
+    async def fake_spawn(**kw):
+        return next(spawn_calls)
+
+    manager._provider.spawn = fake_spawn
+
+    async def go():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        attach_task = asyncio.create_task(manager.attach(s.id, ws))
+        await _wait_until(lambda: _ws_seated(manager, s.id, ws))
+        handles[0].emit_eof()
+        handles[0].killed = True
+        await _wait_until(lambda: manager._live.get(s.id) is not None and manager._live[s.id].handle is handles[2])
+        assert manager._live[s.id].crash_count == 2
+        try:
+            await manager.kill(s.id, reason="test_done")
+        except Exception:
+            pass
+        for h in handles:
+            h.emit_eof()
+        try:
+            await asyncio.wait_for(attach_task, timeout=1.0)
+        except TimeoutError:
+            attach_task.cancel()
+
+    asyncio.run(go())
+
+
 # ---------------------------------------------------------------------------
 # Task 7 tests: per-turn frame buffer — mid-turn sink replay + partial save
 # ---------------------------------------------------------------------------
@@ -4779,7 +4829,9 @@ def test_concurrent_resume_live_serialized_no_double_spawn(tmp_path, monkeypatch
         )
         assert not provider.paused, f"no sandbox should be left parked/leaked in the provider: {provider.paused}"
         assert live.state == SessionState.ACTIVE
-        alive_tasks = [t for t in live.tasks if not t.done()]
+        alive_tasks = [
+            t for t in live.tasks if not t.done() and t.get_coro().__qualname__ != "ChatManager._run_auto_title"
+        ]
         assert len(alive_tasks) == 2, (
             f"expected exactly 2 live tasks (pump+wait), got {len(alive_tasks)} "
             "— extra tasks are orphaned pump/wait survivors from a double-resume"

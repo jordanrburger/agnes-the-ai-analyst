@@ -460,6 +460,7 @@ export interface components {
         };
         UserMessageNackFrame: {
             client_msg_id?: string | null;
+            message?: string | null;
             reason: string;
             type: "user_message_nack";
         };

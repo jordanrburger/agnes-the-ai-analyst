@@ -761,6 +761,30 @@ def test_list_by_email_ci_returns_every_colliding_row_oldest_first(users_repo):
     assert repo.list_by_email_ci("nobody@example.com") == []
 
 
+def test_list_by_emails_ci_returns_the_rows_of_every_listed_address_oldest_first(users_repo):
+    repo, _, backend = users_repo
+    _make_user(repo, id="user-new", email="Dup@Example.com")
+    _make_user(repo, id="user-old", email="dup@example.com")
+    _make_user(repo, id="user-other", email="someone@example.com")
+    _make_user(repo, id="user-unlisted", email="unlisted@example.com")
+    _set_created_at(repo, backend, "user-old", datetime(2025, 1, 1, tzinfo=timezone.utc))
+    _set_created_at(repo, backend, "user-new", datetime(2026, 6, 1, tzinfo=timezone.utc))
+    rows = repo.list_by_emails_ci(["DUP@example.COM", " someone@example.com", "nobody@example.com"])
+    assert [r["id"] for r in rows if r["id"] != "user-other"] == ["user-old", "user-new"]
+    assert {r["id"] for r in rows} == {"user-old", "user-new", "user-other"}
+    assert repo.list_by_emails_ci([]) == []
+
+
+def test_active_person_emails_lists_distinct_active_people_only(users_repo):
+    repo, _, _backend = users_repo
+    _make_user(repo, id="user-a", email="A@Example.com")
+    _make_user(repo, id="user-b", email="b@example.com")
+    _make_user(repo, id="user-gone", email="gone@example.com")
+    repo.update("user-gone", active=False)
+    repo.update("user-b", deactivated_at=datetime(2026, 1, 1, tzinfo=timezone.utc))
+    assert repo.active_person_emails() == ["a@example.com"]
+
+
 def test_get_by_email_ci_does_not_prefer_an_active_row(users_repo):
     """Selection must not depend on the ``active`` flag.
 

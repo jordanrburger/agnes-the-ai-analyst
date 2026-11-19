@@ -1,8 +1,11 @@
-import { Button, ButtonInline, ChatNotice, Textarea } from '@keboola/design'
+import { Button, ButtonInline, Textarea } from '@keboola/design'
+import { RepeatIcon } from '@keboola/design/icons'
+import { MarginNote, MarkBadge } from '../../patterns'
+import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { useState } from 'react'
 import { errorCode } from './api'
 import type { NotesContext } from './notesContext'
-import { STANDING_LABEL, standingFailure, type StandingEvent } from './standing'
+import { standingFailure, type StandingEvent } from './standing'
 
 const MAX_TEXT = 4000
 
@@ -79,12 +82,49 @@ export const StandingLine = ({
         (failure: unknown) => fail(failure, () => setEditing(false)),
       )
   }
-  const label = current.undone ? 'Undone: ' : STANDING_LABEL[current.action]
+  const label = current.undone
+    ? 'Standing instruction undone'
+    : current.action === 'remove'
+      ? 'Standing instruction removed'
+      : current.action === 'update'
+        ? 'Standing instruction updated'
+        : 'New standing instruction'
   const actionable = !current.undone && current.undoable && agentId !== null
+  const tools = actionable && (
+    <>
+      <ButtonInline color="link" onClick={undo} disabled={busy}>
+        Undo
+      </ButtonInline>
+      {current.action !== 'remove' && (
+        <ButtonInline
+          color="link"
+          disabled={busy}
+          onClick={() => {
+            setDraft(current.text)
+            setError('')
+            setEditing(true)
+          }}
+        >
+          Edit
+        </ButtonInline>
+      )}
+    </>
+  )
   return (
-    <ChatNotice tone="info">
-      <div className="tw:flex tw:flex-col tw:gap-2">
-        {editing ? (
+    <MarginNote
+      mark={
+        <MarkBadge
+          mark={<AgentAvatar seed={agentId ?? 'agent'} size={24} />}
+          badge={<RepeatIcon />}
+        />
+      }
+      label={label}
+      settled={!editing}
+      reveal={!editing}
+      actions={!editing && tools ? tools : undefined}
+    >
+      {editing ? (
+        <>
           <Textarea
             aria-label="Instruction text"
             maxLength={MAX_TEXT}
@@ -92,53 +132,36 @@ export const StandingLine = ({
             onValueChange={setDraft}
             disabled={busy}
           />
-        ) : (
-          <span>
-            <strong>{label}</strong>“{current.text}”
-          </span>
-        )}
-        <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
-          {editing ? (
-            <>
-              <Button size="small" onClick={save} disabled={busy}>
-                Save
-              </Button>
-              <ButtonInline
-                color="link"
-                disabled={busy}
-                onClick={() => {
-                  setEditing(false)
-                  setError('')
-                }}
-              >
-                Cancel
-              </ButtonInline>
-            </>
-          ) : (
-            actionable && (
-              <>
-                <ButtonInline color="link" onClick={undo} disabled={busy}>
-                  Undo
-                </ButtonInline>
-                {current.action !== 'remove' && (
-                  <ButtonInline
-                    color="link"
-                    disabled={busy}
-                    onClick={() => {
-                      setDraft(current.text)
-                      setError('')
-                      setEditing(true)
-                    }}
-                  >
-                    Edit
-                  </ButtonInline>
-                )}
-              </>
-            )
-          )}
-        </div>
-        {error && <span role="status">{error}</span>}
-      </div>
-    </ChatNotice>
+          <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
+            <ButtonInline
+              color="link"
+              disabled={busy}
+              onClick={() => {
+                setEditing(false)
+                setError('')
+              }}
+            >
+              Cancel
+            </ButtonInline>
+            <Button size="small" onClick={save} disabled={busy}>
+              Save
+            </Button>
+          </div>
+        </>
+      ) : (
+        <span
+          className={
+            (current.action === 'remove') !== current.undone ? 'tw:line-through' : undefined
+          }
+        >
+          {current.text}
+        </span>
+      )}
+      {error && (
+        <span role="status" className="tw:text-sm">
+          {error}
+        </span>
+      )}
+    </MarginNote>
   )
 }

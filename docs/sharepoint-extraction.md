@@ -1031,8 +1031,11 @@ delete fails its shard rather than advancing past an unconfirmed delete.
 Cancellation (`57014`) and lock-timeout (`55P03`) errors are not in the
 transient family above, so they are not retried within the run. Waiting for
 a pooled connection happens before a transaction begins, so it is bounded
-by the pool's own checkout timeout (30 s by default), not by this setting. The bound
-is a per-call context (`src.db_pg.bounded_statements`), so no other
+by the pool's own checkout timeout (30 s by default), not by this setting. The
+bound is a cap on each statement, not a deadline for the whole document: time
+an item spends outside the database (converting, embedding a large document's
+chunks) does not shrink the time its later statements are allowed. It is a
+per-call context (`src.db_pg.capped_statements`), so no other
 Postgres caller in the process is affected. On the DuckDB app-state backend
 it has no effect.
 
@@ -1121,8 +1124,8 @@ retry-empty, a sharded crawl's parent, streamed passes and folder reindexes.
   `interrupted_reason: spend_cap`, manual triggers answer `409
   facts_spend_cap_reached` and streamed enqueues skip; nothing restarts by
   itself. If the ledger cannot be read, or the amount is not a usable number, the pass stops with
-  `spend_cap_unreadable`. On with no amount caps nothing, and
-  `facts_spend_cap.status` says `no_cap_set`. It can overshoot by the calls in
+  `spend_cap_unreadable`. With no amount set the cap is 50 US dollars a day; an
+  amount of 0 caps nothing, and `facts_spend_cap.status` says `no_cap_set`. It can overshoot by the calls in
   flight, and batch results count only once collected, so the document limit is
   what bounds a batch pass.
 

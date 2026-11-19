@@ -1,5 +1,6 @@
 import { Button } from '@keboola/design'
 import { Computer as ComputerIcon } from '@keboola/design/icons'
+import { Note } from '../../patterns'
 import { SidePanel } from '../../patterns/SidePanel'
 import { ComputerDock } from '../computers/ComputerDock'
 import type { ScreenFollow } from '../computers/ComputerScreen'
@@ -13,10 +14,12 @@ export const ComputerPane = ({
   computerId,
   follow,
   onClose,
+  onBackToWaiting,
 }: {
   computerId: string
   follow: ScreenFollow
   onClose: () => void
+  onBackToWaiting?: () => void
 }) => (
   <SidePanel
     docked
@@ -26,6 +29,17 @@ export const ComputerPane = ({
     }}
     title="Computer"
     closeLabel="Close the computer"
+    footer={
+      onBackToWaiting && (
+        <Note
+          tone="warn"
+          heading="Waiting for your answer"
+          actions={[{ label: 'Back to the conversation', onClick: onBackToWaiting }]}
+        >
+          The conversation needs your answer before the agent goes on.
+        </Note>
+      )
+    }
   >
     <ComputerDock computerId={computerId} embedded follow={follow} />
   </SidePanel>

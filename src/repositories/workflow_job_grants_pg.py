@@ -28,6 +28,19 @@ class WorkflowJobGrantsPgRepository:
             )
         return dict(row) if row else None
 
+    @staticmethod
+    def held_in(conn: Any, artifact_id: str, app_id: str, job_name: str) -> bool:
+        return (
+            conn.execute(
+                sa.text(
+                    "SELECT 1 FROM workflow_job_grants WHERE workflow_artifact_id = :a AND app_id = :app "
+                    "AND job_name = :job"
+                ),
+                {"a": artifact_id, "app": app_id, "job": job_name},
+            ).first()
+            is not None
+        )
+
     def put(self, *, artifact_id: str, app_id: str, job_name: str, service_account_id: str, granted_by: str) -> None:
         with self._engine.begin() as conn:
             lock_workflow(conn, artifact_id)

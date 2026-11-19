@@ -61,24 +61,18 @@ def test_max_repeats_does_not_change_the_minimal_claim():
     assert _check(low, _snapshot("draft")) == [] == _check(high, _snapshot("draft"))
 
 
-def test_unconditional_prefix_is_counted_and_optional_branch_is_not():
+def test_steps_before_the_block_are_charged_what_they_spend_so_only_the_bound_counts():
     prefix = _definition([_agent("pre", budget=1), _rework(_agent("draft", budget=1), _write("publish"))], 2)
-    assert [c.code for c in _check(prefix, _snapshot("pre", "draft"))] == ["budget_redo_unfundable"]
-    branch = _definition(
-        [
-            {"route": {"switch": [{"when": "$x", "do": [_agent("expensive", budget=4)]}, {"default": "end"}]}},
-            _rework(_agent("draft", budget=1), _write("publish")),
-        ],
-        2,
-    )
-    assert _check(branch, _snapshot("expensive", "draft")) == []
+    assert _check(prefix, _snapshot("pre", "draft")) == []
+    tight = _definition([_agent("pre", budget=1), _rework(_agent("draft", budget=2), _write("publish"))], 2)
+    assert [c.code for c in _check(tight, _snapshot("pre", "draft"))] == ["budget_redo_unfundable"]
 
 
-def test_rework_inside_a_switch_branch_counts_steps_before_the_switch():
+def test_rework_inside_a_switch_branch_is_checked():
     definition = _definition(
         [
             _agent("pre", budget=1),
-            {"route": {"switch": [{"when": "$x", "do": [_rework(_agent("draft", budget=1), _write("publish"))]}]}},
+            {"route": {"switch": [{"when": "$x", "do": [_rework(_agent("draft", budget=2), _write("publish"))]}]}},
         ],
         2,
     )
@@ -87,7 +81,7 @@ def test_rework_inside_a_switch_branch_counts_steps_before_the_switch():
 
 def test_borrowed_agent_resolved_by_step_name_is_checked():
     snapshot = {"draft": {"agent_id": "a", "slug": "writer", "profile": {"run_budget_usd": 3}, "borrowed": {"x": 1}}}
-    definition = _definition([_rework(_agent("draft"), _write("publish"))], 5)
+    definition = _definition([_rework(_agent("draft"), _write("publish"))], 3)
     assert [c.code for c in _check(definition, snapshot)] == ["budget_redo_unfundable"]
 
 
@@ -167,7 +161,6 @@ def _publish(approval="person($bindings.boss)", text="$draft.output.text"):
 
 
 def _normalized(do, budget, monkeypatch):
-    monkeypatch.setattr("src.workflows.rework.rework_enabled", lambda: True)
     raw = {
         "workflow": "w",
         "goal": "g",

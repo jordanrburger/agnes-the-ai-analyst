@@ -505,13 +505,19 @@ same `ApprovalGate`: entering is free while approvals work and refused when
 they do not, and `ExitPlanMode` carries the plan on the same plan card with
 the same frames, timeout and copy. A change typed on the card comes back to
 the agent as `plan_change_message`, and the agent stays in plan mode to
-revise the plan. The SDK's own plan mode is not used: there the client
+revise the plan. A plain deny (**Cancel the plan**, or Esc) is a rejection: on
+Copilot it ends plan mode and the agent is told the plan was cancelled and
+must not be carried out, so a later request (a background run, say) is not
+refused as planning. The bridge recognises the rejection by the gate's deny
+reason being exactly the plan copy's plain `denied` text; a change, a timeout
+or an unattended refusal keeps plan mode. On the Claude harness the CLI keeps
+plan mode after any deny, so the agent asks what to change. The SDK's own plan mode is not used: there the client
 switches the mode (`agent_mode`) and the plan lives in a `plan.md` file,
 while on the Claude harness the agent decides to plan. Differences: Claude
 Code also blocks its own file edit tools in plan mode, which Copilot does not
 have; on Copilot plan mode refuses background runs, and every other call
-still goes through the approval gate. Plan mode lasts until the plan is
-approved or the runner restarts. Subagents, in fast and routed conversations
+still goes through the approval gate. Plan mode lasts, across turns, until
+the plan is approved or rejected or the runner restarts. Subagents, in fast and routed conversations
 alike, can neither enter or leave plan mode nor start or change a background
 run: the gate refuses those calls from a child, and the plan tools' handlers
 act only for the conversation's own session.
@@ -1878,6 +1884,12 @@ deployment; the second does not depend on the first:
   deployment's own infrastructure does. On a host without a metadata server
   (on-prem) the routes are harmless and nothing is refused.
 
+**Workflow agent steps** do not use the mode above at all: each step's sandbox gets its own `internal` network
+`<sandbox>-net` and a proxy container `<sandbox>-egress` the apps-runner starts
+from the sandbox image, which lets through only the hosts the step declares
+(ports 80 and 443) and the Agnes server. Both are removed with the sandbox.
+See [`workflows.md` → Step network](workflows.md#step-network).
+
 The in-workspace PreToolUse hook still applies in all modes as
 defense-in-depth (advisory only — see the Security model above).
 
@@ -3128,7 +3140,19 @@ chat:
   reports apart from its completion tokens, as Vertex AI does, are counted as
   output. The call counts in the turn's usage and the agent's budgets.
 - **Context window.** The Copilot runtime assumes 128,000 prompt tokens for a
-  model it does not know and compacts the conversation before that.
+  model it does not know and compacts the conversation before that. For a
+  Claude model whose window Agnes knows (`src/llm_context_windows.py`, the
+  table the LLM routing warnings use) the session's provider gets that window
+  as `max_prompt_tokens`; Copilot ignores a `ModelLimitsOverride` for a BYOK
+  provider, so the provider setting is the one that takes effect.
+- **A full context.** A Copilot turn ends with `context_exhausted` in its end
+  detail, and the chat gets an `error` frame of kind `context_exhausted`, when
+  the turn fails after Copilot reported a static context larger than the
+  budget (`session.warning` `compaction_static_context_blocked`), a prompt over
+  the budget (`session.usage_info` with `currentTokens` above `tokenLimit`) or
+  the provider's "prompt is too long" (`model.call_failure`). The Claude
+  harness sends the same frame for its own "prompt is too long" result, and
+  the web chat explains it without a Try again.
 - **Rollout.** The sandbox image must be of the same release as the server: an
   older image refuses the turn. With the switch off, a turn of an agent that
   pins a model that is not Claude fails to start (the agent API answers
@@ -3996,7 +4020,7 @@ locks, so a stale result cannot post after deletion. Missing or deleted parents
 refuse dispatch and later model calls instead of letting a retained child fall
 back to an ordinary worker. Retained spend totals are not rewritten, and results
 have no replacement destination.
-The live `chat.copilot.background_run_budget_usd` default is USD 0.25;
+The live `chat.copilot.background_run_budget_usd` default is USD 1.00;
 smaller admitted, profile, remaining root and instance limits win. A later
 increase cannot enlarge an admitted run. The deadline is the live
 `chat.copilot.background_run_time_limit_seconds` (default 600, 60 to 3600)
