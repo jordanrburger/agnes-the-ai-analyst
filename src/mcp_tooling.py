@@ -27,7 +27,7 @@ import json
 import os
 import re
 from collections.abc import Callable, Iterable, Mapping, MutableMapping
-from typing import Any
+from typing import Any, Literal
 
 import pydantic_core
 from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
@@ -1478,6 +1478,9 @@ def progressive_tool(
         open_world: True when the tool reaches systems outside Agnes, so its
             effects cannot be enumerated up front.
         title: Override the auto-derived human-readable title.
+        content_origin: Where the tool's result text comes from. ``agnes`` is
+            Agnes's own data; ``web``, ``exchange`` and ``connector`` are
+            content written outside Agnes.
     """
 
     def tool(
@@ -1487,8 +1490,10 @@ def progressive_tool(
         idempotent: bool | None = None,
         open_world: bool = False,
         title: str | None = None,
+        content_origin: Literal["agnes", "web", "exchange", "connector"] = "agnes",
     ) -> Callable[[Callable], Callable]:
         def decorate(fn: Callable) -> Callable:
+            TOOL_CONTENT_ORIGIN[fn.__name__] = content_origin
             full = inspect.cleandoc(fn.__doc__ or "").strip()
             summary, has_more = summarize_docstring(full)
             description = summary or fn.__name__
@@ -1513,6 +1518,8 @@ def progressive_tool(
 
     return tool
 
+
+TOOL_CONTENT_ORIGIN: dict[str, str] = {}
 
 DEFAULT_PASSTHROUGH_MAX_CHARS = 100_000
 MIN_PASSTHROUGH_MAX_CHARS = 1_000
