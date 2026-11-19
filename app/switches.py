@@ -6415,8 +6415,28 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Exact counts, sums, averages, medians, minimums and maximums over the graph, computed only over what the "
             "caller can read: `POST /api/graph/aggregate`, `agnes graph aggregate` and the `graph_aggregate` tool. "
-            "Off: all three answer as if they don't exist. While `sharepoint_read_model` is `document` they refuse, "
-            "because that mode's timing hasn't been measured."
+            "Off: all three answer as if they don't exist. While `sharepoint_read_model` is `document` they refuse "
+            "unless `graph_exact_answers_document_mode` is on too."
+        ),
+    ),
+    Switch(
+        name="graph_exact_answers_document_mode",
+        purpose="rollout",
+        issue=6500,
+        introduced="2026-11-18",
+        config_keys=("graph", "exact_answers_document_mode"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Lets `graph_exact_answers` answer while `sharepoint_read_model` is `document`, each number worked out "
+            "over the claims whose files the caller can open. Needs `graph_exact_answers` on too. It answers only "
+            "while `graph_visibility_mode` is `any_evidence`; under `all_evidence` it refuses, because that check "
+            "doesn't finish in time for a reader who can open most documents. A first read on a large subject can "
+            "time out before it is cached and answers on a retry. Off: refused in document mode. Read on every call."
         ),
     ),
     Switch(
