@@ -463,7 +463,18 @@ def reader_urls_for(artifact: dict, config: dict) -> dict:
         "meta_url": f"{base}/meta",
         "versions_url": f"{base}/versions",
         "review_url": f"{base}/review",
+        "share_url": share_url_for(artifact, config),
     }
+
+
+def share_url_for(artifact: dict, config: dict) -> str | None:
+    words = artifact.get("link_words")
+    if not words or not config.get("enabled") or not (config.get("host") or "").strip():
+        return None
+    from app.auth.public_url import shareable_origin
+
+    origin = shareable_origin()
+    return f"{origin}/a/{words}" if origin else None
 
 
 def comment_url_for(
@@ -3133,12 +3144,8 @@ class ArtifactsService:
         Allowed on a ``final`` or trashed artifact on purpose — rotation
         is the "this link leaked" button and must never be blocked by state.
         """
-        artifact = self._require(artifact_id)
+        self._require(artifact_id)
         self.repo.rotate_share_id(artifact_id)
-        # Re-writing password_hash to its current value is what bumps
-        # password_epoch (the repository couples the two deliberately), which
-        # is how the old link's unlock cookies stop verifying.
-        self.repo.update_settings(artifact_id, password_hash=artifact.get("password_hash"))
         return self._decorated(self._require(artifact_id))
 
     def trash(self, *, actor: Any, artifact_id: str) -> dict:

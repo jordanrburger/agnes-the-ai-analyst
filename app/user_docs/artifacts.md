@@ -800,6 +800,44 @@ Only the owner can share, make the link public, set a password or
 add directly can be notified — by email, or in their linked Slack or
 Telegram, or in Google Chat — when your instance has those set up.
 
+### The readable link
+
+Once an artifact has its first published version, it also gets a **readable
+link** on {{ brand }}'s own address, made of four random English words, for
+example `https://<your {{ brand }} address>/a/brisk-otter-lunar-plaza`. The
+words have nothing to do with the title, so the address says nothing about
+what is inside; a renamed artifact keeps its words. The address you already
+know, `https://<reader address>/p/<share id>`, keeps working.
+
+- Someone signed in who can open the artifact lands in the artifact viewer.
+- Anyone else continues to the reader link, where the usual checks decide:
+  sign-in, a request for access, a guest invitation or the password.
+- Typing matters: capital letters are fine, any other change (a typo, a space,
+  another kind of dash, a missing word) shows "This link does not exist", and
+  {{ brand }} never suggests a near match.
+- A link opened very often from one address or one account slows down: after
+  100 opens, one more every two seconds, and a burst beyond that gets "Try again
+  in a moment".
+
+Share messages (email, Slack, Telegram, Google Chat), watch digests and webhooks
+send the readable link, and **Copy link** in the reader's menu copies it.
+**Copy link** in the artifact viewer and in the Artifacts list copies it with
+the title: pasted into a calendar invite, a document, an email, Slack or
+Notion it shows as the title linked to the address, and where only plain text
+fits (WhatsApp, a terminal) the bare address is pasted. **Copy address only**,
+next to it, copies just the address. Before the first published version both
+copy the reader link.
+Links to a page, a version, a comment or a passage keep the reader link. The
+command line and agents print it as the artifact's link (`share_url`); agents
+also get it with the title as a Markdown link.
+
+**Rotate the link** gives the artifact new words together with a new reader
+link: the old words show "This link does not exist" from then on and are never
+given to any artifact again. An artifact in the bin answers "does not exist"
+on both links; restoring it brings its words back. Deleting it for good
+retires them. Handing an artifact over to a new owner keeps its words, and an
+imported artifact gets words of its own.
+
 ### Cover image and link previews
 
 Every artifact has a **cover image**. When you share a public link in
@@ -841,7 +879,11 @@ Or ask your agent: "use this image as the cover of my artifact". Clearing an
 uploaded cover hands over to the extracted or generated one.
 
 Only a public link without a password shows a preview. A link that needs
-sign-in or a password shows none. A preview that Facebook, Slack, LinkedIn or
+sign-in or a password shows none. The readable link shows the same preview for
+such a public artifact; for every other artifact, and for a public link that
+has ended or an instance that does not allow outside access, it shows a plain
+{{ brand }} card that says "Sign in to view", without the title, the summary
+or the owner. A preview that Facebook, Slack, LinkedIn or
 another service has already copied cannot be retracted by {{ brand }}; those
 services refresh it on their own schedule, so choose the cover before you make
 a link public.

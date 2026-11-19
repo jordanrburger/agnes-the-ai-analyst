@@ -2847,6 +2847,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifacts/{artifact_id}/decisions/{decision_id}": "artifact.read",
     # Turning a reader link's share id into the API id (same read gate).
     "GET /api/artifacts/by-share/{share_id}": "artifact.read",
+    "GET /api/artifacts/by-code/{words}": "artifact.read",
     # Readers' watches: the caller's own channels and watches. The admin-only
     # `?all=true` branch of the per-artifact list writes its own
     # `artifact.watch.list_all` row (another user's data).
@@ -3023,6 +3024,8 @@ READ_POSTURE: dict[str, str] = {
     # session, and auditing both ends would put two rows on every sign-in.
     "GET /artifacts/handoff": "exempt:noise",
     "GET /artifacts/open": "exempt:noise",
+    "GET /a/{words:path}": "artifact.read",
+    "GET /artifacts/link-card.png": "exempt:static",
     # -- app.web.router artifacts pages (plan Task 11) -------------------
     # List/gallery/detail pages assembled from the same PG-only repos the
     # REST API reads -- no content beyond what a caller's own `GET /api/
@@ -3101,6 +3104,8 @@ READ_SELF_AUDITING: frozenset[str] = frozenset(
         "GET /api/v1/channel-seat/collab/artifact",
         "GET /api/artifacts/{artifact_id}/action-runs/{run_id}",
         "GET /api/artifacts/{artifact_id}/archive",
+        "GET /api/artifacts/by-code/{words}",
+        "GET /a/{words:path}",
         "GET /api/artifacts/{artifact_id}/presence",
         "GET /api/artifacts/{artifact_id}/actions/{action_id}/previews/{preview_id}",
         "GET /api/admin/activity",

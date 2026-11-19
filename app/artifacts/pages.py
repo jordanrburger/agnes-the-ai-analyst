@@ -1141,6 +1141,7 @@ def reader_menu_script_tag(
     pages_url: str | None = None,
     open_comments: int | None = None,
     xlsx: bool = False,
+    share_url: str | None = None,
 ) -> str:
     """The one tag spec §8.5 appends to a streamed head document.
 
@@ -1268,6 +1269,8 @@ def reader_menu_script_tag(
         attrs += f' data-pages-url="{html.escape(pages_url, quote=True)}"'
     if copy_path:
         attrs += f' data-copy-path="{html.escape(copy_path, quote=True)}"'
+    if share_url:
+        attrs += f' data-share-url="{html.escape(share_url, quote=True)}"'
     if open_comments is not None:
         count = str(int(open_comments))
         attrs += f' data-open-comments="{html.escape(count, quote=True)}"'
