@@ -795,7 +795,7 @@ if (SCENARIO.startsWith('server_')) {
     const code = server.status[method] || 200;
     const ok = code >= 200 && code < 300;
     const body = () => (!ok ? server.error[method] || {} : method === 'PUT' ? server.put : method === 'DELETE' ? null :
-      url.indexOf('?') === -1 ? server.list : Object.assign({sent_rev: Object.keys(server.receipts).length}, server.row));
+      url.indexOf('?') === -1 ? server.list : server.row);
     const response = {status: code, ok, json: () => Promise.resolve(body())};
     if (server.hold && method === 'GET' && url.indexOf('?') !== -1) {
       return new Promise(resolve => { server.held = () => resolve(response); });
@@ -1449,10 +1449,10 @@ const scenarios = {
     await sendAnswer(n, REF1);
     runTimers(); await settle();
     const confirmed = chip();
-    server.row = {fields: {}, sent: {}, sent_rev: 0};
+    server.row = {fields: {}, sent: {}};
     late();
     await settle(); runTimers(); await settle();
-    return {confirmed, after: chip()};
+    return {before: confirmed, after: chip()};
   },
   async server_an_answer_saved_from_a_window_left_open_is_still_confirmed() {
     await settle();
@@ -1470,8 +1470,19 @@ const scenarios = {
     const back = {...chip(), pending: Object.keys(saved().pending)};
     receiptFor(REF2, {a: D.hash('two')});
     (winListeners.focus || []).forEach(fn => fn({}));
-    runTimers(); await settle(); runTimers(); await settle();
+    runTimers(); await settle(); runTimers(); await settle(); runTimers(); await settle();
     return {back, after: chip(), pending: Object.keys(saved().pending), saved: savedRefs()};
+  },
+  async server_focus_reads_again_what_another_tab_sent() {
+    await settle();
+    const n = hello();
+    n.postMessage({type: 'draft-set', key: 'a', value: 'one'});
+    runTimers();
+    const before = chip();
+    server.row = {fields: {}, sent: {a: D.hash('one')}};
+    (winListeners.focus || []).forEach(fn => fn({}));
+    await settle(); runTimers(); await settle();
+    return {before, after: chip()};
   },
   async server_answers_all_sent_read_as_sent_whatever_other_windows_are_open() {
     await settle();
@@ -1588,25 +1599,27 @@ const scenarios = {
     return {reloaded, kept: refs.slice(2), afterSettle: tabB.pending().map(item => item.ref).sort(),
       stored: Object.keys(saved(key).pending).sort(), again: tabA.pend(refs[6])};
   },
-  async tabs_keep_the_sent_answers_of_the_latest_save_whatever_order_their_reads_land_in() {
+  async tabs_whose_reads_straddle_a_save_both_read_as_sent_after_their_next_read() {
     const key = 'agnes.draft.v1:s1:32::g:me';
     const tabA = D.store(key, 'g:me');
     tabA.set('a', 'one');
     tabA.flush();
     const tabB = D.store(key, 'g:me');
-    tabA.known({}, 0, false);
-    tabB.known({a: D.hash('one')}, 1, false);
+    const sent = {a: D.hash('one')};
+    tabA.known({}, 1, false);
+    tabB.known(sent, 1, false);
     tabA.flush();
     tabB.flush();
     storageEvent(key, store.get(key));
-    const converged = {a: tabA.unsent(), b: tabB.unsent()};
-    tabA.known({}, 0, false);
+    const straddled = {a: tabA.unsent(), b: tabB.unsent()};
+    const reread = tabA.known(sent, 2, false);
+    const stale = tabA.known({}, 1, false);
     tabA.set('b', 'two');
     tabA.flush();
     storageEvent(key, store.get(key));
     tabA.clear('b');
     tabB.clear('b');
-    return {converged, after: {a: tabA.unsent(), b: tabB.unsent()}, stored: saved(key).sent};
+    return {straddled, reread, stale, after: {a: tabA.unsent(), b: tabB.unsent()}, stored: saved(key).sent};
   },
   async tabs_order_edits_by_time_before_revision_like_the_server() {
     const key = 'agnes.draft.v1:s1:31::g:me';
@@ -2195,9 +2208,17 @@ def test_a_ref_confirmed_in_another_tab_reads_what_was_sent_from_the_server():
     assert result == {"after": {"state": "sent", "warned": 0}, "pending": [], "refreshed": 1}
 
 
-def test_a_late_first_read_does_not_undo_a_confirmed_answer():
-    result = _chrome("server_a_late_first_read_does_not_undo_a_confirmed_answer")
-    assert result["confirmed"] == {"state": "sent", "warned": 0}
+@pytest.mark.parametrize(
+    ("scenario", "before"),
+    [
+        ("server_a_late_first_read_does_not_undo_a_confirmed_answer", {"state": "sent", "warned": 0}),
+        ("server_focus_reads_again_what_another_tab_sent", {"state": "kept", "warned": 1}),
+    ],
+    ids=["a_late_first_read_does_not_undo_a_confirmed_answer", "focus_reads_again_what_another_tab_sent"],
+)
+def test_the_tab_reads_what_was_sent_in_the_order_it_asked(scenario, before):
+    result = _chrome(scenario)
+    assert result["before"] == before
     assert result["after"] == {"state": "sent", "warned": 0}
 
 
@@ -2218,11 +2239,12 @@ def test_an_answer_saved_from_a_window_left_open_is_confirmed_even_after_the_fie
     assert result["saved"] == ["e" * 32, "f" * 32]
 
 
-def test_tabs_keep_the_sent_answers_of_the_latest_save_whatever_order_their_reads_land_in():
-    result = _chrome("tabs_keep_the_sent_answers_of_the_latest_save_whatever_order_their_reads_land_in")
-    assert result["converged"] == {"a": False, "b": False}
+def test_tabs_whose_reads_straddle_a_save_both_read_as_sent_after_their_next_read():
+    result = _chrome("tabs_whose_reads_straddle_a_save_both_read_as_sent_after_their_next_read")
+    assert result["straddled"] == {"a": True, "b": False}
+    assert (result["reread"], result["stale"]) == (True, False)
     assert result["after"] == {"a": False, "b": False}
-    assert result["stored"] == {"rev": 1, "map": {"a": _sha("one")}}
+    assert result["stored"] == {"map": {"a": _sha("one")}}
 
 
 def test_sign_out_asks_only_for_stored_answers_that_were_not_sent():

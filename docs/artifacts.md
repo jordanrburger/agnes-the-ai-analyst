@@ -4138,10 +4138,9 @@ Anonymous readers keep nothing. The store is `guest-drafts.js`
   revisions only for fields that exist, and the refs of answers sent from
   the page: `pending` (at most 5, waiting for the server to confirm them)
   and `done` (the last 20 confirmed, so another tab does not bring one
-  back), and `sent`, the last sent hashes the server answered (`{rev, map}`,
-  only for fields the record holds; the higher `rev`, the server's
-  `sent_rev`, wins in a merge and in every tab, so tabs whose reads straddle
-  a Save converge on the later one). Writes are debounced 300 ms
+  back), and `sent`, the last sent hashes any tab wrote (`{map}`, only for
+  fields the record holds), used only before a tab's own first read and for
+  the sign-out prompt of other stored pages. Writes are debounced 300 ms
   and flushed on `pagehide`. Each write re-reads the stored record and
   merges it per field (later `at`, then higher `rev`, wins, the same order
   the server uses; tombstones
@@ -4209,8 +4208,12 @@ Anonymous readers keep nothing. The store is `guest-drafts.js`
   checks. A receipt makes the chrome read the sent hashes
   again, drop the ref and post `response-saved {ref}` to the document, whose
   helper fires `agnes:response-saved`; another tab that sees the ref settled
-  through `storage` reads the sent hashes from the server too, and a map
-  with a lower `sent_rev` never replaces one with a higher. A field is sent when the hash of its
+  through `storage` reads the sent hashes from the server too. Within a tab
+  each read of the sent hashes gets the next number of a counter, and only a
+  higher number than the last one applied replaces them; a tab never lets
+  another tab's stored map replace one it read itself, so another tab picks
+  up a new save on its next read (page load, focus or visibility, a receipt,
+  or a ref settled elsewhere). A field is sent when the hash of its
   current value equals the hash the reader's latest receipt holds for that
   key on that version and page; the server derives it, so a closed tab or
   another device sees the same. An edit after Save makes that field unsent
@@ -4314,10 +4317,7 @@ Anonymous readers keep nothing. The store is `guest-drafts.js`
   "fields", "updated_at"}], "has_more", "next_cursor"}` with counts of the
   non-empty fields that are not sent; `GET
   /p/{share_id}/drafts/{version}` answers `{"version", "page", "fields",
-  "sent", "sent_rev", "updated_at"}`, `sent` holding the latest saved hash per key
-  and `sent_rev` the number of this reader's receipts for that version and
-  page, which grows with every saved answer (retention can lower it, after
-  which a tab keeps its higher map until a newer save); `PUT` answers `{"acked": {key: rev}}`;
+  "sent", "updated_at"}`, `sent` holding the latest saved hash per key; `PUT` answers `{"acked": {key: rev}}`;
   `DELETE` answers `204`. A write re-checks in its transaction that the guest
   is still live (or the user still active) and the artifact still takes
   answers, so a revocation during a request stores nothing. The audit records

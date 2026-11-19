@@ -172,10 +172,8 @@ def receipt(artifact_id: str, reader: reader_drafts.Reader, ref: str) -> dict[st
     }
 
 
-def sent(artifact_id: str, version: int, page: str, reader: reader_drafts.Reader) -> tuple[dict[str, str], int]:
-    repo = _repo()
-    rev = int(repo.sent_rev(artifact_id, version, page, reader.kind, reader.id))
-    return dict(repo.sent(artifact_id, version, page, reader.kind, reader.id)), rev
+def sent(artifact_id: str, version: int, page: str, reader: reader_drafts.Reader) -> dict[str, str]:
+    return dict(_repo().sent(artifact_id, version, page, reader.kind, reader.id))
 
 
 def retention_days() -> int:

@@ -281,23 +281,15 @@ def load(artifact_id: str, version: int, page: str, reader: Reader) -> dict[str,
 
     _version_live(artifact_id, version, page)
     row = _repo().get(artifact_id, version, page, reader.kind, reader.id)
-    sent, sent_rev = response_receipts.sent(artifact_id, version, page, reader)
+    sent = response_receipts.sent(artifact_id, version, page, reader)
     if row is None:
-        return {
-            "version": int(version),
-            "page": page,
-            "fields": {},
-            "sent": sent,
-            "sent_rev": sent_rev,
-            "updated_at": None,
-        }
+        return {"version": int(version), "page": page, "fields": {}, "sent": sent, "updated_at": None}
     updated: datetime | None = row.get("updated_at")
     return {
         "version": int(version),
         "page": page,
         "fields": _encode(_decode(row["fields"])),
         "sent": sent,
-        "sent_rev": sent_rev,
         "updated_at": updated.isoformat() if updated is not None else None,
     }
 

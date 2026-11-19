@@ -84,18 +84,6 @@ class ArtifactResponseReceiptsPgRepository:
             ).all()
         return {str(row[0]): str(row[1]) for row in rows}
 
-    def sent_rev(self, artifact_id: str, version: int, page: str, kind: str, reader_id: str) -> int:
-        with self.engine.connect() as conn:
-            count = conn.execute(
-                sa.text(
-                    "SELECT count(*) FROM artifact_response_receipts "
-                    "WHERE artifact_id = :a AND reader_kind = :k AND reader_id = :r "
-                    "AND version_number = :v AND page_key = :p"
-                ),
-                {"a": artifact_id, "k": kind, "r": reader_id, "v": int(version), "p": page},
-            ).scalar()
-        return int(count or 0)
-
     @staticmethod
     def delete_reader_in(conn: Connection, kind: str, reader_id: str) -> int:
         result = conn.execute(

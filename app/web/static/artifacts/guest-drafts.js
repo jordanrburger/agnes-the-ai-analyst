@@ -109,13 +109,13 @@
   }
 
   function sentOf(raw) {
-    if (!raw || typeof raw !== "object" || typeof raw.rev !== "number" || !isFinite(raw.rev)) { return null; }
+    if (!raw || typeof raw !== "object" || !raw.map || typeof raw.map !== "object") { return null; }
     var map = {};
-    var source = raw.map && typeof raw.map === "object" ? raw.map : {};
+    var source = raw.map;
     Object.keys(source).forEach(function (key) {
       if (key.length <= KEY_CHARS && typeof source[key] === "string" && REF.test(source[key])) { map[key] = source[key]; }
     });
-    return { rev: raw.rev, map: map };
+    return { map: map };
   }
 
   function sentNow(record, key, value) {
@@ -205,9 +205,8 @@
         (fields[key] === a ? mine.acked[key] : theirs.acked[key]) || 0;
       if (confirmed) { acked[key] = confirmed; }
     });
-    var sent = theirs.sent && (!mine.sent || theirs.sent.rev > mine.sent.rev) ? theirs.sent : mine.sent;
     return prune({ fields: fields, acked: acked, pending: highest(mine.pending, theirs.pending),
-      done: highest(mine.done, theirs.done), sent: sent });
+      done: highest(mine.done, theirs.done), sent: theirs.sent || mine.sent });
   }
 
   function stored(record) {
@@ -217,7 +216,7 @@
       if (Object.prototype.hasOwnProperty.call(record.fields, key)) { map[key] = record.sent.map[key]; }
     });
     return { fields: record.fields, acked: record.acked, pending: record.pending, done: record.done,
-      sent: { rev: record.sent.rev, map: map } };
+      sent: { map: map } };
   }
 
   function oldestTombstone(record) {
@@ -245,6 +244,14 @@
     var overflow = false;
     var rejected = {};
     var hashes = {};
+    var ownSent = null;
+    var lastSeq = 0;
+
+    function joined(theirs) {
+      var out = merge(record, theirs);
+      if (ownSent) { out.sent = ownSent; }
+      return out;
+    }
 
     function read() {
       var place = storage();
@@ -268,6 +275,7 @@
       if (timer) { window.clearTimeout(timer); timer = 0; }
       gone = true;
       record = { fields: {}, acked: {}, pending: {}, done: {}, sent: null };
+      ownSent = null;
       sizes = {};
       failed = {};
       rejected = {};
@@ -292,7 +300,7 @@
       if (gone) { return; }
       if (!place) { blocked = true; changed(); return; }
       if (signedOut()) { drop(); return; }
-      var merged = merge(record, parse(read()));
+      var merged = joined(parse(read()));
       var text = JSON.stringify(stored(merged));
       var oldest = oldestTombstone(merged);
       while (byteLength(text) > RECORD_BYTES && oldest !== null) {
@@ -385,7 +393,7 @@
       }
       if (event.key !== storageKey) { return; }
       var waiting = Object.keys(record.pending);
-      record = merge(record, parse(event.newValue));
+      record = joined(parse(event.newValue));
       sizes = {};
       if (ahead(parse(read()))) { schedule(); }
       var elsewhere = waiting.some(function (ref) { return !!record.done[ref]; });
@@ -453,7 +461,7 @@
         if (gone || !incoming || typeof incoming !== "object") { return null; }
         if (signedOut()) { drop(); return null; }
         var place = storage();
-        if (place) { record = merge(record, parse(read())); }
+        if (place) { record = joined(parse(read())); }
         var before = since && typeof since === "object" ? since : null;
         var shown = {};
         var timed = false;
@@ -522,10 +530,11 @@
       pending: function () {
         return Object.keys(record.pending).map(function (ref) { return { ref: ref, at: record.pending[ref] }; });
       },
-      known: function (map, rev, settled) {
-        if (gone || !map || typeof map !== "object" || typeof rev !== "number" || !isFinite(rev)) { return false; }
-        if (record.sent && record.sent.rev > rev) { return false; }
-        record.sent = sentOf({ rev: rev, map: map });
+      known: function (map, seq, settled) {
+        if (gone || !map || typeof map !== "object" || typeof seq !== "number" || seq <= lastSeq) { return false; }
+        lastSeq = seq;
+        ownSent = sentOf({ map: map });
+        record.sent = ownSent;
         if (settled) {
           Object.keys(failed).forEach(function (key) {
             var digest = rejectedHash(key);

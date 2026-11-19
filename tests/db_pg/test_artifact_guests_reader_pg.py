@@ -1743,17 +1743,14 @@ def test_a_kept_field_counts_as_sent_while_it_holds_the_saved_value(client, rece
     fields = {"a": _hash("one"), "b": _hash("two")}
     assert _answer(client, share, ref=REF_A, fields=fields).status_code == 201
     assert client.get(f"/p/{share}/drafts").json()["data"] == []
-    first = client.get(f"/p/{share}/drafts/1").json()
-    assert first["sent"] == fields
+    assert client.get(f"/p/{share}/drafts/1").json()["sent"] == fields
     assert _put(client, share, {"a": _field_entry("one, edited", 2, at=2000)}).status_code == 200
     assert client.get(f"/p/{share}/drafts").json()["data"][0]["fields"] == 1
     assert _answer(client, share, ref=REF_B, fields={"d": _hash("other form")}).status_code == 201
     assert client.get(f"/p/{share}/drafts").json()["data"][0]["fields"] == 1
     assert _put(client, share, {"a": _field_entry("one", 3, at=3000)}).status_code == 200
     assert client.get(f"/p/{share}/drafts").json()["data"] == []
-    later = client.get(f"/p/{share}/drafts/1").json()
-    assert later["sent"] == {**fields, "d": _hash("other form")}
-    assert later["sent_rev"] > first["sent_rev"]
+    assert client.get(f"/p/{share}/drafts/1").json()["sent"] == {**fields, "d": _hash("other form")}
 
 
 def test_answers_sent_before_the_tab_closed_read_as_sent_on_another_device(shared_app, client, receipts):
