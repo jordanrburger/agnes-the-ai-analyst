@@ -46,7 +46,7 @@ def env(seeded_app_both, monkeypatch):
     monkeypatch.setattr(sender, "_post", _no_wire)
     monkeypatch.setattr(sender, "post_file", _file)
     real = switches.switch_value
-    flags = {"issue_triage": True, "issue_connectors": True, "issue_answer_first": True}
+    flags = {"issue_triage": True}
     monkeypatch.setattr(switches, "switch_value", lambda name: flags[name] if name in flags else real(name))
     picks = Picks()
     monkeypatch.setattr("connectors.llm.create_extractor_from_env_or_config", lambda *_a, **_kw: picks)
@@ -203,7 +203,7 @@ def test_the_sweep_routes_a_hold_whose_timeout_job_was_lost(env):
     assert _rows("SELECT 1 FROM jobs WHERE idempotency_key = :k", k=f"issue-answer-route:{issue_id}")
 
 
-@pytest.mark.parametrize("case", ["sensitive", "no_connector", "switch_off", "restricted"])
+@pytest.mark.parametrize("case", ["sensitive", "no_connector", "restricted"])
 def test_no_hold_starts_and_the_report_routes_at_triage(env, case):
     client, admin = env["client"], env["admin"]
     token = env["analyst_token"]
@@ -216,8 +216,6 @@ def test_no_hold_starts_and_the_report_routes_at_triage(env, case):
         body = {"answers_first": False}
         r = client.patch(f"/api/admin/issue-connectors/{env['connector']['id']}", json=body, headers=admin)
         assert r.status_code == 200, r.text
-    elif case == "switch_off":
-        env["flags"]["issue_answer_first"] = False
     else:
         token, page_url = env["admin_token"], "https://agnes.example.com/admin/sessions/s1"
     issue_id = file_report(client, token, page_url=page_url)["id"]
@@ -252,17 +250,13 @@ def test_a_reassign_while_held_ends_the_hold_and_routes_once(env):
     assert _rows("SELECT 1 FROM jobs WHERE idempotency_key = :k", k=f"issue-answer-route:{issue_id}") == []
 
 
-def test_a_second_answer_first_connector_and_the_switch_off_are_refused(env):
+def test_a_second_answer_first_connector_is_refused(env):
     client, admin = env["client"], env["admin"]
     other = client.post("/api/admin/issue-connectors", json={"name": "Second bot"}, headers=admin).json()["connector"]
     path = f"/api/admin/issue-connectors/{other['id']}"
 
     taken = client.patch(path, json={"answers_first": True}, headers=admin)
     assert taken.status_code == 409 and taken.json()["detail"]["error"] == "answers_first_taken", taken.text
-    env["flags"]["issue_answer_first"] = False
-    off = client.patch(path, json={"answer_timeout_minutes": 30}, headers=admin)
-    assert off.status_code == 409 and off.json()["detail"]["error"] == "answer_first_off", off.text
-    env["flags"]["issue_answer_first"] = True
     assert client.patch(path, json={"answer_timeout_minutes": 121}, headers=admin).status_code == 422
     me = env["fake"]._call("get", "/me").json()
     assert (me["answers_first"], me["answer_timeout_minutes"]) == (True, 15)
@@ -379,7 +373,7 @@ def test_the_answer_reaches_the_support_tracker_as_a_staff_comment_once_routed(e
     assert (answer["author_kind"], answer["author_display_name"]) == ("admin", "Answer bot")
 
 
-def test_answers_are_refused_late_from_another_connector_and_with_the_switch_off(env):
+def test_answers_are_refused_late_and_from_another_connector(env):
     client, admin, fake = env["client"], env["admin"], env["fake"]
     created = client.post("/api/admin/issue-connectors", json={"name": "Help desk"}, headers=admin)
     desk = FakeConnector(client, created.json()["token"]["token"])
@@ -407,10 +401,6 @@ def test_answers_are_refused_late_from_another_connector_and_with_the_switch_off
     assert late.status_code == 409, late.text
     assert (late.json()["detail"]["error"], late.json()["detail"]["outcome"]) == ("not_held", "timed_out")
     assert answer_hold(late_id)["verdict"] is None
-
-    env["flags"]["issue_answer_first"] = False
-    off = _answer(fake, report_id=late_id, verdict="escalate")
-    assert off.status_code == 404 and off.json()["detail"]["error"] == "not_found", off.text
 
 
 def _solved(env, issue_id: str) -> None:
@@ -471,10 +461,6 @@ def test_on_agnes_surfaces_a_thanks_resolves_any_other_reply_routes_and_escalate
     again = client.post(f"/api/issues/{asked}/escalate", headers=analyst)
     assert again.status_code == 409 and again.json()["detail"]["outcome"] == "reporter_asked", again.text
     assert client.post(f"/api/issues/{asked}/escalate", headers=env["admin"]).status_code == 404
-
-    env["flags"]["issue_answer_first"] = False
-    assert client.get(f"/api/issues/{thanked}", headers=analyst).json()["answer_hold"] is None
-    assert client.post(f"/api/issues/{asked}/escalate", headers=analyst).status_code == 404
 
 
 @pytest.mark.parametrize("verdict", ["resolved", "escalate", "none", None])

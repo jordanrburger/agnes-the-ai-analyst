@@ -62,7 +62,7 @@ from app.services.issue_file_links import (
 from app.utils import get_data_dir
 from src import url_safety
 from src.issue_answer_hold import ACTIVE_STATES as ANSWER_HOLD_ACTIVE_STATES
-from src.issue_answer_hold import EFFECT_RESOLVED, answer_first_on, is_thanks, thanks_phrases
+from src.issue_answer_hold import EFFECT_RESOLVED, is_thanks, thanks_phrases
 from src.issue_duplicates import (
     MAX_DUPLICATE_REASON_CHARS,
     REFUSED_HAS_DUPLICATES,
@@ -636,7 +636,7 @@ class IssueDetail(IssueStaffQueueRow):
     )
     answer_hold: IssueAnswerHold | None = Field(
         default=None,
-        description="The report's automated-answer hold, while automated answers are on; null without one.",
+        description="The report's automated-answer hold; null without one.",
     )
 
 
@@ -2281,10 +2281,6 @@ def _fill_author_names(comments: list[dict]) -> None:
 def _connector_view(
     row: dict, comment_ids: list[str], *, staff: bool
 ) -> tuple[dict | None, dict | None, dict[str, str]]:
-    from src.issue_connectors import connectors_on
-
-    if not connectors_on():
-        return None, None, {}
     from src.repositories import issue_connectors_repo
 
     found = issue_connectors_repo().via(row["id"], comment_ids)
@@ -2302,10 +2298,6 @@ def _via_fields(row: dict, link: dict | None, *, staff: bool) -> tuple[dict | No
 
 
 def _with_connector_names(envelope: dict[str, Any]) -> dict[str, Any]:
-    from src.issue_connectors import connectors_on
-
-    if not connectors_on():
-        return envelope
     from src.repositories import issue_connectors_repo
 
     links = issue_connectors_repo().via_many([row["id"] for row in envelope["data"]])
@@ -2378,8 +2370,6 @@ def _asks_for_person(repo: Any, row: dict, user: Any) -> bool:
 
 
 def _answer_hold_view(repo: Any, row: dict, user: Any, *, staff: bool) -> dict[str, Any] | None:
-    if not answer_first_on():
-        return None
     from src.repositories import issue_connectors_repo, issue_triage_repo
 
     hold = issue_triage_repo().answer_hold(row["id"])
@@ -2440,10 +2430,8 @@ async def escalate_issue(
 
     For the reporter or a participant, while the report waits for an automated answer or on its reporter after one;
     a report waiting on its reporter returns to open. `409 not_held` (with the hold's `outcome`) once the report is
-    with a person; `404 not_found` while automated answers are off or for a report the caller cannot ask about.
+    with a person; `404 not_found` for a report the caller cannot ask about.
     """
-    if not answer_first_on():
-        raise _err(404, "not_found", "Automated answers are switched off on this instance.")
     return await run_in_threadpool(_escalate, repo, issue_id, user)
 
 

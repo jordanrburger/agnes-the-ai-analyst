@@ -78855,7 +78855,7 @@
                 "type": "null"
               }
             ],
-            "description": "The report's automated-answer hold, while automated answers are on; null without one."
+            "description": "The report's automated-answer hold; null without one."
           },
           "awaiting_reporter": {
             "anyOf": [
@@ -120752,7 +120752,7 @@
           },
           "sensitive": {
             "default": false,
-            "description": "Its reports skip the answer-first hold and go straight to it (`issue_answer_first`).",
+            "description": "Its reports skip the answer-first hold and go straight to it.",
             "title": "Sensitive",
             "type": "boolean"
           }
@@ -156108,7 +156108,7 @@
                 "type": "null"
               }
             ],
-            "description": "Minutes a held report waits for the answer before it is routed. Needs `issue_answer_first`.",
+            "description": "Minutes a held report waits for the answer before it is routed.",
             "title": "Answer Timeout Minutes"
           },
           "answers_first": {
@@ -156120,7 +156120,7 @@
                 "type": "null"
               }
             ],
-            "description": "Answer each report before it is routed; one connector per instance. Needs `issue_answer_first`.",
+            "description": "Answer each report before it is routed; one connector per instance.",
             "title": "Answers First"
           },
           "comment_cap_per_min": {
@@ -181617,7 +181617,7 @@
         ]
       },
       "patch": {
-        "description": "Change a connector's name, enabled, opens_threads, shares_people, email domains, caps, answers_first or\nanswer_timeout_minutes; `resume_filing: true` clears a filing pause. A field left out stays as it is.\n`409 answers_first_taken` when another connector already answers first, `409 answer_first_off` for turning\nanswers_first on or setting answer_timeout_minutes while the `issue_answer_first` switch is off.",
+        "description": "Change a connector's name, enabled, opens_threads, shares_people, email domains, caps, answers_first or\nanswer_timeout_minutes; `resume_filing: true` clears a filing pause. A field left out stays as it is.\n`409 answers_first_taken` when another connector already answers first.",
         "operationId": "update_issue_connector_api_admin_issue_connectors__connector_id__patch",
         "parameters": [
           {
@@ -244669,7 +244669,7 @@
     },
     "/api/issue-connector/v1/answer": {
       "post": {
-        "description": "Answer a report held for this answer-first connector, once, with a verdict. `solved` needs a body and moves\nthe report to waiting on its reporter; `escalate` routes it to its responder. The body is stored as a staff\ncomment marked `automated`. A repeat of the same answer answers `replayed: true`. `404 not_found` while the\n`issue_answer_first` switch is off; `404 unknown_thread`, `409 not_held` (with the hold's `outcome`),\n`409 already_answered`, `409 message_id_taken`.",
+        "description": "Answer a report held for this answer-first connector, once, with a verdict. `solved` needs a body and moves\nthe report to waiting on its reporter; `escalate` routes it to its responder. The body is stored as a staff\ncomment marked `automated`. A repeat of the same answer answers `replayed: true`.\n`404 unknown_thread`, `409 not_held` (with the hold's `outcome`), `409 already_answered`, `409 message_id_taken`.",
         "operationId": "answer_connector_report_api_issue_connector_v1_answer_post",
         "parameters": [
           {
@@ -246086,7 +246086,7 @@
     },
     "/api/issues/{issue_id}/escalate": {
       "post": {
-        "description": "Ask for a person: send a report held for an automated answer to its responder at once.\n\nFor the reporter or a participant, while the report waits for an automated answer or on its reporter after one;\na report waiting on its reporter returns to open. `409 not_held` (with the hold's `outcome`) once the report is\nwith a person; `404 not_found` while automated answers are off or for a report the caller cannot ask about.",
+        "description": "Ask for a person: send a report held for an automated answer to its responder at once.\n\nFor the reporter or a participant, while the report waits for an automated answer or on its reporter after one;\na report waiting on its reporter returns to open. `409 not_held` (with the hold's `outcome`) once the report is\nwith a person; `404 not_found` for a report the caller cannot ask about.",
         "operationId": "escalate_issue_api_issues__issue_id__escalate_post",
         "parameters": [
           {
