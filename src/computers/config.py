@@ -48,6 +48,10 @@ def screens_enabled() -> bool:
     return browser_enabled() and bool(switch_value("computer_screens"))
 
 
+def site_link_enabled() -> bool:
+    return browser_enabled() and bool(switch_value("computer_site_link"))
+
+
 def settings() -> ComputerSettings:
     def get(key: str, default):
         value = instance_config.get_value("computers", key, default=default)

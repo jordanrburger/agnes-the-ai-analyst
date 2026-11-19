@@ -2141,6 +2141,7 @@ def build_bootstrap(
     from app.chat.early_admission import enabled as early_admission_enabled
     from app.switches import switch_value
     from src.agent_chat_setup.switch import available as agent_chat_setup_available
+    from src.computers.config import site_link_enabled as computer_site_link_enabled
     from src.repositories import use_pg
 
     chat_config = getattr(request.app.state, "chat_config", None) if request is not None else None
@@ -2178,6 +2179,8 @@ def build_bootstrap(
         "owned_groups": bool(switch_value("owned_groups")),
         "synced_row_rules": bool(switch_value("synced_row_rules")),
         "sharepoint_site_registration": bool(switch_value("sharepoint_site_registration")),
+        "diagram_full_screen": bool(switch_value("diagram_full_screen")),
+        "computer_site_link": computer_site_link_enabled(),
     }
     if any(switches.values()):
         bootstrap["switches"] = switches

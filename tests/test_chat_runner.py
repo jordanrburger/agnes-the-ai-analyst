@@ -437,6 +437,31 @@ def test_a_computer_with_saved_logins_loads_the_filler_extension_into_the_browse
     }
 
 
+def test_a_site_outside_the_allowed_sites_gives_the_person_a_link_to_add_it(monkeypatch):
+    from app.chat import manager, runner
+
+    monkeypatch.setattr(
+        "src.computers.config.switch_value",
+        lambda name: name in ("computers", "computer_browser", "computer_site_link"),
+    )
+    monkeypatch.setattr("app.auth.public_url.shareable_origin", lambda: "https://agnes.example.com")
+    computer = {"id": "c1", "allowed_origins": ["https://docs.example.com"]}
+    link = manager.computer_browser_env(computer)["AGNES_COMPUTER_SITES_LINK"]
+    assert link == "https://agnes.example.com/computers?computer=c1"
+    assert "AGNES_COMPUTER_SITES_LINK" not in manager.computer_browser_env({"id": "c1", "allowed_origins": []})
+
+    refused = [
+        {"type": "text", "text": "Error: page.goto: net::ERR_BLOCKED_BY_CLIENT at https://crm.example.com/deals\n"}
+    ]
+    navigate = ("mcp__browser__browser_navigate", {"url": "https://crm.example.com/deals"})
+    assert runner.blocked_site_note(*navigate, refused) == ""
+    monkeypatch.setenv("AGNES_COMPUTER_SITES_LINK", link)
+    note = runner.blocked_site_note(*navigate, refused)
+    assert note.endswith(f"Link: {link}&add_site=https%3A%2F%2Fcrm.example.com")
+    assert runner.blocked_site_note(*navigate, "Navigated to https://crm.example.com/deals") == ""
+    assert runner.blocked_site_note("Bash", {}, refused) == ""
+
+
 def test_the_browser_waits_while_the_owner_holds_the_screen(monkeypatch):
     from app.chat import runner
 

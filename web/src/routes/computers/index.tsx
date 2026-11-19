@@ -8,8 +8,9 @@ import { ComputerDetail } from '../../features/computers/ComputerDetail'
 import { ComputersList } from '../../features/computers/ComputersList'
 import { byDefaultThenName } from '../../features/computers/model'
 import { NewComputerDialog } from '../../features/computers/NewComputerDialog'
+import { computerSiteLinkOn } from '../../features/computers/siteLink'
 
-type ComputersSearch = { computer?: string; q?: string; from?: string }
+type ComputersSearch = { computer?: string; q?: string; from?: string; add_site?: string }
 
 function validateSearch(raw: Record<string, unknown>): ComputersSearch {
   const text = (value: unknown) => (typeof value === 'string' && value !== '' ? value : undefined)
@@ -18,6 +19,7 @@ function validateSearch(raw: Record<string, unknown>): ComputersSearch {
     computer: text(raw.computer),
     q: text(raw.q),
     from: from?.startsWith('/') && !from.startsWith('//') ? from : undefined,
+    add_site: text(raw.add_site),
   }
 }
 
@@ -98,6 +100,16 @@ function ComputersRoute() {
             computers={computers ?? []}
             backHref={backHref}
             fromHref={search.from}
+            addSite={
+              computerSiteLinkOn() && selected.id === search.computer ? search.add_site : undefined
+            }
+            onAddSiteDone={() =>
+              void navigate({
+                search: (prev) => ({ ...prev, add_site: undefined }),
+                replace: true,
+                resetScroll: false,
+              })
+            }
             onRemoved={() => open(undefined, false)}
           />
         ) : null

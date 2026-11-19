@@ -56,6 +56,7 @@ EXCLUDED_FROM_SWEEP = {
     "computer_snapshots": "needs a computer with a machine on the runner sidecar; covered by computers acceptance",
     "computer_teach": "only reaches conversations that run in a computer, which need the runner sidecar; covered by computers acceptance",
     "computer_screens": "only reaches conversations that run in a computer, which need the runner sidecar; covered by computers acceptance",
+    "computer_site_link": "only reaches conversations that run in a computer, which need the runner sidecar; covered by computers acceptance",
     "access_policies": "changes table visibility that the RBAC tests assert",
     "library_auto_share_admin_uploads": "the seeder needs admin uploads to stay private",
     "stack_auto_membership": "the RBAC decision table depends on it",
@@ -298,6 +299,7 @@ SWEEP: dict[str, SweptFlag] = {
     "synced_row_rules": SweptFlag(("features", "synced_row_rules")),
     "quick_search": SweptFlag(("features", "quick_search")),
     "person_initials_avatars": SweptFlag(("features", "person_initials_avatars")),
+    "diagram_full_screen": SweptFlag(("features", "diagram_full_screen")),
     "teams_bot": SweptFlag(
         ("teams", "enabled"),
         (StatusProbe("admin", "/api/admin/teams-secrets", (404,), (200,), off_code="teams_bot_disabled"),),
