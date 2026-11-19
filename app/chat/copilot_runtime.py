@@ -23,11 +23,13 @@ from app.chat.copilot_instructions import (
     command_paths,
     context_exhausted,
     context_roots,
+    context_signal,
     load_instructions,
     project_mcp_servers,
 )
 from app.chat.copilot_plugin_hooks import PluginHookRunner, load_plugin_hooks
 from app.chat.copilot_view_image import capabilities, harness_text
+from src.llm_context_windows import context_window
 from src.llm_pricing import resolve_price
 
 _MODELS = frozenset({"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"})
@@ -244,7 +246,7 @@ def _policy(value: dict, *, fast_conversation: bool = False) -> tuple[str, str |
     return model, effort
 
 
-def _provider(wire: str = _ANTHROPIC_WIRE) -> dict:
+def _provider(wire: str = _ANTHROPIC_WIRE, model: str | None = None) -> dict:
     base = os.environ.get("ANTHROPIC_BASE_URL", "")
     parsed = urlsplit(base)
     if parsed.scheme != "http" or parsed.hostname != "127.0.0.1" or parsed.path != "/anthropic" or not parsed.port:
@@ -258,7 +260,13 @@ def _provider(wire: str = _ANTHROPIC_WIRE) -> dict:
             "base_url": base[: -len("/anthropic")] + "/openai",
             "api_key": "sk-dummy-broker",
         }
-    return {"type": "anthropic", "base_url": base, "api_key": "sk-dummy-broker"}
+    window = context_window(model.strip().lower().rsplit("/", 1)[-1]) if model else None
+    return {
+        "type": "anthropic",
+        "base_url": base,
+        "api_key": "sk-dummy-broker",
+        **({"max_prompt_tokens": window} if window else {}),
+    }
 
 
 def _read_context(path: Path, base: Path, limit: int = 100_000) -> str:
@@ -494,6 +502,7 @@ class CopilotBridge:
         self.cause: str | None = None
         self.budget_refusal: str | None = None
         self.failed = self.context_exhausted = False
+        self.context_signals: set[str] = set()
         self.model_calls = 0
         self.max_model_calls: int | None = None
         self.last_activity = time.monotonic()
@@ -628,6 +637,7 @@ class CopilotBridge:
         self.cancelled = False
         self.terminal = False
         self.failed = self.context_exhausted = False
+        self.context_signals.clear()
         self.cause = None
         self.budget_refusal = None
         self.messages: list[str] = []
@@ -1393,6 +1403,11 @@ class CopilotBridge:
             return
         self.last_activity = time.monotonic()
         child = bool(value.get("agentId") or data.get("agentId") or data.get("parentToolCallId"))
+        signal = None if child else context_signal(kind, data)
+        if signal == "within_budget":
+            self.context_signals.discard("prompt_budget")
+        elif signal is not None:
+            self.context_signals.add(signal)
         if kind in {"session.compaction_start", "session.compaction_complete"}:
             if child or value.get("sessionId", data.get("sessionId", self.native_session_id)) != self.native_session_id:
                 return
@@ -1516,6 +1531,7 @@ class CopilotBridge:
             if text:
                 self.emit({"type": "token", "text": text})
         elif kind == "assistant.message":
+            self.context_signals.clear()
             if data.get("content"):
                 self.messages.append(data["content"])
                 if not self.deltas:
@@ -1526,14 +1542,20 @@ class CopilotBridge:
             if self.terminal:
                 self.uncertain_maintenance()
                 return
+            from app.chat.runner import CONTEXT_EXHAUSTED_MESSAGE
+
             self.failed = True
-            self.context_exhausted = self.context_exhausted or (not child and context_exhausted(data))
+            self.context_exhausted = self.context_exhausted or (
+                not child and (bool(self.context_signals) or context_exhausted(data))
+            )
             self.emit(
                 {
                     "type": "error",
-                    "kind": self.budget_refusal or "copilot_error",
+                    "kind": self.budget_refusal or ("context_exhausted" if self.context_exhausted else "copilot_error"),
                     "message": _BUDGET_REFUSAL_MESSAGES[self.budget_refusal]
                     if self.budget_refusal
+                    else CONTEXT_EXHAUSTED_MESSAGE
+                    if self.context_exhausted
                     else data.get("message", "Copilot turn failed"),
                 }
             )
@@ -1826,7 +1848,7 @@ def _session_options(
     options: dict[str, Any] = {
         "model": policy[0],
         "reasoning_effort": policy[1],
-        "provider": _provider(wire),
+        "provider": _provider(wire, policy[0]),
         "streaming": True,
         "on_event": bridge.observe,
         "hooks": {"on_pre_tool_use": bridge.pre_tool}
@@ -1982,6 +2004,11 @@ def _session_options(
                 "agents": options["custom_agents"],
                 "agent_denials": {name: sorted(rules) for name, rules in bridge.subagent_denials.items()},
                 **({"wire": wire} if wire != _ANTHROPIC_WIRE else {}),
+                **(
+                    {"max_prompt_tokens": options["provider"]["max_prompt_tokens"]}
+                    if "max_prompt_tokens" in options["provider"]
+                    else {}
+                ),
             },
             sort_keys=True,
         ).encode()

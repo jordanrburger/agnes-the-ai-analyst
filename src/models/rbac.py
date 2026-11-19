@@ -98,6 +98,8 @@ class User(Base):
     )
     job_scopes: Mapped[list[str]] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
 
+    __table_args__ = (Index("ix_users_lower_email", text("lower(email)")),)
+
 
 class UserGroup(Base):
     __tablename__ = "user_groups"

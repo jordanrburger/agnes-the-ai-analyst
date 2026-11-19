@@ -100,6 +100,7 @@ class UserMessageNackFrame(_Frame):
     type: Literal["user_message_nack"]
     reason: str
     client_msg_id: str | None = None
+    message: str | None = None
 
 
 class SteerResultFrame(_TurnStamped):

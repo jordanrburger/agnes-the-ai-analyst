@@ -242,3 +242,18 @@ def test_hook_can_close_an_offer_on_a_trashed_artifact(env):
     assert not result.applied and result.hook_result == "closed"
     assert repo.get(offer["id"])["status"] == "cancelled"
     assert env["repo"].get(env["pid"])["owner_user_id"] == env["owner"]
+
+
+def test_an_owner_carries_no_access_end_and_keeps_editor_after_handing_the_artifact_on(env):
+    from datetime import UTC, datetime, timedelta
+
+    from src.repositories import artifact_access_ends_repo
+
+    ends = artifact_access_ends_repo()
+    _grants(env, {"bob1": "read"})
+    ends.set(env["pid"], "user", "bob1", datetime.now(UTC) + timedelta(days=1))
+    _core(env, "bob1")
+    assert ends.get(env["pid"], "user", "bob1") is None
+    ends.set(env["pid"], "user", "bob1", datetime.now(UTC) + timedelta(days=1))
+    _core(env, "carol1", previous_owner_role="manage")
+    assert ends.get(env["pid"], "user", "bob1") is None and _grant_rows(env)["bob1"][0] == "manage"

@@ -656,17 +656,17 @@ def test_a_delay_schedule_counts_from_the_end_of_the_previous_run_and_runs_one_a
     from src.repositories.workflow_engine_pg import OpenRunExists
     from src.workflows.engine import jobs
 
-    definition = BASIC.replace("trigger: {manual: true}", "trigger: {schedule: 'after 5m'}\nbudget: {minutes: 30}")
+    definition = BASIC.replace("trigger: {manual: true}", "trigger: {schedule: 'after 15m'}\nbudget: {minutes: 30}")
     _, activation = _save(svc, definition)
     manual = _root(activation)
     with pytest.raises(OpenRunExists):
         _root(activation)
     _root(activation, mode="test")
-    assert jobs.start_due_schedules(activation["activated_at"] + timedelta(minutes=6)) == 0
+    assert jobs.start_due_schedules(activation["activated_at"] + timedelta(minutes=16)) == 0
     assert _drive(manual, _scripted()).state == "succeeded"
     ended = workflow_runs_repo().get(manual)["finished_at"]
-    assert jobs.start_due_schedules(ended + timedelta(minutes=4)) == 0
-    assert jobs.start_due_schedules(ended + timedelta(minutes=5)) == 1
+    assert jobs.start_due_schedules(ended + timedelta(minutes=14)) == 0
+    assert jobs.start_due_schedules(ended + timedelta(minutes=15)) == 1
     with pytest.raises(OpenRunExists):
         _root(activation)
 
@@ -928,6 +928,68 @@ def test_two_runs_cannot_both_send_the_same_event(svc):
     assert _drive(second, other).state == "succeeded"
     assert "notify" not in [name for name, _ in other.delivered]
     assert _steps(second)["notify"]["decision"]["deduped"]
+
+
+TWO_KEYED_WRITES = (
+    BASIC.replace("output_schema: {problem: bool}", "output_schema: {problem: bool, ids: [string]}")
+    .replace("approval: none", "approval: none\n                dedupe_by: $assess.output.ids")
+    .replace(
+        "        - default: end",
+        "            - escalate:\n"
+        "                call: slack.post_message\n"
+        '                input: {channel: $bindings.channel, text: "escalated"}\n'
+        "                approval: none\n"
+        "                dedupe_by: $assess.output.ids\n"
+        "        - default: end",
+    )
+)
+
+
+def _writes(scripted: Scripted) -> list[str]:
+    return [name for name, _ in scripted.delivered if name in ("notify", "escalate")]
+
+
+def test_each_step_sends_its_key_once_across_a_rerun(svc):
+    _, activation = _save(svc, TWO_KEYED_WRITES)
+    outputs = {"read": READ_OUT, "assess": {"problem": True, "ids": ["c1"]}}
+    first = Scripted(outputs=outputs, sends={"escalate": [SendResult("rejected", error="down", permanent=True)]})
+    assert _drive(_root(activation), first).state == "failed"
+    rerun = Scripted(outputs=outputs)
+    root = _root(activation)
+    assert _drive(root, rerun).state == "succeeded"
+    assert _writes(first) + _writes(rerun) == ["notify", "escalate"]
+    assert _steps(root)["notify"]["decision"]["deduped"]
+
+
+def _shared_key_row(pg_engine, artifact_id: str, revision: str, holder: str | None) -> None:
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO workflow_event_revisions (artifact_id, source, event_key, revision, first_run_id, "
+                "notified_at) VALUES (:a, 'workflow', 'c1', :r, :h, "
+                "CASE WHEN CAST(:n AS BOOLEAN) THEN CURRENT_TIMESTAMP END)"
+            ),
+            {"a": artifact_id, "r": revision, "h": holder, "n": revision == ""},
+        )
+
+
+def test_a_key_stored_for_the_whole_workflow_still_stops_every_step(svc, pg_engine):
+    saved, activation = _save(svc, TWO_KEYED_WRITES)
+    _shared_key_row(pg_engine, saved["artifact_id"], "", None)
+    scripted = Scripted(outputs={"read": READ_OUT, "assess": {"problem": True, "ids": ["c1"]}})
+    root = _root(activation)
+    assert _drive(root, scripted).state == "succeeded"
+    assert _writes(scripted) == []
+    assert _steps(root)["notify"]["decision"]["deduped"] and _steps(root)["escalate"]["decision"]["deduped"]
+
+
+def test_a_claim_held_for_the_whole_workflow_makes_the_step_wait(svc, pg_engine):
+    saved, activation = _save(svc, TWO_KEYED_WRITES)
+    _shared_key_row(pg_engine, saved["artifact_id"], "pending", "wfi_claimed_before")
+    scripted = Scripted(outputs={"read": READ_OUT, "assess": {"problem": True, "ids": ["c1"]}})
+    root = _root(activation)
+    waiting = _tick(root, scripted)
+    assert not waiting.done and _writes(scripted) == []
 
 
 def test_an_unkeyed_write_lost_between_claim_and_send_asks_for_a_person(svc):
@@ -1653,12 +1715,7 @@ def test_the_run_console_records_milestones_and_accounts_the_budget_once(svc):
     assert budget.settle(child_row, Decimal(1))
     detail = engine_runs.inspect_run(user={"id": OWNER}, caller_user_id=OWNER, run_id=root)
     console = detail["console"]
-    assert console["budget"] == {
-        "accounted_usd": "6.5",
-        "settled_usd": "1.5",
-        "reserved_usd": "5",
-        "includes_reserved": True,
-    }
+    assert console["cost"] == {"usd": "1.5", "final": False}
     activity = console["activity"]
     assess_started = [a for a in activity if a["kind"] == "step_started" and a["step_path"] == "assess"]
     assess_finished = [a for a in activity if a["kind"] == "step_finished" and a["step_path"] == "assess"]
@@ -1668,7 +1725,7 @@ def test_the_run_console_records_milestones_and_accounts_the_budget_once(svc):
     assert console["activity_truncated"] is False
     assert console["progress"]["finished"] >= 1 and console["progress"]["current"] == []
     listed = engine_runs.list_runs(artifact_id=saved["artifact_id"])
-    assert len(listed) == 1 and listed[0]["budget"]["accounted_usd"] == "6.5"
+    assert len(listed) == 1 and listed[0]["cost"] == {"usd": "1.5", "final": False}
 
 
 def test_the_run_console_draws_the_pinned_version_and_adds_nothing_for_a_stranger(svc):

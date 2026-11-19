@@ -1175,7 +1175,7 @@ Four keys under `corporate_memory_v2`, read on every call:
 - `check_parallel_attempts` (default `4`, `1` to `16`) — how many attempts of one
   proposal's evaluation run at the same time, each in its own chat session. `1`
   runs them one after another.
-- `check_early_stop` (default `false`, the `memory_check_early_stop` switch) — end an
+- `check_early_stop` (default `true`, the `memory_check_early_stop` switch) — end an
   evaluation as soon as the proposal can no longer be verified. After every
   attempt the runner takes the best lift the unfinished runs could still produce
   (every open run of the candidate arm passes, every open run of the baseline arm
@@ -1473,7 +1473,7 @@ strip (nav label "Improvement", under Library in the admin sidebar):
 | Loop health | `/admin/improvement/health` | admins | Whether each job of the loop runs, what memory costs, the signals arriving and how reviewers judged each kind; see *Loop health and Impact* below. |
 | Impact | `/admin/improvement/impact` | admins | Spec §10 criterion 7: proposals created and approved, the share verified, items delivered, and conversations an item reached beside ones none reached, per Conversation Theme, Category and Topic. |
 
-Unless the `improvement_five_tabs` switch is off (TEAG-956) the strip is five tabs:
+The strip is five tabs (TEAG-956):
 Review, Corporate memory, Open questions, Source gaps and Health & impact.
 Conflicts is Review filtered on the Resolve conflict action, with an Items
 involved column from the proposal's `conflict_items`; Health & impact is
@@ -1558,6 +1558,75 @@ dismiss <id> [--note …] | reopen <id>`. Audit actions:
 `memory.open_question_answered`, `memory.open_question_dismissed`,
 `memory.open_question_reopened`; the list and the single question are
 audited as `memory.signals_browse`.
+
+#### Decided in place (`memory_question_decide`)
+
+Behind the rollout switch `memory_question_decide` (off by default, needs
+`corporate_memory_v2`; Postgres-only), an admin decides an open question from
+its panel and the people who asked are told. Code:
+`src/corporate_memory/question_decide.py` and
+`src/corporate_memory/improvements.py`.
+
+- **Who asked.** `askers(question, viewer_id)` names an asker only when every
+  signal of theirs in the group reaches the viewer under
+  `question_asks.signal_reach` (a `personal` signal never does; a `team` one
+  only a member of the asker's groups, or the listed knowledge group); the rest
+  are counted in `others`. Each named asker carries times asked and first and
+  last asked, from `OpenQuestion.asks`.
+- **Draft.** `draft_answer` makes one `extract_json` call through
+  `build_memory_extractor` (`llm_context` workload `corporate_memory`, purpose
+  `open_question_draft`) on the group's wordings, topic names, domain and
+  counts, never conversation text, with `user_id` set to the caller so the
+  `llm_calls` ledger prices it per person under purpose `open_question_draft`.
+  The route allows 20 drafts per person an hour through the shared limiter
+  (`429 rate_limited`). It returns the answer, a destination (`decision`,
+  `metric`, `memory`) and a reason; the admin picks.
+- **Resolution.** `resolve` takes `memory` (the existing answer path),
+  `decision` (only while the company decision log is on,
+  `409 decisions_unavailable` otherwise; `prepare_record` in the caller's name, in the group's domain,
+  source ref `open_question`; `company_decisions_repo().insert(row, then=…)`
+  closes the group as `decided` with the decision id in the same transaction,
+  under the question's advisory lock) or `metric` (`annotation_review.submit_finding`
+  `append_caveat` on `<address>/ai_context`, and the group closes as
+  `answered` with the proposal id in its note).
+- **When askers hear.** A decision or a metric note announces at once. A
+  memory answer announces only when its proposal is applied:
+  `review.decide` calls `announce_applied_answer` after an approval (by a
+  reviewer or by policy), which finds evidence with source `open_question`,
+  takes the answered group by its id and tells its askers, leaving out the
+  approver and the person who wrote the answer. It announces only when the
+  evidence carries the group's current answer (its statement matches the
+  current answer signal's, `memory_signals_pg.statement_of`), which holds for
+  a policy approval inside the improvement run and for a proposal the answer
+  was merged into, while an older answer's proposal never speaks for a newer
+  answer; the notice key carries the proposal id.
+  Only an item scoped `all` is announced, and only to askers its domains reach
+  and its SharePoint sources allow (`delivery.sharepoint_readable`). A rejection announces
+  nothing. One person gets one notice per question: the requester and voters
+  of a decision request get `decision_request_resolved` and never
+  `open_question_resolved` for the same decision.
+- **Announcement.** `announce` publishes `open_question_resolved` to each
+  asker except the person who decided, titled with the wording that asker last used, when
+  the group's domain is in their memory audience and, for a decision, when
+  `can_see_row` lets them open it. `request_links.announce_to_askers` runs
+  after `request_notify.resolved` wherever a decision request with a question
+  key is decided (a decision recorded or linked in `decide_request`, or one
+  confirmed later through `announce_answered`), leaving out the requester and
+  voters that `request_notify.resolved` already told.
+- **Improvement Summary.** `improvements(since, until)` lists decisions confirmed
+  in the period (`company_decisions_pg.confirmed_between`), applied
+  `memory`/`semantic_model` proposals whose scope is `all` and not admin-only
+  (`improvement_proposals_pg.applied_between`), and groups answered or decided
+  in it; a group whose wording trips `question_screen.blocked_by` is counted in
+  `questions_not_listed`. `to_markdown` renders the release-notes text.
+
+Routes (admin only, person credential and transcript access, like the rest of
+open questions; `404 not_found` while off): `POST /api/memory/open-questions/{id}/draft`,
+`POST /api/memory/open-questions/{id}/resolution`, `GET /api/memory/improvements`;
+`GET /api/memory/open-questions/{id}` adds `askers`. CLI: `agnes admin memory
+questions draft|decide`, `agnes admin memory improvements`. Audit actions:
+`memory.open_question_draft`, `memory.open_question_resolved`,
+`memory.improvements_read`.
 
 #### Offered in chat (`memory_question_offers`)
 
@@ -1788,6 +1857,16 @@ recorded usage in the window is shown as not attributable yet and left out
 of the comparison. Both routes are admin only; on the DuckDB app-state backend
 they answer the typed `501`.
 
+With the `memory_impact_interactive_only` switch on (`corporate_memory_v2.impact_interactive_only`,
+off by default), `compute_impact` and the taxonomy's node impact count only interactive conversations
+on both sides: those `started_by_sql` classifies as `person` with a `turn_count` above 0. Automated
+runs (schedule, webhook, delegation, event and task triggers, delegated chats), API runs and
+notification feeds with no turn are left out. `session_facets.agent_id` cannot serve as the marker,
+because ordinary web chat runs on the default agent and carries it too. Without this switch, a node
+can be flagged only because scheduled runs that get no items succeed at a different rate from chats
+that get every item. The response carries `interactive_only: true`, and the page's comparison note
+says so.
+
 With the `memory_impact_honest_numbers` switch on (`corporate_memory_v2.impact_honest_numbers`,
 off by default), both responses carry `honest_numbers: true` and the page reads them:
 
@@ -1813,6 +1892,70 @@ off by default), both responses carry `honest_numbers: true` and the page reads 
   `proposals_applied_auto` and `proposals_rejected_auto`, and the page shows reviewer and
   automatic decisions apart. Automatic decisions are those the approval policy applied
   (`auto`), proposals closed as already known or after their evidence was withdrawn.
+
+### Memory use report
+
+Impact says whether a conversation an item reached went well; it cannot say whether the item was
+used, or whether an item that applied never arrived. With the `memory_use_report` switch on
+(`corporate_memory_v2.use_report`, off by default), `GET /api/memory/use-report?days=30`
+(`agnes admin memory use-report [--days N] [--json]`, admin only) counts that per active
+organisation item, over the window's conversations that session analysis analysed and that sit
+on a taxonomy path, the same set impact counts:
+
+- **Loaded** is a `delivered` row in `memory_item_usage`. Chat writes the session's core set when
+  the session starts; the analyst corpus writes it from the upload manifest.
+- **Cited** is a memory claim naming the item in an assistant answer's `sources` block in a chat
+  that also has a usage row for it. **Searched** is a `retrieved` row in a chat that never cited
+  it. Both write `retrieved`, so the split comes from `chat_messages`: the report reads only the
+  `sources` block of assistant messages in chats that have a usage row, in chunks of 500 chats
+  under a 15 second statement timeout, and returns only the ids of organisation items the reader
+  may see. Only the first `sources` block of each message is read, so an answer that cites an item
+  in a second block undercounts **cited** (and counts that chat as **searched** instead); answers
+  carry one block, so this is rare. The analyst corpus reports `retrieved_unsplit` and
+  `kind_separable: false`.
+- **Context cost** is `delivery.token_estimate` × the conversations an item was loaded into,
+  beside the organisation share of the memory rules budget.
+- **Candidate misses** are conversations whose user the item could reach (`select_items` for that
+  user), where it was neither loaded nor cited, and either sit in a Conversation Topic where it was
+  cited in another conversation (`same_topic`) or have a facet task summary naming one of its
+  entities or a title word of six letters or more (`entity_terms`). They are candidates, labelled so,
+  with no claimed precision. A model judge that confirms them is a separate, budget-gated step.
+
+Rates are `null` under 10 conversations. An admin without transcript access gets the loaded and
+retrieved counts and `null` for searched, cited and candidates, and the `sources` scan does not
+run for them. The response holds counts and item titles only.
+
+#### Memory use judge
+
+The report cannot tell an item the answer followed without citing it from one it ignored, and it
+cannot confirm a candidate miss. With the `memory_use_judge` switch on
+(`corporate_memory_v2.use_judge`, off by default), a super admin prices a judge run with
+`agnes admin memory use-judge --max-usd N [--days N]` and starts it by adding `--confirm`
+(`POST /api/memory/use-report/judge`). The `memory-use-judge` job (`src/corporate_memory/use_judge.py`)
+takes the same evidence as the report, and for every chat conversation with an item that was
+loaded but not cited, or a candidate miss, makes one call (up to 12 items each) on the session
+analysis model (`session_analysis.model`, as facet extraction uses it), resolved through the normal
+routed extractor under purpose `memory_use_judge`, so an instance's own model and routes apply. Each call carries the facet task summary, the conversation's
+last assistant answer without its `sources` block, capped at 16,000 characters, and the item
+titles and statements; never a full transcript, and never a private conversation, which the
+conversation set already leaves out. For each item the model answers `applies` and `used`.
+
+Each call is one attempt on one model: no truncation or rate-limit retries, and a route's cascade or
+fallback model is refused before it is called, so a truncated, refused or failed answer counts in
+`calls_failed`. A call's ceiling is priced with `src/llm_pricing.py` on the resolved model: input
+counted as one token per UTF-8 byte of everything sent plus 1,000 tokens of framing, which no
+tokenizer exceeds, and the full output allowance. Before each call the run stops if what it has
+spent so far plus that ceiling would pass `max_usd`. After each call the call's actual cost, priced
+from the usage the model reported, replaces its ceiling in what was spent; a call that reported no
+usage, or zero input and output tokens, keeps its ceiling and is counted in
+`calls_priced_by_estimate`. Ceiling and actual cost are priced the same way the LLM runtime records
+its calls, so a model the price table does not know is priced from external rates on both sides. The dry run's
+`estimated_usd_ceiling` is the sum of the ceilings. The calls land in `llm_calls` under purpose
+`memory_use_judge`. The run writes
+nothing to memory. Its job result keeps per-item counts only (`agnes admin memory use-judge-result
+JOB_ID`, `GET /api/memory/use-report/judge/{job_id}`): loaded and judged, applied, used; candidates
+judged and confirmed misses; unanswered. A run happens only when someone with authority for that
+instance agrees to the exact command and cap.
 
 ## Enabling corporate memory on an instance
 
