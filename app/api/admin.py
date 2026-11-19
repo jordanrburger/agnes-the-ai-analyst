@@ -12706,6 +12706,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "connection snippet Agnes hands out is header-based already."
             ),
         },
+        "refresh_reuse_ends_grant": {
+            "kind": "bool",
+            "default": _flag_default("mcp", "refresh_reuse_ends_grant", False),
+            "hint": (
+                "Disconnect an AI tool for a person when it presents a refresh token it already exchanged, "
+                "more than a minute after the exchange. The attempt is always refused and recorded as "
+                "mcp_oauth.refresh_reuse; on also ends the tool's grant and the person signs it in again. "
+                "Tools running several sessions on one sign-in can trip it in normal use, so read the audit "
+                "log before turning it on. Postgres-backed instances only."
+            ),
+        },
         "passthrough_max_chars": {
             "kind": "int",
             "default": 100000,
@@ -25935,13 +25946,13 @@ async def run_retention_prune(
         get_sync_history_retention_days,
         get_web_journey_retention_days,
     )
-    from src.session_sensitivity_purge import retention_days
     from src.audit_retention import (
         NOTIFICATION_RETENTION_DAYS,
         SESSION_ANALYSIS_ORPHAN_GRACE_DAYS,
         TELEMETRY_BATCH_RETENTION_DAYS,
         run_retention_sweep,
     )
+    from src.session_sensitivity_purge import retention_days
 
     windows = {
         "sync_history": get_sync_history_retention_days(),
