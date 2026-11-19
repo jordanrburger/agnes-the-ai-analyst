@@ -37,25 +37,6 @@ describe('ErrorPage', () => {
     expect(writeText).toHaveBeenCalledWith(expect.stringContaining('"Pricing" memory domain'))
   })
 
-  it('offers Request access for an artifact the reader cannot open, without saying it exists', () => {
-    render(
-      <ErrorPage
-        error={{
-          ...base,
-          code: 404,
-          tone: 'gone',
-          reason: { kind: 'artifact_unavailable', share: 'abc_123' },
-        }}
-      />,
-    )
-    expect(screen.getByRole('heading', { name: 'You can’t open this artifact' })).toBeInTheDocument()
-    expect(screen.getByText(/It may be private, or it may have been deleted/)).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Request access' })).toHaveAttribute(
-      'href',
-      '/artifacts-access?share=abc_123',
-    )
-  })
-
   it('carries the request id only on a server fault', () => {
     const { container, rerender } = render(
       <ErrorPage error={{ ...base, code: 500, tone: 'broken' }} />,

@@ -1751,7 +1751,7 @@ def get_version(number: int, ctx: Any = Depends(_require_read), svc: Any = Depen
 
 
 @router.get(
-    "/{artifact_id}/export/markdown",
+    "/{artifact_id}/markdown",
     response_class=Response,
     responses={200: {"content": {"text/markdown": {}}}},
 )
@@ -1764,7 +1764,8 @@ def export_markdown(
 
     The author's own Markdown when it was kept, else a conversion; the head version when
     ``version`` is omitted. Same body, filename and hourly export counter as the reader
-    host's ``/p/{share_id}/export/markdown``, charged to the caller.
+    host's ``/p/{share_id}/export/markdown``, charged to the caller. A version still held by the security
+    check is refused to readers, as everywhere else.
     """
     from fastapi.responses import PlainTextResponse
 
@@ -1774,10 +1775,10 @@ def export_markdown(
 
     user, pub, level = ctx
     seen = as_seen_at(pub, level)
-    head = seen.get("head_version")
+    held = seen.get("head_version") != pub.get("head_version")
     if version is None:
-        version = head
-    if version is None or head is None or version > int(head):
+        version = seen.get("head_version")
+    if version is None or (held and version > int(seen["head_version"])):
         raise _translate(NotFound("no such version"))
     if (svc.repo.get_version(pub["id"], version) or {}).get("state") != "live":
         raise _translate(NotFound(f"no such version: v{version}"))

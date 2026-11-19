@@ -159,14 +159,14 @@ def test_markdown_download_from_the_app(state_backend, seeded_app_both):
     other = _auth(_other_user(state_backend))
     mine = _create(c, me, "Quarterly notes")
 
-    r = c.get(f"/api/artifacts/{mine['id']}/export/markdown", headers=me)
+    r = c.get(f"/api/artifacts/{mine['id']}/markdown", headers=me)
     assert r.status_code == 200, r.text
     assert r.headers["content-type"].startswith("text/markdown")
     assert r.headers["content-disposition"].startswith("attachment; filename=")
     assert "# Quarterly notes" in r.text
-    assert c.get(f"/api/artifacts/{mine['id']}/export/markdown", params={"version": 1}, headers=me).status_code == 200
-    assert c.get(f"/api/artifacts/{mine['id']}/export/markdown", params={"version": 9}, headers=me).status_code == 404
-    assert c.get(f"/api/artifacts/{mine['id']}/export/markdown", headers=other).status_code == 404
+    assert c.get(f"/api/artifacts/{mine['id']}/markdown", params={"version": 1}, headers=me).status_code == 200
+    assert c.get(f"/api/artifacts/{mine['id']}/markdown", params={"version": 9}, headers=me).status_code == 404
+    assert c.get(f"/api/artifacts/{mine['id']}/markdown", headers=other).status_code == 404
 
 
 @pytest.mark.pg_only

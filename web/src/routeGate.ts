@@ -441,7 +441,9 @@ export function gateForStatus(
 ): Gate {
   if (status === 401) return { state: 'leave', href }
   if (status === 404)
-    return check.notFound ? { state: 'not_found', error: check.notFound(params) } : { state: 'not_found' }
+    return check.notFound
+      ? { state: 'not_found', error: check.notFound(params) }
+      : { state: 'not_found' }
   if (status === 403)
     return check.forbiddenIsNotFound ? { state: 'not_found' } : { state: 'forbidden' }
   return OPEN

@@ -175,14 +175,22 @@ function sharingOf(artifact: ArtifactView, publicLinks: boolean) {
       : artifact.instance_audience === 'everyone'
         ? 'everyone'
         : 'groups'
-  return { level, groups: { names: sharing?.groups ?? [] }, people: sharing ? (sharing.people ?? null) : 0 }
+  return {
+    level,
+    groups: { names: sharing?.groups ?? [] },
+    people: sharing ? (sharing.people ?? null) : 0,
+  }
 }
 
 function peopleWord(count: number): string {
   return pluralize(count, 'person', 'people')
 }
 
-export function artifactAccessLabel(level: SharingLevel, names: readonly string[], people: number | null): string {
+export function artifactAccessLabel(
+  level: SharingLevel,
+  names: readonly string[],
+  people: number | null,
+): string {
   if (level !== 'groups') return sharingLabel(level)
   const direct = people ?? 0
   if (names.length === 0) return direct > 0 ? peopleWord(direct) : 'People and groups'
@@ -192,7 +200,9 @@ export function artifactAccessLabel(level: SharingLevel, names: readonly string[
 }
 
 function listed(names: readonly string[]): string {
-  return names.length < 2 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
+  return names.length < 2
+    ? (names[0] ?? '')
+    : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
 }
 
 export function artifactAccessTooltip(
@@ -203,8 +213,11 @@ export function artifactAccessTooltip(
 ): string {
   if (level !== 'groups') return sharingTooltip(level, { instanceName })
   if (names.length === 0)
-    return people ? `Shared with ${peopleWord(people)}.` : 'Only the people and groups it is shared with can open it.'
-  if (people === null) return `Members of ${listed(names)} and anyone else it’s shared with can open it.`
+    return people
+      ? `Shared with ${peopleWord(people)}.`
+      : 'Only the people and groups it is shared with can open it.'
+  if (people === null)
+    return `Members of ${listed(names)} and anyone else it’s shared with can open it.`
   if (people === 0) return `Only members of ${listed(names)} can open it.`
   const others = pluralize(people, 'other person', 'other people')
   return names.length === 1
@@ -513,7 +526,7 @@ export function viewerMenu(
     take.push({
       label: 'Download Markdown',
       href: viewer
-        ? `/api/artifacts/${encodeURIComponent(artifact.id)}/export/markdown`
+        ? `/api/artifacts/${encodeURIComponent(artifact.id)}/markdown`
         : `${artifact.url}/export/markdown`,
       external: true,
     })

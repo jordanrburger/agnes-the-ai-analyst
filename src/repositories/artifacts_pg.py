@@ -1900,7 +1900,7 @@ class ArtifactsPgRepository:
             )
             where += (
                 f" AND ({_folded('p.title')} ILIKE :q ESCAPE '\\' OR {_folded('u.name')} ILIKE :q ESCAPE '\\' "
-                f"OR u.email ILIKE :q ESCAPE '\\' {tag_match}"
+                f"OR {_folded('u.email')} ILIKE :q ESCAPE '\\' {tag_match}"
                 f"OR {_folded('hv.summary')} ILIKE :q ESCAPE '\\' OR EXISTS (SELECT 1 FROM "
                 "jsonb_array_elements_text(COALESCE(hv.keywords, '[]'::jsonb)) AS kw(k) "
                 f"WHERE {_folded('kw.k')} ILIKE :q ESCAPE '\\') "

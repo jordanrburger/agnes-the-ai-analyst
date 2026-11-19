@@ -2169,7 +2169,7 @@ _EXEMPT: dict[str, str] = {
         "status and report of a ZIP import, reached by `agnes artifact import` and `agnes artifact import-status`; "
         "no MCP tool by design: it only exists to follow the binary upload above"
     ),
-    "/api/artifacts/{artifact_id}/export/markdown": (
+    "/api/artifacts/{artifact_id}/markdown": (
         "the viewer's Download Markdown file response; agents read the same text through `artifact_content` "
         "(MCP) and `agnes artifact read` (same byte-stream download exemption as the archive route below)"
     ),

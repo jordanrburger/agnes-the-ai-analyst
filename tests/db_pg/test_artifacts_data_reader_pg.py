@@ -798,7 +798,7 @@ def test_markdown_download_gives_a_reader_the_version_readers_see(client, stack,
     _viewer_with_approved_v1(stack, monkeypatch)
     number = _publish(stack, NEW_QUERIES)
     api = TestClient(client.app)
-    route = f"/api/artifacts/{stack['artifact']['id']}/export/markdown"
+    route = f"/api/artifacts/{stack['artifact']['id']}/markdown"
     reader = {"Authorization": f"Bearer {create_access_token(READER, 'r@example.com')}"}
     owner = {"Authorization": f"Bearer {create_access_token(OWNER, 'o@example.com')}"}
 

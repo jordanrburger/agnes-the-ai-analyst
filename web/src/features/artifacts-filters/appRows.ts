@@ -133,7 +133,9 @@ export function mergeRows(
   if (apps.length === 0) return [...pages]
   if (sort === 'relevance') {
     const all = [...pages, ...apps]
-    const terms = foldText(q ?? '').split(/\s+/).filter(Boolean)
+    const terms = foldText(q ?? '')
+      .split(/\s+/)
+      .filter(Boolean)
     if (terms.length === 0) return all
     return [
       ...all.filter((row) => titleHasEvery(row, terms)),

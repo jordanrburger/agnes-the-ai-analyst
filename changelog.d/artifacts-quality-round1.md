@@ -1,5 +1,5 @@
 ### Added
-- `GET /api/artifacts/{artifact_id}/export/markdown` downloads a live version as
+- `GET /api/artifacts/{artifact_id}/markdown` downloads a live version as
   Markdown from the app, so the viewer's "Download Markdown" no longer stops on
   a reader-host sign-in page.
 
