@@ -392,7 +392,15 @@ async def admin_list_tokens(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     rows = access_token_repo().list_all_with_user(limit=limit, offset=offset, user_id=user_id)
-    log_safe(user_id=user["id"], action="token.list", resource="token:admin_all", params={"scope": "admin_all"})
+    if user_id is None:
+        log_safe(user_id=user["id"], action="token.list", resource="token:admin_all", params={"scope": "admin_all"})
+    else:
+        log_safe(
+            user_id=user["id"],
+            action="token.list",
+            resource=f"user:{user_id}",
+            params={"scope": "admin_user", "owner_id": user_id},
+        )
     return [_row_to_admin_item(r) for r in rows]
 
 

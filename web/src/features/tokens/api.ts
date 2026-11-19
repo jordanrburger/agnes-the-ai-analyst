@@ -16,14 +16,13 @@ export async function listAllAdminTokens(api: ApiClient, userId?: string): Promi
   for (let attempt = 0; attempt < LOAD_ATTEMPTS; attempt++) {
     const byId = new Map<string, AdminToken>()
     let offset = 0
-    let lastId: string | undefined
+    let anchors: Set<string> | undefined
     for (;;) {
       const rows = await page(offset)
-      if (lastId !== undefined && !rows.some((token) => token.id === lastId)) break
+      if (anchors && !rows.some((token) => anchors?.has(token.id))) break
       for (const token of rows) byId.set(token.id, token)
-      const last = rows.at(-1)
-      if (!last || rows.length < ADMIN_TOKENS_PAGE_SIZE) return [...byId.values()]
-      lastId = last.id
+      if (rows.length < ADMIN_TOKENS_PAGE_SIZE) return [...byId.values()]
+      anchors = new Set(rows.slice(-PAGE_OVERLAP).map((token) => token.id))
       offset += ADMIN_TOKENS_PAGE_SIZE - PAGE_OVERLAP
     }
   }
