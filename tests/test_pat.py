@@ -726,17 +726,11 @@ class TestPATMalformedToken:
             close_system_db()
 
 
-def _create_named(seeded_app, name):
-    return seeded_app["client"].post(
-        "/auth/tokens",
-        json={"name": name},
-        headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"},
-    )
 
-
-@pytest.mark.parametrize(
-    "name",
-    [
+def test_token_name_is_bounded_plain_text_and_not_blank(seeded_app):
+    client = seeded_app["client"]
+    headers = {"Authorization": f"Bearer {seeded_app['analyst_token']}"}
+    refused = [
         "x" * 201,
         "invoice\u202egnp.exe",
         "laptop\u2066admin\u2069",
@@ -745,29 +739,15 @@ def _create_named(seeded_app, name):
         "\t\n",
         "c1\u0085name",
         "\nLaptop\t",
-    ],
-)
-def test_a_token_name_that_is_too_long_or_not_plain_text_is_refused(seeded_app, name):
-    resp = _create_named(seeded_app, name)
+    ]
+    at_bound = "\U0001f469\u200d\U0001f4bb " + "y" * 196
 
-    assert resp.status_code == 422, resp.text
-    assert isinstance(resp.json()["detail"], str)
-    listed = seeded_app["client"].get(
-        "/auth/tokens", headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"}
-    )
-    assert all(row["name"] != name.strip() for row in listed.json())
+    statuses = {name: client.post("/auth/tokens", json={"name": name}, headers=headers) for name in refused}
+    blank = client.post("/auth/tokens", json={"name": "\u200d\u200d "}, headers=headers)
+    accepted = client.post("/auth/tokens", json={"name": f"  {at_bound}  "}, headers=headers)
 
-
-def test_a_plain_name_at_the_bound_is_accepted(seeded_app):
-    name = "\U0001f469\u200d\U0001f4bb " + "y" * 196
-
-    resp = _create_named(seeded_app, f"  {name}  ")
-
-    assert resp.status_code == 201, resp.text
-    assert resp.json()["name"] == name
-
-
-def test_a_name_of_only_zero_width_joiners_is_refused_as_blank(seeded_app):
-    resp = _create_named(seeded_app, "\u200d\u200d ")
-
-    assert resp.status_code == 400, resp.text
+    assert {name: resp.status_code for name, resp in statuses.items()} == dict.fromkeys(refused, 422)
+    assert all(isinstance(resp.json()["detail"], str) for resp in statuses.values())
+    assert blank.status_code == 400, blank.text
+    assert accepted.status_code == 201, accepted.text
+    assert [row["name"] for row in client.get("/auth/tokens", headers=headers).json()] == [at_bound]
