@@ -3903,6 +3903,11 @@ async def create_entity(
                 raise
             raise _owner_name_conflict(conflicting) from None
         uncommitted_entity_dir = None
+        if access == "private":
+            try:
+                repo.set_visibility(entity_id, "hidden")
+            except Exception:
+                logger.exception("store: could not mark entity %s private", entity_id)
         _audit(
             conn,
             user["id"],
@@ -3972,15 +3977,6 @@ async def create_entity(
     finally:
         await _remove_trees_off_loop(scratch)
 
-    # Private = owner-only. Flip straight after creation; the review may still
-    # be in flight, but `set_visibility_if_pending` only promotes from
-    # 'pending', so 'hidden' sticks. This is the single implementation of the
-    # access choice — the JSON sibling routes its `access` through here.
-    if access == "private":
-        try:
-            store_entities_repo().set_visibility(entity_id, "hidden")
-        except Exception:
-            logger.exception("store: could not mark entity %s private", entity_id)
     if template_for_everyone:
         _share_template_by_access(entity_id, "everyone", user, conn, background_tasks)
     try:
@@ -4678,7 +4674,8 @@ async def _update_entity_locked(
     # partially-applied request. See the comment at the old, removed call
     # site for why this ordering matters (Devin review follow-up on #2715).
     if access is not None:
-        _apply_access_tier_change(
+        await run_in_threadpool(
+            _apply_access_tier_change,
             entity=entity,
             access=access,
             latest_sub=latest_sub,
@@ -5501,6 +5498,17 @@ async def delete_entity(
     deliberately-Private row is not that — see
     ``is_own_unflagged_private``.
     """
+    async with _hold_entity_write_lock(entity_id):
+        await _delete_entity_locked(entity_id=entity_id, hard=hard, user=user, conn=conn)
+
+
+async def _delete_entity_locked(
+    *,
+    entity_id: str,
+    hard: bool,
+    user: dict,
+    conn: duckdb.DuckDBPyConnection,
+) -> None:
     entity = store_entities_repo().get(entity_id)
     if not entity:
         raise HTTPException(status_code=404, detail="entity_not_found")
@@ -6223,6 +6231,19 @@ def import_bundle(
     if mode not in {"merge", "replace", "skip"}:
         raise HTTPException(status_code=400, detail="invalid_mode")
 
+    with _import_bundle_lock:
+        return _import_bundle_locked(file, mode, user, conn)
+
+
+_import_bundle_lock = threading.Lock()
+
+
+def _import_bundle_locked(
+    file: UploadFile,
+    mode: str,
+    user: dict,
+    conn: duckdb.DuckDBPyConnection,
+) -> ImportBundleResponse:
     tmp, _ = _copy_upload_to_temp(file, MAX_ZIP_SIZE * 4, suffix=".zip")
     tmp.close()
     extract_root = Path(tempfile.mkdtemp(prefix="agnes_store_import_"))
