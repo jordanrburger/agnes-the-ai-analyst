@@ -17023,6 +17023,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/memory/owner-digest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_my_owner_digest_api_memory_owner_digest_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/memory/pipeline": {
         parameters: {
             query?: never;
@@ -17081,6 +17097,22 @@ export interface paths {
         get?: never;
         put: operations["cosign_memory_proposal_api_memory_proposals__proposal_id__cosign_put"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/memory/proposals/{proposal_id}/decision-owners": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["pass_memory_proposal_to_owners_api_memory_proposals__proposal_id__decision_owners_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -17209,6 +17241,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["answer_my_question_ask_api_memory_question_asks__ask_id__answer_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/memory/question-asks/{ask_id}/decision-owners": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["pass_my_question_ask_to_owners_api_memory_question_asks__ask_id__decision_owners_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -34944,6 +34992,8 @@ export interface components {
             linked_by: string | null;
             origin: string;
             origin_ref: string | null;
+            passed_at?: string | null;
+            passed_by?: string | null;
             pending_decision_id: string | null;
             question: string;
             readings: {
@@ -40462,6 +40512,14 @@ export interface components {
             entries: components["schemas"]["MemoryOverviewEntry"][];
             stack_entries: components["schemas"]["MemoryOverviewEntry"][];
         };
+        MemoryPassedToOwnersIn: {
+            reason: string;
+        };
+        MemoryPassedToOwnersOut: {
+            at?: string | null;
+            by: string;
+            reason: string;
+        };
         MemoryPromotion: {
             mark?: string | null;
             status: string;
@@ -40556,6 +40614,7 @@ export interface components {
             merged_into?: string | null;
             needs_person?: ("budget_too_small" | "checks_never_ran" | "revise_statement" | "recheck_failed" | "checks_out_of_tries" | "group_unavailable") | null;
             original_statement?: string | null;
+            passed_to_owners?: components["schemas"]["MemoryPassedToOwnersOut"] | null;
             policy_decision: string | null;
             promoted_from_source_gap: boolean;
             retargeted_from?: string | null;
@@ -40616,6 +40675,7 @@ export interface components {
             merged_into?: string | null;
             needs_person?: ("budget_too_small" | "checks_never_ran" | "revise_statement" | "recheck_failed" | "checks_out_of_tries" | "group_unavailable") | null;
             original_statement?: string | null;
+            passed_to_owners?: components["schemas"]["MemoryPassedToOwnersOut"] | null;
             policy_decision: string | null;
             promoted_from_source_gap: boolean;
             retargeted_from?: string | null;
@@ -40683,10 +40743,12 @@ export interface components {
             retired_by_name: string | null;
         };
         MemoryReviewPageData: {
+            business_owner_routing?: boolean | null;
             curated_domain_ids?: string[] | null;
             curator: boolean;
             curator_routing?: boolean | null;
             data_requests?: boolean | null;
+            decision_owner?: boolean | null;
             metric_notes?: boolean | null;
             metric_owner: boolean;
             question_decide?: boolean | null;
@@ -42400,6 +42462,21 @@ export interface components {
         OwnerBody: {
             owner: string;
         };
+        OwnerDigestItemOut: {
+            item_id: string;
+            kind: "question" | "proposal" | "decision_request";
+            passed_on: boolean;
+            people: number;
+            reason?: string | null;
+            since?: string | null;
+            title: string;
+            url: string;
+        };
+        OwnerDigestOut: {
+            data: components["schemas"]["OwnerDigestItemOut"][];
+            has_more: boolean;
+            next_cursor?: string | null;
+        };
         OwnerOption: {
             display_name: string;
             entity_count: number;
@@ -43631,9 +43708,26 @@ export interface components {
         QuestionAskOut: {
             ask_id: string;
             asked_at: string | null;
+            can_ask_decision_owners: boolean;
             distinct_users?: number | null;
             lookalikes?: components["schemas"]["QuestionAskLookalikeOut"][];
-            outcome?: ("answered" | "not_me" | "dismissed" | "expired") | null;
+            outcome?: ("answered" | "not_me" | "dismissed" | "expired" | "escalated") | null;
+            outcome_at: string | null;
+            question_id: string;
+            reason?: string | null;
+            subject: string;
+        };
+        QuestionAskPassOnIn: {
+            reason: string;
+        };
+        QuestionAskPassedOut: {
+            ask_id: string;
+            asked_at: string | null;
+            can_ask_decision_owners: boolean;
+            decision_request_id: string;
+            distinct_users?: number | null;
+            lookalikes?: components["schemas"]["QuestionAskLookalikeOut"][];
+            outcome?: ("answered" | "not_me" | "dismissed" | "expired" | "escalated") | null;
             outcome_at: string | null;
             question_id: string;
             reason?: string | null;
@@ -43643,6 +43737,7 @@ export interface components {
             answered: number;
             asked: number;
             dismissed: number;
+            escalated: number;
             expired: number;
             not_me: number;
         };
@@ -108840,6 +108935,47 @@ export interface operations {
             };
         };
     };
+    get_my_owner_digest_api_memory_owner_digest_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnerDigestOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     memory_pipeline_api_memory_pipeline_get: {
         parameters: {
             query?: {
@@ -109037,6 +109173,53 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["MemoryCosignIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryProposalOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    pass_memory_proposal_to_owners_api_memory_proposals__proposal_id__decision_owners_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryPassedToOwnersIn"];
             };
         };
         responses: {
@@ -109408,6 +109591,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["QuestionAskOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    pass_my_question_ask_to_owners_api_memory_question_asks__ask_id__decision_owners_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                ask_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuestionAskPassOnIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuestionAskPassedOut"];
                 };
             };
             401: {
@@ -138096,6 +138326,7 @@ export interface operations {
             query?: {
                 limit?: number;
                 offset?: number;
+                user_id?: string | null;
             };
             header?: {
                 authorization?: string | null;

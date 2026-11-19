@@ -2024,7 +2024,13 @@ for access, or that the artifact is in the trash. The panel button opens the
 panel on the right, next to the artifact (on a smaller screen the left menu
 folds while it is open), with four tabs: **Comments** (narrow them with the filter
 button), **Versions** (with **Compare**), **Decisions** and **Details**
-(summary, related artifacts, facts and your tags). **Settings…** opens one
+(summary, related artifacts, facts and your tags). In **Comments** the box
+for a new comment sits at the top. While the tab is open, selecting text in
+the artifact puts it straight into that box; if you have already started
+writing, your comment stays on its passage and **Move it there** moves it to
+the new selection. The filter button narrows comments by status and by the
+people taking part, the display button orders them newest or oldest first,
+and **Reply** works on resolved and dismissed comments too. **Settings…** opens one
 sheet for who sees it, comment rules, lifecycle, readers, Ask {{ brand }},
 live data, who opened it and notifications; each change applies as soon as
 you make it, with no Save button.
