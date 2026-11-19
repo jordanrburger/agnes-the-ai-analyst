@@ -76,6 +76,7 @@ CHANGE_KINDS: dict[str, str] = {
     "memory.item_dismissed": "memory_review",
     "memory.open_question_answered": "memory_review",
     "memory.open_question_dismissed": "memory_review",
+    "memory.open_question_resolved": "memory_review",
     "memory.source_gap_promoted": "memory_review",
     "memory_item.set_required": "memory_review",
     "memory_domain_suggestion.approve": "memory_review",

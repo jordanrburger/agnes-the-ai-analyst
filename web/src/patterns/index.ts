@@ -15,7 +15,7 @@ export const ARCHETYPES = [
   'ListPanePage',
 ] as const
 
-export { BranchItem, BranchList } from './BranchList'
+export { BranchItem, BranchList, type BranchTreeItem } from './BranchList'
 export { ListPanePage, type ListPanePageProps } from './ListPanePage'
 export {
   CollapsibleList,
@@ -313,7 +313,14 @@ export {
 export { IndexCardLink, type IndexCardLinkProps } from './IndexCardLink'
 export { IndexSection, type IndexSectionProps } from './IndexSection'
 export { KindGlyph, type KindGlyphProps } from './KindGlyph'
-export { stepKind, StepKindIcon, type StepKind } from './stepKind'
+export {
+  knownStepKind,
+  STEP_KINDS,
+  STEP_KIND_LABEL,
+  stepKind,
+  StepKindIcon,
+  type StepKind,
+} from './stepKind'
 export { GlassIcon, type GlassIconProps } from './GlassIcon'
 export { KindTile, type KindTileProps } from './KindTile'
 export {
@@ -360,6 +367,25 @@ export {
   type PersonAvatarUser,
 } from './PersonAvatar'
 export { BulkBar, type BulkAction, type BulkBarProps } from './BulkBar'
+export { AgentHandoffRoute, AgentTrail, type AgentHandoffRouteAgent } from './AgentHandoffRoute'
+export {
+  AgentSteps,
+  ChangedWords,
+  ChangeRow,
+  ChatCard,
+  ChatCardActions,
+  ChatCardHead,
+  ChatCardStage,
+  ChatOption,
+  MarginNote,
+  MarkBadge,
+  PairNode,
+  PairStage,
+  WeekStrip,
+  type AgentStep,
+  type AgentStepState,
+  type WeekStripRow,
+} from './ChatCards'
 export { ChoiceList, type ChoiceListItem, type ChoiceListProps } from './ChoiceList'
 export {
   byUrgency,
@@ -544,3 +570,5 @@ export {
 } from './ChatThread'
 export { PageSheet, sheetLines, type PageSheetProps } from './PageSheet'
 export { SpaceStack, type SpaceStackCover, type SpaceStackProps } from './SpaceStack'
+export { SpaceFolderCard, type SpaceFolderCardProps } from './SpaceFolderCard'
+export { KindSketch, type KindSketchProps, type SketchKind } from './KindSketch'

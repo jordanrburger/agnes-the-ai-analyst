@@ -118,6 +118,23 @@ to a stronger tier within that answer. An explicitly chosen agent model takes
 precedence. Shared conversations and unattended work use their existing model
 selection.
 
+With the Copilot engine enabled, the assistant can hand a piece of work to a
+subagent, as it does on the default engine, including the agents the plugins
+in your stack ship. The step shows as **Delegating to a subagent**, the
+subagent's own steps show below it, and a step that needs your approval asks
+you the same way. **Stop** ends the subagent too. A subagent runs on the
+conversation's model. This works in your own private chat too, where the
+subagent uses the same smaller model as the rest of the conversation; longer
+work still goes to a background task.
+
+With the Copilot engine enabled, the assistant reads your workspace's
+instructions the way it does on the default engine: `CLAUDE.md` and the files
+it names with `@path`, the rules in `.claude/rules/` (a rule limited to some
+files with `paths:` joins when the assistant first works with such a file),
+and `CLAUDE.local.md`. The servers in your workspace's `.mcp.json` are
+available too, and each call to one of their tools asks for your approval
+first.
+
 ### Choosing the model yourself
 
 When your administrator allows a model choice, the message box shows the
@@ -202,6 +219,15 @@ its saved snapshots or scripts. A command that merely contains a web address
 to such a host is refused too. If a refusal stands in the way of something
 you need, say what you want to achieve rather than which command to run;
 there is usually another route.
+
+### When {{ brand }} asks you a question
+
+When {{ brand }} needs a decision from you, it can ask up to four questions in
+one card. Pick an option for each, or several where the question allows it,
+or type your own answer. If you skip one question and answer the others,
+{{ brand }} is told which one you skipped. If you skip the questions, {{ brand }}
+carries on with its best judgment. If nobody answers for a long time, it stops and waits
+for your reply.
 
 ### When {{ brand }} asks for permission
 
@@ -371,7 +397,8 @@ or lose the connection. {{ brand }} first says "Stop requested" and keeps checki
 "Stopped" only once it has proof the answer is no longer running. If the answer
 had already finished by then, the page says "Stopped — the answer had already
 finished" and keeps the answer. Questions you had sent that were waiting behind
-the stopped answer are marked "Not answered — send again". If {{ brand }} cannot
+the stopped answer are marked "Not answered", with **Send again** to send the
+question once more. If {{ brand }} cannot
 get that proof after several tries, the page says "Stop not confirmed" and the
 answer may still be running; it never claims the answer stopped. Proof that
 arrives later still turns it into "Stopped". In a terminal, `agnes chat stop <conversation id>` does the same.
@@ -396,11 +423,15 @@ While an answer is being written, the send button is **Stop**, and you send
 your next message once the answer is done. When your administrator has turned
 on answering follow-up messages together, you can send while {{ brand }} is
 answering: with text in the box, Enter sends it, and with the box empty the
-button still stops the answer. A message you send mid-answer stops that answer
-at the next safe point, never in the middle of a step that is running. The
-unfinished answer disappears, and {{ brand }} answers your earlier and your new
-message together in one reply. Several messages sent during one answer are
-answered together too. This works in the web chat only.
+button still stops the answer. A message you send mid-answer shows as
+**Waiting** until {{ brand }} takes it at the next safe point, never in the
+middle of a step that is running. The unfinished answer then disappears, and
+{{ brand }} answers your earlier and your new message together in one reply.
+Several messages sent during one answer are answered together too. When they
+are separate tasks, the reply answers each in its own part. This works in the
+web chat, in conversations with agents too. Stop still stops the answer. In a
+chat shared with other people, only your own messages join your answer; a
+message someone else sends waits for its own turn and is answered as them.
 
 ### If you send messages very quickly
 
@@ -559,6 +590,11 @@ Good to know:
   Agents page, the agent panel's **Files** tab). To use
   it in another conversation, pick it from **Previous upload** instead of
   uploading it again.
+- With the Copilot engine enabled, the assistant looks at an attached image,
+  and at the chart images of an artifact region you select, the same way it
+  does on the default engine. A model your administrator added from another
+  provider that cannot see images says so and asks you to describe the
+  picture instead of guessing.
 - A file you attach before sending your first message stays on the message
   when you start a new chat from that empty conversation, and when you switch
   agent before sending. It is only left behind if you open a conversation that
@@ -802,4 +838,8 @@ web chat; {{ brand }} posts a link to continue there when that happens.
 
 ## Long messages
 
-One message can contain up to 100,000 characters by default. Longer messages are refused with a message-too-long notice and are not added to the conversation. Upload large documents as files instead. Your admin can change this limit in [Instance settings](/admin/server-config), under `chat.max_message_chars`; the next message uses the updated limit without a restart. The same limit applies when you send from Slack or use the agent API.
+One message can contain up to 100,000 characters by default. Past the limit the message box says how long the message is and does not send it; shorten it, or attach the long text as a file instead. A message the server still refuses is not added to the conversation: the chat shows why and puts the text back in the message box. Your admin can change this limit in [Instance settings](/admin/server-config), under `chat.max_message_chars`; the next message uses the updated limit without a restart. The same limit applies when you send from Slack or use the agent API.
+
+## When a conversation is too long
+
+Every AI model reads a conversation up to a fixed size, its context window. When a conversation, together with the files and instructions that come with it, no longer fits, the answer stops and the chat says so instead of offering Try again, which would fail the same way. Start a new chat to keep going. If you attached or pasted a lot of text, attach less or upload it as a file.

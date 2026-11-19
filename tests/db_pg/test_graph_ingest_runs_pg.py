@@ -276,27 +276,20 @@ def test_llm_usage_rollup_sums_across_multiple_runs(pg_engine_at_head, monkeypat
     assert rollup["estimated_cost_usd"] > 0
 
 
-def test_llm_usage_rollup_leaves_unpriceable_runs_out_of_the_cost_estimate():
-    from src.repositories.graph_ingest_runs_pg import _price_run_usd
-
-    # No model named at all — cannot honestly attribute a rate.
-    assert _price_run_usd({"input_tokens": 100}) is None
-    # More than one model — no per-model breakdown to split tokens by.
-    assert _price_run_usd({"input_tokens": 100, "models": ["claude-sonnet-4", "gpt-4o"]}) is None
-    # A model absent from the rate card.
-    assert _price_run_usd({"input_tokens": 100, "models": ["some-unknown-model-9000"]}) is None
-
-
 def test_llm_usage_rollup_mixed_priced_and_unpriced_runs_reports_partial_coverage(pg_engine_at_head, monkeypatch):
     repo = _make_repo(pg_engine_at_head, monkeypatch)
-    _create(repo, llm_usage={"input_tokens": 1000, "output_tokens": 100, "models": ["claude-sonnet-4"]})
-    _create(repo, llm_usage={"input_tokens": 1000, "output_tokens": 100, "models": ["some-unknown-model-9000"]})
+    _create(repo, llm_usage={"input_tokens": 1000, "output_tokens": 100, "models": ["claude-sonnet-5-5"]})
+    _create(
+        repo,
+        llm_usage={"input_tokens": 1000, "output_tokens": 100, "models": ["claude-sonnet-5-5", "claude-haiku-5-5"]},
+    )
+    _create(repo, llm_usage={"input_tokens": 100})
 
     rollup = repo.llm_usage_rollup()
-    assert rollup["runs_with_usage"] == 2
+    assert rollup["runs_with_usage"] == 3
     assert rollup["priced_runs"] == 1
     assert rollup["estimated_cost_usd"] is not None
-    assert sorted(rollup["models"]) == ["claude-sonnet-4", "some-unknown-model-9000"]
+    assert sorted(rollup["models"]) == ["claude-haiku-5-5", "claude-sonnet-5-5"]
 
 
 # ---------------------------------------------------------------------------

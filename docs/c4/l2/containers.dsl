@@ -2,7 +2,7 @@ caddy = container "Caddy" "TLS termination, security headers and the reverse pro
     tags "Infrastructure"
 }
 
-spa = container "Web SPA" "React app running in the browser for every path web/pages marks spa: true, plus widget islands mounted in Jinja pages; built into the image and served by the api's SPA shell." "React, TypeScript, Vite" {
+spa = container "Web SPA" "React app running in the browser for every path web/pages marks spa: true, plus the Space map entry the Artifacts reader host links; built into the image and served by the api's SPA shell." "React, TypeScript, Vite" {
     !include ../l3/spa/components.dsl
 }
 
@@ -46,7 +46,7 @@ oneShotExtract = container "One-shot extract" "Operator-run container behind the
     tags "Infrastructure"
 }
 
-appsRunner = container "apps-runner" "The only container with the Docker socket mounted (host-side tooling such as the state applier drives Docker from the host): creates, wakes, sleeps and removes chat sandboxes and data-app containers under an image allowlist, and serves the E2B-compatible sandbox gateway for kai-agent. An optional shared host memory reserve serializes admissions across native sandboxes, local engine sandboxes and data apps, counting paused allocations and refusing unbounded or over-budget work. Data-app containers get fixed mounts (their config directory and a cache volume); chat-sandbox mounts are chosen by the gateway per spawn and limited only by a deny-prefix list and a mount cap. No RBAC of its own: it trusts the shared X-Runner-Token on /apps and /sandboxes and the X-API-KEY gateway key on /e2b." "Python" {
+appsRunner = container "apps-runner" "The only container with the Docker socket mounted (host-side tooling such as the state applier drives Docker from the host): creates, wakes, sleeps and removes chat sandboxes and data-app containers under an image allowlist, with a workflow agent step's own network and egress proxy, and serves the E2B-compatible sandbox gateway for kai-agent. An optional shared host memory reserve serializes admissions across native sandboxes, local engine sandboxes and data apps, counting paused allocations and refusing unbounded or over-budget work. Data-app containers get fixed mounts (their config directory and a cache volume); chat-sandbox mounts are chosen by the gateway per spawn and limited only by a deny-prefix list and a mount cap. No RBAC of its own: it trusts the shared X-Runner-Token on /apps and /sandboxes and the X-API-KEY gateway key on /e2b." "Python" {
     tags "Infrastructure"
 }
 
@@ -56,6 +56,18 @@ egressProxy = container "egress-proxy" "Fail-closed CONNECT allowlist for docker
 
 dataAppsEgressProxy = container "dataapps-egress-proxy" "A second instance of the egress-proxy image on the data-apps network: any public host, private ranges and metadata endpoints refused, fail-closed when down." "Python" {
     tags "Infrastructure"
+}
+
+renderBrowser = container "Render browser" "One disposable container per render job from the Agnes image, which carries Chromium and Playwright, so nothing is built or pulled at render time. Sits alone on an internal network created for the job, with a read-only root, no capabilities, no mounts, CPU, memory, PID and tmpfs limits from render.browser_* and a hard lifetime; every navigation, redirect and subresource goes through the job's render egress proxy. Prints screenshots and load findings and exits." "Docker, Chromium" {
+    tags "Ephemeral"
+}
+
+renderEgressProxy = container "Render egress proxy" "One disposable instance of the egress-proxy code (the apps-runner's own image) per render job, on the job's internal network and Docker's default bridge. A URL job gets the instance's sandbox egress allowlist with private, loopback and metadata addresses refused; an artifact job gets the reader host and the reader origin's port only. Metadata endpoints are always refused. Killed after the job's timeout plus a minute at the latest." "Python" {
+    tags "Ephemeral"
+}
+
+stepEgressProxy = container "Workflow step egress proxy" "One disposable instance of the egress-proxy code (the apps-runner's own image) per workflow agent step, created before the step's sandbox starts. The sandbox sits alone on the step's own internal network and every connection it makes, Agnes API and MCP calls included, goes through this proxy, which also joins the sandbox owner network. It answers only clients from the step's network and lets through only the hosts the step's profile lists (at most 20, the same limit the workflow validator enforces) on ports 80 and 443, with private, loopback and metadata addresses refused, plus the Agnes server's own host and port. Each tunnel must open with a TLS server name equal to the host it was opened for (plain bytes only to the Agnes address), and each plain request's Host header must name its host, so an allowed name cannot front another site. When its lease ends (the step's max_run_minutes from the step session's start, two hours by default, never more than 24 hours) it refuses everything and closes open connections. Removed with the sandbox; one of the same instance whose sandbox is gone is swept when the next step network is created." "Python" {
+    tags "Ephemeral"
 }
 
 computersRunner = container "computers-runner" "The only container that talks to the host's Incus socket, in the computers compose profile: creates, starts, hibernates, resets and removes the owner Computers (a virtual machine or system container per owner, each with a home volume and the owner's shared directory), runs agent sessions inside them detached from itself, so they outlive a sidecar restart, with a frame stream and stdin, lists and writes files under /work and /home/agent, and relays the computer's screen (noVNC) and agent API. Reports readiness from the guest agent, strips the runner token from relayed requests, and confines shares to the data directory's users folder. No RBAC of its own: it trusts the shared X-Runner-Token." "Python" {
@@ -74,7 +86,7 @@ telegramBot = container "Telegram bot" "Long-poll bot under one telegram-poll le
     tags "Infrastructure"
 }
 
-sandbox = container "Chat sandbox" "One per chat or agent session with the caller's stack materialized (skills, data, CLAUDE.md, memory), holding no model credential: model calls go through the broker. Under the docker provider its runner selects the Claude Code or Copilot SDK engine, keeps executor state on the session mount, and applies the same approval and question gates. An enabled unpinned Copilot turn can request a different Model Tier for its next call without replaying business tools; the broker chooses the permitted actual model. An optional fixed lightweight conversation contract uses a separate model ticket, retains native adaptive history and asks the broker for disabled physical thinking without inline tier changes. Fast conversations open scoped HTTP MCP on demand and register concrete discovered tools through the existing approval gate. The runner and relay use an internal network: no egress in docker_egress_mode none (the default), egress only through the egress proxy in allowlist mode, unrestricted in open mode, never to the cloud metadata server. Under the default kai-agent provider the engine drives it on a non-internal network or as an E2B microVM, with direct internet egress." "Docker" {
+sandbox = container "Chat sandbox" "One per chat or agent session with the caller's stack materialized (skills, data, CLAUDE.md, memory), holding no model credential: model calls go through the broker. Under the docker provider its runner selects the Claude Code or Copilot SDK engine, keeps executor state on the session mount, and applies the same approval and question gates. An enabled unpinned Copilot turn can request a different Model Tier for its next call without replaying business tools; the broker chooses the permitted actual model. An optional fixed lightweight conversation contract uses a separate model ticket, retains native adaptive history and asks the broker for disabled physical thinking without inline tier changes. Fast conversations open scoped HTTP MCP on demand and register concrete discovered tools through the existing approval gate. The runner and relay use an internal network: no egress in docker_egress_mode none (the default), egress only through the egress proxy in allowlist mode, unrestricted in open mode, never to the cloud metadata server. A workflow agent step's sandbox instead sits alone on an internal network of its own and reaches everything, Agnes included, through its step egress proxy. Under the default kai-agent provider the engine drives it on a non-internal network or as an E2B microVM, with direct internet egress." "Docker" {
     tags "Ephemeral"
 }
 
@@ -102,7 +114,7 @@ coordination = container "Coordination backend" "Leases, pub/sub, streams, TTL k
     tags "Infrastructure"
 }
 
-appState = container "App state" "Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, agents, tokens, artifacts and audit_log. Postgres is required for any role split; the DuckDB backend is frozen." "PostgreSQL | DuckDB" {
+appState = container "App state" "Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, agents, tokens, artifacts (with receipts of text edits and media conversions, composed version parts and look locks) and audit_log. Postgres is required for any role split; the DuckDB backend is frozen." "PostgreSQL | DuckDB" {
     tags "Datastore"
 }
 

@@ -248,6 +248,31 @@ far more often, so a gap that long means the content delta is not finishing.
 The card's **Spent** is still the cost of the last crawl; the content delta's
 own cost is not attributed to the connection yet.
 
+**What operators see.** `GET /metrics` reports four gauges per connection,
+read from the database at scrape time by the web process, so a hung worker does
+not silence them: `agnes_sharepoint_content_stale_seconds` (age of the oldest
+drive's last content round, the same value as Last sync),
+`agnes_sharepoint_content_unsynced` (1 while a drive has no content round yet),
+`agnes_sharepoint_acl_stale_seconds` (age of the oldest drive's last permission
+read) and `agnes_sharepoint_crawl_stalled` (1 while a running crawl or shard is
+Stalled by `extraction.stall_after_s`). A stall usually logs no error: a crawl
+that renews its job lease without progress, or a content delta deferred behind a
+running crawl, simply stops moving these numbers. The Keboola fleet alerts on
+them in Datadog; on another deployment, scrape `/metrics` and alert on, for
+example, `max by (connection_id) (agnes_sharepoint_content_stale_seconds) > 21600`
+for 15 minutes, `agnes_sharepoint_content_unsynced == 1` for 6 hours,
+`agnes_sharepoint_acl_stale_seconds > 3600` for 15 minutes and
+`agnes_sharepoint_crawl_stalled == 1` for 30 minutes. Known causes besides a
+fault: a crawl started by hand defers the content delta until it ends or its last checkpoint is older than `extraction.stall_after_s` (the content delta then logs `stalled crawl ignored`), and a
+full re-listing of a large drive commits no round until it reaches the end of
+the feed. A content-delta run that retries failed files (the periodic reconcile, or an
+admin's retry) does so before it reads the feed, but stops after
+`extraction.retry_replay_budget_s` (900 s by default) and logs `replayed failed items`
+with `time_boxed=True`; the next retry starts with the files tried longest ago, so a
+large backlog is worked through over several runs while new changes are not held up.
+`agnes admin sharepoint access status <connection_id>` shows which
+drive is behind.
+
 **Permission changes** arrive through the drive's change-notification
 subscriptions, created with security notifications included
 (`includesecuritywebhooks`), and through delta reads. The webhook handler

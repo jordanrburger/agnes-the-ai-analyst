@@ -10,6 +10,7 @@ export type Grouping = 'none' | 'kind' | 'status' | 'owner' | 'agent' | 'access'
 export const PROPERTIES = [
   'status',
   'made_by',
+  'spaces',
   'topics',
   'tags',
   'access',
@@ -23,6 +24,7 @@ export type Property = (typeof PROPERTIES)[number]
 
 export const PROPERTY_LABELS: Record<Property, string> = {
   status: 'Status',
+  spaces: 'Spaces',
   topics: 'Tags',
   tags: 'My labels',
   summary: 'Summary',
@@ -35,8 +37,9 @@ export const PROPERTY_LABELS: Record<Property, string> = {
 }
 
 const PROPERTY_HINTS: Partial<Record<Property, string>> = {
+  spaces: 'The space an artifact sits in, or how many artifacts a space holds',
   marks: 'New, live data, open comments and link warnings',
-  opens: 'How often it was opened, where you can see the count',
+  opens: 'How often it was opened. Shows only where its owner counts opens',
 }
 
 export type Layout = 'list' | 'grid'
@@ -49,7 +52,7 @@ export interface DisplayPrefs {
   cardHidden?: readonly Property[]
 }
 
-export const CARD_OPT_IN: readonly Property[] = ['summary', 'topics', 'tags', 'marks']
+export const CARD_OPT_IN: readonly Property[] = ['summary', 'topics', 'tags', 'marks', 'access']
 
 export function layoutOf(prefs: DisplayPrefs): Layout {
   return prefs.layout === 'grid' ? 'grid' : 'list'
@@ -239,7 +242,7 @@ const STATUS_ORDER = [
   NOT_PUBLISHED,
   'In trash',
 ]
-const ACCESS_ORDER = ['Private', 'Selected', 'Everyone', 'Public link']
+const ACCESS_ORDER = ['Private', 'People and groups', 'Everyone', 'Public link']
 const EDITED_ORDER = ['Today', '1 to 7 days ago', '8 to 30 days ago', 'Over 30 days ago', 'Never']
 const NO_AGENT = '\u0000no-agent'
 const NO_TAGS = '\u0000no-tags'
@@ -333,6 +336,16 @@ export function groupRows(
     }))
 }
 
+export function spaceGroups(rows: readonly ArtifactRowData[]): RowGroup[] | undefined {
+  const spaces = rows.filter((row) => row.is_space)
+  const artifacts = rows.filter((row) => !row.is_space)
+  if (spaces.length === 0 || artifacts.length === 0) return undefined
+  return [
+    { key: 'kind:spaces', label: 'Spaces', rows: spaces },
+    { key: 'kind:artifacts', label: 'Artifacts', rows: artifacts },
+  ]
+}
+
 function sortsFor(search: FiltersSearch): Sort[] {
   return search.q
     ? ['relevance', 'updated', 'created', 'title', 'opens']
@@ -385,11 +398,13 @@ export function ArtifactDisplayMenu({
       }}
       fields={{
         label: 'Show on each artifact',
-        items: PROPERTIES.map((key) => ({
-          key,
-          label: PROPERTY_LABELS[key],
-          hint: PROPERTY_HINTS[key],
-        })),
+        items: PROPERTIES.filter((key) => !(cards && layout === 'grid' && key === 'summary')).map(
+          (key) => ({
+            key,
+            label: PROPERTY_LABELS[key],
+            hint: PROPERTY_HINTS[key],
+          }),
+        ),
         shown: PROPERTIES.filter((p) => shows(prefs, p, cards ? layout : 'list', cardTags)),
         onChange: (shown) =>
           onChange(

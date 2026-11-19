@@ -129,12 +129,17 @@ function ChatRoute() {
       admin={user.is_admin}
       userMemory={bootstrap.user_memory}
       mediaUpload={bootstrap.chat_media_upload}
+      messageMaxChars={bootstrap.chat_message_max_chars}
       pinToHome={bootstrap.chat_pin_to_home === true}
       sendWhileAnswering={bootstrap.chat_merge_follow_ups === true}
       voice={bootstrap.voice}
       agentPanel={bootstrap.flags?.guards.agent_panel === true}
       agentFirstPrompts={bootstrap.switches?.agent_first_prompts === true}
+      agentChatSetup={bootstrap.switches?.agent_chat_setup === true}
+      handoffChains={bootstrap.flags?.guards.agent_handoff_chains === true}
       quickChoices={bootstrap.chat_quick_choices === true}
+      approvalAskAgain={bootstrap.chat_approval_ask_again === true}
+      questionOffers={bootstrap.chat_question_offers === true}
       onCreated={(id) => void navigate({ search: { session: id, ...paneAgent }, replace: true })}
       onOpen={(id) => void navigate({ search: { session: id, ...paneAgent } })}
       onClearLink={() => void navigate({ search: workflow ? { workflow } : {}, replace: true })}

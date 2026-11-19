@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../api/client'
 import type { Bootstrap } from '../bootstrap'
 import { createAppRouter } from '../router'
+import { noteHandled } from '../handledNote'
 import {
   clickToastAction,
   shownToasts,
@@ -1446,11 +1447,14 @@ describe('Inbox catches up after you act', () => {
     mount([], [], { at: `${PAGE}?item=r1` })
     await screen.findByRole('region', { name: 'Second request' })
     expect(rowTitles()).toEqual(['First request', 'Second request', 'Third request'])
+    noteHandled('Applied: Ada now reports to Bo.')
     handled = true
     await act(async () => {
       await new MutationObserver(lastClient!, { mutationFn: async () => 'ok' }).mutate()
     })
     await toastShown('Handled · moved to Updates', 'success')
+    expect(shownToasts()).toHaveLength(1)
+    expect(document.body).toHaveTextContent('Applied: Ada now reports to Bo.')
     expect(rowTitles()).toEqual(['First request', 'Second request', 'Third request'])
     const pinned = document.querySelector<HTMLElement>('[data-inbox-row="r1"]')!
     expect(pinned).toHaveTextContent('Approved by you')

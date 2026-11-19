@@ -15,7 +15,7 @@ import { SHOW_KEY } from '../../features/workflows/keys'
 import { scheduleNote } from '../../features/workflows/runs'
 import { useRuns } from '../../features/workflows/useRuns'
 import { useRunNow } from '../../features/workflows/useRunNow'
-import { useStartForm } from '../../features/workflows/useStartForm'
+import { startCheckProblem, useStartForm } from '../../features/workflows/useStartForm'
 import { workflowsApi } from '../../features/workflows/api'
 import { ApprovalsTab } from '../../features/workflows/ApprovalsTab'
 import { TasksSection } from '../../features/workflows/TasksSection'
@@ -32,7 +32,12 @@ import type {
   WorkflowListItem,
   WorkflowShow,
 } from '../../features/workflows/types'
-import { pausedNote, useWorkflowControls, type Role } from '../../features/workflows/useControls'
+import {
+  mayOperate,
+  pausedNote,
+  roleOf,
+  useWorkflowControls,
+} from '../../features/workflows/useControls'
 import { BuilderShell } from '../../patterns/BuilderShell'
 import {
   DetailPage,
@@ -106,19 +111,20 @@ function WorkflowRoute() {
     const { pathname, searchStr: current } = router.state.location
     void router.navigate({ href: withDesigner(pathname, current, false) })
   }, [router])
-  const role: Role =
-    show?.owner_user_id && show.owner_user_id === viewer.id
-      ? 'owner'
-      : show?.deputy_view || show?.viewer_is_deputy
-        ? 'deputy'
-        : 'none'
+  const role = roleOf(show, viewer.id)
   const runsPage = useRuns(client, id, show?.can_manage === true && !query.isError)
   const runNow = useRunNow(api, id)
   const state = workflowState(show ?? {})
   const controls = useWorkflowControls(api, show, state, role)
   const runNowAvailable =
-    !query.isError && role === 'owner' && show?.active_version != null && state.kind === 'active'
-  const startsFromForm = useStartForm(client, show, runNowAvailable).form !== undefined
+    !query.isError &&
+    mayOperate(show, role, 'start_run') &&
+    show?.active_version != null &&
+    state.kind === 'active' &&
+    show?.needs_reactivation !== true
+  const startForm = useStartForm(client, show, runNowAvailable)
+  const startsFromForm = startForm.form !== undefined
+  const startProblem = startCheckProblem(startForm)
   const schedule = runsPage.data?.schedule
   const scheduleFact = schedule ? scheduleFactOf(schedule) : null
   const runNowButton = startsFromForm ? (
@@ -139,12 +145,19 @@ function WorkflowRoute() {
       <IconButton
         variant={controls.canActivate ? 'secondary' : 'primary'}
         label="Run now"
-        disabled={runNow.busy}
+        disabled={runNow.busy || startForm.checking || startProblem !== null}
+        disabledReason={
+          startProblem ?? (startForm.checking ? 'Checking how this workflow starts…' : undefined)
+        }
         onClick={runNow.start}
       >
         {runNow.busy ? 'Starting…' : 'Run now'}
       </IconButton>
-      <InfoTip label="About Run now">Starts the workflow now with your rights.</InfoTip>
+      <InfoTip label="About Run now">
+        {show?.instance
+          ? 'Starts the workflow now. It runs as Agnes and starts only its granted job.'
+          : 'Starts the workflow now with your rights.'}
+      </InfoTip>
     </span>
   )
 
@@ -209,8 +222,12 @@ function WorkflowRoute() {
     const oldest = numbers[numbers.length - 1] ?? null
     if (wanted === null) {
       setActivateProblem('The link names no valid version, so nothing was opened.')
-    } else if (role !== 'owner') {
-      setActivateProblem('Only the owner can activate a version of this workflow.')
+    } else if (!mayOperate(show, role, 'activate')) {
+      setActivateProblem(
+        show.instance
+          ? 'Only an admin can activate a version of this instance workflow.'
+          : 'Only the owner can activate a version of this workflow.',
+      )
     } else if (
       newest === null ||
       wanted > newest ||
@@ -359,6 +376,11 @@ function WorkflowRoute() {
                     title: 'Readiness',
                     content: <ReadinessTab api={api} show={show} reduced />,
                   },
+                  {
+                    id: 'runs',
+                    title: 'Runs',
+                    content: <RunsTab api={api} show={show} isOwner={false} canStartRuns={false} />,
+                  },
                 ]
               : [
                   {
@@ -368,6 +390,7 @@ function WorkflowRoute() {
                       <DiagramTab
                         show={show}
                         api={api}
+                        viewerId={bootstrap.user.id ?? undefined}
                         onDesign={canOpenDesigner ? openDesigner : undefined}
                       />
                     ),
@@ -376,13 +399,25 @@ function WorkflowRoute() {
                     id: 'readiness',
                     title: 'Readiness',
                     content: (
-                      <ReadinessTab api={api} show={show} versionOverride={readinessVersion} />
+                      <ReadinessTab
+                        api={api}
+                        show={show}
+                        versionOverride={readinessVersion}
+                        isOwner={role === 'owner'}
+                      />
                     ),
                   },
                   {
                     id: 'runs',
                     title: 'Runs',
-                    content: <RunsTab api={api} show={show} isOwner={role === 'owner'} />,
+                    content: (
+                      <RunsTab
+                        api={api}
+                        show={show}
+                        isOwner={role === 'owner'}
+                        canStartRuns={mayOperate(show, role, 'test_run')}
+                      />
+                    ),
                   },
                   {
                     id: 'approvals',
@@ -401,8 +436,11 @@ function WorkflowRoute() {
                       <DefinitionTab
                         api={api}
                         show={show}
-                        onActivate={role === 'owner' ? controls.activate : undefined}
+                        onActivate={
+                          mayOperate(show, role, 'activate') ? controls.activate : undefined
+                        }
                         blockedReason={controls.versionBlockedReason}
+                        canEdit={show.can_manage && (show.instance !== true || viewer.isAdmin)}
                       />
                     ),
                   },

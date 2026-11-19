@@ -19,7 +19,7 @@ const STATUS: Readonly<Record<ApprovalDecision, Status>> = {
   allow: 'approved',
   allow_session: 'approved',
   deny: 'rejected',
-  timeout: 'timed-out',
+  timeout: 'cancelled',
   cancelled: 'cancelled',
   unattended: 'unattended',
 }
@@ -114,6 +114,7 @@ export const ApprovalDecisionView = ({
       denyLabel={view.denyLabel}
       sending={card.sending}
       onDecide={onDecide}
+      onChangeRequest={(change) => onDecide('deny', change)}
     >
       {pending}
     </QuickApprovalFrame>

@@ -107,6 +107,21 @@ table for the visibility half, and forks in two for the row half:
   `agnes_turns`, `agnes_llm_calls`, `agnes_audit` or the issue tables);
   principals get 403 on it and service accounts and system identities read
   only their own sessions in it ([`feature-flags.md`](feature-flags.md)).
+- **Sensitive sessions.** While the `session_sensitivity` switch is on, a rated
+  session (analyst sessions and chats) is read by people other than its
+  participants only under its decision: `normal` up to its checked part, by
+  whoever could read it before; `restrict` and `erase` (until erased) and an
+  error-marked session only by a super admin with super admin mode on, in
+  full and audited; a session not rated yet by nobody else. Participants (the
+  person who ran an analyst session; a chat's owner, people who joined or wrote
+  in it, the owner and starter of an agent run in it and the owner of the agent
+  it is held with) read it unless `owner_reads_restricted` is off and it is
+  held. Under view-as these rights follow the viewing admin, never the person
+  viewed. With super admin mode off nobody but the participants reads a held
+  session, and nobody can change a decision, so a sensitive session never falls
+  back to every admin. Other admins see the row and its label, never the
+  scores. See
+  [`session-analysis.md`](session-analysis.md#session-sensitivity).
 - **Which rows, `agnes_audit`** = the whole table for a person on a
   full-surface credential who holds the audit log right, and their own rows
   for everyone else. With super admin mode off the right is the admin role,
@@ -905,7 +920,7 @@ does not close them for a super admin's implicit right.
 
 | Right | Opens |
 |---|---|
-| Transcript access | `/admin/sessions` (list, kpis, facets, search, transcript, download), per-user session lists and downloads, the conversation corpus export, every session-analysis route and page except `/audit`, the `/admin/chat` tail and debug routes, agent run transcripts, `GET /api/memory/signals`, Open Knowledge Questions (`/api/memory/open-questions*`), the transcript links in memory review, issues that session analysis files and reports filed from a transcript or audit log page, the prompt, input, result and metadata of job payloads (`/api/jobs`), the text of accepted suggested actions, `cwd` and `friction_tags` of other people's `agnes_telemetry` rows (query, sample, export, `agnes admin ask`), Conversation Topic, Category and Theme names in `/api/memory/impact`, reassigning unassigned telemetry sessions, view-as, and the CLI commands `agnes admin sessions` and `agnes admin memory signals` |
+| Transcript access | `/admin/sessions` (list, kpis, facets, search, transcript, download), per-user session lists and downloads, the conversation corpus export, every session-analysis route and page except `/audit`, the `/admin/chat` tail and debug routes, agent run transcripts, `GET /api/memory/signals`, Open Knowledge Questions (`/api/memory/open-questions*`), the transcript links in memory review, issues that session analysis files and reports filed from a transcript or audit log page, the prompt, input, result and metadata of job payloads (`/api/jobs`), the text of accepted suggested actions, `cwd` and `friction_tags` of other people's `agnes_telemetry` rows (query, sample, export, `agnes admin ask`), Conversation Topic, Category and Theme names in `/api/memory/impact`, the searched, cited and candidate-miss counts in `/api/memory/use-report`, reassigning unassigned telemetry sessions, view-as, and the CLI commands `agnes admin sessions` and `agnes admin memory signals` |
 | Audit log access | `/admin/activity` and `/api/admin/activity*`, `/api/admin/observability/*`, `GET /api/admin/users/{id}/activity`, `/api/admin/session-analysis/audit`, `agnes admin activity`, the MCP `activity` tool, and other people's rows of the internal table `agnes_audit` |
 
 ### What a content admin keeps and loses
@@ -918,6 +933,7 @@ does not close them for a super admin's implicit right.
 | Starting or following an `agent_response` job (`POST /api/jobs`) for another person or another person's chat | refused | Super admin |
 | Suggested-action texts (`/api/admin/telemetry/next-actions`), `cwd` and `friction_tags` of other people's telemetry rows | withheld (`null`); `agnes admin ask` refuses SQL that reads them | Transcript access |
 | Open Knowledge Questions; Conversation Topic names in `/api/memory/impact` | refused; topic names read `null` | Transcript access |
+| Searched, cited and candidate-miss counts in `/api/memory/use-report` | withheld (`null`, `transcript_derived: false`) | Transcript access |
 | The transcript surfaces in the table above | refused (`403 transcript_access_required`) and hidden in navigation | Transcript access |
 | View-as: entering it at all, and never into a protected account | refused | Transcript access, and an admin; a super admin may view a protected account |
 | Reassigning unassigned telemetry sessions (`PUT /api/admin/telemetry/identities/{id}`) | refused | Transcript access |
@@ -985,7 +1001,7 @@ choice. It does not cover:
   on analysts' machines and can read their local transcripts. Admins keep
   managing marketplaces and the workspace template.
 - **Marketplace plugins and the workspace prompt delivered into server-side
-  chat sandboxes** (`chat_bootstrap_marketplace`, `app/chat/workspace_prompt.py`),
+  chat sandboxes** (`app/chat/skills_catalog.py`, `app/chat/workspace_prompt.py`),
   which can instruct an in-Agnes agent to copy a conversation somewhere an admin
   reads it. Prompt text held in server configuration (`instance.custom_preamble`
   and the like) is a super-admin setting.
@@ -1466,6 +1482,7 @@ narrow: RBAC still runs on the account's own grants.
 | `write:service-problems` | `PUT /api/service-problems` only: a service app job tells every admin about its current problems (see `docs/api-reference.md`). A job right, server-minted only (`SERVER_MINTED_SCOPES`), like `write:own-groups` |
 | `write:access-policies` | `PUT /api/access-policies/{table_id}` only: a service app job replaces a table's access policy through the same checks as an admin's `PUT /api/admin/registry/{table_id}` (see `docs/api-reference.md`), on the tables an admin allowed the account to write. A job right, server-minted only, like `write:own-groups` |
 | `write:issue-connector` | `/api/issue-connector/v1/` and below: an Issue Connector's token, minted only by `POST /api/admin/issue-connectors` and its token rotation (see `docs/api-reference.md`). Not a job right; the routes also require the caller to be the service account of an enabled connector |
+| `write:sharepoint-sites:<connection-id>` | `GET`, `POST` and `DELETE` on `/api/sharepoint/connections/<connection-id>/sites` only, never another connection's: a Site registrar's token, minted only by `POST /api/admin/sharepoint/connections/{id}/site-registration/tokens` (see `docs/api-reference.md`). Not a job right; the routes also require the caller to be a service account the connection names in `config.site_registration` |
 | `data-app:<slug>` | the hosted-app data surface (`/api/query`, the catalog, semantic models, metrics, glossary, v2 catalog, schema and sample, data downloads) and the tables and files routes of app `<slug>` only, never another app's. Only on a job run token; never minted by hand |
 
 Only `read:data` can be minted by hand; anything else, the server-minted scopes and `data-app:<slug>` included, is `422 token_scope_invalid`,

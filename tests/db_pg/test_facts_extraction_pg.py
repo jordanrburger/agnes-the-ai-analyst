@@ -231,6 +231,7 @@ def _stream(*facts: dict) -> str:
 def _run(extractor, **kwargs):
     from connectors.sharepoint.facts_extraction import run_facts_extraction
 
+    kwargs.setdefault("transport", "sync")
     return run_facts_extraction(CONNECTION_ID, extractor=extractor, **kwargs)
 
 
@@ -2440,7 +2441,9 @@ def test_enqueue_facts_extraction_passes_fans_out_by_pending_backlog(pg_env, mon
     _seed_four_documents()
     monkeypatch.setattr(
         "app.instance_config.get_value",
-        lambda *path, default=None: {"concurrency_passes": 4, "max_documents_per_pass": 0}.get(path[-1], default),
+        lambda *path, default=None: {"concurrency_passes": 4, "max_documents_per_pass": 0, "transport": "sync"}.get(
+            path[-1], default
+        ),
     )
 
     jobs = enqueue_facts_extraction_passes(CONNECTION_ID, pending=8001)  # ceil(8001/2000) = 5, capped at 4
@@ -2455,10 +2458,31 @@ def test_enqueue_facts_extraction_passes_fans_out_by_pending_backlog(pg_env, mon
         assert job["payload_json"]["partition"]["count"] == 4
 
 
+def test_enqueue_facts_extraction_passes_runs_one_pass_when_the_transport_is_batch(pg_env, monkeypatch):
+    from connectors.sharepoint.facts_extraction import enqueue_facts_extraction_passes
+
+    _seed_four_documents()
+    monkeypatch.setattr(
+        "app.instance_config.get_value",
+        lambda *path, default=None: {
+            "concurrency_passes": 4,
+            "max_documents_per_pass": 0,
+            "transport": "batch",
+            "provider": "anthropic",
+        }.get(path[-1], default),
+    )
+
+    jobs = enqueue_facts_extraction_passes(CONNECTION_ID, pending=8001)
+
+    assert len(jobs) == 1
+    assert "partition" not in jobs[0]["payload_json"]
+
+
 def test_enqueue_facts_extraction_passes_second_call_is_a_no_op(pg_env, monkeypatch):
     from connectors.sharepoint.facts_extraction import enqueue_facts_extraction_passes
     from src.repositories import jobs_repo
 
+    monkeypatch.setattr("connectors.sharepoint.facts_extraction._transport_mode", lambda: "sync")
     _seed_four_documents()
     first = enqueue_facts_extraction_passes(CONNECTION_ID, pending=5000)
     second = enqueue_facts_extraction_passes(CONNECTION_ID, pending=5000)
@@ -2574,7 +2598,9 @@ def _seed_two_documents_one_in_a_data_room() -> None:
     _seed_collection()
     _seed_connection()
     _seed_ontology()
-    _seed_document(file_id="cf_own", doc_id="doc_own", text="The Northwind rollout began in March.", path="Acme/Notes/a.md")
+    _seed_document(
+        file_id="cf_own", doc_id="doc_own", text="The Northwind rollout began in March.", path="Acme/Notes/a.md"
+    )
     _seed_document(
         file_id="cf_room", doc_id="doc_room", text="Customer list: Contoso renewed in May.", path="Acme/Data Room/b.md"
     )
@@ -2905,7 +2931,10 @@ def test_claims_are_dated_from_the_path_first_and_the_source_modified_time_secon
     _seed_connection()
     _seed_ontology()
     _seed_document(
-        file_id="cf_dated", doc_id="doc_dated", text="The Northwind rollout began in March.", path="Acme/202605_Rollout/a.md"
+        file_id="cf_dated",
+        doc_id="doc_dated",
+        text="The Northwind rollout began in March.",
+        path="Acme/202605_Rollout/a.md",
     )
     _seed_document(file_id="cf_plain", doc_id="doc_plain", text="Contoso renewed in May.", path="Acme/Notes/b.md")
     with pg_env.begin() as conn:
@@ -3119,3 +3148,15 @@ def test_facts_from_the_sections_mark_an_empty_reply_document_done(pg_env, empty
     assert report["docs_extracted"] == 1
     assert _claim_quotes() == ["rollout began in March"]
     assert load_state(CONNECTION_ID)["docs"]["cf_1"]["status"] == "done"
+
+
+def test_the_daily_spend_cap_is_fifty_dollars_unless_an_amount_is_saved(pg_env, monkeypatch):
+    import app.instance_config as ic
+    from connectors.sharepoint.facts_pass_limits import facts_spend_cap_state
+
+    monkeypatch.setattr(ic, "_instance_config", {"extraction": {"facts": {}}})
+    state = facts_spend_cap_state()
+    assert (state["status"], state["cap_usd"], state["spent_usd"]) == ("under_cap", 50.0, 0.0)
+
+    monkeypatch.setattr(ic, "_instance_config", {"extraction": {"facts": {"daily_spend_cap_usd": 0}}})
+    assert facts_spend_cap_state()["status"] == "no_cap_set"

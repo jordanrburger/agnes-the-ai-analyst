@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import subprocess
 import uuid
+from datetime import UTC, datetime, timedelta
 
 import pytest
 import sqlalchemy as sa
@@ -358,7 +359,7 @@ def test_off_no_run_starts_but_a_running_one_is_still_recorded_and_its_tokens_de
 
 
 def test_a_bound_app_job_runs_as_its_account_and_tells_admins_when_it_fails(env):
-    from app.services.data_app_jobs import problem_source
+    from app.services.data_app_jobs import problem_source, settle_run
     from app.services.service_problems import EVENT_PREFIX, KIND
     from src.repositories import access_token_repo, data_app_jobs_repo, notifications_inbox_repo
 
@@ -391,6 +392,14 @@ def test_a_bound_app_job_runs_as_its_account_and_tells_admins_when_it_fails(env)
     _sweep()
     assert open_problems() == [f"{EVENT_PREFIX}job:sync:sync"]
 
+    runner.exit(retry["id"], 0, "pushed 1 row\n")
+    settle_run(retry["id"])
+    assert _run(env, retry["id"])["status"] == "succeeded"
+    tick = _sweep()
+    assert tick["started"] == 0 and not any(tick["reaped"].values())
+    assert open_problems() == []
+
+    retry = client.post("/api/data-apps/sync/jobs/sync/runs", headers=owner).json()
     unbound = client.patch("/api/data-apps/sync", json={"data_identity": "owner"}, headers=admin)
     assert unbound.status_code == 200, unbound.text
     assert [access_token_repo().get_by_id(t) for t in data_app_jobs_repo().running_runs()[0]["credential_ids"]] == [
@@ -504,23 +513,24 @@ class _Crash(BaseException):
     pass
 
 
-def test_a_workflow_starts_its_granted_job_once_and_finds_it_again_after_a_crash(env, monkeypatch):
-    from src.repositories import data_app_jobs_repo, workflow_engine_repo, workflow_job_links_pg
+def _instance_job(env, monkeypatch, job_scopes=None):
     from src.workflows.actions import install_action_executors
-    from src.workflows.engine.coordinator import Coordinator
-    from tests.db_pg.test_workflows_engine_pg import _fence
-
-    install_action_executors()
     from tests.artifacts.fakes import FakeObjectStore
 
+    install_action_executors()
     store = FakeObjectStore()
     monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: store)
     monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
     monkeypatch.setenv("AGNES_ARTIFACTS_HOST", "hub.agnes.example.com")
-    client, admin, runner = env["client"], env["admin"], env["runner"]
+    client, admin = env["client"], env["admin"]
     env["flags"].update(agent_workflows=False, agent_workflows_engine=True)
-    _deploy(env, JOBS)
-    account = client.post("/api/admin/service-accounts", json={"name": "Sync HR", "slug": "sync-hr"}, headers=admin)
+    _deploy(env, [{**JOBS[0], "schedule": "manual"}, *JOBS[1:]])
+    account = client.post(
+        "/api/admin/service-accounts",
+        json={"name": "Sync HR", "slug": "sync-hr", "job_scopes": job_scopes or []},
+        headers=admin,
+    )
+    assert account.status_code == 201, account.text
     bound = client.patch(
         "/api/data-apps/sync", json={"data_identity": f"service_account:{account.json()['id']}"}, headers=admin
     )
@@ -532,6 +542,16 @@ def test_a_workflow_starts_its_granted_job_once_and_finds_it_again_after_a_crash
     assert granted.status_code == 200, granted.text
     activated = client.post(f"/api/workflows/{wf}/activation", json={}, headers=admin)
     assert activated.status_code == 200, activated.text
+    return wf
+
+
+def test_a_workflow_starts_its_granted_job_once_and_finds_it_again_after_a_crash(env, monkeypatch):
+    from src.repositories import data_app_jobs_repo, workflow_engine_repo, workflow_job_links_pg
+    from src.workflows.engine.coordinator import Coordinator
+    from tests.db_pg.test_workflows_engine_pg import _fence
+
+    wf = _instance_job(env, monkeypatch)
+    client, admin, runner = env["client"], env["admin"], env["runner"]
 
     def start() -> str:
         started = client.post(f"/api/workflows/{wf}/runs", json={}, headers=admin)
@@ -575,3 +595,197 @@ def test_a_workflow_starts_its_granted_job_once_and_finds_it_again_after_a_crash
     monkeypatch.setattr(workflow_job_links_pg, "insert_link_in", real_insert)
     assert tick(second).state == "failed"
     assert len(job_runs()) == 1
+
+
+def test_an_instance_job_has_one_outage_then_escalates_without_hiding_other_problems(env, monkeypatch):
+    from app.services.service_problems import EVENT_PREFIX, KIND
+    from src.repositories import data_app_jobs_repo, notifications_inbox_repo
+    from src.workflows import watcher
+    from src.workflows.engine.coordinator import Coordinator
+    from tests.db_pg.test_workflows_engine_pg import _fence
+
+    wf = _instance_job(env, monkeypatch, ["write:service-problems"])
+    client, admin, runner = env["client"], env["admin"], env["runner"]
+    posts = []
+    monkeypatch.setattr("app.services.sync_notifier._alert_webhook_url", lambda: "https://hooks.example/outages")
+    monkeypatch.setattr("services.telegram_bot.sender.post_webhook", lambda url, body: posts.append(body))
+    repo = data_app_jobs_repo()
+
+    def open_items():
+        return {
+            item["id"]
+            for item in client.get("/api/notifications", headers=admin).json()["items"]
+            if item["kind"] == KIND and not item["resolved_at"]
+        }
+
+    def start():
+        response = client.post(f"/api/workflows/{wf}/runs", json={}, headers=admin)
+        assert response.status_code in (200, 201, 202), response.text
+        root = response.json()["id"]
+        assert not Coordinator(fence=_fence()).tick(root).done
+        [run] = repo.running_runs(env["app_id"])
+        token = runner.jobs[run["id"]]["config"]["dataApp"]["secrets"]["AGNES_TOKEN"]
+        return root, run, _auth(token)
+
+    def finish(root, run, code):
+        runner.exit(run["id"], code, "failed: upstream_denied\n" if code else "synced\n")
+        _sweep()
+        state = Coordinator(fence=_fence()).tick(root).state
+        watcher.sweep(datetime.now(UTC))
+        return state
+
+    baseline_problem = {"key": "role_member_left_out:baseline", "title": "A member was left out", "body": "object-id"}
+    root, run, token = start()
+    assert client.put("/api/service-problems", json={"problems": [baseline_problem]}, headers=token).status_code == 200
+    assert finish(root, run, 0) == "succeeded"
+    baseline = open_items()
+    assert len(baseline) == 1 and len(posts) == 1
+
+    failure = {"key": "run_failed:sync", "title": "Run failed", "body": "upstream_denied", "run_failure": True}
+    for complete in (False, True):
+        root, run, token = start()
+        before_report = open_items()
+        invalid = client.put("/api/service-problems", json={"problems": [failure | {"key": "Bad Key"}]}, headers=token)
+        assert invalid.status_code == 422 and invalid.json()["detail"]["error"] == "service_problem_invalid"
+        response = client.put(
+            "/api/service-problems", json={"problems": [failure], "complete": complete}, headers=token
+        )
+        assert response.status_code == 200 and response.json()["handled"] == []
+        assert open_items() >= before_report and len(open_items() - baseline) == 1 and len(posts) == 2
+        assert finish(root, run, 1) == "failed"
+        assert len(open_items() - baseline) == 1 and len(posts) == 2
+        assert not notifications_inbox_repo().open_by_event_prefix(KIND, f"{EVENT_PREFIX}job:sync:")
+    outage = open_items() - baseline
+    prefix = f"{EVENT_PREFIX}workflow:{wf}:"
+    outage_rows = notifications_inbox_repo().open_by_event_prefix(KIND, prefix)
+    assert {row["event_key"] for row in outage_rows} == {prefix + "outage"}
+    outage_items = [
+        item for item in client.get("/api/notifications", headers=admin).json()["items"] if item["id"] in outage
+    ]
+    assert all("upstream_denied" in (item["body"] or "") for item in outage_items)
+
+    future = datetime.now(UTC) + timedelta(minutes=61)
+    watcher.sweep(future)
+    assert len(open_items() - baseline) == 2 and len(posts) == 3
+    escalated = open_items() - baseline
+    watcher.sweep(future)
+    assert open_items() - baseline == escalated and len(posts) == 3
+
+    manual = client.post("/api/data-apps/sync/jobs/report/runs", headers=admin)
+    assert manual.status_code == 202, manual.text
+    manual_id = manual.json()["id"]
+    manual_token = _auth(runner.jobs[manual_id]["config"]["dataApp"]["secrets"]["AGNES_TOKEN"])
+    reported = client.put(
+        "/api/service-problems", json={"problems": [failure], "job_run_id": run["id"]}, headers=manual_token
+    )
+    assert reported.status_code == 200 and reported.json()["new"] == [failure["key"]]
+    assert len(open_items() - baseline - escalated) == 1 and len(posts) == 4
+    assert client.put("/api/service-problems", json={"problems": []}, headers=manual_token).json()["handled"] == [
+        failure["key"]
+    ]
+    assert open_items() == baseline | escalated and len(posts) == 4
+    runner.exit(manual_id, 1, "failed independently\n")
+    _sweep()
+    assert len(open_items() - baseline - escalated) == 1 and len(posts) == 5
+    manual_retry = client.post("/api/data-apps/sync/jobs/report/runs", headers=admin)
+    assert manual_retry.status_code == 202, manual_retry.text
+    runner.exit(manual_retry.json()["id"], 0, "done\n")
+    _sweep()
+    assert open_items() == baseline | escalated
+
+    root, run, token = start()
+    assert client.put("/api/service-problems", json={"problems": [baseline_problem]}, headers=token).status_code == 200
+    assert finish(root, run, 0) == "succeeded"
+    assert open_items() == baseline and len(posts) == 5
+    handled = {
+        item["id"]
+        for item in client.get("/api/notifications", headers=admin).json()["items"]
+        if item["id"] in escalated and item["resolved_at"]
+    }
+    assert handled == escalated and outage <= handled
+
+    root, run, token = start()
+    assert client.put("/api/service-problems", json={"problems": [failure]}, headers=token).status_code == 200
+    assert len(open_items() - baseline) == 1 and len(posts) == 6
+    assert finish(root, run, 0) == "succeeded"
+    assert open_items() == baseline
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_pruning_a_workflow_run_does_not_reopen_its_retained_job_failure(env, monkeypatch, legacy):
+    from app.services.service_problems import EVENT_PREFIX, KIND
+    from src.db_pg import get_engine
+    from src.repositories import (
+        data_app_jobs_repo,
+        notifications_inbox_repo,
+        workflow_retention_repo,
+        workflow_runs_repo,
+    )
+    from src.repositories.workflow_retention_pg import KEEP_NEWEST_PER_WORKFLOW
+    from src.workflows import watcher
+    from src.workflows.engine.coordinator import Coordinator
+    from tests.db_pg.test_workflows_engine_pg import _fence
+
+    wf = _instance_job(env, monkeypatch)
+    client, admin, runner = env["client"], env["admin"], env["runner"]
+    posts = []
+    monkeypatch.setattr("app.services.sync_notifier._alert_webhook_url", lambda: "https://hooks.example/outages")
+    monkeypatch.setattr("services.telegram_bot.sender.post_webhook", lambda url, body: posts.append(body))
+    jobs = data_app_jobs_repo()
+
+    def start():
+        response = client.post(f"/api/workflows/{wf}/runs", json={}, headers=admin)
+        assert response.status_code in (200, 201, 202), response.text
+        return response.json()["id"]
+
+    root = start()
+    assert not Coordinator(fence=_fence()).tick(root).done
+    [run] = jobs.running_runs(env["app_id"])
+    if legacy:
+        _sql(
+            "UPDATE data_app_job_runs SET triggered_by = :origin WHERE id = :id",
+            origin=f"workflow:{root}",
+            id=run["id"],
+        )
+    runner.exit(run["id"], 1, "failed: upstream_denied\n")
+    _sweep()
+    assert Coordinator(fence=_fence()).tick(root).state == "failed"
+    assert bool(notifications_inbox_repo().open_by_event_prefix(KIND, f"{EVENT_PREFIX}job:sync:")) is legacy
+    with get_engine().connect() as conn:
+        assert conn.execute(
+            sa.text("SELECT 1 FROM workflow_job_links WHERE job_run_id = :id"), {"id": run["id"]}
+        ).first()
+    for _ in range(KEEP_NEWEST_PER_WORKFLOW):
+        newer = start()
+        workflow_runs_repo().request_cancel(newer)
+        assert Coordinator(fence=_fence()).tick(newer).state == "cancelled"
+    watcher.sweep(datetime.now(UTC))
+    cutoff = datetime.now(UTC) + timedelta(days=1)
+    workflow_retention_repo().prune_finished_runs(
+        all_before=cutoff, instance_before=None, instance_owner_id=None, audit_before=cutoff
+    )
+    assert workflow_runs_repo().get(root) is None
+    with get_engine().connect() as conn:
+        assert not conn.execute(
+            sa.text("SELECT 1 FROM workflow_job_links WHERE job_run_id = :id"), {"id": run["id"]}
+        ).first()
+    assert jobs.last_runs([env["app_id"]], finished_only=True)[(env["app_id"], "sync")]["id"] == run["id"]
+    before_posts = len(posts)
+    before_items = client.get("/api/notifications", headers=admin).json()["items"]
+    before_generic = notifications_inbox_repo().open_by_event_prefix(KIND, f"{EVENT_PREFIX}job:sync:")
+    manual = client.post("/api/data-apps/sync/jobs/report/runs", headers=env["owner"])
+    assert manual.status_code == 202, manual.text
+    runner.exit(manual.json()["id"], 0, "done\n")
+    _sweep()
+    assert notifications_inbox_repo().open_by_event_prefix(KIND, f"{EVENT_PREFIX}job:sync:") == before_generic
+    assert client.get("/api/notifications", headers=admin).json()["items"] == before_items
+    assert len(posts) == before_posts
+    spoofed = client.post(
+        "/api/data-apps/sync/jobs/sync/runs", json={"triggered_by": run["triggered_by"]}, headers=env["owner"]
+    )
+    assert spoofed.status_code == 202, spoofed.text
+    assert spoofed.json()["triggered_by"] == "owner1"
+    runner.exit(spoofed.json()["id"], 1, "manual failure\n")
+    _sweep()
+    assert notifications_inbox_repo().open_by_event_prefix(KIND, f"{EVENT_PREFIX}job:sync:")
+    assert len(posts) == before_posts + (not legacy)

@@ -38,24 +38,41 @@ def world(state_backend, seeded_app_both, monkeypatch):
             "agent_conversations",
             "agent_topics",
             "agent_job_durable_runs",
+            "agent_surface_parity",
         )
     }
     monkeypatch.setattr(switches, "switch_value", lambda name: flags[name] if name in flags else real(name))
     monkeypatch.setattr(agent_jobs, "durable_runs_enabled", lambda: True)
     monkeypatch.setenv("AGNES_CHAT_ENABLED", "true")
     users_repo().create(id="sharer1", email="sharer@test.com", name="Sharer")
+    users_repo().create(id="third1", email="third@test.com", name="Third")
     everyone = next(g for g in user_groups_repo().list_all() if g["name"] == "Everyone")
-    for uid in (PERSON, "sharer1"):
+    for uid in (PERSON, "sharer1", "third1"):
         with contextlib.suppress(Exception):
             user_group_members_repo().add_member(uid, everyone["id"], source="system_seed")
-    pipeline, deals = str(uuid.uuid4()), str(uuid.uuid4())
+    pipeline, deals, shared, ops, third = (str(uuid.uuid4()) for _ in range(5))
     agents_repo().create(id=pipeline, owner_user_id=PERSON, name="Pipeline Watch", slug="pipeline", status="ready")
-    agents_repo().create(id=deals, owner_user_id="sharer1", name="Deal Desk", slug="deal-desk", status="ready")
-    resource_grants_repo().create(everyone["id"], "agent", deals, assigned_by="test")
-    session = chat_session_repo().create_session(
-        user_email=users_repo().get_by_id(PERSON)["email"], surface=Surface.API, agent_id=pipeline
+    agents_repo().create(id=deals, owner_user_id=PERSON, name="Deal Desk", slug="deal-desk", status="ready")
+    agents_repo().create(id=shared, owner_user_id="sharer1", name="Shared Desk", slug="shared-desk", status="ready")
+    agents_repo().create(id=ops, owner_user_id="sharer1", name="Sharer Ops", slug="sharer-ops", status="ready")
+    agents_repo().create(id=third, owner_user_id="third1", name="Third Desk", slug="third-desk", status="ready")
+    for agent_id in (shared, ops, third):
+        resource_grants_repo().create(everyone["id"], "agent", agent_id, assigned_by="test")
+    email = users_repo().get_by_id(PERSON)["email"]
+    session = chat_session_repo().create_session(user_email=email, surface=Surface.API, agent_id=pipeline)
+    shared_session = chat_session_repo().create_session(user_email=email, surface=Surface.API, agent_id=shared)
+    return SimpleNamespace(
+        pipeline=pipeline,
+        deals=deals,
+        shared=shared,
+        ops=ops,
+        third=third,
+        session_id=session.id,
+        shared_session_id=shared_session.id,
+        flags=flags,
+        client=seeded_app_both["client"],
+        token=seeded_app_both["analyst_token"],
     )
-    return SimpleNamespace(pipeline=pipeline, deals=deals, session_id=session.id)
 
 
 def _task_state(handoff_id: str) -> str | None:
@@ -148,6 +165,66 @@ def test_the_default_assistant_is_named_by_the_brand_in_handoffs(world):
     assert agent_label({"name": "Pipeline Watch", "is_default": False}) == "Pipeline Watch"
 
 
+def _connector(user_id: str = PERSON) -> dict[str, str]:
+    from src.repositories import users_repo
+    from tests.helpers.auth import mint_mcp_oauth_token
+
+    return {"Authorization": f"Bearer {mint_mcp_oauth_token(user_id, users_repo().get_by_id(user_id)['email'])}"}
+
+
+def _sandbox(session_id: str) -> dict[str, str]:
+    from app.auth.access import mint_session_jwt
+    from src.repositories import users_repo
+
+    return {"Authorization": f"Bearer {mint_session_jwt(users_repo().get_by_id(PERSON)['email'], session_id)}"}
+
+
+def test_the_person_s_connector_reads_stops_and_declines_chains_but_never_allows(world):
+    from src.agent_handoffs import service
+
+    first = service.hand_off(
+        session_id=world.session_id, caller_user_id=PERSON, agent_ref="Deal Desk", goal="Price the Acme deal."
+    )
+    second = service.hand_off(
+        session_id=world.session_id, caller_user_id=PERSON, agent_ref="Deal Desk", goal="Price the Beta deal."
+    )
+    client, own = world.client, _connector()
+
+    listed = client.get("/api/v1/agent-handoff-chains", headers=own)
+    assert listed.status_code == 200, listed.text
+    assert {c["chain_id"] for c in listed.json()["data"]} >= {first["handoff_id"], second["handoff_id"]}
+    assert (
+        client.get(f"/api/v1/agent-handoff-chains/{first['handoff_id']}", headers=_connector("sharer1")).status_code
+        == 404
+    )
+    assert client.post(f"/api/v1/agent-handoffs/{first['handoff_id']}/allow", headers=own).status_code == 403
+    assert client.post(f"/api/v1/agent-handoffs/{first['handoff_id']}/deny", headers=own).json()["state"] == "denied"
+    assert (
+        client.post(f"/api/v1/agent-handoff-chains/{second['handoff_id']}/stop", headers=own).json()["status"]
+        == "stopped"
+    )
+
+
+def test_an_agent_run_cannot_read_stop_or_decline_chains(world):
+    from src.agent_handoffs import service
+
+    pending = service.hand_off(
+        session_id=world.session_id, caller_user_id=PERSON, agent_ref="Deal Desk", goal="Price the Gamma deal."
+    )
+    client, sandbox = world.client, _sandbox(world.session_id)
+
+    assert client.get("/api/v1/agent-handoff-chains", headers=sandbox).status_code == 403
+    assert client.post(f"/api/v1/agent-handoffs/{pending['handoff_id']}/deny", headers=sandbox).status_code == 403
+    assert client.post(f"/api/v1/agent-handoff-chains/{pending['handoff_id']}/stop", headers=sandbox).status_code == 403
+    assert service.chain_view(pending["handoff_id"], PERSON)["status"] == "waiting_for_permission"
+
+
+def test_without_the_parity_switch_a_connector_cannot_read_chains(world):
+    world.flags["agent_surface_parity"] = False
+
+    assert world.client.get("/api/v1/agent-handoff-chains", headers=_connector()).status_code == 403
+
+
 def test_unanswered_permission_requests_stop_blocking_handoffs_after_the_wait_window(world):
     from src.agent_handoffs import service, settings
     from src.db_pg import get_engine
@@ -183,3 +260,167 @@ def test_unanswered_permission_requests_stop_blocking_handoffs_after_the_wait_wi
         if r["state"] == "working"
     )
     assert service.decide_permission(started["id"], PERSON, allow=True)["changed"] is False
+
+
+def test_a_shared_agent_hands_work_only_to_its_own_owner_s_agents(world):
+    from src.agent_handoffs import service
+
+    with pytest.raises(TaskRefusal) as to_mine:
+        service.hand_off(
+            session_id=world.shared_session_id, caller_user_id=PERSON, agent_ref=world.pipeline, goal="Check it."
+        )
+    assert to_mine.value.code == "handoff_agent_not_found"
+    assert [c["name"] for c in to_mine.value.candidates] == ["Sharer Ops"]
+    with pytest.raises(TaskRefusal) as to_third:
+        service.hand_off(
+            session_id=world.shared_session_id, caller_user_id=PERSON, agent_ref=world.third, goal="Check it."
+        )
+    assert to_third.value.code == "handoff_agent_not_yours"
+
+    asked = service.hand_off(
+        session_id=world.shared_session_id, caller_user_id=PERSON, agent_ref="sharer-ops", goal="Price it."
+    )
+
+    assert asked["status"] == "needs_permission"
+    post = _permission_post(asked["handoff_id"])
+    assert "Sharer" in post["content"]
+    cards = service.message_cards({post["id"]: post["client_msg_id"]}, PERSON)
+    assert cards[post["id"]]["permission"]["other_owner"] == "Sharer"
+
+
+def test_the_person_s_own_agent_hands_off_to_an_agent_shared_with_them_after_a_card(world):
+    from src.agent_handoffs import service
+
+    asked = service.hand_off(
+        session_id=world.session_id, caller_user_id=PERSON, agent_ref="Shared Desk", goal="Check it."
+    )
+
+    assert asked["status"] == "needs_permission"
+    post = _permission_post(asked["handoff_id"])
+    assert "Sharer" in post["content"]
+    world.flags["agent_handoff_chains"] = False
+    with pytest.raises(TaskRefusal) as chains_off:
+        service.decide_permission(asked["handoff_id"], PERSON, allow=True)
+    assert chains_off.value.code == "handoff_agent_unavailable"
+    world.flags["agent_handoff_chains"] = True
+    service.decide_permission(asked["handoff_id"], PERSON, allow=True)
+    assert _task_state(asked["handoff_id"]) == "queued"
+    again = service.hand_off(session_id=world.session_id, caller_user_id=PERSON, agent_ref=world.shared, goal="More.")
+    assert again["status"] == "handed_off"
+    pairs = service.permissions_for(PERSON, agent_ref=world.pipeline)
+    assert [(p["to_agent"], p["to_agent_owner"]) for p in pairs["data"]] == [("Shared Desk", "Sharer")]
+    owners = {c["name"]: c["owner"] for c in pairs["candidates"]}
+    assert owners["Deal Desk"] is None and owners["Third Desk"] == "Third"
+
+
+def _permission_post(handoff_id: str) -> dict:
+    from src.db_pg import get_engine
+
+    with get_engine().connect() as conn:
+        row = (
+            conn.execute(
+                sa.text(
+                    "SELECT m.id, m.content, m.client_msg_id FROM agent_handoffs h "
+                    "JOIN chat_messages m ON m.id = h.permission_message_id WHERE h.id = :h"
+                ),
+                {"h": handoff_id},
+            )
+            .mappings()
+            .one()
+        )
+    return dict(row)
+
+
+def _unattended_session(agent_id: str) -> str:
+    from src.repositories import agent_runs_repo, chat_session_repo, users_repo
+
+    session = chat_session_repo().create_session(
+        user_email=users_repo().get_by_id(PERSON)["email"], surface=Surface.API, agent_id=agent_id
+    )
+    agent_runs_repo().open_run(
+        f"run_{uuid.uuid4().hex[:16]}",
+        agent_id,
+        PERSON,
+        "schedule",
+        "Weekly report.",
+        status="running",
+        session_id=session.id,
+    )
+    return session.id
+
+
+@pytest.mark.parametrize("chains", [True, False])
+def test_an_unattended_run_hands_off_only_to_an_allowed_pair(world, chains):
+    from src.agent_handoffs import service
+
+    world.flags["agent_handoff_chains"] = chains
+
+    def unattended() -> dict:
+        return service.hand_off(
+            session_id=_unattended_session(world.pipeline),
+            caller_user_id=PERSON,
+            agent_ref="Deal Desk",
+            goal="Prepare the weekly numbers.",
+        )
+
+    with pytest.raises(service.HandoffNeedsPermission) as refused:
+        unattended()
+    assert refused.value.status == 409
+    waiting_id = refused.value.result["handoff_id"]
+    assert refused.value.result["waiting"] is True
+    listed = service.permissions_for(PERSON, agent_ref=world.pipeline)
+    assert [w["handoff_id"] for w in listed["waiting"]] == [waiting_id]
+    assert world.deals in {c["id"] for c in listed["candidates"]}
+
+    allowed = service.allow_pair(PERSON, world.pipeline, "deal-desk")
+
+    assert allowed["started"] == [waiting_id]
+    assert _task_state(waiting_id) == "queued"
+    assert unattended()["status"] == "handed_off"
+    assert world.deals not in {c["id"] for c in service.permissions_for(PERSON, agent_ref=world.pipeline)["candidates"]}
+
+    service.revoke_pair(PERSON, world.pipeline, world.deals)
+
+    with pytest.raises(service.HandoffNeedsPermission):
+        unattended()
+
+
+def test_the_person_lists_pre_allows_and_revokes_pairs_over_rest(world):
+    client, own, connector = world.client, {"Authorization": f"Bearer {world.token}"}, _connector()
+    body = {"from_agent": world.pipeline, "to_agent": world.deals}
+
+    assert client.post("/api/v1/agent-handoff-permissions", json=body, headers=connector).status_code == 403
+    assert (
+        client.post("/api/v1/agent-handoff-permissions", json=body, headers=_sandbox(world.session_id)).status_code
+        == 403
+    )
+    created = client.post("/api/v1/agent-handoff-permissions", json=body, headers=own)
+    assert created.status_code == 201, created.text
+    to_shared = {"from_agent": world.pipeline, "to_agent": "shared-desk"}
+    shared_pair = client.post("/api/v1/agent-handoff-permissions", json=to_shared, headers=own)
+    assert shared_pair.status_code == 201, shared_pair.text
+    assert shared_pair.json()["to_agent_owner"] == "Sharer"
+    onward = {"from_agent": world.shared, "to_agent": world.third}
+    assert client.post("/api/v1/agent-handoff-permissions", json=onward, headers=own).json()["detail"]["code"] == (
+        "handoff_agent_not_yours"
+    )
+    client.delete(f"/api/v1/agent-handoff-permissions/{world.pipeline}/{world.shared}", headers=own)
+
+    listed = client.get("/api/v1/agent-handoff-permissions", params={"agent_id": world.pipeline}, headers=connector)
+    assert listed.status_code == 200, listed.text
+    assert [(p["from_agent"], p["to_agent"]) for p in listed.json()["data"]] == [("Pipeline Watch", "Deal Desk")]
+    path = f"/api/v1/agent-handoff-permissions/{world.pipeline}/{world.deals}"
+    assert client.delete(path, headers=_sandbox(world.session_id)).status_code == 403
+    assert client.delete(path, headers=connector).status_code == 204
+    assert client.delete(path, headers=connector).status_code == 404
+
+
+def test_a_permission_is_dropped_when_the_handing_agent_changes_owner(world):
+    from src.agent_handoffs import service
+    from src.repositories import agents_repo
+
+    service.allow_pair(PERSON, world.pipeline, world.deals)
+
+    assert agents_repo().transfer_owner(world.pipeline, from_user_id=PERSON, to_user_id="sharer1", slug="pipeline")
+
+    assert service.permissions_for(PERSON)["data"] == []

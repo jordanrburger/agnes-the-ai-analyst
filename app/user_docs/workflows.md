@@ -36,6 +36,27 @@ description and a diagram, and saves it as a version. Activating a version is al
 your own decision in the web UI. The skill ships a Linear-watch example you can
 adapt.
 
+To start from a proven shape, open **Workflows** and choose **New workflow**.
+The gallery lists curated templates by department, such as a weekly cloud cost
+check for Finance, a weekly pipeline review for Sales or a release notes draft
+for Engineering. Pick one to see what it does, when it starts, its steps and
+the services it uses; a template that needs something not turned on here says
+what. **Start in chat** opens a new chat with a prepared message naming the
+template, and you can add what your case needs before you send it. The
+designer adapts the template to your tables, people and channels, asks what it
+still needs to know and saves the result as a version for you to review. Choose
+**Describe it yourself** to start from your own words instead. A template is a
+starting point: nothing runs until you activate a version.
+
+To write the definition yourself, choose **Write it yourself** in the same
+dialog and then **Open the editor**. An editor opens with a small
+definition to start from; what you typed under "What should it do?" becomes its
+goal line. The definition is checked as you type: each problem is listed under
+the editor with the line it is on, and **Create workflow** stays disabled until
+there are none. A title is optional; without one the workflow takes the name on
+its `workflow:` line. Creating it saves version 1 and opens its Readiness tab;
+nothing runs until you activate it.
+
 A small example, checking a project every three hours and posting a problem once:
 
 ```yaml
@@ -62,7 +83,7 @@ The rules that matter most:
 
 - A step that writes outside {{ brand }} (a Slack message, a Linear comment)
   must say how it is approved: `none`, `agent` or `person`.
-- A Jira issue (when your administrator has turned on the Jira action) is created with `call: jira.create_issue`. The site, project and issue type come from a binding such as `ticket: {jira_project: "<site id>/SUP/Task"}`, and the step gives a `summary` and, optionally, a `description`. Readiness refuses an issue type that asks for other required fields, because the workflow could not fill them in. The Jira connection is the binding named `jira` of kind `connection`; without that binding, the connection named `jira` is used.
+- A Jira issue is created with `call: jira.create_issue`. The site, project and issue type come from a binding such as `ticket: {jira_project: "<site id>/SUP/Task"}`, and the step gives a `summary` and, optionally, a `description`. Readiness refuses an issue type that asks for other required fields, because the workflow could not fill them in. The Jira connection is the binding named `jira` of kind `connection`; without that binding, the connection named `jira` is used.
 - Where a message goes is always fixed in the workflow or taken from a binding.
   It is never decided by an agent's answer.
 - An agent step may only read. Writing goes through a `call` step.
@@ -75,10 +96,13 @@ The rules that matter most:
   is refused: write `approval: none` to send without approval.
 - A repeating schedule runs at most once every 366 days at the longest
   (`every 8784h`).
-- `{schedule: "after 5m"}` starts the next run 5 minutes after the previous
+- `budget.usd` is between 0.000001 and 99999999.999999; a value outside that
+  range is refused when you save.
+- `{schedule: "after 15m"}` starts the next run 15 minutes after the previous
   run finished, also when it failed or was started by hand (at least
-  `after 1m`). Such a workflow needs a time limit in `budget.minutes`, so a run
-  that hangs cannot hold back every later one.
+  `after 15m`; only an instance workflow may go down to `after 1m`). Such a
+  workflow needs a time limit in `budget.minutes` of at most 10080 minutes (7
+  days), so a run that hangs cannot hold back every later one.
 - A workflow with a schedule runs one live run at a time: **Run now** is
   refused while a run is still open, and a scheduled run waits for it. Test
   runs are not held back. A run with an action marked "Not sure it was sent"
@@ -87,7 +111,7 @@ The rules that matter most:
   run starts, before any step runs, and its readiness shows the definition as
   invalid until you fix it in the workflow designer.
 
-A fuller starting point is the `campaign-with-partner-email` example in the workflow designer skill: two analyst agents fed by a query and a collection search, a compliance check that can end the run, a rework block with a reviewer or owner hand-off, a human step, a Jira issue and an email sent in the sender's name with a reply check. It needs the data, Jira, email, rework and shared-agent features to be turned on; the designer agent can start from it and you change the placeholders.
+A fuller starting point is the `campaign-with-partner-email` example in the workflow designer skill: a form where the owner names the campaign (so one campaign never blocks another, and a campaign that failed can be started again), two analyst agents fed by a query and a collection search, a compliance check that can end the run, a rework block with a reviewer or owner hand-off, a human step, a Jira issue and an email sent in the sender's name with a reply check. The Slack hand-off, the Jira issue and the email each dedupe on the campaign id, so starting a campaign again sends only what was not sent yet. It needs a mail relay for the email and an Atlassian connection for the Jira issue; the designer agent can start from it and you change the placeholders.
 
 ## Agent steps
 
@@ -111,25 +135,27 @@ What an agent step may and may not do:
 - It runs only where chat sandboxes use the docker provider; on any other
   provider the readiness check is red and the workflow cannot be activated.
 - It has no shell, files, web, delegation or wallet tools, and cannot reach other
-  data than the listed tools. Where your administrator has turned it on, a step
-  before it can read {{ brand }} tables or a collection and pass the result in as
-  input; see [Data for workflow agents](/documentation/workflow-data). BigQuery
-  tables there need full dataset paths, and CTEs are not supported. It has no
-  web tools either, but where your administrator has allowed it a step before
-  it can read public pages from domains you name; see
-  [Web pages for workflow agents](/documentation/workflow-web).
-- It costs at most the step's budget. Without its own `budget: {usd: …}` a step is bounded at 5 USD, which must fit the workflow's `budget.usd`; the readiness check is red when it does not. {{ brand }} sets that amount aside
-  before the agent starts and settles it when the agent has finished; if a run is
-  cancelled while the agent works, the settling follows once the agent has
-  stopped. In rare cases one answer already under way when the budget is reached
-  can finish and be charged at its real cost.
-  A step is counted at its bound, not at what it spent, so give each agent step
-  its own `budget: {usd: …}` (a short write-up is often 0.25 to 0.50 USD) and
-  make the workflow budget cover one pass plus every redo round: four drafts at
-  0.50 USD need 2 USD before retries. When a step sits in a rework block, the
-  readiness check is red if the budget cannot pay for sending the text back once
-  and rewriting it; it ignores `max_repeats` and retries, so it is the least you
-  need, not the whole.
+  data than the listed tools. A step before it can read {{ brand }} tables or a
+  collection and pass the result in as input; see
+  [Data for workflow agents](/documentation/workflow-data). BigQuery tables
+  there need full dataset paths, and CTEs are not supported. It has no web tools
+  either, but a step before it can read public pages from domains you name; see
+  [Web pages for workflow agents](/documentation/workflow-web). A step can also
+  list websites its agent may read itself; see
+  [Which websites an agent step may reach](#which-websites-an-agent-step-may-reach).
+- It costs at most the step's budget. Without its own `budget: {usd: …}` a step is bounded at 5 USD, which must fit the workflow's `budget.usd`; the readiness check is red when it does not. A step starts only
+  when its whole bound still fits in the workflow budget on top of what the run
+  has already spent, and once the agent has finished the run is charged what the
+  step really cost; if a run is cancelled while the agent works, the charge
+  follows once the agent has stopped. In rare cases one answer already under way
+  when the budget is reached can finish and be charged at its real cost.
+  Give each agent step its own `budget: {usd: …}` (a short write-up is often
+  0.25 to 0.50 USD) and make the workflow budget cover one pass plus every redo
+  round as if each step used its whole bound: four drafts at 0.50 USD need 2 USD
+  before retries, and the run usually costs much less. When a step sits in a
+  rework block, the readiness check is red if the text can never be rewritten
+  after you send it back: the rewrite needs the step's whole bound free again,
+  so the workflow budget must be larger than that bound.
 - Every readiness fix that points to a page also carries a full address
   (`fix_url`) built from the instance's public address, so a link given in chat
   or in the CLI opens the right page. It is empty when the instance has no public
@@ -138,6 +164,55 @@ What an agent step may and may not do:
   artifact its instructions come from, the step is blocked with a notice to
   activate the workflow again. Pausing or handing over the workflow, or
   cancelling the run, stops the agent at its next call.
+
+## Which websites an agent step may reach
+
+Each agent step runs in a sandbox with its own network. The network reaches {{ brand }} itself and nothing else, unless the step lists websites.
+A step that lists websites can read pages from them with the `web_fetch` tool, and from nowhere else.
+
+### List the websites of a step
+
+Add `egress_allow` to the step's `profile`. Each entry is a host name such as `www.cnb.cz`, or `*.example.com` for every
+subdomain of `example.com` (but not `example.com` itself):
+
+```yaml
+do:
+  - rates:
+      agent: $bindings.analyst
+      task: "Read today's CZK/EUR rate from https://www.cnb.cz and report it."
+      profile:
+        egress_allow: ["www.cnb.cz"]
+      output_schema: {rate: number, source_url: string}
+```
+
+- A step can list only hosts the agent itself may reach. The agent's owner sets those in the agent's settings
+  (**Run limits**, **Internet access**), and your administrator decides which hosts any agent may ask for. Readiness
+  tells you when a host is not allowed.
+- A step lists at most 20 websites.
+- A step without `egress_allow` reaches no website at all, also when its agent may reach some.
+- `sandbox: {network: none}` also means no website, even with a list.
+
+### What the agent can do there
+
+The agent gets one more tool, `web_fetch`, which reads one page: only `GET`, only `http` and `https` on the normal
+ports, no cookies, no sign-in, at most 2 MB and 20,000 characters of text per page. A redirect to a host outside the
+list is refused.
+
+If the agent tries a host that is not on the list, the read is refused and **the step fails**, so the run does not
+carry on as if nothing happened. The network refuses such a connection too, whatever program in the sandbox tries it.
+
+### Approvals and acknowledgements
+
+A web page is untrusted: it may try to tell the agent what to do. So a workflow with a step that lists websites needs a
+person's approval (`approval: person`) on every step that writes outside it, as with
+[web pages read by a workflow](/documentation/workflow-web). When you activate the workflow, you also acknowledge that
+content from these websites may reach the artifacts or emails it writes.
+
+### When the step ends
+
+The step's sandbox, its network and its proxy are removed as soon as the step's agent has answered, failed or been
+cancelled. They also end on their own when the step's run time is over (the agent's **Run time** limit, two hours
+when it has none).
 
 ## Check, save, read
 
@@ -163,15 +238,24 @@ To go back to an older version, `agnes workflow restore <workflow> <version>
 history is kept and the active version does not change.
 
 The same actions are in the `workflow_*` tools of the MCP server and in the
-`/api/workflows` API.
+`/api/workflows` API. On the workflow page, **Edit** on the Definition tab does
+what `update` does; see [In the web app](#in-the-web-app).
 
 ## Running a workflow
 
 `agnes workflow run WORKFLOW` starts a run of the active version with the owner's rights; only the owner can. `agnes workflow test-run WORKFLOW` runs it in test mode: reads happen for real, every write is replaced by a labelled simulated receipt. To rework one step, `agnes workflow test-run WORKFLOW --from-step STEP --seed-run RUN` starts at that step and takes the earlier steps' saved results from RUN (the same version).
 
-To try new logic on an earlier event, open a run and choose **Replay as test run** (or use the run's menu in the list). The active version runs over that run's input and event time, writes are only simulated, and the new run is a Test run and links back to the run it replayed. `agnes workflow test-run WORKFLOW --replay RUN` does the same. A replay always uses the version that is active now, not the version the earlier run used; to try an older version, activate it first.
+To try new logic on an earlier event, open a run and choose **Replay as test run** (or use the run's menu in the list). The active version runs over that run's input and event time, writes are only simulated, and the new run is a Test run and links back to the run it replayed. `agnes workflow test-run WORKFLOW --replay RUN` does the same. A replay always uses the version that is active now, not the version the earlier run used; to try another version, test it as described above or activate it first.
 
 `agnes workflow runs WORKFLOW` lists runs (narrow them with `--since`, `--until`, `--status` repeated, and `--mode live|test`), `agnes workflow runs-summary WORKFLOW` adds up the runs of a period (the 30 days before now unless you give `--since`/`--until`, at most 366 days) with the same filters, `agnes workflow run-show RUN` shows every step, attempt and receipt and which paths ran, and `agnes workflow cancel RUN` stops a run and everything nested in it. A restart of Agnes in the middle of a run loses and repeats nothing. If the outcome of a send is unknown, the run stops and says so; it never sends again by itself. You settle it yourself: check the outside service (for example the Slack channel), then tell {{ brand }} whether it was sent. `agnes workflow reconcile RUN ACTION --sent` (or `--not-sent`, with an optional `--note`) records your answer, and the run carries on as if the send had succeeded or failed. The workflow's owner, an active deputy, or the person whose connection made the send can settle it, in the Runs tab of the workflow or with the command; the action's id is in `run-show`. "Not sent" is final for that action: the step fails and the run never sends it again (if it actually went out, a later run may send it again). Answering twice the same way does nothing more; the opposite answer is refused. Someone who may settle an action but cannot open the workflow's runs sees just that action, with nothing else of the run. They find it through the notice in their inbox, which links straight to it, not through the Runs list.
+
+### Test a version before activating it
+
+The owner can test any saved version, not only the active one. A test reads with the owner's connections and access, so an Editor can test the active version, a version the owner saved and a version that was once activated; for a version an Editor saved, ask the owner to test it or to save it. In the web app **Test this version** then stays disabled and says why. In the web app, open **Definition** and choose **Test this version** in a version's menu; with no active version, **Runs** offers **Test version N** for the newest one. On the command line it is `agnes workflow test-run WORKFLOW --version N`; a version that starts from a form needs `--input` too, and in the web app it opens the form first.
+
+The test behaves like any test run: reads happen for real, with the owner's connections and access; every write is only simulated and shown as "Planned in this test"; approvals are not asked; and a step for a person asks you, the person who started the test, not the person the version names. Nothing is activated, so nothing starts on a schedule, a webhook or a form because of it.
+
+A version that is not active is tested only when its readiness check shows no problem except the data-sharing statements still to confirm; otherwise the test is refused with the number of problems to fix, and **Readiness** for that version lists them. Those data-sharing statements are not confirmed by a test: the run shows them under **Where data would go**, and activating the version still asks the owner to confirm each one. Starting from a step and replaying an earlier run still use the active version.
 
 ## Get events when a run starts, waits or finishes
 
@@ -244,11 +328,19 @@ The owner finds a **Start** form on the workflow page instead of **Run now**. Ev
 
 A run that {{ brand }} itself cannot process also ends as failed: its error starts with "the engine could not process this run" and an administrator finds the details in the server log.
 
-Finished runs are not kept forever on every instance: an administrator can set how many days their steps, sends and results stay (`retention.workflow_runs_days`). The newest 50 runs of each workflow, open runs and runs something still depends on always stay, and each run that ends leaves a short record in the audit log (when it ran, which version, as whom, and how it ended), kept as long as the audit log keeps its entries.
+Finished runs are not kept forever on every instance: an administrator can set how many days their steps, sends and results stay (`retention.workflow_runs_days`). A set period is at least 7 days. The newest 50 runs of each workflow, its newest successful run, open runs, runs with an action whose result is still not known and runs something still depends on always stay, and each run that ends leaves a short record in the audit log (when it ran, which version, as whom, and how it ended), kept as long as the audit log keeps its entries.
 
 After several failed runs in a row a workflow pauses itself. Three is the default; set your own with `watch: {max_failures: 5}` in the definition. A successful run starts the count again. The owner or an active deputy can resume a workflow paused this way.
 
 An instance workflow, one that admins run for the whole instance, follows other rules. Its failures go to every administrator's inbox and to the instance alert webhook, not to an owner. A transient error, such as the upstream service or the job runner being down, does not pause it: the schedule keeps trying and admins get one alert for the outage. A lasting error, such as a revoked permission or a changed job, and any error {{ brand }} cannot classify pause it at once with an alert; an admin resumes it after fixing the cause. If no run has succeeded for longer than the escalation time (60 minutes unless an admin changes `workflows.instance_freshness_minutes`), admins get a second alert. The first successful run closes the alerts.
+
+An App job started by an instance workflow shares that workflow's failure
+notification. The job's recorded summary carries the cause; reporting the same
+run failure does not add an App job notification. Other problems the job
+reports remain separate, and each new batch reaches the alert webhook even
+when earlier problems remain open.
+Cleaning up old workflow run history does not turn a retained child job into
+a new, independent App job problem.
 
 ## Start from a BPMN diagram
 
@@ -297,17 +389,17 @@ Open the Definition tab, choose the version's menu and pick "Activate this versi
 
 ## Consents
 
-When a workflow uses someone else's connection, the definition names that person. They lend it with `agnes workflow consent grant <workflow> --connection slack --operation slack.post_message`, can narrow it, and withdraw it with `agnes workflow consent revoke`. Giving or withdrawing a consent means the owner activates the workflow again; withdrawing pauses it.
+When a workflow uses someone else's connection or agent, the definition names that person. When that person has not lent it yet and the owner chooses **Ask lenders** on the Readiness tab (or runs `agnes workflow consent ask <workflow>`), or tries to activate, {{ brand }} sends them one notification, "<owner> asks you to lend …", for each thing it asks (again only after the workflow's consents or owner changed). Checking readiness alone asks nobody. It opens the page `/workflow-consents/<workflow>`, which they can open without access to the workflow: it shows the workflow's name, its owner, what is asked (the agent or connection, the steps that use it and the operations), what lending means, and **Lend** and **Withdraw**. The Readiness tab names the same page in its fix, so the owner can also send the link. From the command line, `agnes workflow consent asked <workflow>` shows the same, they lend with `agnes workflow consent grant <workflow> --connection slack --operation slack.post_message`, can narrow it, and withdraw it with `agnes workflow consent revoke`. A lent connection serves the steps that call its actions or tools, with the lender's account and tool grants. An agent step that reads from it, with one of its actions or tools, still reads with the owner's own account, so the owner needs their own access to that connection and the consent does not have to cover the agent's reads. Giving or withdrawing a consent means the owner activates the workflow again; withdrawing pauses it, and starting a run then says so in plain words: the workflow is paused because a consent was withdrawn, and it runs again once the consent is back and the owner resumes and activates it.
 
 ### Lending an agent
 
-A workflow can name an agent that belongs to someone else, written as an agent binding with an `owner` (`cos: {agent: chief-of-staff, owner: $bindings.sender}`) and used as a step agent (`agent: $bindings.cos`) or as an approver (`approval: agent($bindings.cos)`). The agent's owner lends it with `agnes workflow consent grant <workflow> --connection agent:chief-of-staff --operation run:<step> --operation approve:<step>`, naming the steps. By agreeing, the owner also agrees that the agent's resolved instructions are copied into runs of that workflow; if they come from an artifact, you must be allowed to hand that artifact out, not only to read it.
+A workflow can name an agent that belongs to someone else, written as an agent binding with an `owner` (`cos: {agent: chief-of-staff, owner: $bindings.sender}`) and used as a step agent (`agent: $bindings.cos`) or as an approver (`approval: agent($bindings.cos)`). The agent's owner lends it with **Lend** on the page their notification opens, or with `agnes workflow consent grant <workflow> --connection agent:chief-of-staff --operation run:<step> --operation approve:<step>`, naming the steps. Until they do, readiness shows only that the loan is missing, not that the agent is missing. When the workflow is activated, they get a notice naming the workflow and its owner. By agreeing, the owner also agrees that the agent's resolved instructions are copied into runs of that workflow; if they come from an artifact, you must be allowed to hand that artifact out, not only to read it.
 
 When the workflow's owner activates it, {{ brand }} makes a copy of the agent for them. The copy runs under the workflow owner's account and budget, you cannot see its runs, and later edits to your agent do not change an activated workflow; activating again takes the new text. The agent only gives an advisory check as an approver, and mail in a person's name still needs that person's own approval. Withdrawing the consent, letting it expire or deactivating your account stops the next run, approval or action of the workflow; something already sent can still finish. With the switch off, such a workflow is not ready and its approvals and steps stop.
 
 ## Phone calls
 
-When an administrator has turned on workflow phone calls, a workflow can have an agent ring a person and ask a few questions with `phone.call`. The step waits for the call and returns what happened.
+Where an administrator has turned on voice calls, a workflow can have an agent ring a person and ask a few questions with `phone.call`. The step waits for the call and returns what happened.
 
 - The number comes from a `phone` binding written in international form, for example `+420000000000`; it is never typed into the step and never taken from another step's output. `agent` is an `agent` binding: the agent that speaks (its voice and number; its own instructions are not used). `questions` holds one to five questions, `brief` explains what the call is for, and `language` is `cs` or `en`.
 - Every call needs a person's approval. The step's `approval` names a person binding, for example `approval: person($bindings.approver)`. The person approves the exact number, agent, questions, brief, language, the spoken opening and the limits. If any of them changes, the approval no longer applies.
@@ -320,12 +412,12 @@ When an administrator has turned on workflow phone calls, a workflow can have an
 
 ## Email in a person's name
 
-When an administrator has turned on workflow email, a workflow can send a plain-text email with `email.send`. {{ brand }} sends it itself from the instance's own mail relay, the one used for sign-in links and invitations. The recipient sees it from "<Person> via <instance>"; the address is the instance's, and Reply-To is the named person's own {{ brand }} account email, so replies go to that person. {{ brand }} cannot guarantee how a recipient's mail system treats a message that carries one person's name from the instance's address; check your relay's SPF and DKIM before relying on it.
+A workflow can send a plain-text email with `email.send`. {{ brand }} sends it itself from the instance's own mail relay, the one used for sign-in links and invitations. The recipient sees it from "<Person> via <instance>"; the address is the instance's, and Reply-To is the named person's own {{ brand }} account email, so replies go to that person. {{ brand }} cannot guarantee how a recipient's mail system treats a message that carries one person's name from the instance's address; check your relay's SPF and DKIM before relying on it.
 
 - The workflow declares a person binding named `sender_person`. The recipients are fixed in the definition or by `email` bindings: one to five in `to`, up to five in `cc`, no Bcc, no attachments, no HTML. A step's output can fill only the subject (up to 200 characters) and the body (up to 50,000 characters), never a recipient.
 - The approval must include `person($bindings.sender_person)`. That person approves the exact subject and text; an agent they lend, for example their chief-of-staff agent, may approve before them, but never instead of them.
 - When the sender is not the workflow's owner, the sender agrees once with `agnes workflow consent grant <workflow> --connection agnes-mail --operation email.send --resource <each recipient> --definition-version <n> --contract-fingerprint <fingerprint> --disclosure-digest <digest>`. Readiness shows the version, the fingerprint and the digest. The grant is refused unless all of them equal what that workflow version sends, and only the latest or the active version can be granted. The consent names the exact recipients, the version of the action, the data that can reach the email and the domain that receives replies. If any of them changes, the sender agrees again and the owner activates again.
-- A send is tried at most once. If the relay accepts the message, the step succeeds: that means the relay took it, not that it was delivered, and bounces are not tracked. If the relay refuses any recipient, nothing is sent. If the connection drops after the text was handed over, the outcome is unknown and a person settles it; the Message-ID shown with the receipt is what to look for in the Sent folder. Use `dedupe_by` with a business key so a later run does not send the same email again.
+- A send is tried at most once. If the relay accepts the message, the step succeeds: that means the relay took it, not that it was delivered, and bounces are not tracked. If the relay refuses any recipient, nothing is sent. If the connection drops after the text was handed over, the outcome is unknown and a person settles it; the Message-ID shown with the receipt is what to look for in the Sent folder. Use `dedupe_by` with a business key so a later run does not send the same email again. Each step keeps its own keys, so a Slack message, a Jira issue and an email can all dedupe on the same campaign id: starting the workflow again sends only what was not sent yet.
 - Test runs never send email; they show what would have been sent.
 
 `email.find_replies` takes `send: $<send step>.output`, the output of an earlier `email.send` step in the same workflow, and nothing else. It reads the direct replies to that email from a technical mailbox that an administrator sets up for {{ brand }}: the email's Reply-To lists the sender and a reply address with a one-off token, and the email says that replies are also received by {{ brand }}. A reply is accepted only when it answers that exact message, comes from one of the original recipients, is not an automatic reply or bounce, and its sender domain passed DMARC at the trusted mail server. The result lists the replies (at most 10, 64 KB), how many messages were left out and why, and whether the answer is complete; if it is not, the empty list does not mean nobody replied. A reply's text is untrusted content: it can say anything, and the sender address proves the domain, not the person.
@@ -340,11 +432,65 @@ Things to know:
 
 An administrator turns this on with the settings `workflows.email_reply_address_template` (an address containing `{token}`, for example `agnes-replies+{token}@example.com`, delivered to the mailbox; the plus-address delivery needs a manual check) and `workflows.email_trusted_authserv_id`, and sets the mailbox login with `agnes workflow reply-mailbox set` (`check` and `clear` too; the password is read from a prompt, never from the command line). Readiness shows what is missing.
 
+## Use any tool of a connection
+
+A step can call a tool you pick from one of your connections, for example "list the accounts" of a SaaS admin tool
+or "create a ticket" in a helpdesk, even when the workflow has no ready-made action for it.
+
+- Write `call: tool.read` for a tool that only reads, or `call: tool.write` for one that changes something, then
+  the connection binding, the tool's name and its arguments.
+- **Reads.** A tool counts as a read only when your administrator marked it read-only for that connection. What
+  the connected service says about its own tool does not count. Any other tool is a change, so use `tool.write`.
+- **Changes need an approval.** Every `tool.write` step needs `approval: agent(...)` or `approval: person(...)`.
+  The approval shows the connection, the tool and exactly what is sent.
+- **A workflow that reads with a tool needs a person on its writes.** What a tool returns can come from anyone and
+  may try to tell an agent what to do, like a web page. So once a workflow reads with `tool.read` or lets an agent
+  step call a connection's tool, every step that writes outside it needs a person's approval (`approval: person`);
+  an agent's approval is not enough.
+- **If the tool changes.** When an administrator changes the tool's inputs, or whether it counts as a change, the
+  active version stops before calling it. The Readiness tab shows "Tool changed since activation" without blocking
+  anything: check the step against the tool's new inputs and activate again, which pins the tool as it is now.
+- **A lent connection.** When someone lends you the connection, a `tool.read` or `tool.write` step runs with their
+  account, so the tool has to be granted to them, not to you.
+- **If the tool doesn't answer.** A change that times out after it may have happened is marked "Not sure it was
+  sent"; check the other system and choose "Carry on, it was sent" or "Mark as not sent". It is never repeated by
+  itself.
+- **An agent step can read with a tool too.** List `$bindings.<connection>.<tool>` under the step's `tools:` and
+  its agent may call that tool itself, choosing the arguments. Only tools your administrator marked read-only are
+  allowed, and the agent can still use only tools it has itself been given. The agent always reads with your own
+  account and your own grant, never with a connection someone lends you, so you need your own access to that
+  connection even when it is lent for other steps.
+- When you activate the workflow you confirm where data read with one tool may go.
+
+## Contact people from a list in your data
+
+A workflow can write to or call people that a query finds, for example every customer with an overdue invoice.
+You, or the designer, write the query in the workflow; it says which column identifies a person, which holds the
+email address or phone number, which holds the name, and the most people one run may contact. The rest of the
+workflow runs once for each person on the list.
+
+- **You see the list before anyone is contacted.** Each run, the person named in the step approves the whole list
+  once, in their Inbox: the name, address and key of everyone on it, and how many rows were left out. If they
+  reject it, nobody is contacted. The list they approve is the one the run uses, even if your data changes while
+  the approval waits.
+- **Each message still gets a check.** After the list is approved, every email or call needs at least an agent's
+  approval; it can also need a person's. Emails are sent in the name of the person who approved the list.
+- **Limits.** A run contacts at most the number you set, and never more than your administrator allows (100 per run
+  by default). A longer list stops the run before anyone is contacted, so narrow the query or raise the limit.
+  Rows without a key or a valid address, and the same person twice, are left out and listed.
+- **Each person once.** Give the send `dedupe_by: $<item>.key` so a person is contacted once; put a date or a week
+  into the key in your query to contact them again later.
+- **Preview.** Choose the step in the diagram and **Preview recipients** to see who would be contacted if the
+  workflow ran now (or run `agnes workflow recipients <workflow> --step <name>`). Nothing is sent. Only the
+  workflow's owner can preview, because the query reads with the owner's access.
+- **Test runs** read the list for real and ask for the approval, and only pretend to send.
+- When you activate the workflow you confirm that the data it reads may go to addresses taken from that list.
+
 ## Deputies and handover
 
-The owner names a deputy until an end date with `agnes workflow deputy add <workflow> <user> --until <date>`. A deputy can pause and resume, rerun a failed run, settle an unknown outcome and answer approvals routed to the owner. Each of these is recorded under the deputy's name and the owner is told. A deputy never activates, changes consents or uses their own accounts.
+The owner names a deputy until an end date with `agnes workflow deputy add <workflow> <user> --until <date>`, where `<user>` is the person's email or user id. A deputy can look at the workflow's runs, pause and resume it, settle an unknown outcome and answer approvals routed to the owner; a deputy does not start or cancel runs, and is told so when they try. When a deputy pauses the workflow, its page names the deputy. Each of these is recorded under the deputy's name, and the owner gets a notification that names the workflow, the deputy and what they did. A deputy never activates, changes consents or uses their own accounts.
 
-`agnes workflow handover <workflow> --to <user>` gives the workflow to someone else. It is paused, approvals waiting are cancelled, consents that do not allow succession end, and the new owner resumes it, collects the consents it needs and activates it.
+`agnes workflow handover <workflow> --to <user>` gives the workflow to someone else, named by email or user id. Only the owner can hand it over. It is paused, approvals waiting are cancelled, consents that do not allow succession end, and the new owner resumes it, collects the consents it needs and activates it.
 
 Pausing, deactivating and withdrawing a consent keep working even when Workflows are turned off.
 
@@ -354,18 +500,20 @@ Pausing, deactivating and withdrawing a consent keep working even when Workflows
 
 - **Diagram**: the steps drawn as cards with their kind, service and a short description, a decision with a labelled line for each outcome, an approval as its own card before the action it guards, and parallel and repeated steps inside titled boxes. On a wide screen the diagram is split into horizontal bands, top to bottom: People (person steps, a manual start and approvals only a person gives), Agents (agent steps), Checks (decisions, steps that skip repeats, and approvals an agent gives or may hand to a person) and Actions (every outside action, even a read, and nested workflows). The bands are categories of work, not strict owners, and a band nobody uses is left out; a workflow whose steps all fall in one band is drawn without bands, and each card names its band. A scheduled or webhook start and the End sit between the bands. A box around parallel or repeated steps becomes a dashed outline in each band it touches, joined by a thin line, with its title on the top one. When the diagram stacks top to bottom, each card names its band instead. The list of steps under the diagram names the band of each step. Zoom, drag and fit with the buttons; on a phone the diagram stacks top to bottom. A selector above the diagram chooses which definition is drawn, "Active version N" or "Latest saved version M" (the active one first); the goal, start, step descriptions and diagram all follow it, and a hint says when a saved version is newer than the active one. Pick a run above the diagram to see where it got to (by default the newest run that used the shown version, or "No run"): each step shows its state in that run (repeated steps show the last state and a count), steps the run did not reach stay plain, and the diagram is drawn from the version that run used. Select a step to see what it does and its instances in the run: a decision lists its cases in order with each condition and where it leads; a person step shows the question, who answers it (an {{ brand }} user, in their Inbox under Needs you, not by email) and the parts of the answer; a data query shows its SQL, a collection search the collection and the text searched for, and other actions their inputs. Viewers who may not open runs see the plain diagram and the jump to the step's sentence, which for a decision lists every case.
   If you can edit the workflow, **Edit with designer** opens a chat next to the diagram. Ask it to change the workflow ("change the schedule to Monday") and it saves the change as a new version and says "Saved as version N"; the diagram redraws. A question such as "what would this look like?" is answered without saving. Saving makes a new version that is not active, so the version that is running does not change: the line above the diagram says which version is drawn and which is active, and only the owner activates a version. **Restore version K** saves an earlier version as a new one, and if someone saved in the meantime it asks you to look at their version first. Each time the designer saves, a bar above the diagram says "Version N saved (not active)." The owner gets **Check readiness** and **Review and activate**, a deputy **Check readiness**; both leave the designer and open that exact version on the workflow page. Anyone else is told to ask the owner. If someone saved a newer version in the meantime, the bar names it and offers that one instead. **Done** stays visible in a narrow window. **Done** returns to the workflow. [Changing a workflow with the designer](/documentation/workflow-designer) explains the approval card and what happens after a save.
-- **Readiness**: the readiness check with the reason for every item, the steps it affects, what to do and a button to the page where it is fixed. A disclosure you still confirm in the activation dialog reads "Confirm when activating" and does not count as a failure: the heading says "Active" for the active version when everything passes and "Ready to activate" otherwise, and the summary says "All checks passed. Confirm N disclosures when activating." or "N checks need attention". `?version=N` in the address checks that saved version. **Check again** repeats the check and says when it was last checked; **Check connections** asks each connection whether it still answers.
-- **Runs**: above the list a summary of the period shown (the last 30 days, today included, unless you pick another): Runs, Steps run, Total cost and Average per run. Steps run counts the steps that really ran in those runs and in the runs nested in them; steps skipped, not reached or replayed from a saved run for a test do not count, and a step retried counts once. Total cost is the cost of the runs started in the period, over their whole life, and, when it includes money set aside for steps that are still running or whose outcome is not known yet, says so next to the figure ("includes money set aside", also on Average per run); test runs count because they cost too. The summary can lag a few seconds behind the list. Views All, Live and Test, a Status filter (Running, which includes runs being stopped, Needs you, Failed, Stopped, Finished) and a date range of at most 365 days narrow both; they are kept in the page address so a link opens the same view. A test run carries a "Test" tag. A period that is too large to add up in time asks you to narrow it. Each run is labelled live or test, with its result, who or what started it ("<name>, by hand", "Schedule", "Webhook", "Another workflow" or a run from a step; run detail shows this as one "Started by" fact), when it started, how long it took or how long it has been running, and the budget accounted for it. The budget is what the run has used or has set aside so far, not a measured cost: a part still reserved is named as such and can change when it is settled. The list refreshes by itself while the page is open, so scheduled runs appear without a reload, and shows the next scheduled opportunity, or why the schedule is not starting (paused, no active version, or the previous run is still open). It is the earliest time the schedule may start the run, not a promise of the exact minute. Open a run to see a progress line (steps finished, what it is doing now, how long it has run; branches and loops mean there is no fixed total), an Activity list of recorded milestones (the run, each step and each approval, task, send and receipt, with the time it was recorded; waiting and retries between them are not timed), and each step, named in plain words with its round or loop item ("Publish · round 2"), with its attempts, receipts and output, and, for a test run, which steps ran and which did not. A receipt from a test run says it is simulated: nothing was sent. A step of a test run that would have written also shows "Planned in this test": where the action would have gone and the fields it would have sent, as the step planned them (nothing was sent, and a live run still checks permissions, approvals and duplicate sends and uses its own message ids and versions). Anyone who can open the run detail sees it, that is the workflow's Editors and the person who started the run, and it is kept with the run. A planned action over 256 KB is not kept; the step then shows its size and the hash of the planned action instead. An Editor or the person who started a run can cancel it while it is open. An action marked "Not sure it was sent" has buttons for the people allowed to settle it: "Carry on, it was sent" and "Mark as not sent". The owner starts a live run with **Run now** in the page header when the workflow is active and not paused (a person can also ask their agent in chat to run it, and the run then shows as started by that person). The owner can start a test run, and from a finished run can start another one from any step, which reuses the earlier steps' saved results.
+- **Readiness**: the readiness check with the reason for every item, the steps it affects, what to do and a button to the page where it is fixed. A disclosure you still confirm in the activation dialog reads "Confirm when activating" and does not count as a failure: the heading says "Active" for the active version when everything passes and "Ready to activate" otherwise, and the summary says "All checks passed. Confirm N disclosures when activating." or "N checks need attention". `?version=N` in the address checks that saved version. **Check again** repeats the check and says when it was last checked; **Check connections** asks each connection whether it still answers. While a consent or a lent agent is missing, the owner also sees **Ask lenders**, which sends each of those people one notification asking them to lend it.
+- **Runs**: above the list a summary of the period shown (the last 30 days, today included, unless you pick another): Runs, Steps run, Total cost and Average per run. Steps run counts the steps that really ran in those runs and in the runs nested in them; steps skipped, not reached or replayed from a saved run for a test do not count, and a step retried counts once. Total cost is what the runs started in the period cost, over their whole life; while a step is still running or its cost is not known yet the figure reads "so far" (also on Average per run) and grows once that cost is known; test runs count because they cost too. The summary can lag a few seconds behind the list. Views All, Live and Test, a Status filter (Running, which includes runs being stopped, Needs you, Failed, Stopped, Finished) and a date range of at most 365 days narrow both; they are kept in the page address so a link opens the same view. A test run carries a "Test" tag. A period that is too large to add up in time asks you to narrow it. Each run is labelled live or test, with its result, who or what started it ("<name>, by hand", "Schedule", "Webhook", "Another workflow" or a run from a step; run detail shows this as one "Started by" fact), when it started, how long it took or how long it has been running, and what it cost: the real cost of its steps (model use and, for a phone call, the call), "so far" while a step is still running or its cost is not known yet. The list refreshes by itself while the page is open, so scheduled runs appear without a reload, and shows the next scheduled opportunity, or why the schedule is not starting (paused, no active version, or the previous run is still open). It is the earliest time the schedule may start the run, not a promise of the exact minute. Open a run to see a progress line (steps finished, what it is doing now, how long it has run; branches and loops mean there is no fixed total), an Activity list of recorded milestones (the run, each step and each approval, task, send and receipt, with the time it was recorded; waiting and retries between them are not timed), and each step, named in plain words with its round or loop item ("Publish · round 2"), with its attempts, receipts and output, and, for a test run, which steps ran and which did not. A receipt from a test run says it is simulated: nothing was sent. A step of a test run that would have written also shows "Planned in this test": where the action would have gone and the fields it would have sent, as the step planned them (nothing was sent, and a live run still checks permissions, approvals and duplicate sends and uses its own message ids and versions). Anyone who can open the run detail sees it, that is the workflow's Editors, the person who started the run and an active deputy, and it is kept with the run. A planned action over 256 KB is not kept; the step then shows its size and the hash of the planned action instead. An Editor or the person who started a run can cancel it while it is open. An action marked "Not sure it was sent" has buttons for the people allowed to settle it: "Carry on, it was sent" and "Mark as not sent". The owner starts a live run with **Run now** in the page header when the workflow is active and not paused (a person can also ask their agent in chat to run it, and the run then shows as started by that person). The owner can start a test run, and from a finished run can start another one from any step, which reuses the earlier steps' saved results. Editors can start a test run too, and **Test this version** in Definition tests a saved version (see "Test a version before activating it").
 - **Waiting for you**: the questions a step of this workflow asks you by name, with a field for each part of the answer, and the actions that wait for your approval, each titled with the step and the action in words ("Update report alert · Update an artifact", the technical id on a second line), with where it goes and exactly what is sent as one row per field. Long text, such as a Markdown body, is shown wrapped exactly as it will be sent; text over 4,000 characters starts as a partial preview and "Expand to read all N characters" shows all of it, and invisible or text-direction characters are flagged and written out. "Show full action (JSON)" shows the exact content. Only the first approval is open when the tab loads. Approve or reject after a confirmation; approving covers only what is shown. If the content cannot be checked, you can only reject.
-- **Definition**: the saved text of a version, the list of versions, and a comparison of two versions line by line.
+- **Definition**: the saved text of a version, the list of versions, and a comparison of two versions line by line. Someone who can save versions (an Editor, or an admin for an instance workflow) sees **Edit** on the version shown. The editor starts from that version's text and checks it as you type: each problem is listed under the editor with its line, and **Save as a new version** stays disabled, saying why, until there are none and you have changed something. **Show changes since version N** compares your text with the version you started from. Saving adds a new version and never activates it: a note says the new version is saved and not active, which version still runs, and offers **Check readiness** and, for the owner, **Activate version N**. If someone saved a newer version while you were editing, nothing is saved: your text stays, the comparison switches to their version, and saving again adds your text after it. Leaving the page with unsaved edits asks first; **Cancel** drops them.
 - **Settings**: the owner activates, deactivates, pauses and resumes the workflow; a person the workflow asks lends their own connection here and can withdraw it; the owner sets the address for run events and sees how its deliveries go; the owner names deputies, always with an end date, and can hand the workflow over.
 
 ## Who can do what
 
 Anyone signed in can write a workflow and becomes its owner. Sharing follows
-Artifacts: a Reader can open it, an Editor can save new versions, and only the
-owner and admins manage it. If a workflow is moved to a new owner, or put in the
-bin, it is paused; restoring it from the bin does not turn it back on.
+Artifacts: a Reader can open it, an Editor can save new versions and start
+test runs, and only the owner and admins manage it. If a workflow is moved to a new owner, or put in the
+bin, it is paused; restoring it from the bin does not turn it back on. A workflow in the bin is left out of the
+**Workflows** list and of `agnes workflow list`, for its owner and its deputies too, until it is restored.
+A person who can submit a workflow's form but cannot open the workflow sees the form without a link back to it.
 
 An admin turns Workflows on in the server settings. Until then these commands
 and tools say workflows are not turned on.
@@ -416,7 +564,7 @@ if it changes, the approval no longer matches and you are asked again. An approv
 
 ### Sending a part back for rework
 
-When an administrator has turned on workflow rework loops, a workflow can wrap steps in a `rework` block with a
+A workflow can wrap steps in a `rework` block with a
 number of repeats from 1 to 5. If someone rejects an approval inside the block, the workflow goes back to the start
 of the block and the agents there see your reason and the rejected content as marked values, as text to take into account and never as instructions. So when
 you reject something inside such a block, {{ brand }} asks you to say why. After the last repeat another rejection
@@ -433,4 +581,9 @@ An approver agent can also answer "not sure, ask a person" when the step says
 `approval: agent($bindings.reviewer) or person($bindings.owner)`. If it allows, nobody is asked; if it denies, the
 block is reworked; if it is not sure, the person gets the approval. Inside a rework block a plain `agent` step followed by a `person` step can also answer "not sure"; with no person after it the run ends as rejected. If the approver agent is edited after the workflow was activated, its approvals wait until the workflow is activated again.
 
-You cannot start a test run from a step inside a rework block; start from the block or before it.
+You cannot start a test run from a step inside a rework block; start from the block or before it, so the run page
+offers **Run from this step** only outside such a block. Steps can read the round as `$rework.iteration`, numbered as
+the run page numbers rounds: 1 in the first round, 2 after the first rejection. On the run page a step of a round
+that was sent back shows as Stopped with "sent back for rework", not as Failed, and is not counted among the failed
+steps; the Activity
+list starts a fork or a rework block when it starts, before the steps inside it.

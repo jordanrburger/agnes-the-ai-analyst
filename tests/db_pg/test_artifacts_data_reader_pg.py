@@ -276,6 +276,39 @@ def test_a_data_read_loads_the_registry_and_the_manifest_once(client, stack, mon
     assert reads.count(queries_key) == 1
 
 
+def test_a_data_read_without_rows_reads_no_snapshot_object_and_is_refused_alike(client, stack, monkeypatch):
+    from app.auth.jwt import create_access_token
+    from src.repositories import users_repo
+
+    artifact = stack["artifact"]
+    stack["live"].refresh_shared(artifact, actor_user_id=READER)
+    monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: stack["live"])
+    object_key = stack["data_repo"].get(artifact["id"], "revenue")["object_key"]
+    api = TestClient(client.app)
+    headers = {"Authorization": f"Bearer {create_access_token(OWNER, 'o@example.com')}"}
+    full = api.get(f"/api/artifacts/{artifact['id']}/data", headers=headers).json()
+    reads: list[str] = []
+    real_get_bytes = stack["store"].get_bytes
+    monkeypatch.setattr(stack["store"], "get_bytes", lambda key: reads.append(key) or real_get_bytes(key))
+
+    response = api.get(f"/api/artifacts/{artifact['id']}/data?rows=false", headers=headers)
+
+    assert response.status_code == 200, response.text
+    assert object_key not in reads
+    body = response.json()
+    rowless, snapshot = body["snapshots"]["revenue"], full["snapshots"]["revenue"]
+    assert "rows" not in rowless and snapshot["rows"] == [[1]]
+    for key in ("columns", "row_count", "refreshed_at", "generation", "last_error"):
+        assert rowless[key] == snapshot[key]
+    assert rowless["verification"]["status"] == snapshot["verification"]["status"]
+
+    users_repo().set_artifact_audience(SERVICE, [SHARE_GROUP])
+    for path in ("data", "data?rows=false"):
+        refused = api.get(f"/api/artifacts/{artifact['id']}/{path}", headers=headers)
+        assert refused.status_code == 409
+        assert refused.json()["detail"]["error"] == "audience_exceeded"
+
+
 def test_a_stored_snapshot_the_manifest_does_not_name_is_a_404(client, stack):
     """A row for a query the head no longer publishes is not reachable with a
     valid token -- the route answers ``no_such_query``, not the old rows."""
@@ -757,3 +790,20 @@ def test_a_view_frame_of_a_held_version_keeps_its_form_responses(client, stack, 
     assert 'data-form-responses="1"' in frame.text
     assert _rows_reaching(client, share, frame) == []
     assert stack["runner"].calls == []
+
+
+def test_markdown_download_gives_a_reader_the_version_readers_see(client, stack, monkeypatch):
+    from app.auth.jwt import create_access_token
+
+    _viewer_with_approved_v1(stack, monkeypatch)
+    number = _publish(stack, NEW_QUERIES)
+    api = TestClient(client.app)
+    route = f"/api/artifacts/{stack['artifact']['id']}/markdown"
+    reader = {"Authorization": f"Bearer {create_access_token(READER, 'r@example.com')}"}
+    owner = {"Authorization": f"Bearer {create_access_token(OWNER, 'o@example.com')}"}
+
+    held = api.get(route, headers=reader)
+    assert held.status_code == 200, held.text
+    assert "SELECT 2" not in held.text
+    assert api.get(route, params={"version": number}, headers=reader).status_code == 404
+    assert "SELECT 2" in api.get(route, headers=owner).text

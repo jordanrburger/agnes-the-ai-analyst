@@ -260,6 +260,7 @@ _SETTINGS_FIELDS = frozenset(
         "readership_enabled",
         "expires_at",
         "presentation",
+        "open_as",
         # Expiry-reminder settings (migration 0168, spec §1 Settings).
         "expiry_reminder_days",
         "expiry_remind_editors",
@@ -350,6 +351,8 @@ _MIN_REMINDER_DAYS, _MAX_REMINDER_DAYS = 0, 365
 #: default -- today's behaviour. ``start`` -- the reader head opens straight
 #: into presentation mode.
 _PRESENTATION_MODES = ("off", "available", "start")
+
+OPEN_AS_MODES = ("viewer", "full_page")
 
 #: ``status`` values a settings patch may set. ``trashed`` is reachable only
 #: through :meth:`ArtifactsService.trash`, which also stamps
@@ -958,6 +961,7 @@ class ArtifactsService:
         summary_source: str | None = None,
         section_hint: Any = None,
         properties: dict[str, Any] | None = None,
+        look: tuple[str, str] | None = None,
     ) -> dict:
         """The two-phase publish, used by both :meth:`create` and
         :meth:`submit_version`. See the module docstring for the ordering.
@@ -1040,6 +1044,9 @@ class ArtifactsService:
 
         actor_key = self._actor_key(actor)
         with self.repo.engine.begin() as conn:  # transaction A
+            from src.artifacts.composed_publish import enforce_look
+
+            enforce_look(conn, artifact_id, look)
             used = self.repo.bump_counter(conn, "versions", f"{artifact_id}:{actor_key}", _utc_day())
             if used > self.limits["max_versions_per_day"]:
                 # Raising rolls the bump back, so the counter rests AT the cap
@@ -1114,6 +1121,10 @@ class ArtifactsService:
             self.repo.engine.begin() as conn,
         ):
             locked = self.repo.get_in(conn, artifact_id, for_update=True)
+            if locked is not None:
+                from src.artifacts.composed_publish import enforce_look
+
+                enforce_look(conn, artifact_id, look)
             if queries is not None and queries.fetches and locked is not None:
                 from src.artifacts.mcp_fetch_admission import require_viewer_mode
 
@@ -1222,8 +1233,12 @@ class ArtifactsService:
         ctx.take_version()
         with self.repo.engine.begin() as conn:
             ctx.fence(conn)
-            number = self.repo.allocate_version_number(conn, artifact_id)
-            prefix = f"artifacts/{artifact_id}/v{number}"
+            number = (
+                self.repo.claim_version_number(conn, artifact_id, int(imported.original_number))
+                if imported.keep_number
+                else self.repo.allocate_version_number(conn, artifact_id)
+            )
+            prefix = f"artifacts/{artifact_id}/v{number}/{uuid4().hex}"
             html_key = f"{prefix}/index.html"
             source_key = f"{prefix}/{source_name}" if source_name else None
             queries_key = f"{prefix}/queries.json" if queries else None
@@ -1283,7 +1298,7 @@ class ArtifactsService:
         if imported.cover is not None:
             cover_sha256 = imported.cover.sha256
         else:
-            cover_key, cover_sha256 = self._store_version_cover(artifact_id, number, document.html)
+            cover_key, cover_sha256 = self._store_version_cover(artifact_id, number, document.html, prefix=prefix)
         try:
             with self.repo.engine.begin() as conn:
                 ctx.fence(conn)
@@ -1434,7 +1449,13 @@ class ArtifactsService:
             log.warning("artifacts: could not enqueue the first certified query check", exc_info=True)
 
     def _store_version_cover(
-        self, artifact_id: str, number: int, html: str, snapshot: covers.NormalizedCover | None = None
+        self,
+        artifact_id: str,
+        number: int,
+        html: str,
+        snapshot: covers.NormalizedCover | None = None,
+        *,
+        prefix: str | None = None,
     ) -> tuple[str | None, str | None]:
         cover = None
         try:
@@ -1444,7 +1465,7 @@ class ArtifactsService:
         cover = cover or snapshot
         if cover is None:
             return None, None
-        key = f"artifacts/{artifact_id}/v{number}/cover.{cover.ext}"
+        key = f"{prefix or f'artifacts/{artifact_id}/v{number}'}/cover.{cover.ext}"
         try:
             self.store.put_bytes(key, cover.data, _md5(cover.data))
         except Exception:
@@ -1606,6 +1627,7 @@ class ArtifactsService:
         properties: Any = None,
         data_settings: dict[str, Any] | None = None,
         content_kind: str = "document",
+        artifact_id: str | None = None,
     ) -> dict:
         """Create an artifact and its first, ``live`` version."""
         _one_of("content_kind", content_kind, ARTIFACT_CONTENT_KINDS)
@@ -1645,7 +1667,8 @@ class ArtifactsService:
         manifest = self._validate_queries(queries, remote_allowed=bool(data_patch.get("remote_allowed")))
         sealed_actions = self._sealed_actions(self._normalize_actions(actions), manifest, actor)
 
-        artifact_id = ids.new_id()
+        supplied_id = artifact_id is not None
+        artifact_id = artifact_id or ids.new_id()
         if data_patch:
             self._check_data_settings_gates(
                 actor=actor,
@@ -1685,7 +1708,7 @@ class ArtifactsService:
                 actions=sealed_actions,
                 summary=summary,
                 keywords=keywords,
-                preassign_id=cover_key is not None,
+                preassign_id=supplied_id or cover_key is not None,
                 publish_token=publish_token,
                 snapshot_cover=snapshot_cover,
                 in_version_txn=in_version_txn,
@@ -1828,6 +1851,7 @@ class ArtifactsService:
         revision_title: str | None = None,
         properties: Any = None,
         inherit_design: bool = False,
+        look: tuple[str, str] | None = None,
     ) -> dict:
         """Publish a new ``live`` version — Editors only (the owner, the
         ``manage`` level, an admin). Everyone else contributes a comment.
@@ -1969,6 +1993,7 @@ class ArtifactsService:
             in_version_txn=in_version_txn,
             section_hint=section_hint,
             properties=checked["properties"],
+            look=look,
         )
         self.notify_changed(artifact_id, "version")
         usage_telemetry.emit(
@@ -2081,6 +2106,9 @@ class ArtifactsService:
                     hint="mark the comments on that version addressed or dismissed first",
                 )
             self._delete_version_rows(artifact_id, number, recompute_head=True, guard_comments=True)
+        from src.artifacts.code_review import resolve_version_holds
+
+        resolve_version_holds(artifact_id, number, "Version deleted")
         self.notify_changed(artifact_id, "version")
         usage_telemetry.emit(
             usage_telemetry.EVENT_VERSION,
@@ -2111,6 +2139,9 @@ class ArtifactsService:
                     conn, artifact_id, head_mode=mode, head_version=number if mode == "pinned" else None
                 )
                 new_head = self.repo.recompute_head(conn, artifact_id)
+                from src.artifacts.composed_publish import enforce_head_look
+
+                enforce_head_look(conn, artifact_id, new_head)
                 self._record_head_event(conn, artifact_id, actor, current.get("head_version"), new_head)
         self._events_committed()
         self.notify_changed(artifact_id, "version")
@@ -2183,6 +2214,15 @@ class ArtifactsService:
                         f"presentation must be one of {', '.join(_PRESENTATION_MODES)}, got {value!r}",
                     )
                 patch["presentation"] = str(value)
+            elif name == "open_as":
+                self._require_viewer_switch()
+                if value not in OPEN_AS_MODES:
+                    raise ArtifactError(
+                        "invalid_open_as",
+                        422,
+                        f"open_as must be one of {', '.join(OPEN_AS_MODES)}, got {value!r}",
+                    )
+                patch["open_as"] = str(value)
             elif name == "expires_at":
                 # ``null`` clears; the validation that it may only be set on
                 # a ``final`` artifact happens row-locked in
@@ -3168,7 +3208,7 @@ class ArtifactsService:
 
         offer_ids = ownership_offers.pending_ids(artifact_id)
         derived = self._derived_cover_keys(artifact_id)
-        listed_assets = self._listed_asset_keys(artifact_id)
+        listed_assets = [*self._listed_asset_keys(artifact_id), *self._listed_part_keys(artifact_id)]
         with self.repo.engine.begin() as conn:
             if self._locked(conn, artifact_id)["status"] != "trashed":
                 raise InvalidState("only a trashed artifact can be purged", hint="trash it first, then purge")
@@ -3192,6 +3232,15 @@ class ArtifactsService:
             return list(self.store.list_keys(asset_prefix(artifact_id)))
         except Exception:
             log.exception("artifacts: could not list asset blobs of %s; their rows still queue them", artifact_id)
+            return []
+
+    def _listed_part_keys(self, artifact_id: str) -> list[str]:
+        from src.artifacts.composed_publish import parts_prefix
+
+        try:
+            return list(self.store.list_keys(parts_prefix(artifact_id)))
+        except Exception:
+            log.exception("artifacts: could not list composed parts of %s; the parts sweep collects them", artifact_id)
             return []
 
     def _derived_cover_keys(self, artifact_id: str) -> list[str]:
@@ -4747,7 +4796,12 @@ class ArtifactsService:
             ]
             self.repo.enqueue_blob_deletions(conn, artifact_id, keys)
             if recompute_head:
-                self.repo.recompute_head(conn, artifact_id)
+                before = (self.repo.get_in(conn, artifact_id, for_update=True) or {}).get("head_version")
+                after = self.repo.recompute_head(conn, artifact_id)
+                if after != before:
+                    from src.artifacts.composed_publish import enforce_head_look
+
+                    enforce_head_look(conn, artifact_id, after)
 
     def _version_text(self, artifact_id: str, number: int) -> VersionText:
         version = self._require_version(artifact_id, number, servable=True)
@@ -5088,6 +5142,18 @@ class ArtifactsService:
                 hint="list the owner's agents with `agnes agent list`; a shared agent is named by its id",
             )
         return str(agent["id"])
+
+    @staticmethod
+    def _require_viewer_switch() -> None:
+        from app.instance_config import get_artifact_viewer_enabled
+
+        if not get_artifact_viewer_enabled():
+            raise ArtifactError(
+                "artifact_viewer_disabled",
+                409,
+                "the artifact viewer is off for this instance, so Opens in has no effect",
+                hint="an admin turns it on with features.artifact_viewer in /admin/server-config",
+            )
 
     @staticmethod
     def _require_live_cursors_switch() -> None:

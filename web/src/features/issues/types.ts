@@ -7,6 +7,7 @@ export interface IssueQueueRow {
   status: string
   created_by: string
   created_by_email?: string | null
+  created_by_name?: string | null
   external_key?: string | null
   external_category?: string | null
   external_error?: string | null
@@ -14,6 +15,7 @@ export interface IssueQueueRow {
   created_at: string
   via?: components['schemas']['IssueVia'] | null
   external_reporter?: components['schemas']['IssueExternalReporter'] | null
+  responder?: components['schemas']['IssueResponderRef'] | null
 }
 
 export type IssueQueueStatus = 'active' | 'resolved' | 'all'

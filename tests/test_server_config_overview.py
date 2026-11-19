@@ -86,7 +86,7 @@ def test_ai_key_missing(seeded_app, quiet, monkeypatch):
     monkeypatch.setattr("app.instance_config.get_guardrails_llm_provider_ready", lambda: False)
     body = _overview(seeded_app)
     assert _attention(body)["ai_key_missing"]["severity"] == "bad"
-    assert body["areas"]["ai"] == {"status": "bad", "summary": "AI key missing"}
+    assert body["areas"]["ai"] == {"status": "bad", "summary": "Agnes's own work has no AI key. Chat is off"}
     steps = {s["id"]: s for s in body["setup"]}
     assert steps["ai_key"]["done"] is False
 
@@ -809,6 +809,30 @@ def test_a_failed_test_stops_needing_attention_once_its_area_changes(seeded_app,
     assert "test_failed:card-chat-section" not in _attention(_overview(seeded_app))
 
 
+def test_a_failed_google_group_sync_test_needs_attention_only_while_its_switch_is_on(seeded_app):
+    client, auth = seeded_app["client"], _auth(seeded_app)
+
+    def switch(on: bool) -> None:
+        patch = {"sections": {"features": {"google_group_source": on}}, "confirm_danger": True}
+        assert client.post("/api/admin/server-config", json=patch, headers=auth).status_code == 200
+
+    def search_cards() -> set[str]:
+        settings = client.get("/api/admin/server-config/settings", headers=auth).json()
+        return {card["card_id"] for card in settings["cards"]}
+
+    item = "test_failed:card-google-group-source-section"
+    switch(True)
+    try:
+        body = {"connection": "card-google-group-source-section", "ok": False, "text": "Google turned the key down."}
+        client.post(TESTS_URL, json=body, headers=auth)
+        assert item in _attention(_overview(seeded_app))
+        assert "google-group-source-section" in search_cards()
+    finally:
+        switch(False)
+    assert item not in _attention(_overview(seeded_app))
+    assert "google-group-source-section" not in search_cards()
+
+
 def test_a_test_result_goes_stale_only_when_its_own_connection_changes(seeded_app, quiet):
     from src.repositories import audit_repo
 
@@ -992,10 +1016,38 @@ _COPILOT_CHAT = {
             id="a-chat-setting-counts-for-its-provider-while-copilot-on-named-providers-is-off",
         ),
         pytest.param(
+            {"ai": {"providers": {"router": _ROUTER}}, "chat": _COPILOT_CHAT},
+            {
+                "routing": True,
+                "chat_on": True,
+                "engine": "copilot",
+                "claude": False,
+                "claude_needed": False,
+                "named_keys": {"router": True},
+            },
+            [
+                ("main", "anthropic", "missing", ["Agnes's own AI calls"]),
+                ("named:router", "openai_compat", "stored", ["Model for chat"]),
+            ],
+            id="no-chat-row-while-chat-runs-without-claude",
+        ),
+        pytest.param(
             {"chat": {"llm": {"provider": "main"}}},
             {"chat_on": True, "main_key": True, "chat_key": True, "chat_follows_main": True},
             [("main", "anthropic", "stored", ["Agnes's own AI calls", "Chat's Claude calls"])],
             id="chat-following-the-main-provider-is-one-row",
+        ),
+        pytest.param(
+            {
+                "ai": {"providers": {"router": {**_ROUTER, "anthropic_base_url": "https://llm.example.com"}}},
+                "chat": {"llm": {"provider": "gateway", "gateway": {"provider": "router"}}},
+            },
+            {"chat_on": True, "chat_gateway_provider": "router", "named_keys": {"router": True}},
+            [
+                ("main", "anthropic", "missing", ["Agnes's own AI calls"]),
+                ("named:router", "openai_compat", "stored", ["Chat's Claude calls"]),
+            ],
+            id="a-gateway-provider-carries-chat-and-chat-has-no-row-of-its-own",
         ),
     ],
 )
@@ -1095,24 +1147,43 @@ def test_chat_models_offer_what_a_save_accepts(engine, providers, switches, expe
     assert (chat.automatic_unavailable is None) is switches.get("claude", True)
 
 
+def test_a_refused_chat_start_is_read_back_from_the_audit_trail(seeded_app, monkeypatch):
+    from app.chat.llm_main import record_claude_gate, start_refused_without_claude
+
+    assert start_refused_without_claude() is False
+    record_claude_gate(refused=True)
+    assert start_refused_without_claude() is True
+    record_claude_gate(refused=False)
+    assert start_refused_without_claude() is False
+
+
 @pytest.mark.parametrize(
-    ("running", "expected"),
+    ("model", "key", "refused"),
     [
-        pytest.param(("anthropic", "", ""), None, id="same-provider-as-at-start"),
-        pytest.param(("vertex", "old-project", "global"), "Google Cloud (Vertex AI) (old-project)", id="main-changed"),
+        ("claude-sonnet-5-5", "", True),
+        ("claude-sonnet-5-5", "sk-ant", False),
+        ("open-large", "", False),
+        (None, "", False),
     ],
 )
-def test_chat_following_the_main_provider_says_when_it_still_runs_on_the_earlier_one(monkeypatch, running, expected):
-    from types import SimpleNamespace
+def test_an_agent_cannot_be_pinned_to_claude_while_chat_has_no_claude_provider(
+    e2e_env, monkeypatch, model, key, refused
+):
+    import yaml
 
-    from app.api import server_config_overview as overview
+    from app import instance_config
+    from app.api.server_config_ai_providers import claude_model_refusal
 
-    provider, project, region = running
-    manager = SimpleNamespace(
-        config=SimpleNamespace(
-            follows_main=True, llm_provider=provider, vertex_project_id=project, vertex_region=region
-        )
-    )
-    monkeypatch.setattr("app.chat.manager.get_current_chat_manager", lambda: manager)
-    now = SimpleNamespace(follows_main=True, llm_provider="anthropic", vertex_project_id="", vertex_region="")
-    assert overview._chat_main_stale(now) == expected
+    config = {
+        "ai": {"providers": {"router": _ROUTER}},
+        "chat": {"enabled": True, "provider": "docker", "harness": "copilot"},
+    }
+    (e2e_env["data_dir"] / "state" / "instance.yaml").write_text(yaml.dump(config))
+    instance_config._instance_config = None
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    if key:
+        monkeypatch.setenv("ANTHROPIC_API_KEY", key)
+    reason = claude_model_refusal(model)
+    assert (reason is not None) is refused
+    if refused:
+        assert "no Claude provider" in reason

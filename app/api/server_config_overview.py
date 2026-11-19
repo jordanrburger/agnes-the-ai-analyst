@@ -24,7 +24,7 @@ from app.api.server_config_ai_providers import (
     chat_target,
     read_signals,
 )
-from app.api.server_config_layout import AREAS, FIELDS
+from app.api.server_config_layout import AREAS, FIELDS, card_shown
 from app.switches import switch_value
 from src.sharepoint_access import read_model
 from src.source_anchors import DOCUMENT_MODE_REFUSAL
@@ -378,27 +378,6 @@ def _chat_main_refusal(cfg: SimpleNamespace) -> str | None:
     return refusal_message(code, cfg.main_kind) if code else None
 
 
-def _chat_main_stale(cfg: SimpleNamespace) -> str | None:
-    from app.chat.manager import get_current_chat_manager
-
-    if not cfg.follows_main:
-        return None
-    manager = get_current_chat_manager()
-    running = getattr(manager, "config", None) if manager is not None else None
-    if running is None or not getattr(running, "follows_main", False):
-        return None
-    now = (cfg.llm_provider, cfg.vertex_project_id, cfg.vertex_region)
-    then = (
-        getattr(running, "llm_provider", ""),
-        getattr(running, "vertex_project_id", ""),
-        getattr(running, "vertex_region", ""),
-    )
-    if now == then:
-        return None
-    label = KIND_LABELS.get(then[0], then[0])
-    return f"{label} ({then[1]})" if then[0] == "vertex" and then[1] else label
-
-
 def _chat_needs_key(cfg: SimpleNamespace) -> bool:
     from app.chat.copilot_providers import chat_needs_claude
 
@@ -453,7 +432,7 @@ def _chat_waits_for_restart(cfg: SimpleNamespace) -> bool:
     from app.chat.copilot_providers import chat_needs_claude
     from app.chat.llm_main import claude_credential, start_refused_without_claude
 
-    return start_refused_without_claude() and not claude_credential(cfg) and not chat_needs_claude(cfg)
+    return not claude_credential(cfg) and not chat_needs_claude(cfg) and start_refused_without_claude()
 
 
 def _claude_credential(cfg: SimpleNamespace) -> bool:
@@ -829,7 +808,7 @@ def build_overview_response() -> ServerConfigOverviewResponse:
         )
     for connection, result in check("connection tests", lambda: build_connection_tests_response().results, {}).items():
         place = _CONNECTION_PLACES.get(connection)
-        if result.ok or result.stale or place is None:
+        if result.ok or result.stale or place is None or not card_shown(connection.removeprefix("card-")):
             continue
         area, label = place
         attention.append(
@@ -865,19 +844,6 @@ def build_overview_response() -> ServerConfigOverviewResponse:
                 id="chat_main_refused",
                 severity="bad",
                 text=f"Chat is set to use the main provider, but it can't start. {main_refusal}",
-                action="Open the main provider",
-                area="ai",
-                target="ai.api_key",
-            )
-        )
-    stale = _chat_main_stale(chat_cfg) if chat_on and not main_refusal else None
-    if stale:
-        attention.append(
-            AttentionItem(
-                id="chat_main_restart",
-                severity="warn",
-                text=f"The main provider changed, but chat keeps sending its Claude calls to {stale} until Agnes "
-                "restarts.",
                 action="Open the main provider",
                 area="ai",
                 target="ai.api_key",

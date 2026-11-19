@@ -66,6 +66,7 @@ def world(pg_engine_at_head, monkeypatch):
     monkeypatch.setattr("app.api.artifacts_guest._under_limits", lambda *args: True)
     state["artifact"] = artifacts.get(ARTIFACT_ID)
     state["engine"] = pg_engine_at_head
+    state["config"] = config
     state["guest_repo"] = guest_repo
     state["artifacts_repo"] = artifacts
     return state
@@ -952,11 +953,163 @@ def test_the_guest_chrome_points_comments_at_the_page_or_version_being_read(stat
     assert "The plan for next year." in frame.text and "second home version" not in frame.text
 
 
-def test_a_guest_choosing_the_reader_keeps_that_choice_for_the_share(client, doc):
+def test_a_guest_choosing_the_reader_keeps_that_choice_for_the_page(client, doc):
     _signed_in_guest(client, doc, "ada@example.org", level="read")
     share = str(doc["doc"]["share_id"])
     chose = client.get(f"/p/{share}?reader=1&utm_source=mail", headers=NAVIGATE, follow_redirects=False)
     assert chose.status_code == 302, chose.text[:300]
     assert chose.headers["location"] == f"/p/{share}?utm_source=mail"
-    assert f"pub_stay_{share}=1" in chose.headers.get("set-cookie", "")
+    cookie = chose.headers.get("set-cookie", "")
+    assert f"pub_stay_{share}=" in cookie
+    assert "max-age=1800" in cookie.lower()
     assert chose.headers.get("cache-control") == "no-store"
+
+
+def test_only_a_guest_commenter_chrome_keeps_drafts_and_only_with_form_responses_and_guests_on(client, doc):
+    share = str(doc["doc"]["share_id"])
+    artifact_id = str(doc["doc"]["id"])
+    guest = _signed_in_guest(client, doc, "ada@example.org", level="contribute")
+    page = client.get(f"/p/{share}", headers=NAVIGATE)
+    assert page.status_code == 200, page.text[:300]
+    reader = f'data-draft-reader="g:{guest["id"]}"'
+    assert page.text.count(reader) == 2
+    assert 'data-draft-page=""' in page.text
+    assert 'id="gr-draft"' in page.text
+    assert "/_static/guest-drafts.js" in page.text
+    version = re.search(r'data-draft-version="(\d+)"', page.text).group(1)
+    frame_src = unescape(_marked(page, 'id="gr-frame"', "src"))
+    assert f"v={version}&" in frame_src and "latest=1" in frame_src
+    frame = client.get(frame_src)
+    assert f'data-version="{version}"' in frame.text and f'data-share="{share}"' in frame.text
+    load = re.search(r'data-draft-load="([0-9a-f]{32})"', page.text).group(1)
+    assert f"dl={load}" in frame_src
+    assert f'data-draft-load="{load}"' in frame.text
+    for bad in ("", "&dl=NOTHEX", "&dl=" + "a" * 31):
+        other = client.get(f"/p/{share}/guest/frame?v={version}{bad}").text
+        assert 'data-form-responses="1"' in other and "data-draft-load" not in other
+
+    guest = _signed_in_guest(client, doc, "ada@example.org", level="read")
+    page = client.get(f"/p/{share}", headers=NAVIGATE)
+    assert page.text.count(f'data-draft-reader="g:{guest["id"]}"') == 1
+    assert 'id="gr-draft"' not in page.text
+    assert "/_static/guest-drafts.js" in page.text
+
+    guest = _signed_in_guest(client, doc, "ada@example.org", level="contribute")
+    doc["svc"].update_settings(actor=doc["owner"], artifact_id=artifact_id, form_responses=False)
+    off = client.get(f"/p/{share}", headers=NAVIGATE).text
+    assert off.count(f'data-draft-reader="g:{guest["id"]}"') == 1
+    assert "data-draft-version" not in off and 'id="gr-draft"' not in off
+    assert "/_static/guest-drafts.js" in off
+    review = client.get(f"/p/{share}/review", headers=NAVIGATE).text
+    assert f'data-draft-reader="g:{guest["id"]}"' in review and "/_static/guest-drafts.js" in review
+    assert 'data-form-responses="1"' not in client.get(f"/p/{share}/guest/frame").text
+
+    doc["svc"].update_settings(actor=doc["owner"], artifact_id=artifact_id, form_responses=True)
+    doc["on"] = False
+    assert "data-draft-reader" not in client.get(f"/p/{share}", headers=NAVIGATE).text
+
+
+_WATCH = re.compile(r'<script src="/_static/version-watch\.js"[^>]*>')
+
+
+def _guest_watch(client, share: str, query: str = "") -> tuple[str, str]:
+    page = client.get(f"/p/{share}{query}", headers=NAVIGATE)
+    assert page.status_code == 200, page.text[:300]
+    tag = _WATCH.search(page.text)
+    assert tag is not None, page.text[-600:]
+    token = re.search(r' data-watch-token="([^"]*)"', tag.group(0))
+    assert token is not None
+    return tag.group(0), unescape(token.group(1))
+
+
+def _watched(client, share: str, token: str):
+    return client.get(f"/p/{share}/head", headers={"authorization": f"Bearer {token}", "origin": "null"})
+
+
+def _revoke(case: dict) -> None:
+    guests.revoke_guest(str(case["guest"]["id"]), actor_user_id="owner-r")
+
+
+def _move_generation(case: dict) -> None:
+    guests.end_guest_session(str(case["guest"]["id"]), int(case["guest"]["generation"]))
+
+
+def _end_reader_session(case: dict) -> None:
+    from app.artifacts.reader_auth import end_reader_session
+    from src.artifacts.secrets import read_guest_claims
+
+    claims = read_guest_claims(case["client"].cookies.get(GUEST_COOKIE), HOST)
+    assert claims is not None
+    assert end_reader_session(claims.session_id, claims.expires_s)
+
+
+def _switch_guests_off(case: dict) -> None:
+    case["world"]["on"] = False
+
+
+def _deny_external_access(case: dict) -> None:
+    case["world"]["config"]["external_access"] = "deny"
+
+
+def _trash(case: dict) -> None:
+    world = case["world"]
+    with world["engine"].begin() as conn:
+        conn.execute(sa.text("UPDATE artifacts SET status = 'trashed' WHERE id = :a"), {"a": world["doc"]["id"]})
+
+
+@pytest.mark.parametrize(
+    "end",
+    [_revoke, _move_generation, _end_reader_session, _switch_guests_off, _deny_external_access, _trash],
+    ids=["revoked", "generation_moved", "session_ended", "guests_off", "external_access_denied", "trashed"],
+)
+def test_a_guest_watch_follows_new_versions_while_live_and_stops_when_access_ends(client, doc, end):
+    svc, owner, artifact_id = doc["svc"], doc["owner"], doc["doc"]["id"]
+    share = str(doc["doc"]["share_id"])
+    guest = _signed_in_guest(client, doc, "ada@example.org", level="read")
+    tag, token = _guest_watch(client, share, "?refresh=auto")
+    assert 'data-guest="1"' in tag and "data-screen" not in tag
+    assert _watched(client, share, token).json() == {"head_version": 1}
+
+    svc.submit_version(
+        actor=owner,
+        artifact_id=artifact_id,
+        content={"markdown": "# Plan\n\nThe second version.\n"},
+        note=None,
+        base_version=1,
+        title=None,
+        design_system_ref=None,
+    )
+    moved = _watched(client, share, token)
+    assert (moved.status_code, moved.json()) == (200, {"head_version": 2})
+
+    end({"client": client, "world": doc, "guest": guest})
+    refused = _watched(client, share, token)
+    assert refused.status_code in (403, 404)
+    assert "head_version" not in refused.text
+
+
+def test_a_guest_watch_stops_when_only_the_kill_switch_is_off(client, doc, monkeypatch):
+    from app import switches
+
+    share = str(doc["doc"]["share_id"])
+    _signed_in_guest(client, doc, "ada@example.org", level="contribute")
+    _tag, token = _guest_watch(client, share)
+    assert _watched(client, share, token).status_code == 200
+
+    current = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: False if name == guests.KILL_SWITCH else current(name))
+    assert _watched(client, share, token).status_code == 403
+
+
+def test_a_guest_watch_token_names_the_guest_session_and_ends_with_it(client, doc):
+    from src.artifacts.secrets import read_guest_claims, read_watch_token
+
+    share = str(doc["doc"]["share_id"])
+    _signed_in_guest(client, doc, "ada@example.org", level="read")
+    _tag, token = _guest_watch(client, share)
+    session = read_guest_claims(client.cookies.get(GUEST_COOKIE), HOST)
+    claims = read_watch_token(token)
+    assert session is not None and claims is not None
+    assert claims["knd"] == "g" and not claims.get("sub")
+    assert (claims["gst"]["gsid"], claims["gst"]["gen"]) == (session.session_id, session.generation)
+    assert int(claims["exp"]) <= session.expires_s

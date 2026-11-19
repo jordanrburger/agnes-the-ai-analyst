@@ -91,6 +91,7 @@ from app.instance_config import (
 )
 from app.library_page import data_apps_nav_enabled
 from app.observability.metrics import PAGE_TEMPLATE_SCOPE_KEY
+from app.version import APP_VERSION
 from app.web.admin_nav import resolve_section_tabs
 from app.web.chrome_state import agent_panel_nav_enabled, computers_nav_enabled
 from app.web.csrf import get_or_mint_web_csrf, set_web_csrf_cookie
@@ -167,15 +168,6 @@ def _topic_findings_available() -> bool:
     return _corporate_memory_available() and bool(switch_value("session_analysis"))
 
 
-def _review_counts_enabled() -> bool:
-    from app.services.improvement_waiting import one_count_on
-
-    try:
-        return _corporate_memory_available() and one_count_on()
-    except Exception:
-        return False
-
-
 def _memory_reviewer_visible(user: dict[str, Any]) -> bool:
     from src.corporate_memory.curation import memory_reviewer_visible
 
@@ -190,17 +182,27 @@ def _reads_transcripts_as_admin(user: dict[str, Any]) -> bool:
 
 
 def _memory_question_reader_visible(user: dict[str, Any]) -> bool:
-    from src.corporate_memory.curation import curator_tools_on, explicit_curated_domain_ids
+    from src.corporate_memory.curation import explicit_curated_domain_ids
 
     if _reads_transcripts_as_admin(user):
         return True
-    return curator_tools_on() and bool(explicit_curated_domain_ids(user))
+    return bool(explicit_curated_domain_ids(user)) or _decision_owner_reads_questions(user)
+
+
+def _decision_owner_reads_questions(user: dict[str, Any]) -> bool:
+    from src.company_decisions.rights import owned_domain_ids
+    from src.corporate_memory.question_routing import owners_on
+
+    if not owners_on():
+        return False
+    owned = owned_domain_ids(user)
+    return owned is not None and bool(owned)
 
 
 def _memory_proposal_reviewer_visible(user: dict[str, Any]) -> bool:
     from src.corporate_memory.curation import metric_owner_scope
 
-    return _memory_reviewer_visible(user) or bool(metric_owner_scope(user))
+    return _memory_reviewer_visible(user) or bool(metric_owner_scope(user)) or _decision_owner_reads_questions(user)
 
 
 def _artifacts_available() -> bool:
@@ -303,6 +305,12 @@ def _collaborative_sessions_available() -> bool:
     return get_agent_profiles_enabled() and channels_enabled() and collaborative_sessions_enabled()
 
 
+def _agent_handoffs_available() -> bool:
+    from src.agent_handoffs.settings import enabled
+
+    return get_agent_profiles_enabled() and enabled()
+
+
 def _agent_handoff_chains_available() -> bool:
     from src.agent_handoffs.settings import chains_enabled
 
@@ -313,6 +321,18 @@ def _teams_bot_enabled() -> bool:
     from services.teams_bot.config import teams_enabled
 
     return teams_enabled()
+
+
+def _people_enabled() -> bool:
+    from src.people.switch import people_enabled
+
+    return people_enabled()
+
+
+def _directory_enabled() -> bool:
+    from src.directory.resolve import directory_enabled
+
+    return directory_enabled()
 
 
 def _data_app_jobs_enabled() -> bool:
@@ -352,6 +372,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "sharepoint": _sharepoint_available,
     "chat_channels": _chat_channels_available,
     "collaborative_sessions": _collaborative_sessions_available,
+    "agent_handoffs": _agent_handoffs_available,
     "agent_handoff_chains": _agent_handoff_chains_available,
     "agent_workflows_authoring": workflow_authoring_available,
     "telemetry_health": _telemetry_health_enabled,
@@ -361,6 +382,8 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "issue_triage": _issue_triage_enabled,
     "teams_bot": _teams_bot_enabled,
     "debug": _debug_enabled,
+    "people": _people_enabled,
+    "directory": _directory_enabled,
 }
 REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
     "chat": _chat_page_available,
@@ -1221,6 +1244,16 @@ def _workflow_task_assigned(task_id: str, user: dict[str, Any]) -> bool:
     return task is not None and task["assignee_user_id"] == str(user["id"])
 
 
+def _workflow_consent_asked(artifact_id: str, user: dict[str, Any]) -> bool:
+    from src.repositories import RequiresPostgresBackend
+    from src.workflows import consents
+
+    try:
+        return consents.consent_request(artifact_id, str(user["id"])) is not None
+    except RequiresPostgresBackend:
+        return False
+
+
 def _workflow_approval_visible(approval_id: str, user: dict[str, Any]) -> bool:
     from datetime import UTC, datetime
 
@@ -1483,6 +1516,26 @@ def _memory_item_denied(item_id: str, user: dict[str, Any]) -> str | None:
     return None if row is not None and sees_domains(curated_domain_ids(user), row["domain_ids"]) else "not_a_curator"
 
 
+def _directory_person_exists(email: str, user: dict[str, Any]) -> bool:
+    from src.directory import resolve
+    from src.repositories import RequiresPostgresBackend
+
+    try:
+        found = resolve.person(email)
+        if found is None:
+            return False
+        from src.people.hidden import hidden_people, is_hidden
+        from src.people.switch import people_enabled
+
+        if people_enabled() and is_hidden(found, hidden_people()):
+            from src.user_identity import normalize_email
+
+            return normalize_email(user.get("email")) == normalize_email(found.get("email"))
+        return True
+    except RequiresPostgresBackend:
+        return False
+
+
 ENTITIES: dict[str, EntityLookup] = {
     "server_config_area": EntityLookup(exists=_server_config_area_exists, not_found="area_not_found"),
     "studio_domain": EntityLookup(exists=_studio_domain_exists, not_found="unknown studio domain"),
@@ -1552,6 +1605,7 @@ ENTITIES: dict[str, EntityLookup] = {
     "workflow": EntityLookup(exists=_workflow_readable, not_found="workflow_not_found"),
     "workflow_form": EntityLookup(exists=_workflow_form_submittable, not_found="form_not_found"),
     "workflow_task": EntityLookup(exists=_workflow_task_assigned, not_found="task_not_found"),
+    "workflow_consent_request": EntityLookup(exists=_workflow_consent_asked, not_found="consent_request_not_found"),
     "workflow_approval": EntityLookup(exists=_workflow_approval_visible, not_found="approval_not_found"),
     "workflow_run": EntityLookup(exists=_workflow_run_settleable, not_found="workflow_run_not_found"),
     "data_app": EntityLookup(exists=_data_app_exists, not_found="data_app_not_found", denied=_data_app_denied),
@@ -1587,6 +1641,7 @@ ENTITIES: dict[str, EntityLookup] = {
     "session_transcript": EntityLookup(
         exists=lambda value, user: False, not_found="session_not_found", exists_params=_session_transcript_exists
     ),
+    "directory_person": EntityLookup(exists=_directory_person_exists, not_found="directory_person_not_found"),
 }
 
 
@@ -1792,27 +1847,6 @@ def _dev_server_base(dev_server: str) -> str | None:
 
 
 def _collect_css(manifest: Mapping[str, Any], key: str) -> list[str] | None:
-    """CSS hrefs for one manifest entry AND everything it (transitively) imports.
-
-    Vite only lists a stylesheet under the ``css`` key of the chunk it was
-    extracted from — a stylesheet several entries share (the design system's
-    compiled Tailwind bundle, imported by both ``main.tsx`` and the
-    ``deck-preview`` island) is hoisted onto its own shared chunk instead and
-    is reachable only by walking that chunk's own ``imports``. Reading only
-    the requested entry's own ``css`` silently drops every such shared
-    stylesheet: ``main.tsx`` has no ``css`` of its own (its static
-    ``import './styles.css'`` lands on the shared ``styles`` chunk instead,
-    since ``deck-preview`` imports the same file), so no SPA page or island
-    ever linked it — every ``@keboola/design`` component rendered with its
-    own layout classes (flex, items-center, sizing, spacing, its own
-    border/background) entirely missing from the page.
-
-    The walk is iterative with a visited set: a hand-edited or corrupted
-    manifest may hold a cyclic ``imports`` graph, or an acyclic chain deep
-    enough to exhaust the recursion limit, and either must take the fail-soft
-    path rather than raise on every request. Order is depth-first, imports
-    before the importing chunk's own sheets.
-    """
     collected: list[str] = []
     seen = {key}
     # (chunk key, index of the next import to visit)
@@ -1905,69 +1939,6 @@ def asset_tags(manifest: dict[str, Any] | None, dev_server: str | None = None) -
         log.warning("SPA bundle missing: no usable %s in %s", SPA_ENTRY, MANIFEST_PATH)
         return Markup(_MISSING_BUILD)
     return tags
-
-
-# Widget islands (ADR-FE-7): React widgets mounted into pages that are still
-# Jinja. An entry not listed here cannot be emitted — the list is the
-# registry, and `tests/test_spa_islands.py` holds it to the Vite inputs.
-ISLAND_ENTRIES: Final = frozenset(
-    {
-        "src/islands/deck-preview/main.tsx",
-        "src/islands/share-request-review/main.tsx",
-        "src/islands/share-dialog/main.tsx",
-        "src/islands/agent-avatar/main.ts",
-        "src/islands/thinking-orb/main.tsx",
-        "src/islands/ask-anywhere/main.ts",
-        "src/islands/decision-panel/main.tsx",
-        "src/islands/transcript-items/main.tsx",
-        "src/islands/run-cards/main.tsx",
-        "src/islands/space-map/main.tsx",
-        "src/islands/page-map/main.tsx",
-    }
-)
-
-
-def island_tags(entry: str) -> Markup:
-    """Tags that load one island's bundle into a Jinja page — or nothing.
-
-    Unlike ``asset_tags`` a missing build is silent on the page: the host
-    page owns its fallback (ADR-FE-7 rule 4), and a missing-build banner in
-    the middle of a working legacy page would be the bigger regression.
-    """
-    if entry not in ISLAND_ENTRIES:
-        raise ValueError(f"not a registered island entry: {entry!r}")
-    tokens = brand_tokens_css()
-    style = Markup(f"<style data-agnes-island-tokens>{tokens}</style>") if tokens else Markup("")
-    dev_server = dev_server_from_env()
-    if dev_server:
-        base = _dev_server_base(dev_server)
-        if base is not None:
-            # A page may carry the shell's preamble already; injecting the
-            # refresh runtime twice is harmless, loading @vite/client twice is not.
-            return style + Markup(
-                '<script type="module">'
-                "if(!window.__vite_plugin_react_preamble_installed__){"
-                f"const m=await import('{base}@react-refresh');"
-                "m.default.injectIntoGlobalHook(window);"
-                "window.$RefreshReg$=()=>{};window.$RefreshSig$=()=>(t)=>t;"
-                "window.__vite_plugin_react_preamble_installed__=true;}"
-                "</script>"
-                f'<script type="module" src="{base}@vite/client"></script>'
-                f'<script type="module" src="{base}{escape(entry)}"></script>'
-            )
-    tags = _entry_tags(read_manifest() or {}, entry)
-    if tags is None:
-        log.warning("SPA island bundle missing: no usable %s in %s", entry, MANIFEST_PATH)
-        return Markup("")
-    return style + tags
-
-
-# Registered here, not in app.web.router: this module already imports
-# `templates` from there (see the module docstring/import above), so router.py
-# importing `island_tags` back would cycle — app.web.spa would be mid-import
-# the moment router.py reached that line. Registering on the same `templates`
-# object from this side keeps the dependency one-directional.
-templates.env.globals["spa_island_tags"] = island_tags
 
 
 def literal_siblings(app_routes: Iterable[Any], template: str, listed: Iterable[str] = ()) -> list[str]:
@@ -2207,12 +2178,14 @@ def build_bootstrap(
         "route": route.path,
         "routes": [_route_entry(r, siblings or {}) for r in listed_routes(routes, route, raw_user, request)],
         "flags": client_flags(request, raw_user),
+        "version": APP_VERSION,
     }
     from app.chat.config import foundation_mcp_enabled
     from app.chat.copilot_background_runs import enabled as background_runs_enabled
     from app.chat.copilot_policy import copilot_enabled
     from app.chat.early_admission import enabled as early_admission_enabled
     from app.switches import switch_value
+    from src.agent_chat_setup.switch import available as agent_chat_setup_available
     from src.repositories import use_pg
 
     chat_config = getattr(request.app.state, "chat_config", None) if request is not None else None
@@ -2238,6 +2211,7 @@ def build_bootstrap(
         "agent_first_prompts": get_agent_first_prompts_enabled(),
         "simple_agents_list": get_simple_agents_list_enabled(),
         "compact_agent_panel": get_compact_agent_panel_enabled(),
+        "agent_chat_setup": agent_chat_setup_available(),
         "mcp_display_names": bool(switch_value("mcp_display_names")),
         "sharepoint_parent_scope_proposal": bool(switch_value("sharepoint_parent_scope_proposal")),
         "quick_search": bool(switch_value("quick_search")),
@@ -2248,6 +2222,7 @@ def build_bootstrap(
         "claude_enterprise_analytics": bool(switch_value("claude_enterprise_analytics")),
         "owned_groups": bool(switch_value("owned_groups")),
         "synced_row_rules": bool(switch_value("synced_row_rules")),
+        "sharepoint_site_registration": bool(switch_value("sharepoint_site_registration")),
     }
     if any(switches.values()):
         bootstrap["switches"] = switches
@@ -2263,8 +2238,6 @@ def build_bootstrap(
         bootstrap["graph"] = True
     if _quiet_telemetry_enabled():
         bootstrap["quiet_telemetry"] = True
-    if _review_counts_enabled():
-        bootstrap["review_counts"] = True
     if _telemetry_health_enabled():
         bootstrap["telemetry_health"] = True
     if _issue_triage_enabled():
@@ -2311,7 +2284,6 @@ def _memory_review_roles(user: dict[str, Any]) -> dict[str, Any]:
     from app.switches import switch_value
     from src.corporate_memory.curation import (
         curated_domain_ids,
-        curator_tools_on,
         memory_reviewer_visible,
         metric_owner_scope,
     )
@@ -2320,9 +2292,8 @@ def _memory_review_roles(user: dict[str, Any]) -> dict[str, Any]:
         "curator": memory_reviewer_visible(user),
         "metric_owner": bool(metric_owner_scope(user)),
         "questions": _memory_question_reader_visible(user),
+        "curated_domain_ids": sorted(curated_domain_ids(user) or []),
     }
-    if switch_value("improvement_five_tabs"):
-        roles["five_tabs"] = True
     if switch_value("review_status_column"):
         roles["review_status"] = True
     if switch_value("memory_team_hint_scope"):
@@ -2331,9 +2302,15 @@ def _memory_review_roles(user: dict[str, Any]) -> dict[str, Any]:
         roles["data_requests"] = True
     if _corporate_memory_available() and switch_value("memory_curator_routing"):
         roles["curator_routing"] = True
-    if curator_tools_on():
-        curated = curated_domain_ids(user)
-        roles = {**roles, "curator_tools": True, "curated_domain_ids": sorted(curated or [])}
+    if _corporate_memory_available() and switch_value("memory_business_owner_routing"):
+        roles["business_owner_routing"] = True
+        if _decision_owner_reads_questions(user):
+            roles["decision_owner"] = True
+    if _corporate_memory_available() and switch_value("memory_question_decide"):
+        from src.semantic.effective import annotations_enabled
+
+        roles["question_decide"] = True
+        roles["metric_notes"] = bool(annotations_enabled())
     if not _topic_findings_available():
         return roles
     roles["topic_findings"] = True

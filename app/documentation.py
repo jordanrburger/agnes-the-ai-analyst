@@ -177,6 +177,12 @@ def _gate_plain_approval_cards() -> bool:
     return enabled()
 
 
+def _gate_approval_ask_again() -> bool:
+    from app.chat.approval_timeout import enabled
+
+    return enabled()
+
+
 def _gate_quick_choices() -> bool:
     from app.switches import switch_value
 
@@ -305,6 +311,18 @@ def _gate_product_events() -> bool:
     return bool(switch_value("product_events"))
 
 
+def _gate_people() -> bool:
+    from src.people.switch import people_enabled
+
+    return people_enabled()
+
+
+def _gate_directory() -> bool:
+    from src.directory.resolve import directory_enabled
+
+    return directory_enabled()
+
+
 def _gate_ops_export() -> bool:
     from app.switches import switch_value
 
@@ -345,18 +363,6 @@ def _gate_agent_workflows_engine() -> bool:
     from src.workflows import exposure
 
     return exposure.instance_ops_on() and _gate_artifacts()
-
-
-def _gate_workflow_data_reads() -> bool:
-    from app.switches import switch_value
-
-    return _gate_agent_workflows() and bool(switch_value("workflow_data_reads"))
-
-
-def _gate_workflow_web_reads() -> bool:
-    from app.switches import switch_value
-
-    return _gate_agent_workflows() and bool(switch_value("workflow_web_reads"))
 
 
 def _gate_metric_governance() -> bool:
@@ -528,8 +534,6 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "desktop_app_download": _gate_desktop_app_download,
     "agent_workflows": _gate_agent_workflows,
     "agent_workflows_engine": _gate_agent_workflows_engine,
-    "workflow_data_reads": _gate_workflow_data_reads,
-    "workflow_web_reads": _gate_workflow_web_reads,
     "metric_governance": _gate_metric_governance,
     "bigquery_passthrough": _gate_bigquery_passthrough,
     "notifications": _gate_notifications,
@@ -554,12 +558,15 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "approval_levels": _gate_approval_levels,
     "chat_artifact_sharing": _gate_chat_artifact_sharing,
     "plain_approval_cards": _gate_plain_approval_cards,
+    "approval_ask_again": _gate_approval_ask_again,
     "quick_choices": _gate_quick_choices,
     "push_notifications": _gate_push_notifications,
     "semantic_annotations": _gate_semantic_annotations,
     "company_decisions": _gate_company_decisions,
     "copilot_conversation_background_runs": _gate_copilot_background_runs,
     "product_events": _gate_product_events,
+    "people": _gate_people,
+    "directory": _gate_directory,
     "ops_export": _gate_ops_export,
     "knowledge": _gate_knowledge,
     "knowledge_repository": _gate_knowledge_repository,

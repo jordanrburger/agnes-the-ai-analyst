@@ -113,6 +113,7 @@ export const PageErrorSchema = z.object({
       z.object({ kind: z.literal('view_as_self') }),
       z.object({ kind: z.literal('view_as'), target_email: z.string() }),
       z.object({ kind: z.literal('admin_elevation_paused') }),
+      z.object({ kind: z.literal('artifact_unavailable'), share: z.string() }),
     ])
     .nullable(),
   request_id: z.string().nullable(),
@@ -176,6 +177,7 @@ export const BootstrapSchema = z.object({
     }),
   ),
   flags: FlagsSchema.optional(),
+  version: z.string().optional(),
   chat_return: z.object({ href: z.string(), label: z.string() }).optional(),
   artifacts: z
     .object({
@@ -224,14 +226,16 @@ export const BootstrapSchema = z.object({
     .object({
       curator: z.boolean(),
       metric_owner: z.boolean(),
+      decision_owner: z.boolean().optional(),
       topic_findings: z.boolean().optional(),
-      curator_tools: z.boolean().optional(),
       curated_domain_ids: z.array(z.string()).optional(),
-      five_tabs: z.boolean().optional(),
       review_status: z.boolean().optional(),
       team_hint: z.boolean().optional(),
       data_requests: z.boolean().optional(),
       curator_routing: z.boolean().optional(),
+      business_owner_routing: z.boolean().optional(),
+      question_decide: z.boolean().optional(),
+      metric_notes: z.boolean().optional(),
       skill_proposals: z.boolean().optional(),
       skill_apply: z.boolean().optional(),
       questions: z.boolean().optional(),
@@ -243,7 +247,6 @@ export const BootstrapSchema = z.object({
   news: z.boolean().optional(),
   graph: z.boolean().optional(),
   quiet_telemetry: z.boolean().optional(),
-  review_counts: z.boolean().optional(),
   telemetry_health: z.boolean().optional(),
   issue_triage: z.boolean().optional(),
   error: PageErrorSchema.optional(),
@@ -270,6 +273,7 @@ export const BootstrapSchema = z.object({
       agent_first_prompts: z.boolean().optional(),
       simple_agents_list: z.boolean().optional(),
       compact_agent_panel: z.boolean().optional(),
+      agent_chat_setup: z.boolean().optional(),
       mcp_display_names: z.boolean().optional(),
       sharepoint_parent_scope_proposal: z.boolean().optional(),
       quick_search: z.boolean().optional(),
@@ -280,6 +284,7 @@ export const BootstrapSchema = z.object({
       claude_enterprise_analytics: z.boolean().optional(),
       owned_groups: z.boolean().optional(),
       synced_row_rules: z.boolean().optional(),
+      sharepoint_site_registration: z.boolean().optional(),
     })
     .optional(),
   chat_pin_to_home: z.boolean().optional(),
@@ -287,6 +292,9 @@ export const BootstrapSchema = z.object({
   chat_stream_block_sealing: z.boolean().optional(),
   chat_merge_follow_ups: z.boolean().optional(),
   chat_quick_choices: z.boolean().optional(),
+  chat_approval_ask_again: z.boolean().optional(),
+  chat_question_offers: z.boolean().optional(),
+  chat_message_max_chars: z.number().int().positive().optional(),
   voice: z.object({ available: z.boolean(), ready: z.boolean() }).optional(),
   user_memory: z
     .object({
@@ -309,8 +317,16 @@ export type Bootstrap = z.infer<typeof BootstrapSchema>
     pathname: an exact entry wins, then a parameterized template that matches
     it, skipping the literal siblings the server answers first — the same
     precedence as `servedAsSpa`. */
+function tabSwitchedOff(bootstrap: Bootstrap, tab: SectionTab): boolean {
+  const guards = bootstrap.flags?.guards
+  if (!guards || tab.active) return false
+  const guard = bootstrap.routes.find((r) => r.path === tab.href.split('?')[0])?.guard
+  return guard !== undefined && guards[guard] === false
+}
+
 export function sectionTabsFor(bootstrap: Bootstrap, path: string): SectionTab[] {
-  return routeEntryFor(bootstrap, path)?.section_tabs ?? []
+  const tabs = routeEntryFor(bootstrap, path)?.section_tabs ?? []
+  return tabs.filter((tab) => !tabSwitchedOff(bootstrap, tab))
 }
 
 export function detailBackFor(

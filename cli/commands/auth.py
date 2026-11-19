@@ -122,6 +122,7 @@ def _store_personal_token(session_token: str, email: str) -> None:
         json={
             "name": f"Agnes CLI ({socket.gethostname()})"[:80],
             "expires_in_days": _PASSWORD_LOGIN_TOKEN_DAYS,
+            "surface": "stack",
         },
         headers={"Authorization": f"Bearer {session_token}"},
     )

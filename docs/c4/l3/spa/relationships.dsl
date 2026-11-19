@@ -41,7 +41,7 @@ spaCatalog -> apiInstanceAdmin "Advanced setup guide" "HTTPS"
 
 spaArtifacts -> apiArtifacts "Artifacts, design systems and content systems" "HTTPS"
 spaArtifacts -> apiArtifactKnowledgeSpaces "Page reading, editing and history, plus independently shared Space membership" "HTTPS"
-spaArtifacts -> gwChatApi "Deck island reads a session's deck file" "HTTPS"
+spaArtifacts -> gwChatApi "Deck preview pane reads a session's deck file" "HTTPS"
 spaArtifacts -> spaPatterns "Page patterns" "in-process"
 spaArtifacts -> apiStackApi "Sharing" "HTTPS"
 
@@ -52,3 +52,7 @@ spaPersonal -> apiOnboarding "Notification inbox" "HTTPS"
 spaPersonal -> spaPatterns "Page patterns" "in-process"
 spaPersonal -> gwAgentSessions "Schedule overview, agent runs and run attention" "HTTPS"
 spaAdminData -> gravatar "Avatar images of the people listed in a share request, on the admin People and Adoption pages" "HTTPS"
+
+spaPeople -> apiPeople "People search, the unit tree, Reporting Lines a branch at a time, the caller's Job Description and Correction Reports" "HTTPS"
+spaPeople -> apiDirectory "A person's and a Unit's page" "HTTPS"
+spaPeople -> spaPatterns "Page patterns" "in-process"

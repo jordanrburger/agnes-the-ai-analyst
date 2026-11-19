@@ -2,7 +2,8 @@ import type { MouseEvent } from 'react'
 import { AppLink, StatusMark, Timestamp, type Column } from '../../patterns'
 import type { StatusTone } from '../../patterns/statusWords'
 import type { IssueQueueRow } from './types'
-import { reporterName } from './via'
+import { PersonName } from './PersonName'
+import { reporterEmail, reporterName } from './via'
 
 export function issueRef(row: IssueQueueRow): string {
   return row.external_key || '#' + row.number
@@ -40,6 +41,7 @@ export function statusBadge(row: IssueQueueRow, viewer: IssueViewer) {
 export interface IssueColumnsOptions {
   basePath: string
   viewer?: IssueViewer
+  showTeam?: boolean
   onOpen?: (row: IssueQueueRow) => void
 }
 
@@ -49,7 +51,7 @@ function isPlainClick(event: MouseEvent<HTMLAnchorElement>): boolean {
 
 export function issueColumns(
   showCategory: boolean,
-  { basePath, viewer = 'admin', onOpen }: IssueColumnsOptions,
+  { basePath, viewer = 'admin', showTeam = false, onOpen }: IssueColumnsOptions,
 ): Column<IssueQueueRow>[] {
   const columns: Column<IssueQueueRow>[] = [
     { id: 'id', header: 'ID', cell: (r) => issueRef(r) },
@@ -78,11 +80,14 @@ export function issueColumns(
       id: 'reporter',
       header: 'Reporter',
       className: 'iss-reporter-cell tw:text-sm tw:text-muted-foreground',
-      cell: reporterName,
+      cell: (r) => <PersonName name={reporterName(r)} email={reporterEmail(r)} />,
     })
   }
   if (showCategory) {
     columns.push({ id: 'category', header: 'Category', cell: (r) => r.external_category || '' })
+  }
+  if (showTeam) {
+    columns.push({ id: 'team', header: 'Team', cell: (r) => r.responder?.name ?? '' })
   }
   columns.push(
     { id: 'status', header: 'Status', cell: (r) => statusBadge(r, viewer) },

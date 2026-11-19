@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.auth.session_principal import AgentPrincipal, MonitoringPrincipal, PRINCIPAL_TYPES
+from src.artifacts.data_reads import read_once_per_request
 from src.monitoring.schemas import MonitoringRefused
 
 DEFAULT_PROMPT = "You are Agnes, evaluating monitored business indicators using only the context admitted for this run."
@@ -159,6 +160,7 @@ def _profile(row: dict, members: list[str]) -> dict:
     }
 
 
+@read_once_per_request
 def resolve_authority(
     row: dict, *, evaluation_id: str = "", attempt_token: str = ""
 ) -> tuple[MonitoringPrincipal, dict, dict]:
@@ -173,7 +175,7 @@ def resolve_authority(
     members = user_ids(row)
     agent = _profile(row, members)
     reach = reach_resolver()
-    own = resolve_agent_authority(agent["id"])
+    own = resolve_agent_authority(agent["id"], agent_row=agent, reach=reach)
     intersection: dict[str, frozenset[str]] = {}
     for kind in ResourceType:
         allowed = frozenset(own.get(kind.value, ()))
@@ -216,6 +218,8 @@ def proof_is_current(row: dict, proof: dict) -> bool:
     from src.repositories import table_registry_repo
 
     try:
+        if not proof.get("base_hash"):
+            return False
         principal, current, _agent = resolve_authority(row)
         if current["base_hash"] != proof.get("base_hash"):
             return False

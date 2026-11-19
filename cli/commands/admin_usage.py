@@ -11,7 +11,7 @@ from urllib.parse import quote
 import typer
 
 from cli.chat_cost_format import format_chat_cost
-from cli.client import api_delete, api_get, api_post, api_put, get_client
+from cli.client import api_delete, api_get, api_post, api_put, error_detail_object, get_client
 
 app = typer.Typer(help="Telemetry export and admin queries.")
 _SECTION_USAGE = "Usage & cost"
@@ -1185,12 +1185,23 @@ def otlp_status(
 _IDENTITIES_PATH = "/api/admin/telemetry/identities"
 
 
+def _error_code(resp) -> str | None:
+    detail = error_detail_object(resp)
+    return detail.get("code") if isinstance(detail, dict) else None
+
+
 def _identity_error(resp, context: str) -> None:
     if resp.status_code == 404:
-        try:
-            code = (resp.json().get("detail") or {}).get("code")
-        except Exception:
-            code = None
+        code = _error_code(resp)
+        if code == "identity_hints_disabled":
+            typer.echo("[err] identity hints are not switched on on this server", err=True)
+            raise typer.Exit(1)
+        if code == "identity_paging_disabled":
+            typer.echo(
+                "[err] identity paging is not switched on on this server (features.telemetry_identity_paging)",
+                err=True,
+            )
+            raise typer.Exit(1)
         if code == "identity_not_found":
             typer.echo(
                 "[err] identity not found — list ids with `agnes admin telemetry identities`",
@@ -1204,11 +1215,7 @@ def _identity_error(resp, context: str) -> None:
             )
             raise typer.Exit(1)
     if resp.status_code == 422:
-        try:
-            code = (resp.json().get("detail") or {}).get("code")
-        except Exception:
-            code = None
-        if code == "user_not_assignable":
+        if _error_code(resp) == "user_not_assignable":
             typer.echo("[err] that account cannot own telemetry sessions — assign a human account", err=True)
             raise typer.Exit(1)
     _handle_llm_error(resp, context)
@@ -1438,24 +1445,163 @@ def health(
         typer.echo(line)
 
 
+_WORKER_LOAD_WINDOWS = ("15m", "1h", "6h", "24h")
+
+
+def _worker_load_lines(data: dict) -> list[str]:
+    period = data["period"]
+    lines = [f"API worker load, last {data['window']} ({period['since']} to {period['until']}, UTC)", ""]
+    lines.append("Routes by CPU time (requests, CPU ms on the event loop + in threads, mean and max wall ms):")
+    for route in data["routes"]:
+        lines.append(
+            f"  {route['method']} {route['route']}: {route['requests']} requests, "
+            f"{route['loop_cpu_ms_sum']:.0f} + {route['thread_cpu_ms_sum']:.0f} ms CPU, "
+            f"wall mean {route['wall_ms_mean']:.1f} ms, max {route['wall_ms_max']:.0f} ms"
+        )
+    if not data["routes"]:
+        lines.append("  no requests were measured in this period")
+    lines.append("")
+    lines.append("Server processes:")
+    for worker in data["workers"]:
+        lines.append(
+            f"  {worker['replica']}: loop lag mean {worker['lag_ms_mean']:.1f} ms, max {worker['lag_ms_max']:.0f} ms; "
+            f"CPU {worker['process_cpu_ms']:.0f} ms, not attributed {worker['unattributed_cpu_ms']:.0f} ms; "
+            f"database pool {worker['pool_waits']} of "
+            f"{worker['pool_acquires'] + worker['pool_timeouts']} attempts waited, "
+            f"longest {worker['pool_wait_ms_max']:.0f} ms, {worker['pool_timeouts']} timed out, "
+            f"up to {worker['pool_in_use_max']} of "
+            f"{'unlimited' if worker['pool_capacity'] < 0 else worker['pool_capacity']} connections in use"
+        )
+    if not data["workers"]:
+        lines.append("  no server process reported in this period")
+    lines.append("")
+    lines.append("source: server")
+    return lines
+
+
+@app.command("worker-load", rich_help_panel=_SECTION_SESSIONS)
+def worker_load(
+    window: str = typer.Option("1h", "--window", help="Period to cover: 15m, 1h, 6h or 24h."),
+    limit: int = typer.Option(50, "--limit", min=1, max=500, help="Maximum routes."),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON instead of a summary."),
+):
+    """Show which routes use the server's CPU and how loaded each process is.
+
+    Per route: requests, wall time and CPU time. Per server process: event-loop lag, CPU not attributed to a route, and waits for a database connection.
+    Server-only: the server's own processes record these numbers and they are never pulled locally.
+    """
+    if window not in _WORKER_LOAD_WINDOWS:
+        typer.echo(f"[err] --window must be one of {', '.join(_WORKER_LOAD_WINDOWS)}", err=True)
+        raise typer.Exit(2)
+    resp = api_get("/api/admin/telemetry/worker-load", params={"window": window, "limit": limit})
+    if resp.status_code == 404:
+        typer.echo(
+            "[err] worker load metrics are not switched on on this server (features.worker_load_metrics)", err=True
+        )
+        raise typer.Exit(1)
+    _handle_llm_error(resp, "worker load")
+    data = {**resp.json(), "origin": "server"}
+    if as_json:
+        typer.echo(json.dumps(data, indent=2, default=str))
+        return
+    for line in _worker_load_lines(data):
+        typer.echo(line)
+
+
 @app.command("identities", rich_help_panel=_SECTION_SESSIONS)
 def identities(
     unassigned: bool = typer.Option(False, "--unassigned", help="Only identities without an account."),
-    limit: int = typer.Option(100, "--limit", min=1, max=500, help="Maximum rows."),
+    with_unassigned_sessions: bool = typer.Option(
+        False,
+        "--with-unassigned-sessions",
+        help="Only identities with unassigned sessions, most first (needs identity paging on the server).",
+    ),
+    limit: int = typer.Option(100, "--limit", min=1, max=500, help="Rows per page."),
+    cursor: str | None = typer.Option(None, "--cursor", help="Continue from the cursor a previous page printed."),
+    follow: bool = typer.Option(False, "--all", help="Follow the cursor to the last page."),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON instead of a list."),
 ):
-    """List client identities seen through shared tokens."""
-    resp = api_get(_IDENTITIES_PATH, params={"unassigned": unassigned, "limit": limit})
-    _identity_error(resp, "telemetry identities")
-    rows = resp.json()["identities"]
+    """List client identities seen through shared tokens.
+
+    Client identities are server app-state and are never pulled locally, so
+    there is no --scope.
+    """
+    params: dict = {"unassigned": unassigned, "limit": limit}
+    if with_unassigned_sessions:
+        params["with_unassigned_sessions"] = True
+    if cursor:
+        params["cursor"] = cursor
+    rows: list[dict] = []
+    while True:
+        resp = api_get(_IDENTITIES_PATH, params=params)
+        _identity_error(resp, "telemetry identities")
+        body = resp.json()
+        if follow and body.get("total") is None:
+            typer.echo("[err] --all needs identity paging on the server (features.telemetry_identity_paging)", err=True)
+            raise typer.Exit(1)
+        rows += body["identities"]
+        if not (follow and body.get("next_cursor")):
+            break
+        params["cursor"] = body["next_cursor"]
     if as_json:
         typer.echo(json.dumps(rows, indent=2, default=str))
+    else:
+        for r in rows:
+            counts = f"{r.get('sessions', 0)} sessions"
+            if r.get("unassigned_sessions") is not None:
+                counts += f", {r['unassigned_sessions']} unassigned"
+            typer.echo(f"{r['id']}  {r['kind']:8s} {r['value']}  -> {r.get('user_email') or 'unassigned'}  ({counts})")
+            hint = "  ".join(
+                f"{label} {r[field]}"
+                for label, field in (("user.email", "hint_user_email"), ("agnes.user", "hint_agnes_user"))
+                if r.get(field)
+            )
+            if hint:
+                typer.echo(f"    hint: {hint}")
+    if body.get("total") is not None:
+        more = f"; next page: --cursor {body['next_cursor']}" if body.get("next_cursor") else ""
+        typer.echo(f"{len(rows)} shown, {body['total']} match{more}", err=as_json)
+    if not as_json:
+        typer.echo("source: server")
+
+
+@app.command("claims", rich_help_panel=_SECTION_SESSIONS)
+def claims(
+    identity_id: str = typer.Argument(..., help="Identity id, as agnes admin telemetry identities lists it"),
+    limit: int = typer.Option(20, "--limit", min=1, max=50, help="Latest stored batches to read."),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON instead of a list."),
+):
+    """Show what an identity's stored telemetry says about who sent it.
+
+    Telemetry batches are stored on the server and never pulled locally, so
+    there is no --scope. Needs the telemetry_identity_hints switch and a
+    Postgres-backed instance.
+    """
+    resp = api_get(f"{_IDENTITIES_PATH}/{quote(identity_id, safe='')}/claims", params={"limit": limit})
+    _identity_error(resp, "telemetry claims")
+    data = resp.json()
+    if as_json:
+        typer.echo(json.dumps(data, indent=2, default=str))
         return
-    for r in rows:
+    if not data["batches"]:
+        state = "past retention" if data["past_retention"] else "none stored for it"
         typer.echo(
-            f"{r['id']}  {r['kind']:8s} {r['value']}  -> {r.get('user_email') or 'unassigned'}  "
-            f"({r.get('sessions', 0)} sessions)"
+            f"no stored batches: this identity was last seen {data['last_seen_at']} and batches are kept "
+            f"{data['retention_days']} days ({state})"
         )
+        typer.echo("source: server")
+        return
+    for batch in data["batches"]:
+        sent = (
+            "no e-mail sent"
+            if batch["no_email"]
+            else f"agnes.user {', '.join(batch['agnes_users']) or '-'}  user.email {', '.join(batch['user_emails']) or '-'}"
+        )
+        typer.echo(
+            f"{batch['received_at']}  {batch['signal']}  {sent}  service.name {', '.join(batch['service_names']) or '-'}  "
+            f"os.type {', '.join(batch['os_types']) or '-'}"
+        )
+    typer.echo("source: server")
 
 
 @app.command("assign", rich_help_panel=_SECTION_SESSIONS)

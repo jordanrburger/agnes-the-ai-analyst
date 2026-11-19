@@ -1080,6 +1080,17 @@ def test_spawn_cap_raises_the_typed_capacity_error(tmp_path: Path):
         with pytest.raises(SandboxCapacityError):
             await prov.spawn(workdir=_session_dir(tmp_path), env=dict(ENV), argv=list(ARGV))
 
+        from app.chat.sandbox_runner_client import SandboxRunnerError
+
+        for detail, expected in (
+            ("host_memory_capacity_exceeded", SandboxCapacityError),
+            ("host_memory_admission_unavailable", SandboxRunnerError),
+        ):
+            client = _fake_client(up=AsyncMock(side_effect=SandboxRunnerError(503, detail)))
+            with pytest.raises(RuntimeError) as raised:
+                await _provider(client).spawn(workdir=_session_dir(tmp_path / detail), env=dict(ENV), argv=list(ARGV))
+            assert type(raised.value) is expected
+
     asyncio.run(_run())
 
 

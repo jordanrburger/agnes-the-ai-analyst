@@ -55,12 +55,6 @@ def from_agnes(agnes: Any) -> PageSettings:
     )
 
 
-@lru_cache(maxsize=1)
-def bundled_family_names() -> frozenset[str]:
-    manifest = json.loads((_FONTS_ROOT / "manifest.json").read_text(encoding="utf-8"))
-    return frozenset(family["name"] for family in manifest["families"].values())
-
-
 @lru_cache(maxsize=64)
 def _encoded(directory: str, file: str) -> str:
     raw = (_FONTS_ROOT / directory / file).read_bytes()

@@ -252,7 +252,12 @@ def grant(
         expected_owner=workflow["owner_user_id"],
     )
     consent_rules._notify_owner(
-        workflow["owner_user_id"], person_user_id, artifact_id, "consent_granted", f"granted {row['id']}"
+        workflow["owner_user_id"],
+        person_user_id,
+        artifact_id,
+        "consent_granted",
+        f"granted {row['id']}",
+        SENDER_CONNECTION,
     )
     row["reactivation_required"] = consent_rules._has_active(artifact_id)
     return row

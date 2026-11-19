@@ -11,11 +11,164 @@
   var copyUrl = root.getAttribute("data-copy-url") || window.location.href;
   var title = root.getAttribute("data-title") || document.title;
   var toastTimer = 0;
+  var PASSAGE_RE = /^(?:[A-Za-z0-9!$&'()*+,\-./:;=?@_~%]{0,512}&)?agnes-passage=[A-Za-z0-9!'()*\-._~%]{1,4100}$/;
+  var PASSAGE_MAX = 4200;
+
+  function passageHash(hash) {
+    var raw = String(hash || "").replace(/^#/, "");
+    return raw.length <= PASSAGE_MAX && PASSAGE_RE.test(raw) ? "#" + raw : "";
+  }
+
+  var passage = frame ? passageHash(window.location.hash) : "";
+  if (passage) { frame.setAttribute("src", String(frame.getAttribute("src") || "").split("#")[0] + passage); }
+
+  var passageUrl = root.getAttribute("data-passage-url") || "";
+
+  var DRAFT_WORDS = {
+    kept: "Answers kept on this device",
+    full: "Answers not kept on this device: too much text",
+    refused: "Answers not kept on this device: a field cannot be kept",
+    quota: "Answers not kept on this device: the browser has no room left",
+    blocked: "Answers not kept on this device: this browser does not allow it"
+  };
+  var draftApi = window.AgnesDrafts || null;
+  var draftReader = root.getAttribute("data-draft-reader") || "";
+  var draftVersion = root.getAttribute("data-draft-version") || "";
+  var draftPage = root.getAttribute("data-draft-page") || "";
+  var draftLoad = root.getAttribute("data-draft-load") || "";
+  var draftStatus = document.getElementById("gr-draft");
+  var drafts = draftApi && draftReader && frame && /^[0-9a-f]{32}$/.test(draftLoad) ?
+    draftApi.store(draftApi.PREFIX + share + ":" + draftVersion + ":" + draftPage + ":" + draftReader, draftReader, showDraft) : null;
+  var draftPort = null;
+  var draftDoc = "";
+  var draftState = "";
+  var leaving = false;
+  var warning = false;
+
+  function warnOnLeave(event) {
+    if (drafts) { drafts.flush(); }
+    event.preventDefault();
+    event.returnValue = "";
+    return "";
+  }
+
+  function stopWarning() {
+    if (warning) { window.removeEventListener("beforeunload", warnOnLeave); }
+    warning = false;
+  }
+
+  function toDocument(message) {
+    if (draftPort) { draftPort.postMessage(message); }
+  }
+
+  function showDraft() {
+    if (!drafts) { return; }
+    var state = drafts.gone() ? "" : drafts.status();
+    if (state === "pending") { state = draftState; }
+    var text = DRAFT_WORDS[state] || "";
+    if (draftStatus && draftStatus.textContent !== text) {
+      draftStatus.textContent = text;
+      draftStatus.className = "gr-draft" + (text && state !== "kept" ? " gr-draft--warn" : "");
+      draftStatus.setAttribute("data-state", text ? state : "");
+    }
+    if (state && state !== draftState && draftPort) {
+      toDocument({ type: "draft-state", state: state });
+    }
+    draftState = state;
+    var unsent = !leaving && !drafts.gone() && drafts.unsent();
+    if (unsent && !warning) { window.addEventListener("beforeunload", warnOnLeave); warning = true; }
+    if (!unsent) { stopWarning(); }
+  }
+
+  function sameDocument(data) {
+    return data.share === share && data.version === draftVersion && (data.page || "") === draftPage;
+  }
+
+  function draftMessage(data) {
+    if (!drafts || leaving || drafts.gone() || data.load !== draftLoad || !sameDocument(data)) { return; }
+    if (typeof data.doc !== "string" || !/^[0-9a-f]{32}$/.test(data.doc) || data.doc === draftDoc) { return; }
+    if (typeof MessageChannel !== "function" || !frame.contentWindow) { return; }
+    if (draftPort) {
+      draftPort.onmessage = null;
+      draftPort.close();
+    }
+    var channel = new MessageChannel();
+    draftPort = channel.port1;
+    draftPort.onmessage = portMessage;
+    draftDoc = data.doc;
+    frame.contentWindow.postMessage({ type: "draft-bind", doc: draftDoc }, "*", [channel.port2]);
+    draftState = "";
+    toDocument({ type: "draft-restore", fields: drafts.values() });
+    showDraft();
+  }
+
+  function portMessage(event) {
+    var data = event && event.data;
+    if (!drafts || leaving || drafts.gone() || !data || typeof data !== "object") { return; }
+    if (data.type === "draft-set" && typeof data.key === "string" && typeof data.value === "string") {
+      drafts.set(data.key, data.value);
+    } else if (data.type === "draft-clear" && typeof data.key === "string") {
+      drafts.clear(data.key);
+    } else if (data.type === "draft-skip" && typeof data.key === "string") {
+      drafts.skip(data.key);
+    } else if (data.type === "respond-opened") {
+      drafts.markOpened(data.keys);
+    } else {
+      return;
+    }
+    showDraft();
+  }
+
+  function mayLeave() {
+    if (leaving) { return true; }
+    if (drafts) { drafts.flush(); }
+    if (drafts && !drafts.gone() && drafts.unsent() &&
+        !window.confirm(drafts.status() === "kept" ? draftApi.PROMPTS.kept : draftApi.PROMPTS.unkept)) {
+      return false;
+    }
+    leaving = true;
+    stopWarning();
+    return true;
+  }
+
+  window.AgnesGuestDrafts = { mayLeave: mayLeave };
+
+  if (drafts) {
+    window.addEventListener("pagehide", function () { drafts.flush(); });
+    showDraft();
+  }
+
+  root.addEventListener("submit", function (event) {
+    var form = event.target;
+    if (!form || !form.hasAttribute || !form.hasAttribute("data-guest-signout")) { return; }
+    var reader = form.getAttribute("data-draft-reader") || draftReader;
+    if (!draftApi || !reader) { return; }
+    if (drafts) { drafts.flush(); }
+    if (!draftApi.confirmSignOut(reader, drafts && !drafts.gone() ? drafts : null)) {
+      event.preventDefault();
+      return;
+    }
+    leaving = true;
+    stopWarning();
+    if (drafts) { drafts.wipe(); }
+    draftApi.wipe(reader);
+  });
+
+  function sendConfig() {
+    if (frame && frame.contentWindow) {
+      var config = { type: "guest-config", link: !!passageUrl };
+      frame.contentWindow.postMessage(config, "*");
+    }
+  }
+
+  if (frame) { frame.addEventListener("load", sendConfig); }
+  sendConfig();
 
   if (window.AgnesWhen && window.AgnesWhen.hydrate) { window.AgnesWhen.hydrate(root); }
 
   function toast(text) {
     if (!toastEl) { return; }
+    offering = false;
     toastEl.textContent = text;
     toastEl.hidden = false;
     window.clearTimeout(toastTimer);
@@ -33,6 +186,54 @@
     };
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(text).then(function () { toast(done); }, fallback);
+    } else {
+      fallback();
+    }
+  }
+
+  var offering = false;
+
+  function closeOffer() {
+    if (!offering || !toastEl) { return; }
+    offering = false;
+    toastEl.hidden = true;
+    toastEl.textContent = "";
+  }
+
+  function offerLink(url) {
+    if (!toastEl) { return; }
+    window.clearTimeout(toastTimer);
+    toastEl.textContent = "Your browser blocked the clipboard. Copy the link below.";
+    var field = document.createElement("input");
+    field.type = "text";
+    field.readOnly = true;
+    field.value = url;
+    field.setAttribute("aria-label", "Link to the passage");
+    var close = document.createElement("button");
+    close.type = "button";
+    close.textContent = "Close";
+    close.addEventListener("click", closeOffer);
+    toastEl.appendChild(field);
+    toastEl.appendChild(close);
+    toastEl.hidden = false;
+    offering = true;
+    field.focus();
+    field.select();
+  }
+
+  function copyPassage(url) {
+    var fallback = function () {
+      var area = document.createElement("textarea");
+      area.value = url;
+      document.body.appendChild(area);
+      area.select();
+      var done = false;
+      try { done = document.execCommand("copy"); } catch (e) { done = false; }
+      document.body.removeChild(area);
+      if (done) { toast("Link copied"); } else { offerLink(url); }
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(url).then(function () { toast("Link copied"); }, fallback);
     } else {
       fallback();
     }
@@ -89,6 +290,7 @@
 
   document.addEventListener("keydown", function (event) {
     if (event.key !== "Escape") { return; }
+    if (offering) { closeOffer(); return; }
     if (menu && !menu.hidden) { setMenu(false); if (menuButton) { menuButton.focus(); } }
     else if (panel && !panel.hidden) { setPanel(false); }
     else if (root.classList.contains("gr-show-contents")) { root.classList.remove("gr-show-contents"); }
@@ -108,13 +310,23 @@
       document.exitFullscreen().catch(function () {});
       return;
     }
+    if (data.type === "guest-ready") { sendConfig(); return; }
+    if (data.type === "draft-hello") {
+      draftMessage(data);
+      return;
+    }
+    if (data.type === "guest-passage-link" && typeof data.fragment === "string") {
+      var hash = passageHash(data.fragment);
+      if (passageUrl && hash) { copyPassage(passageUrl + hash); }
+      return;
+    }
     if (data.type === "guest-open" && typeof data.path === "string") {
       var url;
       try { url = new URL(data.path, window.location.origin); } catch (e) { return; }
       var prefix = "/p/" + encodeURIComponent(share);
       var path = url.pathname;
       if (url.origin === window.location.origin &&
-          (path === prefix || path.indexOf(prefix + "/pages/") === 0 || path.indexOf(prefix + "/v/") === 0)) {
+          (path === prefix || path.indexOf(prefix + "/pages/") === 0 || path.indexOf(prefix + "/v/") === 0) && mayLeave()) {
         window.location.assign(path + url.search);
       }
     }

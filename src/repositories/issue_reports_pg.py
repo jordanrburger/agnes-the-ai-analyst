@@ -1859,7 +1859,14 @@ class IssueReportsPgRepository:
                     actor_name=connector_name,
                 )
             else:
-                end_hold(conn, issue_id, outcome=OUTCOME_ESCALATED, route=True, states=("answering",))
+                end_hold(
+                    conn,
+                    issue_id,
+                    outcome=OUTCOME_ESCALATED,
+                    route=True,
+                    states=("answering",),
+                    actor_name=connector_name,
+                )
         return {"comment_id": comment_id, "verdict": verdict, "replayed": False}
 
     def ask_for_person(self, issue_id: str) -> bool:
@@ -2915,6 +2922,25 @@ class IssueReportsPgRepository:
     #: left by a crashed delivery stops blocking. Released as soon as the
     #: delivery ends, so it is only ever waited out after a crash.
     _DELIVERY_LEASE_SECONDS = 600
+
+    @contextmanager
+    def exclusive_sync_run(self) -> Iterator[bool]:
+        conn = self._engine.connect()
+        try:
+            acquired = bool(conn.execute(sa.text("SELECT pg_try_advisory_lock(hashtext('support-sync'))")).scalar())
+            conn.commit()
+            try:
+                yield acquired
+            finally:
+                if acquired:
+                    try:
+                        conn.execute(sa.text("SELECT pg_advisory_unlock(hashtext('support-sync'))"))
+                        conn.commit()
+                    except Exception:
+                        conn.invalidate()
+                        raise
+        finally:
+            conn.close()
 
     @contextmanager
     def claim_comment_delivery(self, comment_id: str) -> Iterator[bool]:

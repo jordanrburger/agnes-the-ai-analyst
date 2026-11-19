@@ -30,7 +30,7 @@
 }
 
 .split-view--framed > .split-view__column--pane {
-  padding: 0 0 24px 32px;
+  padding: 0 12px 24px 32px;
   overflow-y: auto;
 }
 

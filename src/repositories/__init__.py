@@ -70,7 +70,12 @@ from src.db import get_analytics_db, get_system_db
 # and several test harnesses ``importlib.reload`` this module, which would mint
 # a new class and silently unbind the app-wide 501 handler. See
 # ``src/repository_errors.py``.
-from src.repository_errors import BigQueryRegistryIdTaken, PoliciedRowDistributionError, RequiresPostgresBackend
+from src.repository_errors import (
+    BigQueryRegistryIdTaken,
+    HelpRateLimited,
+    PoliciedRowDistributionError,
+    RequiresPostgresBackend,
+)
 
 if TYPE_CHECKING:
     from src.repositories.wallet_finance_pg import WalletFinancePgRepository
@@ -82,6 +87,7 @@ __all__ = [
     "RequiresPostgresBackend",
     "BigQueryRegistryIdTaken",
     "PoliciedRowDistributionError",
+    "HelpRateLimited",
     # Core user / RBAC cluster
     "users_repo",
     "user_groups_repo",
@@ -246,6 +252,7 @@ __all__ = [
     "memory_item_usage_repo",
     "memory_checks_repo",
     "memory_open_questions_repo",
+    "memory_question_asks_repo",
     "company_decisions_repo",
     "company_decision_usage_repo",
     "decision_requests_repo",
@@ -263,6 +270,7 @@ __all__ = [
     "sharepoint_state_repo",
     # SharePoint crawl per-file state (ctag/failed_items/empty_items) — Postgres-only
     "sharepoint_crawl_items_repo",
+    "sharepoint_facts_docs_repo",
     # Node-extraction LLM response cache (cost-levers spec 2026-09-02, lever B) — Postgres-only
     "facts_llm_cache_repo",
     # SharePoint collection consolidation — Postgres-only
@@ -285,6 +293,7 @@ __all__ = [
     # Admin-triggered process restarts (spec 2026-09-29) — Postgres-only
     "process_restart_requests_repo",
     "telemetry_health_repo",
+    "worker_load_repo",
     # Export-sink watermarks (design 2026-09-08 §3.12, Task 11) — Postgres-only
     "export_watermarks_repo",
     # Per-user Google Workspace group sync clock — Postgres-only
@@ -313,6 +322,8 @@ __all__ = [
     "artifact_assets_repo",
     "artifact_revision_outlines_repo",
     "artifact_media_conversions_repo",
+    "artifact_text_edits_repo",
+    "artifact_parts_repo",
     "artifact_search_sections_repo",
     "artifact_agent_content_grants_repo",
     "artifact_spaces_repo",
@@ -366,6 +377,7 @@ __all__ = [
     "workflow_triggers_repo",
     "workflow_retention_repo",
     "workflow_job_grants_repo",
+    "service_problem_posts_repo",
     "workflow_job_links_repo",
     "workflow_watch_repo",
     "report_action_runs_repo",
@@ -378,6 +390,7 @@ __all__ = [
     "session_annotations_repo",
     # Named filter sets on the sessions browser (0144_session_saved_views) — Postgres-only
     "session_saved_views_repo",
+    "session_analysis_snapshots_repo",
     # Unattended tool approvals per agent (0149_agent_tool_approvals) — Postgres-only
     "agent_tool_approvals_repo",
     "mcp_source_instructions_repo",
@@ -386,6 +399,7 @@ __all__ = [
     # Per-agent execution profiles (0151_agent_execution_profiles) — Postgres-only
     "agent_execution_profiles_repo",
     "computers_repo",
+    "render_jobs_repo",
     "computer_logins_repo",
     "computer_recordings_repo",
     "agent_pauses_repo",
@@ -410,6 +424,7 @@ __all__ = [
     "session_topics_repo",
     "session_taxonomy_repo",
     "session_failure_issues_repo",
+    "session_classification_repo",
     "session_topic_findings_repo",
     "voice_calls_repo",
     "voice_outbound_calls_repo",
@@ -427,6 +442,13 @@ __all__ = [
     "voice_dtmf_failures_repo",
     "teams_identities_repo",
     "teams_threads_repo",
+    "job_descriptions_repo",
+    "help_records_repo",
+    "directory_corrections_repo",
+    "agent_place_repo",
+    "agent_units_repo",
+    "capabilities_repo",
+    "capability_evidence_repo",
 ]
 
 
@@ -1044,6 +1066,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "telemetry_health": {
         PG: ("src.repositories.telemetry_health_pg", "TelemetryHealthPgRepository"),
     },
+    "worker_load": {
+        PG: ("src.repositories.worker_load_pg", "WorkerLoadPgRepository"),
+    },
     # Corporate-memory detection run logs (issue #1971 Part 3) — POSTGRES-ONLY,
     # A3 ratchet: no DuckDB backend. Resolving this key on a DuckDB-backed
     # instance raises RequiresPostgresBackend (translated to a typed 501 by
@@ -1082,6 +1107,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "memory_open_questions": {
         PG: ("src.repositories.memory_open_questions_pg", "MemoryOpenQuestionsPgRepository"),
+    },
+    "memory_question_asks": {
+        PG: ("src.repositories.memory_question_asks_pg", "MemoryQuestionAsksPgRepository"),
     },
     "company_decisions": {
         PG: ("src.repositories.company_decisions_pg", "CompanyDecisionsPgRepository"),
@@ -1140,6 +1168,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # (``connectors.sharepoint.state_store``) checks ``use_pg()`` itself.
     "sharepoint_crawl_items": {
         PG: ("src.repositories.sharepoint_crawl_items_pg", "SharepointCrawlItemsPgRepository"),
+    },
+    "sharepoint_facts_docs": {
+        PG: ("src.repositories.sharepoint_facts_docs_pg", "SharepointFactsDocsPgRepository"),
     },
     "facts_llm_cache": {
         PG: ("src.repositories.facts_llm_cache_pg", "FactsLlmCachePgRepository"),
@@ -1257,6 +1288,8 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "artifact_media_conversions": {
         PG: ("src.repositories.artifact_media_conversions_pg", "ArtifactMediaConversionsPgRepository")
     },
+    "artifact_text_edits": {PG: ("src.repositories.artifact_text_edits_pg", "ArtifactTextEditsPgRepository")},
+    "artifact_parts": {PG: ("src.repositories.artifact_parts_pg", "ArtifactPartsPgRepository")},
     "artifact_search_sections": {
         PG: ("src.repositories.artifact_search_sections_pg", "ArtifactSearchSectionsPgRepository")
     },
@@ -1388,6 +1421,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "workflow_job_grants": {
         PG: ("src.repositories.workflow_job_grants_pg", "WorkflowJobGrantsPgRepository"),
     },
+    "service_problem_posts": {
+        PG: ("src.repositories.service_problem_posts_pg", "ServiceProblemPostsPgRepository"),
+    },
     "workflow_job_links": {
         PG: ("src.repositories.workflow_job_links_pg", "WorkflowJobLinksPgRepository"),
     },
@@ -1467,6 +1503,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "session_saved_views": {
         PG: ("src.repositories.session_saved_views_pg", "SessionSavedViewsPgRepository"),
     },
+    "session_analysis_snapshots": {
+        PG: ("src.repositories.session_analysis_snapshots_pg", "SessionAnalysisSnapshotsPgRepository"),
+    },
     # Unattended tool approvals per agent (0149_agent_tool_approvals) —
     # POSTGRES-ONLY under the A3 ratchet.
     "agent_tool_approvals": {
@@ -1487,6 +1526,7 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
         PG: ("src.repositories.agent_execution_profiles_pg", "AgentExecutionProfilesPgRepository"),
     },
     "computers": {PG: ("src.repositories.computers_pg", "ComputersPgRepository")},
+    "render_jobs": {PG: ("src.repositories.render_jobs_pg", "RenderJobsPgRepository")},
     "computer_logins": {PG: ("src.repositories.computer_logins_pg", "ComputerLoginsPgRepository")},
     "computer_recordings": {PG: ("src.repositories.computer_recordings_pg", "ComputerRecordingsPgRepository")},
     # Credentials an agent holds in its own right (0148_agent_credentials) —
@@ -1542,6 +1582,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "session_failure_issues": {
         PG: ("src.repositories.session_failure_issues_pg", "SessionFailureIssuesPgRepository"),
+    },
+    "session_classification": {
+        PG: ("src.repositories.session_classification_pg", "SessionClassificationPgRepository"),
     },
     "session_topic_findings": {
         PG: ("src.repositories.session_topic_findings_pg", "SessionTopicFindingsPgRepository"),
@@ -1615,6 +1658,15 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "teams_threads": {
         PG: ("src.repositories.teams_threads_pg", "TeamsThreadsPgRepository"),
     },
+    "job_descriptions": {PG: ("src.repositories.job_descriptions_pg", "JobDescriptionsPgRepository")},
+    "help_records": {PG: ("src.repositories.help_records_pg", "HelpRecordsPgRepository")},
+    "directory_corrections": {
+        PG: ("src.repositories.directory_corrections_pg", "DirectoryCorrectionsPgRepository"),
+    },
+    "agent_place": {PG: ("src.repositories.agent_place_pg", "AgentPlacePgRepository")},
+    "agent_units": {PG: ("src.repositories.agent_units_pg", "AgentUnitsPgRepository")},
+    "capabilities": {PG: ("src.repositories.capabilities_pg", "CapabilitiesPgRepository")},
+    "capability_evidence": {PG: ("src.repositories.capability_evidence_pg", "CapabilityEvidencePgRepository")},
 }
 
 
@@ -2239,6 +2291,10 @@ def memory_open_questions_repo() -> Any:
     return _build("memory_open_questions")
 
 
+def memory_question_asks_repo() -> Any:
+    return _build("memory_question_asks")
+
+
 def company_decisions_repo() -> Any:
     return _build("company_decisions")
 
@@ -2306,6 +2362,10 @@ def sharepoint_state_repo() -> Any:
 # calling this factory.
 def sharepoint_crawl_items_repo() -> Any:
     return _build("sharepoint_crawl_items")
+
+
+def sharepoint_facts_docs_repo() -> Any:
+    return _build("sharepoint_facts_docs")
 
 
 # Node-extraction LLM response cache (cost-levers spec 2026-09-02, lever B)
@@ -2384,6 +2444,10 @@ def process_restart_requests_repo() -> Any:
 
 def telemetry_health_repo() -> Any:
     return _build("telemetry_health")
+
+
+def worker_load_repo() -> Any:
+    return _build("worker_load")
 
 
 # Export-sink watermarks (design 2026-09-08 §3.12, Task 11) — POSTGRES-ONLY,
@@ -2644,7 +2708,6 @@ def artifact_decisions_repo() -> Any:
 
 
 def artifact_access_ends_repo() -> Any:
-    """End dates of an artifact's access targets (PG-only)."""
     return _build("artifact_access_ends")
 
 
@@ -2716,6 +2779,10 @@ def workflow_job_grants_repo() -> Any:
     return _build("workflow_job_grants")
 
 
+def service_problem_posts_repo() -> Any:
+    return _build("service_problem_posts")
+
+
 def workflow_job_links_repo() -> Any:
     return _build("workflow_job_links")
 
@@ -2754,6 +2821,10 @@ def session_saved_views_repo() -> Any:
     return _build("session_saved_views")
 
 
+def session_analysis_snapshots_repo() -> Any:
+    return _build("session_analysis_snapshots")
+
+
 # Unattended tool approvals per agent (0149_agent_tool_approvals) —
 # POSTGRES-ONLY. Raises RequiresPostgresBackend on a DuckDB-backed instance.
 def agent_tool_approvals_repo() -> Any:
@@ -2782,6 +2853,10 @@ def agent_execution_profiles_repo() -> Any:
 
 def computers_repo() -> Any:
     return _build("computers")
+
+
+def render_jobs_repo() -> Any:
+    return _build("render_jobs")
 
 
 def computer_logins_repo() -> Any:
@@ -2856,6 +2931,10 @@ def session_taxonomy_repo() -> Any:
 
 def session_failure_issues_repo() -> Any:
     return _build("session_failure_issues")
+
+
+def session_classification_repo() -> Any:
+    return _build("session_classification")
 
 
 def session_topic_findings_repo() -> Any:
@@ -2974,6 +3053,14 @@ def artifact_media_conversions_repo() -> Any:
     return _build("artifact_media_conversions")
 
 
+def artifact_text_edits_repo() -> Any:
+    return _build("artifact_text_edits")
+
+
+def artifact_parts_repo() -> Any:
+    return _build("artifact_parts")
+
+
 def artifact_search_sections_repo() -> Any:
     return _build("artifact_search_sections")
 
@@ -2984,6 +3071,34 @@ def artifact_spaces_repo() -> Any:
 
 def artifact_agent_content_grants_repo() -> Any:
     return _build("artifact_agent_content_grants")
+
+
+def job_descriptions_repo() -> Any:
+    return _build("job_descriptions")
+
+
+def help_records_repo() -> Any:
+    return _build("help_records")
+
+
+def directory_corrections_repo() -> Any:
+    return _build("directory_corrections")
+
+
+def agent_place_repo() -> Any:
+    return _build("agent_place")
+
+
+def agent_units_repo() -> Any:
+    return _build("agent_units")
+
+
+def capabilities_repo() -> Any:
+    return _build("capabilities")
+
+
+def capability_evidence_repo() -> Any:
+    return _build("capability_evidence")
 
 
 def access_policy_writers_repo() -> Any:

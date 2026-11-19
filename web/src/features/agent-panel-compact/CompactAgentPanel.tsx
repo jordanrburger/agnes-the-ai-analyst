@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { SidePanel, StateView } from '../../patterns'
 import type { HandoffsApi } from '../agent-handoffs/api'
+import type { HandoffPermissionsApi } from '../agent-handoffs/permissionsApi'
 import type { ScheduleRow } from '../agent-schedules/types'
 import type { AgentsListApi } from '../agents-list/api'
 import {
@@ -17,6 +18,7 @@ import { AboutCard } from './AboutCard'
 import { ActivityCard } from './ActivityCard'
 import type { CompactPanelApi } from './api'
 import { BudgetCard } from './BudgetCard'
+import { HandsOffToCard } from './HandsOffToCard'
 import { InProgressCard } from './InProgressCard'
 import { OutputsCard } from './OutputsCard'
 import { ScheduleCard } from './ScheduleCard'
@@ -29,6 +31,7 @@ export function CompactAgentPanel({
   client,
   panelApi,
   handoffs,
+  handoffPermissions,
   sessionId,
   conversation,
   open,
@@ -36,6 +39,8 @@ export function CompactAgentPanel({
   onClose,
   detailRunId,
   onDetailRun,
+  onAddConnection,
+  connectionMarks,
 }: {
   agent: AgentIndexRow
   brand: string
@@ -43,6 +48,7 @@ export function CompactAgentPanel({
   client: AgentsListApi
   panelApi: CompactPanelApi
   handoffs?: HandoffsApi
+  handoffPermissions?: HandoffPermissionsApi
   sessionId: string | null
   conversation?: PanelConversation & { act: (request: PanelFileAction) => void }
   open: boolean
@@ -50,6 +56,8 @@ export function CompactAgentPanel({
   onClose: () => void
   detailRunId: string | null
   onDetailRun: (id: string | null) => void
+  onAddConnection?: () => void
+  connectionMarks?: boolean
 }) {
   const slug = agent.slug ?? ''
   const owner = agent.ownership.owner_name || 'its owner'
@@ -116,7 +124,20 @@ export function CompactAgentPanel({
       ) : (
         <div className="agent-panel-compact">
           <AboutCard agent={agent} api={panelApi} onEditingChange={setEditing} />
-          <WorksWithCard agent={agent} client={client} />
+          <WorksWithCard
+            agent={agent}
+            client={client}
+            onAdd={onAddConnection}
+            connectionMarks={connectionMarks}
+          />
+          {handoffPermissions ? (
+            <HandsOffToCard
+              api={handoffPermissions}
+              agentId={agent.id}
+              agentName={agentDisplayName(agent, brand)}
+              manage={!recipient}
+            />
+          ) : null}
           <ActivityCard
             agent={agent}
             client={client}

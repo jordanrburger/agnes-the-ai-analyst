@@ -702,16 +702,6 @@ class TestTurningTheFeatureBackOnRestoresTheSkill:
         assert (ws / ".claude" / "skills" / "agnes-data-apps-extras" / "SKILL.md").read_text(encoding="utf-8") == "x"
 
 
-# ---------------------------------------------------------------------------
-# Marketplace delivery (#1552) — the workspace half of
-# `chat.bootstrap_marketplace`. The server writes the caller's filtered
-# marketplace as a directory here and enables the plugins for the project; the
-# runner then installs from that directory OFFLINE inside the sandbox. What
-# reaches the agent is real plugins — skills, agents, commands, hooks, MCP
-# servers — not just skills.
-# ---------------------------------------------------------------------------
-
-
 def _fake_export(names: "list[str]", *, boom: bool = False):
     """Stand-in for `app/chat/marketplace_payload.export_marketplace_tree` —
     the injected seam. Writes a minimal but real marketplace layout so the
@@ -1190,6 +1180,35 @@ def test_session_marketplace_refresh_refuses_links_before_replacing_files(tmp_pa
         assert (session / ".claude/agnes-marketplace/SKILL.md").read_text() == "session"
         assert (session / ".claude/settings.json").read_bytes() == settings_before
         assert not list((session / ".claude").glob(".marketplace-*"))
+
+
+def test_session_marketplace_refresh_follows_the_configured_size_limit(tmp_path, monkeypatch):
+    from app.chat.session_context import refresh_session_marketplace
+
+    workspace = tmp_path / "workspace"
+    session = tmp_path / "session"
+    (workspace / ".claude/agnes-marketplace").mkdir(parents=True)
+    (session / ".claude").mkdir(parents=True)
+    big = b"x" * (17 * 1024 * 1024)
+    (workspace / ".claude/agnes-marketplace/knowledge.sqlite").write_bytes(big)
+    import yaml
+
+    from app.instance_config import reset_cache
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("STATE_DIR", str(tmp_path / "state"))
+    overlay = tmp_path / "state" / "instance.yaml"
+    overlay.parent.mkdir(parents=True)
+    reset_cache()
+    with pytest.raises(ValueError, match="max_file_bytes=16777216"):
+        refresh_session_marketplace(session, workspace)
+    assert not (session / ".claude/agnes-marketplace").exists()
+    assert not list((session / ".claude").glob(".marketplace-*"))
+
+    overlay.write_text(yaml.safe_dump({"chat": {"marketplace_delivery": {"max_file_bytes": 32 * 1024 * 1024}}}))
+    reset_cache()
+    refresh_session_marketplace(session, workspace)
+    assert (session / ".claude/agnes-marketplace/knowledge.sqlite").read_bytes() == big
 
 
 @pytest.mark.parametrize("profile_name", [None, "agent-builder"])

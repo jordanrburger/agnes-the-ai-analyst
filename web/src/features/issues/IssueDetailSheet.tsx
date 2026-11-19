@@ -46,7 +46,8 @@ import {
 } from './styles'
 import { isInlineImage, uploadUrl } from './uploads'
 import { useReplyFileDrop } from './useReplyFileDrop'
-import { reporterName, viaSuffix } from './via'
+import { PersonName } from './PersonName'
+import { reporterEmail, reporterName, viaSuffix } from './via'
 
 hostedIn('SidePanel')
 
@@ -476,6 +477,11 @@ export function IssueDetailSheetBody({
           {detail.external_category && <Badge variant="tag">{detail.external_category}</Badge>}
           {statusBadge(detail, viewer)}
           {detail.replies_open === false && <StatusMark tone="stopped" label="Replies closed" />}
+          {detail.triage && (
+            <span className="tw:text-sm" id="iss-detail-team">
+              {'Team: ' + (detail.triage.responder?.name ?? 'waiting for triage')}
+            </span>
+          )}
         </div>
 
         {detail.answer_hold && (
@@ -488,7 +494,8 @@ export function IssueDetailSheetBody({
 
         {reply && (
           <p id="iss-detail-reporter" style={REPORTER}>
-            {'Reported by ' + reporterName(detail)}
+            {'Reported by '}
+            <PersonName name={reporterName(detail)} email={reporterEmail(detail)} />
           </p>
         )}
 

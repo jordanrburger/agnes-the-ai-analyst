@@ -46,7 +46,9 @@ def _knowledge(monkeypatch, on: bool = True) -> None:
 
     real = switches.switch_value
     monkeypatch.setattr(
-        switches, "switch_value", lambda name: on if name == "artifact_knowledge_spaces" else real(name)
+        switches,
+        "switch_value",
+        lambda name: on if name == "artifact_knowledge_spaces" else True if name == "artifact_viewer" else real(name),
     )
 
 
@@ -210,7 +212,7 @@ def _make_source(c, tok) -> dict:
     assert c.delete(f"/api/artifacts/{aid}/pages/{old['id']}", headers=tok).status_code == 204
     settings = c.patch(
         f"/api/artifacts/{aid}",
-        json={"comments_open": False, "reader_menu_hidden": ["copy_link"], "status": "final"},
+        json={"comments_open": False, "reader_menu_hidden": ["copy_link"], "status": "final", "open_as": "full_page"},
         headers=tok,
     )
     assert settings.status_code == 200, settings.text
@@ -224,7 +226,7 @@ def _make_source(c, tok) -> dict:
     }
 
 
-def test_round_trip_keeps_bytes_history_head_statuses_and_original_names(
+def test_round_trip_keeps_bytes_version_numbers_head_statuses_and_original_names(
     state_backend, seeded_app_both, monkeypatch, fake_store
 ):
     _pg(state_backend)
@@ -245,29 +247,31 @@ def test_round_trip_keeps_bytes_history_head_statuses_and_original_names(
     assert status["import_state"] == "complete" and status["report"]["counts"]["versions"] == 3
     assert c.get(f"/api/artifacts/{new}", headers=importer).status_code == 200
     art = _sql("SELECT * FROM artifacts WHERE id = :id", id=new)[0]
-    assert (art["head_mode"], art["head_version"], art["status"], art["comments_open"]) == ("pinned", 2, "final", False)
+    assert (art["head_mode"], art["head_version"], art["status"], art["comments_open"]) == ("pinned", 3, "final", False)
     assert art["reader_menu_hidden"] == ["copy_link"] and art["title"] == "Plan" and art["owner_user_id"] == "admin1"
     assert art["live_cursors"] is False
+    assert art["open_as"] == "full_page"
 
     old = {r["number"]: r for r in _sql("SELECT * FROM artifact_versions WHERE artifact_id = :id", id=source["id"])}
     now = {r["number"]: r for r in _sql("SELECT * FROM artifact_versions WHERE artifact_id = :id", id=new)}
-    assert sorted(old) == [1, 3, 4] and sorted(now) == [1, 2, 3]
-    for before, after in {1: 1, 3: 2, 4: 3}.items():
+    assert sorted(old) == sorted(now) == [1, 3, 4]
+    for before, after in {1: 1, 3: 3, 4: 4}.items():
         assert now[after]["html_sha256"] == old[before]["html_sha256"]
         assert fake_store.objects[now[after]["html_key"]] == fake_store.objects[old[before]["html_key"]]
         assert now[after]["source_type"] == old[before]["source_type"]
         assert now[after]["state"] == "live" and now[after]["author_user_id"] == "admin1"
         assert now[after]["imported_author_name"] == "Analyst" and now[after]["imported_original_id"] == str(before)
-    assert (now[1]["base_version"], now[2]["base_version"], now[3]["base_version"]) == (None, 1, 2)
-    assert now[2]["note"] == "branch" and now[2]["summary"] == "Third take."
+    assert (now[1]["base_version"], now[3]["base_version"], now[4]["base_version"]) == (None, 1, 3)
+    assert now[3]["note"] == "branch" and now[3]["summary"] == "Third take."
+    assert _one("SELECT next_version FROM artifacts WHERE id = :id", id=new) == 5
 
     threads = {
         r["imported_original_id"]: r
         for r in _sql("SELECT * FROM artifact_comment_threads WHERE artifact_id = :id", id=new)
     }
     ids = source["threads"]
-    assert (threads[ids["open"]]["status"], threads[ids["open"]]["version_number"]) == ("open", 2)
-    assert (threads[ids["addressed"]]["status"], threads[ids["addressed"]]["addressed_in_version"]) == ("addressed", 3)
+    assert (threads[ids["open"]]["status"], threads[ids["open"]]["version_number"]) == ("open", 3)
+    assert (threads[ids["addressed"]]["status"], threads[ids["addressed"]]["addressed_in_version"]) == ("addressed", 4)
     assert (threads[ids["dismissed"]]["status"], threads[ids["dismissed"]]["status_note"]) == (
         "dismissed",
         "not needed",
@@ -285,12 +289,14 @@ def test_round_trip_keeps_bytes_history_head_statuses_and_original_names(
         r["imported_original_id"]: r for r in _sql("SELECT * FROM artifact_decisions WHERE artifact_id = :id", id=new)
     }
     first, second = decisions[source["decisions"]["first"]], decisions[source["decisions"]["second"]]
-    assert second["supersedes_id"] == first["id"] and first["version_number"] == 2
+    assert second["supersedes_id"] == first["id"] and first["version_number"] == 3
     assert first["source_thread_ids"] == [threads[ids["open"]]["id"]]
     assert first["decided_by_name"] == "CEO" and first["recorded_by"] == "admin1"
     assert first["imported_recorder_name"] == "Analyst"
 
-    pages = {r["title"]: r for r in _sql("SELECT * FROM artifact_pages WHERE artifact_id = :id AND kind = 'page'", id=new)}
+    pages = {
+        r["title"]: r for r in _sql("SELECT * FROM artifact_pages WHERE artifact_id = :id AND kind = 'page'", id=new)
+    }
     assert set(pages) == {"Appendix", "Old"} and pages["Appendix"]["id"] != source["page"]
     assert pages["Appendix"]["head_version"] == 2 and pages["Appendix"]["trashed_at"] is None
     assert pages["Old"]["trashed_at"] is not None
@@ -335,7 +341,7 @@ def test_a_failure_mid_replay_hides_the_artifact_and_the_sweep_purges_rows_and_b
     real_put = fake_store.put_bytes
 
     def failing_put(key, data, md5):
-        if "/v2/" in key:
+        if key.startswith(f"artifacts/{new}/v3/"):
             raise RuntimeError("store down")
         real_put(key, data, md5)
 
@@ -833,7 +839,6 @@ def test_links_to_the_source_instance_do_not_become_local_edges_and_are_reported
     assert report["source_instance_links"] == [f"http://testserver/artifacts/{local}"]
 
 
-
 def _plain_archive(c, tok, markdown: str = "# One") -> bytes:
     return _export(c, tok, c.post("/api/artifacts", json={"markdown": markdown}, headers=tok).json()["id"])
 
@@ -851,7 +856,7 @@ def _accept_without_upload(archive: bytes, owner: str = "analyst1") -> str:
         spool.discard()
 
 
-def test_a_resumed_import_never_reuses_a_number_and_keeps_every_live_blob(
+def test_a_resumed_import_keeps_the_source_number_under_a_fresh_key_and_every_live_blob(
     state_backend, seeded_app_both, monkeypatch, fake_store
 ):
     _pg(state_backend)
@@ -883,11 +888,89 @@ def test_a_resumed_import_never_reuses_a_number_and_keeps_every_live_blob(
 
     assert _run(new)["status"] == "complete"
     live = _sql("SELECT number, html_key, html_sha256 FROM artifact_versions WHERE artifact_id = :id", id=new)
-    assert live and crashed not in {r["number"] for r in live}
+    assert [r["number"] for r in live] == [crashed] and stale_key not in {r["html_key"] for r in live}
     drain_blob_deletions(repo=svc.repo, store=fake_store, limit=1000)
     for row in live:
         assert hashlib.sha256(fake_store.objects[row["html_key"]]).hexdigest() == row["html_sha256"]
     assert stale_key not in fake_store.objects
+
+
+def test_an_import_resumed_from_a_renumbered_start_keeps_renumbering_without_a_collision(
+    state_backend, seeded_app_both, monkeypatch, fake_store
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    from src.artifacts.service import ArtifactsService
+    from src.repositories.artifacts_pg import ArtifactsPgRepository
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = c.post("/api/artifacts", json={"markdown": "# One"}, headers=tok).json()["id"]
+    two = c.post(f"/api/artifacts/{aid}/versions", json={"markdown": "# Two", "base_version": 1}, headers=tok)
+    assert two.status_code == 201, two.text
+    assert (
+        c.post(f"/api/artifacts/{aid}/comments", json={"body": "On two", "version": 2}, headers=tok).status_code == 201
+    )
+    new = _post(c, tok, _export(c, tok, aid)).json()["artifact_id"]
+    svc = _service()
+    with svc.repo.engine.begin() as conn:
+        svc.repo.allocate_version_number(conn, new)
+    real_write = ArtifactsService._write_version
+    real_claim = ArtifactsPgRepository.claim_version_number
+    state = {"old_code": True, "writes": 0}
+
+    def old_claim(self, conn, artifact_id, number):
+        if state["old_code"]:
+            return self.allocate_version_number(conn, artifact_id)
+        return real_claim(self, conn, artifact_id, number)
+
+    def crash_after_the_first(self, **kwargs):
+        if state["old_code"] and kwargs.get("import_ctx") is not None:
+            state["writes"] += 1
+            if state["writes"] == 2:
+                raise ImportAborted("lease_lost", "lost")
+        return real_write(self, **kwargs)
+
+    monkeypatch.setattr(ArtifactsPgRepository, "claim_version_number", old_claim)
+    monkeypatch.setattr(ArtifactsService, "_write_version", crash_after_the_first)
+    assert _run(new)["status"] == "abandoned"
+    assert _one("SELECT import_progress -> 'versions' FROM artifacts WHERE id = :id", id=new) == {"1": 2}
+    state["old_code"] = False
+    _sql("UPDATE artifacts SET import_lease_until = now() - interval '1 minute' WHERE id = :id", id=new)
+
+    assert _run(new)["status"] == "complete"
+    rows = _sql(
+        "SELECT number, base_version, imported_original_id FROM artifact_versions WHERE artifact_id = :id", id=new
+    )
+    assert sorted((r["imported_original_id"], r["number"], r["base_version"]) for r in rows) == [
+        ("1", 2, None),
+        ("2", 3, 2),
+    ]
+    assert _one("SELECT head_version FROM artifacts WHERE id = :id", id=new) == 3
+    assert _one("SELECT version_number FROM artifact_comment_threads WHERE artifact_id = :id", id=new) == 3
+
+
+def test_a_deleted_last_version_stays_a_gap_in_a_history_and_a_current_scope_import(
+    state_backend, seeded_app_both, monkeypatch, fake_store
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = c.post("/api/artifacts", json={"markdown": "# One"}, headers=tok).json()["id"]
+    for number in (2, 3, 4):
+        body = {"markdown": f"# V{number}", "base_version": number - 1}
+        assert c.post(f"/api/artifacts/{aid}/versions", json=body, headers=tok).status_code == 201
+    assert c.put(f"/api/artifacts/{aid}/head", json={"mode": "pinned", "number": 2}, headers=tok).status_code == 200
+    assert c.delete(f"/api/artifacts/{aid}/versions/4", headers=tok).status_code == 204
+    history = _export(c, tok, aid)
+    current = c.get(f"/api/artifacts/{aid}/archive", params={"scope": "current"}, headers=tok).content
+
+    for archive, kept in ((history, [1, 2, 3]), (current, [2])):
+        new = _import_now(c, tok, archive)
+        numbers = [r["number"] for r in _sql("SELECT number FROM artifact_versions WHERE artifact_id = :id", id=new)]
+        assert sorted(numbers) == kept
+        body = {"markdown": "# Next", "base_version": 2, "require_head": False}
+        assert c.post(f"/api/artifacts/{new}/versions", json=body, headers=tok).status_code == 201
+        assert _one("SELECT max(number) FROM artifact_versions WHERE artifact_id = :id", id=new) == 5
 
 
 def test_the_deletion_outbox_never_removes_an_object_a_live_row_references(
@@ -1188,7 +1271,6 @@ def test_stale_import_temp_files_are_swept_but_locked_and_fresh_ones_stay(tmp_pa
     assert not old.exists() and locked.exists() and fresh.exists()
 
 
-
 def test_a_stalled_first_upload_cannot_fail_an_import_a_retry_already_repaired(
     state_backend, seeded_app_both, monkeypatch, fake_store
 ):
@@ -1289,7 +1371,9 @@ def test_static_assets_used_by_page_versions_are_checked_too(state_backend, seed
     _knowledge(monkeypatch)
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     aid = c.post("/api/artifacts", json={"markdown": "# Home"}, headers=tok).json()["id"]
-    assert c.post(f"/api/artifacts/{aid}/pages", json={"title": "P", "markdown": "# Page"}, headers=tok).status_code == 201
+    assert (
+        c.post(f"/api/artifacts/{aid}/pages", json={"title": "P", "markdown": "# Page"}, headers=tok).status_code == 201
+    )
     archive = _export(c, tok, aid)
     payload = b'<html><script src="/_static/page-only-on-source.js"></script></html>'
 
@@ -1313,10 +1397,7 @@ def test_the_import_routes_win_over_the_artifact_id_routes(state_backend, seeded
     assert c.get(f"/api/artifacts/imports/{new}", headers=tok).json()["import_state"] == "importing"
 
 
-
-def test_a_pending_review_without_a_job_gets_its_job_on_finalizer_retry(
-    state_backend, seeded_app_both, monkeypatch
-):
+def test_a_pending_review_without_a_job_gets_its_job_on_finalizer_retry(state_backend, seeded_app_both, monkeypatch):
     _pg(state_backend)
     _knowledge(monkeypatch)
     import src.repositories as repositories
@@ -1422,7 +1503,6 @@ def test_the_foreign_scan_stops_at_the_cap_and_at_the_ceiling(monkeypatch):
     assert len(parsed) == 50
 
 
-
 def test_queries_that_would_validate_here_also_stay_inert(state_backend, seeded_app_both, monkeypatch, fake_store):
     _pg(state_backend)
     _knowledge(monkeypatch)
@@ -1458,7 +1538,9 @@ def test_a_slow_download_renews_the_lease_and_the_sweep_leaves_the_import_alone(
     def slow(key, chunk_size=1 << 20):
         for part in real_iter(key, 64):
             remaining.append(
-                float(_one("SELECT extract(epoch FROM import_lease_until - now()) FROM artifacts WHERE id = :id", id=new))
+                float(
+                    _one("SELECT extract(epoch FROM import_lease_until - now()) FROM artifacts WHERE id = :id", id=new)
+                )
             )
             _sql("UPDATE artifacts SET import_lease_until = now() + interval '5 seconds' WHERE id = :id", id=new)
             yield part
@@ -1555,7 +1637,9 @@ def test_round_trip_of_an_html_only_home_and_collision_prone_page_titles(
     old = _sql("SELECT * FROM artifact_versions WHERE artifact_id = :id", id=aid)[0]
     assert version["source_type"] == "html" and version["source_key"] is None
     assert fake_store.objects[version["html_key"]] == fake_store.objects[old["html_key"]]
-    imported = sorted(r["title"] for r in _sql("SELECT title FROM artifact_pages WHERE artifact_id = :id AND kind = 'page'", id=new))
+    imported = sorted(
+        r["title"] for r in _sql("SELECT title FROM artifact_pages WHERE artifact_id = :id AND kind = 'page'", id=new)
+    )
     assert imported == sorted(titles)
 
 
@@ -1568,9 +1652,9 @@ def test_the_current_scope_imports_only_the_displayed_revisions(state_backend, s
     assert response.status_code == 200, response.text
     new = _import_now(c, tok, response.content)
     art = _sql("SELECT * FROM artifacts WHERE id = :id", id=new)[0]
-    assert (art["head_mode"], art["head_version"]) == ("pinned", 1)
+    assert (art["head_mode"], art["head_version"]) == ("pinned", 3)
     versions = _sql("SELECT * FROM artifact_versions WHERE artifact_id = :id", id=new)
-    assert [(v["number"], v["imported_original_id"]) for v in versions] == [(1, "3")]
+    assert [(v["number"], v["imported_original_id"]) for v in versions] == [(3, "3")]
     assert versions[0]["base_version"] is None
     pages = _sql("SELECT * FROM artifact_pages WHERE artifact_id = :id AND kind = 'page'", id=new)
     assert [p["title"] for p in pages] == ["Appendix"] and pages[0]["head_version"] == 1
@@ -1585,8 +1669,7 @@ def test_the_current_scope_imports_only_the_displayed_revisions(state_backend, s
         r["body"]: r["version_number"]
         for r in _sql("SELECT body, version_number FROM artifact_comment_threads WHERE artifact_id = :id", id=new)
     }
-    assert kept["Open remark"] == 1 and kept["Fixed remark"] == 0 and kept["Odd remark"] == 0
-
+    assert kept["Open remark"] == 3 and kept["Fixed remark"] == 0 and kept["Odd remark"] == 0
 
 
 def test_a_resumed_import_still_reports_every_unavailable_target(state_backend, seeded_app_both, monkeypatch):
@@ -1615,6 +1698,7 @@ def test_a_resumed_import_still_reports_every_unavailable_target(state_backend, 
     report = c.get(f"/api/artifacts/imports/{new}", headers=tok).json()["report"]
     unavailable = {(i["kind"], i["revision"]) for i in report["unavailable_targets"]}
     assert unavailable == {("comment", 4), ("comment", 1), ("comment_addressed_in", 4)}
+
 
 def _page_archive(c, tok) -> tuple[bytes, str]:
     aid = c.post("/api/artifacts", json={"markdown": "# One"}, headers=tok).json()["id"]
@@ -1710,9 +1794,7 @@ def test_content_this_version_cannot_hold_is_refused_before_anything_is_written(
     assert set(fake_store.objects) == keys
 
 
-def test_imported_history_is_not_limited_by_the_destinations_new_write_cap(
-    state_backend, seeded_app_both, monkeypatch
-):
+def test_imported_history_is_not_limited_by_the_destinations_new_write_cap(state_backend, seeded_app_both, monkeypatch):
     _pg(state_backend)
     _knowledge(monkeypatch)
     from app import instance_config
@@ -1799,9 +1881,9 @@ def test_an_unedited_vault_zipped_again_by_hand_imports_and_an_edit_inside_it_is
     archive = _export(c, tok, aid)
     again = _repacked(archive, wrapper="My vault", junk=True, nfd=True)
     new = _import_now(c, tok, again)
-    assert [r["title"] for r in _sql("SELECT title FROM artifact_pages WHERE artifact_id = :id AND kind = 'page'", id=new)] == [
-        "Caf\u00e9 \u2615 notes"
-    ]
+    assert [
+        r["title"] for r in _sql("SELECT title FROM artifact_pages WHERE artifact_id = :id AND kind = 'page'", id=new)
+    ] == ["Caf\u00e9 \u2615 notes"]
 
     source = zipfile.ZipFile(io.BytesIO(again))
     edited = io.BytesIO()
@@ -1850,7 +1932,10 @@ def test_the_report_counts_and_bounds_every_list_and_the_whole_report(state_back
     new = _import_now(c, tok, _rewrite(archive, _many_queries))
     report = c.get(f"/api/artifacts/imports/{new}", headers=tok).json()["report"]
     assert len(report["unresolved_queries"]) == 40
-    assert (report["unresolved_queries_total"], report["unresolved_queries_more"]) == (QUERY_VERSIONS, QUERY_VERSIONS - 40)
+    assert (report["unresolved_queries_total"], report["unresolved_queries_more"]) == (
+        QUERY_VERSIONS,
+        QUERY_VERSIONS - 40,
+    )
     assert report["omissions_total"] == 0 and report["omissions_more"] == 0
 
 

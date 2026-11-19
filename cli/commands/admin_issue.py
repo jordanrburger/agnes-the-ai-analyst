@@ -101,12 +101,15 @@ def list_queue(
         typer.echo("No issues in the queue.")
         return
 
-    typer.echo(f"{'#':<6} {'TICKET':<12}{'CATEGORY':<18}{'STATUS':<10}{'REPORTER':<28} TITLE")
+    teamed = any(r.get("responder") for r in rows)
+    team_head = f"{'TEAM':<18}" if teamed else ""
+    typer.echo(f"{'#':<6} {'TICKET':<12}{'CATEGORY':<18}{team_head}{'STATUS':<10}{'REPORTER':<28} TITLE")
     for r in rows:
         reporter = r.get("created_by_email") or r.get("created_by") or ""
+        team = f"{_fit((r.get('responder') or {}).get('name'), 18):<18}" if teamed else ""
         typer.echo(
             f"{'#' + str(r.get('number')):<6} {_fit(r.get('external_key'), 12):<12}"
-            f"{_fit(r.get('external_category'), 18):<18}{_fit(r.get('status'), 10):<10}"
+            f"{_fit(r.get('external_category'), 18):<18}{team}{_fit(r.get('status'), 10):<10}"
             f"{reporter:<28} {r.get('title', '')}"
         )
     truncated = body.get("truncated")
@@ -366,7 +369,8 @@ def triage_health(as_json: bool = typer.Option(False, "--json", help="Emit raw J
 
 def _move_line(m: dict) -> str:
     went = f"{m['from_name']} -> {m['to_name']}" if m.get("from_name") else m["to_name"]
-    by = f" by {m['actor']}" if m.get("actor") else ""
+    actor = m.get("actor_email") or m.get("actor")
+    by = f" by {actor}" if actor else ""
     return f"  {m['created_at']}  #{m['number']:<6} {m['move']:<18} {went}{by}"
 
 

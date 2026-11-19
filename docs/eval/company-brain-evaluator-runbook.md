@@ -142,6 +142,10 @@ It also gives each truth fact of the document one of three outcomes: `kept`, `em
 `--table-relationships` extracts as with the `extraction_facts_table_relationships` switch on: the fingerprint is still
 checked against the build's prompt, then the table-row rule is added, and `run.json` records it, so compare it with a
 sample of the same documents without the flag, in its own `--out`.
+`--table-row-edges` and `--table-reask` (each with a `--no-` form) do the same for the
+`extraction_facts_table_row_edges` and `extraction_facts_table_reask` switches; without them the lock's
+`extraction_table_row_edges` and `extraction_table_reask` decide, and `build-company` reads only those lock keys. With
+`--table-reask` the estimate adds the most re-asks the sample may make.
 
 ```bash
 .venv/bin/python -m scripts.eval.run_eval sample-extraction --lock <pinned lock> --documents <ids.txt> --provider scripted --max-usd 0 --base-url http://127.0.0.1:8775 --instance-dir .bench-runs/stub/instance --out <dir>

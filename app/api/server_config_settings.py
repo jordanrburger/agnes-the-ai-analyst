@@ -1,13 +1,17 @@
 from __future__ import annotations
 
+import logging
 import os
+import re
 from pathlib import Path
 from typing import Any, Literal, cast
 
 import yaml  # type: ignore[import-untyped]
 from pydantic import BaseModel
 
-from app.api.server_config_layout import AREAS, CARDS, FIELDS, only_when
+from app.api.server_config_layout import AREAS, CARDS, FIELDS, card_shown, only_when
+
+logger = logging.getLogger(__name__)
 
 SettingKind = Literal["text", "integer", "number", "toggle", "select", "list", "map", "json", "secret", "readonly"]
 SettingSource = Literal["default", "changed", "config_file", "env"]
@@ -163,6 +167,59 @@ def _group_option_labels() -> dict[str, list[str]]:
     return {str(g["name"]): [group_labels.group_label(g), group_labels.directory_name(g) or ""] for g in rows}
 
 
+_TOOL_LIST_SETTINGS = frozenset({"mcp_edge_identity.tool_allowlist"})
+TOOL_GROUP_ADMIN = "Admin tools"
+TOOL_CHANGES_MARK = "Can change data"
+_TOOL_SUMMARY_MAX = 160
+
+
+def _tool_summary(text: object, changes: bool = False) -> str:
+    lines = str(text or "").split(" Full contract:", 1)[0].strip().splitlines()
+    sentence = re.split(r"(?<=[.!?])\s", lines[0].strip(), maxsplit=1)[0] if lines else ""
+    if len(sentence) > _TOOL_SUMMARY_MAX:
+        sentence = sentence[: _TOOL_SUMMARY_MAX - 1].rstrip() + "…"
+    if not changes:
+        return sentence
+    return f"{TOOL_CHANGES_MARK} · {sentence}" if sentence else TOOL_CHANGES_MARK
+
+
+def _tool_option_labels() -> dict[str, list[str]]:
+    from app.api import mcp_http
+    from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES, feature_hidden_tool_names
+    from app.api.mcp.tools_generator import passthrough_catalog
+    from src.mcp_catalog import own_display_name
+
+    try:
+        hidden = feature_hidden_tool_names()
+        labels: dict[str, list[str]] = {}
+        for tool in sorted(mcp_http.mcp._tool_manager.list_tools(), key=lambda t: t.name):
+            if tool.name in hidden:
+                continue
+            changes = not (tool.annotations and tool.annotations.read_only_hint)
+            admin = tool.name in ADMIN_TOOL_NAMES
+            labels[tool.name] = [
+                tool.name,
+                _tool_summary(tool.description, changes),
+                TOOL_GROUP_ADMIN if admin else "",
+                "admin" if admin else "agnes",
+            ]
+        catalog = passthrough_catalog(lambda name: name in labels)
+        for name, row in sorted(catalog.serveable.items()):
+            source_id = str(row.get("source_id") or "")
+            source = catalog.sources.get(source_id) or {}
+            source_name = own_display_name(source) or str(source.get("name") or source_id)
+            labels[name] = [
+                name,
+                _tool_summary(row.get("description"), bool(row.get("mutating"))),
+                source_name,
+                "connection",
+            ]
+        return labels
+    except Exception:
+        logger.warning("server config: could not list the MCP tools for the tool picker", exc_info=True)
+        return {}
+
+
 def _option_values(options: Any) -> list[str] | None:
     if not options:
         return None
@@ -242,6 +299,7 @@ def build_settings_response() -> ServerConfigSettingsResponse:
 
     settings: list[SettingEntry] = []
     group_option_labels: dict[str, list[str]] | None = None
+    tool_option_labels: dict[str, list[str]] | None = None
     for key, meta in FIELDS.items():
         if meta.get("hidden"):
             continue
@@ -369,6 +427,9 @@ def build_settings_response() -> ServerConfigSettingsResponse:
         if key in _GROUP_LIST_SETTINGS:
             group_option_labels = group_option_labels or _group_option_labels()
             option_labels = group_option_labels
+        if key in _TOOL_LIST_SETTINGS:
+            tool_option_labels = tool_option_labels if tool_option_labels is not None else _tool_option_labels()
+            option_labels = tool_option_labels or None
         settings.append(
             SettingEntry(
                 key=key,
@@ -412,6 +473,7 @@ def build_settings_response() -> ServerConfigSettingsResponse:
             else f"/admin/server-config/{card['area']}#card-{card['card_id']}",
         )
         for card in CARDS
+        if card_shown(card["card_id"])
     ]
     areas = [SettingsArea(**area) for area in AREAS]
     return ServerConfigSettingsResponse(areas=areas, settings=_operator_groups_last(settings), cards=cards)

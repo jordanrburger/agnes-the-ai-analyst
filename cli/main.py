@@ -102,6 +102,7 @@ from cli.commands.admin import admin_app
 from cli.commands.agent import agent_app
 from cli.commands.agent import ask as ask_command
 from cli.commands.artifact import artifact_app
+from cli.commands.render import render_command
 from cli.commands.workflow import workflow_app
 from cli.commands import workflow_runs as _workflow_runs  # noqa: F401
 from cli.commands import workflow_authority as _workflow_authority  # noqa: F401
@@ -132,9 +133,11 @@ from cli.commands.design_system import design_system_app
 from cli.commands.diagnose import diagnose_app
 from cli.commands.disk_info import disk_info_app
 from cli.commands.desktop import desktop_app
+from cli.commands.capabilities import capabilities_app
 from cli.commands.directory import directory_app
 from cli.commands.docs import docs_app
 from cli.commands.groups import groups_app
+from cli.commands.help_records import help_records_app
 from cli.commands.knowledge_repo import knowledge_repo_app
 from cli.commands.memory_user import memory_app
 from cli.commands.doctor import doctor_app
@@ -147,6 +150,8 @@ from cli.commands.glossary import glossary_app
 from cli.commands.init import init_app
 from cli.commands.issue import issue_app
 from cli.commands.library import library_app
+from cli.commands.restrict_session import restrict_session_app
+from cli.commands.session_ratings import sessions_app
 from cli.commands.mark_private import mark_private_app
 from cli.commands.marketplace import marketplace_app
 from cli.commands.mcp import mcp_app
@@ -632,6 +637,8 @@ app.add_typer(graph_app, name="graph", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDG
 app.add_typer(graph_app, name="facts", hidden=True)
 app.add_typer(docs_app, name="docs", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(directory_app, name="directory", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
+app.add_typer(help_records_app, name="help-records", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
+app.add_typer(capabilities_app, name="capabilities", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(memory_app, name="memory", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(knowledge_repo_app, name="knowledge-repo", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(groups_app, name="groups", rich_help_panel=_PANEL_LIBRARY_STACK)
@@ -678,6 +685,7 @@ app.add_typer(telemetry_app, name="telemetry", rich_help_panel=_PANEL_LIBRARY_ST
 
 # --- Publishing & Apps ---
 app.add_typer(artifact_app, name="artifact", rich_help_panel=_PANEL_PUBLISHING_APPS)
+app.command("render", rich_help_panel=_PANEL_PUBLISHING_APPS)(render_command)
 app.add_typer(workflow_app, name="workflow", rich_help_panel=_PANEL_AGENTS_TOOLS)
 app.add_typer(personal_agent_app, name="personal-agent", rich_help_panel=_PANEL_PUBLISHING_APPS)
 app.add_typer(design_system_app, name="design-system", rich_help_panel=_PANEL_PUBLISHING_APPS)
@@ -688,6 +696,8 @@ app.add_typer(data_apps_app, name="app", rich_help_panel=_PANEL_PUBLISHING_APPS)
 app.add_typer(push_app, name="push", rich_help_panel=_PANEL_WORKSPACE_INTERNALS)
 app.add_typer(update_workspace_app, name="update-workspace", rich_help_panel=_PANEL_WORKSPACE_INTERNALS)
 app.add_typer(mark_private_app, name="mark-private", rich_help_panel=_PANEL_WORKSPACE_INTERNALS)
+app.add_typer(restrict_session_app, name="restrict-session", rich_help_panel=_PANEL_WORKSPACE_INTERNALS)
+app.add_typer(sessions_app, name="sessions", rich_help_panel=_PANEL_WORKSPACE_INTERNALS)
 app.add_typer(statusline_app, name="statusline", rich_help_panel=_PANEL_WORKSPACE_INTERNALS)
 app.add_typer(onboarded_app, name="onboarded", rich_help_panel=_PANEL_WORKSPACE_INTERNALS)
 

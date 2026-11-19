@@ -97,6 +97,8 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "agent_notify_outbox": ["key"],
     "agent_thread_post_receipts": ["producer_key"],
     "user_memory_settings": ["user_id"],
+    "session_classification_chunks": ["source", "thread_id", "idx"],
+    "session_sensitivity_state": ["key"],
     "chat_channel_members": ["channel_id", "user_id"],
     "chat_channel_scope_items": ["channel_id", "resource_type", "resource_id"],
     "chat_channel_read_marks": ["thread_id", "user_id"],
@@ -115,6 +117,11 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "artifact_asset_leases": ["artifact_id", "sha256", "holder"],
     "artifact_revision_outlines": ["page_id", "revision"],
     "artifact_media_conversions": ["page_id", "publish_token"],
+    "artifact_text_edits": ["artifact_id", "publish_token"],
+    "artifact_parts": ["artifact_id", "sha256"],
+    "artifact_version_parts": ["artifact_id", "number", "role", "name"],
+    "artifact_look_locks": ["artifact_id"],
+    "render_evidence": ["job_id", "idx"],
     "chat_turns": ["chat_id", "turn_id"],
     "llm_call_intents": ["call_id"],
     "client_session_events": ["part", "session_id", "event_key"],
@@ -123,6 +130,8 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "otlp_outcome_minutes": ["minute", "replica", "signal", "outcome"],
     "otlp_rejected_token_minutes": ["minute", "replica", "token_id", "user_id", "reason", "scheme", "user_agent"],
     "otlp_lock_wait_minutes": ["minute", "replica"],
+    "worker_route_minutes": ["minute", "replica", "method", "route"],
+    "worker_load_minutes": ["minute", "replica"],
     "private_client_sessions": ["client_session_id", "user_id"],
     "artifact_user_grants": ["artifact_id", "user_id"],
     "artifact_access_ends": ["artifact_id", "target_kind", "target_id"],
@@ -204,6 +213,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "telegram_links": ["user_id"],
     "pending_codes": ["code"],
     "session_processor_state": ["processor_name", "session_file"],
+    "session_classification": ["source", "thread_id"],
     "session_extraction_state": ["session_file"],
     "usage_session_summary": ["session_file"],
     "usage_tool_daily": ["day", "tool_name", "source"],
@@ -259,6 +269,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "node_match_keys": ["type", "key_kind", "key_value", "natural_key"],
     "node_match_key_sources": ["type", "natural_key", "corpus_file_id"],
     "graph_keep_apart": ["apart_id", "side", "natural_key"],
+    "claim_values": ["claim_id", "key", "ord"],
     # external SSO login (0079) — PG-only with no DuckDB source; the
     # identity table's PK IS the bound user (one external identity per
     # user), and sso_config keeps its default "id" PK.
@@ -269,6 +280,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     # SharePoint crawl per-file state (0110) — PG-only with no DuckDB
     # source; PK is (connection_id, kind, stable_id), not "id".
     "sharepoint_crawl_items": ["connection_id", "kind", "stable_id"],
+    "sharepoint_facts_docs": ["connection_id", "doc_key"],
     # per-collection fact stats (0105) — PG-only with no DuckDB source; the
     # summary row is keyed by the collection alone, the two membership
     # tables by (collection, fact) / (collection, edge). `extraction_
@@ -287,6 +299,8 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "google_group_sync_state": ["user_id"],
     "org_sources": ["source"],
     "user_org_attributes": ["email"],
+    "directory_sync_rows": ["source", "email"],
+    "job_descriptions": ["user_id"],
     "source_user_credentials": ["connection_key", "user_id"],
     "source_oauth_flows": ["nonce"],
     "group_sync_state": ["user_id", "source"],

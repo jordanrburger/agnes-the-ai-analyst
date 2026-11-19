@@ -346,10 +346,14 @@ class IssueResponderMoveView(BaseModel):
     to_kind: str
     confidence: float | None = None
     reason: str | None = None
-    actor: str | None = None
-    actor_source: Literal["agnes", "support_tracker"] | None = Field(
+    actor: str | None = Field(
+        default=None, description="Who made the move: an Agnes user's name, or their email when they have none."
+    )
+    actor_email: str | None = Field(default=None, description="The email of the Agnes user in `actor`.")
+    actor_source: Literal["agnes", "support_tracker", "issue_connector"] | None = Field(
         default=None,
-        description="Where `actor` comes from: an Agnes user, or a name the support tracker sent (who declined).",
+        description="Where `actor` comes from: an Agnes user, a name the support tracker sent (who declined), "
+        "or the Issue Connector that answered or passed the report on.",
     )
     from_support: bool = Field(
         default=False, description="The move came from the support tracker: a decline, or its resolve or reopen."
@@ -462,12 +466,20 @@ class IssueExternalReporter(BaseModel):
 
 
 class IssueStaffQueueRow(IssueQueueRow):
+    created_by_name: str | None = Field(
+        default=None, description="The reporter's name on their account, when it has one; `created_by_email` otherwise."
+    )
     via: IssueVia | None = Field(
         default=None, description="The Issue Connector whose thread the report is linked to, while connectors are on."
     )
     external_reporter: IssueExternalReporter | None = Field(
         default=None,
         description="Who filed it through an Issue Connector when they matched no user here. Staff and admins only.",
+    )
+    responder: IssueResponderRef | None = Field(
+        default=None,
+        description="The responder that holds the report, while issue triage and responder queues are on; null for a "
+        "report not yet triaged, and for a caller who is neither its responder nor an admin.",
     )
 
 
@@ -2208,7 +2220,11 @@ async def list_assigned_issues(
         repo.count_for_responders(scope, status=st, **hidden),
         lim,
     )
-    return {**_with_connector_names(envelope), "categorizes": support_tracker_categorizes(), "responder_queue": True}
+    return {
+        **_staff_envelope(envelope),
+        "categorizes": support_tracker_categorizes(),
+        "responder_queue": True,
+    }
 
 
 @router.get("/api/issues/{issue_id}", response_model=IssueDetail)
@@ -2226,6 +2242,7 @@ async def get_issue(
     """
     row = _owned_or_admin(repo, issue_id, user)
     comments = repo.list_comments(row["id"])
+    _fill_author_names(comments)
     for comment in comments:
         own = _is_comment_author(comment, user)
         for upload in comment["uploads"]:
@@ -2236,16 +2253,17 @@ async def get_issue(
 
     admin = _is_admin(user)
     triage = staff_view(row, user, is_admin=admin)
-    participants, history = _participants_view(repo, row, user, staff=admin or triage is not None)
+    staff = admin or triage is not None
+    participants, history = _participants_view(repo, row, user, staff=staff)
     duplicate_of = repo.duplicate_of(row["id"])
     if duplicate_of is not None and not _sees(repo, duplicate_of["id"], user):
         duplicate_of = {"id": None, "number": duplicate_of["number"], "can_open": False}
-    via, external_reporter, comment_via = _connector_view(
-        row, [comment["id"] for comment in comments], staff=admin or triage is not None
-    )
+    via, external_reporter, comment_via = _connector_view(row, [comment["id"] for comment in comments], staff=staff)
     for comment in comments:
         if comment["id"] in comment_via:
             comment["via"] = {"name": comment_via[comment["id"]]}
+    if staff:
+        _with_reporter_names([row])
     return {
         **row,
         "comments": comments,
@@ -2255,12 +2273,26 @@ async def get_issue(
         "participants": participants,
         "participant_history": history,
         "duplicate_of": duplicate_of,
-        "awaiting_reporter": _awaiting_action(repo, row) if admin or triage is not None else None,
+        "awaiting_reporter": _awaiting_action(repo, row) if staff else None,
         "session_analysis_conversations": _session_analysis_conversations(row, user),
-        "answer_hold": _answer_hold_view(repo, row, user, staff=admin or triage is not None),
+        "answer_hold": _answer_hold_view(repo, row, user, staff=staff),
         "via": via,
         "external_reporter": external_reporter,
+        "responder": triage["responder"] if triage else None,
     }
+
+
+def _fill_author_names(comments: list[dict]) -> None:
+    unnamed = [c for c in comments if c["author_id"] and not c["author_display_name"]]
+    if not unnamed:
+        return
+    from src.repositories import users_repo
+
+    info = users_repo().get_info_by_ids(sorted({c["author_id"] for c in unnamed}))
+    for comment in unnamed:
+        name = (info.get(comment["author_id"], {}).get("name") or "").strip()
+        if name:
+            comment["author_display_name"] = name
 
 
 def _connector_view(
@@ -2296,6 +2328,29 @@ def _with_connector_names(envelope: dict[str, Any]) -> dict[str, Any]:
     links = issue_connectors_repo().via_many([row["id"] for row in envelope["data"]])
     for row in envelope["data"]:
         row["via"], row["external_reporter"] = _via_fields(row, links.get(row["id"]), staff=True)
+    return envelope
+
+
+def _staff_envelope(envelope: dict[str, Any]) -> dict[str, Any]:
+    _with_reporter_names(envelope["data"])
+    return _with_responders(_with_connector_names(envelope))
+
+
+def _with_reporter_names(rows: list[dict[str, Any]]) -> None:
+    from app.services.issue_responders import accounts, usable_name
+
+    reported = [row for row in rows if row.get("created_by_email")]
+    known = accounts(row["created_by"] for row in reported)
+    for row in reported:
+        row["created_by_name"] = usable_name(known.get(str(row["created_by"]), {}).get("name"))
+
+
+def _with_responders(envelope: dict[str, Any]) -> dict[str, Any]:
+    from app.services.issue_responders import holding_responders
+
+    held = holding_responders([row["id"] for row in envelope["data"]])
+    for row in envelope["data"]:
+        row["responder"] = held.get(row["id"])
     return envelope
 
 
@@ -2651,7 +2706,9 @@ async def add_comment(
         )
 
     await after_comment(background, repo, row, comment, kind=kind, author_id=author_id, hold_effect=hold_effect)
-    return {**comment, "uploads": uploads}
+    shown = {**comment, "uploads": uploads}
+    _fill_author_names([shown])
+    return shown
 
 
 def _notify_resolved_by_reply(repo: Any, issue_id: str, author_id: str | None) -> None:
@@ -2723,7 +2780,7 @@ async def list_issue_queue(
         lim,
     )
     return {
-        **_with_connector_names(envelope),
+        **_staff_envelope(envelope),
         "categorizes": support_tracker_categorizes(),
         "mirror_gap": [{"name": name, "why": why} for name, why in support_mirror_gap()],
     }

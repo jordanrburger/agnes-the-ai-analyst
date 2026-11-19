@@ -8,6 +8,8 @@ from cli.client import api_delete, api_get, api_patch, api_post, api_put, error_
 from cli.commands.admin_activity import activity_app
 from cli.commands.admin_agents import admin_agents_app
 from cli.commands.admin_ai_key import admin_ai_key_app
+from cli.commands.admin_sensitivity_key import admin_sensitivity_key_app
+from cli.commands.session_ratings import sensitivity_backfill
 from cli.commands.admin_analytics import analytics_app as admin_analytics_app
 from cli.commands.admin_artifact_guests import admin_artifact_guests_app
 from cli.commands.admin_artifacts import admin_artifacts_app
@@ -59,6 +61,7 @@ from cli.commands.admin_usage import app as admin_usage_app
 from cli.commands.admin_user_memory import admin_user_app
 from cli.commands.admin_voice import admin_voice_secret_app
 from cli.commands.admin_wallet import admin_wallet_app
+from cli.commands.agent_connection import access_request_app
 from cli.commands.channel import admin_channel_app
 from cli.commands.db import db_app as admin_db_app
 from cli.commands.memory_admin import memory_admin_app
@@ -66,6 +69,7 @@ from cli.lib.local_state import require_local_state
 from cli.lib.user_input import not_utf8, read_user_file, read_user_text_or_stdin, unreadable
 from src.group_refs import AmbiguousGroup, match_group
 from src.group_refs import describe as describe_groups
+from src.user_list import USER_LIST_MAX
 
 
 def column_metadata_repo():
@@ -256,6 +260,17 @@ admin_app.add_typer(
     rich_help_panel=_SECTION_AI,
 )
 admin_app.add_typer(
+    admin_sensitivity_key_app,
+    name="sensitivity-key",
+    help="Manage the session sensitivity provider's token, kept in the server's vault.",
+    rich_help_panel=_SECTION_AI,
+)
+admin_app.command(
+    "sensitivity-backfill",
+    help="Rate the sessions that ended in a date range, after showing the estimated cost.",
+    rich_help_panel=_SECTION_AI,
+)(sensitivity_backfill)
+admin_app.add_typer(
     admin_support_secret_app,
     name="support-secret",
     help="Set the shared secrets for mirroring issue reports to a support tracker.\n\nWrite-only; the values are kept in the server's vault.",
@@ -355,6 +370,12 @@ admin_app.add_typer(
     admin_connection_app,
     name="connection",
     help="Manage named source connections, such as several Keboola projects.",
+    rich_help_panel=_SECTION_DATA,
+)
+admin_app.add_typer(
+    access_request_app,
+    name="connection-access",
+    help="Decide people's requests for access to a connection.",
     rich_help_panel=_SECTION_DATA,
 )
 admin_app.add_typer(
@@ -487,12 +508,13 @@ def add_user(
 @admin_app.command("list-users", rich_help_panel=_SECTION_USERS)
 def list_users(as_json: bool = typer.Option(False, "--json")):
     """List all users."""
-    resp = api_get("/api/users")
+    resp = api_get("/api/users", params={"limit": USER_LIST_MAX})
     if resp.status_code != 200:
         typer.echo(f"Failed: {error_detail(resp)}", err=True)
         raise typer.Exit(1)
 
     users = resp.json()
+    n = len(users)
     if as_json:
         typer.echo(json.dumps(users, indent=2))
     else:
@@ -500,6 +522,13 @@ def list_users(as_json: bool = typer.Option(False, "--json")):
             status_str = "active" if u.get("active", True) else "DEACTIVATED"
             admin_flag = "admin" if u.get("is_admin") else "user"
             typer.echo(f"  {u['email']:30s} {admin_flag:6s} {status_str:12s} id={u['id'][:8]}")
+        typer.echo(f"{n} user{'' if n == 1 else 's'}")
+    if n >= USER_LIST_MAX:
+        typer.echo(
+            f"Warning: the server returns at most {USER_LIST_MAX} users, newest first. "
+            "Any older accounts are not listed.",
+            err=True,
+        )
 
 
 @admin_app.command("remove-user", rich_help_panel=_SECTION_USERS)

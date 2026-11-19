@@ -80,6 +80,10 @@ const BUTTONS: Record<string, readonly [string, string, boolean?]> = {
   workflow_update: ['Save version', "Don't save"],
 }
 
+const CLEARING_BUTTONS: Record<string, readonly [string, string, boolean?]> = {
+  artifact_password: ['Remove password', 'Keep password'],
+}
+
 const rec = (value: unknown): Rec | null =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? { ...value } : null
 
@@ -443,12 +447,16 @@ export const plainToolName = (tool: string): string => {
 export const approvalButtons = (
   key: string,
   kind?: string,
+  args?: Rec,
 ): { allowLabel: string; denyLabel: string; danger: boolean } => {
-  const entry = Object.hasOwn(BUTTONS, key)
-    ? BUTTONS[key]
-    : kind && Object.hasOwn(BUTTONS, kind)
-      ? BUTTONS[kind]
-      : undefined
+  const clearing = args?.clear === true && Object.hasOwn(CLEARING_BUTTONS, key)
+  const entry = clearing
+    ? CLEARING_BUTTONS[key]
+    : Object.hasOwn(BUTTONS, key)
+      ? BUTTONS[key]
+      : kind && Object.hasOwn(BUTTONS, kind)
+        ? BUTTONS[kind]
+        : undefined
   return entry
     ? { allowLabel: entry[0], denyLabel: entry[1], danger: entry[2] === true }
     : { allowLabel: 'Allow', denyLabel: 'Deny', danger: false }
@@ -457,7 +465,7 @@ export const approvalButtons = (
 const compact = (notes: (string | null | undefined)[]): string[] =>
   notes.filter((n): n is string => typeof n === 'string' && n !== '')
 
-const describeAction = (preview: Rec, who: string): ApprovalPreview | null => {
+const describeAction = (preview: Rec, who: string, args?: Rec): ApprovalPreview | null => {
   if (!text(preview.headline)) return null
   const body = text(preview.body)
   const format =
@@ -473,7 +481,7 @@ const describeAction = (preview: Rec, who: string): ApprovalPreview | null => {
   const out: ApprovalPreview = {
     kind: 'action',
     question: question(actionParts(preview)),
-    ...approvalButtons(tool, 'action'),
+    ...approvalButtons(tool, 'action', args),
     warnings: strings(preview.warnings),
     notes: strings(preview.notes),
     queries: queryList(preview.queries),
@@ -578,11 +586,15 @@ const describeWrite = (preview: Rec, kind: 'comment' | 'reply' | 'version'): App
   return out
 }
 
-export const describePreview = (preview: unknown, brand: string): ApprovalPreview | null => {
+export const describePreview = (
+  preview: unknown,
+  brand: string,
+  args?: Rec,
+): ApprovalPreview | null => {
   const p = rec(preview)
   if (!p) return null
   const who = brand.trim() || DEFAULT_BRAND
-  if (p.kind === 'action') return describeAction(p, who)
+  if (p.kind === 'action') return describeAction(p, who, args)
   if (p.kind === 'comment' || p.kind === 'reply' || p.kind === 'version') {
     return describeWrite(p, p.kind)
   }

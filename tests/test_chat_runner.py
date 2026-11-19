@@ -180,6 +180,7 @@ def test_install_agnes_cli_invokes_pip_no_deps_system(tmp_path: Path, monkeypatc
         wheel.symlink_to(target)
     monkeypatch.setattr(runner, "_SANDBOX_WHEEL_DIR", str(staging))
     monkeypatch.setattr(runner, "_WHEEL_WAIT_SECONDS", 0)
+    monkeypatch.setattr(runner, "_CLI_INSTALL_STATE_DIR", tmp_path)
 
     captured = {}
     clock_ns = [1_000_000]
@@ -216,6 +217,9 @@ def test_install_agnes_cli_invokes_pip_no_deps_system(tmp_path: Path, monkeypatc
     assert "--break-system-packages" in argv
     assert str(wheel) == argv[-1]
     assert argv[-1].endswith("agnes_the_ai_analyst-0.55.25-py3-none-any.whl")
+    captured.clear()
+    runner._install_agnes_cli(expected_wheel_sha256=expected)
+    assert captured == {}
 
 
 @pytest.mark.parametrize("expected", [False, True])
@@ -228,6 +232,7 @@ def test_install_agnes_cli_swallows_pip_failure(tmp_path: Path, monkeypatch, cap
     wheel.write_bytes(b"PK\x03\x04")
     monkeypatch.setattr(runner, "_SANDBOX_WHEEL_DIR", str(staging))
     monkeypatch.setattr(runner, "_WHEEL_WAIT_SECONDS", 0)
+    monkeypatch.setattr(runner, "_CLI_INSTALL_STATE_DIR", tmp_path)
 
     def _boom(*a, **k):
         raise RuntimeError("pip exploded")
@@ -1356,6 +1361,44 @@ def test_real_agent_loop_answers_queued_follow_ups_together(monkeypatch):
     assert [f["content"] for f in emitted if f["type"] == "assistant_message"] == ["both answered"]
     ends = [f["type"] for f in emitted if f["type"] in ("turn_merged", "done")]
     assert ends == ["turn_merged", "done", "done", "turn_merged", "done"]
+
+
+def test_real_agent_loop_merges_follow_ups_only_within_one_persons_messages(monkeypatch):
+    from app.chat import runner
+
+    mod = _make_fake_sdk(monkeypatch, with_stream_event=True)
+    monkeypatch.setattr(runner, "_emit", lambda frame: None)
+
+    def _first(client, interrupted):
+        async def _gen():
+            for _ in range(50):
+                await asyncio.sleep(0)
+            yield mod.AssistantMessage(content=[mod.TextBlock(text="alice answered")])
+            yield mod.ResultMessage()
+
+        return _gen()
+
+    def _msg(text: str, turn_id: str, group: str) -> dict:
+        return {"type": "user_msg", "text": text, "turn_id": turn_id, "mergeable": True, runner.MERGE_GROUP: group}
+
+    _install_merge_client(monkeypatch, mod, _first)
+    _run_frames(
+        runner,
+        [
+            _msg("one", "a", "alice@x"),
+            _msg("bob two", "b", "bob@x"),
+            _msg("bob three", "c", "bob@x"),
+            _msg("alice four", "d", "alice@x"),
+        ],
+    )
+
+    calls = mod.ClaudeSDKClient.instances[-1].calls
+    assert [c[1] for c in calls if c[0] == "query"] == [
+        "one",
+        f"{runner.FOLLOW_UPS_QUEUED_NOTE}\n\nbob two\n\nbob three",
+        "alice four",
+    ]
+    assert ("interrupt", None) not in calls
 
 
 def test_real_agent_loop_survives_interrupt_induced_turn_exception(monkeypatch):

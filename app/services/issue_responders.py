@@ -8,6 +8,7 @@ from typing import Any
 
 from src.issue_responders import active_rubric, live_targets, reply_items_on, responds_to
 from src.issue_triage import (
+    CONNECTOR_MOVES,
     DEFAULT_RESPONDER_NAME,
     MOVE_FAILED,
     MOVE_REASSIGN,
@@ -138,13 +139,18 @@ def past_reporter(rubric: Rubric, responder: Responder, row: Mapping[str, Any]) 
 
 
 def reassign_choices(
-    rubric: Rubric, row: Mapping[str, Any], current_id: str | None, *, retry_tracker: bool = False
+    rubric: Rubric,
+    row: Mapping[str, Any],
+    current_id: str | None,
+    *,
+    current_kind: str | None,
+    retry_tracker: bool = False,
 ) -> list[Responder]:
     tracker_ok = tracker_refusal(row) is None
     return [
         r
         for r in live_targets(rubric)
-        if (r.id != current_id or (retry_tracker and r.kind == "support_tracker"))
+        if ((r.id, r.kind) != (current_id, current_kind) or (retry_tracker and r.kind == "support_tracker"))
         and (r.kind != "support_tracker" or tracker_ok)
         and sees_report(r, row)
     ]
@@ -208,8 +214,7 @@ def _person_name(user_id: str) -> str | None:
     from src.service_accounts import is_person
 
     user = users_repo().get_by_id(user_id)
-    name = str((user or {}).get("name") or "").strip()
-    return name if is_person(user) and name and "@" not in name else None
+    return usable_name((user or {}).get("name")) if is_person(user) else None
 
 
 def triage_context(row: Mapping[str, Any]) -> dict[str, str]:
@@ -237,24 +242,33 @@ def triage_context(row: Mapping[str, Any]) -> dict[str, str]:
     return out
 
 
-def _emails(user_ids: set[str]) -> dict[str, str]:
-    if not user_ids:
+def usable_name(name: Any) -> str | None:
+    named = str(name or "").strip()
+    return named if named and "@" not in named else None
+
+
+def accounts(user_ids: Iterable[Any]) -> dict[str, dict[str, Any]]:
+    ids = sorted({str(uid) for uid in user_ids if uid})
+    if not ids:
         return {}
     from src.repositories import users_repo
 
-    return {uid: email for uid, email in users_repo().get_by_ids(sorted(user_ids)).items() if email}
+    return users_repo().get_info_by_ids(ids)
 
 
-def _actor(move: Mapping[str, Any], emails: Mapping[str, str]) -> dict[str, str | None]:
+def _actor(move: Mapping[str, Any], known: Mapping[str, Mapping[str, Any]]) -> dict[str, str | None]:
     if move.get("actor_id"):
-        email = emails.get(str(move["actor_id"]))
-        return {"actor": email, "actor_source": "agnes" if email else None}
+        person = known.get(str(move["actor_id"])) or {}
+        email = person.get("email") or None
+        actor = usable_name(person.get("name")) or email
+        return {"actor": actor, "actor_email": email, "actor_source": "agnes" if actor else None}
     if move.get("actor_name"):
-        return {"actor": move["actor_name"], "actor_source": "support_tracker"}
-    return {"actor": None, "actor_source": None}
+        source = "issue_connector" if move["move"] in CONNECTOR_MOVES else "support_tracker"
+        return {"actor": move["actor_name"], "actor_email": None, "actor_source": source}
+    return {"actor": None, "actor_email": None, "actor_source": None}
 
 
-def _move_view(rubric: Rubric, move: Mapping[str, Any], actors: Mapping[str, str]) -> dict[str, Any]:
+def _move_view(rubric: Rubric, move: Mapping[str, Any], actors: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
     return {
         "move": move["move"],
         "from_name": _name_of(rubric, move.get("from_responder_id")),
@@ -270,7 +284,7 @@ def _move_view(rubric: Rubric, move: Mapping[str, Any], actors: Mapping[str, str
 
 
 def history_moves(rubric: Rubric, moves: list[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    actors = _emails({str(m["actor_id"]) for m in moves if m.get("actor_id")})
+    actors = accounts(m.get("actor_id") for m in moves)
     return [
         {
             **_move_view(rubric, m, actors),
@@ -314,7 +328,7 @@ def staff_view(row: Mapping[str, Any], user: Any, *, is_admin: bool) -> dict[str
     if triage is None or not (is_admin or responds_to(user, triage, rubric)):
         return None
     moves = repo.list_moves(str(row["id"]))
-    actors = _emails({str(m["actor_id"]) for m in moves if m.get("actor_id")})
+    actors = accounts(m.get("actor_id") for m in moves)
     responder = resolve_responder(rubric, triage["responder_id"]) if triage.get("responder_id") else None
     withdrawal = repo.withdrawal(str(row["id"]))
     withdraws = (
@@ -325,7 +339,9 @@ def staff_view(row: Mapping[str, Any], user: Any, *, is_admin: bool) -> dict[str
     )
     relink = _relink_view(repo.relink(str(row["id"])))
     refused = relink is not None and relink["state"] == "refused" and relink_on()
-    reassign_to = reassign_choices(rubric, row, triage.get("responder_id"), retry_tracker=refused)
+    reassign_to = reassign_choices(
+        rubric, row, triage.get("responder_id"), current_kind=triage.get("responder_kind"), retry_tracker=refused
+    )
     relinks = (
         any(r.kind == "support_tracker" for r in reassign_to)
         and relink_on()
@@ -343,6 +359,17 @@ def staff_view(row: Mapping[str, Any], user: Any, *, is_admin: bool) -> dict[str
         "relinks": relinks,
         "relink": relink,
     }
+
+
+def holding_responders(issue_ids: list[str]) -> dict[str, dict[str, str]]:
+    rubric = active_rubric() if issue_ids else None
+    if rubric is None:
+        return {}
+    from src.repositories import issue_triage_repo
+
+    held = issue_triage_repo().responders_of(issue_ids)
+    refs = {rid: responder_ref(resolve_responder(rubric, rid)) for rid in set(held.values())}
+    return {i: refs[rid] for i, rid in held.items()}
 
 
 def _members_who_see(responder: Responder, row: Mapping[str, Any]) -> list[str]:

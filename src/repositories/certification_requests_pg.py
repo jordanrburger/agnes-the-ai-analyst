@@ -290,3 +290,41 @@ class CertificationRequestsPgRepository:
                     {"target": resolution_ref, "id": request_id},
                 )
         return True
+
+    def capability_evidence(
+        self, *, since: Any, limit: int, holder_id: str | None = None, receiver_id: str | None = None
+    ) -> builtins.list[dict[str, Any]]:
+        from src.repositories.capability_evidence_pg import live_person_sql
+
+        clauses = [
+            "f.kind = 'certification_request'",
+            "f.status = 'resolved'",
+            "f.resolution_kind IN ('approved_metric', 'certified_query')",
+            "f.resolved_at >= :since",
+            "f.requester_user_id IS NOT NULL",
+            "f.resolved_by IS NOT NULL",
+            "f.requester_user_id <> f.resolved_by",
+            live_person_sql("f.requester_user_id"),
+            live_person_sql("f.resolved_by"),
+        ]
+        params: dict[str, Any] = {"since": since, "limit": max(1, int(limit))}
+        if holder_id is not None:
+            clauses.append("f.resolved_by = :holder")
+            params["holder"] = holder_id
+        if receiver_id is not None:
+            clauses.append("f.requester_user_id = :receiver")
+            params["receiver"] = receiver_id
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT f.id AS ref, f.resolved_by AS holder_id, f.requester_user_id AS receiver_user_id, "
+                        "f.resolved_at AS occurred_at FROM semantic_feedback f "
+                        f"WHERE {' AND '.join(clauses)} ORDER BY f.resolved_at DESC, f.id LIMIT :limit"
+                    ),
+                    params,
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]

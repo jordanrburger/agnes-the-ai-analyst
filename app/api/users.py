@@ -40,6 +40,7 @@ from src.repositories import (
 from src.request_memo import ensure_request_memo, memoized, prime, request_memo_scope
 from src.session_purge import PurgeReport, purge_chat_sessions, purge_user
 from src.user_identity import normalize_email
+from src.user_list import USER_LIST_MAX
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/users", tags=["users"])
@@ -338,7 +339,7 @@ def _super_admin_people(search: str | None, active: bool | None, limit: int) -> 
 def list_users(
     search: str | None = Query(default=None, description="Filter by email or name (case-insensitive)"),
     group_id: str | None = Query(default=None, description="Filter to members of this group"),
-    limit: int = Query(default=1000, ge=1, le=10000),
+    limit: int = Query(default=1000, ge=1, le=USER_LIST_MAX),
     active: bool | None = Query(default=None, description="Only active (true) or only deactivated (false) accounts"),
     user: dict = Depends(require_admin),
 ):
@@ -347,9 +348,9 @@ def list_users(
     /admin/users page requests a 10-row window and pushes search +
     group filtering here instead of loading every account to the client.
 
-    ``limit`` defaults to 1000 so list-everything callers (the ``agnes admin
-    list-users`` CLI, the setup health check) keep their prior reach; only
-    the ordering changed (recency-first instead of email-sorted)."""
+    There is no offset: a caller that wants every account (``agnes admin
+    list-users``, ``agnes setup verify``) asks for the maximum ``limit`` and
+    treats a full result as possibly cut."""
     from app.api.access import _hidden_from_viewer
 
     viewer_super = is_super_admin_session(user)
@@ -573,6 +574,7 @@ async def update_user(
             _reconcile_requester_notices(user_id)
             _cancel_ownership_offers(user_id)
             revoke_account_credentials(user_id)
+            _clear_backups(user_id)
         if "active" in updates:
             _sync_owned_agent_declines(user_id)
     return _to_response(repo.get_by_id(user_id), conn, viewer_super=is_super_admin_session(user, conn))
@@ -587,6 +589,20 @@ def _sync_owned_agent_declines(user_id: str) -> None:
             sync_owner_declines(str(agent["id"]))
     except Exception:
         logger.warning("users: could not sync agent decline notices for %s", user_id, exc_info=True)
+
+
+def _clear_backups(user_id: str) -> None:
+    from src.repositories import agent_questions_repo, use_pg
+
+    if not use_pg():
+        return
+    try:
+        agent_ids = agent_questions_repo().clear_backups_of_user(user_id)
+    except Exception:
+        logger.warning("users: could not clear %s as a backup", user_id, exc_info=True)
+        return
+    if agent_ids:
+        logger.info("users: %s is no longer the backup of %d agents", user_id, len(agent_ids))
 
 
 def _pending_offer_ids(user_id: str) -> list[str]:

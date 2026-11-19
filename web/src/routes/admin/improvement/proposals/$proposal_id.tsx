@@ -22,18 +22,18 @@ import {
   TARGET_NOT_ACTIVE,
 } from '../../../../features/improvement/decide'
 import { RejectDialog } from '../../../../features/improvement/RejectDialog'
+import { PassToOwnersDialog } from '../../../../features/improvement/PassToOwnersDialog'
 import { SkillPublishDialog } from '../../../../features/improvement/SkillPublishDialog'
 import {
+  businessOwnerRoutingOn,
   itemPath,
   proposalPath,
-  reviewCountsOn,
   reviewRoles,
   reviewStatusOn,
   teamHintOn,
 } from '../../../../features/improvement/paths'
 import { reviewKinds } from '../../../../features/improvement/proposalList'
 import { reviewFacets } from '../../../../features/improvement/review-facets'
-import { proposalFacets } from '../../../../features/improvement/proposal-columns'
 import {
   type ProposalHandlers,
   proposalAside,
@@ -76,7 +76,7 @@ export const Route = createFileRoute('/admin/improvement/proposals/$proposal_id'
   component: ProposalRoute,
 })
 
-type Dialog = 'approve' | 'reject' | 'edit' | 'retarget' | 'promote' | 'merge' | null
+type Dialog = 'approve' | 'reject' | 'edit' | 'retarget' | 'promote' | 'merge' | 'pass' | null
 
 const decisionMessage = (
   decision: Decision,
@@ -130,9 +130,7 @@ function ProposalRoute() {
     })
     const roles = reviewRoles(bootstrap)
     const stateFacet = statusOn ? 'status' : 'check'
-    const facets = reviewCountsOn(bootstrap)
-      ? reviewFacets(known, reviewKinds(roles), 'open', undefined, stateFacet)
-      : proposalFacets(known, isAdmin, stateFacet)
+    const facets = reviewFacets(known, reviewKinds(roles), 'open', undefined, stateFacet)
     return nextWaitingProposal(client, roles, { search, facets }, current)
   }
 
@@ -276,6 +274,16 @@ function ProposalRoute() {
     onError: failed('Could not co-sign it'),
   })
 
+  const passToOwners = useMutation({
+    mutationFn: (reason: string) => client.passToOwners(proposal_id, reason),
+    onSuccess: () => {
+      setDialog(null)
+      toast('Sent to the Decision Owners. They see it first.', 'success')
+      return refresh()
+    },
+    onError: failed('Could not send it to the Decision Owners'),
+  })
+
   const handlers: ProposalHandlers = {
     isAdmin,
     skillApply: reviewRoles(bootstrap).skillApply,
@@ -283,6 +291,8 @@ function ProposalRoute() {
     cosign: (domainId) => {
       if (!cosign.isPending) cosign.mutate(domainId)
     },
+    passToOwners:
+      businessOwnerRoutingOn(bootstrap) && !isAdmin ? () => setDialog('pass') : undefined,
     readable: statusOn,
     approveLabel: proposal.data
       ? retiredTargetApproveLabel(proposal.data, current.data ?? null)
@@ -391,6 +401,12 @@ function ProposalRoute() {
           )}
         </>
       )}
+      <PassToOwnersDialog
+        open={dialog === 'pass'}
+        busy={passToOwners.isPending}
+        onCancel={() => setDialog(null)}
+        onConfirm={(reason) => passToOwners.mutate(reason)}
+      />
       <RejectDialog
         open={dialog === 'reject'}
         gap={gap}

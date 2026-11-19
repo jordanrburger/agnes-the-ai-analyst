@@ -11,6 +11,7 @@ import pytest
 from app.chat.manager import COMPUTER_FALLBACK_NOTICE, agnes_server_url
 from app.chat.types import Surface
 from app.chat.workspace_prompt import computer_rail
+from src.agent_action_policy import CONFINED_PROFILES
 from src.computers import service as computers_service
 from src.computers.errors import ComputerError
 from src.computers.runner_client import ComputersRunnerUnavailable
@@ -106,6 +107,20 @@ def test_channel_seat_session_uses_docker(wired):
         s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
         sess = mgr._repo.get_session(s.id)
         sess.channel_thread_id = "thread-1"
+        return await mgr._spawn_in_computer(sess, __import__("pathlib").Path("/tmp"), {}, [], None)
+
+    assert asyncio.run(run()) is None
+    mgr._computer_provider.spawn.assert_not_awaited()
+
+
+@pytest.mark.parametrize("profile", CONFINED_PROFILES)
+def test_confined_session_uses_docker(wired, profile):
+    mgr = wired[0]
+
+    async def run():
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        sess = mgr._repo.get_session(s.id)
+        sess.profile = profile
         return await mgr._spawn_in_computer(sess, __import__("pathlib").Path("/tmp"), {}, [], None)
 
     assert asyncio.run(run()) is None
@@ -232,6 +247,22 @@ def test_capacity_reclaim_skips_computer_rows(wired):
     assert asyncio.run(mgr._reclaim_oldest_paused_sandbox()) is True
     mgr._provider.destroy.assert_awaited_once_with(sandbox_id="docker-sbx-b")
     mgr._computer_provider.destroy.assert_not_awaited()
+
+
+def test_capacity_reclaim_skips_refs_of_another_runtime(wired):
+    mgr, *_ = wired
+    refs = ["kai-engine:0b7e", "copilot-gateway:g1", "agnes-chatsbx-chat_b"]
+    sessions = []
+    for minute, ref in enumerate(refs, start=1):
+        s = mgr._repo.create_session(user_email="u@x", surface=Surface.WEB)
+        mgr._repo.set_sandbox_ref(s.id, sandbox_id=ref, runner_pid=1)
+        mgr._repo.set_sandbox_paused_at(s.id, datetime(2026, 1, 1, 0, minute, tzinfo=UTC))
+        sessions.append(s.id)
+    mgr._provider.destroy = AsyncMock()
+
+    assert asyncio.run(mgr._reclaim_oldest_paused_sandbox()) is True
+    mgr._provider.destroy.assert_awaited_once_with(sandbox_id="agnes-chatsbx-chat_b")
+    assert [mgr._repo.get_session(i).sandbox_id for i in sessions] == [*refs[:2], None]
 
 
 def test_evicting_a_paused_computer_session_destroys_it_in_the_computer(wired):

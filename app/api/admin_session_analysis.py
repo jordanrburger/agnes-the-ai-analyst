@@ -36,7 +36,7 @@ import logging
 import time
 import uuid
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -50,6 +50,7 @@ from app.instance_config import (
     get_memory_config,
     get_session_analysis_clustering_config,
     get_session_analysis_config,
+    get_session_sensitivity_config,
 )
 from app.worker.kinds_session_topics import FIT_IDEMPOTENCY_KEY, last_degradation_from_jobs
 from src.agent_runs import TASK_STILL_WAITING, end_reason, public_end_detail, yielded_to_wait
@@ -325,9 +326,12 @@ class SessionAnalysisStatus(BaseModel):
     analyzed_count: int
     waiting_count: int | None = None
     oldest_waiting_at: str | None = None
+    skipped_unchanged_7d: int | None = None
+    last_skip_at: str | None = None
     last_analyst_run: str | None
     last_failure: FacetsFailure | None
     hierarchy: bool = False
+    sensitivity_enabled: bool = False
 
 
 class RunCorpusDetail(BaseModel):
@@ -607,16 +611,49 @@ def _analyst_failure() -> dict | None:
         return None
     if not rows:
         return None
-    params = rows[0].get("params") or {}
+    refusal = parse_provider_refusal(_run_params(rows[0]).get("provider_refused"))
+    if refusal is None:
+        return None
+    return {**refusal, "corpus": "analyst", "at": _iso(rows[0].get("timestamp"))}
+
+
+def _run_params(row: dict) -> dict:
+    params = row.get("params") or {}
     if isinstance(params, str):
         try:
             params = json.loads(params)
         except ValueError:
-            return None
-    refusal = parse_provider_refusal(params.get("provider_refused") if isinstance(params, dict) else None)
-    if refusal is None:
+            return {}
+    return params if isinstance(params, dict) else {}
+
+
+def _unchanged_skips(cfg: dict | None) -> dict | None:
+    if cfg is None or "analyst" not in cfg["corpora"]:
         return None
-    return {**refusal, "corpus": "analyst", "at": _iso(rows[0].get("timestamp"))}
+    from src.repositories import audit_repo
+
+    count, last = 0, None
+    cursor = None
+    since = datetime.now(UTC) - timedelta(days=7)
+    try:
+        while True:
+            rows, cursor = audit_repo().query(
+                since=since, action="run_session_processor:facets", cursor=cursor, limit=500
+            )
+            for row in rows:
+                store = _run_params(row).get("store")
+                if not isinstance(store, dict):
+                    continue
+                count += int(store.get("skipped_unchanged") or 0)
+                at = store.get("last_skip_at")
+                if isinstance(at, str) and (last is None or at > last):
+                    last = at
+            if cursor is None:
+                break
+    except Exception:
+        logger.debug("session-analysis: could not read the unchanged-skip counts", exc_info=True)
+        return None
+    return {"count": count, "last": last}
 
 
 def _last_failure() -> dict | None:
@@ -893,6 +930,7 @@ def status(_user: dict = Depends(require_transcript_access)) -> dict:
         # Never let an observability read break the page that reports it.
         logger.debug("session-analysis: could not read the last processor run", exc_info=True)
     backlog = _store_backlog(cfg)
+    skips = _unchanged_skips(cfg)
     interval_minutes = (cfg or {}).get("interval_minutes")
     clustering_cfg, clustering_reason = _clustering_availability()
     return {
@@ -910,9 +948,12 @@ def status(_user: dict = Depends(require_transcript_access)) -> dict:
         "analyzed_count": repo.count_rows(None),
         "waiting_count": backlog["count"] if backlog else None,
         "oldest_waiting_at": backlog["oldest"].isoformat() if backlog and backlog["oldest"] else None,
+        "skipped_unchanged_7d": skips["count"] if skips else None,
+        "last_skip_at": skips["last"] if skips else None,
         "last_analyst_run": last_run.isoformat() if last_run else None,
         "last_failure": _last_failure(),
         "hierarchy": hierarchy_enabled(),
+        "sensitivity_enabled": get_session_sensitivity_config() is not None,
     }
 
 
@@ -1157,7 +1198,7 @@ def prompt_disclosure(_user: dict = Depends(require_transcript_access)) -> dict:
     }
 
 
-def _facet_row(source: str, thread_id: str) -> dict | None:
+def _facet_row(source: str, thread_id: str, *, include_held: bool = False) -> dict | None:
     """The one stored row for ``(source, thread_id)``, or ``None``.
 
     Goes through the existing ``list_facets`` filter set (``thread_id`` is
@@ -1175,6 +1216,7 @@ def _facet_row(source: str, thread_id: str) -> dict | None:
         thread_id=thread_id,
         limit=1,
         offset=0,
+        include_held=include_held,
     )
     for row in rows:
         if row.get("thread_id") == thread_id:
@@ -1202,26 +1244,54 @@ def _feeds_memory(thread_id: str) -> bool:
     return session is None or feeds_memory(session)
 
 
-def _store_record(thread_id: str) -> ConversationRecord | None:
+def _store_record(thread_id: str, reader: dict | None = None) -> ConversationRecord | None:
     session = _telemetry_session(thread_id)
     if session is None:
         return None
     from services.session_processors.facets_store import record_from_store
     from src.repositories import client_sessions_repo
 
-    return record_from_store(session, client_sessions_repo().events(session["id"]))
+    rows = client_sessions_repo().events(session["id"])
+    if reader is not None:
+        from app.auth.session_sensitivity import sensitivity_on, visibility
+        from src.session_sensitivity.projection import project_store_rows
+
+        vis = visibility(reader, "analyst", thread_id, owner_id=session.get("owner_user_id"))
+        if sensitivity_on() and not vis.whole:
+            rows, last, _ = project_store_rows(rows, vis.checked)
+            if vis.kind == "none" or last is None:
+                return None
+    return record_from_store(session, rows)
 
 
-def _locate_analyst_record(thread_id: str) -> ConversationRecord | None:
+def _shown_record(source: str, thread_id: str, reader: dict) -> ConversationRecord | None:
+    from app.auth.session_sensitivity import sensitivity_on
+
+    if source == "analyst" and sensitivity_on():
+        return _locate_analyst_record(thread_id, reader)
+    if source == "chat" and sensitivity_on():
+        return _locate_chat_record(thread_id, reader)
+    return _locate_record(source, thread_id)
+
+
+def _shown_turns(turns: list[dict], reader: dict | None, owner_id: str | None, name: str) -> list[dict]:
+    if reader is None:
+        return turns
+    from app.auth.session_sensitivity import visible_turns
+
+    return visible_turns(reader, turns, owner_id=owner_id, name=name)[1]
+
+
+def _locate_analyst_record(thread_id: str, reader: dict | None = None) -> ConversationRecord | None:
     from services.session_processors.telemetry_merge import marked_private
 
-    record = _locate_readable_analyst_record(thread_id)
+    record = _locate_readable_analyst_record(thread_id, reader)
     if record is None or marked_private(record.user_id, [record.thread_id]):
         return None
     return record
 
 
-def _locate_readable_analyst_record(thread_id: str) -> ConversationRecord | None:
+def _locate_readable_analyst_record(thread_id: str, reader: dict | None = None) -> ConversationRecord | None:
     """Reassemble the analyst-corpus ``ConversationRecord`` for ``thread_id``
     from the JSONL still on disk, or ``None`` when it cannot be found.
 
@@ -1245,9 +1315,10 @@ def _locate_readable_analyst_record(thread_id: str) -> ConversationRecord | None
             dir_name, path = _resolve_session_target(dir_part, file_part)
         except HTTPException:
             return None
-        turns = parse_jsonl(path)
-        return record_from_turns(turns, thread_id=thread_id, user_id=resolve_user_id(dir_name)) if turns else None
-    stored = _store_record(thread_id)
+        owner_id = resolve_user_id(dir_name)
+        turns = _shown_turns(parse_jsonl(path), reader, owner_id, file_part)
+        return record_from_turns(turns, thread_id=thread_id, user_id=owner_id) if turns else None
+    stored = _store_record(thread_id, reader)
     if stored is not None:
         return stored
     repo = usage_repo()
@@ -1263,14 +1334,15 @@ def _locate_readable_analyst_record(thread_id: str) -> ConversationRecord | None
             dir_name, path = _resolve_session_target(username, basename)
         except HTTPException:
             continue
-        turns = parse_jsonl(path)
+        owner_id = resolve_user_id(dir_name)
+        turns = _shown_turns(parse_jsonl(path), reader, owner_id, basename)
         if not turns:
             continue
-        return record_from_turns(turns, thread_id=thread_id, user_id=resolve_user_id(dir_name))
+        return record_from_turns(turns, thread_id=thread_id, user_id=owner_id)
     return None
 
 
-def _locate_chat_record(thread_id: str) -> ConversationRecord | None:
+def _locate_chat_record(thread_id: str, reader: dict | None = None) -> ConversationRecord | None:
     """Reassemble the chat-corpus ``ConversationRecord`` for ``thread_id``,
     or ``None`` when the conversation is no longer reachable.
 
@@ -1288,6 +1360,7 @@ def _locate_chat_record(thread_id: str) -> ConversationRecord | None:
     the configured policy withholds everywhere else.
     """
     from app.api.conversations_export import _export_denial_reason
+    from app.auth.session_sensitivity import chat_message_view
     from app.worker.kinds_conversation_export import _repo_bundle
     from app.worker.kinds_session_facets import (
         record_from_conversation,
@@ -1305,9 +1378,10 @@ def _locate_chat_record(thread_id: str) -> ConversationRecord | None:
             detail={"error": "content_export_disabled", "reason": _export_denial_reason("chat")},
         )
     anonymizer = make_export_scrubber() if mode == "pseudonymized" else None
-    bundle = ConversationExportRepoBundle(content_mode=mode, anonymizer=anonymizer, **_repo_bundle())
+    view = chat_message_view(reader, "session_analysis") if reader is not None else None
+    bundle = ConversationExportRepoBundle(content_mode=mode, anonymizer=anonymizer, message_view=view, **_repo_bundle())
     records = records_for_session_ids(bundle, [thread_id])
-    if not records:
+    if not records or records[0].get("content_hidden"):
         return None
     return with_public_host(with_run_ends(with_unattended([record_from_conversation(records[0])])))[0]
 
@@ -1341,7 +1415,7 @@ def _build_extractor(cfg: dict) -> tuple[Any, str]:
 def extraction(
     source: str,
     thread_id: str,
-    _user: dict = Depends(require_transcript_access),
+    user: dict = Depends(require_transcript_access),
 ) -> dict:
     """The per-conversation "what actually produced this" reconstruction
     (design TEAG-37).
@@ -1366,11 +1440,12 @@ def extraction(
     """
     if source not in SOURCES:
         raise HTTPException(status_code=400, detail=f"source must be one of {sorted(SOURCES)}")
-    row = _facet_row(source, thread_id)
+    _guard_restricted(user, source, thread_id)
+    row = _facet_row(source, thread_id, include_held=True)
     if row is None:
         raise HTTPException(status_code=404, detail="no facets stored for this conversation")
 
-    record = _locate_record(source, thread_id)
+    record = _shown_record(source, thread_id, user)
     if record is None:
         return {"state": "gone", "row": row}
     knowledge_signals = get_memory_config() is not None
@@ -1389,6 +1464,29 @@ def extraction(
         "transcript": transcript,
         "prompt_version": current_version,
     }
+
+
+def _guard_restricted(user: dict, source: str, thread_id: str) -> None:
+    from app.auth.session_sensitivity import visibility
+
+    vis = visibility(user, source, thread_id, via="session_analysis")
+    if vis.kind == "none" and vis.reason in ("pending", "unchecked_tail"):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "transcript_pending",
+                "message": "Session analysis has not checked this session for sensitive content yet, so it is not "
+                "shown.",
+            },
+        )
+    if vis.kind != "full":
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "transcript_restricted",
+                "message": "Session analysis marked this session as sensitive, so only a super admin can read it.",
+            },
+        )
 
 
 def _personal_signals(source: str, knowledge_signals: bool) -> bool:
@@ -1411,7 +1509,7 @@ def _rendered_as_today(row: dict, record: ConversationRecord) -> bool:
 def reextract(
     source: str,
     thread_id: str,
-    _user: dict = Depends(require_admin),
+    user: dict = Depends(require_admin),
     _transcripts: dict = Depends(require_transcript_access),
 ) -> dict:
     """Re-run extraction for one conversation now, synchronously.
@@ -1432,6 +1530,7 @@ def reextract(
             detail=f"the {source} corpus is not enabled for session_analysis",
         )
 
+    _guard_restricted(user, source, thread_id)
     record = _locate_record(source, thread_id)
     if record is None:
         raise HTTPException(
@@ -1473,7 +1572,7 @@ def reextract(
                 "such as the corporate memory prompt before memory was turned off; nothing was rewritten"
             ),
         )
-    fresh = _facet_row(source, thread_id)
+    fresh = _facet_row(source, thread_id, include_held=True)
     return {"row": _with_run_ends([fresh])[0] if fresh else None}
 
 

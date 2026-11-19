@@ -277,7 +277,13 @@ def _request_answer(conn: Connection, issue_id: str, hold: Mapping[str, Any]) ->
 
 
 def end_hold(
-    conn: Connection, issue_id: str, *, outcome: str, route: bool, states: tuple[str, ...] = ACTIVE_STATES
+    conn: Connection,
+    issue_id: str,
+    *,
+    outcome: str,
+    route: bool,
+    states: tuple[str, ...] = ACTIVE_STATES,
+    actor_name: str | None = None,
 ) -> bool:
     found = conn.execute(
         sa.text("SELECT 1 FROM issue_answer_holds WHERE issue_id = :id AND state = ANY(:states)"),
@@ -310,6 +316,7 @@ def end_hold(
             reason=f"{reason}; {REASON_REPORTER_ALONE}",
             actor_id=None,
             move=MOVE_ANSWER_ROUTED,
+            actor_name=actor_name,
         )
     else:
         move_id = insert_move(
@@ -322,6 +329,7 @@ def end_hold(
             confidence=None,
             reason=reason,
             actor_id=None,
+            actor_name=actor_name,
         )
         if route:
             conn.execute(
@@ -515,6 +523,17 @@ class IssueTriagePgRepository:
                 .first()
             )
         return dict(row) if row else None
+
+    def responders_of(self, issue_ids: list[str]) -> dict[str, str]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT issue_id, responder_id FROM issue_triage "
+                    "WHERE issue_id = ANY(:ids) AND responder_id IS NOT NULL"
+                ),
+                {"ids": issue_ids},
+            ).all()
+        return {str(issue_id): str(responder_id) for issue_id, responder_id in rows}
 
     def reopen_items_closed_while_off(self, *, kind: str, resolution: str) -> int:
         with self._engine.begin() as conn:
@@ -755,7 +774,7 @@ class IssueTriagePgRepository:
             if relink is not None and relink["error"] is None:
                 raise ReassignRefused(REFUSED_RELINK_PENDING)
             retries = relink is not None and responder.kind == "support_tracker"
-            if current["responder_id"] == responder.id and not retries:
+            if (current["responder_id"], current["responder_kind"]) == (responder.id, responder.kind) and not retries:
                 raise ReassignRefused(REFUSED_SAME)
             end_hold(conn, issue_id, outcome=OUTCOME_STAFF, route=False)
             if responder.kind == "support_tracker" and report["status"] == "awaiting_customer":
@@ -1099,6 +1118,7 @@ def set_responder(
     actor_id: str | None,
     move: str,
     related_issue_id: str | None = None,
+    actor_name: str | None = None,
 ) -> tuple[int, str]:
     version = int(current["version"]) + 1
     conn.execute(
@@ -1128,6 +1148,7 @@ def set_responder(
         confidence=confidence,
         reason=reason,
         actor_id=actor_id,
+        actor_name=actor_name,
         related_issue_id=related_issue_id,
     )
     return version, move_id
