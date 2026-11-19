@@ -63,7 +63,8 @@ describe('titled link', () => {
     vi.stubGlobal('navigator', { ...window.navigator, clipboard: { write, writeText } })
     const copied = await copyTitledLink(READABLE, 'Q2 report', { copied: 'Link copied' })
     expect(copied).toBe(true)
-    const item = (write.mock.calls[0]?.[0] as { items: Record<string, Blob> }[])[0]
+    const [[items]] = write.mock.calls as [[{ items: Record<string, Blob> }[]]]
+    const item = items[0]
     expect(await item?.items['text/html']?.text()).toBe(`<a href="${READABLE}">Q2 report</a>`)
     expect(await item?.items['text/plain']?.text()).toBe(READABLE)
     expect(writeText).not.toHaveBeenCalled()
