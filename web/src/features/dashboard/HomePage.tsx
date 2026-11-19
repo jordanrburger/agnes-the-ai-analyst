@@ -29,7 +29,7 @@ import { toast } from '../../patterns/toast'
 import { movedOrder, movedSentence, urgentSections, useUrgentDay, type MovedUp } from './urgent'
 import { ConnectGroupTile, NeedsYouCard, TasksCard, TodayCard } from './YourDay'
 import { DayPanelProvider } from './DayPanel'
-import { NeedsYou, StageBrief, Triage, UpNext } from './UpNext'
+import { HomeStory, Triage, TriageWeek, UpNext, WhatsNext } from './UpNext'
 import { DoneForYou } from './DoneForYou'
 import { connectionGroup, withFeed, withMentions, type DayGroup } from './dayModel'
 import { useNeedsYou } from './needsYouSource'
@@ -865,6 +865,7 @@ export function HomeColumn({
         }
         agents={summary.agents}
         onRetry={home.retrySchedules}
+        before={<TriageWeek />}
       />
     ) : null,
     triage: on('triage') ? <UpNext /> : null,
@@ -890,10 +891,13 @@ export function HomeColumn({
         onRetryNeeds={home.retryAgents}
         onRetryMeetings={home.retryMeetings}
         onRetryTasks={home.retryTasks}
+        agents={summary.agents}
+        schedules={summary.schedules}
+        doneShown={!!blocks.done}
       >
-        <StageBrief />
+        <HomeStory />
+        {!editing && <WhatsNext newcomer={newcomer} brand={brand} />}
         {staged && <div className="home-stage-numbers">{blocks.numbers}</div>}
-        {!editing && <NeedsYou newcomer={newcomer} brand={brand} />}
         {items.length > 0 || editing ? (
           <LandingArrange
             label="Home sections"

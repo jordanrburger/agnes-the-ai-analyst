@@ -2,6 +2,7 @@ import type { components } from '../../api/schema'
 import type { MetricChange, MetricStatus, MetricTileState } from '../../patterns/MetricTile'
 import { pluralize } from '../../patterns/pluralize'
 import { formatMoney, formatNumber, formatPercent } from '../../patterns/numberFormat'
+import type { TileFigureData, TileShape } from '../../patterns/TileFigure'
 
 export type QueryResult = components['schemas']['ArtifactQueryResult']
 
@@ -168,6 +169,34 @@ export function planOf(
   return `${formatPercent(value / target, { digits: 0, fixed: true })} of target`
 }
 
+export function shapeOf({
+  series,
+  target,
+  good,
+  unit,
+}: {
+  series: number[] | undefined
+  target: number | null
+  good: string | null
+  unit: string | null
+}): TileShape | undefined {
+  if (target !== null && target !== 0 && good !== 'down') return 'goal'
+  if (!series || series.length < 2) return undefined
+  if (good === 'down') return 'lower'
+  if (unit === '%') return 'rate'
+  if (CURRENCIES.has(unit?.toUpperCase() ?? '')) return 'money'
+  if (series.every(Number.isInteger) && series.length <= 12) return 'count'
+  return 'trend'
+}
+
+function goalText(value: number, target: number, unit: string | null, good: string | null) {
+  const share = unit === '%'
+  const goal = formatValue(target, unit)
+  if (good === 'down') return `Goal: at most ${goal}`
+  if (share) return planOf(value, target, unit)?.replace(/ target$/, ` ${goal} goal`)
+  return `${formatPercent(value / target, { digits: 0, fixed: true })} of ${goal} goal`
+}
+
 export interface TileView {
   state: MetricTileState
   stale: boolean
@@ -212,6 +241,21 @@ export function tileView(result: QueryResult, dataMode?: 'shared' | 'viewer'): T
   const target = series ? asNumber(current.target) : null
   const plan = planOf(value, target, unit)
   const good = asText(current.good)
+  const goalTarget = target ?? (series ? null : asNumber(current.target))
+  const shape = shapeOf({ series: spark, target: goalTarget, good, unit })
+  const figure: TileFigureData | undefined = shape
+    ? {
+        shape,
+        values: spark ?? [value],
+        periods: series ? rows.map((row) => String(row.period)) : undefined,
+        target: goalTarget,
+        good: good === 'up' || good === 'down' ? good : null,
+        goalText:
+          shape === 'goal' && goalTarget !== null
+            ? goalText(value, goalTarget, unit, good)
+            : undefined,
+      }
+    : undefined
   const onTarget = plan === 'On target'
   const planTone =
     target === null || target === 0 || (good !== 'up' && good !== 'down')
@@ -236,6 +280,7 @@ export function tileView(result: QueryResult, dataMode?: 'shared' | 'viewer'): T
       planTone,
       planRatio,
       spark,
+      figure,
       note: asText(current.note) ?? undefined,
     },
   }

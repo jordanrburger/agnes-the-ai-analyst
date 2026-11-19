@@ -114,6 +114,7 @@ export function buildDigest(
   runs: RecentRun[],
   agents: AgentIndexRow[] | null | undefined,
   schedules: ScheduleRow[] | null | undefined,
+  every = false,
 ): Digest {
   const byAgent = new Map((agents ?? []).map((agent) => [agent.id, agent]))
   const bySchedule = new Map((schedules ?? []).map((schedule) => [schedule.id, schedule]))
@@ -145,7 +146,8 @@ export function buildDigest(
   const time = (line: DigestLine) =>
     Date.parse(line.run.finished_at ?? line.run.started_at ?? '') || 0
   const rank = (line: DigestLine) => (line.run.needs_attention ? 0 : ORDER.indexOf(line.bucket) + 1)
-  const newest = latestPerCause([...lines].sort((a, b) => time(b) - time(a)))
+  const sorted = [...lines].sort((a, b) => time(b) - time(a))
+  const newest = every ? sorted : latestPerCause(sorted)
   newest.sort((a, b) => rank(a) - rank(b) || time(b) - time(a))
   counts.held = newest.filter((line) => line.bucket === 'held').length
   return { counts, lines: newest }

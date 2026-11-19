@@ -6,6 +6,7 @@ import { CtaTile } from './ConnectTile'
 import { DeltaChip, type DeltaMovement, type DeltaTone } from './DeltaChip'
 import { MetricCard, MetricCardGrid } from './MetricCard'
 import { Timestamp } from './Timestamp'
+import { TileFigure, type TileFigureData } from './TileFigure'
 import './patterns.css'
 import './LandingPage.css'
 
@@ -41,6 +42,7 @@ export type MetricTileState =
       planTone?: 'good' | 'bad'
       planRatio?: number
       spark?: number[]
+      figure?: TileFigureData
       note?: ReactNode
     }
   | { kind: 'loading' }
@@ -69,6 +71,15 @@ export interface MetricTileProps {
   after?: ReactNode
   status?: MetricStatus
   onOpen?: () => void
+  wide?: boolean
+  shaped?: boolean
+  finding?: MetricFinding
+}
+
+export interface MetricFinding {
+  headline: string
+  detail?: string
+  actions?: ReactNode
 }
 
 export interface MetricStatus {
@@ -310,6 +321,11 @@ function ReadyTile({
     props
   const shown = useCountUp(state.count, state.value)
   const picked = selectProps(label, select)
+  const { wide, finding, shaped } = props
+  const alert = status?.tone === 'bad'
+  const figure = shaped ? state.figure : undefined
+  const chart =
+    figure && !problem ? <TileFigure data={figure} alert={alert} wide={wide} /> : undefined
   return (
     <MetricCard
       {...picked}
@@ -322,6 +338,26 @@ function ReadyTile({
       value={shown}
       delta={state.change}
       spark={problem ? undefined : state.spark}
+      shape={shaped ? (figure?.shape ?? 'single') : undefined}
+      wide={wide}
+      figure={
+        wide && finding ? (
+          <div className="metric-tile__wide">
+            {chart}
+            <div className="metric-tile__finding">
+              <p className="metric-tile__finding-text">
+                {finding.headline}
+                {finding.detail && <span> {finding.detail}</span>}
+              </p>
+              {finding.actions && (
+                <div className="metric-tile__finding-actions">{finding.actions}</div>
+              )}
+            </div>
+          </div>
+        ) : (
+          chart
+        )
+      }
       foot={
         source || updated || stale ? (
           <Foot source={source} updated={updated} stale={stale} />

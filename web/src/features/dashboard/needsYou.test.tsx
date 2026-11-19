@@ -3,7 +3,7 @@ import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { DayGroup, DayItem } from './dayModel'
-import { NEEDS_SHOWN, NeedsYou, Triage, UpNext } from './UpNext'
+import { NEEDS_SHOWN, Triage, UpNext, WhatsNext } from './UpNext'
 
 const now = new Date('2026-11-16T09:00:00Z')
 
@@ -32,14 +32,14 @@ function show(count: number) {
         tasks={group('task', items)}
         now={now}
       >
-        <NeedsYou />
+        <WhatsNext />
         <UpNext />
       </Triage>
     </QueryClientProvider>,
   )
 }
 
-describe('Needs you', () => {
+describe('What’s next: Needs you', () => {
   it('lists the first things that need you once, with the rest behind Show more', () => {
     show(NEEDS_SHOWN + 2)
     const list = screen.getByRole('list', { name: 'Needs you' })
@@ -51,5 +51,12 @@ describe('Needs you', () => {
   it('keeps the list out when nothing needs you', () => {
     show(0)
     expect(screen.queryByRole('list', { name: 'Needs you' })).not.toBeInTheDocument()
+    expect(screen.getByText('You’re clear. Nothing needs you right now.')).toBeInTheDocument()
+  })
+
+  it('shows what needs you next to what is coming up', () => {
+    show(1)
+    expect(screen.getByRole('heading', { name: /Needs you/ })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: /Coming up/ })).toBeInTheDocument()
   })
 })

@@ -9,6 +9,7 @@ import {
   tileLabel,
   givesOneNumber,
   tileStatus,
+  shapeOf,
   tileView,
   waitingTitle,
   waitsForApproval,
@@ -332,5 +333,40 @@ describe('tileStatus', () => {
     expect(tileStatus(ready('bad', 0.8, '80% of target'), false)?.label).toBe('Off target')
     expect(tileStatus(ready('good', 1.02, '102% of target'), false)?.label).toBe('On target')
     expect(tileStatus({ kind: 'ready', value: 'x' }, false)).toBeUndefined()
+  })
+})
+
+describe('the shape a number takes on Home', () => {
+  const series = (values: number[], extra: Record<string, unknown> = {}) =>
+    result({
+      columns: ['period', 'value', ...Object.keys(extra)],
+      rows: values.map((value, i) => [`2026-0${i + 1}`, value, ...Object.values(extra)]),
+    })
+  const shape = (r: QueryResult) => {
+    const state = tileView(r).state
+    return state.kind === 'ready' ? state.figure?.shape : undefined
+  }
+
+  it('shows progress to the goal when the number has a target', () => {
+    const r = series([90, 95, 98], { target: 100, good: 'up' })
+    const state = tileView(r).state
+    expect(shape(r)).toBe('goal')
+    expect(state.kind === 'ready' && state.figure?.goalText).toBe('98% of 100 goal')
+  })
+
+  it('treats a target on a lower-is-better number as a line with a goal, not a bar', () => {
+    expect(shape(series([5, 4, 3.6], { target: 4, good: 'down' }))).toBe('lower')
+  })
+
+  it('draws shares, money and whole counts differently', () => {
+    expect(shape(series([110, 112], { unit: '%' }))).toBe('rate')
+    expect(shape(series([1000.5, 1200.25], { unit: 'EUR' }))).toBe('money')
+    expect(shape(series([71, 78, 74, 87]))).toBe('count')
+    expect(shape(series([3.1, 3.4, 3.2]))).toBe('trend')
+  })
+
+  it('gives a single value no chart', () => {
+    expect(shape(result({ columns: ['value'], rows: [[42]] }))).toBeUndefined()
+    expect(shapeOf({ series: undefined, target: null, good: null, unit: null })).toBeUndefined()
   })
 })

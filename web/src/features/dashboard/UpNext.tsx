@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { ApiClient } from '../../api/client'
+import { unwrap } from '../../api/errors'
 import { AppLink, ListRow, Timestamp } from '../../patterns'
 import { formatNumber } from '../../patterns/numberFormat'
 import { pluralize, pluralWord } from '../../patterns/pluralize'
@@ -18,16 +19,25 @@ import { bodyParts } from '../notifications/panels/panelFor'
 import { NotificationResolve } from '../notifications/ResolveActions'
 import { inlineKind, useInboxResolve, type InboxResolve } from '../notifications/useInboxResolve'
 import { upcomingItems, type DayGroup, type DayItem } from './dayModel'
-import { NUMBERS_ID, STAGE_BRIEF_ID } from './model'
+import { STAGE_BRIEF_ID } from './model'
 import { taskFact } from './rowFacts'
 import { LoadingRows, NeedItemRow } from './YourDay'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { TellSomeone, adminMessage } from './TellSomeone'
 import { useMonitoringHome, type DescribedFinding } from './MonitoringHome'
 import { lastShape, useRememberShape, useSettledHeight } from './lastShape'
+import { buildDigest, type DigestLine } from '../agent-fixes/digest'
+import type { ScheduleRow } from '../agent-schedules/types'
+import type { AgentIndexRow } from '../agents-list/model'
+import { DONE_ID } from './DoneForYou'
+import { WEEK_RUNS_KEY, weekDots, weekStart, weekTally, type WeekDot } from './week'
+import { WeekOfWork } from './WeekOfWork'
 
-export const NEEDS_SHOWN = 6
+export const NEEDS_SHOWN = 4
 export const COMING_SHOWN = 3
+export const NEXT_RUNS_SHOWN = 2
+const WEEK_REFRESH_MS = 60_000
+const WEEK_RUN_LIMIT = 200
 export const UP_NEXT_ID = 'home-up-next'
 export const COMING_ID = 'home-coming'
 
@@ -610,10 +620,46 @@ function focusNext(id: string) {
   target?.parentElement?.querySelector<HTMLElement>('.list-row__main')?.focus()
 }
 
-const sentence = (text: string) => (/[.!?]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`)
+interface WeekWork {
+  lines: DigestLine[]
+  dots: WeekDot[]
+  truncated: boolean
+}
+
+function useWeekWork(
+  api: ApiClient,
+  now: Date,
+  agents: AgentIndexRow[] | null | undefined,
+  schedules: ScheduleRow[] | null | undefined,
+): WeekWork | null | undefined {
+  const since = weekStart(now).toISOString()
+  const query = useQuery({
+    queryKey: [WEEK_RUNS_KEY, since],
+    queryFn: () =>
+      unwrap(
+        api.GET('/api/v1/agent-runs/recent', {
+          params: { query: { since, limit: WEEK_RUN_LIMIT } },
+        }),
+      ),
+    retry: false,
+    refetchInterval: WEEK_REFRESH_MS,
+  })
+  if (query.isPending) return undefined
+  if (query.isError) return null
+  const lines = buildDigest(query.data.data, agents, schedules, true).lines
+  return {
+    lines,
+    dots: weekDots(lines, schedules, now),
+    truncated: query.data.data.length >= WEEK_RUN_LIMIT,
+  }
+}
 
 interface TriageState {
   now: Date
+  doneShown: boolean
+  week: WeekWork | null | undefined
+  agents: AgentIndexRow[] | null | undefined
+  schedules: ScheduleRow[] | null | undefined
   isAdmin: boolean
   pending: boolean
   asked: DayItem[]
@@ -656,9 +702,15 @@ export function Triage({
   onRetryNeeds,
   onRetryMeetings,
   onRetryTasks,
+  agents,
+  schedules,
+  doneShown = true,
   children,
 }: {
   api: ApiClient
+  doneShown?: boolean
+  agents?: AgentIndexRow[] | null
+  schedules?: ScheduleRow[] | null
   isAdmin?: boolean
   needs: DayGroup & { agentsFailed?: boolean }
   meetings?: DayGroup
@@ -674,6 +726,7 @@ export function Triage({
   const [asking, setAsking] = useState<AgentDay | null>(null)
   const [picked, setPicked] = useState<InboxDay | null>(null)
   const resolve = useInboxResolve({ api, onFocusNext: focusNext })
+  const week = useWeekWork(api, now, agents, schedules)
   const monitoring = useMonitoringHome()
   const tiers = triage({ needs, meetings, tasks, now, isAdmin })
   const named = (item: DayItem): DayItem => {
@@ -732,6 +785,10 @@ export function Triage({
   }
   const state: TriageState = {
     now,
+    doneShown,
+    week,
+    agents,
+    schedules,
     isAdmin,
     pending:
       needs.state === 'loading' || tasks?.state === 'loading' || meetings?.state === 'loading',
@@ -802,145 +859,353 @@ export function Triage({
   )
 }
 
-export function StageBrief() {
-  const { pending, asked, coming } = useTriage()
+function StoryLink({
+  href,
+  plain = false,
+  children,
+}: {
+  href: string
+  plain?: boolean
+  children: ReactNode
+}) {
+  if (plain) return <>{children}</>
+  return (
+    <AppLink className="home-story__link" href={href}>
+      {children}
+    </AppLink>
+  )
+}
+
+export function HomeStory() {
+  const { pending: triagePending, asked, week, now, doneShown } = useTriage()
+  const pending = triagePending || week === undefined
   const [slot, setSlot] = useState<HTMLElement | null>(null)
   useEffect(() => setSlot(document.getElementById(STAGE_BRIEF_ID)), [])
   if (!slot) return null
-  const flagged = asked.filter(isFinding).length
-  const facts = [
-    {
-      key: 'numbers',
-      href: `#${NUMBERS_ID}`,
-      count: flagged,
-      label: pluralWord(flagged, 'number needs', 'numbers need') + ' attention',
-      none: 'No numbers flagged',
-      alert: flagged > 0,
-    },
-    {
-      key: 'needs',
-      href: `#${UP_NEXT_ID}`,
-      count: asked.length,
-      label: pluralWord(asked.length, 'thing needs', 'things need') + ' you',
-      none: 'Nothing needs you',
-      alert: false,
-    },
-    {
-      key: 'coming',
-      href: `#${COMING_ID}`,
-      count: coming.length,
-      label: 'coming up',
-      none: 'Nothing coming up',
-      alert: false,
-    },
-  ]
-  return createPortal(
-    <ul className="stage-brief" aria-label="Today at a glance" aria-busy={pending || undefined}>
-      {facts.map((fact) => (
-        <li key={fact.key}>
+  const findings = asked.filter(isFinding) as InboxDay[]
+  const rest = asked.length - findings.length
+  const tally = week ? weekTally(week.dots) : undefined
+  const first = findings[0]
+  const firstName = first?.title.replace(/ needs attention$/, '')
+  const when = now.getDay() === 1 ? 'Today' : 'Since Monday'
+  const story = pending ? (
+    <span className="home-story__pending">Catching up on your day…</span>
+  ) : (
+    <>
+      {tally && tally.runs > 0 && (
+        <>
+          {when} your agents ran{' '}
+          <StoryLink href={`#${DONE_ID}`} plain={!doneShown}>
+            {week?.truncated
+              ? `more than ${pluralize(tally.runs, 'time', 'times')}`
+              : pluralize(tally.runs, 'time', 'times')}
+          </StoryLink>
+          {tally.reports > 0 && (
+            <>
+              {' '}
+              and sent you{' '}
+              <StoryLink href={`#${DONE_ID}`} plain={!doneShown}>
+                {pluralize(tally.reports, 'report', 'reports')}
+              </StoryLink>
+            </>
+          )}
+          .{' '}
+        </>
+      )}
+      {first && firstName && rest === 0 && (
+        <>
           <AppLink
-            className="stage-brief__fact"
-            href={fact.href}
-            data-pending={pending || undefined}
+            className="home-story__link"
+            data-tone="bad"
+            href={`/dashboard?monitoring_finding=${encodeURIComponent(first.item.target_id ?? '')}`}
           >
-            {fact.alert && <span className="stage-brief__dot" aria-hidden="true" />}
-            {pending || fact.count > 0 ? (
-              <>
-                <span className="stage-brief__count">
-                  {pending ? '–' : formatNumber(fact.count)}
-                </span>
-                {fact.label}
-              </>
-            ) : (
-              fact.none
-            )}
-          </AppLink>
-        </li>
-      ))}
-    </ul>,
+            {firstName}
+          </AppLink>{' '}
+          needs attention
+          {findings.length > 1 &&
+            `, and ${pluralize(findings.length - 1, 'other number', 'other numbers')} too`}
+          .{' '}
+        </>
+      )}
+      {rest > 0 ? (
+        <>
+          <StoryLink href={`#${UP_NEXT_ID}`}>
+            {pluralize(asked.length, 'thing', 'things')}
+          </StoryLink>{' '}
+          {pluralWord(asked.length, 'needs', 'need')} your call
+          {first && firstName ? (
+            <>
+              , starting with{' '}
+              <AppLink
+                className="home-story__link"
+                data-tone="bad"
+                href={`/dashboard?monitoring_finding=${encodeURIComponent(first.item.target_id ?? '')}`}
+              >
+                {firstName}
+              </AppLink>
+              .
+            </>
+          ) : (
+            '.'
+          )}
+        </>
+      ) : (
+        findings.length === 0 && 'Nothing needs you right now.'
+      )}
+    </>
+  )
+  return createPortal(
+    <p className="home-story" aria-busy={pending || undefined}>
+      {story}
+    </p>,
     slot,
   )
 }
 
-export function NeedsYou({
+export function TriageWeek() {
+  const { week, agents, schedules, now } = useTriage()
+  if (!week) return null
+  return (
+    <WeekOfWork
+      dots={week.dots}
+      agents={agents}
+      schedules={schedules}
+      now={now}
+      truncated={week.truncated}
+    />
+  )
+}
+
+export function useWeekRunCount(): number | undefined {
+  const state = useContext(TriageContext)
+  return state?.week ? state.week.dots.filter((dot) => dot.mark !== 'next').length : undefined
+}
+
+function nextRuns(schedules: ScheduleRow[] | null | undefined, now: Date): ScheduleRow[] {
+  const end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime()
+  return (schedules ?? [])
+    .filter((row) => {
+      const at = row.enabled && row.next_run_at ? Date.parse(row.next_run_at) : NaN
+      return at > now.getTime() && at < end
+    })
+    .sort((a, b) => Date.parse(a.next_run_at!) - Date.parse(b.next_run_at!))
+    .slice(0, NEXT_RUNS_SHOWN)
+}
+
+function LaneHead({ id, title, count }: { id: string; title: string; count?: number }) {
+  return (
+    <h3 className="whats-next__head" id={id}>
+      {title}
+      {count !== undefined && count > 0 && (
+        <span className="whats-next__count">{formatNumber(count)}</span>
+      )}
+    </h3>
+  )
+}
+
+export function WhatsNext({
   newcomer = false,
   brand = 'Agnes',
 }: {
   newcomer?: boolean
   brand?: string
 }) {
-  const { pending, asked, needsFailed, needs, onRetryNeeds, rows, showDrawer, onPage } = useTriage()
-  const extra = asked.slice(NEEDS_SHOWN)
-  useRememberShape('needs', pending ? undefined : Math.min(asked.length, NEEDS_SHOWN))
-  const stable = useSettledHeight<HTMLDivElement>('needs', !pending)
-  const remembered = lastShape('needs')
-  return (
-    <div className="up-next-needs" data-triage="" ref={stable.ref} style={stable.style}>
-      <LandingSection
-        id={UP_NEXT_ID}
-        title="Needs you"
-        count={pending || asked.length === 0 ? undefined : asked.length}
-        quietPending={pending && remembered === 0}
-        quiet={
-          !pending && asked.length === 0 && !needsFailed
-            ? newcomer
-              ? `Welcome to ${brand}. Ask your first question above, and what needs you will show up here.`
-              : 'You’re clear. Nothing needs you right now.'
-            : undefined
-        }
-      >
-        {needs.state === 'error' && (
-          <SectionFailed title="What needs you couldn’t be loaded" onRetry={onRetryNeeds} />
-        )}
-        {needs.agentsFailed && (
-          <SectionFailed title="Your agents couldn’t be loaded" onRetry={onRetryNeeds} />
-        )}
-        {pending
-          ? (remembered ?? 3) > 0 && <LoadingRows count={remembered ?? 3} />
-          : asked.length > 0 && (
-              <>
-                {rows(asked.slice(0, NEEDS_SHOWN), 'Needs you', onPage)}
-                {extra.length > 0 && (
-                  <Button
-                    variant="invisible"
-                    size="small"
-                    className="up-next__more"
-                    onClick={() => showDrawer('needs', NEEDS_SHOWN)}
-                  >
-                    Show {formatNumber(extra.length)} more
-                  </Button>
-                )}
-              </>
-            )}
-      </LandingSection>
-    </div>
-  )
-}
-
-export function UpNext() {
   const {
-    now,
     pending,
+    asked,
+    needsFailed,
+    needs,
+    onRetryNeeds,
+    rows,
+    showDrawer,
+    onPage,
     coming,
-    upkeep,
-    quietTasks,
-    stuck,
     comingFailed,
     meetings,
     tasks,
     onRetryMeetings,
     onRetryTasks,
-    rows,
-    showDrawer,
-    onPage,
+    week,
+    agents,
+    schedules,
+    now,
   } = useTriage()
-  const seeAll = (tier: Tier) => (
-    <Button variant="invisible" size="small" onClick={() => showDrawer(tier)}>
-      See all
-    </Button>
-  )
-  const infoCount = upkeep.length + quietTasks.length + stuck.length
+  const extra = asked.slice(NEEDS_SHOWN)
+  useRememberShape('needs', pending ? undefined : Math.min(asked.length, NEEDS_SHOWN))
+  const remembered = lastShape('needs')
+  const running = (week?.lines ?? []).filter((line) => line.bucket === 'running')
+  const upcoming = nextRuns(schedules, now)
+  const agentOf = (id: string) => agents?.find((row) => row.id === id)
+  const comingCount = coming.length + upcoming.length
+  useRememberShape('working', week === undefined ? undefined : week === null ? 0 : 1)
+  const working = week === undefined ? lastShape('working') !== 0 : week !== null
   useRememberShape('coming', pending ? undefined : Math.min(coming.length, COMING_SHOWN))
+  return (
+    <LandingSection id={UP_NEXT_ID} title="What’s next">
+      <div className="whats-next" data-triage="">
+        <section className="whats-next__lane" data-lane="needs" aria-labelledby="whats-next-needs">
+          <LaneHead
+            id="whats-next-needs"
+            title="Needs you"
+            count={pending ? undefined : asked.length}
+          />
+          {needs.state === 'error' && (
+            <SectionFailed title="What needs you couldn’t be loaded" onRetry={onRetryNeeds} />
+          )}
+          {needs.agentsFailed && (
+            <SectionFailed title="Your agents couldn’t be loaded" onRetry={onRetryNeeds} />
+          )}
+          {pending ? (
+            (remembered ?? 3) > 0 && <LoadingRows count={remembered ?? 3} />
+          ) : asked.length > 0 ? (
+            <>
+              {rows(asked.slice(0, NEEDS_SHOWN), 'Needs you', onPage)}
+              {extra.length > 0 && (
+                <Button
+                  variant="invisible"
+                  size="small"
+                  className="up-next__more"
+                  onClick={() => showDrawer('needs', NEEDS_SHOWN)}
+                >
+                  Show {formatNumber(extra.length)} more
+                </Button>
+              )}
+            </>
+          ) : (
+            !needsFailed && (
+              <p className="whats-next__quiet">
+                {newcomer
+                  ? `Welcome to ${brand}. Ask your first question above, and what needs you will show up here.`
+                  : 'You’re clear. Nothing needs you right now.'}
+              </p>
+            )
+          )}
+        </section>
+        <div className="whats-next__side">
+          {working && (
+            <section
+              className="whats-next__lane"
+              data-lane="working"
+              aria-labelledby="whats-next-working"
+            >
+              <LaneHead id="whats-next-working" title="Working on it" count={running.length} />
+              {week === undefined ? (
+                <LoadingRows count={1} />
+              ) : running.length > 0 ? (
+                <LandingList label="Working on it">
+                  {running.map((line) => (
+                    <ListRow
+                      key={line.key}
+                      href={line.href}
+                      mark={
+                        <AgentAvatar
+                          seed={line.run.agent_id}
+                          size={28}
+                          kind={line.agent?.is_default ? 'default' : 'named'}
+                          look={line.agent?.avatar}
+                        />
+                      }
+                      title={line.name}
+                      sub={
+                        <>
+                          {line.detail}
+                          {line.run.started_at && (
+                            <>
+                              {' · started '}
+                              <Timestamp
+                                value={line.run.started_at}
+                                mode="relative"
+                                focusable={false}
+                              />
+                            </>
+                          )}
+                        </>
+                      }
+                      clamp={1}
+                    />
+                  ))}
+                </LandingList>
+              ) : (
+                <p className="whats-next__quiet">Nothing running right now.</p>
+              )}
+            </section>
+          )}
+          <section
+            className="whats-next__lane"
+            data-lane="coming"
+            id={COMING_ID}
+            aria-labelledby="whats-next-coming"
+          >
+            <LaneHead
+              id="whats-next-coming"
+              title="Coming up"
+              count={pending ? undefined : comingCount}
+            />
+            {meetings?.state === 'error' && (
+              <SectionFailed title="Your meetings couldn’t be loaded" onRetry={onRetryMeetings} />
+            )}
+            {tasks?.state === 'error' && (
+              <SectionFailed title="Your tasks couldn’t be loaded" onRetry={onRetryTasks} />
+            )}
+            {pending ? (
+              <LoadingRows count={lastShape('coming') ?? 2} />
+            ) : comingCount > 0 ? (
+              <>
+                {coming.length > 0 && rows(coming.slice(0, COMING_SHOWN), 'Coming up', onPage)}
+                {upcoming.length > 0 && (
+                  <LandingList label="Agent runs later today">
+                    {upcoming.map((row) => {
+                      const agent = agentOf(row.agent_id)
+                      return (
+                        <ListRow
+                          key={row.id}
+                          href={`/agents?open=${encodeURIComponent(row.agent_id)}`}
+                          mark={
+                            <AgentAvatar
+                              seed={row.agent_id}
+                              size={28}
+                              kind={agent?.is_default ? 'default' : 'named'}
+                              look={agent?.avatar}
+                            />
+                          }
+                          title={row.agent_name ?? row.name}
+                          sub={
+                            <>
+                              <span className="landing-day__kind">Agent</span>
+                              {' · runs '}
+                              <Timestamp value={row.next_run_at!} focusable={false} />
+                            </>
+                          }
+                          clamp={1}
+                        />
+                      )
+                    })}
+                  </LandingList>
+                )}
+                {coming.length > COMING_SHOWN && (
+                  <Button
+                    variant="invisible"
+                    size="small"
+                    className="up-next__more"
+                    onClick={() => showDrawer('coming')}
+                  >
+                    See all {formatNumber(coming.length)}
+                  </Button>
+                )}
+              </>
+            ) : (
+              !comingFailed && <p className="whats-next__quiet">Nothing scheduled today.</p>
+            )}
+          </section>
+        </div>
+      </div>
+    </LandingSection>
+  )
+}
+
+export function UpNext() {
+  const { now, pending, upkeep, quietTasks, stuck } = useTriage()
+  const infoCount = upkeep.length + quietTasks.length + stuck.length
   useRememberShape('info', pending ? undefined : infoCount)
   const loading = (section: string, fallback: number) => {
     const count = lastShape(section) ?? fallback
@@ -950,26 +1215,6 @@ export function UpNext() {
   const stable = useSettledHeight<HTMLDivElement>('triage', !pending)
   return (
     <div className="up-next-tiers" data-triage="" ref={stable.ref} style={stable.style}>
-      <LandingSection
-        id={COMING_ID}
-        title="Coming up"
-        count={pending ? undefined : coming.length}
-        aside={coming.length > COMING_SHOWN ? seeAll('coming') : undefined}
-        quietPending={quietLoading('coming')}
-        quiet={
-          !pending && coming.length === 0 && !comingFailed ? 'Nothing scheduled today' : undefined
-        }
-      >
-        {meetings?.state === 'error' && (
-          <SectionFailed title="Your meetings couldn’t be loaded" onRetry={onRetryMeetings} />
-        )}
-        {tasks?.state === 'error' && (
-          <SectionFailed title="Your tasks couldn’t be loaded" onRetry={onRetryTasks} />
-        )}
-        {pending
-          ? loading('coming', 2)
-          : coming.length > 0 && rows(coming.slice(0, COMING_SHOWN), 'Coming up', onPage)}
-      </LandingSection>
       <LandingSection
         title="For your information"
         count={pending ? undefined : infoCount}

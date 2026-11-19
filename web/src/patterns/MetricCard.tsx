@@ -10,6 +10,9 @@ export interface MetricCardProps {
   delta?: DeltaChipProps
   spark?: number[]
   sparkTone?: SparklineTone
+  figure?: ReactNode
+  shape?: string
+  wide?: boolean
   href?: string
   linkLabel?: string
   current?: boolean
@@ -31,6 +34,9 @@ export function MetricCard({
   delta,
   spark,
   sparkTone,
+  figure,
+  shape,
+  wide,
   href,
   linkLabel,
   current,
@@ -49,6 +55,8 @@ export function MetricCard({
     <article
       className="metric-tile"
       data-state={state}
+      data-shape={shape}
+      data-wide={wide ? '' : undefined}
       data-stale={stale ? '' : undefined}
       data-link={href || onPress || onOpen ? '' : undefined}
       data-current={current ? '' : undefined}
@@ -98,7 +106,10 @@ export function MetricCard({
         </div>
       )}
       {children}
-      {spark && <Sparkline values={spark} tone={sparkTone} className="metric-tile__spark" />}
+      {figure}
+      {!figure && spark && (
+        <Sparkline values={spark} tone={sparkTone} className="metric-tile__spark" />
+      )}
       {foot && <p className="metric-tile__foot">{foot}</p>}
       {actions && <div className="metric-tile__actions">{actions}</div>}
     </article>

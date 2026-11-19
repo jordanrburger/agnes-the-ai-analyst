@@ -202,6 +202,7 @@ function PinnedTile({
   isAdmin,
   brand,
   onRemove,
+  shaped = false,
 }: {
   client: Client
   pin: HomePin
@@ -209,6 +210,7 @@ function PinnedTile({
   isAdmin: boolean
   brand: string
   onRemove: (pin: HomePin) => void
+  shaped?: boolean
 }) {
   const monitoring = useMonitoringHome()
   const flagged = tileStatus({ kind: 'loading' }, !!monitoring?.attention(pin))
@@ -324,6 +326,8 @@ function PinnedTile({
       />
     )
   const status = tileStatus(view.state, !!monitoring?.attention(pin))
+  const found = shaped && status?.tone === 'bad' ? monitoring?.findingFor(pin) : undefined
+  const opener = monitoring?.opener(pin, status)
   const moved =
     view.state.kind === 'ready' &&
     (view.state.change?.movement === 'up' || view.state.change?.movement === 'down')
@@ -335,9 +339,22 @@ function PinnedTile({
       source={source}
       onRemove={remove}
       onAsk={moved ? () => askInChat(whyQuestion(label, pin)) : undefined}
-      onOpen={monitoring?.opener(pin, status)}
+      onOpen={opener}
       status={status}
       state={calm(view.state)}
+      shaped={shaped}
+      wide={!!found}
+      finding={
+        found && {
+          headline: found.headline,
+          detail: found.nextStep ? `Next: ${found.nextStep}` : undefined,
+          actions: opener && (
+            <Button variant="secondary" size="small" onClick={opener}>
+              See why
+            </Button>
+          ),
+        }
+      }
       stale={view.stale || data.isError}
       updated={value.refreshed_at}
       problem={
@@ -1157,6 +1174,7 @@ export function Tiles({
             isAdmin={isAdmin}
             brand={brand}
             onRemove={remove}
+            shaped={byAttention}
           />
         ),
       },

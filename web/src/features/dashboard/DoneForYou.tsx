@@ -1,4 +1,5 @@
 import { Button } from '@keboola/design'
+import type { ReactNode } from 'react'
 import { AppLink, Timestamp } from '../../patterns'
 import { formatNumber } from '../../patterns/numberFormat'
 import { SectionFailed } from '../../patterns/SectionEmpty'
@@ -10,6 +11,7 @@ import type { AgentResult, Loaded } from './api'
 import { reportHeadline } from './model'
 import { LoadingRows } from './YourDay'
 import { lastShape, useRememberShape } from './lastShape'
+import { useWeekRunCount } from './UpNext'
 
 export const DONE_SHOWN = 4
 export const DONE_ID = 'home-done-for-you'
@@ -29,12 +31,15 @@ export function DoneForYou({
   results,
   agents,
   onRetry,
+  before,
 }: {
   results: Loaded<AgentResult[]>
   agents: Loaded<AgentIndexRow[]>
   onRetry?: () => void
+  before?: ReactNode
 }) {
   const rows = doneRows(results ?? [])
+  const weekRuns = useWeekRunCount()
   useRememberShape('done', results ? rows.length : undefined)
   const remembered = lastShape('done')
   return (
@@ -47,8 +52,9 @@ export function DoneForYou({
         </Button>
       }
       quietPending={results === undefined && remembered === 0}
-      quiet={results && rows.length === 0 ? 'Nothing finished this week' : undefined}
+      quiet={results && rows.length === 0 && !weekRuns ? 'Nothing finished this week' : undefined}
     >
+      {before}
       {results === undefined ? (
         remembered === 0 ? null : (
           <LoadingRows count={Math.min(remembered ?? 2, 2)} />

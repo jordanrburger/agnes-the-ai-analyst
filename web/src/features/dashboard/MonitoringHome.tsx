@@ -18,7 +18,7 @@ import {
   type OverflowMenuItem,
   type StatusTone,
 } from '../../patterns'
-import { DeltaChip, type DeltaChipProps } from '../../patterns/DeltaChip'
+import { DeltaChip } from '../../patterns/DeltaChip'
 import { LandingList } from '../../patterns/LandingPage'
 import { MetricTile, type MetricStatus } from '../../patterns/MetricTile'
 import { ProseBlock } from '../../patterns/ProseView'
@@ -139,6 +139,7 @@ interface MonitoringSurface {
   matchesSearch: (pin: HomePin) => boolean
   decoration: (pin: HomePin) => ReactNode
   describeFinding: (findingId: string) => DescribedFinding | undefined
+  findingFor: (pin: HomePin) => (DescribedFinding & { id: string }) | undefined
   openFinding: (findingId: string, draft?: boolean) => void
   dismissFinding: (findingId: string) => void
   findingSettled: (findingId: string) => boolean
@@ -582,6 +583,20 @@ export function MonitoringHome({
           }
         : undefined
     },
+    findingFor: (pin) => {
+      for (const entry of forPin(pin)) {
+        const open = (brief.data?.findings ?? []).find(
+          (row) =>
+            row.indicator_id === entry.indicator.id &&
+            row.status === 'open' &&
+            !row.acknowledged &&
+            !row.snoozed,
+        )
+        const described = open && surface.describeFinding(open.id)
+        if (open && described) return { ...described, id: open.id }
+      }
+      return undefined
+    },
     matchesSearch: (pin) => !!query.numbers?.trim() && forPin(pin).length > 0,
     decoration: (pin) => {
       const entries = forPin(pin)
@@ -752,6 +767,7 @@ export function MonitoringHome({
   }
   const panelName =
     shownName ??
+    (opened?.finding ? surface.describeFinding(opened.finding.id)?.name : undefined) ??
     opened?.indicator?.name ??
     (opened && !opened.finding ? opened.set.name : undefined) ??
     opened?.finding?.headline ??
