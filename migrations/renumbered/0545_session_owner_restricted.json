@@ -49,7 +49,8 @@
     "0590_agent_contact_backup_only",
     "0591_users_lower_email_index",
     "0592_capability_evidence_asks",
-    "0593_directory_names"
+    "0593_directory_names",
+    "0594_certified_query_inputs"
   ],
-  "stamp": "0595_session_owner_restricted"
+  "stamp": "0596_session_owner_restricted"
 }

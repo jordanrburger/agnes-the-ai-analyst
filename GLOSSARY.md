@@ -634,6 +634,10 @@ _Avoid_: Row scope, data slice
 A call an Artifact's live data makes to a read-only tool of a connected MCP source, as each reader with that reader's own sign-in, whose rows become one table that the report's queries over fetches read. Only tools an admin approved for reports may be fetched, only in a report where each reader sees their own data, and the fetched rows are never shared with another reader. "Fetch" is the short form inside Artifacts.
 _Avoid_: Connector query, tool query, MCP query, sync
 
+**Certified query input**:
+A call to a read-only tool of a connected MCP source that a certified query declares next to its SQL, written like an Artifact fetch, whose rows become a named table the query's SQL reads by that name. Its arguments may take the query's parameters. It is part of what is certified, so changing it makes the certification stale. It runs as the person whose identity the query runs under, with that person's own sign-in. "Input" is the short form inside certified queries.
+_Avoid_: Fetch (inside certified queries), connector query, tool query, MCP query, data source
+
 **Fetch completeness**:
 Whether the numbers computed from a reader's Artifact fetches cover everything the tool would return: incomplete when a fetch stopped at its page limit or the tool said its own answer was incomplete. Incomplete numbers are still shown, marked as possibly undercounted. When a fetch fails, the previous numbers stay, marked as from an earlier refresh, unless the failure is a refused connection or access, which removes them.
 _Avoid_: Partial data, truncated (which means a query's row cap)
@@ -1642,11 +1646,11 @@ The umbrella term for an on/off control, set per instance by an admin in Instanc
 _Avoid_: Feature flag, toggle
 
 **Rollout switch**:
-The Feature switch that gates one Feature while it is New and until it is Done. It starts off, is turned on by each instance's admin, and is meant to disappear: it is removed after the Feature is Done. It names the issue the Feature came from and the date it was added.
+A temporary Feature switch that lets operators enable a Feature in stages. It starts off and covers the Feature across its entry points. It is New while it is off by default, Done once the Feature's owner judges the Feature ready for every instance and the switch turns on by default, and Removed when, within 30 days of that, it is deleted or kept as a Kill switch.
 _Avoid_: Beta switch, release flag
 
 **Kill switch**:
-A permanent Feature switch for a capability that has shipped, on by default, that an admin turns off in an emergency. A Rollout switch becomes one only by a deliberate decision when it is removed.
+A permanent Feature switch, on by default, that an admin turns off in an emergency without waiting for a deployment. It is added together with a capability that needs such a shutdown, or kept from a Rollout switch by a deliberate decision when that switch is removed.
 _Avoid_: Emergency flag, circuit breaker
 
 **Configuration switch**:
@@ -1654,7 +1658,7 @@ A permanent Feature switch that an admin sets per instance as a choice of how th
 _Avoid_: Setting flag, option flag
 
 **Feature**:
-A change that a person, an admin or an agent can newly see or use, or that changes how an existing capability behaves for them: a page, an API endpoint, a command, a tool, an agent behaviour, an integration, or a background job with a visible effect. A Feature is New while its Rollout switch is off by default, Done once its owner judges it finished and ready for every instance (its Rollout switch then turns on by default), and Removed from the switch when, within 30 days, the Rollout switch is deleted or turned into a Kill switch. Not Features: a bug fix that restores intended behaviour, a security fix, a copy change, a refactor, internal tooling, tests, documentation, and a performance change that behaves the same. When in doubt, it is a Feature.
+A capability that a person, admin or agent can use, or a change to what they can do with an existing capability. One Feature can span a page, an API, commands, tools and background jobs.
 _Avoid_: Enhancement, improvement (for a change that is a Feature)
 
 **Billing label**:

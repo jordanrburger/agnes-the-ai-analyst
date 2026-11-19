@@ -7,7 +7,8 @@
     "0590_agent_contact_backup_only",
     "0591_users_lower_email_index",
     "0592_capability_evidence_asks",
-    "0593_directory_names"
+    "0593_directory_names",
+    "0594_certified_query_inputs"
   ],
-  "stamp": "0597_session_classification_seen"
+  "stamp": "0598_session_classification_seen"
 }

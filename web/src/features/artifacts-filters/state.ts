@@ -226,6 +226,12 @@ export function validateSearch(raw: Record<string, unknown>): FiltersSearch {
               : undefined
     if (legacy && !values.includes(legacy)) values.push(legacy)
     if (key === 'kind') values.splice(0, values.length, ...new Set(values.map(canonicalKind)))
+    if (key === 'access')
+      values.splice(
+        0,
+        values.length,
+        ...new Set(values.map((v) => (v === 'Selected' ? 'People and groups' : v))),
+      )
     const joined = joinValues(values)
     if (joined) out[key] = joined
   }
