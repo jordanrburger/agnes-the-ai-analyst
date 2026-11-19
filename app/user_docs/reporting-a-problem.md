@@ -36,8 +36,9 @@ replies carry the team's name. A report the support team resolved shows who
 resolved it, or **Automation** when their system closed it automatically.
 
 A report marked **Waiting for your reply** needs an answer from you. The
-support team can mark it, and so can your admins, the team that answers it or
-an automated answer. You and everyone added to the report get a
+support team can mark it, and so can your admins. If your admin sends some
+reports to teams, the team that answers it or an automated answer can mark it
+too. You and everyone added to the report get a
 notification with the same words, under **Needs you** in the [Inbox](/inbox),
 until one of you replies or the report stops waiting. When the team or an admin
 asked, a reply from any of you sets it back to Open.
@@ -62,7 +63,8 @@ a follow-up ticket**.
 
 ## Duplicates
 
-The team that answers your report or an admin can mark it a duplicate of another one about the same problem. Your
+If your admin sends some reports to teams, the team that answers your report or
+an admin can mark it a duplicate of another one about the same problem. Your
 report is then Resolved, shows **Replies closed** and a note naming the
 original, and **Open #N** opens the original. You are added to the original, so
 it is also under [**Shared with me**](/me/issues?scope=shared), and you get a
@@ -71,7 +73,8 @@ note says so: report a new problem if you still need help.
 
 ## Bringing colleagues in
 
-The reporter, the team that answers a report and admins can add colleagues who use {{ brand }} under
+The reporter and admins, and the team that answers a report if your admin sends
+some reports to teams, can add colleagues who use {{ brand }} under
 **Participants**, up to 20 per report. **Add a participant** searches by name
 or email. Someone who can't open the page the report came from can't be
 added. Added people get a notification, see the report as the reporter does,

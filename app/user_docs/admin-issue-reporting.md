@@ -119,8 +119,8 @@ and never to the support team while super admin mode is on.
 
 ## Duplicates and participants
 
-An admin or the team holding a report can mark it a duplicate of an open
-report that is not itself a duplicate, if they may also add people to that
+With triage on, an admin or the team holding a report can mark it a duplicate
+of an open report that is not itself a duplicate, if they may also add people to that
 original: as its reporter, its team or an admin. A report with duplicates of its own can't be
 marked one.
 
