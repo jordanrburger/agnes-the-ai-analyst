@@ -30,13 +30,14 @@ import time
 import uuid
 import zipfile
 from collections.abc import Iterable, Iterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import quote
 
 import anyio
+import anyio.from_thread
 import duckdb
 from fastapi import (
     APIRouter,
@@ -949,13 +950,28 @@ async def _hold_entity_write_lock(entity_id: str):
     ``version_history``. Outside this section the request can hit the
     DB freely.
     """
+    lock = await _entity_write_lock(entity_id)
+    async with lock:
+        yield
+
+
+async def _entity_write_lock(entity_id: str) -> asyncio.Lock:
     async with _entity_write_locks_guard:
         lock = _entity_write_locks.get(entity_id)
         if lock is None:
             lock = asyncio.Lock()
             _entity_write_locks[entity_id] = lock
-    async with lock:
+    return lock
+
+
+@contextmanager
+def _hold_entity_write_lock_from_thread(entity_id: str) -> Iterator[None]:
+    lock = anyio.from_thread.run(_entity_write_lock, entity_id)
+    anyio.from_thread.run(lock.acquire)
+    try:
         yield
+    finally:
+        anyio.from_thread.run_sync(lock.release)
 
 
 def _find_reusable_approved_verdict(
@@ -3876,6 +3892,8 @@ async def create_entity(
         photo_rel = await _save_photo(photo, entity_id) if photo else None
         doc_rels = await _save_docs(docs, entity_id)
 
+        if _suffixed_already_taken(suffixed, exclude_archived=True):
+            raise HTTPException(status_code=409, detail="conflict_global_suffix")
         try:
             repo.create(
                 id=entity_id,
@@ -3892,7 +3910,7 @@ async def create_entity(
                 video_url=video_url,
                 doc_paths=doc_rels,
                 file_size=file_size,
-                visibility_status=initial_visibility,
+                visibility_status="hidden" if access == "private" else initial_visibility,
                 tagline=final_tagline,
                 publisher_kind=publisher_kind,
             )
@@ -3903,11 +3921,6 @@ async def create_entity(
                 raise
             raise _owner_name_conflict(conflicting) from None
         uncommitted_entity_dir = None
-        if access == "private":
-            try:
-                repo.set_visibility(entity_id, "hidden")
-            except Exception:
-                logger.exception("store: could not mark entity %s private", entity_id)
         _audit(
             conn,
             user["id"],
@@ -6279,13 +6292,14 @@ def _import_bundle_locked(
                 errors.append({"entry": entry, "error": "entry_missing_id"})
                 continue
             try:
-                outcome, sc = _import_one_entry(
-                    conn,
-                    entry,
-                    extract_root,
-                    mode=mode,
-                    actor_user_id=user["id"],
-                )
+                with _hold_entity_write_lock_from_thread(str(entry["entity_id"])):
+                    outcome, sc = _import_one_entry(
+                        conn,
+                        entry,
+                        extract_root,
+                        mode=mode,
+                        actor_user_id=user["id"],
+                    )
             except HTTPException:
                 raise
             except Exception as exc:
