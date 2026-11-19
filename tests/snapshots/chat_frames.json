@@ -296,6 +296,18 @@
             "title": "Command",
             "type": "string"
           },
+          "command_cut": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Command Cut"
+          },
           "id": {
             "anyOf": [
               {

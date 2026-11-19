@@ -515,19 +515,6 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "issue_triage"),
         (StatusProbe("admin", "/api/admin/issue-triage/rubric", (404,), (200, 501)),),
     ),
-    "issue_responders": SweptFlag(("features", "issue_responders"), inert_while_off=("issue_triage",)),
-    "issue_participants": SweptFlag(("features", "issue_participants")),
-    "issue_awaiting_reporter": SweptFlag(("features", "issue_awaiting_reporter")),
-    "issue_responder_reply_items": SweptFlag(
-        ("features", "issue_responder_reply_items"), inert_while_off=("issue_triage", "issue_responders")
-    ),
-    "issue_duplicates": SweptFlag(
-        ("features", "issue_duplicates"), inert_while_off=("issue_triage", "issue_responders", "issue_participants")
-    ),
-    "issue_connectors": SweptFlag(("features", "issue_connectors")),
-    "issue_answer_first": SweptFlag(
-        ("features", "issue_answer_first"), inert_while_off=("issue_triage", "issue_connectors")
-    ),
     "review_status_column": SweptFlag(("features", "review_status_column")),
     "knowledge_search_relevance_floor": SweptFlag(("features", "knowledge_search_relevance_floor")),
     "library_knowledge_map": SweptFlag(("features", "library_knowledge_map")),
@@ -715,6 +702,7 @@ SWEEP: dict[str, SweptFlag] = {
     "graph_source_anchors_document_mode": SweptFlag(("graph", "source_anchors_document_mode")),
     "graph_record_skills_memory": SweptFlag(("graph", "record_skills_memory")),
     "graph_record_organisations": SweptFlag(("graph", "record_organisations")),
+    "graph_record_unknown_sources": SweptFlag(("graph", "record_unknown_sources")),
     "artifact_watch_manager_events": SweptFlag(("features", "artifact_watch_manager_events")),
     "artifact_embeds": SweptFlag(("features", "artifact_embeds")),
     "artifact_live_cursors": SweptFlag(("features", "artifact_live_cursors")),

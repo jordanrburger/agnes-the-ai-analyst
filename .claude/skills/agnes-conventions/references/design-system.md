@@ -119,6 +119,18 @@ active.
      warn/info/surface names get no new readers. The contrast test checks
      the role pairs at AA in the new-look paper theme; the known gaps it
      lists may only shrink.
+4b. **No fixed-value inline styles in React.** A fixed `style={{…}}` in
+   `web/src` becomes a `@keboola/design` or pattern prop, or a `tw:` class on
+   the design scale (`tw:gap-*`, `tw:p-*`, `tw:text-xs/sm/base/lg/xl`,
+   `tw:rounded-md/sm/card`). Only classes the precompiled design-system sheet
+   contains work (`web/src/tailwind-classes-exist.test.ts`); `tw:` utilities
+   are layered, so an unlayered page or pattern rule on the same element still
+   wins over them. Colours stay on their role token: the design system's colour
+   utilities (`tw:text-muted-foreground`, `tw:bg-muted`) do not follow the roles
+   in both looks. Inline stays for values computed at runtime (geometry, chart
+   colours, CSS variables set from data). `scripts/inline_style_ratchet.py` (CI `guards` job)
+   counts `style={{` per file and in total and only lets it shrink; `python
+   scripts/inline_style_ratchet.py --write` locks a gain in.
 
 5. **One button style per job (decision D23).** `primary` is the one
    main action; `secondary` (a primary-tinted fill, no border) is every

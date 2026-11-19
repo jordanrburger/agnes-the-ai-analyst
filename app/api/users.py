@@ -973,11 +973,7 @@ async def reset_password(
     from app.auth.providers.password import build_reset_url, send_reset_email
 
     token = f"{ADMIN_RESET_TOKEN_PREFIX}{secrets.token_urlsafe(32)}"
-    repo.update(
-        id=user_id,
-        reset_token=hash_token(token),
-        reset_token_created=datetime.now(UTC),
-    )
+    repo.issue_admin_reset_token(user_id, hash_token(token), datetime.now(UTC))
     _audit(conn, user["id"], "user.reset_password", user_id, {"email": target["email"]})
     # Dedicated password-reset email/URL — points to /auth/password/reset where the
     # user sets a new password, NOT to the magic-link verify endpoint (which would

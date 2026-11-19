@@ -44,6 +44,15 @@ walk every `spa: true` entry.
 | `web/src/api/client.ts`, `web/src/api/schema.d.ts` | `openapi-fetch` client; the schema file is generated from `tests/snapshots/openapi.json` by `pnpm gen:api` — commit it, never edit it. |
 | `app/web/static/spa/` | Vite output. Gitignored; built by CI, the Docker `web` stage and `pnpm build` locally. |
 
+On a direct visit to the default Artifacts list, the app shell starts the first
+page request in the document head. The SPA can reuse that response once, when
+the generated list URL and the current identity fingerprint match. Filtered,
+saved and grouped views load through the page's regular query path.
+After Home has painted, the browser prepares the Artifacts route bundle and
+page settings during idle time. For the default ungrouped list, it also prepares
+the first 50 rows in memory. The list can use those rows for 30 seconds if the
+identity and query still match.
+
 ## Adding a page
 
 A new page is a **new route**, and the gates iterate the `gate` records in

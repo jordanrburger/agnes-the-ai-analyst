@@ -623,6 +623,7 @@ export const approvalCard = (frame: ApprovalRequestFrame): ApprovalCard => ({
   requestId: frame.request_id,
   tool: frame.tool === 'tool' ? '' : frame.tool,
   command: frame.command,
+  commandCut: frame.command_cut === true,
   plan: frame.plan ?? '',
   preview: frame.preview ?? undefined,
   toolUseId: frame.tool_use_id ?? frame.request_id,

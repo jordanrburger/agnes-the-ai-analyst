@@ -401,14 +401,19 @@ def test_redecide_skips_rows_already_on_the_current_thresholds(pg_engine_at_head
     assert repo.get("analyst", "held")["decision"] == "restrict"
 
 
-def test_redecide_never_loosens_a_running_session(pg_engine_at_head, monkeypatch):
+def test_redecide_never_loosens_a_running_or_partly_checked_session(pg_engine_at_head, monkeypatch):
     from datetime import UTC, datetime, timedelta
 
     from src.session_sensitivity.policy import SensitivityConfig
 
     repo = SessionClassificationPgRepository(pg_engine_at_head)
     now = datetime.now(UTC)
-    for thread, last in (("running", now - timedelta(minutes=5)), ("ended", now - timedelta(hours=2))):
+    ended = now - timedelta(hours=2)
+    for thread, last, seen in (
+        ("running", now - timedelta(minutes=5), None),
+        ("ended", ended, ended),
+        ("partly-checked", ended, None),
+    ):
         _rate(
             repo,
             thread,
@@ -417,10 +422,12 @@ def test_redecide_never_loosens_a_running_session(pg_engine_at_head, monkeypatch
             chunks=SCORED_CHUNKS,
             versions={"thresholds": "old"},
             last_event_at=last,
+            content_seen_at=seen,
         )
     _redecide(repo, monkeypatch, SensitivityConfig())
     assert repo.get("analyst", "running")["decision"] == "restrict"
     assert repo.get("analyst", "ended")["decision"] == "normal"
+    assert repo.get("analyst", "partly-checked")["decision"] == "restrict"
 
 
 def test_redecide_keeps_and_sets_erase_due_dates(pg_engine_at_head, monkeypatch):

@@ -161,9 +161,7 @@ export function AppDetailsPanel({
     <SidePanel open={row !== null} onOpenChange={(next) => !next && onClose()} title="App details">
       {row && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 22, paddingBottom: 24 }}>
-          <div
-            style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 4 }}
-          >
+          <div className="tw:flex tw:items-center tw:justify-end tw:gap-1">
             {canManage && hosted && (
               <Button type="button" variant="secondary" onClick={() => onShare(row)}>
                 Share
@@ -188,7 +186,7 @@ export function AppDetailsPanel({
             </Button>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <div className="tw:flex tw:items-center tw:gap-3">
             <AppThumb
               name={row.name}
               slug={row.slug}
