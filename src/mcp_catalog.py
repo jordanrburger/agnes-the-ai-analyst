@@ -16,7 +16,8 @@ _VALID_TRANSPORTS = ("http", "sse")
 
 _PLACEHOLDER_RE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
 _PARAM_FIELDS = ("key", "label", "placeholder", "help")
-_FORBIDDEN_VALUE_CHARS = re.compile(r"[/\\?#@\s:]")
+_HOST_VALUE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,62}")
+_PATH_VALUE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 
 
 def normalize_endpoint(url: str | None) -> str:
@@ -100,8 +101,8 @@ def _template_regex(endpoint: str) -> re.Pattern[str]:
         out.append(re.escape(text[pos:]))
         return "".join(out)
 
-    host_pattern = render(authority.lower(), r"[^/.?#@\s:]")
-    path_pattern = render(path.rstrip("/"), r"[^/?#@\s:]")
+    host_pattern = render(authority.lower(), r"[a-z0-9-]")
+    path_pattern = render(path.rstrip("/"), r"[A-Za-z0-9._-]")
     return re.compile(f"{re.escape(scheme)}://{host_pattern}{path_pattern}")
 
 
@@ -111,7 +112,8 @@ def endpoint_matches(entry: dict[str, Any], url: str | None) -> bool:
         return False
     if not entry.get("endpoint_params"):
         return normalize_endpoint(entry["endpoint"]) == norm
-    return _template_regex(entry["endpoint"]).fullmatch(norm) is not None
+    match = _template_regex(entry["endpoint"]).fullmatch(norm)
+    return match is not None and not any(".." in value for value in match.groupdict().values())
 
 
 def fill_endpoint(entry: dict[str, Any], values: dict[str, str]) -> str:
@@ -122,8 +124,9 @@ def fill_endpoint(entry: dict[str, Any], values: dict[str, str]) -> str:
     for param in params:
         key = param["key"]
         value = str(values.get(key) or "").strip()
-        if not value or _FORBIDDEN_VALUE_CHARS.search(value) or (key in host_keys and "." in value):
-            raise ValueError(f"{param['label']} must be a single value without a scheme, slash, ?, #, @ or spaces")
+        rule = _HOST_VALUE_RE if key in host_keys else _PATH_VALUE_RE
+        if not rule.fullmatch(value) or ".." in value:
+            raise ValueError(f"{param['label']} may contain only letters, digits, hyphens and, outside the host, dots or underscores")
         endpoint = endpoint.replace("{" + key + "}", value)
     return endpoint
 

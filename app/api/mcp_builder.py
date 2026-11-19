@@ -312,10 +312,6 @@ def _catalog_patch(entry: Dict[str, Any], draft: Dict[str, Any], message: str) -
     return out
 
 
-def _catalog_url_ok(entry: Dict[str, Any], value: str) -> bool:
-    return endpoint_matches(entry, value)
-
-
 def _catalog_prompt_section(entry: Dict[str, Any], draft: Dict[str, Any]) -> List[str]:
     lines = [
         "",
@@ -360,7 +356,7 @@ def _prompt(
     return "\n".join(lines)
 
 
-def _sanitize_patch(raw: Any, *, draft: Dict[str, Any], entry: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+def _sanitize_patch(raw: Any, *, draft: Dict[str, Any]) -> Dict[str, Any]:
     """The trust boundary. Model output is untrusted input.
 
     Beyond the usual field/enum/length checks, two refusals specific to what
@@ -412,8 +408,7 @@ def _sanitize_patch(raw: Any, *, draft: Dict[str, Any], entry: Optional[Dict[str
         if key == "scope" and value not in SCOPES:
             continue
         if key in ("url", "command") and value and value != (draft.get(key) or "").strip():
-            if not (key == "url" and entry and _catalog_url_ok(entry, value)):
-                continue
+            continue
         if key == "auth_secret_env" and value and not _ENV_NAME_RE.match(value):
             continue
         out[key] = value[:2048]
@@ -524,7 +519,7 @@ async def mcp_builder_turn(payload: McpTurnRequest, user: dict = Depends(require
             # "try again" — see builder_core.turn_failure.
             raise turn_failure(e, label="mcp builder") from e
 
-    patch = {**catalog_patch, **_sanitize_patch(result.get("patch"), draft=seen, entry=entry)}
+    patch = {**catalog_patch, **_sanitize_patch(result.get("patch"), draft=seen)}
     final = merged_draft(draft, patch)
     if "auth_method" in patch:
         final["auth_decided"] = True

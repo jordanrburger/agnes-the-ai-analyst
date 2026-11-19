@@ -455,7 +455,7 @@ describe('connecting a server whose address needs a value from the admin', () =>
     await userEvent.type(screen.getByLabelText('API token', { exact: true }), 'tok')
     await userEvent.type(screen.getByLabelText('Account identifier'), 'a/b')
     await click('Connect')
-    expect(await screen.findByText(/can't contain spaces or slashes/)).toBeInTheDocument()
+    expect(await screen.findByText(/only letters, digits and hyphens/)).toBeInTheDocument()
     expect(client.create).not.toHaveBeenCalled()
   })
 })

@@ -97,6 +97,7 @@ def test_endpoint_matches_templated_entry():
         ("https://api.salesforce.com/platform/mcp/v1/d/a/b/platform/sobject-reads", False),
         ("https://api.salesforce.com/platform/mcp/v1/d//platform/sobject-reads", False),
         ("https://evil.example/platform/mcp/v1/d/acme/platform/sobject-reads", False),
+        ("https://api.salesforce.com/platform/mcp/v1/d/../platform/sobject-reads", False),
     ]:
         assert mcp_catalog.endpoint_matches(_SALESFORCE, url) is matches, url
 
@@ -114,7 +115,7 @@ def test_match_catalog_entry_finds_shipped_templated_entries():
 
 def test_fill_endpoint_rejects_values_that_are_not_one_segment():
     assert mcp_catalog.fill_endpoint(_SALESFORCE, {"mydomain": "acme"}).endswith("/d/acme/platform/sobject-reads")
-    for bad in ("", "a/b", "https://x", "a?b", "a#b", "a@b", "a b"):
+    for bad in ("", "a/b", "https://x", "a?b", "a#b", "a@b", "a b", "..", "a%2fb"):
         with pytest.raises(ValueError):
             mcp_catalog.fill_endpoint(_SALESFORCE, {"mydomain": bad})
     databricks = mcp_catalog.catalog_entry_by_slug("databricks-sql")

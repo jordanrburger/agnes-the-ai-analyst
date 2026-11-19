@@ -90,11 +90,12 @@ export function paramErrors(
   for (const param of endpointParams(entry)) {
     const value = (values[param.key] ?? '').trim()
     if (!value) errors[param.key] = `Enter ${param.label.toLowerCase()}.`
-    else if (/[\s/?#@\\:]/.test(value)) {
-      errors[param.key] = `${param.label} can't contain spaces, slashes or the characters ? # @ :.`
-    } else if (authority.includes(`{${param.key}}`) && value.includes('.')) {
+    else if (authority.includes(`{${param.key}}`) && !/^[A-Za-z0-9][A-Za-z0-9-]*$/.test(value)) {
       errors[param.key] =
-        `Enter ${param.label.toLowerCase()} without dots: only the first part of the address.`
+        `Enter ${param.label.toLowerCase()} using only letters, digits and hyphens: the first part of the address, without dots.`
+    } else if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value) || value.includes('..')) {
+      errors[param.key] =
+        `${param.label} may contain only letters, digits, dots, hyphens and underscores.`
     }
   }
   if (Object.keys(errors).length > 0) return errors
