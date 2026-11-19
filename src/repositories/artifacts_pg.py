@@ -2005,11 +2005,6 @@ class ArtifactsPgRepository:
             return self.rotate_share_id_in(conn, artifact_id)
 
     def rotate_share_id_in(self, conn: Connection, artifact_id: str) -> str:
-        """:meth:`rotate_share_id` in the caller's transaction, under the row
-        lock: a new share id, the next ``share_generation``, the next
-        ``password_epoch`` (unlock cookies of the old link stop verifying) and,
-        once the artifact has link words, new words with the old ones retired
-        for good."""
         share_id = ids.new_id()
         current = (
             conn.execute(
@@ -2034,7 +2029,6 @@ class ArtifactsPgRepository:
         return self._one("link_words = :v", words)
 
     def ensure_link_words_in(self, conn: Connection, artifact_id: str) -> str:
-        """The artifact's active link words, issuing them on first use."""
         current = conn.execute(
             sa.text("SELECT link_words FROM artifacts WHERE id = :id FOR UPDATE"), {"id": artifact_id}
         ).scalar_one()

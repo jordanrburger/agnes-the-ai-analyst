@@ -599,10 +599,11 @@ def _ref_token(ref: str) -> str | None:
     calling the route, but the persisted ARGS keep the URL the model
     passed, so resolving the raw ref found nothing (review on #3017).
     ``None`` for anything that is not a ref at all."""
-    from src.artifacts.refs import ArtifactRefError, parse_artifact_ref
+    from app.artifacts.access import ref_token
+    from src.artifacts.refs import ArtifactRefError
 
     try:
-        return parse_artifact_ref(ref)[1]
+        return ref_token(ref)
     except ArtifactRefError:
         return None
 

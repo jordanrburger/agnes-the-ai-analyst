@@ -8,11 +8,8 @@ CLI (``cli/commands/artifact.py``) and the MCP tools
 looks like. Turning a share id into the API id is a read-gated server call,
 ``GET /api/artifacts/by-share/{share_id}`` (``app/api/artifact_comments.py``).
 
-The four kinds:
+The three kinds:
 
-- ``("words", link_words)`` — a readable link ``https://<main host>/a/<w1>-<w2>-<w3>-<w4>``,
-  resolved by ``GET /api/artifacts/by-code/{words}``; a caller accepts it only
-  when the link's origin is the connected instance (:func:`link_origin`);
 - ``("share", share_id)`` — a reader link ``https://<reader host>/p/<share_id>[/…]``
   (any trailing route, query or ``#`` fragment is ignored);
 - ``("id", id)`` — the main site's ``https://<agnes>/artifacts/<id>`` page;
@@ -79,7 +76,6 @@ def parse_artifact_ref(ref: str) -> tuple[str, str]:
 
 
 def link_origin(ref: str) -> str:
-    """``scheme://host[:port]`` of a link, lower-cased; empty for a bare token."""
     parts = urlsplit((ref or "").strip())
     if not parts.scheme or not parts.netloc:
         return ""

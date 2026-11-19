@@ -15736,8 +15736,6 @@ def register_foundation_tools(
         return token
 
     async def _by_link_words(ref: str, words: str) -> dict:
-        """The artifact behind a readable link (``https://<agnes>/a/<words>``),
-        only when the link belongs to this instance."""
         from app.auth.public_url import shareable_origin
         from src.artifacts.refs import link_origin
 

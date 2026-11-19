@@ -105,12 +105,7 @@ class CoordinationBackend(ABC):
         without writing anything when the key is absent, expired or empty."""
 
     @abstractmethod
-    def bucket_take(self, key: str, *, capacity: int, refill_s: float, ttl_s: int) -> float:
-        """Take one token from the token bucket under ``key`` and return
-        ``0.0``, or take nothing and return the seconds until a token is
-        free. The bucket holds ``capacity`` tokens, gains one every
-        ``refill_s`` seconds and is forgotten (that is, full again) after
-        ``ttl_s`` seconds without a successful take. Atomic per key."""
+    def bucket_take(self, key: str, *, capacity: int, refill_s: float, ttl_s: int) -> float: ...
 
     # -- Leases (leader election, singleton sweeps) --------------------------
 

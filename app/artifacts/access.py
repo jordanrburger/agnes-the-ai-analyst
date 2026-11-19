@@ -444,6 +444,23 @@ def agent_read_level(user: Any, artifact: dict, ref: str) -> str | None:
     return None
 
 
+def ref_token(ref: str) -> str:
+    from src.artifacts.refs import ArtifactRefError, link_origin, parse_artifact_ref
+
+    kind, token = parse_artifact_ref(ref)
+    if kind != "words":
+        return token
+    from app.auth.public_url import shareable_origin
+    from src.repositories import artifacts_repo
+
+    if link_origin(ref) != link_origin(shareable_origin() or ""):
+        raise ArtifactRefError(f"{ref!r} is a readable link of another instance")
+    pub = artifacts_repo().get_by_link_words(token)
+    if pub is None:
+        raise ArtifactRefError(f"{ref!r} is not a readable link of an artifact")
+    return str(pub["share_id"])
+
+
 def sandbox_read_level(user: Any, artifact: dict, ref: str) -> str | None:
     from app.chat.workspace_prompt import sandbox_reader
 

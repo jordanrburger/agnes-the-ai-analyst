@@ -918,8 +918,6 @@ def _anonymous_may_read(artifact: dict) -> bool:
 
 
 def preview_tags(artifact: dict, *, og_url: str | None = None) -> list[tuple[str, str]]:
-    """The link-preview tags of an artifact an anonymous reader may open, or
-    none: the reader host and the readable link (``/a/<words>``) both use it."""
     from app.instance_config import get_instance_name
 
     origin = _host_origin()

@@ -75,7 +75,7 @@ def _resolve_ref(ctx: typer.Context, value: str) -> str:
     if kind == "id":
         return token
     if kind == "words":
-        return str(_by_link_words(value, token).get("id") or token)
+        return str(by_link_words(value, token).get("id") or token)
     resp = api_get(f"{_BASE}/by-share/{token}")
     if resp.status_code == 200:
         return str(resp.json().get("id") or token)
@@ -102,13 +102,11 @@ def _ref_as_given(ctx: typer.Context, value: str) -> str:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(2) from exc
     if kind == "words":
-        return str(_by_link_words(value, token).get("share_id") or token)
+        return str(by_link_words(value, token).get("share_id") or token)
     return token
 
 
-def _by_link_words(value: str, words: str) -> dict[str, Any]:
-    """The artifact behind a readable link (``https://<agnes>/a/<words>``),
-    only when the link belongs to the instance this CLI is connected to."""
+def by_link_words(value: str, words: str) -> dict[str, Any]:
     from cli.config import get_server_url
     from src.artifacts.refs import link_origin
 
@@ -234,7 +232,6 @@ def _echo_links(row: dict) -> None:
 
 
 def _share_link_fields(artifact_id: str) -> dict[str, Any]:
-    """``share_url`` / ``share_markdown`` (and the reader ``url``) of an artifact, for the sharing output."""
     resp = api_get(f"{_BASE}/{artifact_id}")
     row = resp.json() if resp.status_code == 200 else None
     if not isinstance(row, dict):

@@ -1,10 +1,3 @@
-"""The slowdown in front of readable artifact links (S4): guessing link words
-costs time per client address and per account, a lookup that cannot get a
-token in time is refused, and a backend that cannot answer refuses too.
-
-The clock and the sleep are the module's own seams, driven by a fake clock
-here, so the outcome is counted, never timed."""
-
 from __future__ import annotations
 
 import asyncio

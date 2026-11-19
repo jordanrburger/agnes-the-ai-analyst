@@ -165,12 +165,19 @@ async def resolve_link_words(
     return await run_in_threadpool(_resolve_link_words, words, user, svc)
 
 
+def _link_words_level(user: Any, pub: dict) -> str | None:
+    level = access.effective_level(user, pub)
+    if level is not None or pub.get("head_version") is None:
+        return level
+    return access.agent_read_level(user, pub, str(pub["share_id"]))
+
+
 def _resolve_link_words(words: str, user: Any, svc: Any) -> dict:
     from src.artifacts.link_words import normalize
 
     canonical = normalize(words)
     pub = svc.repo.get_by_link_words(canonical) if canonical else None
-    readable = pub is not None and pub.get("status") != "trashed" and access.effective_level(user, pub) is not None
+    readable = pub is not None and pub.get("status") != "trashed" and _link_words_level(user, pub) is not None
     log_safe(
         user_id=human_id(user),
         action="artifact.read",

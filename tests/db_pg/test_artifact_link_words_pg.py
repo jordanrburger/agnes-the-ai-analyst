@@ -1,11 +1,3 @@
-"""Readable artifact links (``/a/<words>``) — real Postgres, real routes.
-
-A public, unauthenticated endpoint whose words are the key of a public link,
-so these pin its security properties: who is sent where, what an anonymous
-preview may reveal, that every miss looks the same, and that issued words are
-retired on rotation and never issued again (ART-9).
-"""
-
 from __future__ import annotations
 
 import pytest
@@ -328,3 +320,24 @@ def test_by_code_resolves_only_for_a_reader_including_a_scoped_agent(state_backe
         overrides.pop(get_current_user, None)
     assert scoped.status_code == 200, scoped.text
     assert scoped.json()["id"] == row["id"]
+
+
+@pytest.mark.pg_only
+def test_by_code_lets_a_public_link_holder_through_under_the_reader_rules(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    holder = _other_token()
+    row = _create(seeded_app_both, visibility="public")
+    words = _words(row)
+
+    found = c.get(f"/api/artifacts/by-code/{words}", headers=holder)
+    assert found.status_code == 200, found.text
+    share_id = found.json()["share_id"]
+    assert share_id == row["share_id"]
+    assert c.get(f"/api/artifacts/{share_id}/content", headers=holder).status_code == 200
+
+    locked = c.put(
+        f"/api/artifacts/{row['id']}/visibility", json={"visibility": "public", "password": "hunter22"}, headers=tok
+    )
+    assert locked.status_code == 200, locked.text
+    assert c.get(f"/api/artifacts/by-code/{words}", headers=holder).status_code == 404

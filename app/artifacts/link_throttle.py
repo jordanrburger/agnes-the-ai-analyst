@@ -1,18 +1,3 @@
-"""The slowdown shared by ``GET /a/{words}`` and ``GET /api/artifacts/by-code/{words}``.
-
-A token bucket of ``burst`` opens refilled by one every ``refill_seconds``,
-kept for the signed-in account and for the client address
-(``trusted_client_ip``); a request needs a token from both, and a miss costs
-one like a hit. With a bucket empty the request waits for the next token, at
-most ``max_wait_seconds``, with one waiting request per key and
-``max_waiters`` in this process; anything else is refused. The limits are the
-``artifacts.readable_link`` group of instance.yaml, read on every call. The
-buckets live on the coordination backend, the same storage selection the auth
-limiter uses (process memory, or Redis where configured), and honour its
-``enabled`` switch. A backend that cannot answer refuses the request: an
-unanswered bucket is never a token.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -52,7 +37,6 @@ def _positive(raw: Any, default: int) -> int:
 
 
 def limits() -> dict[str, int]:
-    """``artifacts.readable_link`` from instance.yaml, each a positive integer or its default."""
     from app.instance_config import get_value
 
     return {
@@ -117,7 +101,6 @@ async def _take(key: str, deadline: float, config: dict[str, int]) -> bool:
 
 
 async def admit(request: Request, user: Any) -> bool:
-    """Whether this lookup may run now; it may have waited for a token first."""
     from app.auth.rate_limit import limiter
 
     if not limiter.enabled:
