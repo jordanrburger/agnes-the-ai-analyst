@@ -814,12 +814,12 @@ export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext })
         {(app || row.url) && !trashed && (
           <>
             <DropdownMenu.Item
-              onSelect={() => ctx.onCopyLink(app ? { ...row, url: app.url } : row)}
+              onSelect={() => ctx.onCopyLink(app ? { ...row, url: app.url, share_url: null } : row)}
             >
               Copy link
             </DropdownMenu.Item>
             <DropdownMenu.Item
-              onSelect={() => ctx.onCopyLink(app ? { ...row, url: app.url } : row, true)}
+              onSelect={() => ctx.onCopyLink(app ? { ...row, url: app.url, share_url: null } : row, true)}
             >
               Copy address only
             </DropdownMenu.Item>
