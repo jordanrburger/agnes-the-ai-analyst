@@ -255,7 +255,7 @@ def _apply(row: dict, target: str, expected_size: str, expected_criticality: int
         release_op_lease(row["slug"], holder)
 
 
-def _rollback_unverified(row: dict, previous: str) -> bool | None:
+def _rollback_unverified(row: dict, previous: str, expected_size: str) -> bool | None:
     from app.api.data_apps import release_op_lease, try_acquire_op_lease
     from src.repositories import data_apps_repo
 
@@ -265,6 +265,8 @@ def _rollback_unverified(row: dict, previous: str) -> bool | None:
     try:
         repo = data_apps_repo()
         fresh = repo.get_by_slug(row["slug"]) or row
+        if sizes.resolve(fresh)[0] != expected_size:
+            return None
         return _restore(repo, fresh, previous)
     finally:
         release_op_lease(row["slug"], holder)
@@ -299,7 +301,7 @@ def _verify_unverified_resize(
     if _is_serving(status):
         decisions.add(**record, reason=_REASON_VERIFIED)
         return True, None
-    reverted = _rollback_unverified(row, from_size)
+    reverted = _rollback_unverified(row, from_size, to_size)
     if reverted is None:
         return False, None
     reason = "app_not_serving" if reverted else "rollback_failed"

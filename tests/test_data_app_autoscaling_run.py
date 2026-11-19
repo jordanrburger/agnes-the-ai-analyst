@@ -419,7 +419,7 @@ class StatusRunner:
 def test_a_later_pass_puts_the_old_size_back_when_the_app_does_not_answer(monkeypatch):
     decisions = FakeDecisions()
     reverted = []
-    monkeypatch.setattr(run, "_rollback_unverified", lambda row, previous: reverted.append(previous) or True)
+    monkeypatch.setattr(run, "_rollback_unverified", lambda row, previous, expected: reverted.append(previous) or True)
     row = {"id": "a", "slug": "x", "name": "X", "size": "small", "state": "running"}
     verified, item = run._verify_unverified_resize(
         row, StatusRunner({"container": "stopped"}), decisions, "r", run.MODE_AUTO, _unverified_history()
