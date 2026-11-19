@@ -60,13 +60,7 @@ import { resolveBlanks } from './placeholders'
 import { messageText, segmentsOf } from './segments'
 import { StepRun } from './StepRun'
 import { TimedOutApprovalCard } from './TimedOutApprovalCard'
-import { TimedOutQuestionCard } from './TimedOutQuestionCard'
-import {
-  ASK_AGAIN_WAITS,
-  expiredQuestionsFromHistory,
-  timedOutFromHistory,
-  timedOutTitle,
-} from './timedOutApproval'
+import { ASK_AGAIN_WAITS, timedOutFromHistory, timedOutTitle } from './timedOutApproval'
 import { stripTrailerFences } from './trailerFences'
 
 const COLLAPSE_AFTER_PX = 2500
@@ -188,10 +182,6 @@ export const AssistantMessage = ({
   const askAgain = decisionHandlers.askAgain === true
   const timedOut =
     askAgain && !live ? timedOutFromHistory(message.parts, decisions, decisionHandlers.brand) : []
-  const expired =
-    live || message.stopRequested || asked
-      ? []
-      : expiredQuestionsFromHistory(message.parts, decisions)
   const actions = suggest ? nextActionsOf(messageText(message.parts)) : []
   const chipFiles =
     fileChips && !live ? chipFilesOf(message.files, fileChips.delivered[message.id]) : []
@@ -321,17 +311,6 @@ export const AssistantMessage = ({
                     disabledReason={suggest?.disabled ? suggest.disabledReason : ASK_AGAIN_WAITS}
                   />
                 )
-              if (card?.kind === 'question' && card.decision === 'timeout')
-                return (
-                  <TimedOutQuestionCard
-                    key={segment.key}
-                    brand={decisionHandlers.brand}
-                    questions={card.questions.map((q) => q.question)}
-                    onSend={suggest?.onSend}
-                    disabled={suggest?.disabled || live}
-                    disabledReason={suggest?.disabled ? suggest.disabledReason : ASK_AGAIN_WAITS}
-                  />
-                )
               return card && card.decision !== null ? (
                 <DecisionView key={segment.key} card={card} handlers={decisionHandlers} />
               ) : null
@@ -403,16 +382,6 @@ export const AssistantMessage = ({
             <TimedOutApprovalCard
               key={approval.key}
               title={approval.title}
-              onSend={suggest?.onSend}
-              disabled={suggest?.disabled}
-              disabledReason={suggest?.disabledReason}
-            />
-          ))}
-          {expired.map((question) => (
-            <TimedOutQuestionCard
-              key={question.key}
-              brand={decisionHandlers.brand}
-              questions={question.questions}
               onSend={suggest?.onSend}
               disabled={suggest?.disabled}
               disabledReason={suggest?.disabledReason}

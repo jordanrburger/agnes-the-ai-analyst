@@ -1341,8 +1341,11 @@ async def chat(request: Request, authorization: str | None = Header(default=None
                     reason = _reasons.get(chat_id, {}).pop(event["toolCallId"], "")
                     yield _record(_tool_error(event["toolCallId"], reason or "denied by the operator"))
                     if reason and event["toolCallId"] in questions:
-                        yield _record(_text("\n\nI'll wait for your answer before I go on."))
-                    elif reason:
+                        await _stopped_within(stop, 30)
+                        yield _record(_INTERRUPTED)
+                        yield _record({"type": "finish", "finishReason": "stop"})
+                        return
+                    if reason:
                         yield _record(_text(f"\n\nThe engine heard: {reason}"))
                     yield _record({"type": "finish"})
                     return

@@ -166,7 +166,7 @@ describe('Copy message', () => {
       </TooltipProvider>,
     )
 
-  it('says Message copied only once the copy succeeded', async () => {
+  it('says Answer copied only once the copy succeeded', async () => {
     const user = userEvent.setup()
     vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
     renderCopy()

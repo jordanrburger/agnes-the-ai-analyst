@@ -36,6 +36,7 @@ function dismissShownErrors(): void {
 }
 
 const clearances = new Set<() => void>()
+const BOTTOM_SLACK = 48
 
 function show(text: string, kind: ToastKind = '', options: ToastOptions = {}): Dismiss {
   const { action, timeout, id, description, onClose } = options
@@ -113,8 +114,10 @@ export function useToastClearance(ref: RefObject<HTMLElement | null>) {
     if (!element) return
     const html = document.documentElement
     const place = () => {
-      const top = element.getBoundingClientRect().top
-      html.style.setProperty('--toast-clearance', `${Math.max(0, window.innerHeight - top)}px`)
+      const { top, bottom } = element.getBoundingClientRect()
+      const docked = top > 0 && bottom >= window.innerHeight - BOTTOM_SLACK
+      const clearance = docked ? Math.min(window.innerHeight - top, window.innerHeight / 2) : 0
+      html.style.setProperty('--toast-clearance', `${Math.max(0, clearance)}px`)
     }
     place()
     html.setAttribute('data-toast-clearance', '')

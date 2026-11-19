@@ -14266,7 +14266,8 @@ class ChatManager:
         self, live: LiveSession, *, interrupted_reason: str | None = None, **message: Any
     ) -> bool:
         stored = await self._store_assistant(live, interrupted_reason=interrupted_reason, **message)
-        if stored and not interrupted_reason:
+        answered = interrupted_reason == TURN_FAILED_REASON and bool(str(message.get("content") or "").strip())
+        if stored and (not interrupted_reason or answered):
             await self._note_away_reply(live)
         return stored
 

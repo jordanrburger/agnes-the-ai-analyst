@@ -130,7 +130,7 @@ export const AnswerFooter = ({
           id: 'copy',
           label: 'Copy answer',
           icon: <Copy />,
-          onSelect: () => void copyToClipboard(plain, { copied: 'Message copied' }),
+          onSelect: () => void copyToClipboard(plain, { copied: 'Answer copied' }),
         },
       ]
     : []

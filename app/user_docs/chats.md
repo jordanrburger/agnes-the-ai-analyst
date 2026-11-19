@@ -227,8 +227,8 @@ one card. Pick an option for each, or several where the question allows it,
 or type your own answer. If you skip one question and answer the others,
 {{ brand }} is told which one you skipped. If you skip the questions, {{ brand }}
 carries on with its best judgment. If nobody answers for a long time, it stops and waits
-for your reply: the chat says you didn't answer in time, and **Ask me again** brings the
-questions back. Answers you already picked in a card with several questions stay picked
+for your reply: the chat says you didn't answer in time. Reply with your answer, or type
+"continue", and it picks up from there. Answers you already picked in a card with several questions stay picked
 if you leave the chat and come back before sending.
 
 ### When {{ brand }} asks for permission

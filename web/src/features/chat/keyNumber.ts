@@ -2,18 +2,28 @@ import { formatMoney, formatNumber } from '../../patterns/numberFormat'
 
 const CURRENCIES: ReadonlySet<string> = new Set([
   'aud',
+  'brl',
   'cad',
   'chf',
+  'cny',
   'czk',
   'dkk',
   'eur',
   'gbp',
+  'hkd',
   'huf',
+  'inr',
   'jpy',
+  'krw',
+  'mxn',
   'nok',
+  'nzd',
   'pln',
+  'ron',
   'sek',
+  'sgd',
   'usd',
+  'zar',
 ])
 
 const COMPACT_FROM = 1_000_000
