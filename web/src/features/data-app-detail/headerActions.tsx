@@ -38,6 +38,7 @@ export function useDataAppHeaderActions(
   canDiscuss: boolean,
   trashEnabled = false,
   shareLink = false,
+  inAgnesView = false,
 ): DataAppHeaderActions | undefined {
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const queryClient = useQueryClient()
@@ -138,10 +139,15 @@ export function useDataAppHeaderActions(
       ? { label: 'Discuss in Agnes', href: `/chat?data_app=${encodeURIComponent(app.slug)}` }
       : null
 
+  const viewItems: OverflowMenuItem[] =
+    inAgnesView && app.kind === 'hosted' && !app.is_draft && canOpenApp(app)
+      ? [{ label: 'Open in Agnes', href: `/apps/view/${encodeURIComponent(app.slug)}` }]
+      : []
+
   if (!canManage)
     return lookNext
-      ? { primaryAction: openButton('primary'), menu: [copyLinkItem], dialog: null }
-      : { secondaryAction, menu: [copyLinkItem], dialog: null }
+      ? { primaryAction: openButton('primary'), menu: [...viewItems, copyLinkItem], dialog: null }
+      : { secondaryAction, menu: [...viewItems, copyLinkItem], dialog: null }
 
   const canOwn = app.my_role === undefined || app.my_role === 'owner' || app.my_role === 'admin'
   const permanentDialog = (
@@ -285,6 +291,7 @@ export function useDataAppHeaderActions(
     secondaryAction,
     openShare,
     menu: [
+      ...viewItems,
       ...(discussItem ? [discussItem] : []),
       shareItem,
       copyLinkItem,

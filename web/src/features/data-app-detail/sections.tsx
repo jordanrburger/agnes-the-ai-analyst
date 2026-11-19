@@ -67,6 +67,7 @@ import { LabelsSection } from './LabelsSection'
 import { useFilesQuery } from './useFilesQuery'
 import { QueryCostSection } from './queryCost'
 import { UsageSection } from './usage'
+import { AgentAccessBlock } from './AgentAccess'
 import { GRANTS_WORDS, IDENTITY_COPY, OWNER_SHARED_WARNING, identityKind } from './identityCopy'
 import { collaboratorLabel, useCollaborators } from './collaborators'
 import {
@@ -325,7 +326,16 @@ function IdentitySection({
           : identityNoteOwner(app.owner_email)}
     </p>
   )
-  if (!canEdit || (app.service_account && !isAdmin)) return note
+  const agentAccess = canEdit && !app.is_draft && (
+    <AgentAccessBlock api={api} slug={app.slug} />
+  )
+  if (!canEdit || (app.service_account && !isAdmin))
+    return (
+      <>
+        {note}
+        {agentAccess}
+      </>
+    )
   return (
     <>
       {note}
@@ -344,6 +354,7 @@ function IdentitySection({
           </p>
         }
       />
+      {agentAccess}
     </>
   )
 }
@@ -460,6 +471,7 @@ function IdentityForm({
           id: 'identity',
           title: 'Data identity',
           disableSubmitUntilDirty: true,
+          inlineSubmit: true,
           intro,
           fields: [
             {

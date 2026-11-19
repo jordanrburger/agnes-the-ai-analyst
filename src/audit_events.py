@@ -3548,6 +3548,25 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "Rows were appended to a hosted data app's own table. Params carry row/byte counts only, never row content.",
     ),
+    "data_app.agent_view_read": AuditEvent(
+        "data_app.agent_view_read",
+        "read",
+        "A declared view of a hosted data app was read through the agent view surface. Params carry the view "
+        "name, the agent id when an agent asked, the identity it ran as, the data identity, the surface and the "
+        "row count, never the rows or the SQL.",
+    ),
+    "data_app.agent_access_set": AuditEvent(
+        "data_app.agent_access_set",
+        "mutation",
+        "The owner or an admin turned agent access on or off for a hosted data app. Params carry the new value "
+        "and the resulting status.",
+    ),
+    "data_app.agent_access_synced": AuditEvent(
+        "data_app.agent_access_synced",
+        "mutation",
+        "A hosted data app's description for agents was re-read from its deployed version. Params carry the "
+        "resulting status and the counts of problems, views, metrics and charts, never the text.",
+    ),
     "data_app.table_delete": AuditEvent(
         "data_app.table_delete",
         "mutation",

@@ -760,6 +760,18 @@ _Avoid_: Bin, recycle bin, archive, soft delete
 A table an App declares and fills with the rows it collects, such as a form's responses. Listed in the Library as its own kind beside Data packages and queryable by its catalog name once its catalog view refresh finishes, a few moments after it is declared or changed; only the App's owner, its Collaborators and Admins can see or query it, and sharing the App does not share it. Not a table of a Data package, and not something you add to or remove from your agents.
 _Avoid_: Data app table, app database, form table
 
+**View** (of an App):
+A read-only, named question an App declares in its deployed `agnes-config/views.json`, with optional typed parameters, a row limit and either one SELECT statement or a table. An agent reads an App through its Views and sees only what the App would show whoever the agent acts as, narrowed by the agent's own scope. Not a database view, and not the App's own page.
+_Avoid_: Query (alone), report, endpoint, saved query
+
+**Agent access** (of an App):
+The App owner's or an Admin's choice, off by default, to let agents read the App through its Views. It is ready only when the App's description is valid and synced; until then agents are refused with a plain reason. Not a grant on the App and not the App's sharing.
+_Avoid_: Agent permission, agent sharing, API access
+
+**App description** (for agents):
+What an App's owner writes in `agnes-config/views.json` so agents know how to read it: what the App is for, its metrics (with units and thresholds), what its charts show and the Views, and which tab of the App shows each of them. It states facts about the App, not the rules an agent applies. Not the App's description shown in the Library.
+_Avoid_: Manifest, agent prompt, metadata
+
 **Job** (of an App):
 A command an App's deployed `agnes-config/jobs.json` declares, with a schedule (an interval of at least 5 minutes, daily times, a cron expression, or by hand only) and a time limit. Each time it runs, Agnes starts a one-off container from the App's deployed code with the App's secrets, tokens made for that run only and the App's network limits. A Job of a Service app works with that account's grants; a Job of any other App runs as the App's owner. One run of a Job runs at a time. The Jobs come with the code: a deploy or a rollback replaces them with those of the version it deploys. Not a background job of the server (one unit of work in the job queue) and not an agent's scheduled run.
 _Avoid_: Cron job, task, scheduled task, worker job, background job

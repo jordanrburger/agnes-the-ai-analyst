@@ -306,6 +306,7 @@ __all__ = [
     "data_app_collaborators_repo",
     "data_app_files_repo",
     "data_app_tables_repo",
+    "data_app_agent_access_repo",
     # Artifacts (port of the KBC Artifact Hub, issue #2502) — Postgres-only
     "artifacts_repo",
     "artifact_pages_repo",
@@ -1238,6 +1239,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "data_app_collaborators": {
         PG: ("src.repositories.data_app_collaborators_pg", "DataAppCollaboratorsPgRepository"),
+    },
+    "data_app_agent_access": {
+        PG: ("src.repositories.data_app_agent_access_pg", "DataAppAgentAccessPgRepository"),
     },
     # Artifacts — the artifact row, its versions, above-read grants,
     # quota counters and the blob-deletion outbox
@@ -2460,6 +2464,10 @@ def data_app_usage_repo() -> Any:
 
 def data_app_collaborators_repo() -> Any:
     return _build("data_app_collaborators")
+
+
+def data_app_agent_access_repo() -> Any:
+    return _build("data_app_agent_access")
 
 
 # Artifacts (port of the KBC Artifact Hub, issue #2502) — POSTGRES-ONLY.

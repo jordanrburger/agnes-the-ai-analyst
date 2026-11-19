@@ -110,3 +110,67 @@ export interface BroadShareConfirmation {
   error: 'broad_share_needs_confirmation' | 'recipient_missing_package_grant'
   hint: string
 }
+
+export type AgentAccessStatus = 'off' | 'needs_description' | 'needs_sync' | 'ready'
+
+export interface AgentAccessProblem {
+  code: string
+  detail?: Record<string, unknown>
+}
+
+export interface AgentAccessParameter {
+  name: string
+  type: string
+  required: boolean
+  default?: string | number | null
+}
+
+export interface AgentAccessView {
+  name: string
+  description?: string | null
+  parameters: AgentAccessParameter[]
+  row_limit: number
+  source: string
+  tab?: string | null
+}
+
+export interface AgentAccessMetric {
+  name: string
+  label: string
+  description?: string | null
+  unit?: string | null
+  view?: string | null
+  thresholds?: { warning?: number | null; critical?: number | null } | null
+  direction?: string | null
+  tab?: string | null
+}
+
+export interface AgentAccessChart {
+  name: string
+  title: string
+  description?: string | null
+  metric?: string | null
+  goal?: string | null
+  tab?: string | null
+}
+
+export interface AgentAccessTab {
+  id: string
+  label: string
+  path: string
+  description?: string | null
+}
+
+export interface AgentAccess {
+  enabled: boolean
+  status: AgentAccessStatus
+  problems: AgentAccessProblem[]
+  synced_at: string | null
+  about: string | null
+  metrics: AgentAccessMetric[]
+  charts: AgentAccessChart[]
+  views: AgentAccessView[]
+  tabs: AgentAccessTab[]
+}
+
+export type AgentAccessSync = Partial<AgentAccess>

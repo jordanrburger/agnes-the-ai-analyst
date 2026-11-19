@@ -823,6 +823,9 @@ POSTURE: dict[str, str] = {
     "DELETE /api/data-apps/{slug}/tables/{table}": "data_app.table_delete",
     "POST /api/data-apps/{slug}/tables/{table}/rows": "data_app.table_rows_append",
     "PUT /api/data-apps/{slug}/tables/{table}": "data_app.table_declare",
+    "POST /api/data-apps/{slug}/views/{view}/read": "data_app.agent_view_read",
+    "PUT /api/data-apps/{slug}/agent-access": "data_app.agent_access_set",
+    "POST /api/data-apps/{slug}/agent-access/sync": "data_app.agent_access_synced",
     "PUT /api/data-apps/{slug}/files/{path:path}": "data_app.file_put",
     "DELETE /api/data-apps/{slug}/files/{path:path}": "data_app.file_delete",
     "POST /api/data-apps/{slug}/deployments/{deployment_id}/rollback": "data_app.rollback",
@@ -2236,6 +2239,8 @@ READ_POSTURE: dict[str, str] = {
     # content ever comes back from either GET.
     "GET /api/data-apps/{slug}/tables": "exempt:ui_support",
     "GET /api/data-apps/{slug}/tables/{table}": "exempt:ui_support",
+    "GET /api/data-apps/{slug}/views": "exempt:ui_support",
+    "GET /api/data-apps/{slug}/agent-access": "exempt:ui_support",
     "GET /api/data-apps/{slug}/files": "exempt:ui_support",
     "GET /api/data-apps/{slug}/deployments": "exempt:ui_support",
     "GET /api/data-apps/{slug}/alerts": "data_app.alerts_read",
@@ -3678,6 +3683,9 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "data_app_logs": "data_app.logs_read",
     "data_app_usage": "data_app.usage_read",
     "data_app_query_cost": "data_app.query_cost_read",
+    "data_app_views_list": "exempt:ui_support",
+    "data_app_agent_info": "exempt:ui_support",
+    "data_app_view_read": "data_app.agent_view_read",
     "data_app_set_description": "data_app.set_description",
     # Catalogue an externally hosted app as a grantable linked row (#2345) —
     # the same REST route as `data_app_create`, different domain effect and so

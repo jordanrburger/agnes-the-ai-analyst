@@ -25,6 +25,8 @@ import type {
   DataAppTable,
   DataAppQueryCost,
   DataAppUsage,
+  AgentAccess,
+  AgentAccessSync,
   QueryCostPeriod,
 } from './types'
 import { sessionFetch } from '../../api/sessionExpiry'
@@ -62,6 +64,19 @@ async function putRawFile(slug: string, path: string, file: File): Promise<DataA
       rawDetail(body),
     )
   return body as DataAppFilePutResult
+}
+
+export function agentViewsSwitchedOff(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    error.status === 404 &&
+    (error.detail === 'agent_data_app_access_disabled' ||
+      error.message === 'agent_data_app_access_disabled')
+  )
+}
+
+export function agentAccessNeedsPostgres(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 501
 }
 
 export function filesUnavailableReason(error: unknown): string | null {
@@ -243,6 +258,29 @@ export function dataAppDetailApi(api: ApiClient) {
           params: { path: { slug } },
         }) as unknown as Promise<{
           data?: { tables: DataAppTable[] }
+          error?: unknown
+          response: Response
+        }>,
+      ),
+    agentAccess: (slug: string): Promise<AgentAccess> =>
+      unwrap(
+        api.GET('/api/data-apps/{slug}/agent-access', {
+          params: { path: { slug } },
+        } as never) as unknown as Promise<{ data?: AgentAccess; error?: unknown; response: Response }>,
+      ),
+    setAgentAccess: (slug: string, enabled: boolean): Promise<AgentAccess> =>
+      unwrap(
+        api.PUT('/api/data-apps/{slug}/agent-access', {
+          params: { path: { slug } },
+          body: { enabled },
+        } as never) as unknown as Promise<{ data?: AgentAccess; error?: unknown; response: Response }>,
+      ),
+    syncAgentAccess: (slug: string): Promise<AgentAccessSync> =>
+      unwrap(
+        api.POST('/api/data-apps/{slug}/agent-access/sync', {
+          params: { path: { slug } },
+        } as never) as unknown as Promise<{
+          data?: AgentAccessSync
           error?: unknown
           response: Response
         }>,

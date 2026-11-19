@@ -1,0 +1,703 @@
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.auth.jwt import create_access_token
+from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal
+from src.data_apps import views, views_service
+from src.data_apps.views import ViewsError, bind_parameters, parse_views_file
+
+
+def _file(**view) -> str:
+    base = {"name": "orders", "sql": "SELECT 1 AS n"}
+    base.update(view)
+    return json.dumps({"views": [base]})
+
+
+def _code(raw: str) -> str:
+    with pytest.raises(ViewsError) as exc:
+        parse_views_file(raw)
+    return exc.value.code
+
+
+_TABBED = {
+    "views": [{"name": "v", "table": "t", "tab": "main"}],
+    "tabs": [{"id": "main", "label": "Main", "path": "/", "description": "Spend"}],
+    "metrics": [{"name": "m", "label": "M", "tab": "main"}],
+    "charts": [{"name": "c", "title": "C", "tab": "main"}],
+}
+
+
+class TestTabLinks:
+    def test_links_are_parsed_and_public(self):
+        decl = parse_views_file(json.dumps(_TABBED))
+        assert decl.tabs[0].public() == {"id": "main", "label": "Main", "path": "/", "description": "Spend"}
+        assert decl.metrics[0].public()["tab"] == "main"
+        assert decl.charts[0].public()["tab"] == "main"
+        assert decl.views[0].public()["tab"] == "main"
+
+    @pytest.mark.parametrize(
+        ("kind", "code"),
+        [("views", "view_tab_unknown"), ("metrics", "metric_tab_unknown"), ("charts", "chart_tab_unknown")],
+    )
+    def test_unknown_tab_is_rejected(self, kind, code):
+        data = json.loads(json.dumps(_TABBED))
+        data[kind][0]["tab"] = "nope"
+        with pytest.raises(ViewsError) as exc:
+            parse_views_file(json.dumps(data))
+        assert exc.value.code == code
+        assert exc.value.detail["tab"] == "nope"
+
+    def test_old_manifest_keeps_its_shape(self):
+        decl = parse_views_file(
+            json.dumps(
+                {
+                    "views": [{"name": "v", "table": "t"}],
+                    "tabs": [{"id": "x", "label": "X", "path": "/x"}],
+                    "metrics": [{"name": "m", "label": "M"}],
+                    "charts": [{"name": "c", "title": "C"}],
+                }
+            )
+        )
+        assert decl.tabs[0].public() == {"id": "x", "label": "X", "path": "/x"}
+        assert "tab" not in decl.metrics[0].public()
+        assert "tab" not in decl.charts[0].public()
+        assert "tab" not in decl.views[0].public()
+
+
+class TestDeclaration:
+    def test_valid_file_with_tabs(self):
+        decl = parse_views_file(
+            json.dumps(
+                {
+                    "views": [
+                        {
+                            "name": "by-region",
+                            "description": "d",
+                            "parameters": [{"name": "region", "type": "string", "required": True}],
+                            "sql": "SELECT * FROM orders WHERE region = :region",
+                        },
+                        {"name": "all", "table": "orders", "row_limit": 99999},
+                    ],
+                    "tabs": [{"id": "orders", "label": "Orders", "path": "/orders"}],
+                }
+            )
+        )
+        assert [v.name for v in decl.views] == ["by-region", "all"]
+        assert decl.get("all").row_limit == views.HARD_MAX_ROW_LIMIT
+        assert decl.get("all").sql == 'SELECT * FROM "orders"'
+        assert decl.tabs[0].public() == {"id": "orders", "label": "Orders", "path": "/orders"}
+
+    @pytest.mark.parametrize(
+        ("raw", "code"),
+        [
+            ("not json", "views_file_invalid_json"),
+            ("[]", "views_file_invalid_shape"),
+            (_file(name="Bad Name"), "view_name_invalid"),
+            (_file(sql="DELETE FROM t"), "view_sql_not_a_select"),
+            (_file(sql="SELECT 1; SELECT 2"), "view_sql_not_a_select"),
+            (_file(sql="SELECT * FROM t WHERE a = ?"), "view_sql_placeholder_unsupported"),
+            (_file(sql="SELECT * FROM t WHERE a = :x"), "view_sql_undeclared_parameter"),
+            (_file(parameters=[{"name": "x"}]), "view_parameter_unused"),
+            (_file(table="t"), "view_source_invalid"),
+            (_file(sql=None, table="t", parameters=[{"name": "x"}]), "view_table_with_parameters"),
+            (_file(row_limit=0), "view_row_limit_invalid"),
+            (_file(parameters=[{"name": "x", "type": "blob"}]), "view_parameter_invalid"),
+        ],
+    )
+    def test_invalid(self, raw, code):
+        assert _code(raw) == code
+
+    def test_duplicate_names_and_bad_tab_path(self):
+        two = {"views": [{"name": "a", "sql": "SELECT 1"}, {"name": "a", "sql": "SELECT 2"}]}
+        assert _code(json.dumps(two)) == "view_name_duplicate"
+        tab = {"views": [], "tabs": [{"id": "t", "label": "T", "path": "//evil.example"}]}
+        assert _code(json.dumps(tab)) == "tab_invalid"
+
+
+class TestBinding:
+    def _view(self):
+        return parse_views_file(
+            _file(
+                sql="SELECT * FROM t WHERE name = :name AND n > :n AND d >= :d",
+                parameters=[
+                    {"name": "name", "type": "string", "required": True},
+                    {"name": "n", "type": "number", "default": 3},
+                    {"name": "d", "type": "date", "required": True},
+                ],
+            )
+        ).views[0]
+
+    def test_values_are_bound_as_literals_not_text(self):
+        evil = "x' OR '1'='1"
+        sql = bind_parameters(self._view(), {"name": evil, "d": "2026-01-02"})
+        assert "'x'' OR ''1''=''1'" in sql
+        assert "CAST('2026-01-02' AS DATE)" in sql
+        assert "n > 3" in sql
+
+    def test_negative_number(self):
+        sql = bind_parameters(self._view(), {"name": "a", "n": "-2.5", "d": "2026-01-02"})
+        assert "n > -2.5" in sql
+
+    @pytest.mark.parametrize(
+        ("values", "code"),
+        [
+            ({"d": "2026-01-02"}, "missing_parameter"),
+            ({"name": "a", "d": "2026-01-02", "extra": 1}, "unknown_parameter"),
+            ({"name": "a", "d": "02/01/2026"}, "invalid_parameter"),
+            ({"name": "a", "d": "2026-01-02", "n": "1; DROP TABLE t"}, "invalid_parameter"),
+            ({"name": 5, "d": "2026-01-02"}, "invalid_parameter"),
+        ],
+    )
+    def test_refused(self, values, code):
+        with pytest.raises(ViewsError) as exc:
+            bind_parameters(self._view(), values)
+        assert exc.value.code == code
+
+
+ROW = {"id": "app1", "slug": "demo", "owner_user_id": "owner", "data_identity": "owner"}
+
+
+@pytest.fixture
+def identity_env(monkeypatch):
+    users = {
+        "owner": {"id": "owner", "email": "owner@test.com", "active": True},
+        "alice": {"id": "alice", "email": "alice@test.com", "active": True},
+        "svc": {"id": "svc", "email": "svc@svc.local", "active": True},
+    }
+    monkeypatch.setattr(views_service, "_active_user", lambda uid: users[uid])
+    monkeypatch.setattr("src.repositories.use_pg", lambda: True)
+    reach = {"owner": {"table": frozenset({"a", "b"})}, "svc": {"table": frozenset({"c"})}}
+
+    def fake_intersection(owner_id, viewer_id, conn=None):
+        if owner_id == viewer_id:
+            return dict(reach.get(owner_id, {}))
+        return {"table": frozenset({"a"})}
+
+    monkeypatch.setattr("src.grant_intersection.compute_viewer_intersection", fake_intersection)
+    return users
+
+
+def _agent(caller="alice", scope=None):
+    return AgentPrincipal(
+        session_id="s1",
+        agent_id="ag1",
+        owner_user_id="owner",
+        owner_email="owner@test.com",
+        intersection=scope if scope is not None else {"table": frozenset({"a", "c"})},
+        caller_user_id=caller,
+        caller_email=f"{caller}@test.com",
+    )
+
+
+class TestActingIdentity:
+    def test_person_on_owner_mode_app_reads_as_owner(self, identity_env):
+        who = views_service.resolve_acting_identity(ROW, {"id": "alice"})
+        assert (who.kind, who.label) == ("owner", "owner@test.com")
+        assert who.runner == identity_env["owner"]
+
+    def test_viewer_mode_person_is_owner_and_person(self, identity_env):
+        who = views_service.resolve_acting_identity({**ROW, "data_identity": "viewer"}, {"id": "alice"})
+        assert (who.kind, who.label) == ("person", "alice@test.com")
+        assert isinstance(who.runner, DataAppViewerPrincipal)
+        assert who.runner.intersection == {"table": frozenset({"a"})}
+
+    def test_schedule_run_is_the_agents_owner(self, identity_env):
+        who = views_service.resolve_acting_identity({**ROW, "data_identity": "viewer"}, _agent(caller="owner"))
+        assert (who.kind, who.label) == ("owner", "owner@test.com")
+        assert who.runner.intersection == {"table": frozenset({"a"})}
+
+    def test_agent_scope_narrows_owner_mode(self, identity_env):
+        who = views_service.resolve_acting_identity(ROW, _agent())
+        assert who.runner.intersection == {"table": frozenset({"a"})}
+
+    def test_agent_without_a_caller_is_refused(self, identity_env):
+        with pytest.raises(views_service.ViewAccessError) as exc:
+            views_service.resolve_acting_identity(ROW, _agent(caller=None))
+        assert exc.value.status == 403
+
+    def test_service_account_mode(self, identity_env, monkeypatch):
+        monkeypatch.setattr("src.data_apps.identity.service_identity_enabled", lambda: True)
+        monkeypatch.setattr("src.service_accounts.active_service_account", lambda ref: identity_env["svc"])
+        row = {**ROW, "data_identity": "service_account:svc"}
+        who = views_service.resolve_acting_identity(row, _agent())
+        assert who.kind == "service_account"
+        assert who.runner.intersection == {"table": frozenset({"c"})}
+
+    def test_service_account_mode_needs_its_switch(self, identity_env, monkeypatch):
+        monkeypatch.setattr("src.data_apps.identity.service_identity_enabled", lambda: False)
+        with pytest.raises(views_service.ViewAccessError) as exc:
+            views_service.resolve_acting_identity({**ROW, "data_identity": "service_account:svc"}, {"id": "alice"})
+        assert exc.value.status == 409
+
+
+class TestRunView:
+    def test_row_cap_truncates_and_marks_untrusted(self, identity_env, monkeypatch):
+        decl = parse_views_file(_file(row_limit=2))
+        monkeypatch.setattr(views_service, "load_declaration", lambda row: decl)
+        seen = {}
+
+        def runner(sql, *, user, max_rows, timeout_s):
+            seen["max_rows"] = max_rows
+            return SimpleNamespace(columns=["n"], rows=[[1], [2], [3]], truncated=False)
+
+        out, _who = views_service.run_view(ROW, "orders", {}, {"id": "alice"}, runner=runner)
+        assert seen["max_rows"] == 3
+        assert out["rows"] == [[1], [2]]
+        assert out["truncated"] is True and out["row_limit"] == 2
+        assert out["untrusted_data"] is True
+        assert out["acting_as"] == {"kind": "owner", "label": "owner@test.com"}
+
+    def test_table_view_drops_submitter_columns(self, identity_env, monkeypatch):
+        raw = json.dumps({"views": [{"name": "all", "table": "app_demo_t"}]})
+        decl = parse_views_file(raw)
+        monkeypatch.setattr(views_service, "load_declaration", lambda row: decl)
+
+        def runner(sql, *, user, max_rows, timeout_s):
+            return SimpleNamespace(
+                columns=["team", "_submission_id", "_submitted_at", "_submitted_by"],
+                rows=[["Sales", "id1", "t", "bob@x"]],
+                truncated=False,
+            )
+
+        out, _who = views_service.run_view(ROW, "all", {}, {"id": "alice"}, runner=runner)
+        assert out["columns"] == ["team"]
+        assert out["rows"] == [["Sales"]]
+
+    def test_no_declaration(self, monkeypatch):
+        monkeypatch.setattr(views_service, "load_declaration", lambda row: None)
+        with pytest.raises(views_service.ViewAccessError) as exc:
+            views_service.run_view(ROW, "orders", {}, {"id": "alice"})
+        assert exc.value.code == "no_views_declared"
+        assert views_service.list_views(ROW)["declared"] is False
+
+
+class _FakeAccessRepo:
+    def __init__(self, store: dict):
+        self.store = store
+
+    def get(self, app_id):
+        return dict(self.store[app_id]) if app_id in self.store else None
+
+    def set_enabled(self, app_id, enabled, updated_by):
+        self.store.setdefault(app_id, {})["enabled"] = enabled
+
+    def mark_synced(self, app_id, manifest_sha, synced_by):
+        entry = self.store.setdefault(app_id, {"enabled": False})
+        entry.update(
+            manifest_sha=manifest_sha, synced_by=synced_by, synced_at=datetime(2026, 1, 1, tzinfo=timezone.utc)
+        )
+
+
+def _manifest(**view) -> list:
+    base = {"name": "orders", "sql": "SELECT 1 AS n"}
+    base.update(view)
+    return [json.dumps({"about": "Orders app", "views": [base]})]
+
+
+@pytest.fixture
+def api(tmp_path, monkeypatch, shared_app):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("JWT_SECRET_KEY", "test-secret-key-minimum-32-characters!!")
+    from src.db import get_system_db
+    from src.repositories import data_apps_repo
+    from src.repositories.users import UserRepository
+
+    conn = get_system_db()
+    users = UserRepository(conn)
+    users.create(id="u1", email="owner@test.com", name="Owner")
+    users.create(id="u2", email="stranger@test.com", name="Stranger")
+    conn.close()
+    data_apps_repo().create(slug="demo", name="Demo", owner_user_id="u1")
+    raw = _manifest(row_limit=5)
+    monkeypatch.setattr(views_service, "_read_manifest", lambda row: raw[0])
+    store: dict = {}
+    monkeypatch.setattr(views_service, "_repo", lambda: _FakeAccessRepo(store))
+    monkeypatch.setattr(
+        views_service,
+        "default_runner",
+        lambda sql, *, user, max_rows, timeout_s: SimpleNamespace(columns=["n"], rows=[[1]], truncated=False),
+    )
+    monkeypatch.setattr("app.api.data_apps._feature_gate", lambda: None)
+    client = TestClient(shared_app)
+    client.manifest = raw
+    client.store = store
+    return client
+
+
+def _auth(uid: str, email: str) -> dict:
+    return {"Authorization": f"Bearer {create_access_token(user_id=uid, email=email)}"}
+
+
+def _switch(monkeypatch, on: bool):
+    monkeypatch.setattr(views_service, "switch_enabled", lambda: on)
+
+
+def _open(api, headers) -> None:
+    assert api.put("/api/data-apps/demo/agent-access", json={"enabled": True}, headers=headers).status_code == 200
+    assert api.post("/api/data-apps/demo/agent-access/sync", headers=headers).status_code == 200
+
+
+class TestRoutes:
+    def test_switch_off_is_404(self, api, monkeypatch):
+        _switch(monkeypatch, False)
+        r = api.get("/api/data-apps/demo/views", headers=_auth("u1", "owner@test.com"))
+        assert r.status_code == 404 and r.json()["detail"] == "agent_data_app_access_disabled"
+        r = api.post("/api/data-apps/demo/views/orders/read", json={}, headers=_auth("u1", "owner@test.com"))
+        assert r.status_code == 404
+
+    def test_owner_lists_and_reads(self, api, monkeypatch):
+        _switch(monkeypatch, True)
+        h = _auth("u1", "owner@test.com")
+        _open(api, h)
+        listing = api.get("/api/data-apps/demo/views", headers=h).json()
+        assert listing["declared"] is True and listing["views"][0]["name"] == "orders"
+        r = api.post("/api/data-apps/demo/views/orders/read", json={"parameters": {}}, headers=h)
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["rows"] == [[1]] and body["untrusted_data"] is True
+        assert body["acting_as"]["kind"] == "owner"
+
+    def test_stranger_is_refused(self, api, monkeypatch):
+        _switch(monkeypatch, True)
+        h = _auth("u2", "stranger@test.com")
+        assert api.get("/api/data-apps/demo/views", headers=h).status_code == 403
+        assert api.post("/api/data-apps/demo/views/orders/read", json={}, headers=h).status_code == 403
+
+    def test_unknown_view_and_bad_parameter(self, api, monkeypatch):
+        _switch(monkeypatch, True)
+        h = _auth("u1", "owner@test.com")
+        _open(api, h)
+        assert api.post("/api/data-apps/demo/views/nope/read", json={}, headers=h).status_code == 404
+        r = api.post("/api/data-apps/demo/views/orders/read", json={"parameters": {"x": 1}}, headers=h)
+        assert r.status_code == 422 and r.json()["detail"]["error"] == "unknown_parameter"
+
+    def test_anonymous_is_401(self, api, monkeypatch):
+        _switch(monkeypatch, True)
+        assert api.get("/api/data-apps/demo/views").status_code == 401
+
+
+class TestMcpAndCli:
+    def test_mcp_tools_follow_the_switch(self, monkeypatch):
+        from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES, feature_hidden_tool_names
+
+        from app import switches
+
+        names = {"data_app_views_list", "data_app_view_read"}
+        assert names <= set(FOUNDATION_TOOL_NAMES)
+        real = switches.switch_value
+        monkeypatch.setattr(switches, "switch_value", lambda n: False if n == views_service.SWITCH else real(n))
+        assert names <= feature_hidden_tool_names()
+        monkeypatch.setattr(switches, "switch_value", lambda n: True if n == views_service.SWITCH else real(n))
+        hidden_on = feature_hidden_tool_names()
+        assert names <= hidden_on if "data_app_get" in hidden_on else not names & hidden_on
+
+    def test_mcp_descriptions_warn_and_name_acting_as(self):
+        from app.api.mcp import foundation_tools
+
+        source = Path(foundation_tools.__file__).read_text()
+        block = source[source.index("async def data_app_view_read") :]
+        block = block[: block.index("async def data_app_set_description")]
+        assert "untrusted data" in block and "acting_as" in block
+
+    def test_cli_read_sends_typed_free_parameters_and_shows_origin(self):
+        from unittest.mock import MagicMock, patch
+
+        from cli.main import app
+        from tests._cli import CliRunner
+
+        body = {
+            "acting_as": {"kind": "owner", "label": "o@x"},
+            "columns": ["n"],
+            "rows": [[1]],
+            "row_count": 1,
+            "truncated": False,
+            "row_limit": 5,
+            "notice": "untrusted",
+        }
+        resp = MagicMock(status_code=200)
+        resp.json.return_value = body
+        with patch("cli.commands.data_apps.api_post", return_value=resp) as post:
+            result = CliRunner().invoke(app, ["app", "views", "read", "demo", "orders", "--param", "region=EMEA"])
+        assert result.exit_code == 0, result.output
+        assert post.call_args.kwargs["json"] == {"parameters": {"region": "EMEA"}}
+        assert "source: server" in result.stdout and "Acting as: o@x" in result.stdout
+
+    def test_cli_list_reports_a_switched_off_instance(self):
+        from unittest.mock import MagicMock, patch
+
+        from cli.main import app
+        from tests._cli import CliRunner
+
+        resp = MagicMock(status_code=404)
+        resp.json.return_value = {"detail": "agent_data_app_access_disabled"}
+        with patch("cli.commands.data_apps.api_get", return_value=resp):
+            result = CliRunner().invoke(app, ["app", "views", "list", "demo"])
+        assert result.exit_code == 1
+        assert "Agent access to data apps is off" in result.output
+
+
+FULL = {
+    "about": "Tracks VM cost",
+    "metrics": [
+        {
+            "name": "idle",
+            "label": "Idle days",
+            "description": "d",
+            "unit": "days",
+            "view": "orders",
+            "thresholds": {"warning": 7, "critical": 14},
+            "direction": "higher_is_worse",
+        }
+    ],
+    "charts": [{"name": "spend", "title": "Spend", "description": "d", "metric": "idle", "goal": "stay under"}],
+    "views": [{"name": "orders", "sql": "SELECT 1"}],
+}
+
+
+def _with(**changes) -> str:
+    return json.dumps({**FULL, **changes})
+
+
+class TestManifest:
+    def test_full_manifest_round_trips(self):
+        decl = parse_views_file(_with())
+        assert decl.about == "Tracks VM cost"
+        assert decl.metrics[0].public()["thresholds"] == {"warning": 7, "critical": 14}
+        assert decl.charts[0].public()["goal"] == "stay under"
+
+    def test_old_files_still_parse(self):
+        decl = parse_views_file(_file())
+        assert (decl.about, decl.metrics, decl.charts) == ("", (), ())
+
+    @pytest.mark.parametrize(
+        ("raw", "code"),
+        [
+            (_with(about="x" * 2001), "about_invalid"),
+            (_with(about=5), "about_invalid"),
+            (_with(metrics=[{"name": "m"}]), "metric_invalid"),
+            (_with(metrics=[{"name": "m", "label": "M", "direction": "sideways"}]), "metric_invalid"),
+            (_with(metrics=[{"name": "m", "label": "M", "thresholds": {"warning": "7"}}]), "metric_invalid"),
+            (_with(metrics=[{"name": "m", "label": "M", "thresholds": {"info": 1}}]), "metric_invalid"),
+            (_with(metrics=[{"name": "m", "label": "M", "view": "nope"}]), "metric_view_unknown"),
+            (_with(metrics=[{"name": "m", "label": "M"}] * 2), "metric_duplicate"),
+            (_with(metrics=[{"name": f"m{i}", "label": "M"} for i in range(51)]), "views_file_too_many_metrics"),
+            (_with(charts=[{"name": "c", "title": "C", "metric": "nope"}]), "chart_metric_unknown"),
+            (_with(charts=[{"name": "c"}]), "chart_invalid"),
+            (_with(charts=[{"name": f"c{i}", "title": "C"} for i in range(51)]), "views_file_too_many_charts"),
+        ],
+    )
+    def test_invalid(self, raw, code):
+        assert _code(raw) == code
+
+
+class TestStatus:
+    def _row(self):
+        return {"id": "app1", "slug": "demo", "owner_user_id": "owner"}
+
+    def _state(self, monkeypatch, raw, stored=None):
+        monkeypatch.setattr(views_service, "_read_manifest", lambda row: raw)
+        monkeypatch.setattr(views_service, "_repo", lambda: _FakeAccessRepo({"app1": stored} if stored else {}))
+        return views_service.agent_access_state(self._row())
+
+    def test_off_by_default(self, monkeypatch):
+        assert self._state(monkeypatch, _with())["status"] == "off"
+
+    @pytest.mark.parametrize(
+        ("raw", "code"),
+        [
+            (None, "manifest_missing"),
+            ("not json", "views_file_invalid_json"),
+            (json.dumps({"views": [{"name": "a", "sql": "SELECT 1"}]}), "about_missing"),
+            (json.dumps({"about": "x"}), "nothing_declared"),
+        ],
+    )
+    def test_enabled_without_a_usable_description(self, monkeypatch, raw, code):
+        state = self._state(monkeypatch, raw, {"enabled": True})
+        assert state["status"] == "needs_description"
+        assert code in [p["code"] for p in state["problems"]]
+
+    def test_needs_sync_then_ready(self, monkeypatch):
+        raw = _with()
+        state = self._state(monkeypatch, raw, {"enabled": True, "manifest_sha": "old"})
+        assert state["status"] == "needs_sync"
+        sha = views_service.manifest_sha(raw)
+        state = self._state(monkeypatch, raw, {"enabled": True, "manifest_sha": sha})
+        assert state["status"] == "ready"
+        assert views_service.public_state(state).keys() >= {"about", "metrics", "charts", "views", "tabs", "problems"}
+        assert "_sha" not in views_service.public_state(state)
+
+    def test_gate_names_the_reason(self, monkeypatch):
+        monkeypatch.setattr(views_service, "_read_manifest", lambda row: _with())
+        monkeypatch.setattr(views_service, "_repo", lambda: _FakeAccessRepo({}))
+        with pytest.raises(views_service.ViewAccessError) as exc:
+            views_service.require_agent_ready(self._row())
+        assert (exc.value.code, exc.value.status) == ("agent_access_off", 409)
+        monkeypatch.setattr(views_service, "_repo", lambda: _FakeAccessRepo({"app1": {"enabled": True}}))
+        with pytest.raises(views_service.ViewAccessError) as exc:
+            views_service.require_agent_ready(self._row())
+        assert exc.value.code == "agent_access_not_ready"
+
+
+class TestAgentAccessRoutes:
+    def test_views_are_refused_until_enabled_and_synced(self, api, monkeypatch):
+        _switch(monkeypatch, True)
+        h = _auth("u1", "owner@test.com")
+        r = api.get("/api/data-apps/demo/views", headers=h)
+        assert r.status_code == 409 and r.json()["detail"]["error"] == "agent_access_off"
+        api.put("/api/data-apps/demo/agent-access", json={"enabled": True}, headers=h)
+        r = api.post("/api/data-apps/demo/views/orders/read", json={}, headers=h)
+        assert r.status_code == 409 and r.json()["detail"]["error"] == "agent_access_not_ready"
+        assert api.post("/api/data-apps/demo/agent-access/sync", headers=h).status_code == 200
+        assert api.get("/api/data-apps/demo/views", headers=h).status_code == 200
+
+    def test_put_sync_get_shape(self, api, monkeypatch):
+        _switch(monkeypatch, True)
+        h = _auth("u1", "owner@test.com")
+        off = api.get("/api/data-apps/demo/agent-access", headers=h).json()
+        assert off["status"] == "off" and off["enabled"] is False and off["synced_at"] is None
+        on = api.put("/api/data-apps/demo/agent-access", json={"enabled": True}, headers=h).json()
+        assert on["status"] == "needs_sync"
+        synced = api.post("/api/data-apps/demo/agent-access/sync", headers=h).json()
+        assert synced["status"] == "ready" and synced["synced_at"]
+        assert synced["about"] == "Orders app" and synced["views"][0]["name"] == "orders"
+        assert set(synced) == {
+            "app",
+            "enabled",
+            "status",
+            "problems",
+            "synced_at",
+            "about",
+            "metrics",
+            "charts",
+            "views",
+            "tabs",
+        }
+
+    def test_a_deploy_that_changes_the_file_needs_a_new_sync(self, api, monkeypatch):
+        _switch(monkeypatch, True)
+        h = _auth("u1", "owner@test.com")
+        _open(api, h)
+        api.manifest[0] = _manifest(row_limit=9)[0].replace("Orders app", "Changed")
+        assert api.get("/api/data-apps/demo/agent-access", headers=h).json()["status"] == "needs_sync"
+        assert api.get("/api/data-apps/demo/views", headers=h).status_code == 409
+
+    def test_sync_of_an_invalid_file_is_422_with_problems(self, api, monkeypatch):
+        _switch(monkeypatch, True)
+        h = _auth("u1", "owner@test.com")
+        api.manifest[0] = json.dumps({"views": []})
+        r = api.post("/api/data-apps/demo/agent-access/sync", headers=h)
+        assert r.status_code == 422
+        codes = [p["code"] for p in r.json()["detail"]["problems"]]
+        assert "about_missing" in codes
+        assert api.get("/api/data-apps/demo/agent-access", headers=h).status_code == 200
+
+    def test_stranger_cannot_read_or_change(self, api, monkeypatch):
+        _switch(monkeypatch, True)
+        h = _auth("u2", "stranger@test.com")
+        assert api.get("/api/data-apps/demo/agent-access", headers=h).status_code == 403
+        assert api.put("/api/data-apps/demo/agent-access", json={"enabled": True}, headers=h).status_code == 403
+        assert api.post("/api/data-apps/demo/agent-access/sync", headers=h).status_code == 403
+
+    def test_switch_off_is_404(self, api, monkeypatch):
+        _switch(monkeypatch, False)
+        h = _auth("u1", "owner@test.com")
+        assert api.get("/api/data-apps/demo/agent-access", headers=h).status_code == 404
+        assert api.put("/api/data-apps/demo/agent-access", json={"enabled": True}, headers=h).status_code == 404
+
+    def test_anonymous_is_401(self, api, monkeypatch):
+        _switch(monkeypatch, True)
+        assert api.get("/api/data-apps/demo/agent-access").status_code == 401
+
+    def test_duckdb_app_state_answers_501(self, api, monkeypatch):
+        from src.repositories import RequiresPostgresBackend
+
+        _switch(monkeypatch, True)
+
+        def boom():
+            raise RequiresPostgresBackend("data_app_agent_access")
+
+        monkeypatch.setattr(views_service, "_repo", boom)
+        r = api.get("/api/data-apps/demo/agent-access", headers=_auth("u1", "owner@test.com"))
+        assert r.status_code == 501
+
+
+class TestAgentInfoSurfaces:
+    def test_mcp_tool_is_registered_and_hidden_with_the_switch(self, monkeypatch):
+        from app import switches
+        from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES, feature_hidden_tool_names
+
+        assert "data_app_agent_info" in FOUNDATION_TOOL_NAMES
+        real = switches.switch_value
+        monkeypatch.setattr(switches, "switch_value", lambda n: False if n == views_service.SWITCH else real(n))
+        assert "data_app_agent_info" in feature_hidden_tool_names()
+
+    def test_cli_agent_access_sync_prints_problems(self):
+        from unittest.mock import MagicMock, patch
+
+        from cli.main import app
+        from tests._cli import CliRunner
+
+        resp = MagicMock(status_code=422)
+        resp.json.return_value = {
+            "detail": {"error": "agent_access_manifest_invalid", "problems": [{"code": "about_missing", "detail": "x"}]}
+        }
+        with patch("cli.commands.data_apps.api_post", return_value=resp):
+            result = CliRunner().invoke(app, ["app", "agent-access", "demo", "--sync"])
+        assert result.exit_code == 1
+        assert "about_missing" in result.output
+
+    def test_cli_agent_info_shows_origin(self):
+        from unittest.mock import MagicMock, patch
+
+        from cli.main import app
+        from tests._cli import CliRunner
+
+        resp = MagicMock(status_code=200)
+        resp.json.return_value = {
+            "status": "ready",
+            "problems": [],
+            "synced_at": None,
+            "about": "Tracks cost",
+            "metrics": [{"name": "m", "label": "M", "description": "d", "thresholds": {"warning": 7}}],
+            "charts": [{"name": "c", "title": "C", "description": "d", "goal": "under the line"}],
+            "views": [{"name": "v", "description": "d"}],
+        }
+        with patch("cli.commands.data_apps.api_get", return_value=resp):
+            result = CliRunner().invoke(app, ["app", "agent-info", "demo"])
+        assert result.exit_code == 0, result.output
+        assert "About: Tracks cost" in result.stdout and "source: server" in result.stdout
+
+    def test_cli_agent_info_groups_by_tab(self):
+        from unittest.mock import MagicMock, patch
+
+        from cli.main import app
+        from tests._cli import CliRunner
+
+        resp = MagicMock(status_code=200)
+        resp.json.return_value = {
+            "status": "ready",
+            "problems": [],
+            "synced_at": None,
+            "about": "",
+            "tabs": [{"id": "ov", "label": "Overview", "path": "/", "description": "Spend"}],
+            "metrics": [{"name": "m1", "label": "M", "description": "d", "tab": "ov"}],
+            "charts": [{"name": "c1", "title": "C", "description": "d"}],
+            "views": [{"name": "v1", "description": "d", "tab": "ov"}],
+        }
+        with patch("cli.commands.data_apps.api_get", return_value=resp):
+            result = CliRunner().invoke(app, ["app", "agent-info", "demo"])
+        assert result.exit_code == 0, result.output
+        lines = result.stdout.splitlines()
+        assert "tab ov (Overview, /): Spend" in lines
+        at = lines.index("tab ov (Overview, /): Spend")
+        assert lines[at + 1].startswith("  metric m1") and lines[at + 2].startswith("  view v1")
+        loose = lines.index("not on a tab")
+        assert loose > at and lines[loose + 1].startswith("  chart c1")
+        assert lines[-1] == "source: server"
