@@ -20,4 +20,5 @@ def plain_name(raw: str, max_length: int = PLAIN_NAME_MAX_LENGTH) -> str:
 
 
 def server_plain_name(text: str, max_length: int = PLAIN_NAME_MAX_LENGTH) -> str:
-    return " ".join(to_plain_text(text).split())[:max_length].strip()
+    name = " ".join(to_plain_text(text).split())[:max_length].strip()
+    return name if name.replace("\u200d", "").strip() else ""

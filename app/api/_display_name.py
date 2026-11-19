@@ -9,7 +9,7 @@ DISPLAY_NAME_MAX_LEN = 120
 
 def normalize_display_name(raw: str) -> str:
     name = raw.strip()
-    if not name:
+    if not name.replace("\u200d", "").strip():
         raise HTTPException(status_code=422, detail="Display name cannot be empty")
     if len(name) > DISPLAY_NAME_MAX_LEN:
         raise HTTPException(

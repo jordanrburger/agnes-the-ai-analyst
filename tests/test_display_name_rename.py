@@ -40,7 +40,7 @@ class TestSelfServiceEndpoint:
         assert r.json()["name"] == "Alex Doe"
         assert users_repo().get_by_id("analyst1")["name"] == "Alex Doe"
 
-    @pytest.mark.parametrize("blank", ["", "   ", "\t\n"])
+    @pytest.mark.parametrize("blank", ["", "   ", "\t\n", "\u200d \u200d"])
     def test_blank_name_is_refused_and_leaves_the_name_alone(self, seeded_app, blank):
         r = _patch_self(seeded_app, blank)
         assert r.status_code == 422
