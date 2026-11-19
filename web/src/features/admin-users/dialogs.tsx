@@ -62,8 +62,10 @@ export function SetPasswordDialog({
   }, [user])
   const submit = () => {
     if (!user) return
-    if (password.length < MIN_PASSWORD_LENGTH) {
-      onInvalid(`Password must be at least ${MIN_PASSWORD_LENGTH} characters`)
+    if (password.trim().length < MIN_PASSWORD_LENGTH) {
+      onInvalid(
+        `Password must be at least ${MIN_PASSWORD_LENGTH} characters, not counting spaces at the start or end`,
+      )
       return
     }
     onSubmit(user, password)

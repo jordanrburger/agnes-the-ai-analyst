@@ -31,6 +31,7 @@ from app.auth.token_hash import ADMIN_RESET_TOKEN_PREFIX, hash_token
 from src.audit_helpers import client_kind_from_user, log_safe
 from src.db import SYSTEM_ADMIN_GROUP
 from src import owned_groups
+from src.password_policy import PASSWORD_TOO_SHORT_MESSAGE, password_too_short
 from src.product_events import emit as product_events
 from src.repositories import (
     user_group_members_repo,
@@ -939,8 +940,8 @@ async def set_password(
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    if not payload.password or len(payload.password) < 8:
-        raise HTTPException(status_code=400, detail="Password must be at least 8 characters")
+    if password_too_short(payload.password):
+        raise HTTPException(status_code=400, detail=PASSWORD_TOO_SHORT_MESSAGE)
     repo = users_repo()
     target = repo.get_by_id(user_id)
     if not target:
