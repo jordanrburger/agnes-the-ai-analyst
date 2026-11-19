@@ -457,6 +457,8 @@ def add_user(
     Without --invite nothing is sent. The person can still sign in with Google,
     Microsoft or SSO if their email domain is allowed there; for password
     sign-in, issue the setup link later with `agnes admin reset-password <email>`.
+    An email outside the instance's sign-in domains is refused here: an admin
+    confirms that account on the People page of the web UI.
     New users join the Everyone group — to make them admin, add them to the
     Admin group separately:
 
@@ -466,6 +468,7 @@ def add_user(
         "/api/users",
         json={"email": email, "name": name or email.split("@")[0], "send_invite": invite},
     )
+    _exit_on_web_only_refusal(resp)
     if resp.status_code != 201:
         _fail_account(resp)
 
@@ -1890,6 +1893,17 @@ def _resolve_user_id(ref: str) -> str:
     raise typer.Exit(1)
 
 
+def _exit_on_web_only_refusal(resp) -> None:
+    if resp.status_code != 403:
+        return
+    from cli.error_render import credential_refusal_text
+
+    refusal = credential_refusal_text(error_detail_object(resp), "/admin/users")
+    if refusal:
+        typer.echo(f"Failed: {refusal}", err=True)
+        raise typer.Exit(1)
+
+
 def _print_user_result(resp, ok_msg: str) -> None:
     if resp.status_code in (200, 204):
         typer.echo(ok_msg)
@@ -1982,9 +1996,13 @@ def deactivate(
 
 @admin_app.command("activate", rich_help_panel=_SECTION_USERS)
 def activate(user_ref: str = typer.Argument(..., help="User id or email")):
-    """Re-activate a deactivated user."""
+    """Re-activate a deactivated user.
+
+    An account whose email is outside the instance's sign-in domains is
+    refused here: an admin activates it on the People page of the web UI."""
     uid = _resolve_user_id(user_ref)
     resp = api_post(f"/api/users/{uid}/activate")
+    _exit_on_web_only_refusal(resp)
     _print_user_result(resp, f"Activated {user_ref}")
 
 

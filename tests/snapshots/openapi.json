@@ -48627,6 +48627,11 @@
       },
       "CreateUserRequest": {
         "properties": {
+          "confirm_outside_domain": {
+            "default": false,
+            "title": "Confirm Outside Domain",
+            "type": "boolean"
+          },
           "email": {
             "maxLength": 320,
             "minLength": 1,
