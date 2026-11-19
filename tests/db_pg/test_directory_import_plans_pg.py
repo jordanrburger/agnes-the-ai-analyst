@@ -135,9 +135,7 @@ def test_the_same_file_twice_is_no_change_and_applying_twice_keeps_the_version(t
     assert _apply(client, admin, first["plan_id"], key="k1").json()["plan_id"] == first["plan_id"]
 
 
-def test_reverting_an_import_that_added_a_person_deletes_their_row_and_is_no_departure(
-    tmp_path, monkeypatch, pg_engine
-):
+def test_reverting_an_import_that_added_a_person_departs_them_with_the_grace_period(tmp_path, monkeypatch, pg_engine):
     from src.repositories import directory_repo
 
     client, admin = _client(tmp_path, monkeypatch, pg_engine)
@@ -147,10 +145,16 @@ def test_reverting_an_import_that_added_a_person_deletes_their_row_and_is_no_dep
     undo = client.post(f"{BASE}/hr/imports/{added['plan_id']}/revert", headers=admin).json()
     assert _apply(client, admin, undo["plan_id"]).status_code == 200
     with pg_engine.connect() as conn:
-        held = conn.execute(
-            sa.text("SELECT count(*) FROM directory_source_rows WHERE email = 'p2@example.com'")
+        marked = conn.execute(
+            sa.text(
+                "SELECT count(*) FROM directory_source_rows WHERE email = 'p2@example.com' AND removed_at IS NOT NULL"
+            )
         ).scalar()
-    assert (held, _held(client, admin), directory_repo().departed(10)) == (0, 2, ([], False))
+    departed, _more = directory_repo().departed(10)
+    assert (marked, _held(client, admin), [d["email"] for d in departed]) == (1, 2, ["p2@example.com"])
+    redo = client.post(f"{BASE}/hr/imports/{undo['plan_id']}/revert", headers=admin).json()
+    assert _apply(client, admin, redo["plan_id"]).status_code == 200
+    assert (_held(client, admin), directory_repo().departed(10)) == (3, ([], False))
 
 
 def test_upsert_changes_one_person_and_delete_removes_one_from_one_source(tmp_path, monkeypatch, pg_engine):

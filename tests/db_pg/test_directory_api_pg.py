@@ -218,7 +218,9 @@ class TestImportSafety:
         assert _import(client, admin_token, ok, source="admin", dry_run=True).status_code == 422
         assert _import(client, admin_token, ok, source="sync:okta", dry_run=True).status_code == 422
 
-    def test_remove_source_drops_the_source_and_its_people(self, tmp_path, monkeypatch, pg_engine):
+    def test_remove_source_hides_the_source_and_departs_its_people_with_the_grace_period(
+        self, tmp_path, monkeypatch, pg_engine
+    ):
         client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
         analyst = create_access_token("analyst1", "analyst@test.com")
         _import(client, admin_token, [{"email": "analyst@test.com", "unit": "Data"}], source="lms")
@@ -236,12 +238,25 @@ class TestImportSafety:
             "removed_truncated": False,
         }
         assert _people(client, admin_token, "lms") is None
-        assert client.get("/api/directory/person", headers=_auth(analyst)).json()["in_directory"] is False
-        assert client.delete(url, headers=_auth(admin_token)).status_code == 404
+        departed = client.get("/api/admin/directory/departed", headers=_auth(admin_token)).json()
+        assert [d["email"] for d in departed["data"]] == ["analyst@test.com"]
+        _import(client, admin_token, [{"email": "analyst@test.com", "unit": "Data"}], source="lms")
+        assert _people(client, admin_token, "lms") == 1
+        assert client.get("/api/admin/directory/departed", headers=_auth(admin_token)).json()["data"] == []
         for reserved in ("admin", "sync:okta"):
             r = client.delete(f"/api/admin/directory/sources/{reserved}", headers=_auth(admin_token))
             assert r.status_code == 422
             assert r.json()["detail"]["error"] == "directory_source_reserved"
+
+    def test_removing_a_source_keeps_a_person_another_source_holds_active(self, tmp_path, monkeypatch, pg_engine):
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        row = [{"email": "analyst@test.com", "unit": "Data"}]
+        _import(client, admin_token, row, source="lms")
+        _import(client, admin_token, row, source="hr")
+        assert client.delete("/api/admin/directory/sources/lms", headers=_auth(admin_token)).status_code == 200
+        assert client.delete("/api/admin/directory/sources/lms", headers=_auth(admin_token)).status_code == 404
+        assert client.get("/api/admin/directory/departed", headers=_auth(admin_token)).json()["data"] == []
+        assert (_people(client, admin_token, "lms"), _people(client, admin_token, "hr")) == (None, 1)
 
 
 class TestDirectorySwitch:
