@@ -461,6 +461,24 @@ def test_apply_skips_retired_keys_with_their_siblings_kept():
     assert sections == {"features": {"artifact_editor_diagrams": None, "news_enabled": True}}
 
 
+def test_apply_of_a_file_with_a_retired_key_succeeds_alone_and_beside_a_live_key(seeded_app, monkeypatch, tmp_path):
+    from typer.testing import CliRunner
+
+    import cli.commands.admin_config as admin_config
+
+    client, headers = seeded_app["client"], _auth(seeded_app)
+    monkeypatch.setattr(admin_config, "api_get", lambda path, **kw: client.get(path, headers=headers, **kw))
+    monkeypatch.setattr(admin_config, "api_post", lambda path, **kw: client.post(path, headers=headers, **kw))
+    file = tmp_path / "config.yaml"
+    file.write_text(yaml.safe_dump({"features": {"vertex_request_labels": True}}))
+    alone = CliRunner().invoke(admin_config.admin_config_app, ["apply", str(file)])
+    assert alone.exit_code == 0, alone.output
+    file.write_text(yaml.safe_dump({"features": {"vertex_request_labels": True, "news_enabled": True}}))
+    beside = CliRunner().invoke(admin_config.admin_config_app, ["apply", str(file)])
+    assert beside.exit_code == 0, beside.output
+    assert _overlay()["features"] == {"news_enabled": True}
+
+
 @pytest.mark.parametrize(
     "change", ["activate", "pause", "cancel", "durable", "jobs", "paused-policy", "pause-with-policy"]
 )

@@ -1118,7 +1118,12 @@ Google does not bill and whose config pydantic-ai builds without labels), the
 OpenAI-compatible Vertex endpoint
 (`.../endpoints/openapi`, used for non-Claude chat models on a named Vertex
 provider through `app/api/broker_openai.py`), for which Google documents no
-label support, and anything not on Vertex.
+label support, and anything not on Vertex. The labels travel with the
+Vertex client: where the operator's `ANTHROPIC_VERTEX_BASE_URL` environment
+variable points a server-side Claude client at another endpoint (a private
+Vertex endpoint or a proxy in front of Vertex; a multi-region `eu` or `us`
+client ignores it), that endpoint receives the label headers along with the
+request.
 
 `tests/test_llm_vertex_labels.py` is a tripwire for ordinary new call sites: it
 fails when a file outside the shared factory (`connectors/llm/vertex_provider.py`)

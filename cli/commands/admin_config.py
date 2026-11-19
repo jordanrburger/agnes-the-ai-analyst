@@ -345,6 +345,9 @@ def apply_config(
     sections = {section: patch for section, patch in sections.items() if patch}
 
     if not sections:
+        if skipped:
+            typer.echo("Nothing to apply: the file holds only retired keys.", err=True)
+            raise typer.Exit(0)
         typer.echo("Nothing to apply (no editable sections left after filtering).", err=True)
         raise typer.Exit(1)
 
