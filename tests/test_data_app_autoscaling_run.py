@@ -137,9 +137,7 @@ def test_one_failing_app_does_not_stop_the_pass(world, monkeypatch):
 def test_auto_applies_one_step_and_redeploys(world, monkeypatch):
     apps, decisions, _inbox, runner = world
     monkeypatch.setattr(run, "mode", lambda: run.MODE_AUTO)
-    monkeypatch.setattr(
-        run, "_apply", lambda row, target, size, crit: (apps.set_size(row["slug"], target) or True, "applied")
-    )
+    monkeypatch.setattr(run, "_apply", lambda row, target, size, crit: (apps.set_size(row["slug"], target) or True, "applied"))
     result = run.run_once(runner)
     assert result["applied"] == 1
     assert apps.sizes == {"crit": "small"}
