@@ -1,4 +1,4 @@
-"""Render jobs, their screenshot evidence and the artifact preview queue (``render_jobs``, ``render_evidence``, ``artifact_previews``)."""
+"""Render jobs and their screenshot evidence (``render_jobs``, ``render_evidence``)."""
 
 from __future__ import annotations
 
