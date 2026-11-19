@@ -1,2 +1,2 @@
-### Changed
-- **The data apps guide now says who is offered Discuss in Agnes.** It sits in the overflow menu of an app's page for the app's owner, its collaborators and an admin whose reach covers the app, only for people who can use chat and hold the **Build apps** permission, never on a linked app, and only where your admin has turned it on. See [Data apps](/documentation/data-apps).
+### Fixed
+- **Discuss in Agnes is no longer offered to people who cannot start it.** An app's owner, collaborator or admin without the **Build apps** permission saw the item in the app's menu and was refused when they chose it. The menu now hides it for them, and `GET /api/data-apps/{slug}` reports `can_author` to anyone who can edit the app. The data apps guide also says who is offered the item. See [Data apps](/documentation/data-apps).

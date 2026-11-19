@@ -226,3 +226,21 @@ def test_session_create_accepts_data_app_discuss(seeded_app, monkeypatch):
         }
     finally:
         app_obj.dependency_overrides.pop(require_chat_access, None)
+
+
+@pytest.mark.parametrize("authoring", [True, False])
+def test_detail_reports_whether_an_editor_may_author(seeded_app, monkeypatch, authoring):
+    from src.repositories import data_apps_repo
+
+    data_apps_repo().create(slug="my-app", name="My App", owner_user_id="seeded-admin")
+    monkeypatch.setattr("app.api.data_apps.feature_enabled", lambda *a, **kw: True)
+    monkeypatch.setattr("app.api.data_apps._has_data_app_authoring", lambda user: authoring)
+    monkeypatch.setattr("app.api.data_apps.can_edit_data_app", lambda uid, row: True)
+
+    resp = seeded_app["client"].get(
+        "/api/data-apps/my-app",
+        headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["can_author"] is authoring
