@@ -5,7 +5,7 @@
 
 ### Changed
 - **An empty field now means unknown.** The next source in order fills it, unless the source holds the field even when empty. An admin edit still wins.
-- **A person an import or SCIM source stops listing departs with the grace period** and shows in the Departed list, instead of dropping out at once; a revert, or removing the whole source, works the same way, so the people a reverted import added stay in the Departed list until the grace period ends.
+- **A person an import or SCIM source stops listing departs with the grace period** and shows in the Departed list, instead of dropping out at once; a revert, or removing the whole source, works the same way, so the people a reverted import added stay in the Departed list until the grace period ends. Removing a SCIM source does the same for its people, while its token and SCIM users go at once.
 - **Without a main source, an import or SCIM source that still lists a person keeps them active.** An account disabled in Okta, Google or Microsoft no longer departs a person an import lists, and a SCIM source that ends someone's employment does not depart them while an import still lists them; Review shows the notice instead.
 - **Providers are ordered in Directory > Sources**, in one list with the main source pinned on top and Okta, Google and Microsoft at the bottom.
 

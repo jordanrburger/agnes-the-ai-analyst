@@ -5533,7 +5533,7 @@ service of an HR system, pushes people to it over SCIM 2.0. Its settings live un
 instance configuration. `GET /sources/{source}` answers its place in the source order, the endpoint to give the pusher,
 how many users were pushed (`scim_users`), `last_event_at` (the last push) and how many records wait under Review > Unmatched.
 `POST /sources/{source}/scim-token` issues the bearer token a SCIM client pushes users with, shown once.
-`PATCH /sources/{source}` moves it (`rank`) and `DELETE /sources/{source}` removes it for good. While the directory is
+`PATCH /sources/{source}` moves it (`rank`) and `DELETE /sources/{source}` removes it: its token and SCIM users go at once, and its people depart with the grace period and show in the Departed list. While the directory is
 switched off on the instance every admin route answers `409 directory_disabled`, and while the People section is off
 `409 people_disabled`. Admin only. Audited as `directory.source_add` and `directory.scim_token_issue`; the pushes are
 audited as `directory.scim_write`. CLI: `agnes admin directory source add|show|update|token`.

@@ -179,7 +179,7 @@ class DirectorySourceRemoved(BaseModel):
     source: str
     plan_id: str | None = Field(
         default=None,
-        description="The removal plan, applied at once; revert it with `POST /sources/{source}/imports/{id}/revert`. `null` for a SCIM source, which is removed for good.",
+        description="The removal plan, applied at once; revert it with `POST /sources/{source}/imports/{id}/revert`. `null` for a SCIM source, whose removal cannot be reverted.",
     )
     removed_count: int
     removed_emails: list[str] = Field(description="Sorted, at most 200.")

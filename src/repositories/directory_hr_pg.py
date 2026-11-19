@@ -78,12 +78,24 @@ class DirectoryHrPgRepository:
     def name_taken(self, source: str) -> bool:
         with self._engine.connect() as conn:
             return (
-                conn.execute(sa.text("SELECT 1 FROM org_sources WHERE source = :s"), {"s": source}).first() is not None
+                conn.execute(
+                    sa.text("SELECT 1 FROM org_sources WHERE source = :s AND removed_at IS NULL"), {"s": source}
+                ).first()
+                is not None
             )
 
     def ensure_source(self, source: str) -> bool:
         with self._engine.begin() as conn:
             lock_all(conn)
+            revived = conn.execute(
+                sa.text(
+                    """UPDATE org_sources SET removed_at = NULL, kind = :k, rank = NULL, version = 1, columns = NULL,
+                         stale_after_hours = NULL, mass_removal_threshold = NULL, held_empty = '{}'::text[],
+                         main = false
+                       WHERE source = :s AND removed_at IS NOT NULL"""
+                ),
+                {"s": source, "k": SCIM_KIND},
+            )
             created = conn.execute(
                 sa.text(
                     """INSERT INTO org_sources
@@ -94,6 +106,7 @@ class DirectoryHrPgRepository:
                 ),
                 {"s": source, "k": SCIM_KIND},
             ).rowcount
+            created = created or revived
             if created:
                 ordered = _ranked_imports(conn)
                 ordered.remove(source)
@@ -210,21 +223,30 @@ class DirectoryHrPgRepository:
         with self._engine.begin() as conn:
             lock_all(conn)
             found = conn.execute(
-                sa.text("SELECT kind, main FROM org_sources WHERE source = :s AND kind = ANY(:k)"),
+                sa.text(
+                    "SELECT kind, main FROM org_sources WHERE source = :s AND kind = ANY(:k) AND removed_at IS NULL"
+                ),
                 {"s": source, "k": [SCIM_KIND]},
             ).first()
             if found is None:
                 return None
             removed = conn.execute(
-                sa.text("DELETE FROM directory_source_rows WHERE source = :s RETURNING person_id, email, removed_at"),
+                sa.text(
+                    "UPDATE directory_source_rows SET removed_at = now() WHERE source = :s AND removed_at IS NULL "
+                    "RETURNING person_id, email"
+                ),
                 {"s": source},
             ).all()
             people = {r[0] for r in removed}
+            conn.execute(sa.text("DELETE FROM directory_scim_resources WHERE source = :s"), {"s": source})
             conn.execute(
                 sa.text("DELETE FROM directory_identities WHERE source = :s AND kind = ANY(:k)"),
                 {"s": source, "k": sorted(VENDOR_IDENTITY_KINDS)},
             )
-            conn.execute(sa.text("DELETE FROM org_sources WHERE source = :s"), {"s": source})
+            conn.execute(
+                sa.text("UPDATE org_sources SET removed_at = now(), main = false, rank = NULL WHERE source = :s"),
+                {"s": source},
+            )
             _renumber_imports(conn, _ranked_imports(conn))
             if found[1]:
                 _rederive_everyone(conn, log_changes=False)
@@ -234,7 +256,7 @@ class DirectoryHrPgRepository:
         return {
             "source": source,
             "kind": found[0],
-            "removed_emails": sorted(r[1] for r in removed if r[2] is None),
+            "removed_emails": sorted(r[1] for r in removed),
             "was_main": bool(found[1]),
         }
 

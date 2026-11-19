@@ -417,7 +417,7 @@ def write_source_rows(
 ) -> dict[str, Any]:
     conn.execute(
         sa.text(
-            """UPDATE org_sources SET removed_at = NULL, rank = NULL, version = 0, columns = NULL,
+            """UPDATE org_sources SET removed_at = NULL, kind = 'import', rank = NULL, version = 0, columns = NULL,
                  stale_after_hours = NULL, mass_removal_threshold = NULL, held_empty = '{}'::text[]
                WHERE source = :source AND removed_at IS NOT NULL"""
         ),

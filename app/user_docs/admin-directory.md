@@ -213,7 +213,9 @@ it held go the way a person a source stops listing goes: a person no other
 source, directory sync or admin edit holds departs with the grace period and
 shows in the departed list, and a person another source still holds stays
 active. Adding the source again, or reverting its removal, within the grace
-period brings them back. A file the command cannot read as rows, or an import with no source
+period brings them back. A SCIM source is removed the same way for its people,
+but its token and SCIM users go at once and the removal cannot be reverted:
+add the source again and let your identity provider push everyone. A file the command cannot read as rows, or an import with no source
 name, is refused before anything is sent.
 
 Importing the same file again gives a plan that says **no change**: applying

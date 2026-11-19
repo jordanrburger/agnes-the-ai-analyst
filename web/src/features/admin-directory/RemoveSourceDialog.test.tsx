@@ -51,7 +51,7 @@ describe('RemoveSourceDialog', () => {
         <RemoveSourceDialog source="idp" people={2} scim onClose={vi.fn()} />
       </QueryClientProvider>,
     )
-    expect(screen.getByText(/2 people leave the directory/)).toBeInTheDocument()
+    expect(screen.getByText(/2 people depart with the grace period/)).toBeInTheDocument()
     expect(screen.getByText(/its token/)).toBeInTheDocument()
     expect(screen.getByText(/cannot be reverted from History/)).toBeInTheDocument()
   })
