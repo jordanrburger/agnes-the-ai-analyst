@@ -156,3 +156,20 @@ def test_viewer_data_is_never_photographed_and_hides_an_older_picture(state_back
     claimed = artifact_previews_repo().claim(lease_s=120, max_attempts=previews.MAX_ATTEMPTS)
     assert previews.process(claimed) == "skipped_viewer_data"
     assert _rows(row["id"])[2][0] == "skipped"
+
+
+@pytest.mark.pg_only
+def test_deleting_a_version_deletes_its_agnes_picture(state_backend, seeded_app_both, _artifacts_env):
+    _skip_unless_pg(state_backend)
+    row = _create(seeded_app_both)
+    _render_next()
+    _publish(seeded_app_both, row["id"], 1)
+    key = _rows(row["id"])[1][1]
+    assert _cover_source(seeded_app_both, row["id"]) == "rendered"
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    assert c.delete(f"/api/artifacts/{row['id']}/versions/1", headers=tok).status_code == 204
+
+    assert _rows(row["id"])[1] == ("deleted", key)
+    assert _artifacts_env.get_bytes(key) is None
+    assert _cover_source(seeded_app_both, row["id"]) == "generated"

@@ -208,22 +208,28 @@ class ArtifactPreviewsPgRepository:
             if k
         ]
 
-    def revoke_in(self, conn: Connection, artifact_id: str, outcome: str) -> list[str]:
+    def revoke_in(
+        self, conn: Connection, artifact_id: str, outcome: str, *, version_number: int | None = None
+    ) -> list[str]:
+        scope = "artifact_id = :a" + ("" if version_number is None else " AND version_number = :n")
+        params: dict[str, Any] = {"a": artifact_id, "o": outcome}
+        if version_number is not None:
+            params["n"] = int(version_number)
         conn.execute(
             sa.text(
                 "UPDATE artifact_previews SET status = 'cancelled', outcome = :o, lease_token = NULL, "
-                "lease_until = NULL, finished_at = now() WHERE artifact_id = :a AND status IN ('queued', 'running')"
+                f"lease_until = NULL, finished_at = now() WHERE {scope} AND status IN ('queued', 'running')"
             ),
-            {"a": artifact_id, "o": outcome},
+            params,
         )
         return [
             str(k)
             for k in conn.execute(
                 sa.text(
                     "UPDATE artifact_previews SET status = 'deleted', outcome = :o, finished_at = now() "
-                    "WHERE artifact_id = :a AND status = 'done' AND cover_key IS NOT NULL RETURNING cover_key"
+                    f"WHERE {scope} AND status = 'done' AND cover_key IS NOT NULL RETURNING cover_key"
                 ),
-                {"a": artifact_id, "o": outcome},
+                params,
             ).scalars()
             if k
         ]

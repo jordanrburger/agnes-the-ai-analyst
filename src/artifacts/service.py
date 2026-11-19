@@ -60,7 +60,17 @@ from uuid import uuid4
 
 from sqlalchemy.engine import Connection
 
-from src.artifacts import access_ends, asset_refs, comment_images, covers, ids, original_dates, previews, thumbs, usage_telemetry
+from src.artifacts import (
+    access_ends,
+    asset_refs,
+    comment_images,
+    covers,
+    ids,
+    original_dates,
+    previews,
+    thumbs,
+    usage_telemetry,
+)
 from src.artifacts import auth_header as auth_header_module
 from src.artifacts.access_requests import ARTIFACT_BINNED, ARTIFACT_DELETED
 from src.artifacts.asset_refs import MediaLookup
@@ -4856,8 +4866,8 @@ class ArtifactsService:
     ) -> None:
         """Delete one version and queue its blobs, in one transaction."""
         with self.repo.engine.begin() as conn:
+            self.repo.get_in(conn, artifact_id, for_update=True)
             if guard_comments:
-                self.repo.get_in(conn, artifact_id, for_update=True)
                 if self.comments.count_threads_referencing(
                     artifact_id, number, open_only=True, page_id=home_page_id(artifact_id), conn=conn
                 ):
@@ -4879,6 +4889,7 @@ class ArtifactsService:
                 if k
             ]
             self.repo.enqueue_blob_deletions(conn, artifact_id, keys)
+            removed = previews.revoke_in(conn, self.repo, artifact_id, previews.DELETED_VERSION, version_number=number)
             if recompute_head:
                 before = (self.repo.get_in(conn, artifact_id, for_update=True) or {}).get("head_version")
                 after = self.repo.recompute_head(conn, artifact_id)
@@ -4886,6 +4897,7 @@ class ArtifactsService:
                     from src.artifacts.composed_publish import enforce_head_look
 
                     enforce_head_look(conn, artifact_id, after)
+        previews.after_change(artifact_id, removed)
 
     def _version_text(self, artifact_id: str, number: int) -> VersionText:
         version = self._require_version(artifact_id, number, servable=True)

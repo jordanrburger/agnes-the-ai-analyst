@@ -15,6 +15,7 @@ MEMBER = "member"
 PUBLIC = "public"
 DELETED_PASSWORD_SET = "deleted_password_set"
 DELETED_VIEWER_DATA = "deleted_viewer_data"
+DELETED_VERSION = "deleted_version"
 
 
 def _repo() -> Any:
@@ -48,10 +49,12 @@ def enqueue_after_publish(artifact_id: str, number: int | None) -> None:
         log.warning("artifact previews: could not queue %s v%s; the sweep adds it", artifact_id, number, exc_info=True)
 
 
-def revoke_in(conn: Connection, artifacts: Any, artifact_id: str, outcome: str) -> list[str]:
+def revoke_in(
+    conn: Connection, artifacts: Any, artifact_id: str, outcome: str, *, version_number: int | None = None
+) -> list[str]:
     if not available():
         return []
-    keys = _repo().revoke_in(conn, str(artifact_id), outcome)
+    keys = _repo().revoke_in(conn, str(artifact_id), outcome, version_number=version_number)
     artifacts.enqueue_blob_deletions(conn, str(artifact_id), keys)
     log.info(
         "artifact preview revoked",
