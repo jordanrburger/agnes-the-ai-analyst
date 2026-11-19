@@ -142,7 +142,6 @@ describe('artifact viewer', () => {
   })
 
   it('drops the way back to Artifacts when framed in the Inbox pane', async () => {
-    const user = userEvent.setup()
     mount('owner', {}, `/artifacts/${ID}`, true)
     await screen.findByRole('heading', { name: 'Q3 revenue review' })
     expect(screen.queryByRole('link', { name: 'Back to Artifacts' })).not.toBeInTheDocument()
