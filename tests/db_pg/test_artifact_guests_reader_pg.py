@@ -1340,7 +1340,6 @@ def test_old_drafts_are_removed_after_the_retention_days(client, drafts, monkeyp
 
 
 def test_opening_the_artifact_returns_to_the_older_version_with_unsent_answers(client, drafts, monkeypatch):
-    monkeypatch.setattr("src.repositories.use_pg", lambda: True)
     share = str(drafts["doc"]["share_id"])
     _drafts_guest(client, drafts, "ada@example.org", level="contribute")
     assert _put(client, share, {"q": _field_entry("on version one", 1)}).status_code == 200
@@ -1353,6 +1352,7 @@ def test_opening_the_artifact_returns_to_the_older_version_with_unsent_answers(c
         title=None,
         design_system_ref=None,
     )
+    monkeypatch.setattr("src.repositories.use_pg", lambda: True)
     page = client.get(f"/p/{share}", headers=NAVIGATE)
     assert page.status_code == 200, page.text[:300]
     assert 'data-draft-version="1"' in page.text
