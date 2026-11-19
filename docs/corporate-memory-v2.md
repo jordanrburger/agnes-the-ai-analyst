@@ -551,7 +551,10 @@ a new statement instead of being folded silently into the old evidence. A
 re-pointed row moves to the new end. A row whose quote is still in the
 conversation is kept while `memory_keep_quoted_evidence` is on, and any other
 row is withdrawn, with the same audit rows. Withdrawn evidence is never
-restored by a later capture: the evidence table does not record why a row was
+restored by a later capture on its own. The one exception is the duplicate
+rule above: when a re-pointed row lands on wording a withdrawn row of the same
+proposal already holds, that row takes the re-pointed row's place, so support
+stays as it was. The evidence table does not record why a row was
 withdrawn, so a lesson that one capture missed with its quote gone, and a
 later capture finds again word for word, stays without that evidence, and the
 agent, which skips statements already recorded as evidence, does not propose
