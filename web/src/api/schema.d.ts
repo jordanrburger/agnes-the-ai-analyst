@@ -109145,6 +109145,7 @@ export interface operations {
             query?: {
                 status?: string | null;
                 limit?: number;
+                q?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -109234,6 +109235,7 @@ export interface operations {
             query?: {
                 status?: string | null;
                 limit?: number;
+                q?: string | null;
             };
             header?: {
                 authorization?: string | null;

@@ -13461,12 +13461,14 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True)
-    async def assigned_issues_list(status: str = ISSUE_STATUS_ACTIVE, limit: int = 100) -> dict:
+    async def assigned_issues_list(status: str = ISSUE_STATUS_ACTIVE, limit: int = 100, q: str = "") -> dict:
         """List the issue reports assigned to a responder group the caller is in.
 
         Args:
             status: active (not resolved) | open | awaiting_customer | resolved | all.
             limit: Max rows to return.
+            q: Only reports whose title, message or reporter holds every word, ignoring case and accents;
+                ``#N`` also matches report N.
 
         Mirrors ``GET /api/issues/assigned`` and ``agnes issue assigned``. Needs
         responder queues on (``404 not_found`` otherwise); ``403 not_a_responder``
@@ -13475,7 +13477,7 @@ def register_foundation_tools(
         async with _self_call_client() as c:
             r = await c.get(
                 f"{base_url}/api/issues/assigned",
-                params={"status": status, "limit": limit},
+                params=_with_q({"status": status, "limit": limit}, q),
                 headers={**headers_fn(), **_ISSUE_HEADERS},
                 timeout=30,
             )
@@ -13594,12 +13596,14 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True)
-    async def shared_issues_list(status: str = ISSUE_STATUS_ACTIVE, limit: int = 50) -> dict:
+    async def shared_issues_list(status: str = ISSUE_STATUS_ACTIVE, limit: int = 50, q: str = "") -> dict:
         """List the issue reports the caller takes part in as a participant (someone else filed them).
 
         Args:
             status: active (not resolved) | open | awaiting_customer | resolved | all.
             limit: Max rows to return.
+            q: Only reports whose title, message or reporter email holds every word, ignoring case and
+                accents; ``#N`` also matches report N.
 
         Mirrors ``GET /api/issues/shared`` and ``agnes issue shared``. Read one with ``get_issue`` and reply
         with ``issue_comment``, as the reporter does.
@@ -13607,7 +13611,7 @@ def register_foundation_tools(
         async with _self_call_client() as c:
             r = await c.get(
                 f"{base_url}/api/issues/shared",
-                params={"status": status, "limit": limit},
+                params=_with_q({"status": status, "limit": limit}, q),
                 headers={**headers_fn(), **_ISSUE_HEADERS},
                 timeout=30,
             )

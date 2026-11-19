@@ -2166,13 +2166,15 @@ async def list_my_issues(
 def list_shared_issues(
     status: str | None = None,
     limit: int = 50,
+    q: str | None = Query(default=None, max_length=200),
     user: dict = Depends(get_current_user),
     repo: Any = Depends(_issues_repo),
 ):
     """The reports the caller takes part in as a participant, newest activity first.
 
     Someone else filed them and added the caller, or a responder or an admin did. Restricted reports are
-    filtered by the caller's rights, as on the admin queue.
+    filtered by the caller's rights, as on the admin queue. `q` keeps the reports whose title, message or reporter
+    email holds every word, ignoring case and accents; `#N` also matches report N.
     """
     from app.web.route_helpers import support_tracker_categorizes
 
@@ -2180,8 +2182,8 @@ def list_shared_issues(
     reporter_id, _ = _reporter(user)
     withheld, pages = _withheld_surface(user), _withheld_pages(user)
     envelope = _envelope(
-        repo.list_shared_with(reporter_id, status=st, limit=lim, exclude_surface=withheld, exclude_pages=pages),
-        repo.count_shared_with(reporter_id, status=st, exclude_surface=withheld, exclude_pages=pages),
+        repo.list_shared_with(reporter_id, status=st, limit=lim, exclude_surface=withheld, exclude_pages=pages, q=q),
+        repo.count_shared_with(reporter_id, status=st, exclude_surface=withheld, exclude_pages=pages, q=q),
         lim,
     )
     return {**envelope, "categorizes": support_tracker_categorizes()}
@@ -2191,6 +2193,7 @@ def list_shared_issues(
 async def list_assigned_issues(
     status: str | None = None,
     limit: int = 100,
+    q: str | None = Query(default=None, max_length=200),
     user: dict = Depends(get_current_user),
     repo: Any = Depends(_issues_repo),
 ):
@@ -2199,7 +2202,8 @@ async def list_assigned_issues(
     A group the rubric names as a responder, or the coordinators group behind the default responder (which also
     takes reports whose responder left the rubric). Needs issue triage and responder queues on and the rubric on
     (`404 not_found` otherwise); `403 not_a_responder` when the caller is in no responder group. Restricted reports
-    are filtered by the caller's rights, as on the admin queue.
+    are filtered by the caller's rights, as on the admin queue. `q` keeps the reports whose title, message or
+    reporter holds every word, ignoring case and accents; `#N` also matches report N.
     """
     rubric = active_rubric()
     if rubric is None:
@@ -2212,8 +2216,8 @@ async def list_assigned_issues(
     st, lim = _status_or_400(status), _clamp(limit)
     hidden = withheld_filters(user)
     envelope = _envelope(
-        repo.list_for_responders(scope, status=st, limit=lim, **hidden),
-        repo.count_for_responders(scope, status=st, **hidden),
+        repo.list_for_responders(scope, status=st, limit=lim, q=q, **hidden),
+        repo.count_for_responders(scope, status=st, q=q, **hidden),
         lim,
     )
     return {

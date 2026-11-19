@@ -17,10 +17,10 @@ export function storeModerationApi(api: ApiClient) {
           params: { query: { status: SUBMISSION_NEEDS_REVIEW_STATUS, limit: 1 } },
         }),
       ).then((page) => page.total),
-    pendingShareRequests: (): Promise<ShareRequestsPage> =>
+    pendingShareRequests: (q?: string): Promise<ShareRequestsPage> =>
       unwrap(
         api.GET('/api/admin/share-requests', {
-          params: { query: { status: 'pending', limit: 200 } },
+          params: { query: { status: 'pending', limit: 200, ...(q ? { q } : {}) } },
         }),
       ),
     decideShareRequest: (id: string, decision: ShareRequestDecision): Promise<ShareRequestItem> =>
@@ -30,10 +30,10 @@ export function storeModerationApi(api: ApiClient) {
           body: { decision },
         }),
       ),
-    verificationRequests: (): Promise<VerificationRequestsPage> =>
+    verificationRequests: (q?: string): Promise<VerificationRequestsPage> =>
       unwrap(
         api.GET('/api/admin/store/verification-requests', {
-          params: { query: { limit: 200 } },
+          params: { query: { limit: 200, ...(q ? { q } : {}) } },
         }),
       ),
   }

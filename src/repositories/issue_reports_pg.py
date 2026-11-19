@@ -131,6 +131,7 @@ _REPORTER_NAMES = (
 )
 _OWN_REPORT_FIELDS = ("r.title", "r.body")
 _QUEUE_FIELDS = (*_OWN_REPORT_FIELDS, "r.created_by_email", *_REPORTER_NAMES)
+_SHARED_FIELDS = (*_OWN_REPORT_FIELDS, "r.created_by_email")
 
 
 def _with_search(
@@ -666,8 +667,11 @@ class IssueReportsPgRepository:
         limit: int = 100,
         exclude_surface: str | None = None,
         exclude_pages: str | None = None,
+        q: str | None = None,
     ) -> list[dict[str, Any]]:
-        where, params = _without_surface(*responder_scope_sql(scope), exclude_surface, exclude_pages)
+        where, params = _with_search(
+            *_without_surface(*responder_scope_sql(scope), exclude_surface, exclude_pages), q, _QUEUE_FIELDS
+        )
         return self._list(where, params, status=status, limit=limit)
 
     def count_for_responders(
@@ -677,8 +681,11 @@ class IssueReportsPgRepository:
         status: str | None = None,
         exclude_surface: str | None = None,
         exclude_pages: str | None = None,
+        q: str | None = None,
     ) -> int:
-        where, params = _without_surface(*responder_scope_sql(scope), exclude_surface, exclude_pages)
+        where, params = _with_search(
+            *_without_surface(*responder_scope_sql(scope), exclude_surface, exclude_pages), q, _QUEUE_FIELDS
+        )
         return self._count(where, params, status)
 
     def triage_load(
@@ -841,8 +848,11 @@ class IssueReportsPgRepository:
         limit: int = 50,
         exclude_surface: str | None = None,
         exclude_pages: str | None = None,
+        q: str | None = None,
     ) -> list[dict[str, Any]]:
-        where, params = _without_surface(_SHARED_WITH, {"uid": user_id}, exclude_surface, exclude_pages)
+        where, params = _with_search(
+            *_without_surface(_SHARED_WITH, {"uid": user_id}, exclude_surface, exclude_pages), q, _SHARED_FIELDS
+        )
         return self._list(where, params, status=status, limit=limit)
 
     def count_shared_with(
@@ -852,8 +862,11 @@ class IssueReportsPgRepository:
         status: str | None = None,
         exclude_surface: str | None = None,
         exclude_pages: str | None = None,
+        q: str | None = None,
     ) -> int:
-        where, params = _without_surface(_SHARED_WITH, {"uid": user_id}, exclude_surface, exclude_pages)
+        where, params = _with_search(
+            *_without_surface(_SHARED_WITH, {"uid": user_id}, exclude_surface, exclude_pages), q, _SHARED_FIELDS
+        )
         return self._count(where, params, status)
 
     def add_participant(self, issue_id: str, user_id: str, *, added_by: str, cap: int) -> bool:
