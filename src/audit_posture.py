@@ -2864,6 +2864,7 @@ READ_POSTURE: dict[str, str] = {
     # Ask Agnes in Artifacts phase 1 (Task 2): main-origin content and
     # per-query data reads, the same action as every other artifact read.
     "GET /api/artifacts/{artifact_id}/content": "artifact.read",
+    "GET /api/artifacts/{artifact_id}/markdown": "artifact.read",
     "GET /api/artifacts/{artifact_id}/sheet": "artifact.sheet.read",
     "GET /api/artifacts/{artifact_id}/sheet/workbook": "artifact.sheet.read",
     "GET /api/artifacts/{artifact_id}/sheet/range": "artifact.sheet.read",

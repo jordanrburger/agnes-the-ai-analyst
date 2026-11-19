@@ -23255,6 +23255,25 @@
         "title": "ArtifactTagsUpdateResponse",
         "type": "object"
       },
+      "ArtifactUnavailableReason": {
+        "properties": {
+          "kind": {
+            "const": "artifact_unavailable",
+            "title": "Kind",
+            "type": "string"
+          },
+          "share": {
+            "title": "Share",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "share"
+        ],
+        "title": "ArtifactUnavailableReason",
+        "type": "object"
+      },
       "ArtifactUsageResponse": {
         "properties": {
           "bucket": {
@@ -25349,9 +25368,17 @@
             "type": "string"
           },
           "people": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "default": 0,
-            "title": "People",
-            "type": "integer"
+            "description": "People it is shared with directly; null when the caller cannot manage it.",
+            "title": "People"
           }
         },
         "required": [
@@ -60599,6 +60626,9 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/NotSharedReason"
+              },
+              {
+                "$ref": "#/components/schemas/ArtifactUnavailableReason"
               },
               {
                 "$ref": "#/components/schemas/BridgeReason"
@@ -216801,6 +216831,85 @@
           }
         },
         "summary": "Set Look Lock",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/markdown": {
+      "get": {
+        "description": "Download one live version as Markdown from the app, without a reader-host sign-in.\n\nThe author's own Markdown when it was kept, else a conversion; the head version when\n``version`` is omitted. Same body, filename and hourly export counter as the reader\nhost's ``/p/{share_id}/export/markdown``, charged to the caller. A version still held by the security\ncheck is refused to readers, as everywhere else.",
+        "operationId": "export_markdown_api_artifacts__artifact_id__markdown_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 2147483647,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Version"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/markdown": {}
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export Markdown",
         "tags": [
           "artifacts"
         ]

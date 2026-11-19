@@ -9615,6 +9615,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/{artifact_id}/markdown": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["export_markdown_api_artifacts__artifact_id__markdown_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/{artifact_id}/opened": {
         parameters: {
             query?: never;
@@ -29714,6 +29730,10 @@ export interface components {
             artifact_id: string;
             tags: string[];
         };
+        ArtifactUnavailableReason: {
+            kind: "artifact_unavailable";
+            share: string;
+        };
         ArtifactUsageResponse: {
             bucket?: string | null;
             instance: components["schemas"]["ArtifactUsageTotals"];
@@ -29948,7 +29968,7 @@ export interface components {
         ArtifactViewerSharing: {
             groups: string[];
             level: "private" | "groups" | "everyone" | "public";
-            people: number;
+            people: number | null;
         };
         ArtifactViewerStatusBars: {
             draft_mode: "badge" | "full";
@@ -35219,7 +35239,7 @@ export interface components {
             code: number;
             debug: components["schemas"]["ErrorDebug"] | null;
             explain: string;
-            reason: components["schemas"]["NotSharedReason"] | components["schemas"]["BridgeReason"] | components["schemas"]["ViewAsSelfReason"] | components["schemas"]["ViewAsReason"] | components["schemas"]["AdminElevationPausedReason"] | null;
+            reason: components["schemas"]["NotSharedReason"] | components["schemas"]["ArtifactUnavailableReason"] | components["schemas"]["BridgeReason"] | components["schemas"]["ViewAsSelfReason"] | components["schemas"]["ViewAsReason"] | components["schemas"]["AdminElevationPausedReason"] | null;
             request_id: string | null;
             title: string;
             tone: "gone" | "locked" | "broken" | "wait";
@@ -83430,6 +83450,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LockResult"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_markdown_api_artifacts__artifact_id__markdown_get: {
+        parameters: {
+            query?: {
+                version?: number | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/markdown": unknown;
                 };
             };
             401: {
