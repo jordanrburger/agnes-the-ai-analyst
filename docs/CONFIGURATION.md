@@ -1206,8 +1206,8 @@ into these limits: build the index rather than raising the limits. Check with
 The statement migration 0369 logs builds the index on every partition in one
 go and blocks telemetry inserts while it runs, so run it only in a maintenance
 window. To build it while telemetry keeps arriving, first create the parent
-alone in one short transaction, so its lock wait gives up instead of queueing
-inserts behind it: `begin; set local lock_timeout = '2s'; create index if not
+alone in one short transaction, so its pending lock request holds up new
+inserts for at most two seconds: `begin; set local lock_timeout = '2s'; create index if not
 exists ix_telemetry_batches_session_refs on only telemetry_batches using gin
 (session_refs) where session_refs is not null; commit;` (on a timeout, roll back
 and retry later). It stays not valid until every partition has its index
@@ -1222,9 +1222,12 @@ or build one outside a transaction with `create index concurrently
 <partition>_session_refs_idx on <partition> using gin (session_refs) where
 session_refs is not null`; attach it with `alter index
 ix_telemetry_batches_session_refs attach partition <partition>_session_refs_idx`.
-A cancelled concurrent build leaves an index that is not valid under that name:
-drop it with `drop index concurrently <partition>_session_refs_idx` and build it
-again. When the list is empty, `indisvalid` of the parent is true. The same steps
+A cancelled concurrent build can leave an index that is not valid under that
+name: drop it with `drop index concurrently if exists
+<partition>_session_refs_idx` and build it again. Finish when the parent's
+`indisvalid` is true; if the list is empty but it is still false (retention
+dropped the last uncovered partition before its attach), drop the parent and
+build it again in a maintenance window. The same steps
 repair a parent that is listed but not valid.
 
 ---
