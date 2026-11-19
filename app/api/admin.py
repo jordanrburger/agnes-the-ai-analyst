@@ -25557,7 +25557,6 @@ async def admin_retry_store_submission(
     is what keeps a Private item's live bundle quarantined, as for rescan.
     """
     from app.api.store import (
-        _hold_entity_write_lock,
         _plugin_dir,
         _submission_plugin_dir,
         _version_no_for_submission,
@@ -25604,21 +25603,20 @@ async def admin_retry_store_submission(
     if not plugin_dir.exists():
         raise HTTPException(status_code=410, detail="bundle_missing")
 
-    async with _hold_entity_write_lock(entity_id):
-        review_token = _claim_review_slot(submission_id)
-        try:
-            if ent:
-                _refuse_reopening_blocked_bundle(ent, submission_id, subs)
-            subs.update_status(submission_id, status="pending_llm")
-            audit_repo().log(
-                user_id=user["id"],
-                action="store.submission.retry",
-                resource=f"store_submission:{submission_id}",
-                params={"entity_id": entity_id},
-            )
-        except BaseException:
-            review_marker.clear(submission_id, review_token)
-            raise
+    review_token = _claim_review_slot(submission_id)
+    try:
+        if ent:
+            _refuse_reopening_blocked_bundle(ent, submission_id, subs)
+        subs.update_status(submission_id, status="pending_llm")
+        audit_repo().log(
+            user_id=user["id"],
+            action="store.submission.retry",
+            resource=f"store_submission:{submission_id}",
+            params={"entity_id": entity_id},
+        )
+    except BaseException:
+        review_marker.clear(submission_id, review_token)
+        raise
     background.add_task(
         run_llm_review,
         submission_id,
