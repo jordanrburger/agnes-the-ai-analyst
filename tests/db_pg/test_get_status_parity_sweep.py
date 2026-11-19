@@ -375,9 +375,7 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "GET /api/issues/assigned": (
         "the responder queue reads `issue_reports`, a PG-only table; Postgres answers 404 while triage or its rubric is off"
     ),
-    "GET /api/issues/shared": (
-        "the reports shared with the caller read `issue_participants`, a PG-only table"
-    ),
+    "GET /api/issues/shared": ("the reports shared with the caller read `issue_participants`, a PG-only table"),
     # LLM observability read surfaces (design 2026-09-08 §3.4/§3.5) —
     # parameter-free (every query param has a default) and each resolves a
     # PG-only repo as a FastAPI dependency before its own body runs.
