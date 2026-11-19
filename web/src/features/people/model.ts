@@ -1,5 +1,6 @@
 import type { components } from '../../api/schema'
 import { unitsViewHref } from './peopleView'
+import { sinceWord } from '../../patterns/moment'
 
 export interface PersonRef {
   email: string
@@ -54,20 +55,15 @@ export interface PersonStatusFields {
   not_reported_since?: string | null
 }
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-
-function statusDate(iso: string): string {
-  const at = new Date(iso)
-  if (Number.isNaN(at.getTime())) return iso
-  return `${at.getUTCDate()} ${MONTHS[at.getUTCMonth()]} ${at.getUTCFullYear()}`
-}
-
-export function personStatusLabel(person: PersonStatusFields): string | null {
+export function personStatusLabel(
+  person: PersonStatusFields,
+  now: Date = new Date(),
+): string | null {
   if (person.status === 'deactivated') return 'No longer active'
   if (person.status !== 'not_reported') return null
   const by = person.not_reported_by || 'the directory sync provider'
   return person.not_reported_since
-    ? `Not reported by ${by} since ${statusDate(person.not_reported_since)}`
+    ? `Not reported by ${by} since ${sinceWord(person.not_reported_since, now)}`
     : `Not reported by ${by}`
 }
 
