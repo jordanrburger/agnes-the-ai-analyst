@@ -6,6 +6,17 @@ export function OrgChartMark({ avatar, photoUrl }: { avatar?: ReactNode; photoUr
   const [load, setLoad] = useState<Load | undefined>(undefined)
   const current = load && load.url === photoUrl ? load.state : undefined
   if (!photoUrl || current === 'failed') return <>{avatar}</>
+  if (!avatar)
+    return (
+      <img
+        className="org-chart__photo org-chart__photo--solo"
+        src={photoUrl}
+        alt=""
+        loading="lazy"
+        draggable={false}
+        onError={() => setLoad({ url: photoUrl, state: 'failed' })}
+      />
+    )
   return (
     <span className="org-chart__mark">
       {avatar}
