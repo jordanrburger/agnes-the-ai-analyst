@@ -337,16 +337,26 @@ function McpSourceDetailRoute() {
       sections={(d) =>
         mainSections(d, {
           memberAccess:
-            access.data && !(access.data.enabled && groupList.isPending)
+            access.isError || groupList.isError
               ? {
-                  enabled: access.data.enabled,
-                  allowWrites: access.data.allow_writes,
-                  groups: access.data.group_ids.map((id) => {
-                    const group = groupList.data?.find((candidate) => candidate.id === id)
-                    return { id, name: group ? group.display_name || group.name : id }
-                  }),
+                  enabled: false,
+                  allowWrites: false,
+                  groups: [],
+                  retry: () => {
+                    void access.refetch()
+                    void groupList.refetch()
+                  },
                 }
-              : null,
+              : access.data && !(access.data.enabled && groupList.isPending)
+                ? {
+                    enabled: access.data.enabled,
+                    allowWrites: access.data.allow_writes,
+                    groups: access.data.group_ids.map((id) => {
+                      const group = groupList.data?.find((candidate) => candidate.id === id)
+                      return { id, name: group ? group.display_name || group.name : id }
+                    }),
+                  }
+                : null,
           form: (section) => form.body(section, source_id),
           onSetSecret: async (values) => {
             const value = str(values, 'value')

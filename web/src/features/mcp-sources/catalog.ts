@@ -93,7 +93,8 @@ export function paramErrors(
     else if (/[\s/?#@\\:]/.test(value)) {
       errors[param.key] = `${param.label} can't contain spaces, slashes or the characters ? # @ :.`
     } else if (authority.includes(`{${param.key}}`) && value.includes('.')) {
-      errors[param.key] = `Enter ${param.label.toLowerCase()} without dots: only the first part of the address.`
+      errors[param.key] =
+        `Enter ${param.label.toLowerCase()} without dots: only the first part of the address.`
     }
   }
   if (Object.keys(errors).length > 0) return errors

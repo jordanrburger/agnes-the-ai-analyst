@@ -8,6 +8,7 @@ import {
   Note,
   ResourceChip,
   RowActions,
+  StateView,
   StatusMark,
   type Column,
   type DetailSection,
@@ -150,6 +151,7 @@ export interface MemberAccessView {
   enabled: boolean
   groups: { id: string; name: string }[]
   allowWrites: boolean
+  retry?: () => void
 }
 
 export interface SourceSectionsContext {
@@ -196,7 +198,17 @@ function memberAccessSection(source: MCPSourceDetail, view: MemberAccessView): D
         ]}
       />
     ),
-    body: view.enabled ? (
+    body: view.retry ? (
+      <StateView
+        state="failed"
+        message="Couldn't load who this source is enabled for."
+        action={
+          <Button variant="secondary" onClick={view.retry}>
+            Try again
+          </Button>
+        }
+      />
+    ) : view.enabled ? (
       <>
         <div className="tw:flex tw:flex-wrap tw:gap-2">
           {view.groups.map((group) => (
