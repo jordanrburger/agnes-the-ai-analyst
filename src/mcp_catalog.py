@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -190,3 +191,22 @@ def source_display_name(source: dict[str, Any], entry: dict[str, Any] | None) ->
     if entry:
         return str(entry["name"])
     return readable_source_name(str(source.get("name") or source.get("id") or ""))
+
+
+def _fold(text: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", text or "")
+    stripped = "".join(c for c in decomposed if not unicodedata.combining(c))
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", stripped.lower()).split())
+
+
+def find_catalog_entry_by_text(text: str | None) -> dict[str, Any] | None:
+    haystack = f" {_fold(text or '')} "
+    if haystack.strip() == "":
+        return None
+    best: tuple[int, dict[str, Any]] | None = None
+    for entry in load_catalog():
+        for label in (entry["name"], str(entry["slug"]).replace("-", " ")):
+            needle = _fold(label)
+            if needle and f" {needle} " in haystack and (best is None or len(needle) > best[0]):
+                best = (len(needle), entry)
+    return best[1] if best else None

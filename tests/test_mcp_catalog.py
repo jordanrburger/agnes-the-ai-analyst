@@ -124,3 +124,21 @@ def test_fill_endpoint_rejects_values_that_are_not_one_segment():
     assert databricks
     with pytest.raises(ValueError):
         mcp_catalog.fill_endpoint(databricks, {"workspace": "a.evil.example"})
+
+
+@pytest.mark.parametrize(
+    "text,slug",
+    [
+        ("connect Notion please", "notion"),
+        ("CONNECT NOTION", "notion"),
+        ("add google drive", "google-drive"),
+        ("nothing known here", None),
+    ],
+)
+def test_find_catalog_entry_by_text(text, slug):
+    entry = mcp_catalog.find_catalog_entry_by_text(text)
+    assert (entry["slug"] if entry else None) == slug
+
+
+def test_fold_ignores_accents_and_case():
+    assert mcp_catalog._fold("Café  Noir") == mcp_catalog._fold("cafe noir")
