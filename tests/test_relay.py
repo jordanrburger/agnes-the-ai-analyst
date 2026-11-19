@@ -331,8 +331,16 @@ def test_relay_streams_sse_chunks_incrementally():
     asyncio.run(_run())
 
 
-@pytest.mark.parametrize("budget_refusal", ["budget_exhausted", "run_budget_exhausted", "provider_quota", None])
-def test_relay_non_sse_anthropic_response_stays_buffered(budget_refusal):
+@pytest.mark.parametrize(
+    ("budget_refusal", "run_refusal"),
+    [
+        ("budget_exhausted", None),
+        ("run_budget_exhausted", None),
+        ("provider_quota", "agent_paused"),
+        (None, "task_yielded"),
+    ],
+)
+def test_relay_non_sse_anthropic_response_stays_buffered(budget_refusal, run_refusal):
     """Non-stream /anthropic responses (JSON endpoints, upstream errors) keep
     the legacy buffered Content-Length write — only event streams switch to
     chunked forwarding."""
@@ -344,6 +352,8 @@ def test_relay_non_sse_anthropic_response_stays_buffered(budget_refusal):
             headers = {"content-type": "application/json", "x-should-retry": "false"}
             if budget_refusal is not None:
                 headers["x-agnes-budget-refusal"] = budget_refusal
+            if run_refusal is not None:
+                headers["x-agnes-run-refusal"] = run_refusal
             content = b'{"error":{"message":"nope"}}'
 
             async def aread(self):
@@ -387,6 +397,10 @@ def test_relay_non_sse_anthropic_response_stays_buffered(budget_refusal):
                 assert f"x-agnes-budget-refusal: {budget_refusal}\r\n".encode() in data
             else:
                 assert b"x-agnes-budget-refusal:" not in data
+            if run_refusal == "task_yielded":
+                assert b"x-agnes-run-refusal: task_yielded\r\n" in data
+            else:
+                assert b"x-agnes-run-refusal:" not in data
             assert b'{"error":{"message":"nope"}}' in data
             writer.close()
         finally:

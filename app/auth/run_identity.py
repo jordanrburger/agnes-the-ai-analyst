@@ -21,6 +21,7 @@ _GATE_CLOSED_BY_TRANSPORT = {
 OWNER_DEACTIVATED = "agent_owner_deactivated"
 AGENT_PAUSED = "agent_paused"
 TASK_YIELDED = "task_yielded"
+RUN_REFUSAL_HEADER = "x-agnes-run-refusal"
 
 
 def agent_is_paused(agent_id: Any) -> bool:

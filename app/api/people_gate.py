@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any
 
 from fastapi import HTTPException
@@ -64,3 +65,27 @@ def refuse_shared_run(user: Any, what: str) -> None:
                 "message": f"An agent shared with you does not read your {what}; the person reads them themselves.",
             },
         )
+
+
+@dataclass(frozen=True)
+class Viewer:
+    caller: dict[str, Any]
+    visible_agents: set[str] | None
+    own_agents: set[str] | None
+
+
+def people_viewer(user: Any) -> Viewer:
+    from app.auth.session_principal import AgentPrincipal
+    from src.people.place import visible_agent_ids
+    from src.repositories import users_repo
+
+    if isinstance(user, dict):
+        return Viewer(user, None, None)
+    acting = acting_user_id(user)
+    caller = (users_repo().get_by_id(acting) if acting else None) or {}
+    if not isinstance(user, AgentPrincipal):
+        return Viewer(caller, set(), set())
+    visible = visible_agent_ids(str(caller.get("id") or "")) if caller else set()
+    if shared_run(user):
+        return Viewer({"email": caller.get("email")}, visible & visible_agent_ids(str(user.owner_user_id)), set())
+    return Viewer(caller, visible, {str(user.agent_id)})
