@@ -1008,7 +1008,7 @@ database that still holds the stash table. Pattern for a new revision: a
 `tests/db_pg/test_alembic_people_section_downgrade_keeps_data.py`.
 
 A rollback below `0596_directory_identity_sync` keeps the aliases an admin added
-(stashed as `admin_alias`, restored by the `0582` upgrade once `0580` has rebuilt
+(stashed as `admin_alias`, restored by the `0596` upgrade once `0594` has rebuilt
 `directory_identities`) and drops provider data that the next full read brings
 back: the sync rows' `manager_external_id`, `aliases` and `account_status`, the
 sync cursors and `last_sweep_at`, and the photo cache.
