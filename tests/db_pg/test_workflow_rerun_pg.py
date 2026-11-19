@@ -5,8 +5,8 @@ from datetime import UTC, datetime, timedelta
 import pytest
 import sqlalchemy as sa
 
-from src.workflows.engine.deterministic import Scripted
-from src.workflows.engine.executors import SendResult, StepFailed
+from src.workflows.engine.deterministic import Scripted, SimulatedCrash
+from src.workflows.engine.executors import AsyncObservation, SendResult, StepFailed
 from src.workflows.engine.rerun import start_rerun
 from src.workflows.engine.runs import RunRefused
 from tests.db_pg.test_workflows_engine_pg import _artifacts_env, _claim_authority_is_not_under_test, _drive, _root
@@ -45,10 +45,13 @@ bindings:
   partner: {email: "p@example.com"}
   sender_person: {person: "wf-owner@example.com"}
 do:
-  - note:
-      action: email.send
-      input: {to: [$bindings.partner], subject: "Hello", body: "Hi there"}
-      approval: person($bindings.sender_person)
+  - both:
+      fork:
+        note:
+          action: email.send
+          input: {to: [$bindings.partner], subject: "Hello", body: "Hi there"}
+          approval: person($bindings.sender_person)
+        draft: {agent: $bindings.reviewer, task: "draft", output_schema: {ok: bool}}
   - publish: {agent: $bindings.reviewer, task: "publish", output_schema: {ok: bool}}
 """
 
@@ -68,6 +71,42 @@ class RecordedSend(Scripted):
 
         email.persist_send_record(ctx, SEND_RECORD)
         return super().send(ctx, plan, attempt)
+
+
+PHONED = """
+workflow: rerun-call
+goal: "Ask the branch head again after a failed run"
+trigger: {manual: true}
+bindings:
+  reviewer: {agent: reviewer}
+  approver: {person: "wf-owner@example.com"}
+  branch_head: {phone: "+420000000002"}
+  caller: {agent: scout}
+do:
+  - ring:
+      action: phone.call
+      input:
+        to: $bindings.branch_head
+        agent: $bindings.caller
+        questions: ["When do you open?"]
+        brief: "Ask about opening hours."
+        language: en
+      approval: person($bindings.approver)
+  - publish: {agent: $bindings.reviewer, task: "publish", output_schema: {ok: bool}}
+"""
+
+ANSWERED = {
+    "call_id": "c2",
+    "outcome": "answered",
+    "quotes": [],
+    "processing_failed": False,
+    "placement_uncertain": False,
+}
+
+
+class ObservedCall(Scripted):
+    def observe(self, ctx, plan):
+        return AsyncObservation("done", output=dict(self.outputs.get(ctx.step_name, {})))
 
 
 def _rerun(source: str, by: str = OWNER) -> dict:
@@ -104,18 +143,26 @@ def test_a_rerun_takes_over_the_finished_branch_and_runs_the_failed_step_once(sv
     assert _refusal(rerun["id"]).code == "not_failed"
 
 
-@pytest.mark.parametrize(("outcome", "sent_again"), [("accepted", []), ("not_sent", ["tell"])])
-def test_a_rerun_takes_over_a_send_settled_as_sent_after_the_run_failed(svc, outcome, sent_again):
+@pytest.mark.parametrize(
+    ("outcome", "answer", "taken"),
+    [
+        ("accepted", {"output": {"ts": "1.2"}, "provider_ref": "slack-1"}, {"ts": "1.2", "ref": "slack-1"}),
+        ("accepted", {}, {}),
+        ("not_sent", {}, None),
+    ],
+)
+def test_a_rerun_takes_over_a_send_settled_as_sent_after_the_run_failed(svc, outcome, answer, taken):
     from src.repositories import workflow_engine_repo
     from src.workflows import reconcile
 
     _, activation = _save(svc, FORKED)
     source = _root(activation)
     first = Scripted(
-        sends={"tell": [SendResult("unknown", output={"ts": "1.2"}, provider_ref="slack-1", error="timeout")]},
+        sends={"tell": [SendResult("unknown", error="timeout", **answer)]},
         steps={"draft": [StepFailed("model down")]},
     )
     assert _drive(source, first).state == "failed"
+    assert [name for kind, name, _ in first.calls if kind == "send"] == ["tell"]
     assert _refusal(source).code == "source_in_flight"
     (unknown,) = workflow_engine_repo().invocations_for_root(source)
     reconcile.reconcile_invocation(
@@ -125,12 +172,11 @@ def test_a_rerun_takes_over_a_send_settled_as_sent_after_the_run_failed(svc, out
     rerun = _rerun(source)
     second = Scripted(outputs={"draft": {"ok": True}, "publish": {"ok": True}})
     assert _drive(rerun["id"], second).state == "succeeded"
-    assert [name for name, _ in second.delivered] == sent_again
-    assert ({step["step_path"] for step in rerun["takes_over"]} == {"tell"}) is (outcome == "accepted")
-    if outcome == "accepted":
+    assert [name for kind, name, _ in second.calls if kind == "send"] == ([] if taken is not None else ["tell"])
+    assert [step["step_path"] for step in rerun["takes_over"]] == (["tell"] if taken is not None else [])
+    if taken is not None:
         tell = _steps(rerun["id"])["tell"]
-        assert (tell["state"], tell["output"]) == ("succeeded", {"ts": "1.2", "ref": "slack-1"})
-        assert tell["decision"]["taken_over"] is True
+        assert (tell["state"], tell["output"], tell["decision"]["taken_over"]) == ("succeeded", taken, True)
 
 
 def test_the_replies_to_an_email_a_rerun_took_over_stay_readable(svc):
@@ -140,7 +186,7 @@ def test_the_replies_to_an_email_a_rerun_took_over_stay_readable(svc):
     _, activation = _save(svc, EMAILED)
     source = _root(activation)
     sent = {"ref": MESSAGE_ID, "message_id": MESSAGE_ID, "recipients": ["p@example.com"]}
-    first = RecordedSend(outputs={"note": sent}, steps={"publish": [StepFailed("model down")]})
+    first = RecordedSend(outputs={"note": sent, "draft": {"ok": True}}, steps={"publish": [StepFailed("model down")]})
     assert _drive(source, first).state == "failed"
 
     rerun = _rerun(source)
@@ -159,6 +205,66 @@ def test_the_replies_to_an_email_a_rerun_took_over_stay_readable(svc):
         mode="live",
     )
     assert (record.message_id, record.reply_address) == (MESSAGE_ID, SEND_RECORD["reply_address"])
+
+
+def test_an_email_settled_as_sent_after_its_worker_died_keeps_its_replies_readable(svc):
+    from src.repositories import workflow_engine_repo
+    from src.workflows import reconcile
+    from src.workflows.actions import email
+
+    _, activation = _save(svc, EMAILED)
+    source = _root(activation)
+    first = RecordedSend(sends={"note": [SimulatedCrash()]}, steps={"draft": [StepFailed("model down")]})
+    with pytest.raises(SimulatedCrash):
+        _drive(source, first)
+    assert _drive(source, first).state == "failed"
+    (lost,) = workflow_engine_repo().invocations_for_root(source)
+    assert lost["state"] == "outcome_unknown" and lost["receipts"][-1]["provider_ref"] is None
+    reconcile.reconcile_invocation(
+        user_id=OWNER, run_id=source, invocation_id=lost["id"], outcome="accepted", note=None
+    )
+
+    rerun = _rerun(source)
+    second = Scripted(outputs={"draft": {"ok": True}, "publish": {"ok": True}})
+    assert _drive(rerun["id"], second).state == "succeeded"
+    assert second.delivered == []
+    note = _steps(rerun["id"])["note"]
+    record = email.resolve_send(
+        workflow_engine_repo().steps_for_root(rerun["id"]),
+        run_id=rerun["id"],
+        branch="",
+        iteration=0,
+        step_name="note",
+        rendered=note["output"],
+        mode="live",
+    )
+    assert (record.message_id, note["output"]["ref"]) == (MESSAGE_ID, MESSAGE_ID)
+
+
+def test_a_call_settled_as_placed_whose_result_failed_its_step_is_placed_again(svc, monkeypatch):
+    from app import switches
+    from src.repositories import workflow_engine_repo
+    from src.workflows import reconcile
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: name == "voice_calls" or real(name))
+    _, activation = _save(svc, PHONED)
+    source = _root(activation)
+    first = ObservedCall(sends={"ring": [SendResult("unknown", error="timeout")]}, outputs={"ring": {"call_id": "c1"}})
+    assert _drive(source, first).state == "outcome_unknown"
+    (placed,) = workflow_engine_repo().invocations_for_root(source)
+    reconcile.reconcile_invocation(
+        user_id=OWNER, run_id=source, invocation_id=placed["id"], outcome="accepted", note=None
+    )
+    assert _drive(source, first).state == "failed"
+    assert "invalid output" in _steps(source)["ring"]["decision"]["error"]
+
+    rerun = _rerun(source)
+    assert rerun["takes_over"] == []
+    second = ObservedCall(outputs={"ring": ANSWERED, "publish": {"ok": True}})
+    assert _drive(rerun["id"], second).state == "succeeded"
+    assert [name for name, _ in second.delivered] == ["ring"]
+    assert _steps(rerun["id"])["ring"]["output"] == ANSWERED
 
 
 def test_retention_keeps_the_first_run_of_a_rerun_chain_while_a_later_rerun_exists(svc, pg_engine, monkeypatch):
