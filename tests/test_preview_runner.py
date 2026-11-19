@@ -154,3 +154,16 @@ def test_the_container_is_renewed_after_its_render_budget(runner):
     renewed = preview_api.preview_shot(_payload(recycle_after_renders=1), x_runner_token="t")
 
     assert renewed["recycled"] == ["renders"] and len(_browsers(client)) == 2
+
+
+def test_reconcile_skips_while_a_shot_runs_and_keeps_the_current_container(runner):
+    client = runner([_ok()])
+    preview_api.preview_shot(_payload(), x_runner_token="t")
+
+    assert preview_api._shot_lock.acquire(blocking=False)
+    try:
+        assert preview_api._reconcile_once(client) is None
+    finally:
+        preview_api._shot_lock.release()
+    assert preview_api._reconcile_once(client) == 0
+    assert preview_api._session is not None and client.removed == []

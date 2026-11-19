@@ -261,18 +261,19 @@ def _exec_shot(session: dict[str, Any], job: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-def _reconcile_once(client) -> int:
-    with _state_lock:
-        session = _session
-    if session is not None and time.monotonic() - session["started"] >= session["max_age_s"]:
-        if _shot_lock.acquire(blocking=False):
-            try:
-                _drop_session(client, "age")
-            finally:
-                _shot_lock.release()
+def _reconcile_once(client) -> int | None:
+    if not _shot_lock.acquire(blocking=False):
+        return None
+    try:
+        with _state_lock:
+            session = _session
+        if session is not None and time.monotonic() - session["started"] >= session["max_age_s"]:
+            _drop_session(client, "age")
             session = None
-    keep = str(session["generation"]) if session is not None else None
-    return _remove_labelled(client, keep)
+        keep = str(session["generation"]) if session is not None else None
+        return _remove_labelled(client, keep)
+    finally:
+        _shot_lock.release()
 
 
 async def reconcile_loop() -> None:
