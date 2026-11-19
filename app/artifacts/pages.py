@@ -1699,15 +1699,23 @@ def presence_script_tag(share_id: str, *, token: str) -> str:
     )
 
 
-def version_watch_script_tag(share_id: str, *, token: str, ttl_s: int, version: int | None, screen: bool) -> str:
+def version_watch_script_tag(
+    share_id: str, *, token: str, ttl_s: int, version: int | None, screen: bool, guest: bool = False
+) -> str:
     version_text = str(int(version)) if version is not None else ""
     return (
         '<script src="/_static/version-watch.js"'
         f"{_html_attr('data-share', share_id)}"
         f"{_html_attr('data-watch-token', token)}"
         f"{_html_attr('data-watch-token-ttl', str(int(ttl_s)))}"
-        f"{_html_attr('data-version', version_text)}" + (' data-screen="1"' if screen else "") + "></script>"
+        f"{_html_attr('data-version', version_text)}"
+        + (' data-screen="1"' if screen and not guest else "")
+        + (' data-guest="1"' if guest else "")
+        + "></script>"
     )
+
+
+_DRAFT_LOAD = re.compile(r"[0-9a-f]{32}")
 
 
 def live_data_script_tag(
@@ -1719,6 +1727,7 @@ def live_data_script_tag(
     form_responses: bool = False,
     version: int | None = None,
     screen: bool = False,
+    draft_load: str = "",
 ) -> str:
     """The live-data helper tag (wave 2 §2.3), appended like the menu above.
 
@@ -1746,6 +1755,7 @@ def live_data_script_tag(
         + (' data-form-responses="1"' if form_responses else "")
         + (f' data-version="{html.escape(version_text, quote=True)}"' if form_responses and version is not None else "")
         + (' data-screen="1"' if screen else "")
+        + (_html_attr("data-draft-load", draft_load) if form_responses and _DRAFT_LOAD.fullmatch(draft_load) else "")
         + "></script>"
     )
 
@@ -2174,6 +2184,7 @@ def review_page(
     identity: str | None = None,
     sign_out_csrf: str | None = None,
     guest_note: str | None = None,
+    draft_reader: str = "",
 ) -> str:
     """The trusted review shell served at ``/p/{share_id}/review`` (spec §8.4).
 
@@ -2215,7 +2226,12 @@ def review_page(
         if signed_in
         else "Sign in to this Agnes instance to comment."
     )
-    sign_out = guest_sign_out_form(share_id, sign_out_csrf, "btn btn-sm") if identity and sign_out_csrf else ""
+    drafts_tag = '\n<script src="/_static/guest-drafts.js"></script>' if draft_reader else ""
+    sign_out = (
+        guest_sign_out_form(share_id, sign_out_csrf, "btn btn-sm", draft_reader=draft_reader)
+        if identity and sign_out_csrf
+        else ""
+    )
     copy_button = (
         '<button type="button" class="btn btn-sm rv-iconbtn" id="rv-copy-quote" '
         'aria-label="Copy the passage" title="Copy the passage"><svg viewBox="0 0 16 16" width="14" '
@@ -2348,7 +2364,7 @@ it</button>
 <link rel="stylesheet" href="/_static/review.css">
 <script src="/_static/marked.min.js"></script>
 <script src="/_static/markdown-safe.js"></script>
-<script src="/_static/when.js"></script>
+<script src="/_static/when.js"></script>{drafts_tag}
 <script src="/_static/review.js" data-share="{safe_id}"{flow_attr}{page_attrs}
   data-origin="{html.escape(base_url.rstrip("/"), quote=True)}"></script>{embeds_tag}
 {agent_note(base_url, share_id) if base_url else ""}"""
@@ -2700,12 +2716,14 @@ class GuestIdentity:
     label: str
     csrf_token: str
     comments_url: str
+    draft_reader: str = ""
 
 
-def guest_sign_out_form(share_id: str, csrf_token: str, button_class: str) -> str:
+def guest_sign_out_form(share_id: str, csrf_token: str, button_class: str, *, draft_reader: str = "") -> str:
     action = html.escape(_guest_path(share_id, "/signout"), quote=True)
+    reader = _html_attr("data-draft-reader", draft_reader) if draft_reader else ""
     return (
-        f'<form method="post" action="{action}" data-guest-signout>{_csrf_field(csrf_token)}'
+        f'<form method="post" action="{action}" data-guest-signout{reader}>{_csrf_field(csrf_token)}'
         f'<button type="submit" class="{html.escape(button_class, quote=True)}">Sign out</button></form>'
     )
 
@@ -2740,6 +2758,9 @@ def guest_reader_page(
     guest: GuestIdentity | None = None,
     signed_in_comments_url: str | None = None,
     tail: str = "",
+    draft_reader: str = "",
+    draft_page: str = "",
+    draft_load: str = "",
 ) -> str:
     shown = f"{title} › {page_title}" if page_title else title
     label, tone = _GUEST_STATUS.get(status, (status.replace("_", " ").capitalize(), "draft"))
@@ -2846,17 +2867,33 @@ def guest_reader_page(
         disclosure = f"Signed in as {guest.label}. Your reads of this document are recorded under this name."
         sign_in_button = (
             f'<span class="gr-chip" data-guest-state="guest" title="{html.escape(disclosure, quote=True)}">'
-            f"{html.escape(guest.label)}</span>" + guest_sign_out_form(share_id, guest.csrf_token, "gr-btn")
+            f"{html.escape(guest.label)}</span>"
+            + guest_sign_out_form(share_id, guest.csrf_token, "gr-btn", draft_reader=guest.draft_reader)
         )
         byline = byline.replace("</span>", " · reads are recorded</span>", 1)
     passage_attr = f' data-passage-url="{html.escape(passage_url, quote=True)}"' if passage_url else ""
+    draft_attr = ""
+    draft_chip = ""
+    if draft_reader:
+        draft_attr = (
+            _html_attr("data-draft-reader", draft_reader)
+            + _html_attr("data-draft-version", str(int(version)) if version else "")
+            + _html_attr("data-draft-page", draft_page)
+            + _html_attr("data-draft-load", draft_load)
+        )
+        draft_chip = '<span class="gr-draft" id="gr-draft" role="status"></span>'
+    drafts_script = (
+        '\n<script src="/_static/guest-drafts.js"></script>'
+        if draft_reader or (guest is not None and guest.draft_reader)
+        else ""
+    )
     body = f"""<div class="gr" data-share="{html.escape(share_id, quote=True)}"
- data-copy-url="{html.escape(copy_url, quote=True)}"{passage_attr} data-title="{html.escape(page_title or title, quote=True)}">
+ data-copy-url="{html.escape(copy_url, quote=True)}"{passage_attr}{draft_attr} data-title="{html.escape(page_title or title, quote=True)}">
 <header class="gr-bar">
 <div class="gr-left">
 {_guest_brand_mark()}
 <h1 class="gr-title">{html.escape(shown)}</h1>
-{version_chip}{status_chip}{byline}
+{version_chip}{status_chip}{draft_chip}{byline}
 </div>
 <div class="gr-right">
 {present}{comments}
@@ -2873,7 +2910,7 @@ def guest_reader_page(
 </div>
 <p class="gr-toast" id="gr-toast" role="status" hidden></p>
 </div>
-<script src="/_static/when.js"></script>
+<script src="/_static/when.js"></script>{drafts_script}
 <script src="/_static/guest-reader.js"></script>{_GUEST_EMBED_PLAYER if embeds else ""}{tail}"""
     return (
         _app_head(shown, theme=theme, look_next=look_next, theme_head_html=theme_head, head_prefix=head_prefix)

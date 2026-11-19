@@ -1,4 +1,4 @@
-import { chatColumn, useLookNext } from '../../patterns'
+import { chatColumn, formatNumber, useLookNext } from '../../patterns'
 import { Badge, Button, ModeChip, PROMPT_INPUT_CONTAINER, PromptInput } from '@keboola/design'
 import { useState, type ReactNode, type RefObject } from 'react'
 import type { ApiClient } from '../../api/client'
@@ -49,6 +49,7 @@ export interface ComposerProps {
   memoryNotes: number
   slash: ReturnType<typeof useSlashCommands>
   mediaUpload: MediaUpload | undefined
+  maxChars?: number
   canArtifacts: boolean
   canConnect?: boolean
   canMentionPeople: boolean
@@ -76,6 +77,13 @@ const placeholderFor = (
   if (waitingOn === 'approval') return 'Pick an option above…'
   return idle || 'Ask a question…'
 }
+
+const lengthOver = (text: string, max: number | undefined) =>
+  max !== undefined && text.length > max && [...text].length > max
+
+export const overLimitCopy = (length: number, max: number) =>
+  `This message is ${formatNumber(length)} characters, over the ${formatNumber(max)} limit. ` +
+  'Shorten it, or attach long text as a file instead.'
 
 export const Composer = ({
   value,
@@ -105,6 +113,7 @@ export const Composer = ({
   memoryNotes,
   slash,
   mediaUpload,
+  maxChars,
   canArtifacts,
   canConnect = false,
   canMentionPeople,
@@ -131,7 +140,13 @@ export const Composer = ({
   )
   const overCap = overCapLabel(attachments.artifacts.length) !== ''
   const hasContext = context.selection !== null || context.run !== null
-  const hint = memory.inPlay ? memoryHint(memory.off, memoryNotes) : ''
+  const tooLong = lengthOver(value, maxChars)
+  const hint =
+    tooLong && maxChars !== undefined
+      ? overLimitCopy([...value].length, maxChars)
+      : memory.inPlay
+        ? memoryHint(memory.off, memoryNotes)
+        : ''
   const locked = readOnly || paused
   return (
     <div
@@ -159,7 +174,14 @@ export const Composer = ({
           value={value}
           onValueChange={onValueChange}
           onSend={(text) => {
-            if ((!text.trim() && attachments.count === 0) || paused || overCap || sendHeld) return
+            if (
+              (!text.trim() && attachments.count === 0) ||
+              paused ||
+              overCap ||
+              sendHeld ||
+              lengthOver(text, maxChars)
+            )
+              return
             onSend(text)
             onValueChange('')
           }}
@@ -182,7 +204,7 @@ export const Composer = ({
           mentionInsert={(item) => `${item.value} `}
           mentionsGroupHeading={mentionGroupHeading}
           mentionsEmptyText={mentions.loading ? 'Loading…' : 'Nothing you can see matches'}
-          disableSubmit={overCap || sendHeld}
+          disableSubmit={overCap || sendHeld || tooLong}
           onPasteFiles={sendHeld ? undefined : attachments.addFiles}
           prefix={
             <div className="tw:flex tw:items-center tw:gap-1">
@@ -235,17 +257,19 @@ export const Composer = ({
         <Button
           variant="invisible"
           size="small"
-          disabled={steeringPending}
+          disabled={steeringPending || tooLong}
           disabledReason={
-            readOnly
-              ? 'This conversation is read-only'
-              : paused
-                ? 'Resume the agent before updating its answer'
-                : attachments.count > 0 || hasContext
-                  ? 'Send attachments and selected context as a follow-up'
-                  : !value.trim()
-                    ? 'Write a change to the current answer first'
-                    : undefined
+            tooLong
+              ? hint
+              : readOnly
+                ? 'This conversation is read-only'
+                : paused
+                  ? 'Resume the agent before updating its answer'
+                  : attachments.count > 0 || hasContext
+                    ? 'Send attachments and selected context as a follow-up'
+                    : !value.trim()
+                      ? 'Write a change to the current answer first'
+                      : undefined
           }
           title={
             steeringPending
@@ -264,7 +288,10 @@ export const Composer = ({
         </Button>
       )}
       {hint && (
-        <p aria-live="polite" className="tw:mt-1 tw:px-1 tw:text-xs tw:text-muted-foreground">
+        <p
+          aria-live="polite"
+          className={`tw:mt-1 tw:px-1 tw:text-xs ${tooLong ? 'tw:text-destructive' : 'tw:text-muted-foreground'}`}
+        >
           {hint}
         </p>
       )}

@@ -205,6 +205,10 @@
     "routes/memory/items.tsx": {
       "kind": "reversible",
       "reason": "The DELETE restores a dismissed item (it removes the dismissal); dismissing again is one click."
+    },
+    "features/agent-panel-compact/HandsOffToCard.tsx": {
+      "kind": "reversible",
+      "reason": "The × takes back one handoff permission; + in the same card allows that agent again."
     }
   },
   "unsaved-changes": {
@@ -739,11 +743,6 @@
       "count": 1,
       "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
     },
-    "features/admin-telemetry/sections.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
-    },
     "features/admin-users/dialogs.tsx": {
       "kind": "debt",
       "count": 1,
@@ -1165,11 +1164,6 @@
       "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
     },
     "routes/admin/telemetry_.health.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
-    },
-    "routes/admin/telemetry.tsx": {
       "kind": "debt",
       "count": 1,
       "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
@@ -1934,6 +1928,10 @@
       "kind": "debt",
       "count": 1,
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
+    },
+    "features/agent-panel-compact/HandoffPickerDialog.tsx": {
+      "kind": "not-a-page",
+      "reason": "A search inside the Let … hand off to dialog; it ends when an agent is picked or the dialog closes."
     }
   },
   "truncated-text-can-be-read": {

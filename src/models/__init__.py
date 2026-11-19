@@ -196,6 +196,7 @@ from src.models.issue_connectors import (
 )
 from src.models.issue_reports import IssueComment, IssueCommentAttachment, IssueReport
 from src.models.support_pull_state import SupportPullState
+from src.models.service_problem_posts import ServiceProblemPost
 from src.models.issue_triage import (
     IssueAnswerHold,
     IssueReleasedKey,
@@ -302,6 +303,7 @@ from src.models.semantic_health_mutes import SemanticHealthMute
 from src.models.session_annotations import SessionAnnotation
 from src.models.session_facets import SessionFacet
 from src.models.session_failure_issues import SessionFailureIssue, SessionFailureIssueConversation
+from src.models.session_analysis_snapshots import SessionAnalysisSnapshot
 from src.models.session_saved_views import SessionSavedView
 from src.models.session_taxonomy import SessionTaxonomyEvent, SessionTaxonomyNode
 from src.models.session_topic_findings import SessionTopicFinding
@@ -635,6 +637,7 @@ __all__ = [
     "IssueConnectorMessage",
     "IssueConnectorPerson",
     "SupportPullState",
+    "ServiceProblemPost",
     "IssueReleasedKey",
     "IssueResponderMove",
     "IssueTriage",
@@ -729,6 +732,7 @@ __all__ = [
     "SessionFailureIssueConversation",
     "SessionFacetEmbedding",
     "SessionProcessorState",
+    "SessionAnalysisSnapshot",
     "SessionSavedView",
     "UiPreviewFeedback",
     "SessionTaxonomyEvent",

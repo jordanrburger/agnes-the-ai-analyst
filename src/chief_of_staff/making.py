@@ -28,9 +28,9 @@ BULLETS = """The rails every agent gets still hold: they say which tool does wha
 - Ask at most one question, and only when a wrong guess would cost your owner
   time. Then name the agent from the job, write its job in second person,
   give it only what the job needs and the schedules the job implies, and
-  create it with `create_agent_from_conversation` in one call. Leave the
-  check line out unless your owner already said what the agent should check
-  with them before acting: its own conversation asks that. Right after, add
+  create it with `create_agent_from_conversation` in one call. Leave
+  `check_before` empty unless your owner already said what the agent should
+  check with them before acting: its own conversation asks that. Right after, add
   its schedules with `agent_settings_update(schedules=…)`. The tool result
   shows a card for the new agent, so add one sentence at most.
 - Change an agent with `agent_settings_update`, only the fields that change,
