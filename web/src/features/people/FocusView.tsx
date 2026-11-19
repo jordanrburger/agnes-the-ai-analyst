@@ -4,7 +4,6 @@ import { humanError } from '../../api/errorMessages'
 import { AppLink, ListRow, StateView } from '../../patterns'
 import { OrgChartFocus, type OrgChartFocusCard } from '../../patterns/OrgChartFocus'
 import { formatNumber } from '../../patterns/numberFormat'
-import { stringifySearch } from '../../searchParams'
 import {
   linesChain,
   linesMissing,
@@ -17,27 +16,35 @@ import {
   type LinesNode,
   type LinesTree,
 } from './model'
+import { DEFAULT_LEVELS } from './chartLevels'
 import { chartNote, chartSub, moreLabel, Mark, nodeHref } from './orgChartNodes'
 import { PersonFace } from './PeopleTable'
+import { peopleHref } from './peopleView'
 
 const PEER_LIMIT = 12
 
 export function focusHref(
   node: Pick<LinesNode, 'id' | 'email' | 'kind'>,
   show: 'people' | 'agents',
+  levels?: number,
 ): string {
   const focus = node.kind === 'agent' ? node.id : (node.email ?? node.id.slice('person:'.length))
-  return `/people${stringifySearch({
-    focus,
-    layout: 'focus',
-    show: show === 'agents' || node.kind === 'agent' ? 'agents' : undefined,
-  })}`
+  return peopleHref(
+    {
+      focus,
+      layout: 'focus',
+      ...(show === 'agents' || node.kind === 'agent' ? { agents: true as const } : {}),
+      ...(levels !== undefined && levels !== DEFAULT_LEVELS && { levels }),
+    },
+    'chart',
+  )
 }
 
 function lineCard(
   node: LinesNode,
   you: string | undefined,
   show: 'people' | 'agents',
+  levels: number,
 ): OrgChartFocusCard {
   const name = linesName(node)
   const sub = chartSub(node)
@@ -45,7 +52,7 @@ function lineCard(
   return {
     id: node.id,
     title: node.id === you ? `${name} (you)` : name,
-    href: focusHref(node, show),
+    href: focusHref(node, show, levels),
     subtitle: sub,
     note,
     noteTone: personStatusLabel(node) ? 'warning' : undefined,
@@ -61,6 +68,7 @@ export interface ReportingFocusProps {
   focusId: string | undefined
   you: string | undefined
   show: 'people' | 'agents'
+  levels: number
   loading: ReadonlySet<string>
   failed: ReadonlyMap<string, unknown>
   onLoadAll: (node: Pick<LinesNode, 'id'>) => void
@@ -118,7 +126,7 @@ export function ReportingFocus(props: ReportingFocusProps) {
   const cards = (ids: readonly string[]) =>
     ids.flatMap((id) => {
       const node = tree.nodes.get(id)
-      return node ? [lineCard(node, you, show)] : []
+      return node ? [lineCard(node, you, show, props.levels)] : []
     })
   if (!focus) {
     const more = Math.min(props.rootsMissing, 50)
@@ -175,7 +183,7 @@ export function ReportingFocus(props: ReportingFocusProps) {
       label="Reporting lines"
       aboveLabel="Managers"
       above={cards(chain)}
-      focus={lineCard(focus, you, show)}
+      focus={lineCard(focus, you, show, props.levels)}
       focusAction={
         <Button asChild variant="inline">
           <AppLink href={nodeHref(focus)}>Open profile</AppLink>
@@ -217,7 +225,7 @@ export function ReportingFocus(props: ReportingFocusProps) {
                   siblings.length > PEER_LIMIT ? (
                     <ListRow
                       muted
-                      href={focusHref(parent, show)}
+                      href={focusHref(parent, show, props.levels)}
                       title={`Show everyone under ${linesName(parent)}`}
                     />
                   ) : undefined,
@@ -255,9 +263,7 @@ export function TeamFocus({ person }: { person: DirectoryPerson }) {
       }}
       focusAction={
         <Button asChild variant="inline">
-          <AppLink href={`/people${stringifySearch({ focus: person.email })}`}>
-            Open in chart
-          </AppLink>
+          <AppLink href={peopleHref({ focus: person.email }, 'chart')}>Open in chart</AppLink>
         </Button>
       }
       groups={[

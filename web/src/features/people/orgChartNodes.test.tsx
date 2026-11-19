@@ -92,6 +92,32 @@ describe('chart node mapping', () => {
     })
   })
 
+  it('asks for a photo only for a person who has one', () => {
+    const photos = mergeLines([
+      {
+        answer: {
+          nodes: [
+            line('person:with', null, 0, { email: 'with@x.test', has_photo: true }),
+            line('person:without', null, 0, { email: 'without@x.test', has_photo: false }),
+          ],
+          root_ids: [],
+          roots_total: 2,
+          focus_id: null,
+          total: 2,
+          outside_directory_count: 0,
+          directory_empty: false,
+          viewer_outside_directory: false,
+        },
+        at: 1,
+      },
+    ])
+    const chart = toChartTree(photos, undefined, () => true)
+    expect(chart.nodes.get('person:with')?.photoUrl).toBe(
+      '/api/directory/people/with%40x.test/photo',
+    )
+    expect(chart.nodes.get('person:without')?.photoUrl).toBeUndefined()
+  })
+
   it('maps an agent that leads a unit to an accent card with a group frame', () => {
     const desk = tree.nodes.get('agent:desk') as LinesNode
     expect(chartSub(desk)).toBe('Agent-led · Accountable: Ana')

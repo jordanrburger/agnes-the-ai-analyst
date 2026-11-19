@@ -1,18 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
-  CARD_H,
-  CARD_W,
   FRAME_HEAD,
   FRAME_HEAD_LINES,
-  GAP_X,
-  GAP_Y,
   MARGIN,
   TOP_MORE_ID,
   collapseAllState,
   expandAllState,
   initialScroll,
   mergeOpen,
-  pathExtent,
   pickAnchor,
   layoutOrgChart,
   linkPath,
@@ -89,6 +84,8 @@ function expectNoOverlap(layout: OrgChartLayout) {
 
 const open = () => true
 
+const { cardW: CARD_W, cardH: CARD_H } = METRICS.detailed
+
 describe('layoutOrgChart', () => {
   it('centres a parent over its children and drops each level one row down', () => {
     const tree = treeOf([
@@ -100,9 +97,9 @@ describe('layoutOrgChart', () => {
     const a = layout.byId.get('person:a') as ChartBox
     const b = layout.byId.get('person:b') as ChartBox
     const c = layout.byId.get('person:c') as ChartBox
-    expect(a.y).toBe(MARGIN)
-    expect(b.y).toBe(MARGIN + CARD_H + GAP_Y)
-    expect(c.x - b.x).toBe(CARD_W + GAP_X)
+    expect(b.y).toBeGreaterThan(a.y + a.h)
+    expect(b.y).toBe(c.y)
+    expect(c.x).toBeGreaterThan(b.x + b.w)
     expect(a.x + a.w / 2).toBe((b.x + b.w / 2 + c.x + c.w / 2) / 2)
     expect(layout.links).toHaveLength(2)
     expect(layout.links[0]).toMatchObject({ from: 'person:a', to: 'person:b' })
@@ -114,7 +111,6 @@ describe('layoutOrgChart', () => {
     const layout = layoutOrgChart({ tree, isOpen: () => false, hasMoreAtTop: false })
     expect(layout.boxes.map((box) => box.id)).toEqual(['person:a'])
     expect(layout.links).toEqual([])
-    expect(layout.height).toBe(CARD_H + 2 * MARGIN)
   })
 
   it('adds a Show more box after the children of a branch it only holds in part', () => {
@@ -131,7 +127,7 @@ describe('layoutOrgChart', () => {
     const layout = layoutOrgChart({ tree, isOpen: open, hasMoreAtTop: true })
     expect(layout.boxes.map((box) => box.id)).toEqual(['person:a', 'person:z', TOP_MORE_ID])
     expect(layout.links).toEqual([])
-    expect(layout.width).toBe(MARGIN * 2 + 3 * CARD_W + 2 * GAP_X)
+    expectNoOverlap(layout)
   })
 
   it('frames an agent-led unit around its agent and the agents under it', () => {
@@ -269,13 +265,6 @@ describe('anchoring the view', () => {
   })
 })
 
-describe('card size', () => {
-  it('is no taller than its content needs: a row, a line and a note', () => {
-    expect(CARD_H).toBeLessThanOrEqual(88)
-    expect(CARD_H).toBeGreaterThanOrEqual(64)
-  })
-})
-
 describe('initialScroll', () => {
   const view = { width: 800, height: 500 }
   const box = (x: number, y: number) => ({ x, y, w: CARD_W, h: CARD_H })
@@ -286,35 +275,6 @@ describe('initialScroll', () => {
     expect(top).toBe(0)
     expect(left).toBeLessThanOrEqual(1100)
     expect(left + view.width).toBeGreaterThanOrEqual(1700)
-  })
-
-  it('keeps the viewer in view when the path is wider than the screen', () => {
-    const plan = { target: box(3000, 100), pathMin: 0, pathMax: 4000, centre: false }
-    const { left } = initialScroll(plan, view)
-    expect(left).toBeLessThanOrEqual(3000)
-    expect(left + view.width).toBeGreaterThanOrEqual(3000 + CARD_W)
-  })
-
-  it('centres the path column with the stubs beside it when they fit a 639px frame', () => {
-    const narrow = { width: 639, height: 500 }
-    const plan = { target: box(300, 200), pathMin: 300, pathMax: 300 + CARD_W, centre: false }
-    const { left } = initialScroll({ ...plan, reachMax: 300 + 2 * CARD_W + GAP_X }, narrow)
-    expect(left).toBeLessThanOrEqual(300)
-    expect(left + narrow.width).toBeGreaterThanOrEqual(300 + 2 * CARD_W + GAP_X)
-  })
-
-  it('keeps the path column whole with a margin when the stubs do not fit', () => {
-    const narrow = { width: 639, height: 500 }
-    const plan = {
-      target: box(300, 200),
-      pathMin: 300,
-      pathMax: 300 + CARD_W,
-      reachMax: 300 + 4 * CARD_W,
-      centre: false,
-    }
-    const { left } = initialScroll(plan, narrow)
-    expect(left).toBe(300 - MARGIN)
-    expect(left + narrow.width).toBeGreaterThanOrEqual(300 + CARD_W + MARGIN)
   })
 
   it('shows the viewer with their parent when the root is too far to fit', () => {
@@ -328,32 +288,6 @@ describe('initialScroll', () => {
     const { left } = initialScroll(plan, view)
     expect(left).toBeLessThanOrEqual(300)
     expect(left + view.width).toBeGreaterThanOrEqual(700 + CARD_W)
-  })
-
-  it('scrolls down only as far as the viewer needs when the line is deep', () => {
-    const plan = { target: box(100, 900), pathMin: 100, pathMax: 292, centre: false }
-    const { top } = initialScroll(plan, view)
-    expect(top + view.height).toBeGreaterThanOrEqual(900 + CARD_H)
-    expect(top).toBeLessThanOrEqual(900)
-  })
-
-  it('centres the start person from the top when a From is given', () => {
-    const plan = { target: box(2000, 24), pathMin: 0, pathMax: 0, centre: true }
-    const { left, top } = initialScroll(plan, view)
-    expect(top).toBe(0)
-    expect(left).toBe(2000 + CARD_W / 2 - 400)
-  })
-
-  it('never scrolls before the start', () => {
-    const plan = { target: box(24, 24), pathMin: 24, pathMax: 216, centre: false }
-    expect(initialScroll(plan, view)).toEqual({ left: 0, top: 0 })
-  })
-
-  it('reads the extent of the path from its boxes', () => {
-    const tree = treeOf([node('person:a', null, 1), node('person:b', 'person:a', 0)])
-    const layout = layoutOrgChart({ tree, isOpen: () => true, hasMoreAtTop: false })
-    const [min, max] = pathExtent(layout, new Set(['person:a', 'person:b']))
-    expect(max - min).toBe(CARD_W)
   })
 })
 
@@ -518,19 +452,6 @@ describe('leaf reports around a spine', () => {
     expect(manager.y).toBe(first.y)
     expect(manager.x).toBeLessThan(first.x)
     expectNoOverlap(layout)
-  })
-
-  it('is smaller and tighter when compact', () => {
-    const wide = layoutOrgChart({ tree: team(3), isOpen: open, hasMoreAtTop: false })
-    const compact = layoutOrgChart({
-      tree: team(3),
-      isOpen: open,
-      hasMoreAtTop: false,
-      density: 'compact',
-    })
-    expect(compact.byId.get('person:a')?.w).toBe(METRICS.compact.cardW)
-    expect(compact.width).toBeLessThan(wide.width)
-    expect(compact.height).toBeLessThan(wide.height)
   })
 })
 

@@ -64,7 +64,8 @@ line down the middle. **Compact** shrinks the cards for a big company, **Colour
 by unit** edges each card in its unit's colour, and a card shows the person's
 photo when there is one and their initials otherwise. **Export PNG** and
 **Export SVG** save the chart as you see it open, in the colours of the current
-theme; to get a PDF, print the SVG.
+theme; a chart too large to read as a PNG says so, so export it as an SVG, and
+to get a PDF, print the SVG.
 
 An agent's card says "Accountable:" and the person who answers for it. A closed
 card says how many people report to it and, with agents shown, how many agents
