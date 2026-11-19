@@ -48,7 +48,8 @@ def _other_token() -> dict:
 
 def _create(app, title: str = SECRET_TITLE, **visibility) -> dict:
     c, tok = app["client"], _auth(app["analyst_token"])
-    r = c.post("/api/artifacts", json={"markdown": f"# {title}\n\nSalaries and plans."}, headers=tok)
+    body = {"markdown": "# Report\n\nSalaries and plans.", "title": title}
+    r = c.post("/api/artifacts", json=body, headers=tok)
     assert r.status_code == 201, r.text
     row = r.json()
     if visibility:
@@ -251,9 +252,27 @@ def test_words_arrive_with_the_first_published_version(state_backend, seeded_app
     assert c.post(f"/api/artifacts/{empty['id']}/rotate-link", headers=tok).status_code == 200
     assert _registry(empty["id"]) == {}
 
-    published = c.post(f"/api/artifacts/{empty['id']}/versions", json={"markdown": "# Draft\n\nnow"}, headers=tok)
-    assert published.status_code == 201, published.text
+    repo = artifacts_repo()
+    with repo.engine.begin() as conn:
+        number = repo.allocate_version_number(conn, empty["id"])
+        repo.reserve_version(
+            conn,
+            empty["id"],
+            number,
+            author_user_id="analyst1",
+            author_agent_id=None,
+            title="Draft",
+            note=None,
+            base_version=None,
+            source_type="html",
+            html_key=f"artifacts/{empty['id']}/v{number}/index.html",
+            source_key=None,
+            design_system_ref=None,
+        )
+        repo.finalize_version(conn, empty["id"], number, state="live", html_bytes=10, source_bytes=0, html_sha256="x")
+        repo.recompute_head(conn, empty["id"])
     row = c.get(f"/api/artifacts/{empty['id']}", headers=tok).json()
+    assert row["head_version"] == number
     assert c.get(f"/a/{_words(row)}", headers=tok, follow_redirects=False).status_code == 302
 
 
