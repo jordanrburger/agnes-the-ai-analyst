@@ -36,7 +36,8 @@ MAX_CC = 5
 _SUBJECT_FORBIDDEN = re.compile(r"[\x00-\x1f\x7f]")
 _BODY_FORBIDDEN = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _SEND_REF = re.compile(r"^\$([a-z][a-z0-9_]*)\.output$")
-FOOTER = "Sent by {instance} on behalf of {name}. Replies are also received by {instance}."
+FOOTER = "Sent by {instance} on behalf of {name}."
+REPLIES_FOOTER = FOOTER + " Replies are also received by {instance}."
 
 
 def canonical(addresses: list[str]) -> list[str]:
@@ -104,6 +105,23 @@ def instance_label() -> str:
         return ""
 
 
+def reads_replies(ctx: StepContext) -> bool:
+    from src.workflows import sender_identity
+
+    definition, _ = disclosure.pinned_definition(ctx)
+    return sender_identity.uses_replies(definition)
+
+
+def reply_address_for(ctx: StepContext) -> str:
+    if not rm.reply_address_template() and not reads_replies(ctx):
+        return ""
+    problem = rm.routing_problem()
+    reply_address = rm.reply_address(rm.reply_token(ctx.root_run_id, ctx.invocation_key))
+    if problem is not None or reply_address is None:
+        raise ActionBlocked(problem or "no reply address could be made", code="reply_not_configured")
+    return reply_address
+
+
 def persist_send_record(ctx: StepContext, record: dict[str, Any]) -> None:
     from src.repositories import workflow_engine_repo
     from src.workflows.fence import LeaseLost
@@ -151,11 +169,8 @@ class EmailSend:
         if len(body) > MAX_BODY_CHARS or _BODY_FORBIDDEN.search(body):
             raise ActionRefused("the body is too long or holds control characters", code="invalid_input")
         sender = sender_of(ctx)
-        problem = rm.routing_problem()
-        reply_address = rm.reply_address(rm.reply_token(ctx.root_run_id, ctx.invocation_key))
-        if problem is not None or reply_address is None:
-            raise ActionBlocked(problem or "no reply address could be made", code="reply_not_configured")
-        secret = rm.load_secret()
+        reply_address = reply_address_for(ctx)
+        secret = rm.load_secret() if reply_address else None
         instance = instance_label()
         from_address = smtp_from_address()
         if not mail_send.valid_address(from_address):
@@ -168,10 +183,12 @@ class EmailSend:
             "subject": subject.strip(),
             "body": body,
             "sender": sender["email"],
-            "reply_to": [sender["email"], reply_address],
+            "reply_to": [sender["email"], reply_address] if reply_address else [sender["email"]],
             "reply_address": reply_address,
             "mailbox": secret.identity if secret else "",
-            "footer": FOOTER.format(instance=instance or "Agnes", name=sender["name"] or sender["email"]),
+            "footer": (REPLIES_FOOTER if reply_address else FOOTER).format(
+                instance=instance or "Agnes", name=sender["name"] or sender["email"]
+            ),
             "from_display": mail_send.display_name(sender["name"] or sender["email"], instance),
             "from_address": from_address,
             "message_id": mail_send.message_id_for(ctx.root_run_id, ctx.invocation_key, from_address),
