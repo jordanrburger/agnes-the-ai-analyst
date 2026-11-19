@@ -70,7 +70,12 @@ from src.db import get_analytics_db, get_system_db
 # and several test harnesses ``importlib.reload`` this module, which would mint
 # a new class and silently unbind the app-wide 501 handler. See
 # ``src/repository_errors.py``.
-from src.repository_errors import BigQueryRegistryIdTaken, PoliciedRowDistributionError, RequiresPostgresBackend
+from src.repository_errors import (
+    BigQueryRegistryIdTaken,
+    HelpRateLimited,
+    PoliciedRowDistributionError,
+    RequiresPostgresBackend,
+)
 
 if TYPE_CHECKING:
     from src.repositories.wallet_finance_pg import WalletFinancePgRepository
@@ -82,6 +87,7 @@ __all__ = [
     "RequiresPostgresBackend",
     "BigQueryRegistryIdTaken",
     "PoliciedRowDistributionError",
+    "HelpRateLimited",
     # Core user / RBAC cluster
     "users_repo",
     "user_groups_repo",
@@ -287,6 +293,7 @@ __all__ = [
     # Admin-triggered process restarts (spec 2026-09-29) — Postgres-only
     "process_restart_requests_repo",
     "telemetry_health_repo",
+    "worker_load_repo",
     # Export-sink watermarks (design 2026-09-08 §3.12, Task 11) — Postgres-only
     "export_watermarks_repo",
     # Per-user Google Workspace group sync clock — Postgres-only
@@ -370,6 +377,7 @@ __all__ = [
     "workflow_triggers_repo",
     "workflow_retention_repo",
     "workflow_job_grants_repo",
+    "service_problem_posts_repo",
     "workflow_job_links_repo",
     "workflow_watch_repo",
     "report_action_runs_repo",
@@ -382,6 +390,7 @@ __all__ = [
     "session_annotations_repo",
     # Named filter sets on the sessions browser (0144_session_saved_views) — Postgres-only
     "session_saved_views_repo",
+    "session_analysis_snapshots_repo",
     # Unattended tool approvals per agent (0149_agent_tool_approvals) — Postgres-only
     "agent_tool_approvals_repo",
     "mcp_source_instructions_repo",
@@ -432,6 +441,13 @@ __all__ = [
     "voice_dtmf_failures_repo",
     "teams_identities_repo",
     "teams_threads_repo",
+    "job_descriptions_repo",
+    "help_records_repo",
+    "directory_corrections_repo",
+    "agent_place_repo",
+    "agent_units_repo",
+    "capabilities_repo",
+    "capability_evidence_repo",
 ]
 
 
@@ -1049,6 +1065,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "telemetry_health": {
         PG: ("src.repositories.telemetry_health_pg", "TelemetryHealthPgRepository"),
     },
+    "worker_load": {
+        PG: ("src.repositories.worker_load_pg", "WorkerLoadPgRepository"),
+    },
     # Corporate-memory detection run logs (issue #1971 Part 3) — POSTGRES-ONLY,
     # A3 ratchet: no DuckDB backend. Resolving this key on a DuckDB-backed
     # instance raises RequiresPostgresBackend (translated to a typed 501 by
@@ -1401,6 +1420,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "workflow_job_grants": {
         PG: ("src.repositories.workflow_job_grants_pg", "WorkflowJobGrantsPgRepository"),
     },
+    "service_problem_posts": {
+        PG: ("src.repositories.service_problem_posts_pg", "ServiceProblemPostsPgRepository"),
+    },
     "workflow_job_links": {
         PG: ("src.repositories.workflow_job_links_pg", "WorkflowJobLinksPgRepository"),
     },
@@ -1479,6 +1501,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # POSTGRES-ONLY under the A3 ratchet.
     "session_saved_views": {
         PG: ("src.repositories.session_saved_views_pg", "SessionSavedViewsPgRepository"),
+    },
+    "session_analysis_snapshots": {
+        PG: ("src.repositories.session_analysis_snapshots_pg", "SessionAnalysisSnapshotsPgRepository"),
     },
     # Unattended tool approvals per agent (0149_agent_tool_approvals) —
     # POSTGRES-ONLY under the A3 ratchet.
@@ -1629,6 +1654,15 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "teams_threads": {
         PG: ("src.repositories.teams_threads_pg", "TeamsThreadsPgRepository"),
     },
+    "job_descriptions": {PG: ("src.repositories.job_descriptions_pg", "JobDescriptionsPgRepository")},
+    "help_records": {PG: ("src.repositories.help_records_pg", "HelpRecordsPgRepository")},
+    "directory_corrections": {
+        PG: ("src.repositories.directory_corrections_pg", "DirectoryCorrectionsPgRepository"),
+    },
+    "agent_place": {PG: ("src.repositories.agent_place_pg", "AgentPlacePgRepository")},
+    "agent_units": {PG: ("src.repositories.agent_units_pg", "AgentUnitsPgRepository")},
+    "capabilities": {PG: ("src.repositories.capabilities_pg", "CapabilitiesPgRepository")},
+    "capability_evidence": {PG: ("src.repositories.capability_evidence_pg", "CapabilityEvidencePgRepository")},
 }
 
 
@@ -2408,6 +2442,10 @@ def telemetry_health_repo() -> Any:
     return _build("telemetry_health")
 
 
+def worker_load_repo() -> Any:
+    return _build("worker_load")
+
+
 # Export-sink watermarks (design 2026-09-08 §3.12, Task 11) — POSTGRES-ONLY,
 # same posture as llm_calls_repo above. The ``conversation-export`` worker
 # job never reaches this factory on a DuckDB-backed instance: it resolves
@@ -2666,7 +2704,6 @@ def artifact_decisions_repo() -> Any:
 
 
 def artifact_access_ends_repo() -> Any:
-    """End dates of an artifact's access targets (PG-only)."""
     return _build("artifact_access_ends")
 
 
@@ -2738,6 +2775,10 @@ def workflow_job_grants_repo() -> Any:
     return _build("workflow_job_grants")
 
 
+def service_problem_posts_repo() -> Any:
+    return _build("service_problem_posts")
+
+
 def workflow_job_links_repo() -> Any:
     return _build("workflow_job_links")
 
@@ -2774,6 +2815,10 @@ def session_annotations_repo() -> Any:
 # POSTGRES-ONLY. Raises RequiresPostgresBackend on a DuckDB-backed instance.
 def session_saved_views_repo() -> Any:
     return _build("session_saved_views")
+
+
+def session_analysis_snapshots_repo() -> Any:
+    return _build("session_analysis_snapshots")
 
 
 # Unattended tool approvals per agent (0149_agent_tool_approvals) —
@@ -3018,6 +3063,34 @@ def artifact_spaces_repo() -> Any:
 
 def artifact_agent_content_grants_repo() -> Any:
     return _build("artifact_agent_content_grants")
+
+
+def job_descriptions_repo() -> Any:
+    return _build("job_descriptions")
+
+
+def help_records_repo() -> Any:
+    return _build("help_records")
+
+
+def directory_corrections_repo() -> Any:
+    return _build("directory_corrections")
+
+
+def agent_place_repo() -> Any:
+    return _build("agent_place")
+
+
+def agent_units_repo() -> Any:
+    return _build("agent_units")
+
+
+def capabilities_repo() -> Any:
+    return _build("capabilities")
+
+
+def capability_evidence_repo() -> Any:
+    return _build("capability_evidence")
 
 
 def access_policy_writers_repo() -> Any:

@@ -1636,6 +1636,104 @@ module puts on the VM and narrows with `compose_service` and `process_role`.
 A series that no dashboard or monitor reads is cost without use: ship it
 together with the widget or monitor that needs it.
 
+## API worker load
+
+With the `worker_load_metrics` switch on (off by default,
+[`feature-flags.md`](feature-flags.md)), every server process measures what its
+own work costs and writes it to Postgres once every 10 seconds, the same way the
+OTLP receiver keeps its outcome ledger: counters in memory, one upsert per open
+minute, 7 days kept. Off, nothing new is measured: a request pays one flag
+check in each of the two middlewares; each process still rereads the switch,
+writes minutes it collected before the switch went off, and prunes hourly. Each process rereads the
+switch every 10 seconds, so a change needs no restart; the write runs beside that
+check, so a slow database never delays turning the measuring off. Pruning runs
+hourly in every process whether the switch is on or off, so rows from an earlier
+incident still go after 7 days. Postgres only.
+
+Read it with `GET /api/admin/telemetry/worker-load` (`agnes admin telemetry
+worker-load`, MCP `admin_telemetry_worker_load`), which sums a period, or from
+the two tables for per-minute detail. `replica` is `host:pid:start`, one value
+per process lifetime, as in `otlp_outcome_minutes`, so the two join on
+`minute` and `replica`.
+
+`worker_route_minutes`, one row per minute, process, method and route template
+(never the raw path; an unmatched request is `__unmatched__`, an unusual method
+`OTHER`; once a process holds 4,000 distinct minute and route cells that it has
+not written yet, for example while the database is unreachable, further routes
+are counted under `OTHER __overflow__` so no request is lost from the totals):
+
+| Column | Meaning |
+|---|---|
+| `requests` | requests that ended in this minute |
+| `wall_ms_sum`, `wall_ms_max` | time from the first middleware to the end of the response |
+| `loop_cpu_ms_sum` | CPU the event-loop thread spent in the route's own task |
+| `thread_cpu_ms_sum` | CPU worker threads spent on work this request handed them |
+| `cpu_ms_max` | the most CPU (loop plus threads) one request used |
+
+`worker_load_minutes`, one row per minute and process:
+
+| Column | Meaning |
+|---|---|
+| `lag_samples`, `lag_ms_sum`, `lag_ms_max` | event-loop lag: how late a 250 ms timer fired, four samples a second; the mean is `lag_ms_sum / lag_samples` |
+| `process_cpu_ms` | CPU of the whole process, every thread, from the operating system |
+| `loop_thread_cpu_ms` | CPU of the event-loop thread alone |
+| `background_thread_cpu_ms` | CPU of threads working for no request: jobs, background loops, work that outlived its request |
+| `pool_acquires` | connections taken from the app-state pool |
+| `pool_waits` | attempts, successful or timed out, that waited 1 ms or longer |
+| `pool_wait_ms_sum`, `pool_wait_ms_max` | time from asking to holding a connection over every attempt, short ones included; it includes opening a new connection when the pool grows, and a wait that began before the switch was turned on counts only from then |
+| `pool_timeouts` | acquisitions that gave up |
+| `pool_in_use_max`, `pool_capacity` | most connections checked out at once, against pool size plus overflow (`-1` when the overflow is unlimited, `0` when the minute has no acquisition or timeout) |
+
+### What CPU per route means
+
+A worker runs many requests on one event-loop thread, so a clock read at the
+start and the end of a request would count everyone else's work too. Two
+things are measured instead, both with the CPU clock of the running thread
+(`time.thread_time`), which does not advance while the thread waits for the
+interpreter lock, a database or a socket:
+
+- `loop_cpu_ms_sum`: the route's own task, innermost in the middleware stack,
+  is timed step by step: every stretch between two points where it yields to
+  the event loop. It covers routing, the dependencies, the handler and
+  serialising and writing the response.
+- `thread_cpu_ms_sum`: work a request hands to a thread through
+  `asyncio.to_thread` or the threadpool that runs synchronous handlers and
+  dependencies is timed inside that thread, whichever task of the request
+  handed it over.
+
+Both are measurements of every request, not samples. What they leave out is
+measured too, per process and minute:
+`process_cpu_ms - sum(loop_cpu_ms_sum + thread_cpu_ms_sum) - background_thread_cpu_ms`,
+returned as `unattributed_cpu_ms`. It holds:
+
+- the middleware around the route and the HTTP server itself (reading
+  sockets, parsing, timers), which cost about the same for every route;
+  `loop_thread_cpu_ms` minus the loop CPU of the routes shows how much of the
+  event-loop thread that is;
+- tasks a handler starts itself (`asyncio.gather`, a background task) and the
+  server's own background loops on the event loop;
+- event-loop CPU of a response body that the framework sends from a task of
+  its own: a `StreamingResponse` or server-sent events under the ASGI 2.3
+  spec the server speaks today, and the disconnect-aware file download. Work
+  such a body hands to a thread is still charged to the request; a plain
+  `FileResponse` body is sent from the route's task and is included;
+- native threads a library starts on its own (a DuckDB query runs mostly
+  there), so a query route's CPU is understated by that amount;
+- threads started any other way (`loop.run_in_executor` directly, a library's
+  own pool), and garbage collection, which is charged to whichever step
+  triggered it.
+
+A request is booked in the minute it ends, so a long request's CPU can land in
+a later minute than the process CPU it belongs to; compare over several
+minutes. A request that is still running when the switch changes stops being
+timed and is not booked at all, so no CPU from a switched-off interval is
+counted. Writes and prunes run with a 5-second bound on each SQL statement and on the
+wait for one of the connections kept for work off the event loop; the pool's
+own queue behind it waits up to `pool_timeout` (30 seconds by default), and
+opening a new connection is bounded only by the driver's own timeouts. One
+write runs at a time per process. A WebSocket is not measured; a streamed response counts until its
+last byte.
+
 ## OpenTelemetry export — opt-in, one span per LLM completion
 
 Agnes can ship traces to any OTLP/HTTP collector. It is off until an admin

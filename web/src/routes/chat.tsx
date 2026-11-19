@@ -133,6 +133,7 @@ function ChatRoute() {
       admin={user.is_admin}
       userMemory={bootstrap.user_memory}
       mediaUpload={bootstrap.chat_media_upload}
+      messageMaxChars={bootstrap.chat_message_max_chars}
       pinToHome={bootstrap.chat_pin_to_home === true}
       sendWhileAnswering={bootstrap.chat_merge_follow_ups === true}
       voice={bootstrap.voice}

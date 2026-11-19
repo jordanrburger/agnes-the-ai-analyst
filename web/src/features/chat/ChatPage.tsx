@@ -1,5 +1,5 @@
 import { DecisionView, type DecisionHandlers } from './DecisionView'
-import { ChatDock, chatColumn, SidePanel } from '../../patterns'
+import { ChatDock, chatColumn, SidePanel, useNarrow } from '../../patterns'
 import { Button, ChatNotice, useFileDropTarget } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -207,6 +207,7 @@ export interface ChatPageProps {
   admin: boolean
   userMemory: UserMemory | undefined
   mediaUpload: MediaUpload | undefined
+  messageMaxChars?: number
   pinToHome: boolean
   sendWhileAnswering?: boolean
   voice: Bootstrap['voice']
@@ -327,6 +328,7 @@ export const ChatPage = ({
   admin,
   userMemory,
   mediaUpload,
+  messageMaxChars,
   pinToHome,
   sendWhileAnswering = false,
   voice,
@@ -686,11 +688,22 @@ export const ChatPage = ({
   const paneComputerId = !panelInParent ? (conversationComputerId ?? null) : null
   const chatComputerState = useComputer(conversationComputerId)
   const startingComputer = session.state.turnInFlight && computerIsStarting(chatComputerState.data)
-  const computerPaneOpen = sidePane.isOpen('computer') && paneComputerId !== null
+  const phone = useNarrow()
+  const waitingKey = Object.values(session.state.decisions)
+    .filter((card) => card.decision === null)
+    .map((card) => card.requestId)
+    .join(' ')
+  const [computerOverWaiting, setComputerOverWaiting] = useState<string | null>(null)
+  const computerYields = phone && waitingKey !== '' && computerOverWaiting !== waitingKey
+  const computerPaneOpen = sidePane.isOpen('computer') && paneComputerId !== null && !computerYields
   const openComputerPane = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: COMPUTERS_KEY, exact: true })
     openSidePane('computer')
   }, [queryClient, openSidePane])
+  const showComputerPane = () => {
+    setComputerOverWaiting(waitingKey)
+    openComputerPane()
+  }
   const closeComputerPane = () => {
     computerPaneDismissed.current = chatId
     closeDock()
@@ -1469,6 +1482,7 @@ export const ChatPage = ({
       memoryNotes={userMemory?.notes ?? 0}
       slash={slash}
       mediaUpload={mediaUpload}
+      maxChars={messageMaxChars}
       canArtifacts={canArtifacts.data === true}
       canConnect={canConnect}
       dragActive={drop.isDragActive}
@@ -1603,6 +1617,9 @@ export const ChatPage = ({
                 computerId={paneComputerId}
                 follow={{ sessionId: chatId, agentId }}
                 onClose={closeComputerPane}
+                onBackToWaiting={
+                  phone && waitingKey !== '' ? () => setComputerOverWaiting(null) : undefined
+                }
               />
             )}
             {backgroundRuns && sidePane.isOpen('run') && detailRunId && (
@@ -1716,7 +1733,7 @@ export const ChatPage = ({
                     {paneComputerId && (
                       <ComputerPaneButton
                         open={computerPaneOpen}
-                        onClick={computerPaneOpen ? closeComputerPane : openComputerPane}
+                        onClick={computerPaneOpen ? closeComputerPane : showComputerPane}
                       />
                     )}
                     {panelToggleAgent && (
@@ -2002,7 +2019,18 @@ export const ChatPage = ({
         )}
         {visibleLine && (
           <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
-            <ChatNotice tone={visibleLine.tone}>{visibleLine.text}</ChatNotice>
+            <ChatNotice
+              tone={visibleLine.tone}
+              action={
+                visibleLine.action && !readOnly ? (
+                  <Button variant="secondary" size="small" onClick={visibleLine.action.run}>
+                    {visibleLine.action.label}
+                  </Button>
+                ) : undefined
+              }
+            >
+              {visibleLine.text}
+            </ChatNotice>
           </div>
         )}
         {earlier && (

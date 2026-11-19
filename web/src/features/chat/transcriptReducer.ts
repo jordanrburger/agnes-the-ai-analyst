@@ -84,6 +84,9 @@ type HistoryPart = NonNullable<HistoryMessage['parts']>[number]
 type StoredPart = Exclude<HistoryPart, { type: 'context_cleared' }>
 type FramePart = NonNullable<AssistantMessageFrame['parts']>[number]
 
+const SENDER_LIMIT_NACK =
+  /^(message_(too_long|empty)|daily_budget_exhausted|max_session_tokens_exhausted|rate_limit_exceeded)$/
+
 const INTERRUPTED_TOOL_RESULT =
   'Tool interrupted before a completion result was received; effects may have occurred.'
 
@@ -1321,14 +1324,35 @@ const onFrame = (
     }
     case 'user_message_nack': {
       if (frame.reason === 'context_clear_refused') return state
-      const nacked = setDelivery(state.items, frame.client_msg_id, 'failed')
+      const explained = SENDER_LIMIT_NACK.test(frame.reason)
+      const nacked = explained
+        ? mapMessages(
+            state.items,
+            (m) =>
+              m.role === 'user' && !!frame.client_msg_id && m.clientMsgId === frame.client_msg_id,
+            () => null,
+          )
+        : setDelivery(state.items, frame.client_msg_id, 'failed')
       const items =
         frame.reason === 'agent_access'
           ? notice(
               { ...state, items: nacked },
               { id: `nack-${frame.client_msg_id ?? now}`, tone: 'warn', text: AGENT_ACCESS_COPY },
             )
-          : nacked
+          : explained
+            ? notice(
+                { ...state, items: nacked },
+                {
+                  id: `nack-${frame.client_msg_id ?? now}`,
+                  tone: 'warn',
+                  text:
+                    frame.reason === 'message_empty'
+                      ? chatErrorCopy(brand, frame.message ?? '', frame.reason)
+                      : `${chatErrorCopy(brand, frame.message ?? '', frame.reason)} Your message is back in the box.`,
+                  retry: false,
+                },
+              )
+            : nacked
       const answering = openAssistantIndex(items) !== -1
       return answering || hasSending({ ...state, items })
         ? { ...state, items }

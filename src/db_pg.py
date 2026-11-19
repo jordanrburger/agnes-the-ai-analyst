@@ -44,6 +44,7 @@ import sqlalchemy as sa
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from src.audit_context import auto_correlation_id
+from src.observability import worker_load
 
 
 class Base(DeclarativeBase):
@@ -396,10 +397,14 @@ class LoopReservedQueuePool(sa.pool.QueuePool):
         except sa.exc.TimeoutError:
             holds.end(hold)
             holds.report_exhaustion(capacity=self.size() + max(self._max_overflow, 0))
+            if worker_load.active():
+                worker_load.pool_timed_out(hold.since, self.checkedout(), self._load_capacity())
             raise
         except BaseException:
             holds.end(hold)
             raise
+        if worker_load.active():
+            worker_load.pool_acquired(hold.since, self.checkedout(), self._load_capacity())
         record_info = connection.record_info
         if record_info is None:
             holds.end(hold)
@@ -407,6 +412,9 @@ class LoopReservedQueuePool(sa.pool.QueuePool):
             hold.phase = _HOLD_HELD
             record_info[_CONNECTION_HOLD] = functools.partial(holds.end, hold)
         return connection
+
+    def _load_capacity(self) -> int:
+        return self.size() + self._max_overflow if self._max_overflow >= 0 else -1
 
     def _connect_under_hold(self, hold: _ConnectionHold) -> sa.pool.PoolProxiedConnection:
         slots = self._thread_slots
@@ -455,27 +463,40 @@ def _release_connection_on_detach(dbapi_connection, connection_record) -> None:
 _statement_deadline: contextvars.ContextVar[float | None] = contextvars.ContextVar(
     "agnes_pg_statement_deadline", default=None
 )
+_statement_cap_ms: contextvars.ContextVar[int | None] = contextvars.ContextVar(
+    "agnes_pg_statement_cap_ms", default=None
+)
+
+
+@contextlib.contextmanager
+def _narrowed(var: contextvars.ContextVar[Any], own: float | None) -> Iterator[None]:
+    token = var.set(min((v for v in (var.get(), own) if v is not None), default=None))
+    try:
+        yield
+    finally:
+        var.reset(token)
 
 
 @contextlib.contextmanager
 def bounded_statements(timeout_ms: int) -> Iterator[None]:
-    outer = _statement_deadline.get()
-    deadline = outer
-    if int(timeout_ms) > 0:
-        own = time.monotonic() + int(timeout_ms) / 1000
-        deadline = own if outer is None else min(own, outer)
-    token = _statement_deadline.set(deadline)
-    try:
+    own = time.monotonic() + int(timeout_ms) / 1000 if int(timeout_ms) > 0 else None
+    with _narrowed(_statement_deadline, own):
         yield
-    finally:
-        _statement_deadline.reset(token)
+
+
+@contextlib.contextmanager
+def capped_statements(timeout_ms: int) -> Iterator[None]:
+    with _narrowed(_statement_cap_ms, int(timeout_ms) if int(timeout_ms) > 0 else None):
+        yield
 
 
 def statement_budget_ms() -> int | None:
     deadline = _statement_deadline.get()
+    cap = _statement_cap_ms.get()
     if deadline is None:
-        return None
-    return max(0, int((deadline - time.monotonic()) * 1000))
+        return cap
+    remaining = max(0, int((deadline - time.monotonic()) * 1000))
+    return remaining if cap is None else min(remaining, cap)
 
 
 STATEMENT_BOUND_SQLSTATES = frozenset({"55P03", "57014"})
@@ -1112,9 +1133,7 @@ def _names_in_upgrade_code(source: str) -> set[str]:
     tree = ast.parse(source)
     tree.body = [node for node in tree.body if getattr(node, "name", None) != "downgrade"]
     docstrings = {
-        id(node.value)
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)
+        id(node.value) for node in ast.walk(tree) if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)
     }
     names: set[str] = set()
     for node in ast.walk(tree):

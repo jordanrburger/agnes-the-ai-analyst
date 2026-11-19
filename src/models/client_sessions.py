@@ -121,6 +121,7 @@ class ClientIdentity(Base):
     hint_user_email: Mapped[str | None] = mapped_column(String, nullable=True)
     hint_agnes_user: Mapped[str | None] = mapped_column(String, nullable=True)
     hint_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    admin_notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (UniqueConstraint("kind", "value", name="uq_client_identities_kind_value"),)
 
