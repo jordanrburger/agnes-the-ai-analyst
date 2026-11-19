@@ -1794,7 +1794,8 @@ Taxonomy on [Session analysis](/admin/session-analysis):
   its Topics. Each row covers the window you chose: conversations, share of
   the placed conversations, success, the share of failures where the assistant answered badly rather
   than something breaking, and memory signals per conversation. It also shows
-  how success moved over the last four weeks. A rate shows its count, such as
+  how success moved week by week over the range you pick under **Success over
+  time** (the last four weeks unless you choose otherwise). A rate shows its count, such as
   "62% · 8 of 13". Below 10 conversations you see only the count, "3 of 8", and
   a trend counts only weeks with at least 10, otherwise it reads **Too few**.
   A Topic with no Category sits under **Not in a Category yet**, and its
@@ -1823,6 +1824,45 @@ Taxonomy on [Session analysis](/admin/session-analysis):
 - On **Conversations**, filter by Theme, Category or Topic, by memory signal or
   by whether a memory item reached the conversation, and search the labels and
   summaries. Every word you type must appear.
+
+### Success since launch and snapshots
+
+**Success over time** on the Overview of
+[Session analysis](/admin/session-analysis) shows conversations, people and
+the success rate week by week. Pick **4 weeks**, **3 months**, **Since launch**
+or **All**. A week with fewer than 10 conversations is too few for a rate, so it
+is left out of the line, and the tile says how many weeks that was: two
+conversations in a week never read as a swing. Since launch starts on the
+**Launch date** under Session analysis in [Instance settings](/admin/server-config)
+(as YYYY-MM-DD), or at the first analysed conversation when it is empty. The
+same range sets the trend column of the Conversation Taxonomy.
+
+To keep a record of how adoption grew, for example at launch, after two months
+and after three, turn on **Save session analysis snapshots** under Session
+analysis in [Instance settings](/admin/server-config). **Snapshots** then
+appears below Success over time:
+
+- **Take snapshot** saves, as of now or of a day you pick, how many
+  conversations there were and how many people had them, and the success rate,
+  overall and by Theme, since the launch date and over the four weeks before.
+  It holds counts only: no names of people, no conversations and no summaries.
+- A snapshot of an earlier day is **back-dated**. It counts the conversations of
+  that time under the Themes that exist when you take it, and says so, because
+  the Themes themselves were discovered later.
+- **Compare…** puts two snapshots side by side: the change in conversations,
+  people and success rate, and each Theme as **New**, **Gone** or in both. A
+  Theme is followed by its identity, not its name: one renamed in between stays
+  one row under its later name, one merged into another or retired shows as
+  **Gone**, and one that was split off or discovered since shows as **New**.
+- Each snapshot's ⋯ menu exports it as Markdown, for a report, or as CSV, for a
+  spreadsheet.
+
+From the CLI: `agnes admin session-analysis history --range launch` shows the
+weeks, and `agnes admin session-analysis snapshots list`, `take --label
+"Two months in" [--as-of YYYY-MM-DD]`, `show <id>`, `compare <earlier> <later>`
+and `export <id> --format markdown|csv` work with snapshots. Admin agents read
+both through the `admin_session_analysis_history` tool; taking a snapshot is
+CLI and web only. Snapshots need an instance that keeps its state in Postgres.
 
 ### Curating the Conversation Taxonomy (technical)
 

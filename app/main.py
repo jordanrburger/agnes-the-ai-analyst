@@ -831,6 +831,7 @@ from app.api.access_policies import router as access_policies_router
 from app.api.issue_connectors import admin_router as issue_connectors_admin_router
 from app.api.issue_connectors import connector_router as issue_connector_router
 from app.api.admin_session_analysis import router as admin_session_analysis_router
+from app.api.admin_session_history import router as admin_session_history_router
 from app.api.admin_session_taxonomy import router as admin_session_taxonomy_router
 from app.api.admin_session_taxonomy_findings import router as admin_session_taxonomy_findings_router
 from app.api.admin_session_taxonomy_health import router as admin_session_taxonomy_health_router
@@ -4439,6 +4440,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_telemetry_health_router)
     app.include_router(admin_worker_load_router)
     app.include_router(admin_session_analysis_router)
+    app.include_router(admin_session_history_router)
     app.include_router(admin_session_taxonomy_router)
     app.include_router(admin_session_taxonomy_health_router)
     app.include_router(admin_session_taxonomy_findings_router)

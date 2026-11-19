@@ -2063,6 +2063,23 @@ FIELDS: dict[str, _Field] = {
         "Theme, Topic and text search on Conversations. Off by default; while off, "
         "the taxonomy CLI commands and the agent tool refuse as well.",
     },
+    "session_analysis.launch_date": {
+        "label": "Launch date",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "The day this instance went live, as YYYY-MM-DD. The success history's "
+        "Since launch range and new snapshots start here. Leave empty to start at the "
+        "first analysed conversation.",
+    },
+    "session_analysis.snapshots.enabled": {
+        "label": "Save session analysis snapshots",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Lets admins save a dated snapshot of adoption and success by Theme, "
+        "compare two of them and export one as Markdown or CSV. Off by default.",
+    },
     "session_analysis.correct_refusal.model": {
         "label": "Model for finding correct refusals",
         "area": "knowledge",

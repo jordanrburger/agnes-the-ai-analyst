@@ -5567,6 +5567,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/session-analysis/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_history_api_admin_session_analysis_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/session-analysis/prompt-disclosure": {
         parameters: {
             query?: never;
@@ -5593,6 +5609,70 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["run_now_api_admin_session_analysis_run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/session-analysis/snapshots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_snapshots_api_admin_session_analysis_snapshots_get"];
+        put?: never;
+        post: operations["create_snapshot_api_admin_session_analysis_snapshots_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/session-analysis/snapshots/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["compare_snapshots_api_admin_session_analysis_snapshots_compare_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/session-analysis/snapshots/{snapshot_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_snapshot_api_admin_session_analysis_snapshots__snapshot_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/session-analysis/snapshots/{snapshot_id}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["export_snapshot_api_admin_session_analysis_snapshots__snapshot_id__download_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -45367,6 +45447,13 @@ export interface components {
             roles: string[];
             supervised: boolean;
         };
+        SessionAnalysisAdoptionChange: {
+            after: components["schemas"]["SessionAnalysisSnapshotCounts"];
+            before: components["schemas"]["SessionAnalysisSnapshotCounts"];
+            conversations_change: number;
+            people_change: number;
+            success_rate_change: number | null;
+        };
         SessionAnalysisAudit: {
             contradictions: number;
             days: number;
@@ -45385,6 +45472,94 @@ export interface components {
             href: string;
             source: string;
             thread_id: string;
+        };
+        SessionAnalysisHistory: {
+            launch: components["schemas"]["SessionAnalysisHistoryLaunch"];
+            min_rate_count: number;
+            range: "4w" | "3m" | "launch" | "all";
+            since: string;
+            totals: components["schemas"]["SessionAnalysisHistoryTotals"];
+            until: string;
+            weeks: components["schemas"]["SessionAnalysisHistoryWeek"][];
+        };
+        SessionAnalysisHistoryLaunch: {
+            date: string | null;
+            source: ("admin_set" | "first_conversation") | null;
+        };
+        SessionAnalysisHistoryTotals: {
+            conversations: number;
+            people: number;
+            small_sample: boolean;
+            succeeded: number;
+            success_rate: number | null;
+        };
+        SessionAnalysisHistoryWeek: {
+            conversations: number;
+            people: number;
+            since: string;
+            small_sample: boolean;
+            succeeded: number;
+            success_rate: number | null;
+            until: string;
+        };
+        SessionAnalysisSnapshot: {
+            as_of: string;
+            backdated: boolean;
+            id: string;
+            label: string | null;
+            payload: components["schemas"]["SessionAnalysisSnapshotPayload"];
+            since: string | null;
+            taken_at: string;
+        };
+        SessionAnalysisSnapshotComparison: {
+            adoption: components["schemas"]["SessionAnalysisAdoptionChange"];
+            after: components["schemas"]["SessionAnalysisSnapshotSummary"];
+            before: components["schemas"]["SessionAnalysisSnapshotSummary"];
+            themes: components["schemas"]["SessionAnalysisThemeChange"][];
+        };
+        SessionAnalysisSnapshotCounts: {
+            conversations: number;
+            people: number;
+            small_sample: boolean;
+            succeeded: number;
+            success_rate: number | null;
+        };
+        SessionAnalysisSnapshotCreate: {
+            as_of?: string | null;
+            label?: string | null;
+        };
+        SessionAnalysisSnapshotList: {
+            next_offset: number | null;
+            snapshots: components["schemas"]["SessionAnalysisSnapshotSummary"][];
+        };
+        SessionAnalysisSnapshotPayload: {
+            adoption: components["schemas"]["SessionAnalysisSnapshotCounts"];
+            as_of: string;
+            launch: components["schemas"]["SessionAnalysisHistoryLaunch"];
+            min_rate_count: number;
+            recent: components["schemas"]["SessionAnalysisSnapshotCounts"];
+            recent_since: string;
+            since: string | null;
+            themes: components["schemas"]["SessionAnalysisSnapshotTheme"][];
+            version: number;
+        };
+        SessionAnalysisSnapshotSummary: {
+            as_of: string;
+            backdated: boolean;
+            id: string;
+            label: string | null;
+            since: string | null;
+            taken_at: string;
+        };
+        SessionAnalysisSnapshotTheme: {
+            conversations: number;
+            name: string | null;
+            people: number;
+            recent: components["schemas"]["SessionAnalysisSnapshotCounts"];
+            small_sample: boolean;
+            succeeded: number;
+            success_rate: number | null;
+            theme_id: string;
         };
         SessionAnalysisStatus: {
             analyzed_count: number;
@@ -45424,6 +45599,16 @@ export interface components {
             technical_failures: number;
             total: number;
             verdict_only: number;
+        };
+        SessionAnalysisThemeChange: {
+            after: components["schemas"]["SessionAnalysisSnapshotCounts"] | null;
+            before: components["schemas"]["SessionAnalysisSnapshotCounts"] | null;
+            conversations_change: number | null;
+            name: string | null;
+            people_change: number | null;
+            status: "new" | "both" | "gone";
+            success_rate_change: number | null;
+            theme_id: string;
         };
         SessionAnnotation: {
             created_at?: string | null;
@@ -47877,6 +48062,7 @@ export interface components {
         TaxonomyTrendPoint: {
             conversations: number;
             since: string;
+            small_sample: boolean;
             success_rate: number | null;
             until: string;
         };
@@ -69470,6 +69656,49 @@ export interface operations {
             };
         };
     };
+    get_history_api_admin_session_analysis_history_get: {
+        parameters: {
+            query?: {
+                range?: "4w" | "3m" | "launch" | "all";
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionAnalysisHistory"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     prompt_disclosure_api_admin_session_analysis_prompt_disclosure_get: {
         parameters: {
             query?: never;
@@ -69530,6 +69759,229 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RunResult"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_snapshots_api_admin_session_analysis_snapshots_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionAnalysisSnapshotList"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_snapshot_api_admin_session_analysis_snapshots_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["SessionAnalysisSnapshotCreate"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionAnalysisSnapshot"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    compare_snapshots_api_admin_session_analysis_snapshots_compare_get: {
+        parameters: {
+            query: {
+                before: string;
+                after: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionAnalysisSnapshotComparison"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_snapshot_api_admin_session_analysis_snapshots__snapshot_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                snapshot_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionAnalysisSnapshot"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_snapshot_api_admin_session_analysis_snapshots__snapshot_id__download_get: {
+        parameters: {
+            query?: {
+                format?: "markdown" | "csv";
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                snapshot_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": unknown;
+                    "text/markdown": unknown;
+                    "text/plain": string;
                 };
             };
             401: {
@@ -69647,6 +70099,7 @@ export interface operations {
             query?: {
                 days?: number;
                 trend?: boolean;
+                trend_range?: "4w" | "3m" | "launch" | "all";
             };
             header?: {
                 authorization?: string | null;

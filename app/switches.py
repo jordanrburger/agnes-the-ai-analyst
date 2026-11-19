@@ -2098,6 +2098,29 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="session_analysis_snapshots",
+        purpose="rollout",
+        issue=4330,
+        introduced="2026-11-18",
+        config_keys=("session_analysis", "snapshots", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Saved session analysis snapshots on /admin/session-analysis: an admin takes a dated "
+            "snapshot of adoption (conversations and people) and success by Conversation Theme, "
+            "since launch and over the last four weeks, optionally back-dated, then lists, compares "
+            "and exports them as Markdown or CSV (`/api/admin/session-analysis/snapshots`, `agnes "
+            "admin session-analysis snapshots`). Snapshots hold counts only. Off: those routes answer "
+            "404 and the page hides the snapshots. The success history since launch "
+            "(`/history`) and the trend ranges are not gated. Needs `session_analysis` on. "
+            "Postgres-only. Read on every request."
+        ),
+    ),
+    Switch(
         name="session_analysis_failure_issues",
         purpose="rollout",
         introduced="2026-10-14",

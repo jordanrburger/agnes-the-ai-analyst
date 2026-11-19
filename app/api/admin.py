@@ -8957,6 +8957,28 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
             },
         },
+        "launch_date": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "The day this instance went live, as YYYY-MM-DD. The success history's Since launch "
+                "range and new snapshots start here. Empty: the first analysed conversation."
+            ),
+        },
+        "snapshots": {
+            "kind": "object",
+            "hint": (
+                "Saved, dated snapshots of adoption and success by Conversation Theme on "
+                "/admin/session-analysis, to list, compare and export as Markdown or CSV."
+            ),
+            "fields": {
+                "enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("session_analysis", "snapshots", "enabled"), False),
+                    "hint": "Off by default. Applies on the next page load, no restart.",
+                },
+            },
+        },
         "hierarchy": {
             "kind": "object",
             "hint": (

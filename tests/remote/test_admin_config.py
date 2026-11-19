@@ -686,6 +686,18 @@ SWEEP: dict[str, SweptFlag] = {
             ),
         ),
     ),
+    "session_analysis_snapshots": SweptFlag(
+        ("session_analysis", "snapshots", "enabled"),
+        (
+            StatusProbe(
+                "admin",
+                "/api/admin/session-analysis/snapshots",
+                (404,),
+                (200,),
+                off_code="session_analysis_snapshots_disabled",
+            ),
+        ),
+    ),
     "telemetry_session_download": SweptFlag(("features", "telemetry_session_download")),
     "open_counts": SweptFlag(("features", "open_counts")),
     "library_upload_scan_ocr": SweptFlag(("features", "library_upload_scan_ocr")),
