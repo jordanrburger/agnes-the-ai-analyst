@@ -75,6 +75,7 @@ from src.observability.llm_context import current_llm_context, llm_context
 from src.repositories import agent_runs_repo, chat_message_feedback_repo, export_watermarks_repo, session_facets_repo
 from src.repository_errors import RequiresPostgresBackend
 from src.session_analysis.extract import (
+    MIN_CALL_BUDGET_S,
     FacetExtractionError,
     FacetsProviderRefused,
     extract_facets,
@@ -740,7 +741,7 @@ def run_session_facets(payload: dict) -> dict:
         cache hits next time.
         """
         remaining = deadline - time.monotonic()
-        if remaining < MIN_CALL_TIMEOUT_SECONDS or provider_refusals:
+        if remaining < MIN_CALL_BUDGET_S or provider_refusals:
             return None
         try:
             result = extract_facets(

@@ -366,8 +366,7 @@ def test_no_call_starts_below_the_floor(monkeypatch):
 
     _facets, marks = _enable(monkeypatch, mod, max_concurrent=2)
     monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: _page(3))
-    # Below MIN_CALL_TIMEOUT_SECONDS from the very first attempt.
-    monkeypatch.setattr(mod, "TICK_BUDGET_SECONDS", mod.MIN_CALL_TIMEOUT_SECONDS - 1.0)
+    monkeypatch.setattr(mod, "TICK_BUDGET_SECONDS", mod.MIN_CALL_BUDGET_S - 1.0)
 
     calls: list[dict] = []
 
@@ -395,7 +394,7 @@ def test_a_call_near_the_deadline_gets_only_the_remainder(monkeypatch):
     import app.worker.kinds_session_facets as mod
     import connectors.llm as llm_mod
 
-    budget = 10.0
+    budget = 100.0
     clock = [1000.0]
     monkeypatch.setattr(mod, "time", SimpleNamespace(monotonic=lambda: clock[0]))
     _facets, marks = _enable(monkeypatch, mod, max_concurrent=1)
@@ -407,7 +406,7 @@ def test_a_call_near_the_deadline_gets_only_the_remainder(monkeypatch):
     class RecordingExtractor:
         def extract_json(self, **kwargs):
             recorded.append(kwargs["timeout_s"])
-            clock[0] += 2.0
+            clock[0] += 20.0
             return {
                 "task_summary": "s",
                 "task_label": "l",
@@ -433,7 +432,7 @@ def test_a_call_near_the_deadline_gets_only_the_remainder(monkeypatch):
 
     assert out["processed"] == 3
     assert len(recorded) == 3
-    assert recorded == [10.0, 8.0, 6.0]
+    assert recorded == [100.0, 80.0, 60.0]
     assert marks.value is not None
 
 
