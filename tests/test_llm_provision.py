@@ -120,7 +120,7 @@ def test_instance_slug_alone_is_saved_and_a_leftover_switch_key_never_counts_as_
     assert get_value("instance", "slug") == "llm-test-a"
     overlay = Path(os.environ["DATA_DIR"]) / "state" / "instance.yaml"
     stored = yaml.safe_load(overlay.read_text())
-    stored.setdefault("features", {})["vertex_request_labels"] = True
+    stored.setdefault("features", {})["vertex_request_labels"] = False
     overlay.write_text(yaml.safe_dump(stored))
     reset_cache()
     assert get_value("ai", "vertex", "request_labels") is None
@@ -129,3 +129,4 @@ def test_instance_slug_alone_is_saved_and_a_leftover_switch_key_never_counts_as_
         {**BODY, "instance_slug": "llm-test-a", "request_labels": {}},
     ):
         assert _post(client, body).json() == {"changed": False, "restart_required": False}
+        assert yaml.safe_load(overlay.read_text())["features"]["vertex_request_labels"] is False

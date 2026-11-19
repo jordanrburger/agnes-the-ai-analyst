@@ -6133,7 +6133,7 @@ FIELDS: dict[str, _Field] = {
         "area": "ai",
         "group": "AI provider",
         "tier": "advanced",
-        "help": "Your own fixed labels added to the billing labels every Vertex call carries, such as a "
+        "help": "Your own fixed labels added to the billing labels that Claude and Gemini calls on Vertex carry, such as a "
         "cost centre. Setting agnes_instance here replaces the instance's name.",
     },
     "ai.tiers": {

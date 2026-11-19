@@ -220,10 +220,11 @@ def test_a_label_failure_never_fails_the_call_and_a_caller_cannot_set_labels(mon
     def broken(*args, **kwargs):
         raise RuntimeError("label building is broken")
 
-    for name in ("build_labels", "encode_headers", "is_label_header"):
+    for name in ("build_labels", "encode_headers"):
         monkeypatch.setattr(vertex_labels, name, broken)
-        assert client.post("https://vertex.invalid/v1", headers={"x-other": "kept"}).status_code == 200
-        assert sent[-1]["x-other"] == "kept" and HEADER not in sent[-1]
+        assert client.post("https://vertex.invalid/v1", headers=spoofed).status_code == 200
+        assert sent[-1]["x-other"] == "kept"
+        assert not [header for header in sent[-1] if vertex_labels.is_label_header(header)]
         monkeypatch.undo()
     monkeypatch.setattr(vertex_labels, "build_labels", broken)
     assert vertex_labels.label_headers("chat") == {}

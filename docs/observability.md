@@ -1126,7 +1126,9 @@ Vertex endpoint or a proxy in front of Vertex; a multi-region `eu` or `us`
 client pins Google's endpoint and ignores it, except the clients built by
 `src/llm_client_select.py` and the chat readiness probe, which leave the
 endpoint to the SDK), that endpoint receives the label headers along with the
-request.
+request. The Gemini client follows the Google SDK's `GOOGLE_VERTEX_BASE_URL`
+in the same way: an endpoint named there receives the labels in the request
+body.
 
 `tests/test_llm_vertex_labels.py` is a tripwire for ordinary new call sites: it
 fails when a file outside the shared factory (`connectors/llm/vertex_provider.py`)
