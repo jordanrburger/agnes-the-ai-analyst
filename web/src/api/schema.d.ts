@@ -13631,6 +13631,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/directory/route": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_route_api_directory_route_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/directory/sources/{source}": {
         parameters: {
             query?: never;
@@ -28256,6 +28272,7 @@ export interface components {
             paused: boolean;
             question_id: string;
             state: string;
+            why?: string | null;
         };
         AgentReachResponse: {
             acts_as_owner: components["schemas"]["ReachActor"][];
@@ -35472,6 +35489,7 @@ export interface components {
             ask_agent?: components["schemas"]["AgentRefOut"] | null;
             backup?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
             capabilities?: components["schemas"]["CapabilityOut"][];
+            colleagues?: components["schemas"]["PersonColleagueOut"][];
             email: string;
             escalation?: components["schemas"]["EscalationStepOut"][];
             field_sources?: {
@@ -35548,6 +35566,17 @@ export interface components {
             unit?: string | null;
             unit_path?: string[] | null;
             updated_at?: string | null;
+        };
+        DirectoryRoute: {
+            answers_for?: components["schemas"]["RouteAnswersFor"] | null;
+            backup?: components["schemas"]["RouteBackup"] | null;
+            can_do_now?: components["schemas"]["RouteCanDoNow"] | null;
+            escalation?: components["schemas"]["app__api__people_models__PersonRefOut"][];
+            near?: components["schemas"]["RouteNear"][];
+            sources?: {
+                [key: string]: string;
+            };
+            topic: string;
         };
         DirectoryRowIn: {
             email?: string | null;
@@ -43202,6 +43231,12 @@ export interface components {
             under?: string | null;
             unit_path?: string[] | null;
         };
+        PersonColleagueOut: {
+            email: string;
+            name?: string | null;
+            title?: string | null;
+            user_id?: string | null;
+        };
         PersonOut: {
             email?: string | null;
             name?: string | null;
@@ -45095,6 +45130,20 @@ export interface components {
         RotateSecretRequest: {
             secret?: string | null;
         };
+        RouteAnswersFor: {
+            person: components["schemas"]["app__api__people_models__PersonRefOut"];
+            source: components["schemas"]["RouteSource"];
+            title?: string | null;
+            why: string;
+        };
+        RouteBackup: {
+            after_hours: number;
+            person: components["schemas"]["app__api__people_models__PersonRefOut"];
+        };
+        RouteCanDoNow: {
+            accountable: components["schemas"]["app__api__people_models__PersonRefOut"];
+            agent: components["schemas"]["AgentRefOut"];
+        };
         RouteCompareBody: {
             confirm: boolean;
             model: string;
@@ -45151,6 +45200,15 @@ export interface components {
             wall_ms_max: number;
             wall_ms_mean: number;
             wall_ms_sum: number;
+        };
+        RouteNear: {
+            person: components["schemas"]["app__api__people_models__PersonRefOut"];
+            title?: string | null;
+            unit?: string | null;
+        };
+        RouteSource: {
+            by: "self";
+            updated_at?: string | null;
         };
         RubricBody: {
             coordinators_group_id?: string | null;
@@ -49169,6 +49227,9 @@ export interface components {
             asked_at: string;
             asked_of?: string | null;
             expires_at: string;
+            handed_to?: {
+                [key: string]: string | null;
+            }[] | null;
             note?: string | null;
             question: string;
             question_id: string;
@@ -98574,6 +98635,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReportingLines"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_route_api_directory_route_get: {
+        parameters: {
+            query: {
+                topic: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryRoute"];
                 };
             };
             401: {

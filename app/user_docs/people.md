@@ -106,9 +106,10 @@ A click on a person's card in the chart, or on a row in the List, opens their
 panel beside it instead of a new page: their unit, title and email, whom they
 report to, what colleagues can come to them for (their Responsibilities, right under the
 details, or a line saying they have not written them yet), their Capabilities, who reports
-to them and who shares their manager, and the agents they answer for; **Show all N** opens the
-rest of a list in place, and a list of more than six has a search box. If the colleagues of someone
-cannot be read, the panel says so and a click tries again. Click a name in the panel to move
+to them and who shares their manager (their colleagues, up to 20), and the agents they answer
+for; **Show all N** opens the rest of a list in place, and a list of more than six has a search
+box. If the colleagues of someone cannot be read, the panel says so and a click tries again.
+Click a name in the panel to move
 to that person. **Open profile** opens their full page, **Start chart here**
 starts the chart from them (only for someone in the directory), and **Report a
 correction** opens the correction form right there. Esc or × closes the
@@ -397,6 +398,7 @@ should I ask about this" from them:
 agnes directory search "refunds"
 agnes directory units
 agnes directory person someone@example.com
+agnes directory route "refunds"
 agnes directory job-description show
 agnes directory job-description set --file my-job.md
 agnes directory correction someone@example.com --field manager --proposed lead@example.com
@@ -408,7 +410,7 @@ agnes capabilities declare "Refund disputes"
 agnes capabilities confirm KEY
 ```
 
-The MCP tools are `directory_search`, `directory_units`, `directory_person`,
+The MCP tools are `directory_search`, `directory_units`, `directory_route`, `directory_person`,
 `directory_unit` (pass the unit's name or path as `unit`), `directory_job_description`, `directory_job_description_set`,
 `directory_correction_report`, `directory_correction_confirm`, `record_help`, `help_records_list`,
 `help_record_decide`, `find_capability`, `capabilities_list`,
@@ -420,6 +422,31 @@ someone up by name, title or unit, or to find who answers for an area, and
 `admin_directory_orphans`, which do what Review and the orphaned agents list do
 here, and decide a report only when the admin tells the agent to. An agent reads the directory as the person it runs for,
 so it sees exactly what that person would see here.
+
+## Asking who handles something
+
+Ask your Chief of Staff, or any agent you work with, "who handles refunds?" or
+"who can take the Stripe reconciliation now?". The agent calls the route, which
+matches your words against everyone's Responsibilities the way Find a person
+ranks them, and answers with:
+
+- **Who answers for it and why**: the active person whose Responsibility
+  matched best, the line that matched, and that it comes from their own Job
+  Description.
+- **What can do it now**: a ready agent you may run, with the person accountable
+  for it. Nothing is named when no agent you may run fits.
+- **The backup**: who gets a question when the owner does not answer within the
+  handover time (4 working hours unless an admin changed it).
+- **Who is above them**: up to three people up the manager line, active accounts
+  only; members of the groups an admin keeps out of People are never named.
+
+When nothing matches, the agent says it does not know and may name people whose
+title or unit matched. The route describes the organization and grants nothing.
+Your agent also knows whom it works for: your card lists the people who share
+your manager, so it can tell who your colleagues are.
+
+From the command line: `agnes directory route "refunds"` (add `--json` for a
+script).
 
 ## For admins: corrections and orphaned agents
 

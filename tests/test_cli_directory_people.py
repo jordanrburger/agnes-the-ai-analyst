@@ -164,6 +164,41 @@ def test_reporting_lines_passes_the_lens_and_marks_matches(monkeypatch):
     assert json.loads(as_json)["nodes"][1]["highlight_below"] == 3
 
 
+def test_route_prints_who_answers_the_agent_and_the_line_above(monkeypatch):
+    body = {
+        "topic": "stripe",
+        "answers_for": {
+            "person": {"email": "ann@example.com", "name": "Ann"},
+            "title": "Controller",
+            "why": "Responsibility: Stripe reconciliation",
+            "source": {"by": "self", "updated_at": None},
+        },
+        "can_do_now": {
+            "agent": {"id": "a1", "name": "Ledger"},
+            "accountable": {"email": "ann@example.com", "name": "Ann"},
+        },
+        "backup": {"person": {"email": "bo@example.com", "name": "Bo"}, "after_hours": 4},
+        "escalation": [{"email": "cy@example.com", "name": "Cy"}],
+        "sources": {},
+        "near": [],
+    }
+    shown = _run(monkeypatch, "api_get", Reply(200, body), ["route", "stripe"])
+    assert shown.exit_code == 0, shown.output
+    for line in (
+        "Answers for it: Ann",
+        "Responsibility: Stripe reconciliation",
+        "agent Ledger",
+        "Backup: Bo after 4 working hours",
+        "Escalation: Cy",
+        "source: server",
+    ):
+        assert line in shown.output
+    unknown = _run(monkeypatch, "api_get", Reply(200, {**body, "answers_for": None, "near": []}), ["route", "stripe"])
+    assert "Nobody has a Responsibility" in unknown.output
+    raw = json.loads(_run(monkeypatch, "api_get", Reply(200, body), ["route", "stripe", "--json"]).output)
+    assert raw["topic"] == "stripe"
+
+
 def test_a_unit_answered_without_the_people_section_lists_its_members(monkeypatch):
     unit = {"unit": "Eng", "unit_path": ["Eng"], "sub_units": [], "member_count": 1, "members": [_CARD]}
     result = _run(monkeypatch, "api_get", Reply(200, unit), ["unit", "Eng"])

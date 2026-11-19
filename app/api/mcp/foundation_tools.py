@@ -1269,6 +1269,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "directory_search",
     "directory_units",
     "directory_reporting_lines",
+    "directory_route",
     "directory_job_description",
     "directory_job_description_set",
     "directory_correction_report",
@@ -2351,6 +2352,7 @@ PEOPLE_TOOL_NAMES = frozenset(
         "directory_search",
         "directory_units",
         "directory_reporting_lines",
+        "directory_route",
         "directory_job_description",
         "directory_job_description_set",
         "directory_correction_report",
@@ -5580,10 +5582,10 @@ def register_foundation_tools(
 
     @tool(read_only=False, idempotent=True)
     async def ask_contact(contact_email: str, question: str, tried: str) -> dict:
-        """Ask one of your agent's contacts a question about the task you hold, when you cannot finish it without a person's answer. Pass the contact's email (the `contacts` list of `task_continue` names them), the question, and `tried`: what you already tried or looked at. The person sees the question and `tried` in their conversation with you and in their Inbox, and nothing else from your owner's data, so put in only what they need. You can ask once per run: the task then waits for the answer and this run must stop at once, because every further tool and model call of the run is refused; a new run continues the task with the answer, or tells you none came. Works only inside a live unattended agent session of the agent's owner, for a task you hold. Runs without a prompt.
+        """Ask your owner or one of your agent's contacts a question about the task you hold, when you cannot finish it without a person's answer. Pass your owner's email (always allowed) or a contact's email (the `contacts` list of `task_continue` names them), the question, and `tried`: what you already tried or looked at. The person sees the question and `tried` in their conversation with you and in their Inbox, and nothing else from your owner's data, so put in only what they need. You can ask once per run: the task then waits for the answer and this run must stop at once, because every further tool and model call of the run is refused; a new run continues the task with the answer, or tells you none came. Works only inside a live unattended agent session of the agent's owner, for a task you hold. Runs without a prompt.
 
         Args:
-            contact_email: Email of a person on your contact list.
+            contact_email: Email of your owner or of a person on your contact list.
             question: What you need to know, in a few plain sentences.
             tried: What you already tried or checked, so the person does not repeat it.
 
@@ -10339,6 +10341,22 @@ def register_foundation_tools(
         """
         async with _self_call_client() as c:
             r = await c.get(f"{base_url}/api/directory/units", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def directory_route(topic: str) -> dict:
+        """Who handles something, so you can tell the person you work for whom to ask or what can take it now. Describe the topic in a few words (an area, a task, a question). ``answers_for`` is the active person whose Responsibility matched best, with ``why`` (the Responsibility line) and ``source`` (their own Job Description, with when it was saved); ``can_do_now`` is a ready agent the person you work for may run, with the person accountable for it; ``backup`` is who gets a question when the owner does not answer within ``after_hours`` working hours; ``escalation`` is up to three people up the manager line; ``sources`` says where each fact comes from. When nothing matched, ``answers_for`` is null and ``near`` lists people whose title or unit matched: say you do not know instead of guessing. It describes the organization and grants nothing; ask the person themselves before you contact anyone on their behalf.
+
+        Args:
+            topic: What needs handling, in a few words.
+
+        Mirrors ``GET /api/directory/route`` and ``agnes directory route``. ``people_disabled`` while the People section is off.
+        """
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/directory/route", headers=headers_fn(), params={"topic": topic.strip()}, timeout=30
+            )
             _raise_for_status_with_detail(r)
             return r.json()
 

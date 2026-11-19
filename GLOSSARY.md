@@ -1949,6 +1949,14 @@ _Avoid_: manager (of an agent), sponsor, responsible person, supervisor
 The one Agent Contact its owner marked to answer for an agent when the owner cannot. It stands next to the Accountable person on the agent and is offered first when an agent's owner leaves.
 _Avoid_: deputy, stand-in, second owner, co-owner
 
+**Route**:
+The answer to "who handles this": the active person whose Responsibility matched the topic best and why, an agent the asker may run that can take it now, the Backup with the Handover time, and up to three people up the manager line. Agents and people reach it through the directory (`directory_route`, `GET /api/directory/route`, `agnes directory route`). It describes the organization and grants nothing; with nothing matching it says so instead of naming someone.
+_Avoid_: Routing rule, assignment, dispatch, workflow route
+
+**Handover**:
+An Agent Question to an agent's owner that stays unanswered for the Handover time (4 working hours unless an admin set `people.handover_after_hours`) moves to the agent's Backup, then to the owner's manager, then up the line, until someone answers or the question expires. Each person it reaches gets the question as a card in their chat and an inbox item that says why; everyone it was handed to may answer, the first answer counts, and who answered is recorded. Approval questions of an Agent Exchange are not handed over. Exists only where the People section is on.
+_Avoid_: Escalation (that is a Decision Request or the line shown on a person card), reassignment, transfer (an admin moving a departed person's agents), delegation
+
 **Agent Question**:
 One question an agent asks one Agent Contact about a task it holds, with what it already tried. The task then waits and the run that asked stops. The contact answers it with a card in their conversation with the agent; it is reminded after one working day and expires after three (Monday to Friday in the contact's time zone, holidays not counted), when the owner is told and the task continues without the answer. The first answer counts, a late answer is kept and shown to the owner without reopening the task, and a pause keeps the working time that was left. Exists only where the autonomous agent switch is on.
 _Avoid_: Approval request (an agent asking its owner to approve a tool use), prompt, inquiry, ticket

@@ -4400,6 +4400,16 @@ FIELDS: dict[str, _Field] = {
         "Their own card tells them.",
         "control": "chips",
     },
+    "people.handover_after_hours": {
+        "label": "Working hours before an unanswered agent question goes to the backup",
+        "area": "privacy",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Monday to Friday in the addressee's time zone. A question to an agent's owner then goes to the "
+        "agent's backup and, after the same time, up the owner's manager line, until someone answers.",
+        "unit": "hours",
+        "control": "number",
+    },
     "features.open_counts": {
         "label": "Count opens of artifacts and apps",
         "area": "privacy",
@@ -8392,7 +8402,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
         {"key": "data_source.snowflake.auth_type", "values": ["key_pair"]},
     ),
     (("capabilities.",), {"key": "features.people", "values": [True]}),
-    (("people.hidden_groups",), {"key": "features.people", "values": [True]}),
+    (("people.hidden_groups", "people.handover_after_hours"), {"key": "features.people", "values": [True]}),
     (("directory.sync.", "directory.sources"), {"key": "features.people", "values": [True]}),
 ]
 

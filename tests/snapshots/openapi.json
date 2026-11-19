@@ -7563,6 +7563,18 @@
           "state": {
             "title": "State",
             "type": "string"
+          },
+          "why": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why this reader got the question when it was handed over to them: their backup or manager role and who did not answer.",
+            "title": "Why"
           }
         },
         "required": [
@@ -58933,6 +58945,14 @@
             "title": "Capabilities",
             "type": "array"
           },
+          "colleagues": {
+            "description": "The people with the same manager, not the person: at most 20, active accounts only, members of `people.hidden_groups` left out.",
+            "items": {
+              "$ref": "#/components/schemas/PersonColleagueOut"
+            },
+            "title": "Colleagues",
+            "type": "array"
+          },
           "email": {
             "title": "Email",
             "type": "string"
@@ -59615,6 +59635,75 @@
           "source"
         ],
         "title": "DirectoryRecord",
+        "type": "object"
+      },
+      "DirectoryRoute": {
+        "properties": {
+          "answers_for": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RouteAnswersFor"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who answers for the topic; null when no Responsibility matched."
+          },
+          "backup": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RouteBackup"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "can_do_now": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RouteCanDoNow"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "An agent you may run that can take it now; null when none fits."
+          },
+          "escalation": {
+            "description": "Up to three active people up the manager line, hidden people left out.",
+            "items": {
+              "$ref": "#/components/schemas/app__api__people_models__PersonRefOut"
+            },
+            "title": "Escalation",
+            "type": "array"
+          },
+          "near": {
+            "description": "With no matching Responsibility: people whose title or unit matched, so the answer can say it does not know.",
+            "items": {
+              "$ref": "#/components/schemas/RouteNear"
+            },
+            "title": "Near",
+            "type": "array"
+          },
+          "sources": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Where each fact comes from, by the key it answers.",
+            "title": "Sources",
+            "type": "object"
+          },
+          "topic": {
+            "title": "Topic",
+            "type": "string"
+          }
+        },
+        "required": [
+          "topic"
+        ],
+        "title": "DirectoryRoute",
         "type": "object"
       },
       "DirectoryRowIn": {
@@ -110435,6 +110524,52 @@
         "title": "PersonAgent",
         "type": "object"
       },
+      "PersonColleagueOut": {
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "title": "PersonColleagueOut",
+        "type": "object"
+      },
       "PersonOut": {
         "properties": {
           "email": {
@@ -123200,6 +123335,75 @@
         "title": "RotateSecretRequest",
         "type": "object"
       },
+      "RouteAnswersFor": {
+        "properties": {
+          "person": {
+            "$ref": "#/components/schemas/app__api__people_models__PersonRefOut"
+          },
+          "source": {
+            "$ref": "#/components/schemas/RouteSource"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "why": {
+            "description": "The Responsibility that matched, as `Responsibility: <line>`.",
+            "title": "Why",
+            "type": "string"
+          }
+        },
+        "required": [
+          "person",
+          "why",
+          "source"
+        ],
+        "title": "RouteAnswersFor",
+        "type": "object"
+      },
+      "RouteBackup": {
+        "properties": {
+          "after_hours": {
+            "description": "Working hours without an answer before a question goes to this person.",
+            "title": "After Hours",
+            "type": "integer"
+          },
+          "person": {
+            "$ref": "#/components/schemas/app__api__people_models__PersonRefOut"
+          }
+        },
+        "required": [
+          "person",
+          "after_hours"
+        ],
+        "title": "RouteBackup",
+        "type": "object"
+      },
+      "RouteCanDoNow": {
+        "properties": {
+          "accountable": {
+            "$ref": "#/components/schemas/app__api__people_models__PersonRefOut",
+            "description": "The person accountable for that agent."
+          },
+          "agent": {
+            "$ref": "#/components/schemas/AgentRefOut",
+            "description": "A ready agent you may run."
+          }
+        },
+        "required": [
+          "agent",
+          "accountable"
+        ],
+        "title": "RouteCanDoNow",
+        "type": "object"
+      },
       "RouteCompareBody": {
         "properties": {
           "confirm": {
@@ -123556,6 +123760,68 @@
           "cpu_ms_max"
         ],
         "title": "RouteLoad",
+        "type": "object"
+      },
+      "RouteNear": {
+        "properties": {
+          "person": {
+            "$ref": "#/components/schemas/app__api__people_models__PersonRefOut"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          }
+        },
+        "required": [
+          "person"
+        ],
+        "title": "RouteNear",
+        "type": "object"
+      },
+      "RouteSource": {
+        "properties": {
+          "by": {
+            "const": "self",
+            "description": "Who wrote the line: the person themselves, in their Job Description.",
+            "title": "By",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When their Job Description was last saved.",
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "by"
+        ],
+        "title": "RouteSource",
         "type": "object"
       },
       "RubricBody": {
@@ -149736,6 +150002,30 @@
           "expires_at": {
             "title": "Expires At",
             "type": "string"
+          },
+          "handed_to": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Handed To"
           },
           "note": {
             "anyOf": [
@@ -245438,6 +245728,75 @@
         ]
       }
     },
+    "/api/directory/route": {
+      "get": {
+        "description": "Who handles something: the Responsibilities of people and agents are matched against `topic` the way the People search ranks them. `answers_for` is the best matching active person with `why` (the Responsibility line) and `source` (their own Job Description and when it was saved); `can_do_now` is a ready agent you may run whose Responsibility matched, else a ready agent of that person you may run, with the person accountable for it; `backup` is the backup of that agent, else the person's backup from their agents, with `after_hours`, the working hours without an answer after which a question to the owner goes to the backup (`people.handover_after_hours`, default 4); `escalation` is up to three active people up the manager line, members of `people.hidden_groups` left out; `sources` says where each fact comes from. When no Responsibility matched, `answers_for` is null and `near` lists people whose title or unit matched, so the answer can say it does not know. It describes the organization and grants nothing; an agent session sees the agents its person may run only through the person's own sign-in, so `can_do_now` is null for it. While the People section is switched off it answers `409 people_disabled`.",
+        "operationId": "get_route_api_directory_route_get",
+        "parameters": [
+          {
+            "description": "What you need handled, in a few words: an area, a task, a question.",
+            "in": "query",
+            "name": "topic",
+            "required": true,
+            "schema": {
+              "description": "What you need handled, in a few words: an area, a task, a question.",
+              "maxLength": 200,
+              "minLength": 1,
+              "title": "Topic",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryRoute"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Route",
+        "tags": [
+          "directory"
+        ]
+      }
+    },
     "/api/directory/sources/{source}": {
       "put": {
         "description": "Refresh one directory source from a scheduled job. Only a service account token carrying the token scope `directory-import:<source>` for exactly this source may call it; any other caller, source or route is refused, and a person, an admin included, is `403 token_scope_required` and uses `PUT /api/admin/directory/sources/{source}`. The body, the plan and the always-on guards are the admin shorthand's (`mode`, `accept`, `dry_run`; `409 import_guard_not_accepted` lists the guards that refused it), recorded in the source's history as channel `job`, but the answer carries counts only, never emails. Grants, access policies and group membership never change. While the directory is switched off on the instance it answers `409 directory_disabled`.",
@@ -278221,7 +278580,7 @@
     },
     "/api/v1/agent-questions/{question_id}/answer": {
       "post": {
-        "description": "Answer a question an agent asked you. Only the person the question was addressed to can answer, with their own sign-in or personal access token; an agent's or sandbox's credential is refused and any other person gets `404 question_not_found`. The question's state decides: an open question takes the answer (`accepted`) and its task continues; an expired one keeps the answer and shows it to the owner without reopening the task (`late`); an answered one ignores a second answer (`ignored`, `reason: already_answered`). The answer is shared with the agent's owner.",
+        "description": "Answer a question an agent asked you. Only the person the question was addressed to, or a person it was handed over to when it stayed unanswered (the agent's backup, then the owner's manager line), can answer, with their own sign-in or personal access token; an agent's or sandbox's credential is refused and any other person gets `404 question_not_found`. The first answer counts and is recorded with who gave it. The question's state decides: an open question takes the answer (`accepted`) and its task continues; an expired one keeps the answer and shows it to the owner without reopening the task (`late`); an answered one ignores a second answer (`ignored`, `reason: already_answered`). The answer is shared with the agent's owner.",
         "operationId": "answer_agent_question_api_v1_agent_questions__question_id__answer_post",
         "parameters": [
           {
@@ -279536,7 +279895,7 @@
     },
     "/api/v1/agent-tasks/ask": {
       "post": {
-        "description": "Ask one of the agent's contacts a question about the task this run holds, from inside a running unattended agent session. `tried` says what the agent already tried and is required. The task then waits for the answer and this run yields: every further tool and model call of the run is refused. One open question per task (`409 question_limit_reached` past the per-task cap), the contact must be on the agent's contact list and still able to run the agent (`403 contact_not_allowed`), `409 ask_requires_task` without a held task, `409 task_not_running`, `403 agent_paused`, `422 question_required|tried_required|question_too_long|tried_too_long`. A repeat from the same run returns the same question with `replayed: true`. The contact sees the question and what was tried, and nothing else from the owner's data.",
+        "description": "Ask the agent's owner or one of its contacts a question about the task this run holds, from inside a running unattended agent session. `tried` says what the agent already tried and is required. The task then waits for the answer and this run yields: every further tool and model call of the run is refused. One open question per task (`409 question_limit_reached` past the per-task cap), the contact must be the agent's owner, who is always askable, or on the agent's contact list and still able to run the agent (`403 contact_not_allowed`), `409 ask_requires_task` without a held task, `409 task_not_running`, `403 agent_paused`, `422 question_required|tried_required|question_too_long|tried_too_long`. A repeat from the same run returns the same question with `replayed: true`. The contact sees the question and what was tried, and nothing else from the owner's data.",
         "operationId": "ask_agent_contact_api_v1_agent_tasks_ask_post",
         "parameters": [
           {

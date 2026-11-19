@@ -53,6 +53,7 @@ export const AgentQuestionCard = ({
   return (
     <ChatNotice tone={current.state === 'open' ? 'warn' : 'info'}>
       <div className="tw:flex tw:flex-col tw:gap-2">
+        {current.state === 'open' && current.why && <span>{current.why}</span>}
         <span>{agentQuestionStatus(current)}</span>
         {exchange && !writing && (
           <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
