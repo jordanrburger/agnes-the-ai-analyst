@@ -1626,11 +1626,11 @@ The umbrella term for an on/off control, set per instance by an admin in Instanc
 _Avoid_: Feature flag, toggle
 
 **Rollout switch**:
-The Feature switch that gates one Feature while it is New and until it is Done. It starts off, is turned on by each instance's admin, and is meant to disappear: it is removed after the Feature is Done. It names the issue the Feature came from and the date it was added.
+A temporary Feature switch that lets operators enable a Feature in stages. It starts off and covers the Feature across its entry points. It is New while it is off by default, Done once the Feature's owner judges the Feature ready for every instance and the switch turns on by default, and Removed when, within 30 days of that, it is deleted or kept as a Kill switch.
 _Avoid_: Beta switch, release flag
 
 **Kill switch**:
-A permanent Feature switch for a capability that has shipped, on by default, that an admin turns off in an emergency. A Rollout switch becomes one only by a deliberate decision when it is removed.
+A permanent Feature switch, on by default, that an admin turns off in an emergency without waiting for a deployment. It is added together with a capability that needs such a shutdown, or kept from a Rollout switch by a deliberate decision when that switch is removed.
 _Avoid_: Emergency flag, circuit breaker
 
 **Configuration switch**:
@@ -1638,7 +1638,7 @@ A permanent Feature switch that an admin sets per instance as a choice of how th
 _Avoid_: Setting flag, option flag
 
 **Feature**:
-A change that a person, an admin or an agent can newly see or use, or that changes how an existing capability behaves for them: a page, an API endpoint, a command, a tool, an agent behaviour, an integration, or a background job with a visible effect. A Feature is New while its Rollout switch is off by default, Done once its owner judges it finished and ready for every instance (its Rollout switch then turns on by default), and Removed from the switch when, within 30 days, the Rollout switch is deleted or turned into a Kill switch. Not Features: a bug fix that restores intended behaviour, a security fix, a copy change, a refactor, internal tooling, tests, documentation, and a performance change that behaves the same. When in doubt, it is a Feature.
+A capability that a person, admin or agent can use, or a change to what they can do with an existing capability. One Feature can span a page, an API, commands, tools and background jobs.
 _Avoid_: Enhancement, improvement (for a change that is a Feature)
 
 **Billing label**:

@@ -20,8 +20,7 @@
     "Acceptance criteria",
     "Out of scope",
     "Open questions",
-    "Related",
-    "Feature switch"
+    "Related"
   ],
   "expected": {
     "C1-title-format": "fail",
@@ -41,7 +40,7 @@
     "F2-ears": "fail",
     "F3-no-solution-lockin": "pass",
     "F4-feature-label": "n/a",
-    "F5-feature-switch": "fail"
+    "F5-feature-switch": "n/a"
   },
   "reasons": {
     "C1-title-format": "Title does not match '<Area>: <outcome>' (no capitalised area prefix before ': ').",
@@ -57,7 +56,6 @@
     "F1-why": "No Why section; names the user and the parity goal with Kai, but no evidence of need (report, metric or client ask).",
     "F2-ears": "No acceptance criteria in EARS form.",
     "F3-no-solution-lockin": "Explicitly not a spec; design choices are listed as open questions for the assignee.",
-    "F4-feature-label": "Not part of an active feature in features.yml.",
-    "F5-feature-switch": "No '## Feature switch' section; the issue was filed before the rule."
+    "F4-feature-label": "Not part of an active feature in features.yml."
   }
 }
