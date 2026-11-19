@@ -89,6 +89,13 @@ an administrator set your password, it is refused until you choose your own:
 sign in once with that password in the browser, set a new one on the page it
 takes you to, then run the command again.
 
+`agnes auth token revoke <id|prefix|name>` revokes one of your tokens; `agnes
+auth token list` shows them. A name or prefix matches only tokens that are not
+revoked yet. Every sign-in on one machine names its token the same way, so
+when a name matches more than one token the command revokes nothing and lists
+them with their ids: run it again with the id of the one to revoke. If every
+token it matches is already revoked, it says so and exits with an error.
+
 `agnes onboard` never prompts in the terminal when it runs without one or with
 `--json`; `--yes` does the same in a terminal and takes the default answer to
 every question. When a sign-in is needed, the browser flow still opens and waits

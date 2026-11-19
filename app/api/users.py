@@ -575,6 +575,7 @@ async def update_user(
             _cancel_ownership_offers(user_id)
             revoke_account_credentials(user_id)
             _clear_backups(user_id)
+            _drop_reader_drafts(user_id)
         if "active" in updates:
             _sync_owned_agent_declines(user_id)
     return _to_response(repo.get_by_id(user_id), conn, viewer_super=is_super_admin_session(user, conn))
@@ -603,6 +604,19 @@ def _clear_backups(user_id: str) -> None:
         return
     if agent_ids:
         logger.info("users: %s is no longer the backup of %d agents", user_id, len(agent_ids))
+
+
+def _drop_reader_drafts(user_id: str) -> None:
+    from src.repositories import use_pg
+
+    if not use_pg():
+        return
+    try:
+        from src.artifacts.reader_drafts import drop_reader
+
+        drop_reader("u", user_id)
+    except Exception:
+        logger.warning("users: could not remove the kept form answers of %s", user_id, exc_info=True)
 
 
 def _pending_offer_ids(user_id: str) -> list[str]:

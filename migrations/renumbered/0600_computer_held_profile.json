@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0600_business_owner_routing"
+    "0600_business_owner_routing",
+    "0601_artifact_reader_drafts"
   ],
-  "stamp": "0601_computer_held_profile"
+  "stamp": "0602_computer_held_profile"
 }

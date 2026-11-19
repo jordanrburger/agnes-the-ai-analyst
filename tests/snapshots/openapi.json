@@ -10940,6 +10940,18 @@
       },
       "AiProviderRow": {
         "properties": {
+          "formats": {
+            "default": [],
+            "items": {
+              "enum": [
+                "openai",
+                "anthropic"
+              ],
+              "type": "string"
+            },
+            "title": "Formats",
+            "type": "array"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -36447,6 +36459,17 @@
             "default": false,
             "title": "Follows Main",
             "type": "boolean"
+          },
+          "gateway_provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gateway Provider"
           },
           "llm_provider": {
             "title": "Llm Provider",
@@ -147209,11 +147232,6 @@
       "SyncStatusResponse": {
         "description": "Whether a sync is currently in flight on this app process.",
         "properties": {
-          "cancel_enabled": {
-            "default": false,
-            "title": "Cancel Enabled",
-            "type": "boolean"
-          },
           "locked": {
             "title": "Locked",
             "type": "boolean"
@@ -269904,7 +269922,7 @@
     },
     "/api/store/entities/dryrun": {
       "post": {
-        "description": "Run the full guardrail pipeline against a candidate bundle WITHOUT\npersisting anything.\n\nSame multipart payload as ``POST /entities`` (``file``, ``type``,\n``description``). The submitter sees exactly what would block the\nreal upload \u2014 inline checks plus the LLM verdict \u2014 and can iterate\nbefore spending an LLM token budget / admin-queue slot on a real\nsubmission (#317).\n\nNO DB writes: no ``store_entities``, no ``store_submissions``, no\n``audit_log``. The bundle bytes are extracted to a scratch dir,\nbaked into a throwaway plugin tree, checked, and wiped in ``finally``\nexactly like :func:`preview_entity`.\n\nPer-submitter dry-run quota + identical-bundle verdict caching are\ndeferred (tracked on #317) \u2014 the auth gate plus HTTP-level rate\nlimiting bound abuse until they land.\n\n``lint_only=true`` returns ``inline`` + ``lint`` and SKIPS the LLM\nsecurity review entirely (no ``verdict``, and ``would_publish`` is not\nmeaningful). The advisory-lint panels use it so previewing findings never\nbills a security-review round-trip the caller would discard.",
+        "description": "Run the full guardrail pipeline against a candidate bundle WITHOUT\npersisting anything.\n\nSame multipart payload as ``POST /entities`` (``file``, ``type``,\n``description``). The submitter sees exactly what would block the\nreal upload \u2014 inline checks plus the LLM verdict \u2014 and can iterate\nbefore spending an LLM token budget / admin-queue slot on a real\nsubmission (#317).\n\nNO DB writes: no ``store_entities``, no ``store_submissions``, no\n``audit_log``. The bundle bytes are extracted to a scratch dir,\nbaked into a throwaway plugin tree, checked, and wiped in ``finally``\nexactly like :func:`preview_entity`.\n\n``lint_only=true`` returns ``inline`` + ``lint`` and SKIPS the LLM\nsecurity review entirely (no ``verdict``, and ``would_publish`` is not\nmeaningful). The advisory-lint panels use it so previewing findings never\nbills a security-review round-trip the caller would discard.",
         "operationId": "dryrun_entity_api_store_entities_dryrun_post",
         "parameters": [
           {

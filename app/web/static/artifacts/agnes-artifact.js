@@ -1091,6 +1091,13 @@
     return found;
   }
 
+  function emptied(el, value) {
+    if (value !== "") { return value; }
+    if (el.tagName === "SELECT" && el.multiple) { return "[]"; }
+    if (el.tagName === "INPUT" && unnamedToggle(el)) { return "false"; }
+    return value;
+  }
+
   function applyPending() {
     drafts.scheduled = false;
     var controls = draftControls();
@@ -1102,7 +1109,7 @@
       if (el.isConnected === false) { continue; }
       var done = drafts.written[key] || (drafts.written[key] = []);
       if (done.indexOf(el) !== -1) { continue; }
-      var value = drafts.pending[key];
+      var value = emptied(el, drafts.pending[key]);
       if (draftRead(el) !== value) {
         if (!canHold(el, value)) { continue; }
         drafts.writes[key] = (drafts.writes[key] || 0) + 1;
@@ -1127,6 +1134,7 @@
   function draftRestore(fields) {
     if (drafts.restored) { return; }
     drafts.restored = true;
+    drafts.writes = {};
     Object.keys(fields).forEach(function (key) {
       var value = fields[key];
       if (typeof value !== "string") { return; }
@@ -1150,6 +1158,22 @@
     if (typeof document.dispatchEvent === "function" && typeof CustomEvent === "function") {
       document.dispatchEvent(new CustomEvent("agnes:draft", { detail: {} }));
     }
+  }
+
+  function draftRestoreLate(fields) {
+    if (!drafts.restored) {
+      draftRestore(fields);
+      return;
+    }
+    endRestore();
+    var untouched = {};
+    Object.keys(fields).forEach(function (key) {
+      if (typeof fields[key] !== "string" || drafts.touched[key]) { return; }
+      if (key.indexOf("c:") === 0 && drafts.customSet[key.slice(2)]) { return; }
+      untouched[key] = fields[key];
+    });
+    drafts.restored = false;
+    draftRestore(untouched);
   }
 
   function draftCapture(event) {
@@ -1225,6 +1249,8 @@
     if (!data || typeof data !== "object") { return; }
     if (data.type === "draft-restore" && data.fields && typeof data.fields === "object") {
       draftRestore(data.fields);
+    } else if (data.type === "draft-restore-late" && data.fields && typeof data.fields === "object") {
+      draftRestoreLate(data.fields);
     } else if (data.type === "draft-state" && typeof data.state === "string") {
       drafts.state = data.state;
     }
