@@ -74,7 +74,9 @@ Mint a token with **Mint token** on the account's page or its row on
 [People](/admin/users), or with `agnes admin service-account token`. A token is minted only from your
 signed-in session, never with another token. It is shown once, so copy it
 into the automation's secret store right away. Deactivating the account
-stops every token it holds at once.
+stops every token it holds at once. A token's name is plain text of at most
+200 characters: line breaks, tabs and invisible formatting characters are
+refused.
 
 A token lasts 90 days unless you set an expiry when you mint it (at most a
 year). Change the 90 days for every new token with **Service account token

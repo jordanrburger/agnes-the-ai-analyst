@@ -3371,6 +3371,7 @@ class ArtifactsService:
         mentions: list[str] | None = None,
         origin: str = "comment",
         page_id: str | None = None,
+        with_thread: Callable[[Connection, str], None] | None = None,
     ) -> dict:
         """Open a comment thread — a passage comment or a document comment.
 
@@ -3443,6 +3444,7 @@ class ArtifactsService:
             if guest is not None
             else self._follow_participants_hook(artifact_id, actor, str(user_id), mention_ids, "comment"),
             link_assets=comment_images.link_hook(artifact_id, user_id, body, comment_images.THREAD),
+            with_thread=with_thread,
             **self._guest_author(actor),
         )
         self._events_committed()
@@ -4606,6 +4608,32 @@ class ArtifactsService:
         only; the route enforces that."""
         self._require(artifact_id)
         return self.watches.list_watches_for_artifact(artifact_id)
+
+    def update_watch(self, *, actor: Any, artifact_id: str, watch_id: str, events: list[str]) -> dict:
+        from src.artifacts.watches import WATCH_EVENTS, allowed_events, may_manage
+
+        artifact = self._require(artifact_id)
+        level = self._level(actor, artifact)
+        if level is None:
+            raise NotFound("no such artifact")
+        self._refuse_if_trashed(artifact)
+        user_id = self._user_id(actor)
+        assert user_id is not None
+        row = self.watches.get_watch(watch_id)
+        if row is None or row.get("artifact_id") != artifact_id or row.get("user_id") != user_id:
+            raise NotFound("no such watch")
+        held = set(row.get("events") or [])
+        allowed = set(allowed_events(may_manage(level))) | held
+        if not isinstance(events, list) or not events or any(e not in WATCH_EVENTS or e not in allowed for e in events):
+            raise InvalidContent(
+                f"events must be a non-empty subset of {', '.join(sorted(allowed))}",
+                hint="reads and expiry reminders go only to the artifact's owner and Editors",
+            )
+        updated = self.watches.update_watch_events(watch_id, user_id=user_id, events=list(dict.fromkeys(events)))
+        if updated is None:
+            raise NotFound("no such watch")
+        channel = self.watches.get_channel(updated["channel_id"]) or {}
+        return {**updated, "channel_name": channel.get("name"), "target_kind": channel.get("target_kind")}
 
     def delete_watch(self, *, actor: Any, artifact_id: str, watch_id: str) -> None:
         self._require(artifact_id)

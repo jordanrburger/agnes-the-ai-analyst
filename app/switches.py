@@ -832,26 +832,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="admin_queue_skips_linked_reports",
-        purpose="rollout",
-        issue=5736,
-        introduced="2026-10-27",
-        config_keys=("features", "admin_queue_skips_linked_reports"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "An issue report that reached the support tracker no longer waits in the admins' Needs you: it gets "
-            "no admin item, an item already open for it is marked handled with 'Sent to the support tracker', "
-            "and the /admin count leaves it out. Clearing its tracker link while it is open brings it back as "
-            "new, which is also how a report with a stale link returns. It stays listed on /admin/issues. Off: "
-            "every report that is not resolved waits for the admins, as before."
-        ),
-    ),
-    Switch(
         name="keboola_precision_notice",
         purpose="rollout",
         issue=5723,
@@ -871,45 +851,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="issue_reply_follow_up",
-        purpose="rollout",
-        issue=5629,
-        introduced="2026-10-26",
-        config_keys=("features", "issue_reply_follow_up"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "A reply on an issue report whose support ticket was closed for good opens a follow-up "
-            "ticket: the reply is stored, the outbound sender asks the support intake to move the "
-            "report (op rebind) before delivering it, and the earlier key shows as 'follows <key>'. "
-            "Needs a support intake that answers op rebind. Off: such a report refuses replies with "
-            "409 replies_closed, as before."
-        ),
-    ),
-    Switch(
-        name="support_pull_inbound",
-        purpose="rollout",
-        issue=7392,
-        introduced="2026-11-13",
-        config_keys=("features", "support_pull_inbound"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Lets support.inbound be set to pull: an instance the support tracker cannot reach asks it for "
-            "changes every support.pull_interval seconds (op changes) and applies them the way POST "
-            "/api/support/changes does, so the mirror works both ways with no inbound route. Needs a support "
-            "intake that answers op changes. Off: support.inbound is read as push, as before."
-        ),
-    ),
-    Switch(
         name="support_inbound",
         purpose="config",
         config_keys=("support", "inbound"),
@@ -924,7 +865,7 @@ SWITCHES: tuple[Switch, ...] = (
             "How support tracker changes reach this instance. push: the tracker calls POST "
             "/api/support/changes, authenticated with the push secret. pull: this instance asks the tracker "
             "for them every support.pull_interval seconds with the intake secret, and needs no push secret "
-            "or inbound route. pull takes effect only while the support_pull_inbound switch is on."
+            "or inbound route."
         ),
     ),
     Switch(
@@ -994,59 +935,10 @@ SWITCHES: tuple[Switch, ...] = (
             "them without being an admin, and gets a Needs you item when one is assigned to the group. A "
             "reassign names another responder and a reason, is refused when the report changed since it was "
             "read, and sends a report reassigned to the support tracker there; moving a report the support "
-            "tracker already holds is refused. A resolve is refused the same way when the report changed since "
+            "tracker holds elsewhere withdraws it. A resolve is refused the same way when the report changed since "
             "it was read. The responder history, with each resolve and reopen and the name of whoever declined "
             "a report in the support tracker, is shown to responders and admins only. "
             "Off, or with issue triage or its rubric off: only admins work other people's reports, as before. "
-            "Live, read on every call."
-        ),
-    ),
-    Switch(
-        name="issue_withdraw",
-        purpose="rollout",
-        issue=6136,
-        introduced="2026-10-31",
-        config_keys=("features", "issue_withdraw"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Withdraw an issue report from the support tracker, with issue responders on: reassigning a report "
-            "the support tracker holds on a ticket to a group or the coordinators releases the ticket's key at "
-            "once (nothing more is sent to it, and its later changes apply nothing), tells the support intake to "
-            "close the ticket as withdrawn (op withdraw, retried until it answers), and clears the report's link "
-            "on the answer. The coordinators also respond to the reports the support tracker holds: they see "
-            "them under Assigned to my teams, read and reply to them as an admin does, and can withdraw them. "
-            "Needs a support intake that answers op withdraw. Off: such a move is refused with "
-            "withdraw_not_available, as before. A withdraw already recorded is still sent and held. Live, read "
-            "on every call."
-        ),
-    ),
-    Switch(
-        name="issue_relink",
-        purpose="rollout",
-        issue=6157,
-        introduced="2026-10-31",
-        config_keys=("features", "issue_relink"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Send an issue report that left the support tracker back to it, with issue responders on: "
-            "reassigning a report support declined, or one withdrawn here, to the support tracker lifts the "
-            "release of its key in the same move (no new ticket is filed meanwhile), tells the support intake to "
-            "take the report again (op rebind naming the released key, retried until it answers), and links the "
-            "report to the key the intake answers, so held replies and files flow there. Support reopens its "
-            "ticket, or opens a follow-up. A withdraw still being sent refuses the move with withdraw_pending. "
-            "Needs a support intake that takes relinks (reopens a declined ticket and files a follow-up for a "
-            "withdrawn one on op rebind): turn it on only once it does. Off: such a move is refused with "
-            "declined_by_support or withdrawn_from_support, as before. A relink already recorded is still sent. "
             "Live, read on every call."
         ),
     ),
@@ -1137,8 +1029,7 @@ SWITCHES: tuple[Switch, ...] = (
             "original. Its reporter and participants join the original as participants, up to the original's 20 "
             "(whoever would pass the limit, or cannot see the original, is left out and listed in the original's "
             "participant history). A duplicate the support tracker holds on a ticket is withdrawn from it (op "
-            "withdraw naming the original), which needs issue withdraw on: with it off, marking such a report is "
-            "refused with withdraw_not_available. The mark, its reason and the merge are shown to responders and "
+            "withdraw naming the original). The mark, its reason and the merge are shown to responders and "
             "admins only. Off: the action is gone and its route answers 404; reports already marked stay resolved "
             "and keep refusing replies, and a withdraw already recorded is still sent. Live, read on every call."
         ),
@@ -3771,6 +3662,27 @@ SWITCHES: tuple[Switch, ...] = (
             "once more in sections cut at paragraph and line boundaries, each starting with the document's "
             "opening text. Still empty: its ledger status is empty_reply and it is read again only once its "
             "content, the model or the prompt changes. Off: such a reply replaces the document's facts with none."
+        ),
+    ),
+    Switch(
+        name="extraction_facts_canonical_id_prefix",
+        purpose="rollout",
+        introduced="2026-11-18",
+        issue=7756,
+        config_keys=("extraction", "facts", "canonical_id_prefix_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Fact extraction keeps a node whose id prefix spells its ontology type with other separators or "
+            "case, such as product-category:rain-shell for a product_category node. The id is rewritten to "
+            "the type's spelling before the off-ontology check, the reply's relationships to it follow, and "
+            "the run report counts them as facts_ids_canonicalised. A node whose type is not in the ontology, "
+            "or whose prefix is another word, is still dropped. Off: such a node and its relationships are "
+            "dropped as off-ontology."
         ),
     ),
     Switch(
@@ -7004,32 +6916,6 @@ SWITCHES: tuple[Switch, ...] = (
             "per identity. Off: the page "
             "lists the identities without actions or suggestions and no notification is sent. Postgres only. "
             "Read on every request and run."
-        ),
-    ),
-    Switch(
-        name="vertex_request_labels",
-        purpose="rollout",
-        issue=7621,
-        introduced="2026-11-17",
-        config_keys=("features", "vertex_request_labels"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="operations",
-        editable=True,
-        description=(
-            "Vertex billing labels: every Claude call to Vertex AI, from the chat broker and from server-side "
-            "clients, carries the X-Vertex-AI-Labels header with agnes_instance (instance.slug, else "
-            "product_events.instance_slug, else the host of server.public_url), agnes_workload when the call has a "
-            "workload, agnes_hostname (the host of server.public_url), gcp_project_id and gcp_project_number (read "
-            "once from the GCE metadata server; left out where there is none), and the static labels in "
-            "ai.vertex.request_labels, plus one x-goog-agent-platform-observability-label-<key> header "
-            "per label for Vertex's inference request log; Gemini calls through the Vertex SDK carry the labels in the "
-            "request body, so the Cloud Billing export splits one Vertex project's spend per instance. Chat "
-            "models on Vertex's OpenAI-compatible endpoint stay unlabelled. A label that breaks Vertex's rules is "
-            "cleaned or dropped, never sent. Off: no label is added. The broker drops a sandbox's own "
-            "X-Vertex-AI-Labels header either way. Read on every call."
         ),
     ),
     Switch(

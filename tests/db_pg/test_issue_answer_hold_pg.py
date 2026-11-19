@@ -146,11 +146,10 @@ def test_a_held_report_is_routed_once_when_its_answer_times_out(env, responder):
     assert (hold["state"], hold["outcome"]) == ("routed", "timed_out")
     assert [e for e in fake.poll() if e["type"] == "responder.changed"] and fake.poll() == []
     assert [k for k, _ in _events(issue_id)].count("responder.changed") == 1
-    assert _in_admin_queue(issue_id)
     if responder == "support":
-        assert env["filed"] == [issue_id] and needs_you(issue_id) == []
+        assert env["filed"] == [issue_id] and needs_you(issue_id) == [] and not _in_admin_queue(issue_id)
     else:
-        assert env["filed"] == [] and needs_you(issue_id) == ["member1"]
+        assert env["filed"] == [] and needs_you(issue_id) == ["member1"] and _in_admin_queue(issue_id)
     from src.repositories import issue_triage_repo
 
     moves = [(m["move"], m["to_responder_id"]) for m in issue_triage_repo().list_moves(issue_id)]

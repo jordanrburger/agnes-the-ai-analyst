@@ -156,20 +156,13 @@ def test_a_silent_resolution_tells_the_reporter_once_and_a_reopen_tells_nobody(e
 
 
 @PG_ONLY
-@pytest.mark.parametrize("follow_up", [False, True])
-def test_a_reply_that_resolves_and_closes_the_report_is_one_replies_closed_item(env, monkeypatch, follow_up):
-    from app import switches
+def test_a_reply_that_resolves_and_closes_the_report_is_one_follow_up_item(env):
     from app.services.issue_reply_notify import FOLLOW_UP_EVENT
     from src.notification_wording import row_body
 
-    real = switches.switch_value
-    monkeypatch.setattr(
-        switches, "switch_value", lambda name: follow_up if name == "issue_reply_follow_up" else real(name)
-    )
     assert _push(env, comments=[_comment("100")], status="resolved", replies_closed=True).status_code == 200
 
-    closed = row_body(FOLLOW_UP_EVENT, "EXT-1") if follow_up else _line("replies_closed")
-    assert [i["body"] for i in _inbox(env)] == [closed]
+    assert [i["body"] for i in _inbox(env)] == [row_body(FOLLOW_UP_EVENT, "EXT-1")]
 
 
 @PG_ONLY

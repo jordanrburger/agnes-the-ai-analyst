@@ -546,6 +546,9 @@ class UsersPgRepository:
             )
             conn.execute(sa.text("SELECT 1 FROM users WHERE id = :user_id FOR UPDATE"), {"user_id": user_id})
             ArtifactReaderDraftsPgRepository.delete_reader_in(conn, "u", user_id)
+            from src.repositories.artifact_response_receipts_pg import ArtifactResponseReceiptsPgRepository
+
+            ArtifactResponseReceiptsPgRepository.delete_reader_in(conn, "u", user_id)
             conn.execute(
                 sa.text(
                     "DELETE FROM voice_call_transcript_chunks WHERE call_id IN "
