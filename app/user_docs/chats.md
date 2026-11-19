@@ -224,8 +224,9 @@ there is usually another route.
 
 When {{ brand }} needs a decision from you, it can ask up to four questions in
 one card. Pick an option for each, or several where the question allows it,
-or type your own answer. If you skip the questions, {{ brand }} carries on
-with its best judgment. If nobody answers for a long time, it stops and waits
+or type your own answer. If you skip one question and answer the others,
+{{ brand }} is told which one you skipped. If you skip the questions, {{ brand }}
+carries on with its best judgment. If nobody answers for a long time, it stops and waits
 for your reply.
 
 ### When {{ brand }} asks for permission
@@ -396,7 +397,8 @@ or lose the connection. {{ brand }} first says "Stop requested" and keeps checki
 "Stopped" only once it has proof the answer is no longer running. If the answer
 had already finished by then, the page says "Stopped — the answer had already
 finished" and keeps the answer. Questions you had sent that were waiting behind
-the stopped answer are marked "Not answered — send again". If {{ brand }} cannot
+the stopped answer are marked "Not answered", with **Send again** to send the
+question once more. If {{ brand }} cannot
 get that proof after several tries, the page says "Stop not confirmed" and the
 answer may still be running; it never claims the answer stopped. Proof that
 arrives later still turns it into "Stopped". In a terminal, `agnes chat stop <conversation id>` does the same.
@@ -474,7 +476,7 @@ backoff, not a fixed delay.
 
 ### An answer with one number
 
-Where your administrator has turned on the answer card, an answer whose result is one number shows it as a card: the answer in one sentence, the number as a tile with its period and how it changed against the comparison, the bullets that explain it, and **Based on**: the period, the comparison, each filter and when the data was last refreshed. A filter the agent chose on its own judgment, rather than one your question asked for, gets its own chip ("{{ brand }} chose: …"), so you can see what to correct. Where it came from stays in the **Sources** row, and a bullet that rests on one source ends in a link to it; select it to read that source beside the conversation. A table, a breakdown, a trend or an answer without a figure stays ordinary text. Microsoft Teams shows the same card, and so does Slack where rich replies are turned on.
+Where your administrator has turned on the answer card, an answer whose result is one number shows it as a card: the answer in one sentence, the number as a tile with its period and how it changed against the comparison, the bullets that explain it, and **Based on**: the period, the comparison, each filter and when the data was last refreshed. A filter the agent chose on its own judgment, rather than one your question asked for, gets its own chip ("{{ brand }} chose: …"), so you can see what to correct. Where it came from stays in the **Sources** row, and a bullet that rests on one source ends in a link to it; select it to read that source beside the conversation. A table, a breakdown, a trend or an answer without a figure stays ordinary text. Microsoft Teams shows the same card, and so does Slack.
 
 ### What the answer rests on
 
@@ -791,7 +793,7 @@ questions there too:
 
 ### Answers as cards in Slack
 
-Where your admin turned on rich replies in Slack, an answer arrives as a
+In Slack, an answer arrives as a
 card instead of plain text, and it fills in while {{ brand }} writes it:
 
 - Headings, bold text and links look the way they do on the web.
@@ -836,4 +838,8 @@ web chat; {{ brand }} posts a link to continue there when that happens.
 
 ## Long messages
 
-One message can contain up to 100,000 characters by default. Longer messages are refused with a message-too-long notice and are not added to the conversation. Upload large documents as files instead. Your admin can change this limit in [Instance settings](/admin/server-config), under `chat.max_message_chars`; the next message uses the updated limit without a restart. The same limit applies when you send from Slack or use the agent API.
+One message can contain up to 100,000 characters by default. Past the limit the message box says how long the message is and does not send it; shorten it, or attach the long text as a file instead. A message the server still refuses is not added to the conversation: the chat shows why and puts the text back in the message box. Your admin can change this limit in [Instance settings](/admin/server-config), under `chat.max_message_chars`; the next message uses the updated limit without a restart. The same limit applies when you send from Slack or use the agent API.
+
+## When a conversation is too long
+
+Every AI model reads a conversation up to a fixed size, its context window. When a conversation, together with the files and instructions that come with it, no longer fits, the answer stops and the chat says so instead of offering Try again, which would fail the same way. Start a new chat to keep going. If you attached or pasted a lot of text, attach less or upload it as a file.

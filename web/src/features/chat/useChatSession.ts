@@ -74,6 +74,7 @@ export interface StatusLine {
   text: string
   tone: NoticeTone
   origin?: 'startup'
+  action?: { label: string; run: () => void }
 }
 
 export type ToolsSnapshot = Pick<
@@ -179,6 +180,31 @@ const messageText = (state: TranscriptState, clientMsgId: string) => {
   return ''
 }
 
+const ACCEPTED_REQUESTS_KEPT = 20
+
+const turnQuestion = (state: TranscriptState, turnId: string) => {
+  let last = ''
+  for (const item of state.items) {
+    if (item.kind !== 'message' || item.message.role !== 'user') continue
+    const text = item.message.parts.flatMap((p) => (p.type === 'text' ? [p.text] : [])).join('')
+    if (item.message.turnId === turnId) return text
+    if (text.trim()) last = text
+  }
+  return last
+}
+
+const outcomeLine = (
+  outcome: string,
+  question: string,
+  sendAgain: (text: string) => void,
+): StatusLine | null => {
+  const text = TURN_OUTCOME_COPY[outcome]
+  if (!text) return null
+  return outcome === 'not_answered' && question.trim()
+    ? { text, tone: 'info', action: { label: 'Send again', run: () => sendAgain(question) } }
+    : { text, tone: 'info' }
+}
+
 const lastPersistedId = (state: TranscriptState): string | null => {
   for (let i = state.items.length - 1; i >= 0; i -= 1) {
     const item = state.items[i]
@@ -268,6 +294,17 @@ export const useChatSession = ({
   const preparationExpired = useRef(false)
   const preparationTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [line, setLine] = useState<StatusLine | null>(null)
+  const sendRef = useRef<
+    (text: string, taken?: TakenAttachments, context?: ComposerContext) => void
+  >(() => {})
+  const acceptedRequests = useRef(
+    new Map<string, { taken: TakenAttachments; context: ComposerContext }>(),
+  )
+  const sendAgain = useCallback((turnId: string, text: string) => {
+    const request = acceptedRequests.current.get(turnId)
+    setLine(null)
+    sendRef.current(text, request?.taken ?? EMPTY_TAKEN, request?.context ?? EMPTY_CONTEXT)
+  }, [])
   const [loading, setLoading] = useState(chatId !== null)
   const [revalidating, setRevalidating] = useState(false)
   const [topNotice, setTopNotice] = useState<ChatNotice | null>(null)
@@ -707,8 +744,13 @@ export const useChatSession = ({
       onTurnOutcome: (turn) => {
         const id = live.current.chatId
         if (id) holder.stream?.noteTurnStatus(id, { state: 'idle', turns: [turn] })
-        const copy = turn.stop || turn.state === 'stopped' ? null : TURN_OUTCOME_COPY[turn.state]
-        if (copy) setLine({ text: copy, tone: 'info' })
+        const outcome =
+          turn.stop || turn.state === 'stopped'
+            ? null
+            : outcomeLine(turn.state, turnQuestion(live.current.state, turn.turn_id), (text) =>
+                sendAgain(turn.turn_id, text),
+              )
+        if (outcome) setLine(outcome)
       },
       onStopTurns: (turns, id) => {
         if (live.current.chatId !== id) return
@@ -870,6 +912,17 @@ export const useChatSession = ({
           const done = frame.client_msg_id
           updatePending(id, (list) => list.filter((s) => s.id !== done))
           if (frame.type === 'user_message_ack') {
+            if (frame.turn_id) {
+              const accepted = acceptedRequests.current
+              accepted.set(frame.turn_id, {
+                taken: { uploads: [], artifacts: submitExtras.current.get(done)?.artifacts ?? [] },
+                context: submitContext.current.get(done) ?? EMPTY_CONTEXT,
+              })
+              for (const key of accepted.keys()) {
+                if (accepted.size <= ACCEPTED_REQUESTS_KEPT) break
+                accepted.delete(key)
+              }
+            }
             submitExtras.current.delete(done)
             submitContext.current.delete(done)
           } else {
@@ -928,9 +981,13 @@ export const useChatSession = ({
       ])
       if (frame.stop === 'confirmed') watcher.untrack(id, frame.turn_id)
     } else {
-      const copy =
-        frame.outcome && frame.outcome !== 'stopped' ? TURN_OUTCOME_COPY[frame.outcome] : undefined
-      if (copy) setLine({ text: copy, tone: 'info' })
+      const outcome =
+        frame.outcome && frame.outcome !== 'stopped'
+          ? outcomeLine(frame.outcome, turnQuestion(live.current.state, frame.turn_id), (text) =>
+              sendAgain(frame.turn_id, text),
+            )
+          : null
+      if (outcome) setLine(outcome)
     }
     const attempt = () => {
       if (live.current.chatId !== id) return
@@ -1118,10 +1175,6 @@ export const useChatSession = ({
     historyFailure,
     readHistory,
   ])
-
-  const sendRef = useRef<
-    (text: string, taken?: TakenAttachments, context?: ComposerContext) => void
-  >(() => {})
 
   const releasePrepared = useCallback(() => {
     preparationEpoch.current += 1

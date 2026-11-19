@@ -12,7 +12,7 @@ from app.auth.dependencies import require_person_credential
 from app.auth.super_admin import can_read_transcripts, require_transcript_access
 from app.services.admin_queue_notify import refreshes_admin_queue
 from src.audit_helpers import log_safe
-from src.corporate_memory.curation import curated_domain_ids, curator_tools_on, explicit_curated_domain_ids
+from src.corporate_memory.curation import curated_domain_ids, explicit_curated_domain_ids
 from src.corporate_memory.curator_routing import routing_on
 from src.corporate_memory.open_questions import (
     OpenQuestion,
@@ -20,6 +20,7 @@ from src.corporate_memory.open_questions import (
     answer_open_question,
     confirm_suggested_domains,
     dismiss_open_question,
+    find_open_question,
     get_open_question,
     list_domain_questions,
     open_question_page,
@@ -29,6 +30,7 @@ from src.corporate_memory.open_questions import (
     split_open_question,
     unsplit_open_question,
 )
+from src.corporate_memory.question_decide import askers, decide_on, draft_answer, resolve
 from src.corporate_memory.who_decides import curators_of
 
 logger = logging.getLogger(__name__)
@@ -194,7 +196,7 @@ def _domains(questions: list[OpenQuestion]) -> dict[str, OpenQuestionDomainOut]:
             continue
         routing = owners_for(domain_id)
         owner_ids = routing.user_ids if routing.source == SOURCE_DECISION_DOMAIN else []
-        curator_ids = curators_of(domain_id) if curator_tools_on() else []
+        curator_ids = curators_of(domain_id)
         info = users_repo().get_info_by_ids([*owner_ids, *curator_ids])
         domains[domain_id] = OpenQuestionDomainOut(
             domain_id=domain_id,
@@ -416,10 +418,52 @@ class OpenQuestionGroupOut(BaseModel):
     conversations: int
 
 
+class OpenQuestionAskerOut(BaseModel):
+    user_id: str
+    name: str
+    times: int
+    first_asked_at: str
+    last_asked_at: str
+
+
+class OpenQuestionAskersOut(BaseModel):
+    named: list[OpenQuestionAskerOut]
+    others: int = Field(
+        ...,
+        description="People who asked but are not named, because a signal of theirs is personal or meant for a "
+        "team the viewer is not in.",
+    )
+
+
 class OpenQuestionDetailOut(BaseModel):
     question: OpenQuestionOut
     conversations: list[OpenQuestionConversationOut]
     paraphrase_group: OpenQuestionGroupOut
+    askers: OpenQuestionAskersOut | None = Field(
+        None,
+        description="Who asked, while deciding in place (`memory_question_decide`) is on: each person the viewer may "
+        "see with how many times and when they first and last asked, most times first.",
+    )
+
+
+def _askers(question: OpenQuestion, viewer_id: str) -> OpenQuestionAskersOut:
+    from src.repositories import users_repo
+
+    found = askers(question, viewer_id)
+    info = users_repo().get_info_by_ids([a.user_id for a in found.named])
+    return OpenQuestionAskersOut(
+        named=[
+            OpenQuestionAskerOut(
+                user_id=a.user_id,
+                name=_person_name(info.get(a.user_id) or {}, a.user_id),
+                times=a.times,
+                first_asked_at=a.first_asked_at.isoformat(),
+                last_asked_at=a.last_asked_at.isoformat(),
+            )
+            for a in found.named
+        ],
+        others=found.others,
+    )
 
 
 @router.get("/{question_id}", response_model=OpenQuestionDetailOut)
@@ -440,6 +484,7 @@ def get_memory_open_question(
         raise _error(exc) from exc
     question = _out(detail.question)
     return OpenQuestionDetailOut(
+        askers=_askers(detail.question, str(_user["id"])) if decide_on() else None,
         question=question,
         conversations=[
             OpenQuestionConversationOut(**{**row, "conversation_end": _iso(row["conversation_end"])})
@@ -583,6 +628,24 @@ def set_memory_open_question_domain(
     return _out(question)
 
 
+def _decided_only_domains(user: dict, curated: set[str] | frozenset[str] | None) -> set[str]:
+    from src.company_decisions.rights import owned_domain_ids
+    from src.corporate_memory.question_routing import owners_on
+
+    if curated is None or not owners_on():
+        return set()
+    owned = owned_domain_ids(user)
+    return set() if owned is None else owned - set(curated)
+
+
+def _reachable(user: dict, questions: list[OpenQuestion], decided: set[str]) -> list[OpenQuestion]:
+    from src.corporate_memory.question_asks import meant_for_ids
+
+    owned_only = [q for q in questions if q.routed_domain_id in decided]
+    allowed = meant_for_ids(user, owned_only)
+    return [q for q in questions if q.routed_domain_id not in decided or q.question_id in allowed]
+
+
 @curated_router.get("", response_model=OpenQuestionListResponse)
 def list_curated_open_questions(
     limit: int = Query(50, ge=1, le=200),
@@ -594,15 +657,18 @@ def list_curated_open_questions(
     empty) and without merge suggestions; answering, dismissing and every other change stay admin-only. A question
     with no domain set by an admin is not listed (a suggested domain does not count unless question asks are on and
     it clears the confidence bar, `domain_confident`), and while curator routing is
-    on an entry that is not a question is left out. Needs curator review tools on (`404 not_found` otherwise) and a curation grant
-    (`403 not_a_curator`).
+    on an entry that is not a question is left out. While business-owner routing is on
+    (`memory_business_owner_routing`), a Decision Owner also sees the questions of the domains they hold decision
+    rights on, limited to the questions that reach them. Needs a curation grant or, with business-owner routing on,
+    decision rights (`403 not_a_curator`).
     """
-    if not curator_tools_on():
-        raise HTTPException(status_code=404, detail={"error": "not_found"})
     curated = curated_domain_ids(user) if can_read_transcripts(user["id"]) else explicit_curated_domain_ids(user)
-    if curated is not None and not curated:
+    decided = _decided_only_domains(user, curated)
+    if curated is not None and not curated and not decided:
         raise HTTPException(status_code=403, detail={"error": "not_a_curator"})
-    questions = list_domain_questions(curated, limit=limit)
+    questions = list_domain_questions(None if curated is None else set(curated) | decided, limit=limit)
+    if decided:
+        questions = _reachable(user, questions, decided)
     titles = _decision_titles(questions)
     domains = _domains(questions)
     return OpenQuestionListResponse(
@@ -610,4 +676,248 @@ def list_curated_open_questions(
         questions=[
             _out(q, titles, domains).model_copy(update={"samples": [], "suggested_merges": [], "linked_gaps": []}) for q in questions
         ]
+    )
+
+
+class OpenQuestionDraftOut(BaseModel):
+    answer: str | None
+    destination: Literal["memory", "decision", "metric"] | None
+    reason: str | None
+    failure: Literal["no_model", "model_failed", "nothing_drafted"] | None = None
+
+
+class OpenQuestionResolutionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    target: Literal["memory", "decision", "metric"]
+    text: str = Field(..., min_length=1, max_length=2000)
+    title: str | None = Field(None, max_length=200)
+    metric_address: str | None = Field(None, max_length=500)
+
+
+class OpenQuestionResolutionOut(BaseModel):
+    question: OpenQuestionOut
+    target: Literal["memory", "decision", "metric"]
+    decision_id: str | None
+    proposal_id: str | None
+    notified: int
+
+
+def _require_decide() -> None:
+    if not decide_on():
+        raise HTTPException(status_code=404, detail={"error": "not_found"})
+
+
+DRAFT_LIMIT = "20/hour"
+
+
+def _under_draft_limit(user_id: str) -> None:
+    from limits import parse
+
+    from app.auth.rate_limit import limiter
+
+    if limiter.enabled and not limiter.limiter.hit(parse(DRAFT_LIMIT), "open_question_draft", user_id):
+        raise HTTPException(status_code=429, detail={"error": "rate_limited"}, headers={"Retry-After": "60"})
+
+
+@router.post("/{question_id}/draft", response_model=OpenQuestionDraftOut)
+def draft_memory_open_question_answer(
+    question_id: str,
+    user: dict = Depends(require_admin),
+    _person: dict = Depends(require_person_credential),
+) -> OpenQuestionDraftOut:
+    """Ask Agnes to draft an answer to an open knowledge question, with the destination it suggests. Admin only.
+
+    One model call reads only the group's wordings, its Conversation Topics, its domain and how many people asked;
+    no conversation text is sent; its cost is recorded under purpose `open_question_draft` for the caller, who
+    may draft 20 times an hour (`429 rate_limited`). `destination` is `decision` for a business call or rule, `metric` for how a
+    number is defined and `memory` for a fact, with a one-sentence `reason`; the admin still picks. Nothing is
+    stored. On no configured model or a failed call `answer` is null and `failure` says why. `409 question_decided`
+    for a closed question. `404 not_found` while deciding in place (`memory_question_decide`) is off.
+    """
+    _require_decide()
+    _under_draft_limit(str(user["id"]))
+    try:
+        question = find_open_question(question_id)
+        domain = _domains([question]).get(question.routed_domain_id or "")
+        drafted = draft_answer(question, domain_name=domain.name if domain else None, user_id=str(user["id"]))
+    except OpenQuestionError as exc:
+        raise _error(exc) from exc
+    _audit(user, "memory.open_question_draft", question_id, {"drafted": drafted.answer is not None})
+    return OpenQuestionDraftOut(
+        answer=drafted.answer,
+        destination=drafted.destination,
+        reason=drafted.reason,
+        failure=drafted.failure,
+    )
+
+
+@router.post("/{question_id}/resolution", response_model=OpenQuestionResolutionOut)
+@refreshes_admin_queue
+def resolve_memory_open_question(
+    question_id: str,
+    body: OpenQuestionResolutionIn,
+    user: dict = Depends(require_admin),
+    _person: dict = Depends(require_person_credential),
+) -> OpenQuestionResolutionOut:
+    """Decide an open knowledge question in one step and tell the people who asked. Admin only.
+
+    `target` says where the approved `text` goes. `memory`: the answer path, a memory signal that reaches review as
+    a proposal with its checks. `decision`: a company decision in the caller's name in the question's domain
+    (`title` defaults to the question), which closes the question as decided; it needs decision rights on that
+    domain (`403 decision_rights_required`). `metric`: a note appended to the existing metric at `metric_address`,
+    proposed for semantic review (`409 feature_disabled` while annotations are off), and the question closes as
+    answered. For `decision` and `metric`, every person who asked, except the caller, is notified now with their own
+    wording when they can see the result; `notified` counts them. For `memory` nobody is notified yet: the askers are
+    told when the proposal is applied, by a reviewer or by policy, and never if it is rejected. `409 question_decided` for a closed question or one being decided at the same
+    moment. `404 not_found` while deciding in place (`memory_question_decide`) is off.
+    """
+    _require_decide()
+    try:
+        resolution = resolve(
+            question_id,
+            user=user,
+            target=body.target,
+            text=body.text,
+            title=body.title,
+            metric_address=body.metric_address,
+        )
+    except OpenQuestionError as exc:
+        raise _error(exc) from exc
+    _audit(
+        user,
+        "memory.open_question_resolved",
+        question_id,
+        {
+            "target": resolution.target,
+            "decision_id": resolution.decision_id,
+            "proposal_id": resolution.proposal_id,
+            "notified": resolution.notified,
+        },
+    )
+    _close_pending_asks()
+    return OpenQuestionResolutionOut(
+        question=_out(resolution.question),
+        target=resolution.target,
+        decision_id=resolution.decision_id,
+        proposal_id=resolution.proposal_id,
+        notified=resolution.notified,
+    )
+
+
+improvements_router = APIRouter(
+    prefix="/api/memory/improvements", tags=["memory"], dependencies=[Depends(require_transcript_access)]
+)
+
+
+class ImprovedDecisionOut(BaseModel):
+    decision_id: str
+    title: str
+    statement: str
+    domain_name: str | None
+    decided_by_name: str | None
+    confirmed_at: str | None
+    status: str = Field(..., description="The decision's status now: `active`, `superseded` or `retired`.")
+
+
+class ImprovedItemOut(BaseModel):
+    proposal_id: str
+    target_kind: str
+    subject: str
+    statement: str | None
+    decided_at: str | None
+
+
+class ImprovedQuestionOut(BaseModel):
+    question_id: str
+    subject: str
+    status: str = Field(..., description="`answered` or `decided`.")
+    people: int
+    conversations: int
+    closed_at: str
+    decision_title: str | None
+    reopened: bool = Field(False, description="True when the question was asked again after this closure.")
+
+
+class ImprovementsOut(BaseModel):
+    since: str
+    until: str
+    decisions: list[ImprovedDecisionOut]
+    items: list[ImprovedItemOut]
+    questions: list[ImprovedQuestionOut]
+    questions_not_listed: int
+    markdown: str
+
+
+@improvements_router.get("", response_model=ImprovementsOut)
+def get_memory_improvements(
+    since: datetime | None = Query(None, description="Start of the period; defaults to seven days before `until`."),
+    until: datetime | None = Query(None, description="End of the period, exclusive; defaults to now."),
+    user: dict = Depends(require_admin),
+    _person: dict = Depends(require_person_credential),
+) -> ImprovementsOut:
+    """The Improvement Summary: what was improved in a period, for release notes. Admin only.
+
+    Company decisions confirmed in the period, company-wide memory items and semantic-layer proposals approved in
+    it (most supported first), and open knowledge questions answered or decided in it with how many people asked
+    (most first). A question whose wording names a person, pay, health, a client or another sensitive subject is
+    counted in `questions_not_listed` instead of listed. At most 100 of each. `markdown` is the same summary ready
+    to paste. Admins with transcript access only, like the open questions it lists. The period is at most 92 days (`422 period_too_long`, `422 empty_period`). `404 not_found` while
+    deciding in place (`memory_question_decide`) is off.
+    """
+    from src.corporate_memory.improvements import PeriodError, improvements, period, to_markdown
+
+    _require_decide()
+    try:
+        start, end = period(since, until)
+    except PeriodError as exc:
+        raise HTTPException(status_code=422, detail={"error": exc.code}) from exc
+    found = improvements(start, end)
+    log_safe(
+        user_id=user["id"],
+        action="memory.improvements_read",
+        resource="memory_improvements",
+        params={"decisions": len(found.decisions), "items": len(found.items), "questions": len(found.questions)},
+        result="success",
+    )
+    return ImprovementsOut(
+        since=start.isoformat(),
+        until=end.isoformat(),
+        decisions=[
+            ImprovedDecisionOut(
+                decision_id=row["id"],
+                title=row["title"],
+                statement=row["statement"],
+                domain_name=row.get("domain_name"),
+                decided_by_name=row.get("decided_by_name"),
+                confirmed_at=_iso(row.get("confirmed_at")),
+                status=row["status"],
+            )
+            for row in found.decisions
+        ],
+        items=[
+            ImprovedItemOut(
+                proposal_id=row["id"],
+                target_kind=row["target_kind"],
+                subject=row["subject"],
+                statement=row.get("statement"),
+                decided_at=_iso(row.get("decided_at")),
+            )
+            for row in found.items
+        ],
+        questions=[
+            ImprovedQuestionOut(
+                question_id=q.question_id,
+                subject=q.subject,
+                status=q.status,
+                people=q.people,
+                conversations=q.conversations,
+                closed_at=q.closed_at.isoformat(),
+                decision_title=q.decision_title,
+                reopened=q.reopened,
+            )
+            for q in found.questions
+        ],
+        questions_not_listed=found.questions_not_listed,
+        markdown=to_markdown(found),
     )

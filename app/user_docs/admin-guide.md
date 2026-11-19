@@ -147,14 +147,16 @@ to remove it, delete the file from its collection and the table goes with it.
 
 When a sync takes too long or uses too much memory, for example after you
 registered a very large table, open [Sync](/admin/sync) and choose **Cancel
-sync** while it shows **Syncing**. From a terminal, `agnes admin sync-cancel`
-does the same. The server notices the cancel within about two minutes with the
+sync**, which the page shows while a sync is queued or running. From a
+terminal, `agnes admin sync-cancel JOB_ID` cancels that one sync; without a
+job id it cancels every queued or running sync. The server notices the cancel within about two minutes with the
 default settings; a run that finishes before then is kept. A Keboola extraction
 is then stopped; a materialized query, custom connector or table profile that
 is already running finishes first, and the rest of the run is skipped. Tables
 the run had not reached keep the data of their last finished sync, and the
 stopped extraction's temporary database, download folders and half-written
-table files are removed. One exception: when a sync of every table
+table files are removed (if another sync already holds the extract at that
+moment, that sync clears the temporary database instead). One exception: when a sync of every table
 on an instance with several Keboola connections is cancelled after the first
 connection finished, the tables of the later connections are missing from the
 catalog until the next sync brings them back, as after a sync that timed out.
@@ -166,9 +168,6 @@ server is the exception: it runs whenever any table in the `local` query mode
 is due, so stop it in its own configuration. Switching a large table to the
 `materialized` query mode with a narrower query makes each sync smaller, but
 it still runs on its own schedule.
-
-The **Cancel sync** action needs the `Cancel a running data sync` setting on
-[Instance settings](/admin/server-config).
 
 ### Retire a table that another one replaces
 
@@ -274,6 +273,11 @@ change has to be sent again.
 
 Every account joins the **Everyone** group automatically. Everything else
 reaches a person only through the groups they belong to.
+
+Who reports to whom and which unit each person is in come from the directory,
+an import an admin loads from the HR system and refreshes by hand. It describes
+the organization and grants nothing. How to import it, check it and keep it
+current: [Admin guide: the directory](/documentation/admin-directory).
 
 ## 6. Add metrics and definitions
 
@@ -490,7 +494,9 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   `--no-mutating`, `--enabled` or `--disabled`, `--description` or `--description-file`, and
   `--input-schema`; only the fields you pass change, so the tool's grants and
   its stored schema stay as they are. The change is audited with the names of
-  the fields that changed.
+  the fields that changed. A workflow reads with a tool only once you mark it
+  `--no-mutating` here: the read-only flag a tool gets when it is registered
+  comes from the connected server and does not count.
   A tool that returns a very large result can fill a chat's context. In
   [Instance settings](/admin/server-config), switch on **Shorten oversized MCP
   tool results** and set **Largest MCP tool result** (default 100,000
@@ -869,22 +875,28 @@ pinned to another model also needs this model listed in
 Chat can also run through an LLM gateway your organization runs, such as a
 LiteLLM proxy, so nothing goes to the AI company directly. Whoever runs the
 server first allows the gateway's address. Then, under **Chat → Advanced
-settings** in [Instance settings](/admin/server-config), turn on **Chat through
-your LLM gateway**, pick **Your LLM gateway** under **Where chat's model calls
-go**, enter the **LLM gateway address** and save (`agnes admin config apply`
+settings** in [Instance settings](/admin/server-config), pick **Your LLM
+gateway** under **Where chat's model calls go**, enter the **LLM gateway address** and save (`agnes admin config apply`
 sets the same `chat.llm.provider` and `chat.llm.gateway.base_url`). A gateway
 your instance does not use yet receives
 customer data, so {{ brand }} asks you to confirm it as a new subprocessor
 before it saves. Then add the gateway's key on the **Chat key** card under
 **Connections** in the Chat area, which shows a row for it as soon as the
 gateway is saved, or with `agnes admin ai-key set --chat-gateway`; the key is
-never shown again. Chat moves to the gateway when {{ brand }} restarts, so add
+never shown again. Chat moves to the gateway from its next message, so add
 the key first; from then on chats, their titles and **Test chat** go there,
 with the gateway's own key. The card reads **Uses your LLM gateway** once
-the switch, the address and the key are in place, and says what to do for each
-one that is missing. The gateway must answer to the Claude model names chat
-uses. With the switch off, chat on a gateway stops working rather than going to
-the AI company.
+the address and the key are in place, and says what to do for each one that is
+missing. The gateway must answer to the Claude model names chat uses.
+
+If your gateway also serves the other AI calls, add it once as a named provider
+instead (**Other compatible service**) and turn on **Also speaks the Anthropic
+format** with its Anthropic address, the part before `/v1/messages`. Its card
+then offers **Send chat's Claude calls here**, which sets chat to the gateway
+and uses that provider's own key, so there is no second address or key to keep.
+The action needs **Chat through your LLM gateway** on; chat moves from its
+next message. While chat uses the provider, you can't remove it or
+clear its Anthropic address until you send chat's Claude calls elsewhere.
 
 Each chat's agent works in its own chat sandbox. A sandbox the chat is not
 using is paused and kept, so the next message resumes it where it left off,
@@ -928,8 +940,8 @@ calls go to the main provider with its key, or in its Google Cloud project, and
 the chat key stays stored but is no longer used. After that, the main
 provider's card says it is used by {{ brand }}'s own AI calls and chat's Claude
 calls, and there is no separate card for chat. **Give chat its own provider…**
-on the main provider's card switches back to Anthropic with the chat key. Both
-apply after {{ brand }} restarts; use the banner at the top of the page. The
+on the main provider's card switches back to Anthropic with the chat key; add
+the chat key first if none is stored. Both apply from chat's next message. The
 action is unavailable, and says why, when the main provider can't run chat:
 it is not Anthropic or Google Cloud (Vertex AI), it has no key or project yet,
 or the server signs chat in to Anthropic in a way that can't use it. While chat
@@ -971,8 +983,7 @@ Under the list, the area says which model does what:
 On the Copilot engine the rest of chat's model settings are in the **Chat
 models** group under **Advanced settings**: the model for agent runs, the
 three models **Automatic** picks from (for simple messages, harder work and
-the hardest work), the reasoning efforts, **Model choice in chat** with
-**Models people can choose**, and **Chat on models from other providers**.
+the hardest work), the reasoning efforts and **Models people can choose**.
 They moved there from **Server & operations**. Every picker offers only the models chat can run
 now. A model that needs a switch that is off shows greyed out with the switch
 to turn on, and a saved model that no provider serves any more stays shown as
@@ -980,8 +991,8 @@ the current value until you pick another. The area's summary at the top names
 what {{ brand }}'s own work runs on and what chat runs on.
 
 Chat does not need a Claude provider on the Copilot engine. Connect an OpenAI
-or OpenAI-compatible provider as a named provider, turn on **Chat on models
-from other providers**, and pick its models for **Model for chat** and
+or OpenAI-compatible provider as a named provider, turn on **Route AI calls by
+task**, and pick its models for **Model for chat** and
 **Model for agent runs** (or leave either on **Automatic** and pick its models
 for the three models **Automatic** picks from). Chat then starts without an
 Anthropic key, and the **Chat key** card says no key is needed. While chat has
@@ -1052,7 +1063,7 @@ ignored:
   removed. A named provider your instance does not use yet receives customer
   data, so {{ brand }} asks you to confirm it as a new subprocessor before it
   saves. A gateway's address must also be allowed by whoever runs the server;
-  until it is, the save is refused. When **Chat on models from other providers** is on,
+  until it is, the save is refused. With **Route AI calls by task** on,
   an agent on the Copilot chat engine can also run on a model from an OpenAI
   or OpenAI-compatible named provider, or on a model that is not Claude from a
   Google Cloud (Vertex) one, which needs no key: set that model as the agent's
@@ -1423,6 +1434,11 @@ reports are behind, and who is covered, for the last hour, 24 hours, 7 or 30
 days. It says what it cannot see and never claims that nothing was lost. See
 [Sending your Claude Code and Codex sessions](/documentation/session-telemetry).
 
+With the `telemetry_identity_assign` switch on, each identity under
+**Sessions without an account** has **Assign**: pick a person, or keep the
+suggested account, and its sessions move to them. Admins get an Inbox update
+when identities newly need an account.
+
 ### From the CLI (technical)
 
 - `agnes admin telemetry ingest-status`: when the last batch arrived,
@@ -1431,6 +1447,10 @@ days. It says what it cannot see and never claims that nothing was lost. See
   waited, and failed batches by reason.
 - `agnes admin telemetry identities [--unassigned]`: the client
   identities seen through shared tokens. With the
+  `telemetry_identity_paging` switch on, each also shows how many of its
+  sessions are unassigned, `--with-unassigned-sessions` lists only the
+  identities that have some, most first, and the list ends with the total
+  and the `--cursor` for the next page (`--all` reads every page). With the
   `telemetry_identity_hints` switch on, each also shows a `hint`: the
   e-mails its sessions sent that matched no account.
 - `agnes admin telemetry claims <identity-id>`: what the identity's
@@ -1594,8 +1614,7 @@ is off nothing is measured. It needs a Postgres-backed instance.
   before each one's outcome was recorded, which together add up to the number
   found. It also lists the open memory proposals whose conversation evidence no stored
   signal backs any more; review them before you set the memory approval policy
-  to `auto` (`agnes admin memory pipeline`). Unless the `improvement_five_tabs`
-  switch is off, Improvement has five tabs instead: conflicts are a view of Review
+  to `auto` (`agnes admin memory pipeline`). Improvement has five tabs: conflicts are a view of Review
   (Filter → Action → Resolve conflict, which adds an Items involved column;
   settled ones are under Applied and Rejected), and Loop health and Impact are
   one [Health & impact](/admin/improvement/health) tab with an "Is it running"
@@ -1612,6 +1631,17 @@ is off nothing is measured. It needs a Postgres-backed instance.
   started that ran at least one turn. Scheduled, delegated and API runs and notification feeds are left
   out, because they reach different items, or none, and succeed at different rates for reasons unrelated
   to memory. The note under "Is it helping" says so.
+  With **Memory use report** on, `agnes admin memory use-report` shows, for each approved item, how many
+  conversations it was loaded into, how many searched for it and how many answers cited it, the context it
+  cost, and candidate misses: conversations where it may have applied but was neither loaded nor cited.
+  Candidates are a starting point to look at, not a confirmed count. Searched and cited are told apart only
+  in chat, and the searched, cited and candidate numbers need transcript access.
+  With **Memory use judge** on, a super admin can check those numbers with a model:
+  `agnes admin memory use-judge --max-usd 2` says how many calls a run would make and what they cost at most,
+  and adding `--confirm` starts it. The run stops before it would pass the cap, reads only each
+  conversation's summary and final answer, never a private conversation, and changes nothing in memory.
+  `agnes admin memory use-judge-result JOB_ID` shows, per item, how often it applied and was used when it
+  was loaded, and how many candidate misses the model confirmed.
   The reviewer table and the Approved number count what a person decided apart from what was approved or
   closed automatically. Memory domains are shared with groups on
   [Access](/admin/access) and created, renamed, deleted and restored with
@@ -1773,7 +1803,8 @@ Taxonomy on [Session analysis](/admin/session-analysis):
   its Topics. Each row covers the window you chose: conversations, share of
   the placed conversations, success, the share of failures where the assistant answered badly rather
   than something breaking, and memory signals per conversation. It also shows
-  how success moved over the last four weeks. A rate shows its count, such as
+  how success moved week by week over the range you pick under **Success over
+  time** (the last four weeks unless you choose otherwise). A rate shows its count, such as
   "62% · 8 of 13". Below 10 conversations you see only the count, "3 of 8", and
   a trend counts only weeks with at least 10, otherwise it reads **Too few**.
   A Topic with no Category sits under **Not in a Category yet**, and its
@@ -1802,6 +1833,45 @@ Taxonomy on [Session analysis](/admin/session-analysis):
 - On **Conversations**, filter by Theme, Category or Topic, by memory signal or
   by whether a memory item reached the conversation, and search the labels and
   summaries. Every word you type must appear.
+
+### Success since launch and snapshots
+
+**Success over time** on the Overview of
+[Session analysis](/admin/session-analysis) shows conversations, people and
+the success rate week by week. Pick **4 weeks**, **3 months**, **Since launch**
+or **All**. A week with fewer than 10 conversations is too few for a rate, so it
+is left out of the line, and the tile says how many weeks that was: two
+conversations in a week never read as a swing. Since launch starts on the
+**Launch date** under Session analysis in [Instance settings](/admin/server-config)
+(as YYYY-MM-DD), or at the first analysed conversation when it is empty. The
+same range sets the trend column of the Conversation Taxonomy.
+
+To keep a record of how adoption grew, for example at launch, after two months
+and after three, turn on **Save session analysis snapshots** under Session
+analysis in [Instance settings](/admin/server-config). **Snapshots** then
+appears below Success over time:
+
+- **Take snapshot** saves, as of now or of a day you pick, how many
+  conversations there were and how many people had them, and the success rate,
+  overall and by Theme, since the launch date and over the four weeks before.
+  It holds counts only: no names of people, no conversations and no summaries.
+- A snapshot of an earlier day is **back-dated**. It counts the conversations of
+  that time under the Themes that exist when you take it, and says so, because
+  the Themes themselves were discovered later.
+- **Compare…** puts two snapshots side by side: the change in conversations,
+  people and success rate, and each Theme as **New**, **Gone** or in both. A
+  Theme is followed by its identity, not its name: one renamed in between stays
+  one row under its later name, one merged into another or retired shows as
+  **Gone**, and one that was split off or discovered since shows as **New**.
+- Each snapshot's ⋯ menu exports it as Markdown, for a report, or as CSV, for a
+  spreadsheet.
+
+From the CLI: `agnes admin session-analysis history --range launch` shows the
+weeks, and `agnes admin session-analysis snapshots list`, `take --label
+"Two months in" [--as-of YYYY-MM-DD]`, `show <id>`, `compare <earlier> <later>`
+and `export <id> --format markdown|csv` work with snapshots. Admin agents read
+both through the `admin_session_analysis_history` tool; taking a snapshot is
+CLI and web only. Snapshots need an instance that keeps its state in Postgres.
 
 ### Curating the Conversation Taxonomy (technical)
 

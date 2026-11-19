@@ -10,7 +10,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 
 _QUERY_COLUMNS = (
-    "id, slug, title, question, sql, parameters, metric_id, definition, definition_hash, canon_version, "
+    "id, slug, title, question, sql, parameters, inputs, metric_id, definition, definition_hash, canon_version, "
     "refresh_on_open, owner_user_id, created_by, created_at, updated_at, deleted_at"
 )
 _CERT_COLUMNS = (
@@ -18,9 +18,9 @@ _CERT_COLUMNS = (
     "tolerance, certified_by, certified_at, admin_override, revoked_at, revoked_by, revoke_reason"
 )
 _UPDATABLE = frozenset(
-    {"title", "question", "sql", "parameters", "metric_id", "definition", "definition_hash", "canon_version"}
+    {"title", "question", "sql", "parameters", "inputs", "metric_id", "definition", "definition_hash", "canon_version"}
 )
-_JSON_FIELDS = frozenset({"parameters", "definition"})
+_JSON_FIELDS = frozenset({"parameters", "inputs", "definition"})
 
 
 class SlugTaken(Exception):
@@ -43,6 +43,7 @@ class CertifiedQueriesPgRepository:
         question: str,
         sql: str,
         parameters: list[dict[str, Any]],
+        inputs: list[dict[str, Any]],
         metric_id: str | None,
         definition: dict[str, Any],
         definition_hash: str,
@@ -56,10 +57,11 @@ class CertifiedQueriesPgRepository:
                     sa.text(
                         """
                         INSERT INTO certified_queries
-                          (id, slug, title, question, sql, parameters, metric_id, definition, definition_hash,
+                          (id, slug, title, question, sql, parameters, inputs, metric_id, definition, definition_hash,
                            canon_version, created_by, created_at, updated_at)
                         VALUES
-                          (:id, :slug, :title, :question, :sql, CAST(:parameters AS JSONB), :metric_id,
+                          (:id, :slug, :title, :question, :sql, CAST(:parameters AS JSONB), CAST(:inputs AS JSONB),
+                           :metric_id,
                            CAST(:definition AS JSONB), :definition_hash, :canon_version, :created_by,
                            CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
                         """
@@ -71,6 +73,7 @@ class CertifiedQueriesPgRepository:
                         "question": question,
                         "sql": sql,
                         "parameters": json.dumps(parameters),
+                        "inputs": json.dumps(inputs),
                         "metric_id": metric_id,
                         "definition": json.dumps(definition),
                         "definition_hash": definition_hash,
@@ -317,6 +320,19 @@ class CertifiedQueriesPgRepository:
                     "SELECT DISTINCT u.certified_query_id FROM artifact_certified_query_usage u "
                     "JOIN certified_queries q ON q.id = u.certified_query_id AND q.deleted_at IS NULL "
                     "ORDER BY u.certified_query_id"
+                )
+            ).all()
+        return [r[0] for r in rows]
+
+    def swept_query_ids(self) -> list[str]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT u.certified_query_id FROM artifact_certified_query_usage u "
+                    "JOIN certified_queries q ON q.id = u.certified_query_id AND q.deleted_at IS NULL "
+                    "UNION SELECT q.id FROM certified_queries q "
+                    "WHERE q.deleted_at IS NULL AND jsonb_array_length(q.inputs) > 0 "
+                    "ORDER BY 1"
                 )
             ).all()
         return [r[0] for r in rows]

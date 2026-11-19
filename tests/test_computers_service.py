@@ -271,6 +271,10 @@ def test_start_runner_failures_map_to_errors(world):
         service.start(target)
     assert (err.value.status_code, err.value.code) == (502, "computers_runner_error")
     assert world.repo.rows[target["id"]]["status"] == "error"
+    raced = row(world)
+    world.client.status = lambda name: {"state": "running", "ipv4": None, "ready": False, "sessions": 0}
+    assert service.start(raced)["status"] == "running"
+    del world.client.status
     other = row(world)
     world.client.fail_up = ComputersRunnerUnavailable("down")
     with pytest.raises(ComputerError) as err:

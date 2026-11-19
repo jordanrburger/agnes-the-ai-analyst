@@ -24,13 +24,15 @@ class MemoryReviewPageData(BaseModel):
     metric_owner: bool
     topic_findings: bool | None = None
     skill_proposals: bool | None = None
-    curator_tools: bool | None = None
     curated_domain_ids: list[str] | None = None
-    five_tabs: bool | None = None
     review_status: bool | None = None
     team_hint: bool | None = None
     data_requests: bool | None = None
     curator_routing: bool | None = None
+    business_owner_routing: bool | None = None
+    decision_owner: bool | None = None
+    question_decide: bool | None = None
+    metric_notes: bool | None = None
     questions: bool | None = None
 
 
@@ -93,6 +95,7 @@ class ChatPageData(BaseModel):
     quick_choices: bool
     approval_ask_again: bool
     question_offers: bool = False
+    message_max_chars: int
 
 
 class PersonalAgentPageData(BaseModel):
@@ -111,6 +114,11 @@ class NotSharedReason(BaseModel):
     kind: Literal["not_shared"]
     object_kind: str
     name: str
+
+
+class ArtifactUnavailableReason(BaseModel):
+    kind: Literal["artifact_unavailable"]
+    share: str
 
 
 class BridgeReason(BaseModel):
@@ -143,7 +151,15 @@ class ErrorPage(BaseModel):
     title: str
     explain: str
     tone: Literal["gone", "locked", "broken", "wait"]
-    reason: NotSharedReason | BridgeReason | ViewAsSelfReason | ViewAsReason | AdminElevationPausedReason | None
+    reason: (
+        NotSharedReason
+        | ArtifactUnavailableReason
+        | BridgeReason
+        | ViewAsSelfReason
+        | ViewAsReason
+        | AdminElevationPausedReason
+        | None
+    )
     request_id: str | None
     debug: ErrorDebug | None
 
@@ -180,7 +196,7 @@ def artifacts_page_data(_user: dict = Depends(get_current_user)):
 def chat_page_data(request: Request, user: dict = Depends(get_current_user)):
     """What the chat composer offers the caller: memory, uploads, voice, Pin to Home and Artifact links."""
     from app.chat.agent_conversations import conversations_enabled
-    from app.instance_config import get_agent_profiles_enabled
+    from app.instance_config import chat_message_max_chars, get_agent_profiles_enabled
     from app.switches import switch_value
     from app.web.page_flags import (
         chat_pin_to_home_enabled,
@@ -203,6 +219,7 @@ def chat_page_data(request: Request, user: dict = Depends(get_current_user)):
         "quick_choices": bool(switch_value("quick_choices")),
         "approval_ask_again": bool(switch_value("approval_ask_again")),
         "question_offers": bool(switch_value("corporate_memory_v2") and switch_value("memory_question_offers")),
+        "message_max_chars": chat_message_max_chars(),
     }
 
 

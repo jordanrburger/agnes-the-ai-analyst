@@ -83,6 +83,12 @@ body {
 
 .gr-status { font-size: 13px; font-weight: 500; white-space: nowrap; }
 
+.gr-draft { color: var(--gr-muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+
+.gr-draft:empty { display: none; }
+
+.gr-draft--warn { color: var(--gr-warn); white-space: normal; overflow: visible; }
+
 .gr-status--final { color: var(--gr-good); }
 
 .gr-status--draft { color: var(--gr-warn); }
@@ -187,6 +193,12 @@ body {
 
 .gr-notice a { color: var(--gr-accent); font-weight: 500; }
 
+.gr-notice[hidden] { display: none; }
+
+.gr-inline { padding: 0; border: 0; background: none; color: var(--gr-accent); font: inherit; font-weight: 500; cursor: pointer; }
+
+.gr-inline:hover { text-decoration: underline; }
+
 .gr-body { flex: 1; display: flex; min-height: 0; }
 
 .gr-contents {
@@ -278,6 +290,8 @@ body {
   .gr-contents { display: none; }
   .gr-show-contents .gr-contents { display: flex; position: fixed; inset: auto 0 0 0; width: auto; max-height: 70%; border: 0; border-radius: 16px 16px 0 0; background: var(--gr-bg); box-shadow: var(--gr-shadow); z-index: 20; padding: 16px 12px max(16px, env(safe-area-inset-bottom, 0px)); }
   .gr-wide, .gr-chip { display: none; }
+  .gr-left { flex-wrap: wrap; }
+  .gr-draft--warn { flex-basis: 100%; }
   .gr-narrow { display: block !important; }
   .gr-panel { position: fixed; inset: auto 0 0 0; width: auto; max-height: 70%; border: 0; border-radius: 16px 16px 0 0; box-shadow: var(--gr-shadow); z-index: 20; }
 }

@@ -548,6 +548,12 @@ def session_analysis_extractor(model: str | None, purpose: str) -> Any:
     )
 
 
+def _chat_readiness(thread_ids: list[str]) -> dict[str, str]:
+    from app.auth.session_sensitivity import chat_analysis_readiness
+
+    return chat_analysis_readiness(thread_ids)
+
+
 def run_session_facets(payload: dict) -> dict:
     """One tick: walk unprocessed chat conversations, extract, upsert, advance.
 
@@ -705,6 +711,10 @@ def run_session_facets(payload: dict) -> dict:
     # pay for) conversations a newer one had already done, every tick.
     cached = facets_repo.get_cache_keys("chat", [r.thread_id for r in page])
     candidates = [r for r in page if not already_extracted(cached.get(r.thread_id), r.conversation_end, version)]
+    readiness = _chat_readiness([r.thread_id for r in candidates])
+    unrated = sum(1 for state in readiness.values() if state == "wait")
+    held = sum(1 for state in readiness.values() if state == "never")
+    candidates = [r for r in candidates if readiness.get(r.thread_id) == "ready"]
 
     processed = 0
     failed = 0
@@ -828,7 +838,7 @@ def run_session_facets(payload: dict) -> dict:
     #
     # Re-reading a held page is cheap: the conversations that succeeded are
     # cached and skipped without an LLM call.
-    if not exhausted:
+    if not exhausted and not unrated:
         # Monotonic guard. The scheduler's idempotency key only dedupes while
         # a keyed job is queued or running, and the manual enqueue path has no
         # key at all, so two handlers can overlap. Each reads the watermark
@@ -873,7 +883,9 @@ def run_session_facets(payload: dict) -> dict:
         "status": "ok",
         "processed": processed,
         "failed": failed,
-        "skipped_cached": len(page) - len(candidates),
+        "skipped_cached": len(page) - len(candidates) - unrated - held,
+        "waiting_for_rating": unrated,
+        "skipped_held": held,
         "signals_recaptured": recaptured,
         "budget_exhausted": exhausted,
         "feedback_refreshed": refreshed,
@@ -948,6 +960,13 @@ def _sweep_pending_captures(extractor, *, model: str, deadline: float, max_concu
     except Exception:
         logger.exception("memory-signals: could not read the pending captures")
         return 0
+    if not due:
+        return 0
+    readiness = _chat_readiness([row["thread_id"] for row in due])
+    for row in due:
+        if readiness.get(row["thread_id"]) == "never":
+            unreadable_capture("chat", row["thread_id"], row["conversation_end"], row["knowledge_signals"])
+    due = [row for row in due if readiness.get(row["thread_id"]) == "ready"]
     if not due:
         return 0
     records = chat_capture_records([row["thread_id"] for row in due])

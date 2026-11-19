@@ -166,11 +166,16 @@ ADMIN_CHECKS_WITHOUT_PRIVATE_CONTENT: dict[str, str] = {
     "app/api/agent_runtime.py:get_agent_usage": "per-caller token counts, Agnes usage that content admins keep",
     "app/api/agent_runtime.py:list_agent_runs": "the admin flag only decides whether a cancel button shows",
     "app/api/agent_runtime.py:get_agent_run": "the admin flag only decides whether a cancel button shows",
+    "app/api/agent_settings_changes.py:change_agent_settings": "the admin flag only widens where the caller may place the agent in the org structure",
+    "app/api/agent_settings_changes.py:confirm_settings_change": "the admin flag only widens where the caller may place their own agent in the org structure",
+    "app/api/agent_settings_changes.py:undo_settings_change": "the admin flag only widens where the caller may place their own agent in the org structure",
+    "app/api/agent_settings_changes.py:undo_settings_change_in_chat": "the admin flag only widens where the owner may place their agent in the org structure",
     "app/api/agent_settings_fields.py:_artifact_plan": "goes through effective_level, which applies the reach rule",
     "app/api/agent_settings_fields.py:_share_targets": "group names the agent's owner may share into",
     "app/api/agent_templates.py:list_agent_templates": "whether the caller's own share needs approval",
     "app/api/agent_templates.py:_data_matches": "whether the caller reaches a suggested data package",
     "app/api/agents_admin.py:_instructions_artifact": "goes through effective_level, which applies the reach rule",
+    "app/api/agents_admin.py:_validated_place_values": "the admin flag only widens where the caller may place an agent in the org structure",
     "app/api/agents_admin.py:_refuse_beyond_creator": "write gate on the caller's own agent, no content returned",
     "app/api/agents_admin.py:_agent_picker_rows": "manage flag on system agents",
     "app/api/agents_admin.py:agents_index": "phase timing for admins",
@@ -220,7 +225,7 @@ ADMIN_CHECKS_WITHOUT_PRIVATE_CONTENT: dict[str, str] = {
     "app/api/store.py:_update_entity_locked": "write, no content returned",
     "app/api/store.py:_restore_version_locked": "write, no content returned",
     "app/api/store.py:request_entity_verification": "write, no content returned",
-    "app/api/store.py:delete_entity": "delete, no content returned",
+    "app/api/store.py:_delete_entity_locked": "delete, no content returned",
 }
 
 

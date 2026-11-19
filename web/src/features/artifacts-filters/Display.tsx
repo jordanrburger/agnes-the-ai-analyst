@@ -242,7 +242,7 @@ const STATUS_ORDER = [
   NOT_PUBLISHED,
   'In trash',
 ]
-const ACCESS_ORDER = ['Private', 'Selected', 'Everyone', 'Public link']
+const ACCESS_ORDER = ['Private', 'People and groups', 'Everyone', 'Public link']
 const EDITED_ORDER = ['Today', '1 to 7 days ago', '8 to 30 days ago', 'Over 30 days ago', 'Never']
 const NO_AGENT = '\u0000no-agent'
 const NO_TAGS = '\u0000no-tags'

@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
+import { useState } from 'react'
 import { BranchItem, BranchList } from './BranchList'
 import { ListRow } from './ListRow'
 
@@ -46,3 +47,79 @@ export const PassingThrough: Story = {
     </div>
   ),
 }
+
+const ORG: Record<string, string[]> = {
+  Ana: ['Ben', 'Cleo'],
+  Ben: ['Dan'],
+  Cleo: [],
+  Dan: [],
+  Eva: [],
+}
+
+function TreeCard({ name }: { name: string }) {
+  return <ListRow card href="#" title={name} />
+}
+
+function Node({
+  name,
+  level,
+  index,
+  size,
+  open,
+}: {
+  name: string
+  level: number
+  index: number
+  size: number
+  open: ReadonlySet<string>
+}) {
+  const kids = ORG[name] ?? []
+  const expanded = kids.length > 0 ? open.has(name) : undefined
+  return (
+    <BranchItem tree={{ key: name, level, setSize: size, posInSet: index + 1, expanded }}>
+      <TreeCard name={name} />
+      {expanded && (
+        <BranchList label={`Under ${name}`} tree="group">
+          {kids.map((kid, at) => (
+            <Node
+              key={kid}
+              name={kid}
+              level={level + 1}
+              index={at}
+              size={kids.length}
+              open={open}
+            />
+          ))}
+        </BranchList>
+      )}
+    </BranchItem>
+  )
+}
+
+function KeyboardTreeDemo() {
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set(['Ana']))
+  const top = ['Ana', 'Eva']
+  return (
+    <div style={{ width: 360 }}>
+      <BranchList
+        tree="root"
+        label="Reporting lines"
+        active="Ana"
+        onExpand={(key, next) =>
+          setOpen((prev) => {
+            const out = new Set(prev)
+            if (next) out.add(key)
+            else out.delete(key)
+            return out
+          })
+        }
+      >
+        {top.map((name, index) => (
+          <Node key={name} name={name} level={1} index={index} size={top.length} open={open} />
+        ))}
+      </BranchList>
+    </div>
+  )
+}
+
+export const KeyboardTree: Story = { render: () => <KeyboardTreeDemo /> }

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
@@ -500,15 +501,30 @@ def test_the_questions_of_a_task_are_capped(world, monkeypatch):
     assert capped.value.code == "question_limit_reached"
 
 
-def _close_with_engine_error(world, run_id):
+def _close_with_engine_error(world, run_id, code="engine_error"):
     from app.chat.agent_run_close import close_agent_run_for_job
     from app.worker.kinds import TURN_FAILED_ERROR_PREFIX
 
     job_id = f"job_{uuid.uuid4().hex[:12]}"
     _run(world, "UPDATE agent_runs SET job_id = :j, status = 'running' WHERE id = :r", j=job_id, r=run_id)
-    error = TURN_FAILED_ERROR_PREFIX + '{"code": "engine_error", "message": "engine failed", "usage": {}}'
+    error = TURN_FAILED_ERROR_PREFIX + json.dumps({"code": code, "message": "engine failed", "usage": {}})
     close_agent_run_for_job({"id": job_id, "kind": "agent_response", "payload_json": {}}, "failed", error=error)
     return world.runs.get(run_id)
+
+
+def _engine_end_reasons(world, run_id):
+    from src.agent_runs import end_reason
+
+    session_id = f"sess_{run_id}"
+    detail = {"engine": "copilot", "final": True, "terminal_observed": True, "is_error": True}
+    _run(
+        world,
+        "UPDATE agent_runs SET session_id = :s, end_detail = CAST(:d AS JSON) WHERE id = :r",
+        s=session_id,
+        d=json.dumps({**detail, "terminal_reason": "aborted_streaming"}),
+        r=run_id,
+    )
+    return end_reason(world.runs.get(run_id)), end_reason(world.runs.latest_run_ends([session_id])[session_id])
 
 
 def test_a_run_yielded_on_a_question_is_not_recorded_as_failed(world):
@@ -522,6 +538,7 @@ def test_a_run_yielded_on_a_question_is_not_recorded_as_failed(world):
     assert row["report_kind"] == "question"
     assert row["error_code"] is None
     assert _task_state(world, task["task_id"]) == "waiting_for_answer"
+    assert _engine_end_reasons(world, run_id) == ("waiting_for_input", "waiting_for_input")
 
 
 def test_a_yielded_run_closed_by_recovery_is_a_question_and_keeps_earlier_failures(world):
@@ -591,9 +608,11 @@ def test_a_run_that_delivered_its_result_is_not_recorded_as_failed(world):
     assert row["report_kind"] == "findings"
     assert row["error_code"] is None
     assert _task_state(world, task["task_id"]) == "done"
+    assert _engine_end_reasons(world, run_id) == ("completed", "completed")
 
 
-def test_a_run_that_yielded_to_wait_is_not_recorded_as_failed_and_reads_as_waiting(world):
+@pytest.mark.parametrize("code", ["engine_error", "task_yielded"])
+def test_a_run_that_yielded_to_wait_is_not_recorded_as_failed_and_reads_as_waiting(world, code):
     from src.agent_runs import TASK_STILL_WAITING, end_reason
     from src.agent_tasks.commands import wait_task
     from src.repositories import agent_tasks_repo
@@ -601,7 +620,7 @@ def test_a_run_that_yielded_to_wait_is_not_recorded_as_failed_and_reads_as_waiti
     run_id, task = _hold(world)
     wait_task(run_id=run_id, caller_user_id=OWNER_ID, until="2h", note="Waiting for Finance Desk")
 
-    row = _close_with_engine_error(world, run_id)
+    row = _close_with_engine_error(world, run_id, code)
 
     assert row["status"] == "succeeded"
     assert row["error_code"] is None
@@ -629,4 +648,18 @@ def test_a_run_that_did_not_yield_still_fails_on_an_engine_error(world):
 
     assert row["status"] == "failed"
     assert row["error_code"] == "engine_error"
+    assert row["report_kind"] == "problem"
+    assert _engine_end_reasons(world, run_id) == ("error", "error")
+
+
+def test_a_copilot_failure_after_a_wait_yield_still_fails(world):
+    from src.agent_tasks.commands import wait_task
+
+    run_id, _task = _hold(world)
+    wait_task(run_id=run_id, caller_user_id=OWNER_ID, until="2h", note="Waiting for Finance Desk")
+
+    row = _close_with_engine_error(world, run_id, "copilot_error")
+
+    assert row["status"] == "failed"
+    assert row["error_code"] == "copilot_error"
     assert row["report_kind"] == "problem"

@@ -1,0 +1,212 @@
+import { AgentAvatar } from '../../patterns/AgentAvatar'
+import { Badge, HoverCard } from '@keboola/design'
+import type { ReactNode } from 'react'
+import { LogoOrMonogram } from '../../patterns/LogoOrMonogram'
+import {
+  AppLink,
+  FactList,
+  ResourceName,
+  StatusMark,
+  TagChip,
+  type Column,
+  type Fact,
+} from '../../patterns'
+import { formatNumber } from '../../patterns/numberFormat'
+import { pluralize } from '../../patterns/pluralize'
+import {
+  agentHref,
+  needsWord,
+  matchedCapability,
+  personHref,
+  personName,
+  personStatusLabel,
+  rowChips,
+  rowName,
+  unitLabel,
+  type PeopleSearchRow,
+  type RowChip,
+  ANSWERS_HEADER,
+  answersLabel,
+} from './model'
+
+export function rowHref(row: PeopleSearchRow, back?: string): string {
+  if (row.kind === 'agent') return agentHref(row.key)
+  const href = personHref(row.email ?? row.key)
+  return back ? `${href}?back=${encodeURIComponent(back)}` : href
+}
+
+export function PersonFace({
+  person,
+  size = 24,
+}: {
+  person: { name?: string | null; email?: string | null }
+  size?: number
+}) {
+  const label = person.name?.trim() || person.email?.split('@')[0] || '?'
+  return <LogoOrMonogram name={label} seed={person.email ?? label} size={size} />
+}
+
+export function AgentBadge() {
+  return (
+    <Badge variant="tag" color="blue-inverse">
+      Agent
+    </Badge>
+  )
+}
+
+function AgentMark({ row }: { row: PeopleSearchRow }) {
+  const word = needsWord(row.agent?.needs ?? null, row.accountable)
+  if (word) return <StatusMark quiet tone="needs-you" label={word} />
+  if (row.agent?.status === 'draft') return <StatusMark quiet tone="draft" />
+  return null
+}
+
+function Chip({ chip }: { chip: RowChip }) {
+  if (chip.kind === 'capability')
+    return (
+      <TagChip active title={chip.confirmed ? `${chip.text}, confirmed` : chip.text}>
+        {chip.text}
+        {chip.confirmed && <span className="tw:sr-only">, confirmed Capability</span>}
+      </TagChip>
+    )
+  return <TagChip active={chip.matched}>{chip.text}</TagChip>
+}
+
+function AnswersFor({ row }: { row: PeopleSearchRow }) {
+  const chips = rowChips(row, 3)
+  if (chips.length === 0) return null
+  return (
+    <>
+      {chips.map((chip) => (
+        <Chip key={chip.key} chip={chip} />
+      ))}
+    </>
+  )
+}
+
+function PersonCardPreview({ row }: { row: PeopleSearchRow }) {
+  const facts: Fact[] = []
+  if (row.title) facts.push({ label: 'Title', value: row.title })
+  const unit = unitLabel(row.unit_path) || row.unit
+  facts.push({ label: 'Unit', value: unit || 'Not in the directory' })
+  if (row.manager) facts.push({ label: 'Reports to', value: personName(row.manager) })
+  const chips = rowChips(row, 3)
+  if (chips.length > 0)
+    facts.push({ label: answersLabel(chips), value: chips.map((chip) => chip.text).join(', ') })
+  if (row.agent_count > 0)
+    facts.push({ label: 'Agents', value: pluralize(row.agent_count, 'agent') })
+  return <FactList facts={facts} label={`About ${rowName(row)}`} />
+}
+
+function PersonPreview({ row }: { row: PeopleSearchRow }) {
+  return (
+    <HoverCard openDelay={300} closeDelay={120}>
+      <HoverCard.Trigger asChild>
+        <span>
+          <PersonFace person={{ name: row.name, email: row.email ?? row.key }} />
+        </span>
+      </HoverCard.Trigger>
+      <HoverCard.Content align="start" sideOffset={8} collisionPadding={16}>
+        <PersonCardPreview row={row} />
+      </HoverCard.Content>
+    </HoverCard>
+  )
+}
+
+function agentMeta(row: PeopleSearchRow): ReactNode {
+  const facts = [row.agent?.role, row.agent?.trust].filter(Boolean).join(' · ')
+  const [lead] = matchedCapability(row) ? rowChips(row, 1) : []
+  const chip = lead ? (
+    <>
+      <Chip chip={lead} />
+      {facts || row.accountable ? ' · ' : null}
+    </>
+  ) : null
+  if (!row.accountable)
+    return chip ? (
+      <>
+        {chip}
+        {facts}
+      </>
+    ) : (
+      facts || undefined
+    )
+  const name = personName(row.accountable)
+  return (
+    <>
+      {chip}
+      {facts ? `${facts} · ` : null}
+      <span>
+        answers for it: <AppLink href={personHref(row.accountable.email)}>{name}</AppLink>
+      </span>
+    </>
+  )
+}
+
+function NameCell({ row, back }: { row: PeopleSearchRow; back?: string }) {
+  const href = rowHref(row, back)
+  if (row.kind === 'agent') {
+    return (
+      <ResourceName
+        mark={<AgentAvatar seed={row.key} size={24} outline={row.agent?.status === 'draft'} />}
+        title={rowName(row)}
+        href={href}
+        badge={<AgentBadge />}
+        meta={agentMeta(row)}
+        flags={<AgentMark row={row} />}
+      />
+    )
+  }
+  return (
+    <ResourceName
+      mark={<PersonPreview row={row} />}
+      title={rowName(row)}
+      href={href}
+      meta={[row.title, personStatusLabel(row)].filter(Boolean).join(' · ') || undefined}
+    />
+  )
+}
+
+function ReportsTo({ row }: { row: PeopleSearchRow }) {
+  if (row.kind === 'agent') return null
+  return row.manager ? <>{personName(row.manager)}</> : null
+}
+
+export function peopleColumns(back?: string): Column<PeopleSearchRow>[] {
+  return [
+    {
+      id: 'person',
+      header: 'Person',
+      cell: (row) => <NameCell row={row} back={back} />,
+    },
+    {
+      id: 'answers_for',
+      header: ANSWERS_HEADER,
+      cell: (row) => <AnswersFor row={row} />,
+      col: { width: '280px' },
+      compact: 'hide',
+    },
+    {
+      id: 'unit',
+      header: 'Unit',
+      cell: (row) => unitLabel(row.unit_path) || row.unit || '',
+      col: { width: '200px' },
+      compact: 'hide',
+    },
+    {
+      id: 'reports_to',
+      header: 'Reports to',
+      cell: (row) => <ReportsTo row={row} />,
+      col: { width: '180px' },
+      compact: 'hide',
+    },
+    {
+      id: 'agents',
+      header: 'Agents',
+      cell: (row) =>
+        row.kind === 'person' && row.agent_count > 0 ? formatNumber(row.agent_count) : null,
+      col: { width: '90px' },
+      compact: 'hide',
+    },
+  ]
+}

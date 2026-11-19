@@ -263,9 +263,14 @@ example, `max by (connection_id) (agnes_sharepoint_content_stale_seconds) > 2160
 for 15 minutes, `agnes_sharepoint_content_unsynced == 1` for 6 hours,
 `agnes_sharepoint_acl_stale_seconds > 3600` for 15 minutes and
 `agnes_sharepoint_crawl_stalled == 1` for 30 minutes. Known causes besides a
-fault: a crawl started by hand defers the content delta until it ends, and a
+fault: a crawl started by hand defers the content delta until it ends or its last checkpoint is older than `extraction.stall_after_s` (the content delta then logs `stalled crawl ignored`), and a
 full re-listing of a large drive commits no round until it reaches the end of
-the feed. `agnes admin sharepoint access status <connection_id>` shows which
+the feed. A content-delta run that retries failed files (the periodic reconcile, or an
+admin's retry) does so before it reads the feed, but stops after
+`extraction.retry_replay_budget_s` (900 s by default) and logs `replayed failed items`
+with `time_boxed=True`; the next retry starts with the files tried longest ago, so a
+large backlog is worked through over several runs while new changes are not held up.
+`agnes admin sharepoint access status <connection_id>` shows which
 drive is behind.
 
 **Permission changes** arrive through the drive's change-notification

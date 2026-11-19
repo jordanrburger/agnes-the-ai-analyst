@@ -27,6 +27,10 @@ Review, Corporate memory and Conflicts tabs from the Improvement row in the main
   group, purpose, its groups and grants, and its tokens with what each can do
   and when it expires. Edit, deactivate, mint a token (read-only by default)
   and revoke one here.
+- `/admin/directory` — **Directory**: where people sit in the company. The
+  sources imported into the directory, the correction reports people sent to
+  apply or decline, and the agents without an active owner to transfer to
+  their backup or their owner's manager. Only with the People section on.
 
 ### Data
 
@@ -127,8 +131,7 @@ who receives it:
     none reached (in the same Topics when topic clustering has an active run),
     per Conversation Theme, Category and Topic. This is not a measure of effect:
     who an item reaches isn't random.
-  - Unless the `improvement_five_tabs` switch is off there are five tabs: Conflicts
-    is Review filtered on the Resolve conflict action (an Items involved
+  - There are five tabs: Conflicts is Review filtered on the Resolve conflict action (an Items involved
     column appears), and Loop health and Impact are one Health & impact tab
     (`/admin/improvement/health`, "Is it running" and "Is it helping"). The
     old Conflicts and Impact paths redirect there.

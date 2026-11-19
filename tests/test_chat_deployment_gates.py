@@ -243,7 +243,6 @@ _ALL_NAMED = {"conversation": {"model": "open-large"}, "work": {"model": "open-l
         pytest.param("copilot", {"conversation": {"model": "open-large"}}, (), False, id="agent-runs-on-claude"),
         pytest.param("claude-code", _ALL_NAMED, (), False, id="claude-code-engine"),
         pytest.param("copilot", _ALL_NAMED, ("ai_settings_redesign",), False, id="redesign-switch-off"),
-        pytest.param("copilot", _ALL_NAMED, ("copilot_model_providers",), False, id="providers-switch-off"),
     ],
 )
 def test_chat_without_a_claude_key_boots_only_when_it_needs_no_claude(monkeypatch, harness, copilot, off, ok):

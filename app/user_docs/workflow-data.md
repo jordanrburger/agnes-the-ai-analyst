@@ -3,7 +3,7 @@ title: Data for workflow agents
 summary: Give a workflow's agent a fixed query over your tables or a search over a collection, and see how the data is pinned and disclosed.
 section: Building with Agnes
 order: 41
-requires: workflow_data_reads
+requires: agent_workflows
 ---
 
 An agent step in a [workflow](/documentation/workflows) has no data tools of its

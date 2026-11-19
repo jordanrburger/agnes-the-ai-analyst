@@ -3014,7 +3014,6 @@ class ArtifactsService:
         """
         if queries is None:
             return None
-        from src.artifacts import reader_params
         from src.artifacts.certified_entries import pin_entry as pin_certified
         from src.artifacts.mcp_fetch_admission import PUBLISH_GATE
         from src.artifacts.verified_metrics import pin_entry
@@ -3026,7 +3025,6 @@ class ArtifactsService:
             catalog=table_registry_repo(),
             metric_pinner=pin_entry,
             certified_pinner=pin_certified,
-            parameters_gate=reader_params.require_enabled,
             fetch_gate=PUBLISH_GATE,
         )
 

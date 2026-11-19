@@ -7244,6 +7244,11 @@ button.resource-chip:active {
   line-height: var(--lh-13, 18px);
 }
 
+.list-row[data-card] {
+  margin: 0;
+  border-radius: calc(var(--ds-radius-card) - 1px);
+}
+
 .list-row:not([data-inert]):hover {
   background: var(--ds-state-hover);
 }
@@ -7471,12 +7476,14 @@ button.resource-chip:active {
   right: 2px;
   transform: translateY(-50%);
   opacity: 0;
+  pointer-events: none;
 }
 
 .list-row[data-action-reveal]:hover .list-row__action,
 .list-row[data-action-reveal]:focus-within .list-row__action,
 .list-row[data-action-reveal] .list-row__action:has([data-state='open']) {
   opacity: 1;
+  pointer-events: auto;
 }
 
 .list-row[data-action-reveal]:not([data-size='large']):is(:hover, :focus-within) .list-row__end,
@@ -7488,6 +7495,7 @@ button.resource-chip:active {
 @media (hover: none) {
   .list-row[data-action-reveal] .list-row__action {
     opacity: 1;
+    pointer-events: auto;
   }
 
   .list-row[data-action-reveal]:not([data-size='large']) {
@@ -7558,6 +7566,33 @@ button.resource-chip:active {
 .branch-list__item > .list-row {
   margin-block: 0;
   margin-inline-start: 0;
+}
+
+.branch-list[data-tree-root] > .branch-list__item {
+  padding-left: 0;
+}
+
+.branch-list[data-tree] > .branch-list__item > .list-row {
+  margin-inline: 0;
+}
+
+.branch-list__item[role='treeitem'] {
+  border-radius: var(--ds-radius-card);
+  outline: none;
+}
+
+.branch-list__item[role='treeitem']:focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: -2px;
+}
+
+.pattern-section__body > * + .branch-list[data-tree-root] {
+  margin-top: var(--space-3);
+}
+
+.branch-list[data-tree-root] > .branch-list__item::before,
+.branch-list[data-tree-root] > .branch-list__item::after {
+  display: none;
 }
 
 .branch-list__item::before,

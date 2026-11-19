@@ -15,7 +15,7 @@ export const ARCHETYPES = [
   'ListPanePage',
 ] as const
 
-export { BranchItem, BranchList } from './BranchList'
+export { BranchItem, BranchList, type BranchTreeItem } from './BranchList'
 export { ListPanePage, type ListPanePageProps } from './ListPanePage'
 export {
   CollapsibleList,
@@ -367,6 +367,25 @@ export {
   type PersonAvatarUser,
 } from './PersonAvatar'
 export { BulkBar, type BulkAction, type BulkBarProps } from './BulkBar'
+export { AgentHandoffRoute, AgentTrail, type AgentHandoffRouteAgent } from './AgentHandoffRoute'
+export {
+  AgentSteps,
+  ChangedWords,
+  ChangeRow,
+  ChatCard,
+  ChatCardActions,
+  ChatCardHead,
+  ChatCardStage,
+  ChatOption,
+  MarginNote,
+  MarkBadge,
+  PairNode,
+  PairStage,
+  WeekStrip,
+  type AgentStep,
+  type AgentStepState,
+  type WeekStripRow,
+} from './ChatCards'
 export { ChoiceList, type ChoiceListItem, type ChoiceListProps } from './ChoiceList'
 export {
   byUrgency,

@@ -22,6 +22,7 @@ CHECK_OVERDUE = "check_overdue"
 DATA_TOO_OLD = "data_too_old"
 TRUNCATED = "truncated"
 FEATURE_DISABLED = "feature_disabled"
+INPUTS_NOT_SUPPORTED = "certified_query_inputs_not_supported"
 
 WITHHOLDING_LAPSES = frozenset({CERTIFICATION_REVOKED, DEFINITION_CHANGED})
 LAPSE_TEXT = {
@@ -69,6 +70,13 @@ def pin_entry(query: Query) -> tuple[Query, str]:
     definition = repo.get_by_slug(slug)
     if definition is None:
         raise MetricRefused(f"certified query {slug!r} does not exist")
+    if definition.get("inputs"):
+        raise ArtifactError(
+            INPUTS_NOT_SUPPORTED,
+            422,
+            f"certified query {slug!r} reads MCP inputs, which an artifact cannot run yet",
+            hint="use a certified query without inputs in this artifact",
+        )
     cert = repo.newest_active_certifications([definition["id"]]).get(definition["id"])
     if (
         cert is None
