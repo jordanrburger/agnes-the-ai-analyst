@@ -1277,6 +1277,18 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "admin_directory_corrections",
     "admin_directory_correction_decide",
     "admin_directory_orphans",
+    "admin_directory_person_set",
+    "admin_directory_person_release",
+    "admin_directory_differences",
+    "admin_directory_source_rank",
+    "admin_directory_source_update",
+    "admin_directory_import_plan",
+    "admin_directory_import_get",
+    "admin_directory_import_history",
+    "admin_directory_import_apply",
+    "admin_directory_import_revert",
+    "admin_directory_sources",
+    "admin_directory_source_remove",
     "find_capability",
     "capabilities_list",
     "capability_declare",
@@ -2339,7 +2351,24 @@ PEOPLE_TOOL_NAMES = frozenset(
         "admin_directory_orphans",
     }
 )
-DIRECTORY_TOOL_NAMES = frozenset({"directory_person", "directory_unit"})
+DIRECTORY_TOOL_NAMES = frozenset(
+    {
+        "directory_person",
+        "directory_unit",
+        "admin_directory_person_set",
+        "admin_directory_person_release",
+        "admin_directory_differences",
+        "admin_directory_source_rank",
+        "admin_directory_source_update",
+        "admin_directory_import_plan",
+        "admin_directory_import_get",
+        "admin_directory_import_history",
+        "admin_directory_import_apply",
+        "admin_directory_import_revert",
+        "admin_directory_sources",
+        "admin_directory_source_remove",
+    }
+)
 DIRECTORY_SYNC_TOOL_NAMES = frozenset({"admin_directory_sync_status", "admin_directory_sync_run"})
 CAPABILITIES_TOOL_NAMES = frozenset(
     {
@@ -9762,6 +9791,309 @@ def register_foundation_tools(
         """
         async with _self_call_client() as c:
             r = await c.get(f"{base_url}/api/admin/directory/orphans", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def admin_directory_person_set(
+        email: str,
+        unit: str | None = None,
+        unit_path: list[str] | None = None,
+        manager_email: str | None = None,
+        title: str | None = None,
+        name: str | None = None,
+        hidden: bool | None = None,
+        reason: str | None = None,
+    ) -> dict:
+        """Set fields of one person in the directory as admin edits (admin only). An admin edit wins over every source and every sync, survives each import and stays until released with ``admin_directory_person_release``. This is a write to the directory, gated and audited like ``PATCH /api/admin/directory/people/{person}``, so set it only when the admin you work for says so.
+
+        Args:
+            email: The person's email, or their directory person id.
+            unit: The person's unit; an empty string says the person has none.
+            unit_path: The units from the top of the company down, whose last entry is the unit.
+            manager_email: The manager's email address; an empty string says there is none.
+            title: The job title; an empty string says there is none.
+            name: The person's name; an empty string says there is none.
+            hidden: ``true`` removes the person from the directory, ``false`` releases that edit.
+            reason: Why, up to 500 characters; stored with each edit.
+
+        Only the arguments you pass are set. Answers the person's ``record`` as the directory shows it now plus their ``edits``. Mirrors ``PATCH /api/admin/directory/people/{person}`` and ``agnes admin directory person set``. 404 ``directory_person_not_found``; 422 ``directory_manager_invalid``, ``directory_rows_inconsistent``, ``directory_person_nothing_to_set``.
+        """
+        body: dict[str, Any] = {}
+        for key, value in (("unit", unit), ("manager_email", manager_email), ("title", title), ("name", name)):
+            if value is not None:
+                body[key] = value.strip() or None
+        if unit_path is not None:
+            body["unit_path"] = [part.strip() for part in unit_path if part.strip()] or None
+        if hidden is not None:
+            body["hidden"] = hidden
+        if reason is not None:
+            body["reason"] = reason.strip() or None
+        async with _self_call_client() as c:
+            r = await c.patch(
+                f"{base_url}/api/admin/directory/people/{_path_segment(email)}",
+                headers=headers_fn(),
+                json=body,
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def admin_directory_person_release(email: str, field: str) -> dict:
+        """Release one admin edit of a person, so the field follows the sources again (admin only). The edit is gone for good; set it again with ``admin_directory_person_set``. Gated and audited like ``DELETE /api/admin/directory/people/{person}/edits/{field}``.
+
+        Args:
+            email: The person's email, or their directory person id.
+            field: ``unit``, ``manager``, ``title``, ``name`` or ``hidden``.
+
+        Answers the person's ``record`` as the directory shows it now plus the ``edits`` that remain. Mirrors ``DELETE /api/admin/directory/people/{person}/edits/{field}`` and ``agnes admin directory person release``. 404 ``directory_person_not_found`` and ``directory_edit_not_found``.
+        """
+        wanted = {"manager": "manager_email"}.get(field.strip().lower(), field.strip().lower())
+        async with _self_call_client() as c:
+            r = await c.delete(
+                f"{base_url}/api/admin/directory/people/{_path_segment(email)}/edits/{_path_segment(wanted)}",
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def admin_directory_differences(limit: int = 100, cursor: str = "") -> dict:
+        """The admin edits whose value differs from what the sources alone would give (admin only), by email and field. Each item has the person, the ``field``, the ``admin_value``, the ``source_value`` (``null`` when the sources give no value) and the ``source`` that gives it (``null`` when no source speaks for the field). Release an edit with ``admin_directory_person_release`` to take the source value.
+
+        Args:
+            limit: Items per page, 1 to 200.
+            cursor: ``next_cursor`` of the previous page.
+
+        Mirrors ``GET /api/admin/directory/differences`` and ``agnes admin directory differences``.
+        """
+        params: dict[str, str | int] = {"limit": limit}
+        if cursor.strip():
+            params["cursor"] = cursor.strip()
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/directory/differences", headers=headers_fn(), params=params, timeout=30
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def admin_directory_source_rank(source: str, rank: int) -> dict:
+        """Move an imported directory source to a position in the source order (admin only): per field the source in front wins before the ones behind it, after an admin edit. This changes what the directory shows for people several sources name, gated and audited like ``PATCH /api/admin/directory/sources/{source}``, so do it only when the admin you work for says so.
+
+        Args:
+            source: The imported source's name, as ``GET /api/admin/directory/sources`` lists it.
+            rank: The new position, 1 for first; the other sources close up around it.
+
+        Answers every source in its new order. Mirrors ``PATCH /api/admin/directory/sources/{source}`` and ``agnes admin directory sources --order``. 404 ``directory_source_not_found``; 422 ``directory_source_reserved``.
+        """
+        async with _self_call_client() as c:
+            r = await c.patch(
+                f"{base_url}/api/admin/directory/sources/{_path_segment(source)}",
+                headers=headers_fn(),
+                json={"rank": rank},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def admin_directory_source_update(
+        source: str,
+        columns: dict[str, str | None] | None = None,
+        stale_after_hours: int | None = None,
+        mass_removal_threshold: int | None = None,
+    ) -> dict:
+        """Change the settings of an imported directory source (admin only): the saved map from file headers to fields, the hours after which it shows as stale and the percent of its people an import may remove before the ``mass_removal`` guard refuses it. Only the settings you send change; send ``0`` for ``stale_after_hours`` or ``mass_removal_threshold`` to clear it, and an empty ``columns`` object to clear the map. Gated and audited like ``PATCH /api/admin/directory/sources/{source}``, so do it only when the admin you work for says so.
+
+        Args:
+            source: The imported source's name, as ``admin_directory_sources`` lists it.
+            columns: Map from a file header (any case) to ``email``, ``unit``, ``unit_path``, ``manager_email``, ``title`` or ``name``, or to ``null`` to leave that column out of every import.
+            stale_after_hours: 1 to 2160, or ``0`` to clear.
+            mass_removal_threshold: 1 to 100 percent, or ``0`` to clear (20 percent applies).
+
+        Answers every source in its order. Mirrors ``PATCH /api/admin/directory/sources/{source}``. 404 ``directory_source_not_found``; 422 ``import_columns_invalid``, ``directory_source_nothing_to_set``.
+        """
+        body: dict[str, Any] = {}
+        if columns is not None:
+            body["columns"] = columns or None
+        if stale_after_hours is not None:
+            body["stale_after_hours"] = stale_after_hours or None
+        if mass_removal_threshold is not None:
+            body["mass_removal_threshold"] = mass_removal_threshold or None
+        async with _self_call_client() as c:
+            r = await c.patch(
+                f"{base_url}/api/admin/directory/sources/{_path_segment(source)}",
+                headers={**headers_fn(), "X-Agnes-Channel": "mcp"},
+                json=body,
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def admin_directory_import_history(source: str, limit: int = 20, cursor: str = "") -> dict:
+        """The imports of one directory source, newest first (admin only): each plan with its status (``planned``, ``applied``, ``refused``, ``expired``, ``reverted``, or ``superseded`` when a later revert of an older import discarded it, with ``superseded_by`` naming that revert), the channel it came by, who made and applied it, its summary and guards, and whether it can be reverted. Read one plan in full with ``admin_directory_import_get``. Mirrors ``GET /api/admin/directory/sources/{source}/imports`` and ``agnes admin directory history``.
+
+        Args:
+            source: The source's name.
+            limit: 1 to 50.
+            cursor: ``next_cursor`` of the previous page.
+        """
+        params: dict[str, Any] = {"limit": limit}
+        if cursor.strip():
+            params["cursor"] = cursor.strip()
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/directory/sources/{_path_segment(source)}/imports",
+                headers=headers_fn(),
+                params=params,
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def admin_directory_import_get(
+        source: str, plan_id: str, kind: str = "", limit: int = 100, cursor: str = ""
+    ) -> dict:
+        """One import plan or applied import in full (admin only): its summary, guards, notices and a page of per-person, per-field ``changes``. Use it to review a plan before ``admin_directory_import_apply``. Mirrors ``GET /api/admin/directory/sources/{source}/imports/{id}`` and ``agnes admin directory plan show``. 404 ``import_plan_not_found``.
+
+        Args:
+            source: The source the plan belongs to.
+            plan_id: The plan's ``plan_id``.
+            kind: Only the changes of this kind: ``added``, ``changed``, ``removed`` or ``without_account`` (added or changed people without an account).
+            limit: 1 to 500 changes per page.
+            cursor: ``changes_cursor`` of the previous page.
+        """
+        params: dict[str, Any] = {"limit": limit}
+        if kind.strip():
+            params["kind"] = kind.strip()
+        if cursor.strip():
+            params["cursor"] = cursor.strip()
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/directory/sources/{_path_segment(source)}/imports/{_path_segment(plan_id)}",
+                headers=headers_fn(),
+                params=params,
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def admin_directory_sources() -> dict:
+        """The directory's sources in source order (admin only): each imported source with its `rank` (1 wins a field first), when it was produced and imported, how many people it holds and how many have an account, whether it is `stale`, its saved `columns` map, `stale_after_hours` and `mass_removal_threshold`. Mirrors ``GET /api/admin/directory/sources`` and ``agnes admin directory sources``."""
+        async with _self_call_client() as c:
+            r = await c.get(f"{base_url}/api/admin/directory/sources", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def admin_directory_import_plan(
+        source: str,
+        rows: list[dict[str, Any]] | None = None,
+        csv: str = "",
+        mode: str = "replace",
+        generated_at: str = "",
+        columns: dict[str, str | None] | None = None,
+        unit_path_separator: str = "",
+    ) -> dict:
+        """Plan an import of one directory source and write nothing (admin only). Send ``rows`` (row objects with ``email`` and any of ``unit``, ``unit_path``, ``manager_email``, ``title``, ``name``) or ``csv`` (the text of a CSV file with a header row), not both. The answer is a plan: a ``summary`` (added, changed, removed, unchanged), the per-person ``changes`` (first page, more with ``changes_cursor``), ``guards`` that refuse the import until accepted (``empty``, ``mass_removal``, ``older_snapshot``, ``invalid_email``, each with its ``accept`` value), ``notices`` and the ``plan_id``. Apply it with ``admin_directory_import_apply``.
+
+        Args:
+            source: The source's name, such as ``hr``.
+            rows: Row objects; a key a row leaves out says nothing about that field, and a key sent empty clears it.
+            csv: CSV text; headers match case-insensitively.
+            mode: ``replace`` (the rows are everyone the source holds), ``upsert`` (add or update only the people named) or ``delete`` (remove the people named from this source).
+            generated_at: When the source produced the rows (ISO 8601); now when empty.
+            columns: Map from a file header to ``email``, ``unit``, ``unit_path``, ``manager_email``, ``title`` or ``name``, or to ``null`` to leave that column out.
+            unit_path_separator: Splits a ``unit_path`` cell into levels; ``/`` when empty. Never applied to ``unit``.
+
+        Mirrors ``POST /api/admin/directory/sources/{source}/imports`` and ``agnes admin directory import --dry-run``. 422 ``import_body_invalid``, ``import_columns_invalid``, ``import_email_column_missing``, ``directory_rows_inconsistent``.
+        """
+        body: dict[str, Any] = {"mode": mode}
+        if rows is not None:
+            body["rows"] = rows
+        if csv:
+            body["csv"] = csv
+        if generated_at.strip():
+            body["generated_at"] = generated_at.strip()
+        if columns:
+            body["columns"] = columns
+        if unit_path_separator:
+            body["unit_path_separator"] = unit_path_separator
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/admin/directory/sources/{_path_segment(source)}/imports",
+                headers={**headers_fn(), "X-Agnes-Channel": "mcp"},
+                json=body,
+                timeout=300,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, destructive=True)
+    async def admin_directory_import_apply(
+        source: str, plan_id: str, accept: list[str] | None = None, idempotency_key: str = ""
+    ) -> dict:
+        """Apply an import plan to the directory (admin only; an agent run is refused and told to ask an admin). This changes what the directory shows for the people in the plan, gated and audited like ``POST /api/admin/directory/sources/{source}/imports/{id}/apply``, so do it only when the admin you work for says so.
+
+        Args:
+            source: The source the plan belongs to.
+            plan_id: The plan's ``plan_id``.
+            accept: Guard codes to accept, each as the plan's ``accept`` says; a guard left out refuses the apply with ``import_guard_not_accepted``.
+            idempotency_key: A key that makes a retry return the first result.
+
+        Mirrors ``POST /api/admin/directory/sources/{source}/imports/{id}/apply`` and ``agnes admin directory plan apply``. 409 ``import_plan_stale``, ``import_plan_expired``, ``import_guard_not_accepted``.
+        """
+        headers = {**headers_fn(), "X-Agnes-Channel": "mcp"}
+        if idempotency_key.strip():
+            headers["Idempotency-Key"] = idempotency_key.strip()
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/admin/directory/sources/{_path_segment(source)}/imports/{_path_segment(plan_id)}/apply",
+                headers=headers,
+                json={"accept": accept or []},
+                timeout=300,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def admin_directory_import_revert(source: str, plan_id: str) -> dict:
+        """Plan the undo of an applied import: a new plan that brings the source back to what it held before (admin only; nothing is written until ``admin_directory_import_apply`` applies the new plan). Mirrors ``POST /api/admin/directory/sources/{source}/imports/{id}/revert`` and ``agnes admin directory plan revert``. 409 ``import_not_revertable`` (also for a ``superseded`` import and for an import of a removed source whose removal is not reverted).
+
+        Args:
+            source: The source the import belongs to.
+            plan_id: The applied import's ``plan_id``.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/admin/directory/sources/{_path_segment(source)}/imports/{_path_segment(plan_id)}/revert",
+                headers={**headers_fn(), "X-Agnes-Channel": "mcp"},
+                timeout=300,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, destructive=True)
+    async def admin_directory_source_remove(source: str) -> dict:
+        """Remove an imported directory source and the people it holds (admin only). It is recorded as an import plan that applies at once, so ``admin_directory_import_revert`` with the returned ``plan_id`` brings the source back. People leave the directory unless another source, directory sync or an admin edit still holds them. Gated and audited like ``DELETE /api/admin/directory/sources/{source}``, so do it only when the admin you work for says so.
+
+        Args:
+            source: The imported source's name, as ``admin_directory_sources`` lists it.
+
+        Mirrors ``DELETE /api/admin/directory/sources/{source}`` and ``agnes admin directory remove-source``. 404 ``directory_source_not_found``; 422 ``directory_source_reserved``.
+        """
+        async with _self_call_client() as c:
+            r = await c.delete(
+                f"{base_url}/api/admin/directory/sources/{_path_segment(source)}",
+                headers={**headers_fn(), "X-Agnes-Channel": "mcp"},
+                timeout=300,
+            )
             _raise_for_status_with_detail(r)
             return r.json()
 

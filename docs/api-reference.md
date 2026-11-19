@@ -5410,28 +5410,61 @@ An admin imports where people sit in the company: per person an email plus optio
 "Platform", "Data Platform"]`, whose last entry must be the unit itself, else
 `422 directory_rows_inconsistent`), `manager_email`, `title` and `name` (up to 200 characters, shown
 for a person whose account has no name or who has no account). `PUT /sources/{source}` replaces every
-row an earlier import from the same source stored and answers `added_count`, `kept_count`,
-`removed_count` and `removed_emails` (sorted, at most 200, `removed_truncated`); an import that names
-nobody with an email is refused with `409 directory_import_empty`. With `dry_run: true` it validates the
-same way, writes nothing and answers `DirectoryImportDryRun`: `would_add`, `would_remove`, `would_keep`,
-`unmatched_count`, `would_add_emails` and `would_remove_emails` (sorted, at most 200, with
-`would_add_truncated` and `would_remove_truncated`), audited as `directory.import_dry_run` (counts only).
-`DELETE /sources/{source}` removes an imported source and the people it holds (`removed_count`,
-`removed_emails`; `404 directory_source_not_found`, `422 directory_source_reserved`), audited as
+row an earlier import from the same source stored; it is the shorthand for planning and applying in one call. It answers `plan_id`,
+`added_count`, `kept_count`, `removed_count`, `removed_emails` (sorted, at most 200, `removed_truncated`) and `no_change`. Guards are always on
+and refuse with `409 import_guard_not_accepted` (the guards, each with an `accept` value, and the `plan_id`): `empty` (no row names a person with
+an email), `mass_removal` (more than 10 people and more than 20 percent of the source's people, or the source's `mass_removal_threshold`
+percent), `older_snapshot` (`generated_at` before the stored one) and `invalid_email`; `accept: [codes]` in the body imports anyway. With
+`dry_run: true` it plans only and answers `DirectoryImportDryRun`: `plan_id`, `guards`, `notices`, `would_add`, `would_remove`, `would_keep`,
+`unmatched_count`, `would_add_emails` and `would_remove_emails` (sorted, at most 200, with `would_add_truncated` and
+`would_remove_truncated`). The body also takes `mode` (`replace`, `upsert`, `delete`) and `csv`, `columns` and `unit_path_separator` instead
+of `rows`. The two-step flow: `POST /sources/{source}/imports` (JSON `mode`, `generated_at`, `rows` or `csv`, `columns`,
+`unit_path_separator`) answers `201` with a plan (`plan_id`, `summary`, `guards`, `notices`, a page of per-person per-field `changes` with
+`changes_cursor`; admins only, an agent run gets `403`), `GET /sources/{source}/imports` lists the history (`status` planned, applied,
+refused, expired or reverted; `channel` web, cli, mcp or job; the last 20 applied are kept, a plan expires after 24 hours),
+`GET /sources/{source}/imports/{id}?kind=&cursor=` reads one plan, `POST /sources/{source}/imports/{id}/apply` (`{"accept": [...]}`, an
+`Idempotency-Key` header; `409 import_plan_stale`, `409 import_guard_not_accepted`, `409 import_plan_expired`; an agent run gets `403
+import_apply_needs_admin`) applies it, and `POST /sources/{source}/imports/{id}/revert` answers a new plan that restores the state before
+that import (`409 import_not_revertable`). They are audited as `directory.import_plan`, `directory.import_apply`, `directory.import_refuse`,
+`directory.import_revert` and `directory.import_history_read` (counts, the channel and the plan id, never rows). `PUT /api/directory/sources/{source}`
+is the job route: only a service account token with the scope `directory-import:{source}` may call it (anyone else `403 token_scope_required`),
+with the shorthand's body and guards, channel `job`, and a counts-only answer.
+`DELETE /sources/{source}` removes an imported source and the people it holds as a removal plan applied at once (`plan_id`, `removed_count`,
+`removed_emails`; revertable; `404 directory_source_not_found`, `422 directory_source_reserved`), audited as
 `directory.source_remove`. Every row is kept, keyed by the normalized email,
 whether or not that person has an account yet; `unmatched_emails` lists the ones without an account
-today so the admin can tell how much of the import is visible. A person appears once across all
-sources: the latest import that names them wins. `GET /sources` lists the sources (generated and
-imported times, and how many people each holds and how many of them have an account, counted at
-read time). Both are audited (`directory.import`,
-`directory.sources_read`), counts only. Admin only; Postgres app-state only
+today so the admin can tell how much of the import is visible. A person appears once, with each field
+decided on its own: an admin edit wins, then the first source in source order that speaks for the field,
+then directory sync fills what is still empty. A source speaks for the fields whose key its rows carry (a
+key sent as `null` is a column with an empty cell and clears the field; a key left out says nothing). A
+new import goes last in the source order, and an import never overwrites another source's data or an
+admin edit. `GET /sources` lists the sources (generated and imported times, `rank` and `version`, `stale` and `stale_after_hours`,
+the saved `columns` map, and how many people each holds and how many of them have an account, counted at read time), imports first
+in source order. `PATCH /sources/{source}` takes `rank` (moves an imported source to position N, 1 first, the others close up),
+`columns`, `stale_after_hours` (1 to 2160) and `mass_removal_threshold` (a percent, 1 to 100); `404 directory_source_not_found`,
+`422 directory_source_reserved`, `422 import_columns_invalid`, audited as `directory.source_rank` for a move and as `directory.source_settings` (with the changed fields) for settings, both rows when a request does both. `PATCH /people/{person}` sets admin edits for one person (`unit` with
+`unit_path`, `manager_email`, `title`, `name`, `hidden`, `reason` up to 500 characters; only the fields
+present are set and a present `null` says the field is empty); `{person}` is an email or a person id
+(`404 directory_person_not_found`, `422 directory_manager_invalid`), audited as `directory.person_set`.
+`DELETE /people/{person}/edits/{field}` releases one edit so the field follows the sources again
+(`404 directory_edit_not_found`), audited as `directory.edit_release`. Both answer the person's derived
+`record` and their `edits`. `GET /differences?limit=&cursor=` lists the admin edits whose value differs
+from what the sources alone would give, with `admin_value`, `source_value` and `source` (`data`,
+`has_more`, `next_cursor`), audited as `directory.differences_read`. The listing is audited (`directory.sources_read`), counts only. Admin only; Postgres app-state only
 (`501 requires_postgres_backend` otherwise). Behind the rollout switch `directory`
 (`features.directory`, off by default): while it is off every route here and under
 `/api/directory` answers `409 directory_disabled`, the MCP tools `directory_person` and
 `directory_unit` are hidden, and rows already imported stay stored. CLI: `agnes admin directory import <file.json|file.csv>
---source <name> [--dry-run]` (CSV `unit_path` is `/`-separated), `agnes admin directory sources` (every
-source in its precedence, with the sync state of each identity provider) and `agnes admin directory
-remove-source <name> [--yes]`. No MCP tool for the import and the removal.
+--source <name> [--mode M] [--columns map.yaml] [--unit-path-separator S] [--dry-run] [--accept CODE|--force]` (the file is uploaded as it is),
+`agnes admin directory plan show|apply|revert ID --source S`, `agnes admin directory history S`, `agnes admin directory person remove EMAIL --source S`,
+`agnes directory import <file> --source S` (the job command, with a `directory-import:S` token), `agnes admin directory sources [--order hr,lms]` (every
+source in its precedence, with the sync state of each identity provider; `--order` sets the source order),
+`agnes admin directory person set EMAIL [--title T] [--unit U] [--unit-path A/B/C] [--manager EMAIL] [--name N]
+[--hidden|--visible] [--reason R]`, `agnes admin directory person release EMAIL FIELD`, `agnes admin directory
+differences` and `agnes admin directory remove-source <name> [--yes]`. MCP: `admin_directory_person_set`,
+`admin_directory_person_release`, `admin_directory_differences`, `admin_directory_source_rank`, `admin_directory_sources`,
+`admin_directory_import_plan`, `admin_directory_import_apply`, `admin_directory_import_revert`, `admin_directory_import_history`, `admin_directory_import_get`, `admin_directory_source_update` and `admin_directory_source_remove`, hidden while the
+directory is off and refused for anyone who is not an admin.
 
 Which teams the Activity center leaderboard (switch `activity_leaderboard`) shows is the setting
 `instance.activity_leaderboard_teams`: `groups` (the default) or `directory`, where each person's
@@ -5445,6 +5478,13 @@ mapping from a customer's own export to these fields is done before the import, 
 
 - /api/admin/directory/sources
 - /api/admin/directory/sources/{source}
+- /api/admin/directory/sources/{source}/imports
+- /api/admin/directory/sources/{source}/imports/{import_id}
+- /api/admin/directory/sources/{source}/imports/{import_id}/apply
+- /api/admin/directory/sources/{source}/imports/{import_id}/revert
+- /api/admin/directory/people/{person}
+- /api/admin/directory/people/{person}/edits/{field}
+- /api/admin/directory/differences
 
 Correction reports and orphaned agents (rollout switch `people`; while it is
 off these answer `409 people_disabled`). `GET /corrections?state=open|all&limit=&cursor=` lists the
@@ -5453,12 +5493,11 @@ reports people made (`POST /api/directory/corrections`), open first then newest,
 now and which source that field came from) beside `proposed`, and for a `manager` report
 `current_manager` and `proposed_manager` as person references with their names, plus `open_count`, `total` (every report
 matching `state`, across pages), `limit` and `offset`. `POST /corrections/{correction_id}/decide` with
-`{"decision": "apply"|"decline"}`: `apply` writes the proposal into that one person's row and pins only
-the corrected field to source `admin` (recorded per field; a manager must be an email, a unit may be a
-path with ` / `). The row keeps the source that supplied the person: later imports and sync keep the
-pinned field and update the others, and a full import that no longer lists the person removes the row.
-A row an admin created for someone no source knew stays source `admin` and survives imports. The report
-and the directory change are written together. A report about `other` answers
+`{"decision": "apply"|"decline"}`: `apply` stores the proposal as an admin edit of that one field
+that names the report (a manager must be an email, a unit may be a path with ` / `). The person keeps the
+source that supplied them: later imports and sync keep the edited field and update the others, and the edit
+survives an import that no longer lists the person until it is released. A person no source knew becomes
+a row of source `admin`. The report and the directory change are written together. A report about `other` answers
 `409 correction_not_applicable`; a manager who is the person themselves answers
 `422 correction_manager_is_self` and one nobody knows `422 correction_manager_unknown`, the report staying open;
 `404 directory_correction_not_found`, `409 directory_correction_decided`. The reporter gets an Inbox

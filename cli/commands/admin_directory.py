@@ -1,14 +1,14 @@
 from __future__ import annotations
 
-import csv
 import json
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import quote
 
 import typer
+import yaml
 
-from cli.client import api_delete, api_get, api_post, api_put
+from cli.client import api_delete, api_get, api_patch, api_post
 from cli.commands.admin_directory_sync import admin_directory_sync_app
 from cli.lib.user_input import read_user_text
 
@@ -16,7 +16,6 @@ BASE = "/api/admin/directory"
 
 admin_directory_app = typer.Typer(help="Admin: import where people sit in the company and who they report to.")
 
-_ROW_FIELDS = ("email", "name", "unit", "unit_path", "manager_email", "title")
 _PATH_SEPARATOR = "/"
 
 
@@ -63,34 +62,117 @@ def _path(value) -> list[str] | None:
     return cleaned or None
 
 
-def _normalize_rows(records: list[dict]) -> tuple[list[dict], int]:
-    rows: list[dict] = []
-    skipped = 0
-    for record in records:
-        row = {field: _text(record.get(field)) for field in _ROW_FIELDS if field != "unit_path"}
-        row["unit_path"] = _path(record.get("unit_path"))
-        if not row["email"]:
-            skipped += 1
-            continue
-        rows.append(row)
-    return rows, skipped
-
-
-def _read_file(path: Path) -> tuple[dict, list[dict]]:
-    if path.suffix.lower() == ".csv":
-        with path.open(newline="", encoding="utf-8-sig") as handle:
-            return {}, list(csv.DictReader(handle))
+def _read_columns(path: Path) -> dict:
     try:
-        data = json.loads(read_user_text(path))
+        data = yaml.safe_load(read_user_text(path))
+    except yaml.YAMLError as exc:
+        typer.echo(f"Error: {path} is not valid YAML or JSON: {exc}", err=True)
+        raise typer.Exit(1) from None
+    if not isinstance(data, dict) or not all(
+        isinstance(k, str) and (v is None or isinstance(v, str)) for k, v in data.items()
+    ):
+        typer.echo(
+            "Error: the columns file must map a file header to a field, e.g. `Work Email: email`, "
+            "or to `null` to leave the column out.",
+            err=True,
+        )
+        raise typer.Exit(1)
+    return data
+
+
+def read_import_file(path: Path) -> tuple[dict, dict]:
+    text = read_user_text(path)
+    if path.suffix.lower() == ".csv":
+        return {"csv": text}, {}
+    try:
+        data = json.loads(text)
     except json.JSONDecodeError as exc:
         typer.echo(f"Error: {path} is not valid JSON: {exc}", err=True)
         raise typer.Exit(1) from None
     if isinstance(data, list):
-        return {}, data
+        return {"rows": data}, {}
     if isinstance(data, dict) and isinstance(data.get("rows"), list):
-        return data, data["rows"]
+        return {"rows": data["rows"]}, data
     typer.echo("Error: the JSON file must be a list of rows or an object with a `rows` list.", err=True)
     raise typer.Exit(1)
+
+
+def _fields_text(fields: dict | None) -> str:
+    parts = []
+    for name, change in (fields or {}).items():
+        before = " / ".join(change["before"]) if isinstance(change["before"], list) else change["before"]
+        after = " / ".join(change["after"]) if isinstance(change["after"], list) else change["after"]
+        parts.append(f"{name}: {before or '-'} -> {after or '-'}")
+    return "; ".join(parts)
+
+
+def _print_plan(body: dict, *, cap: int = 10, kind: str | None = None) -> None:
+    summary = body["summary"]
+    typer.echo(
+        f"{body['source']} (plan {body['plan_id']}, {body['mode']}, {body['status']}): "
+        f"{_people(summary['added'])} added, {_people(summary['changed'])} changed, "
+        f"{_people(summary['removed'])} removed, {_people(summary['unchanged'])} unchanged; "
+        f"{_people(summary['without_account'])} without an account yet"
+    )
+    if body["no_change"]:
+        typer.echo("  Nothing changes: the source already holds exactly this.")
+    for group in ("removed", "added", "changed"):
+        items = [c for c in body["changes"] if c["kind"] == group]
+        for item in items[:cap]:
+            detail = f" ({_fields_text(item.get('fields'))})" if group == "changed" else ""
+            typer.echo(f"  {group}: {item['email']}{detail}")
+        if kind is None and summary[group] > min(len(items), cap):
+            typer.echo(f"  … and {summary[group] - min(len(items), cap)} more {group} (use --json for the page)")
+        elif kind is not None and len(items) > cap:
+            typer.echo(f"  … and {len(items) - cap} more {group} (use --json for the page)")
+    for notice in body["notices"]:
+        typer.echo(f"  notice {notice['code']}: {notice['message']}")
+    for guard in body["guards"]:
+        typer.echo(f"  GUARD {guard['code']}: {guard['message']} Accept with --accept {guard['accept']}.")
+
+
+def _plan_import(source: str, payload: dict) -> dict:
+    resp = api_post(f"{BASE}/sources/{quote(source, safe='')}/imports", json=payload, timeout=300.0)
+    if resp.status_code != 201:
+        _fail(resp)
+    return resp.json()
+
+
+def _apply_plan(source: str, plan: dict, accept: list[str], *, as_json: bool) -> dict | None:
+    pending = [g for g in plan["guards"] if g["accept"] not in accept]
+    if pending:
+        if as_json:
+            typer.echo(json.dumps({**plan, "applied": False}, indent=2))
+        else:
+            _print_plan(plan)
+            typer.echo("Nothing was changed. Review the guards above; the plan is kept for 24 hours.")
+            codes = " ".join(f"--accept {g['accept']}" for g in pending)
+            typer.echo(f"Apply it with: agnes admin directory plan apply {plan['plan_id']} --source {source} {codes}")
+        raise typer.Exit(1)
+    resp = api_post(
+        f"{BASE}/sources/{quote(source, safe='')}/imports/{plan['plan_id']}/apply",
+        json={"accept": accept},
+        headers={"Idempotency-Key": f"cli-{plan['plan_id']}"},
+        timeout=300.0,
+    )
+    if resp.status_code != 200:
+        _fail(resp)
+    return resp.json()
+
+
+def _print_applied(body: dict) -> None:
+    result = body["summary"].get("result") or {}
+    version = f", version {result['version']}" if result.get("version") else ""
+    typer.echo(f"Applied plan {body['plan_id']} to {body['source']}{version}.")
+    if body["status"] == "applied" and not body["no_change"]:
+        typer.echo(f"Undo it with: agnes admin directory plan revert {body['plan_id']} --source {body['source']}")
+
+
+def _accept_list(accept: list[str] | None, force: bool, plan: dict) -> list[str]:
+    chosen = list(accept or [])
+    if force:
+        chosen += [g["accept"] for g in plan["guards"]]
+    return chosen
 
 
 @admin_directory_app.command("import")
@@ -102,69 +184,58 @@ def import_rows(
         "--generated-at",
         help="When the directory produced the file (ISO 8601). Default: the file's own value, else now",
     ),
-    dry_run: bool = typer.Option(
-        False, "--dry-run", help="Check the file and show who would be added and removed; nothing is written"
+    mode: str = typer.Option("replace", "--mode", help="replace, upsert or delete"),
+    columns: Path | None = typer.Option(
+        None, "--columns", exists=True, dir_okay=False, readable=True, help="YAML map from a file header to a field"
     ),
+    unit_path_separator: str | None = typer.Option(
+        None, "--unit-path-separator", help="Splits a unit_path cell into levels (default /)"
+    ),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Plan the import and show it; nothing is written"),
+    accept: list[str] | None = typer.Option(None, "--accept", help="Accept a guard by code, repeatable"),
+    force: bool = typer.Option(False, "--force", help="Accept every guard the plan lists"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ) -> None:
-    """Replace what one source knows about people with the rows in FILE.
+    """Plan an import of FILE for one source, then apply it.
 
-    FILE is JSON (a list of rows, or an object with `source`, `generated_at` and `rows`) or CSV with a header.
-    Each row needs an `email`; `name`, `unit`, `unit_path` (units from the top down, `/`-separated in CSV),
-    `manager_email` and `title` are optional. Rows without an email are skipped. Every other row is stored,
-    and the ones whose person has no account yet are listed so you know what is visible today.
-    A file with no row that has an email is refused. The answer says how many people were added, removed and
-    kept; --dry-run shows the same without writing anything.
+    FILE is JSON (a list of rows, or an object with `source`, `generated_at` and `rows`) or CSV with a header,
+    uploaded as it is and read on the server. Each row needs an `email`; `name`, `unit`, `unit_path`,
+    `manager_email` and `title` are optional, and --columns maps other header names onto them. The file speaks
+    only for the columns it has: a column present decides that field even when a cell is empty.
+    --mode replace (default) makes the file everyone the source holds; upsert adds or updates only the people
+    named; delete removes the people named from this source. The plan is printed first. Guards refuse an empty
+    file, one that removes many people, an older snapshot and rows with a bad email; accept one with --accept CODE
+    or all with --force. --dry-run stops after the plan. Revert an applied import with `plan revert`.
     """
-    meta, records = _read_file(file)
-    rows, skipped = _normalize_rows(records)
+    payload_part, meta = read_import_file(file)
     resolved_source = source or _text(meta.get("source"))
     if not resolved_source:
         typer.echo("Error: name the source with --source (for example --source hr).", err=True)
         raise typer.Exit(1)
-    resolved_generated_at = generated_at or _text(meta.get("generated_at")) or datetime.now(UTC).isoformat()
-    resp = api_put(
-        f"{BASE}/sources/{quote(resolved_source, safe='')}",
-        json={"generated_at": resolved_generated_at, "rows": rows, "dry_run": dry_run},
-        timeout=120.0,
-    )
-    if resp.status_code != 200:
-        _fail(resp)
-    body = resp.json()
-    if as_json:
-        typer.echo(json.dumps({**body, "skipped_without_email": skipped}, indent=2))
-        return
+    if mode not in ("replace", "upsert", "delete"):
+        typer.echo("Error: --mode must be replace, upsert or delete.", err=True)
+        raise typer.Exit(1)
+    payload: dict = {**payload_part, "mode": mode}
+    stamp = generated_at or _text(meta.get("generated_at"))
+    payload["generated_at"] = stamp or datetime.now(UTC).isoformat()
+    if columns is not None:
+        payload["columns"] = _read_columns(columns)
+    if unit_path_separator:
+        payload["unit_path_separator"] = unit_path_separator
+    plan = _plan_import(resolved_source, payload)
     if dry_run:
-        typer.echo(
-            f"{body['source']} (dry run, nothing written): would add {_people(body['would_add'])}, "
-            f"remove {_people(body['would_remove'])}, keep {_people(body['would_keep'])}; "
-            f"{_people(body['unmatched_count'])} without an account yet"
-        )
-        if skipped:
-            typer.echo(f"  {skipped} rows had no email and were not sent")
-        _listed("would remove", body["would_remove_emails"], body["would_remove"])
-        _listed("would add", body["would_add_emails"], body["would_add"])
-        typer.echo(f"Import for real with: agnes admin directory import {file} --source {body['source']}")
+        if as_json:
+            typer.echo(json.dumps(plan, indent=2))
+        else:
+            _print_plan(plan)
+            typer.echo(f"Import for real with: agnes admin directory import {file} --source {resolved_source}")
         return
-    typer.echo(
-        f"{body['source']}: {body['row_count']} people stored, {body['matched_count']} with an account, "
-        f"{body['unmatched_count']} without one yet"
-    )
-    typer.echo(
-        f"  {_people(body['added_count'])} added, {_people(body['removed_count'])} removed, "
-        f"{_people(body['kept_count'])} kept"
-    )
-    _listed("removed", body["removed_emails"], body["removed_count"])
-    if skipped:
-        typer.echo(f"  {skipped} rows had no email and were not sent")
-    for email in body["unmatched_emails"][:20]:
-        typer.echo(f"  no account yet: {email}")
-    if len(body["unmatched_emails"]) > 20:
-        typer.echo(f"  … and {len(body['unmatched_emails']) - 20} more (use --json for the full list)")
-    typer.echo(
-        "The Activity center groups people by unit once instance.activity_leaderboard_teams is set to "
-        "`directory` in Instance settings."
-    )
+    applied = _apply_plan(resolved_source, plan, _accept_list(accept, force, plan), as_json=as_json)
+    if as_json:
+        typer.echo(json.dumps(applied, indent=2))
+        return
+    _print_plan(plan)
+    _print_applied(applied)
 
 
 def _sync_providers() -> list[dict]:
@@ -175,8 +246,26 @@ def _sync_providers() -> list[dict]:
 
 
 @admin_directory_app.command("sources")
-def sources(as_json: bool = typer.Option(False, "--json", help="Machine-readable output")) -> None:
-    """Show every directory source, in the order it wins, with its people today."""
+def sources(
+    order: str | None = typer.Option(
+        None, "--order", help="Set the source order: imported source names, comma-separated, first wins a field first"
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """Show every directory source in source order, or set that order.
+
+    Per field, an admin edit wins, then the first imported source that speaks for the field, then directory sync.
+    --order hr,lms puts hr first and lms second; imported sources you leave out follow in their old order.
+    """
+    if order is not None:
+        names = [n.strip() for n in order.split(",") if n.strip()]
+        if not names or len(set(names)) != len(names):
+            typer.echo("Error: --order needs distinct source names, e.g. --order hr,lms.", err=True)
+            raise typer.Exit(1)
+        for position, name in enumerate(names, 1):
+            resp = api_patch(f"{BASE}/sources/{quote(name, safe='')}", json={"rank": position})
+            if resp.status_code != 200:
+                _fail(resp)
     resp = api_get(f"{BASE}/sources")
     if resp.status_code != 200:
         _fail(resp)
@@ -187,11 +276,7 @@ def sources(as_json: bool = typer.Option(False, "--json", help="Machine-readable
         return
     rows = body["sources"]
     admin = [r for r in rows if r.get("kind") == "admin"]
-    imports = sorted(
-        (r for r in rows if r.get("kind", "import") not in ("admin", "sync")),
-        key=lambda r: r["imported_at"],
-        reverse=True,
-    )
+    imports = [r for r in rows if r.get("kind", "import") not in ("admin", "sync")]
     connected = [p for p in providers if p["configured"]]
     offered = [p for p in providers if not p["configured"]]
     if not (admin or imports or connected):
@@ -205,8 +290,9 @@ def sources(as_json: bool = typer.Option(False, "--json", help="Machine-readable
         )
     for row in imports:
         position += 1
+        stale = " STALE" if row.get("stale") else ""
         typer.echo(
-            f"{position}. {row['source']}: generated {row['generated_at']}, imported {row['imported_at']}, "
+            f"{position}. {row['source']}{stale}: generated {row['generated_at']}, imported {row['imported_at']}, "
             f"{_people(row['row_count'])}, {row['matched_count']} with an account, {row['unmatched_count']} without"
         )
     for provider in connected:
@@ -219,6 +305,75 @@ def sources(as_json: bool = typer.Option(False, "--json", help="Machine-readable
         typer.echo(f"-. {provider['label']} sync ({provider['source']}): Not connected")
 
 
+_CLEARABLE = ("columns", "stale-after-hours", "mass-removal-threshold")
+
+
+@admin_directory_app.command("set-source")
+def set_source(
+    source: str = typer.Argument(..., help="Name of the imported source to change"),
+    columns: Path | None = typer.Option(
+        None,
+        "--columns",
+        exists=True,
+        dir_okay=False,
+        readable=True,
+        help="YAML or JSON file mapping file headers to fields; a header mapped to null is left out of every import",
+    ),
+    stale_after_hours: int | None = typer.Option(
+        None,
+        "--stale-after-hours",
+        min=1,
+        max=2160,
+        help="Mark the source STALE after this many hours without an import",
+    ),
+    mass_removal_threshold: int | None = typer.Option(
+        None,
+        "--mass-removal-threshold",
+        min=1,
+        max=100,
+        help="Percent of the source's people an import may remove before it is refused",
+    ),
+    clear: list[str] = typer.Option(
+        [], "--clear", help="Clear a saved setting: columns, stale-after-hours or mass-removal-threshold (repeatable)"
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """Change an imported source's column map, stale limit or mass-removal limit.
+
+    The settings apply to every later import of the source. --clear drops a saved setting, so the default applies again.
+    Move a source in the source order with `sources --order`.
+    """
+    body: dict = {}
+    if columns is not None:
+        body["columns"] = _read_columns(columns)
+    if stale_after_hours is not None:
+        body["stale_after_hours"] = stale_after_hours
+    if mass_removal_threshold is not None:
+        body["mass_removal_threshold"] = mass_removal_threshold
+    for name in clear:
+        if name not in _CLEARABLE:
+            typer.echo(f"Error: --clear takes one of {', '.join(_CLEARABLE)}.", err=True)
+            raise typer.Exit(1)
+        key = name.replace("-", "_")
+        if key in body:
+            typer.echo(f"Error: {name} is both set and cleared.", err=True)
+            raise typer.Exit(1)
+        body[key] = None
+    if not body:
+        typer.echo(
+            "Error: nothing to change; give --columns, --stale-after-hours, --mass-removal-threshold or --clear.",
+            err=True,
+        )
+        raise typer.Exit(1)
+    resp = api_patch(f"{BASE}/sources/{quote(source, safe='')}", json=body)
+    if resp.status_code != 200:
+        _fail(resp)
+    if as_json:
+        typer.echo(json.dumps(resp.json(), indent=2))
+        return
+    typer.echo(f"{source}: updated {', '.join(sorted(k.replace('_', '-') for k in body))}")
+
+
 @admin_directory_app.command("remove-source")
 def remove_source(
     source: str = typer.Argument(..., help="Name of the imported source to remove"),
@@ -228,7 +383,8 @@ def remove_source(
     """Remove an imported source and the people it holds.
 
     It has the same effect as an import that no longer lists any of them: the people leave the directory
-    unless directory sync still reports them, and fields an admin corrected leave with them. It cannot be undone.
+    unless another source, directory sync or an admin edit still holds them. Admin edits stay.
+    It is recorded as an import, so `plan revert` brings the source back.
     """
     if not yes and not typer.confirm(f"Remove the source {source!r} and every person it holds?"):
         typer.echo("Nothing removed.")
@@ -242,6 +398,7 @@ def remove_source(
         return
     typer.echo(f"{body['source']}: removed, {_people(body['removed_count'])} left the directory")
     _listed("removed", body["removed_emails"], body["removed_count"])
+    typer.echo(f"Undo it with: agnes admin directory plan revert {body['plan_id']} --source {body['source']}")
 
 
 def _who(ref: dict | None) -> str:
@@ -356,6 +513,333 @@ def orphans(as_json: bool = typer.Option(False, "--json", help="Machine-readable
                 f"agnes admin agents transfer {agent['id']} --to {person['email']}"
             )
     _source()
+
+
+def _edit_text(edit: dict) -> str:
+    value = edit["value"]
+    if edit["field"] == "unit" and isinstance(value, dict):
+        value = " / ".join(
+            value.get("unit_path") or [value.get("unit")] if (value.get("unit_path") or value.get("unit")) else []
+        )
+    shown = "empty" if value in (None, "", []) else value
+    reason = f" ({edit['reason']})" if edit.get("reason") else ""
+    return f"{edit['field']} = {shown}{reason}"
+
+
+def _print_person(body: dict) -> None:
+    record = body.get("record")
+    state = "hidden" if body["hidden"] else "visible"
+    typer.echo(f"{body['email']} ({state}, person {body['person_id']})")
+    if record:
+        path = " / ".join(
+            record.get("unit_path") or [record["unit"]] if (record.get("unit_path") or record.get("unit")) else []
+        )
+        filled = record.get("filled_from") or {}
+
+        def shown(field: str, value: str) -> str:
+            return f"{value} ({filled.get(field) or record['source']})" if value != "-" else value
+
+        typer.echo(
+            f"  unit {shown('unit', path or '-')}, manager {shown('manager_email', record.get('manager_email') or '-')}, "
+            f"title {shown('title', record.get('title') or '-')}, name {shown('name', record.get('name') or '-')}"
+        )
+    for edit in body["edits"]:
+        typer.echo(f"  admin edit: {_edit_text(edit)}")
+
+
+person_app = typer.Typer(help="Set or release admin edits of one person.")
+
+
+@person_app.command("set")
+def person_set(
+    email: str = typer.Argument(..., help="The person's email (or directory person id)"),
+    title: str | None = typer.Option(None, "--title", help="Job title; an empty value says there is none"),
+    unit: str | None = typer.Option(None, "--unit", help="The person's unit; an empty value says there is none"),
+    unit_path: str | None = typer.Option(
+        None, "--unit-path", help="Units from the top down, /-separated, e.g. Sales/EMEA/Retail"
+    ),
+    manager: str | None = typer.Option(None, "--manager", help="Manager's email; an empty value says there is none"),
+    name: str | None = typer.Option(None, "--name", help="The person's name"),
+    hidden: bool | None = typer.Option(
+        None, "--hidden/--visible", help="Remove the person from the directory, or show them again"
+    ),
+    reason: str | None = typer.Option(None, "--reason", help="Why, up to 500 characters; stored with each edit"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """Set fields of one person as admin edits.
+
+    An admin edit wins over every source and every sync, and survives each import until it is released with
+    `agnes admin directory person release`. Only the options you pass are set; an empty value such as
+    `--title ""` is an edit that says the field is empty.
+    """
+    body: dict = {}
+    if title is not None:
+        body["title"] = _text(title)
+    if name is not None:
+        body["name"] = _text(name)
+    if manager is not None:
+        body["manager_email"] = _text(manager)
+    if unit is not None:
+        body["unit"] = _text(unit)
+    if unit_path is not None:
+        body["unit_path"] = _path(unit_path)
+    if hidden is not None:
+        body["hidden"] = hidden
+    if reason is not None:
+        body["reason"] = _text(reason)
+    if not {k for k in body if k != "reason"}:
+        typer.echo(
+            "Error: nothing to set; pass at least one of --title, --unit, --unit-path, --manager, --name, --hidden.",
+            err=True,
+        )
+        raise typer.Exit(1)
+    resp = api_patch(f"{BASE}/people/{quote(email, safe='')}", json=body)
+    if resp.status_code != 200:
+        _fail(resp)
+    result = resp.json()
+    if as_json:
+        typer.echo(json.dumps(result, indent=2))
+        return
+    _print_person(result)
+
+
+_RELEASE_FIELDS = {
+    "unit": "unit",
+    "manager": "manager_email",
+    "manager_email": "manager_email",
+    "title": "title",
+    "name": "name",
+    "hidden": "hidden",
+}
+
+
+@person_app.command("release")
+def person_release(
+    email: str = typer.Argument(..., help="The person's email (or directory person id)"),
+    field: str = typer.Argument(..., help="unit, manager, title, name or hidden"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """Release one admin edit so the field follows the sources again."""
+    wanted = _RELEASE_FIELDS.get(field.strip().lower())
+    if wanted is None:
+        typer.echo("Error: FIELD must be one of unit, manager, title, name, hidden.", err=True)
+        raise typer.Exit(1)
+    resp = api_delete(f"{BASE}/people/{quote(email, safe='')}/edits/{wanted}")
+    if resp.status_code != 200:
+        _fail(resp)
+    result = resp.json()
+    if as_json:
+        typer.echo(json.dumps(result, indent=2))
+        return
+    typer.echo(f"Released the {field} edit of {result['email']}.")
+    _print_person(result)
+
+
+@person_app.command("remove")
+def person_remove(
+    email: str = typer.Argument(..., help="The person's email"),
+    source: str = typer.Option(..., "--source", help="The source to remove the person from"),
+    accept: list[str] | None = typer.Option(None, "--accept", help="Accept a guard by code, repeatable"),
+    force: bool = typer.Option(False, "--force", help="Accept every guard the plan lists"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """Remove one person from one source, as a delete-mode import of one row.
+
+    Only this source forgets the person; other sources and admin edits keep theirs. Revert it with `plan revert`.
+    """
+    plan = _plan_import(source, {"mode": "delete", "rows": [{"email": email}]})
+    applied = _apply_plan(source, plan, _accept_list(accept, force, plan), as_json=as_json)
+    if as_json:
+        typer.echo(json.dumps(applied, indent=2))
+        return
+    _print_plan(plan)
+    _print_applied(applied)
+
+
+admin_directory_app.add_typer(person_app, name="person")
+
+
+@admin_directory_app.command("differences")
+def differences(
+    limit: int = typer.Option(100, "--limit", min=1, max=200, help="How many to show, at most 200"),
+    cursor: str | None = typer.Option(None, "--cursor", help="next_cursor of the previous page"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """List admin edits whose value differs from what the sources give.
+
+    Admin edits and the imported sources live only on the server, so there is no local copy to choose;
+    the output ends with `source: server`.
+    """
+    params: dict = {"limit": limit}
+    if cursor:
+        params["cursor"] = cursor
+    resp = api_get(f"{BASE}/differences", params=params)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    if not body["data"]:
+        typer.echo("No admin edit differs from the sources.")
+        typer.echo("source: server")
+        return
+    for item in body["data"]:
+        admin_value = " / ".join(item["admin_value"]) if isinstance(item["admin_value"], list) else item["admin_value"]
+        source_value = item["source_value"]
+        if isinstance(source_value, list):
+            source_value = " / ".join(source_value)
+        source = f" ({item['source']})" if item.get("source") else ""
+        typer.echo(
+            f"{item['email']}: {item['field']} is {admin_value or 'empty'} by admin edit, "
+            f"the sources give {source_value or 'nothing'}{source}"
+        )
+    if body["has_more"]:
+        typer.echo(f"More: add --cursor {body['next_cursor']}")
+    typer.echo("Release one with: agnes admin directory person release EMAIL FIELD")
+    typer.echo("source: server")
+
+
+plan_app = typer.Typer(help="Show, apply or revert an import plan.")
+
+_PLAN_KINDS = ("added", "changed", "removed", "without_account")
+
+
+def _kind_rejected(resp) -> bool:
+    try:
+        detail = resp.json().get("detail")
+    except (ValueError, AttributeError):
+        return False
+    return isinstance(detail, list) and any(
+        "kind" in (item.get("loc") or []) for item in detail if isinstance(item, dict)
+    )
+
+
+def _plan_path(source: str, plan_id: str, suffix: str = "") -> str:
+    return f"{BASE}/sources/{quote(source, safe='')}/imports/{quote(plan_id, safe='')}{suffix}"
+
+
+@plan_app.command("show")
+def plan_show(
+    plan_id: str = typer.Argument(..., help="The plan's id"),
+    source: str = typer.Option(..., "--source", help="The source the plan belongs to"),
+    kind: str | None = typer.Option(
+        None, "--kind", help="Only added, changed, removed or without_account (added or changed, no account) people"
+    ),
+    limit: int = typer.Option(100, "--limit", min=1, max=500, help="How many changes to fetch"),
+    cursor: str | None = typer.Option(None, "--cursor", help="changes_cursor of the previous page"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """Show one import plan or applied import with its changes."""
+    params: dict = {"limit": limit}
+    if kind:
+        if kind not in _PLAN_KINDS:
+            typer.echo(f"Error: --kind must be one of {', '.join(_PLAN_KINDS)}; got {kind!r}.", err=True)
+            raise typer.Exit(1)
+        params["kind"] = kind
+    if cursor:
+        params["cursor"] = cursor
+    resp = api_get(_plan_path(source, plan_id), params=params)
+    if resp.status_code == 422 and kind and _kind_rejected(resp):
+        typer.echo(f"Error: --kind must be one of {', '.join(_PLAN_KINDS)}; got {kind!r}.", err=True)
+        raise typer.Exit(1)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    _print_plan(body, cap=limit, kind=kind)
+    if body["has_more_changes"]:
+        typer.echo(f"More changes: add --cursor {body['changes_cursor']}")
+
+
+@plan_app.command("apply")
+def plan_apply(
+    plan_id: str = typer.Argument(..., help="The plan's id"),
+    source: str = typer.Option(..., "--source", help="The source the plan belongs to"),
+    accept: list[str] | None = typer.Option(None, "--accept", help="Accept a guard by code, repeatable"),
+    force: bool = typer.Option(False, "--force", help="Accept every guard the plan lists"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """Apply an import plan that is waiting.
+
+    A plan comes from `import --dry-run`, from an import a guard refused, or from `plan revert`.
+    """
+    resp = api_get(_plan_path(source, plan_id), params={"limit": 1})
+    if resp.status_code != 200:
+        _fail(resp)
+    plan = resp.json()
+    applied = _apply_plan(source, plan, _accept_list(accept, force, plan), as_json=as_json)
+    if as_json:
+        typer.echo(json.dumps(applied, indent=2))
+        return
+    _print_applied(applied)
+
+
+@plan_app.command("revert")
+def plan_revert(
+    plan_id: str = typer.Argument(..., help="The applied import to undo"),
+    source: str = typer.Option(..., "--source", help="The source the import belongs to"),
+    apply_now: bool = typer.Option(False, "--apply", help="Apply the revert plan at once"),
+    accept: list[str] | None = typer.Option(None, "--accept", help="Accept a guard by code, repeatable"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """Plan the undo of an applied import: the source goes back to what it held before."""
+    resp = api_post(_plan_path(source, plan_id, "/revert"))
+    if resp.status_code != 201:
+        _fail(resp)
+    plan = resp.json()
+    if apply_now:
+        applied = _apply_plan(source, plan, list(accept or []), as_json=as_json)
+        if as_json:
+            typer.echo(json.dumps(applied, indent=2))
+            return
+        _print_plan(plan)
+        _print_applied(applied)
+        return
+    if as_json:
+        typer.echo(json.dumps(plan, indent=2))
+        return
+    _print_plan(plan)
+    typer.echo(f"Apply it with: agnes admin directory plan apply {plan['plan_id']} --source {source}")
+
+
+admin_directory_app.add_typer(plan_app, name="plan")
+
+
+@admin_directory_app.command("history")
+def history(
+    source: str = typer.Argument(..., help="The imported source"),
+    limit: int = typer.Option(20, "--limit", min=1, max=50, help="How many imports to show"),
+    cursor: str | None = typer.Option(None, "--cursor", help="next_cursor of the previous page"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """List a source's imports, newest first, with their status and channel."""
+    params: dict = {"limit": limit}
+    if cursor:
+        params["cursor"] = cursor
+    resp = api_get(f"{BASE}/sources/{quote(source, safe='')}/imports", params=params)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    if not body["data"]:
+        typer.echo(f"No imports of {source} yet.")
+        return
+    for item in body["data"]:
+        s = item["summary"]
+        undo = ", reverts another import" if item.get("reverts") else ""
+        if item.get("superseded_by"):
+            undo += f", discarded by the revert {item['superseded_by']}"
+        typer.echo(
+            f"{item['plan_id']} {item['created_at']} [{item['status']}] {item['mode']} via {item['channel']}{undo}: "
+            f"+{s['added']} ~{s['changed']} -{s['removed']}"
+        )
+    if body["has_more"]:
+        typer.echo(f"More: add --cursor {body['next_cursor']}")
 
 
 admin_directory_app.add_typer(admin_directory_sync_app, name="sync")

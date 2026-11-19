@@ -1,3 +1,4 @@
+import { Badge } from '@keboola/design'
 import { AppLink, ResourceName, StatusMark, Timestamp, type Column } from '../../patterns'
 import { pluralize } from '../../patterns/pluralize'
 import type { DirectorySource } from './api'
@@ -17,6 +18,8 @@ export interface SourceRow {
   removable?: boolean
   people?: number
   renamedFrom?: string
+  stale?: boolean
+  history?: boolean
 }
 
 function adminRow(source: DirectorySource): Omit<SourceRow, 'precedence'> {
@@ -40,6 +43,8 @@ function importRow(source: DirectorySource): Omit<SourceRow, 'precedence'> {
     removable: true,
     people: source.row_count,
     renamedFrom: source.renamed_from ?? undefined,
+    stale: source.stale,
+    history: true,
   }
 }
 
@@ -84,7 +89,10 @@ export function directorySourceRows(
   const admin = sources.filter((source) => source.kind === 'admin').map(adminRow)
   const imports = sources
     .filter((source) => source.kind !== 'admin' && source.kind !== 'sync')
-    .sort((a, b) => b.imported_at.localeCompare(a.imported_at))
+    .sort(
+      (a, b) =>
+        (a.rank ?? Infinity) - (b.rank ?? Infinity) || b.imported_at.localeCompare(a.imported_at),
+    )
     .map(importRow)
   const providers = sync?.providers ?? []
   const synced = providers.filter((row) => row.configured).map(syncRow)
@@ -130,6 +138,14 @@ function Updated({ row }: { row: SourceRow }) {
   return (
     <>
       {row.updated ? <Timestamp value={row.updated} /> : row.never ? "Hasn't run yet" : null}
+      {row.stale && (
+        <>
+          {' · '}
+          <Badge variant="pill" color="amber-inverse">
+            Stale
+          </Badge>
+        </>
+      )}
       {row.problem && (
         <>
           {' · '}
@@ -157,7 +173,7 @@ function Knows({ row, unmatchedHref }: { row: SourceRow; unmatchedHref?: string 
 }
 
 const SOURCES_META =
-  'A source that names a person replaces all their fields; admin edits always win'
+  'Per field, an admin edit wins, then the first source in this order that speaks for the field'
 
 export const sourcesMeta = (peopleOn: boolean) =>
   peopleOn ? `${SOURCES_META}; a Job Description is always the person’s own.` : `${SOURCES_META}.`

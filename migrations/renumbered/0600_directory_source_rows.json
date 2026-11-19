@@ -1,0 +1,11 @@
+{
+  "apply": [
+    "0600_business_owner_routing",
+    "0601_artifact_reader_drafts",
+    "0602_artifact_response_receipts",
+    "0603_users_admin_reset_token",
+    "0604_session_sensitivity_answers",
+    "0605_artifact_link_words"
+  ],
+  "stamp": "0606_directory_source_rows"
+}
