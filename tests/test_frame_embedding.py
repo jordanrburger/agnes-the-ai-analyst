@@ -146,6 +146,10 @@ def _probe_app() -> FastAPI:
     def own_csp():
         return HTMLResponse("<p>own</p>", headers={"content-security-policy": "frame-ancestors 'none'"})
 
+    @app.get("/app-own-xfo", response_class=HTMLResponse)
+    def app_own_xfo():
+        return HTMLResponse("<p>own</p>", headers={"x-frame-options": "SAMEORIGIN"})
+
     app.add_middleware(SecurityHeadersMiddleware)
     return app
 
@@ -244,3 +248,46 @@ def test_a_missing_page_in_the_pane_is_framed_and_refused(seeded_app):
     assert response.headers["content-security-policy"] == SELF_CSP
     assert 'data-embedded="pane"' in response.text
     assert refused_with(client, "/marketplace/flea/does-not-exist", headers=auth) == 404
+
+
+@pytest.fixture
+def subdomain_probe(monkeypatch):
+    monkeypatch.setattr(
+        "app.instance_config.get_data_apps_config",
+        lambda: {"enabled": True, "subdomain_base": "apps.agnes.example.com"},
+    )
+    monkeypatch.setattr("app.instance_config.get_public_url", lambda: "https://agnes.example.com/")
+    return TestClient(_probe_app())
+
+
+APP_HOST = {"host": "demo.apps.agnes.example.com"}
+
+
+def test_app_subdomain_host_is_frameable_by_the_main_origin_only(subdomain_probe):
+    response = subdomain_probe.get("/admin/users", headers=APP_HOST)
+    assert response.headers["content-security-policy"] == (
+        "frame-ancestors https://agnes.example.com; object-src 'none'; base-uri 'self'"
+    )
+    assert "x-frame-options" not in response.headers
+
+
+def test_app_subdomain_host_keeps_the_apps_own_framing_headers(subdomain_probe):
+    own_csp = subdomain_probe.get("/own-csp", headers=APP_HOST)
+    assert own_csp.headers["content-security-policy"] == "frame-ancestors 'none'"
+    assert "x-frame-options" not in own_csp.headers
+    own_xfo = subdomain_probe.get("/app-own-xfo", headers=APP_HOST)
+    assert own_xfo.headers["x-frame-options"] == "SAMEORIGIN"
+    assert "content-security-policy" not in own_xfo.headers
+
+
+def test_app_subdomain_host_denies_framing_when_the_public_url_is_unknown(subdomain_probe, monkeypatch):
+    monkeypatch.setattr("app.instance_config.get_public_url", lambda: "")
+    response = subdomain_probe.get("/admin/users", headers=APP_HOST)
+    assert response.headers["content-security-policy"] == DENY_CSP
+    assert response.headers["x-frame-options"] == "DENY"
+
+
+def test_main_origin_request_keeps_the_denying_headers(subdomain_probe):
+    response = subdomain_probe.get("/admin/users", headers={"host": "agnes.example.com"})
+    assert response.headers["content-security-policy"] == DENY_CSP
+    assert response.headers["x-frame-options"] == "DENY"

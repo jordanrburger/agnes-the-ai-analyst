@@ -56,12 +56,33 @@ _HSTS = "max-age=31536000; includeSubDomains"
 # this middleware imports nothing from a feature package).
 _FRAME_ALLOWLIST_SENTINEL = "x-agnes-frame-allowlist"
 
-# Proxied Data App content is served at `/apps/<slug>/...` (three+ path
-# segments), including subdomain requests which DataAppSubdomainMiddleware
-# rewrites to that shape before routing. The `/apps` dashboard list and the
-# `/apps/<slug>` detail/redirect (two segments) are Agnes-owned and DO get the
-# framing headers.
 _DATA_APP_PROXY_PATH_RE = re.compile(r"^/apps/[^/]+/")
+
+
+def _main_origin() -> str:
+    from urllib.parse import urlsplit
+
+    from app.instance_config import get_public_url
+
+    try:
+        parts = urlsplit(get_public_url())
+        netloc = parts.netloc
+    except ValueError:
+        return ""
+    if parts.scheme not in ("http", "https") or not netloc or "@" in netloc:
+        return ""
+    return f"{parts.scheme}://{netloc}"
+
+
+def _app_subdomain_framing_origin(scope) -> str:
+    host = dict(scope.get("headers") or {}).get(b"host", b"").decode("latin-1").strip()
+    if not host:
+        return ""
+    from app.auth._common import _is_own_data_app_origin
+
+    if not _is_own_data_app_origin(f"https://{host}/"):
+        return ""
+    return _main_origin()
 
 
 class SecurityHeadersMiddleware:
@@ -94,10 +115,13 @@ class SecurityHeadersMiddleware:
                 frame_allowlisted = _FRAME_ALLOWLIST_SENTINEL in headers
                 if frame_allowlisted:
                     del headers[_FRAME_ALLOWLIST_SENTINEL]
-                # scope["path"] is read at response time, so it reflects any
-                # in-place rewrite done by DataAppSubdomainMiddleware on the way
-                # in — subdomain-routed apps are matched here too.
-                if not _DATA_APP_PROXY_PATH_RE.match(scope.get("path", "")):
+                framing_origin = _app_subdomain_framing_origin(scope)
+                if framing_origin:
+                    if "content-security-policy" not in headers and "x-frame-options" not in headers:
+                        headers["content-security-policy"] = _CSP.replace(
+                            "frame-ancestors 'none'", f"frame-ancestors {framing_origin}"
+                        )
+                elif not _DATA_APP_PROXY_PATH_RE.match(scope.get("path", "")):
                     if embedded_page(scope) is not None and "content-security-policy" not in headers:
                         headers["content-security-policy"] = _EMBEDDED_CSP
                         frame_allowlisted = True
