@@ -594,7 +594,18 @@ def _request(
         raise _translate_transport_error(exc, context=f"{method} {path}", timeout_s=timeout) from exc
     if maintenance.is_maintenance_response(resp):
         raise AgnesMaintenanceError(method, resp)
-    return resp
+    return _wait_for_held_change(path, resp)
+
+
+def _wait_for_held_change(path: str, resp: httpx.Response) -> httpx.Response:
+    from cli import admin_change_wait
+
+    if admin_change_wait.is_wait_path(path):
+        return resp
+    request_id = admin_change_wait.pending_request_id(resp)
+    if request_id is None:
+        return resp
+    return admin_change_wait.wait_for(request_id, expires_at=admin_change_wait.held_expiry(resp)) or resp
 
 
 def api_get(

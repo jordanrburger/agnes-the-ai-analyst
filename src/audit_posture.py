@@ -3458,6 +3458,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "monitoring_snooze": "monitoring.finding_snoozed",
     "monitoring_delivered": "monitoring.findings_delivered",
     "server_info": "exempt:health",  # primary call is GET /api/health
+    "admin_change_wait": "chat.admin_change.read",
     "catalog": "catalog.list",
     "collections_list": "exempt:ui_support",
     "collection_get": "exempt:ui_support",
