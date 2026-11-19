@@ -944,24 +944,6 @@ def test_search_applies_a_statement_timeout(pg_env, repo):
     assert any("SET LOCAL statement_timeout" in s for s in statements)
 
 
-@pytest.mark.parametrize(
-    "probe_sql, expected", [("SELECT pg_sleep(2)::text AS v", "fallback"), ("SELECT 'probe' AS v", "probe")]
-)
-def test_a_plan_probe_keeps_the_read_statement_bound(pg_env, repo, probe_sql, expected):
-    import sqlalchemy as sa
-    from src.repositories.graph_pg import _STATEMENT_TIMEOUT_MS
-    from src.sharepoint_access.scope import EdgePlan, Sql, first_plan_rows
-
-    with repo._engine.begin() as conn:
-        conn.execute(sa.text(f"SET LOCAL statement_timeout = {_STATEMENT_TIMEOUT_MS}"))
-        rows = first_plan_rows(
-            conn, [EdgePlan(Sql(probe_sql), probe_ms=50), EdgePlan(Sql("SELECT 'fallback' AS v"))], {}
-        )
-        bound = conn.execute(sa.text("SELECT setting FROM pg_settings WHERE name = 'statement_timeout'")).scalar()
-    assert [r["v"] for r in rows] == [expected]
-    assert int(bound) == _STATEMENT_TIMEOUT_MS
-
-
 # ---------------------------------------------------------------------------
 # Bounded candidate selection for `q` (live finding, 2026-09): on a graph of
 # ~830k facts the planner had no selectivity estimate for the ILIKE-driven

@@ -66,7 +66,7 @@ from src.sharepoint_access import acl_facets, attr_projection, fact_counts, grap
 from src.sharepoint_access.scope import (
     ReadScope,
     Sql,
-    edge_page_rows,
+    edge_page,
     edges_at_nodes,
     merge_params,
     prepares_source_anchors,
@@ -3115,7 +3115,7 @@ class GraphPgRepository:
         hop follows a relationship in whichever direction it is stored.
         Returns ``(rows, truncated)`` with ``limit + 1`` fetched so the
         truncation flag is the caller's own shortfall (S6)."""
-        rows = edge_page_rows(
+        page = edge_page(
             scope,
             edge_type,
             edges_at_nodes(edge_type, src_ids, dst_ids, anchor_ids),
@@ -3124,8 +3124,8 @@ class GraphPgRepository:
             src_type,
             dst_type,
             conn,
-            limit + 1,
         )
+        rows = conn.execute(sa.text(page.text), {**page.params, "limit_plus_one": limit + 1}).mappings().all()
         return rows[:limit], len(rows) > limit
 
     def aggregate(self, scope: ReadScope, spec: graph_aggregate.AggregateSpec) -> Dict[str, Any]:

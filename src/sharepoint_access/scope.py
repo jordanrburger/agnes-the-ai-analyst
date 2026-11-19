@@ -4,7 +4,6 @@ import dataclasses
 import functools
 import inspect
 import logging
-import time
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
 from functools import cached_property
@@ -13,7 +12,6 @@ from typing import Any, ClassVar
 import sqlalchemy as sa
 
 from app.auth.human_caller import HumanCaller, resolve_human_caller
-from src.db_pg import exceeded_statement_bound
 from src.sharepoint_access import read_model
 from src.sharepoint_access.predicate import (
     NO_SETS,
@@ -37,8 +35,6 @@ from src.source_anchors import (
 logger = logging.getLogger(__name__)
 
 MAX_FILE_ID_ARRAY = 100_000
-EDGE_WALK_PROBE_MS = 2_000
-WIDE_READER_SHARE = 0.5
 SUPERSET_MAX_CLAIMS = 50_000
 FOLDER_COUNT_KEYS = ("files_seen", "files_indexed", "files_unchanged", "files_failed", "files_removed")
 SEARCH_WORK_MEM = "16MB"
@@ -55,10 +51,6 @@ _LACKS_EDGE_COLLECTION = sa.text(
     f" WHERE edges_count > 0 AND NOT (corpus_id = ANY(:rs_readable)) AND {not_anchor_sql('corpus_id')})"
 )
 
-_READABLE_EDGE_SHARE = sa.text(
-    "SELECT CAST(SUM(CASE WHEN corpus_id = ANY(:rs_readable) THEN edges_count ELSE 0 END) AS FLOAT)"
-    f" / NULLIF(SUM(edges_count), 0) FROM graph_collection_stats WHERE {not_anchor_sql('corpus_id')}"
-)
 _READABLE_CLAIMS = sa.text(
     "SELECT CASE WHEN EXISTS (SELECT 1 FROM graph_collection_stats) THEN"
     " COALESCE(SUM(claims_count) FILTER (WHERE corpus_id = ANY(:rs_readable)), 0) END FROM graph_collection_stats"
@@ -188,16 +180,7 @@ def gated_edges_select(src_type: str | None, dst_type: str | None, *, type_bind:
     )
 
 
-@dataclass(frozen=True)
-class EdgePlan:
-    sql: Sql
-    probe_ms: int | None = None
-
-
-_STATEMENT_TIMEOUT_SETTING = sa.text("SELECT setting FROM pg_settings WHERE name = 'statement_timeout'")
-
-
-def edge_page_rows(
+def edge_page(
     scope: ReadScope,
     edge_type: str,
     node_pin: Sql | None,
@@ -206,73 +189,11 @@ def edge_page_rows(
     src_type: str | None,
     dst_type: str | None,
     conn: Any,
-    limit_plus_one: int,
-) -> list[Any]:
-    plans = _edge_plans(scope, edge_type, node_pin, gate, endpoint_visible, src_type, dst_type, conn)
-    return first_plan_rows(conn, plans, {"limit_plus_one": limit_plus_one})
-
-
-def first_plan_rows(conn: Any, plans: list[EdgePlan], extra: dict[str, Any]) -> list[Any]:
-    bound_ms = int(conn.execute(_STATEMENT_TIMEOUT_SETTING).scalar())
-    started = time.monotonic()
-    for plan in plans[:-1]:
-        if not plan.probe_ms:
-            continue
-        savepoint = conn.begin_nested()
-        try:
-            conn.execute(sa.text(f"SET LOCAL statement_timeout = {plan.probe_ms}"))
-            rows = list(conn.execute(sa.text(plan.sql.text), {**plan.sql.params, **extra}).mappings().all())
-        except sa.exc.DBAPIError as exc:
-            savepoint.rollback()
-            if exceeded_statement_bound(exc):
-                logger.debug("graph read: first plan exceeded its %s ms probe, running the next", plan.probe_ms)
-                continue
-            raise
-        savepoint.rollback()
-        logger.debug("graph read: first plan finished within its %s ms probe", plan.probe_ms)
-        return rows
-    last = plans[-1]
-    if len(plans) == 1 or not bound_ms:
-        return list(conn.execute(sa.text(last.sql.text), {**last.sql.params, **extra}).mappings().all())
-    remaining_ms = max(bound_ms - int((time.monotonic() - started) * 1000), 1)
-    conn.execute(sa.text(f"SET LOCAL statement_timeout = {remaining_ms}"))
-    rows = list(conn.execute(sa.text(last.sql.text), {**last.sql.params, **extra}).mappings().all())
-    conn.execute(sa.text(f"SET LOCAL statement_timeout = {bound_ms}"))
-    return rows
-
-
-def _edge_plans(
-    scope: ReadScope,
-    edge_type: str,
-    node_pin: Sql | None,
-    gate: Callable[[Sql | None], Sql],
-    endpoint_visible: Callable[[str], Sql],
-    src_type: str | None,
-    dst_type: str | None,
-    conn: Any,
-) -> list[EdgePlan]:
-    walk = _walk_edge_page(edge_type, node_pin, gate, endpoint_visible, src_type, dst_type)
+) -> Sql:
     if node_pin is None and _type_first_plan(scope, conn, edge_type, src_type, dst_type):
         typed = _endpoint_types_match_nothing(conn, edge_type, src_type, dst_type)
         page = _type_first_edge_page(scope, edge_type, gate, endpoint_visible, src_type, dst_type, typed=typed)
-        first = EdgePlan(Sql(page.text, {**page.params, "edge_type": edge_type}))
-        if scope.sp_active:
-            return [first]
-        share = scope.readable_edge_share(conn)
-        if share is not None and share < WIDE_READER_SHARE:
-            return [first]
-        return [EdgePlan(walk, EDGE_WALK_PROBE_MS), first]
-    return [EdgePlan(walk)]
-
-
-def _walk_edge_page(
-    edge_type: str,
-    node_pin: Sql | None,
-    gate: Callable[[Sql | None], Sql],
-    endpoint_visible: Callable[[str], Sql],
-    src_type: str | None,
-    dst_type: str | None,
-) -> Sql:
+        return Sql(page.text, {**page.params, "edge_type": edge_type})
     visible = gate(node_pin)
     src_ok, dst_ok = endpoint_visible("e.src"), endpoint_visible("e.dst")
     clauses = ["e.type = :edge_type"]
@@ -1185,13 +1106,6 @@ class ReadScope:
             f"AND ({revealed} OR {has_vis}))",
             dict(vis.params),
         )
-
-    def readable_edge_share(self, conn: Any) -> float | None:
-        readable = self.accessible_collection_ids
-        if readable is None:
-            return None
-        share = conn.execute(_READABLE_EDGE_SHARE, {"rs_readable": sorted(readable)}).scalar()
-        return None if share is None else float(share)
 
     def readable_claims_estimate(self) -> float | None:
         readable = self.accessible_collection_ids
