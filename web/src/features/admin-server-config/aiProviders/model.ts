@@ -318,6 +318,14 @@ export function refusalOf(err: unknown, fallback: string): Refusal {
   return { text: fallback }
 }
 
+export function formatsText(formats: readonly string[]): string {
+  if (!formats.length) return ''
+  const names = formats.map((f) => (f === 'anthropic' ? 'Anthropic' : 'OpenAI'))
+  return names.length > 1
+    ? `, speaks the ${names.join(' and ')} formats`
+    : `, speaks the ${names[0]} format`
+}
+
 export function usesText(uses: ProviderUse[], limit = 3): string {
   if (!uses.length) return 'Nothing uses it yet.'
   const shown = uses.slice(0, limit).map((u) => u.label)

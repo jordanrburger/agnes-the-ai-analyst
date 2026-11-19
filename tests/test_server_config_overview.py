@@ -86,7 +86,7 @@ def test_ai_key_missing(seeded_app, quiet, monkeypatch):
     monkeypatch.setattr("app.instance_config.get_guardrails_llm_provider_ready", lambda: False)
     body = _overview(seeded_app)
     assert _attention(body)["ai_key_missing"]["severity"] == "bad"
-    assert body["areas"]["ai"] == {"status": "bad", "summary": "AI key missing"}
+    assert body["areas"]["ai"] == {"status": "bad", "summary": "Agnes's own work has no AI key. Chat is off"}
     steps = {s["id"]: s for s in body["setup"]}
     assert steps["ai_key"]["done"] is False
 

@@ -350,7 +350,11 @@ def test_chat_follows_the_main_provider_only_behind_its_switch_and_on_claude(see
         detail = resp.json().get("detail") if resp.status_code != 200 else {}
         return resp.status_code, detail.get("error", ""), detail.get("field", "")
 
-    assert refused({"chat": main}) == (422, "chat_main_provider_switch_off", "chat.llm.provider")
+    assert refused({"chat": main, "features": {"ai_settings_redesign": False}}) == (
+        422,
+        "chat_main_provider_switch_off",
+        "chat.llm.provider",
+    )
     assert refused(
         {"chat": main, "ai": {"provider": "openai_compat", "base_url": "https://gw.example.com/v1"}, **switch_on}
     )[:2] == (

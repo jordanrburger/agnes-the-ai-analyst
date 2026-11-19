@@ -33,6 +33,7 @@ import {
   ROUTING_SWITCH,
   speaksAnthropic,
   usedByChat,
+  formatsText,
   usesText,
   withoutProvider,
   type ChatMain,
@@ -351,7 +352,7 @@ export function AiProviderList({
                 overrides={(p) => {
                   const row = byName.get(p.name)
                   return {
-                    about: `${row?.kind_label ?? p.kind}. ${usesText(row?.uses ?? [])}`,
+                    about: `${row?.kind_label ?? p.kind}${formatsText(row?.formats ?? [])}. ${usesText(row?.uses ?? [])}`,
                     facts: [
                       { label: 'Models', value: p.models.join(', ') },
                       { label: 'Used by', value: <UsedBy uses={row?.uses ?? []} /> },
