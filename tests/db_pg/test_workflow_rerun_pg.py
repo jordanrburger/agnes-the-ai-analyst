@@ -161,6 +161,37 @@ def test_the_replies_to_an_email_a_rerun_took_over_stay_readable(svc):
     assert (record.message_id, record.reply_address) == (MESSAGE_ID, SEND_RECORD["reply_address"])
 
 
+def test_retention_keeps_the_first_run_of_a_rerun_chain_while_a_later_rerun_exists(svc, pg_engine, monkeypatch):
+    from src.repositories import workflow_retention_pg, workflow_retention_repo, workflow_runs_repo
+
+    _, activation = _save(svc, FORKED)
+    first = _root(activation)
+    assert _drive(first, Scripted(steps={"draft": [StepFailed("model down")]})).state == "failed"
+    second = _rerun(first)["id"]
+    assert _drive(second, Scripted(steps={"draft": [StepFailed("still down")]})).state == "failed"
+    third = _rerun(second)["id"]
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE workflow_runs SET finished_at = now() - interval '40 days' "
+                "WHERE root_run_id = ANY(CAST(:ids AS VARCHAR[]))"
+            ),
+            {"ids": [first, second]},
+        )
+        conn.execute(sa.text("UPDATE workflow_watch_items SET handled_at = now()"))
+    monkeypatch.setattr(workflow_retention_pg, "KEEP_NEWEST_PER_WORKFLOW", 1)
+    pruned = workflow_retention_repo().prune_finished_runs(
+        all_before=datetime.now(UTC) - timedelta(days=30),
+        instance_before=None,
+        instance_owner_id=None,
+        audit_before=None,
+    )
+    assert pruned == 0
+    runs = workflow_runs_repo()
+    assert runs.get(first) is not None
+    assert (runs.get(second)["rerun_of_run_id"], runs.get(third)["rerun_of_run_id"]) == (first, second)
+
+
 def test_a_rerun_waits_for_what_is_in_flight_and_tells_the_owner_about_a_deputy(svc, pg_engine):
     from src.repositories import workflow_authority_repo
     from src.workflows import operators
