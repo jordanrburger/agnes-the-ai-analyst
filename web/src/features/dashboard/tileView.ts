@@ -2,7 +2,8 @@ import type { components } from '../../api/schema'
 import type { MetricChange, MetricStatus, MetricTileState } from '../../patterns/MetricTile'
 import { pluralize } from '../../patterns/pluralize'
 import { formatMoney, formatNumber, formatPercent } from '../../patterns/numberFormat'
-import type { TileFigureData, TileShape } from '../../patterns/TileFigure'
+import { periodLabel, type TileFigureData, type TileShape } from '../../patterns/TileFigure'
+import { rangeOf } from '../../patterns/RangeChart'
 
 export type QueryResult = components['schemas']['ArtifactQueryResult']
 
@@ -197,6 +198,36 @@ function goalText(value: number, target: number, unit: string | null, good: stri
   return `${formatPercent(value / target, { digits: 0, fixed: true })} of ${goal} goal`
 }
 
+function captionOf(
+  shape: TileShape,
+  values: number[],
+  periods: string[] | undefined,
+  target: number | null,
+  unit: string | null,
+): string | undefined {
+  const value = values[values.length - 1]
+  if (value === undefined) return undefined
+  if (shape === 'goal') {
+    if (target === null) return undefined
+    const gap = target - value
+    if (gap <= 0) return 'Goal reached'
+    return `${formatValue(gap, unit)} to go`
+  }
+  if (shape === 'rate') {
+    const range = rangeOf(values)
+    return range
+      ? `Usual range ${formatValue(range.low, unit)}–${formatValue(range.high, unit)}`
+      : undefined
+  }
+  if (shape === 'lower')
+    return target === null
+      ? 'Lower is better'
+      : `Lower is better · goal ${formatValue(target, unit)}`
+  if (shape === 'count') return undefined
+  const first = periods?.[0]
+  return first ? `Since ${periodLabel(first)}` : undefined
+}
+
 export interface TileView {
   state: MetricTileState
   stale: boolean
@@ -254,6 +285,13 @@ export function tileView(result: QueryResult, dataMode?: 'shared' | 'viewer'): T
           shape === 'goal' && goalTarget !== null
             ? goalText(value, goalTarget, unit, good)
             : undefined,
+        caption: captionOf(
+          shape,
+          spark ?? [value],
+          series ? rows.map((row) => String(row.period)) : undefined,
+          goalTarget,
+          unit,
+        ),
       }
     : undefined
   const onTarget = plan === 'On target'

@@ -10,6 +10,7 @@ export interface TileFigureData {
   target?: number | null
   good?: 'up' | 'down' | null
   goalText?: string
+  caption?: string
 }
 
 const W = 240
@@ -123,8 +124,8 @@ function Bars({
           />
         ))}
       </div>
-      {labels && periods && periods.length === values.length && (
-        <div className="tile-figure__labels" aria-hidden="true">
+      {periods && periods.length === values.length && (
+        <div className="tile-figure__labels" data-ends={labels ? undefined : ''} aria-hidden="true">
           {periods.map((p, i) => (
             <span key={i}>{periodLabel(p)}</span>
           ))}
@@ -135,7 +136,6 @@ function Bars({
 }
 
 function Goal({ data, alert }: { data: TileFigureData; alert?: boolean }) {
-  const trend = data.values.length >= 2
   const value = data.values[data.values.length - 1] ?? 0
   const target = data.target ?? 0
   const ratio =
@@ -147,9 +147,9 @@ function Goal({ data, alert }: { data: TileFigureData; alert?: boolean }) {
   const tone = alert ? 'bad' : ratio >= 1 ? 'good' : ratio >= 0.95 ? undefined : 'warn'
   return (
     <div className="tile-figure__goal" data-tone={tone}>
-      {trend && (
+      {data.values.length >= 2 && (
         <div className="tile-figure__goal-trend">
-          <Line values={data.values} reference={data.target} alert={alert} />
+          <Line values={data.values} area alert={alert} />
         </div>
       )}
       <div
@@ -162,7 +162,10 @@ function Goal({ data, alert }: { data: TileFigureData; alert?: boolean }) {
       >
         <span className="tile-figure__fill" style={{ width: `${ratio * 100}%` }} />
       </div>
-      {data.goalText && <p className="tile-figure__goal-text">{data.goalText}</p>}
+      <p className="tile-figure__goal-text">
+        <span>{data.goalText}</span>
+        {data.caption && <span className="tile-figure__goal-gap">{data.caption}</span>}
+      </p>
     </div>
   )
 }
@@ -185,16 +188,14 @@ export function TileFigure({
     ) : shape === 'rate' ? (
       <Line values={values} band={rangeOf(values)} reference={data.target} alert={alert} />
     ) : shape === 'lower' ? (
-      <>
-        <Line values={values} reference={data.target} alert={alert} />
-        <p className="tile-figure__caption">Lower is better</p>
-      </>
+      <Line values={values} reference={data.target} alert={alert} area />
     ) : (
       <Line values={values} area alert={alert} band={alert ? rangeOf(values) : null} />
     )
   return (
-    <div className="tile-figure" data-shape={shape}>
+    <div className="tile-figure" data-shape={shape} data-wide={wide ? '' : undefined}>
       {body}
+      {data.caption && <p className="tile-figure__caption">{data.caption}</p>}
     </div>
   )
 }
