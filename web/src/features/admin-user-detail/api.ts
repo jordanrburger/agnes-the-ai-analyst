@@ -1,6 +1,7 @@
 import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
 import type { AdminUser } from '../admin-users/types'
+import { listAllAdminTokens } from '../tokens/api'
 import type {
   EffectiveAccess,
   LibraryPreview,
@@ -59,8 +60,8 @@ export function adminUserDetailApi(api: ApiClient) {
     shares: (user_id: string): Promise<UserShares> =>
       unwrap(api.GET('/api/admin/users/{user_id}/shares', path(user_id))),
     tokens: async (user_id: string): Promise<UserToken[]> => {
-      const all = await unwrap(api.GET('/auth/admin/tokens'))
-      return all.filter((token) => token.user_id === user_id)
+      const owned = await listAllAdminTokens(api, user_id)
+      return owned.filter((token) => token.user_id === user_id)
     },
     revokeToken: (token_id: string): Promise<unknown> =>
       unwrap(api.DELETE('/auth/admin/tokens/{token_id}', { params: { path: { token_id } } })),
