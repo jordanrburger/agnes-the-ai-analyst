@@ -19,6 +19,8 @@ import { browserSocket, chatApi, errorCode, errorStatus, type HistoryPage } from
 import { openMainConversation } from './useAgentLink'
 import {
   chatErrorCopy,
+  chatLimitCopy,
+  chatLimitOf,
   forbiddenCopy,
   HISTORY_COPY,
   isReadOnlyKind,
@@ -60,6 +62,7 @@ import { ModelChoiceRefused } from './modelChoice'
 import { stopProofCandidates, transcriptReducer } from './transcriptReducer'
 import { uploadsApi, type UploadsApi } from './uploadsApi'
 import {
+  STOP_COPY,
   stopEntries,
   TURN_COPY,
   TURN_OUTCOME_COPY,
@@ -843,7 +846,11 @@ export const useChatSession = ({
         live.current.journeys.cancel('chat_first_token')
       },
       onSendFailure: (copy) => setLine({ text: copy, tone: 'error' }),
-      onStopCopy: (copy, tone) => setLine({ text: copy, tone }),
+      onStopCopy: (copy, tone) => {
+        if (copy === STOP_COPY.confirmed)
+          setLine((prev) => (prev?.text.startsWith('Stop') ? null : prev))
+        else setLine({ text: copy, tone })
+      },
       onTicket: (id, ticket) => {
         if (ticket.turnStatus) watcher.observe(id, ticket.turnStatus)
       },
@@ -1306,12 +1313,12 @@ export const useChatSession = ({
         const b = live.current.brand
         const message = errorMessage(error)
         const code = errorCode(error)
-        const refusal = refusalCopy(b, errorStatus(error), code, message)
-        setLine({
-          text: chatErrorCopy(b, message, code || 'session_create_failed'),
-          tone: 'error',
-        })
         live.current.onRestoreDraft(typed)
+        if (code === 'concurrency_cap') {
+          setLine({ text: chatLimitCopy(chatLimitOf(error)), tone: 'warn' })
+          return
+        }
+        const refusal = refusalCopy(b, errorStatus(error), code, message)
         const noteId = `create-${clientMsgId}`
         notice({
           id: noteId,

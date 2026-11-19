@@ -4689,6 +4689,16 @@ CATALOG: dict[str, AuditEvent] = {
         "auth",
         "A guest signed out of their guest session on the artifacts host.",
     ),
+    "artifact.reader_draft.save": AuditEvent(
+        "artifact.reader_draft.save",
+        "mutation",
+        "A reader's unsent answers to an artifact form were kept on the server for them: counts only, never the text.",
+    ),
+    "artifact.reader_draft.discard": AuditEvent(
+        "artifact.reader_draft.discard",
+        "mutation",
+        "A reader removed their unsent answers to an artifact form for one version from the server.",
+    ),
     "artifact.guest.invite": AuditEvent(
         "artifact.guest.invite",
         "mutation",

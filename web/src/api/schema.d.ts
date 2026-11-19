@@ -39668,6 +39668,12 @@ export interface components {
             locked_at?: string | null;
             version?: number | null;
         };
+        MCPCatalogEndpointParam: {
+            help: string;
+            key: string;
+            label: string;
+            placeholder: string;
+        };
         MCPCatalogEntryResponse: {
             auth_type: string;
             category: string;
@@ -39677,6 +39683,7 @@ export interface components {
             description: string;
             docs_url: string;
             endpoint: string;
+            endpoint_params: components["schemas"]["MCPCatalogEndpointParam"][];
             has_icon: boolean;
             name: string;
             slug: string;

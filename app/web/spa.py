@@ -317,12 +317,6 @@ def _agent_handoff_chains_available() -> bool:
     return get_agent_profiles_enabled() and chains_enabled()
 
 
-def _teams_bot_enabled() -> bool:
-    from services.teams_bot.config import teams_enabled
-
-    return teams_enabled()
-
-
 def _people_enabled() -> bool:
     from src.people.switch import people_enabled
 
@@ -380,7 +374,6 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "data_app_jobs": _data_app_jobs_enabled,
     "open_counts": _open_counts_enabled,
     "issue_triage": _issue_triage_enabled,
-    "teams_bot": _teams_bot_enabled,
     "debug": _debug_enabled,
     "people": _people_enabled,
     "directory": _directory_enabled,
@@ -393,7 +386,6 @@ REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
 }
 NOT_FOUND_GUARDS: Final = frozenset(
     {
-        "teams_bot",
         "knowledge",
         "knowledge_decisions",
         "agnes_features",

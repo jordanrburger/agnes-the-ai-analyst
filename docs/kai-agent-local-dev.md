@@ -101,6 +101,7 @@ default turn, which names the others.
 | `builder`          | the agent builder's turn shape: prose, then the `builder_patch` trailer, then `next_actions`, split across deltas — type it on `/agents` to watch the configuration panel fill in from a streamed reply |
 | `propose`          | the builder's PRIMARY channel: two `agent_builder_propose` tool calls (the second correcting the first) whose arguments the `/agents` page reads off the `tool_call` frames — the panel fills while the turn is still running |
 | `error`            | a mid-turn engine `error` event after partial text             |
+| `findfiles`        | a document search (`collections_search`) with seven files, one of them matched by name only, then a short answer — for the documents card under the answer |
 | `markdown`         | a tool returning a markdown table, rendered as a real table    |
 | `svgchart`         | a hand-written chart fenced as ` ```svg `, streamed in pieces — it must stay a code block while half-written and become the chart once its `</svg>` arrives, not stay markup |
 | `tabular`          | a table the MODEL writes, streamed a few characters per delta — the header row must not flash as raw pipes and the table must be styled while it grows (TCRD-288) |

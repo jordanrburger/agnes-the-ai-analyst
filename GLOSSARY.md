@@ -51,6 +51,14 @@ _Avoid_: Attrs, property, field
 An Attribute the Ontology marks with `identity`, so it can show that two names are one Entity: an identifier unique to one Entity of the type (a SKU, a project code), another name a Document states (a former name), or a person's name. Never an Attribute that points at another Entity, such as a customer id.
 _Avoid_: Key, unique field, match key
 
+**Allowed Values**:
+The fixed list of values an Attribute takes, set in the Ontology either on the Attribute (`enum`) or as a named Controlled Vocabulary it refers to (`vocab`). A Claim with another value is kept and counted as off-vocabulary, never dropped.
+_Avoid_: Enum (outside the ontology file), picklist, domain
+
+**Controlled Vocabulary**:
+A named list of Allowed Values in the Ontology's `controlled_vocabularies` block, shared by every Attribute that names it with `vocab`.
+_Avoid_: Code list, lookup table, taxonomy
+
 **Attribute Conflict**:
 Claims a caller may read, dated the same and most recent, that give different values for one Attribute. Seen per caller: a caller who can read only one side sees a single value.
 _Avoid_: Contradiction, conflict (unqualified)
@@ -765,6 +773,10 @@ _Avoid_: Prompt version, system prompt change, prompt history
 **Working copy**:
 A person's private draft of a Markdown Artifact, or of one Markdown Artifact Page, in the web editor: new, or taken from the Markdown source of an Artifact or page they can edit. A person holds at most one per page. Only its owner can read it; it is saved as they type with a revision count and becomes a version of that Artifact or page only when they publish it. A new document that is not published yet can hold **draft pages**, each its own working copy; publishing the document publishes the document and its pages together, and discarding the document discards the pages that were not published. When the page is trashed or Pages are switched off, it stays readable and deletable but cannot be saved or published. Not an Artifact, a version or a comment's suggested text. While its owner holds one for an existing Artifact, only the owner sees the private status **Unpublished changes** on that Artifact. An HTML Artifact has one too, per person, when Agnes edits it for them with the Agnes panel switched on: edits made through Agnes (`to: working_copy`) land there as numbered revisions instead of publishing, an earlier revision can be restored, discarding drops it, and publishing makes it the next version (refused when a newer version appeared meanwhile, unless overwritten). Readers keep seeing the published version.
 _Avoid_: Draft (an Artifact's status is `draft`), editor session, scratch copy
+
+**Unsent answers**:
+What a reader typed into an Artifact's form and has not sent yet, kept for them in the browser and for their account until they send or discard it. Only that reader sees them; they belong to the version they were typed on. The routes and the table call them a draft. Not a Draft Artifact and not a Working copy.
+_Avoid_: Form draft (in what a person reads), saved answer, pending response
 
 **Sheet**:
 An Artifact whose content is a Workbook rather than a document: a spreadsheet with formulas that its Editors change in the browser, through the CLI or through an assistant, and that readers open as a read-only table with the Workbook to download. An Artifact is a Sheet or a document from the moment it is created and never turns into the other. Not a sheet tab, and not a table from a data source.
@@ -1710,7 +1722,7 @@ A capability that a person, admin or agent can use, or a change to what they can
 _Avoid_: Enhancement, improvement (for a change that is a Feature)
 
 **Billing label**:
-A key and value this instance attaches to the AI calls it sends to Google Vertex AI while an admin has turned Vertex billing labels on, which Google copies into its billing export so the cost of one shared Google project can be split per instance and per kind of work. Agnes sends the instance's name and the kind of work; an admin can add fixed labels of their own. Chat models reached through Vertex's OpenAI-compatible endpoint carry none. A billing label never names a person, a conversation or an agent.
+A key and value this instance attaches to the AI calls it sends to Google Vertex AI, which Google copies into its billing export so the cost of one shared Google project can be split per instance and per kind of work. Agnes sends the instance's name and the kind of work; an admin can add fixed labels of their own. Chat models reached through Vertex's OpenAI-compatible endpoint carry none. Agnes never takes a label from a person, a conversation or an agent; an admin keeps such names out of the instance's name and the fixed labels too.
 _Avoid_: Tag, cost tag, billing tag, metadata
 
 ## Metrics

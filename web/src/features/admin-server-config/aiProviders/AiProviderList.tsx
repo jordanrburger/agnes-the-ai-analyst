@@ -22,7 +22,6 @@ import { isChatSetting } from './chatModels'
 import { ProviderDialog, type DialogTarget } from './ProviderDialog'
 import {
   CHAT_GATEWAY_PROVIDER,
-  CHAT_GATEWAY_SWITCH,
   CHAT_PROVIDER,
   chatGatewayText,
   chatSwitchText,
@@ -130,7 +129,6 @@ export function AiProviderList({
   const chatLock = lockOf(items, CHAT_PROVIDER)
   const gatewayItem = items.find((i) => i.key === CHAT_GATEWAY_PROVIDER)
   const gatewayLock = lockOf(items, CHAT_GATEWAY_PROVIDER)
-  const gatewaySwitchOn = isOn(data, CHAT_GATEWAY_SWITCH)
   const chatGatewayName = rows?.find((r) => r.role === 'named' && usedByChat(r))?.name ?? null
 
   const moveChatToGateway = async (row: ProviderRow, confirmations: string[]) => {
@@ -171,12 +169,8 @@ export function AiProviderList({
           type="button"
           variant="secondary"
           size="small"
-          disabled={!gatewaySwitchOn || !!chatLock || !!gatewayLock}
-          disabledReason={
-            gatewaySwitchOn
-              ? (chatLock ?? gatewayLock)
-              : 'Turn on “Chat through your LLM gateway” under Advanced settings in the Chat area first.'
-          }
+          disabled={!!chatLock || !!gatewayLock}
+          disabledReason={chatLock ?? gatewayLock}
           onClick={() => {
             setChatError(undefined)
             setGatewayAsk(null)

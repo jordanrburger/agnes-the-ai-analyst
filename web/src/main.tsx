@@ -10,7 +10,8 @@ import { watchIdentity } from './api/identityChange'
 import { watchNewVersion } from './api/newVersion'
 import { watchSessionExpiry } from './api/sessionExpiry'
 import { readBootstrap } from './bootstrap'
-import { routeLinkClick } from './clientLinks'
+import { navigateInApp, routeLinkClick, setAppNavigate } from './clientLinks'
+import { leavesShell } from './routePattern'
 import { ToastHost, toast } from './patterns/toast'
 import { createAppRouter } from './router'
 import './styles.css'
@@ -43,6 +44,13 @@ const queryClient = createQueryClient()
 watchIdentity(queryClient)
 const router = createAppRouter(bootstrap, api)
 window.addEventListener('click', (event) => routeLinkClick(event, bootstrap, router.history))
+window.agnesNavigateInApp = (href: string) => navigateInApp(href)
+setAppNavigate((href) => {
+  if (leavesShell(bootstrap.routes, bootstrap.route, href, false)) return false
+  if (router.history._getBlockers().length > 0) return false
+  router.history.push(href)
+  return true
+})
 
 const mount = document.getElementById('agnes-spa')
 if (!mount) throw new Error('#agnes-spa mount point missing')

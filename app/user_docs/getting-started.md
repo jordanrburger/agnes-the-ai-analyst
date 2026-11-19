@@ -223,7 +223,8 @@ Your account menu (your name or picture) holds your personal pages:
 - **Sign out**.
 
 Your password is changed from **Change password** on Settings › Profile,
-shown only for an account that signs in with a password. Your artifact
+shown only for an account that signs in with a password. A password needs
+at least 8 characters, not counting spaces at its start or end. Your artifact
 watches are on Settings › Notifications (**Manage watches**).
 [My reports](/me/issues), your issue reports and the ones shared with you, is
 in the Help menu.

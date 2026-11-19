@@ -1149,14 +1149,11 @@ def _validate_chat_gateway(before: dict, prospective: dict) -> None:
         BASE_URL_FIELD,
         PROVIDER,
         SET_KEY_COMMAND,
-        SWITCH,
         base_url_problem,
         configured_base_url,
-        gateway_enabled,
         configured_provider,
         host_allowed,
     )
-    from app.instance_config import coerce_flag_value
     from connectors.llm.providers import SECRET_KEYS
 
     before_llm, after_llm = _chat_llm_block(before), _chat_llm_block(prospective)
@@ -1189,16 +1186,6 @@ def _validate_chat_gateway(before: dict, prospective: dict) -> None:
             raise _provider_host_refusal(BASE_URL_FIELD)
     if not uses_gateway:
         return
-    raw_features = prospective.get("features")
-    features = raw_features if isinstance(raw_features, dict) else {}
-    switch_key = "chat_llm_gateway_enabled"
-    switch_on = coerce_flag_value(features[switch_key], False) if switch_key in features else gateway_enabled()
-    if not switch_on:
-        raise _ai_routing_refusal(
-            "chat_llm_gateway_disabled",
-            "chat.llm.provider",
-            f"chat.llm.provider: {PROVIDER} needs the {SWITCH} switch on; turn it on first",
-        )
     if str(after_llm.get("auth") or "api_key").strip().lower() == "workload_identity":
         raise _ai_routing_refusal(
             "chat_llm_gateway_conflict",
@@ -2720,6 +2707,7 @@ _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
         "max_comment_image_bytes",
         "max_concurrent_asset_uploads",
         "asset_delete_grace_days",
+        "draft_retention_days",
         "max_sections_per_revision",
         "max_media_conversions_per_call",
         "max_concurrent_media_conversions",
@@ -2779,6 +2767,7 @@ _ARTIFACTS_WORKING_COPY_LIMIT_RANGES: dict[str, tuple[int, int]] = {
     "max_comment_image_bytes": (65536, 104857600),
     "max_concurrent_asset_uploads": (1, 64),
     "asset_delete_grace_days": (1, 365),
+    "draft_retention_days": (1, 365),
     "max_sections_per_revision": (1, 20000),
     "max_media_conversions_per_call": (1, 200),
     "max_concurrent_media_conversions": (1, 16),
@@ -4420,7 +4409,6 @@ def _validate_copilot_activation(before: dict, prospective: dict) -> None:
         select_model_policy,
         select_routing_policy,
     )
-    from app.chat.copilot_providers import SWITCH as PROVIDERS_SWITCH
     from app.chat.copilot_providers import chat_model_block, provider_models
     from app.instance_config import coerce_flag_value
     from app.switches import get_switch
@@ -4443,7 +4431,7 @@ def _validate_copilot_activation(before: dict, prospective: dict) -> None:
         )
 
     def providers_on(config: dict) -> bool:
-        return switches_on(config, PROVIDERS_SWITCH, "llm_model_routing")
+        return switches_on(config, "llm_model_routing")
 
     def provider_switches(config: dict) -> tuple[bool, bool]:
         return providers_on(config), switches_on(config, RUNTIME_SWITCH)
@@ -4525,8 +4513,7 @@ def _validate_copilot_activation(before: dict, prospective: dict) -> None:
                     "copilot_model_providers_required",
                     field,
                     "This model comes from a named provider, which Copilot chat uses only while "
-                    + PROVIDERS_SWITCH
-                    + " and llm_model_routing are on; turn them on in the same save or set a Claude model.",
+                    "llm_model_routing is on; turn it on in the same save or set a Claude model.",
                 )
             if blocked == "runtime_off":
                 refuse(
@@ -5119,6 +5106,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "data_source",
     "email",
     "telegram",
+    "teams",
     "theme",
     "server",
     "auth",
@@ -5224,6 +5212,7 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "artifacts.limits.max_pages_per_new_document (the page cap of a new document) and "
         "artifacts.limits.max_links_per_revision (the page link cap of one revision) and "
         "artifacts.limits.max_asset_bytes, max_asset_bytes_per_artifact, max_assets_per_artifact, max_concurrent_asset_uploads and asset_delete_grace_days (artifact asset uploads and cleanup) and "
+        "artifacts.limits.draft_retention_days (how long a reader's unsent form answers are kept) and "
         "artifacts.limits.max_comment_image_bytes (the largest image attached to a comment) and "
         "artifacts.limits.max_sections_per_revision (the section cap of one Markdown revision) and "
         "artifacts.limits.max_media_conversions_per_call and max_concurrent_media_conversions (inline media conversion) and "
@@ -5314,6 +5303,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("limits", "max_comment_image_bytes"),
         ("limits", "max_concurrent_asset_uploads"),
         ("limits", "asset_delete_grace_days"),
+        ("limits", "draft_retention_days"),
         ("limits", "max_sections_per_revision"),
         ("limits", "max_media_conversions_per_call"),
         ("limits", "max_concurrent_media_conversions"),
@@ -5940,8 +5930,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "anthropic (default): the Anthropic API with the chat key. vertex: Claude on Google Vertex AI, "
                         "with chat.llm.vertex.project_id and region set in instance.yaml. gateway: an "
                         "Anthropic-compatible LLM gateway the instance's owner runs, at chat.llm.gateway.base_url, with "
-                        "the gateway's own key, or the named provider in chat.llm.gateway.provider; needs the "
-                        "chat_llm_gateway switch on. main: the main AI provider "
+                        "the gateway's own key, or the named provider in chat.llm.gateway.provider. "
+                        "main: the main AI provider "
                         "(ai.provider, anthropic or vertex) with its key or its ai.vertex project and region; setting "
                         "it needs the ai_settings_redesign switch on. Read on every call, so a change applies from "
                         "the next message."
@@ -6050,7 +6040,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                             "item_kind": "string",
                             "default": None,
                             "hint": (
-                                "Models a person may choose for a conversation while copilot_model_choice is on: "
+                                "Models a person may choose for a conversation: "
                                 "Claude models the Copilot engine serves and models a named provider serves to "
                                 "chat. Empty offers no choice. Read on every call."
                             ),
@@ -8743,6 +8733,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "default": 7,
                     "hint": ("Days an asset nobody uses stays before it is deleted (1 to 365). Read per call."),
                 },
+                "draft_retention_days": {
+                    "kind": "int",
+                    "default": 30,
+                    "hint": (
+                        "Days a reader's unsent form answers are kept on the server after their last change "
+                        "(1 to 365). Read per call."
+                    ),
+                },
                 "max_sections_per_revision": {
                     "kind": "int",
                     "default": 2000,
@@ -10108,11 +10106,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "teams": {
-        "enabled": {
-            "kind": "bool",
-            "default": False,
-            "hint": "Microsoft Teams bot: shows the Teams card for the app password and messaging endpoint. People chat with the bot in a 1:1 Teams chat once they have linked their Teams account.",
-        },
         "app_id": {
             "kind": "string",
             "default": "",
@@ -10817,6 +10810,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "is on; further short replies are counted in table_reasks_capped. Read on every pass."
                     ),
                 },
+                "attribute_detail_enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("extraction", "facts", "attribute_detail_enabled"), False),
+                    "hint": (
+                        "Shows the model each attribute's type, allowed values and description, and counts "
+                        "values outside the allowed ones as facts_off_vocabulary in the run report (the "
+                        "extraction_facts_attribute_detail switch). Off: attributes by name only."
+                    ),
+                },
                 "coverage_manifest_enabled": {
                     "kind": "bool",
                     "default": _flag_default_path(("extraction", "facts", "coverage_manifest_enabled"), False),
@@ -11105,18 +11107,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "release that carries it."
             ),
         },
-        "chat_llm_gateway_enabled": {
-            "kind": "bool",
-            "default": _flag_default("features", "chat_llm_gateway_enabled", False),
-            "hint": (
-                "Chat through an LLM gateway the instance's owner runs: with chat.llm.provider: gateway, every chat "
-                "completion and token count goes to chat.llm.gateway.base_url, whose host must be on "
-                "AGNES_LLM_BASE_URL_HOST_ALLOWLIST, with the gateway's own key (agnes admin ai-key set "
-                "--chat-gateway), and nothing goes to Anthropic directly. Off: chat.llm.provider: gateway cannot be "
-                "saved, and a gateway already set is refused on every call. Read on every call; changing "
-                "chat.llm.provider itself needs a restart."
-            ),
-        },
         "otlp_store_first": {
             "kind": "bool",
             "default": _flag_default("features", "otlp_store_first", False),
@@ -11224,14 +11214,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "A marketplace plugin granted to Everyone is in every account's stack and reaches their agents "
                 "without Agents use it in the Library. OFF keeps the opt-in for an Optional grant to Everyone."
-            ),
-        },
-        "slack_rich_replies": {
-            "kind": "bool",
-            "default": _flag_default("features", "slack_rich_replies", False),
-            "hint": (
-                "Agnes answers in Slack as native cards (fields, a table, charts drawn in text, next-step buttons) "
-                "and updates the reply in place while the agent writes it. OFF posts each reply once as plain text."
             ),
         },
         "mcp_display_names": {
@@ -12613,14 +12595,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "OFF by default. Takes effect on the next request."
             ),
         },
-        "artifact_reader_parameters": {
-            "kind": "bool",
-            "default": _flag_default("features", "artifact_reader_parameters", False),
-            "hint": (
-                "Let readers pick values, such as a date range, for artifact SQL entries that declare parameters. "
-                "OFF by default. Takes effect on the next request."
-            ),
-        },
         "artifact_comment_emails": {
             "kind": "bool",
             "default": _flag_default("features", "artifact_comment_emails", False),
@@ -13813,7 +13787,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "value_kind": "string",
                     "default": {},
                     "hint": (
-                        "Extra billing labels sent with Vertex calls while the vertex_request_labels switch is on, "
+                        "Extra billing labels sent with Claude calls and Gemini generation calls on Vertex, "
                         "next to agnes_instance and agnes_workload (chat models on Vertex's OpenAI-compatible "
                         "endpoint are not labelled). Setting agnes_instance here replaces the instance slug. Lowercase letters, digits, _ and -, at most 63 characters; anything else "
                         "is cleaned or dropped. Keep values few and fixed: Google allows 1,000 distinct values per "
@@ -15290,12 +15264,37 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
     ("features", "memory_curator_tools"): (
         "it is ignored; domain curators have their review tools on every instance. Send null to remove a leftover value."
     ),
+    ("features", "vertex_request_labels"): (
+        "it is ignored; Vertex calls carry billing labels on every instance. Send null to remove a leftover value."
+    ),
     ("chat", "bootstrap_marketplace"): (
         "it is ignored; the marketplace skills a person may use are always delivered into their chat sessions. "
         "Send null to remove a leftover value."
     ),
     ("features", "data_sync_cancel"): (
         "it is ignored; admins can cancel a queued or running data sync on every instance. Send null to remove a leftover value."
+    ),
+    ("features", "slack_rich_replies"): (
+        "it is ignored; Slack answers are always posted as native cards. Send null to remove a leftover value."
+    ),
+    ("teams", "enabled"): (
+        "it is ignored; the Teams bot is available on every instance and works once it is set up. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "chat_llm_gateway_enabled"): (
+        "it is ignored; chat uses an LLM gateway when chat.llm.provider is gateway. Send null to remove a leftover value."
+    ),
+    ("features", "copilot_model_choice"): (
+        "it is ignored; people choose a conversation's model wherever copilot_conversations is on. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "copilot_model_providers"): (
+        "it is ignored; the Copilot engine uses named providers' models wherever copilot_conversations and "
+        "llm_model_routing are on. Send null to remove a leftover value."
+    ),
+    ("features", "artifact_reader_parameters"): (
+        "it is ignored; readers of an artifact can always change the parameters its SQL live-data queries declare. "
+        "Send null to remove a leftover value."
     ),
 }
 

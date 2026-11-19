@@ -35,13 +35,8 @@ const CHAT_NEEDS: Record<string, string> = {
   main_ai_key: "the main provider's key",
 }
 
-const GATEWAY_NEEDS = new Set([
-  'chat_llm_gateway_switch',
-  'chat_gateway_base_url',
-  'chat_gateway_api_key',
-])
+const GATEWAY_NEEDS = new Set(['chat_gateway_base_url', 'chat_gateway_api_key'])
 
-const GATEWAY_SWITCH_KEY = 'features.chat_llm_gateway_enabled'
 const MAIN = 'main'
 const AI_AREA_HREF = areaHref('ai', 'ai.api_key')
 const GATEWAY_ADDRESS_KEY = 'chat.llm.gateway.base_url'
@@ -76,21 +71,12 @@ const CHAT_FAILURE: Record<string, { status: string; text: string }> = {
   },
 }
 
-function ChatGatewayConnection({
-  r,
-  client,
-  switchLabel,
-}: {
-  r: ChatReadiness
-  client: ServerConfigApi
-  switchLabel: string
-}) {
+function ChatGatewayConnection({ r, client }: { r: ChatReadiness; client: ServerConfigApi }) {
   const queryClient = useQueryClient()
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['server-config'] })
-  const switchOn = !!r.secrets.chat_llm_gateway_switch?.set
   const addressSet = !!r.secrets.chat_gateway_base_url?.set
   const keySet = !!r.secrets.chat_gateway_api_key?.set
-  const ready = switchOn && addressSet && keySet
+  const ready = addressSet && keySet
   const named = r.gateway_provider ?? null
   const otherNeeds = r.missing
     .filter((m) => m !== 'anthropic_api_key' && !GATEWAY_NEEDS.has(m))
@@ -98,18 +84,15 @@ function ChatGatewayConnection({
   const failure = r.llm_runtime
     ? (GATEWAY_FAILURE[r.llm_runtime.reason] ?? GATEWAY_FAILURE.provider_error)
     : null
-  const turnOn = `Turn on “${switchLabel}” under Advanced settings below.`
-  const firstStep = !switchOn
-    ? turnOn
-    : !addressSet
+  const firstStep = !addressSet
+    ? named
+      ? `Set ${named}’s Anthropic address in the AI area first.`
+      : 'Set the gateway address first.'
+    : !keySet
       ? named
-        ? `Set ${named}’s Anthropic address in the AI area first.`
-        : 'Set the gateway address first.'
-      : !keySet
-        ? named
-          ? `Add ${named}’s key in the AI area first.`
-          : "Add the gateway's key first."
-        : undefined
+        ? `Add ${named}’s key in the AI area first.`
+        : "Add the gateway's key first."
+      : undefined
   let status: { tone: ConnectionTone; text: string }
   if (r.enabled && (!ready || otherNeeds.length))
     status = { tone: 'bad', text: 'Chat is missing something' }
@@ -124,13 +107,11 @@ function ChatGatewayConnection({
     named
       ? `Chat sends its Claude calls to ${named}, a provider in the AI area, with ${named}’s own key, so it doesn't use an Anthropic key.`
       : "Chat runs through your LLM gateway here, with the gateway's own key, so it doesn't use an Anthropic key.",
-    !switchOn && turnOn,
     !addressSet &&
       (named
         ? `Set ${named}’s Anthropic address on its row in the AI area. Whoever runs the server adds its host to AGNES_LLM_BASE_URL_HOST_ALLOWLIST.`
         : 'Enter the LLM gateway address under Advanced settings below. Whoever runs the server adds its host to AGNES_LLM_BASE_URL_HOST_ALLOWLIST.'),
-    switchOn &&
-      !keySet &&
+    !keySet &&
       (named ? `Add ${named}’s key on its row in the AI area.` : "Add the gateway's key below."),
     otherNeeds.length > 0 &&
       `Chat also needs ${otherNeeds.join(', ')}. That is set on the server; ask whoever runs it.`,
@@ -148,7 +129,6 @@ function ChatGatewayConnection({
           ? 'Paste a new key to replace it'
           : 'The key your gateway issued for Agnes',
         hint: 'Chat uses a new key from its next call.',
-        lockedReason: switchOn ? undefined : turnOn,
         onSave: async (value) => {
           await client.saveChatGatewayKey(value)
           await refresh()
@@ -189,7 +169,7 @@ function ChatGatewayConnection({
     <TrackedConnectionCard
       id="card-chat-section"
       ready={ready}
-      config={fingerprint(r.llm_provider, r.provider, named, switchOn, addressSet, keySet)}
+      config={fingerprint(r.llm_provider, r.provider, named, addressSet, keySet)}
       title="Chat key"
       about="Chat sends its model calls to your LLM gateway with the gateway's own key, separate from the main AI key that powers summaries and checks."
       status={status}
@@ -349,17 +329,9 @@ function ChatKeyConnection({ client, data }: { client: ServerConfigApi; data: Se
   if (r.llm_provider === 'gateway')
     return (
       <ChatGatewayConnection
-        key={fingerprint(
-          r.gateway_provider,
-          r.secrets.chat_llm_gateway_switch?.set,
-          text(valueOf(data, GATEWAY_ADDRESS_KEY)),
-        )}
+        key={fingerprint(r.gateway_provider, text(valueOf(data, GATEWAY_ADDRESS_KEY)))}
         r={r}
         client={client}
-        switchLabel={
-          data.settings.find((s) => s.key === GATEWAY_SWITCH_KEY)?.label ??
-          'Chat through your LLM gateway'
-        }
       />
     )
   const key = r.secrets.anthropic_api_key ?? { set: false, required: false }

@@ -248,6 +248,14 @@ def test_tabular_scenario_streams_the_table_head_across_deltas(stub_env):
     assert stub_env._pick_scenario("table") is stub_env.SCENARIOS["table"]
 
 
+def test_canthelp_scenario_carries_a_cant_help_reason(stub_env):
+    from app.chat.cant_help import parse_cant_help
+
+    deltas = [e["delta"] for e in stub_env.SCENARIOS["canthelp"] if e.get("type") == "text-delta"]
+    assert parse_cant_help("".join(deltas)) == ("Payroll isn't connected, so salaries aren't something I can look up")
+    assert stub_env._pick_scenario("canthelp") is stub_env.SCENARIOS["canthelp"]
+
+
 def test_stub_does_not_squat_the_real_engine_service_name():
     """The fixture must not be called `kai-agent`.
 
