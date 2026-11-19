@@ -2989,6 +2989,12 @@ CATALOG: dict[str, AuditEvent] = {
     "mcp_oauth.consent_decision": AuditEvent(
         "mcp_oauth.consent_decision", "auth", "A user approved or denied an MCP OAuth client's consent request."
     ),
+    "mcp_oauth.refresh_reuse": AuditEvent(
+        "mcp_oauth.refresh_reuse",
+        "auth",
+        "An MCP OAuth client presented a refresh token it had already exchanged; grant_ended says whether "
+        "its grant was ended.",
+    ),
     "auth.magic_link_sent": AuditEvent("auth.magic_link_sent", "auth", "A sign-in magic link was minted and mailed."),
     "password_reset_requested": AuditEvent("password_reset_requested", "auth", "A password-reset link was requested."),
     "logout": AuditEvent("logout", "auth", "A user signed out."),
