@@ -1574,6 +1574,14 @@ FIELDS: dict[str, _Field] = {
         "help": "How many days a reader's unsent form answers are kept on the server after their last change, "
         "1 to 365.",
     },
+    "artifacts.limits.response_receipt_retention_days": {
+        "label": "Form answer receipt retention",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many days the receipt of a saved form answer is kept, 1 to 3,650. Within it a resent "
+        "answer is not saved twice and its fields count as sent.",
+    },
     "artifacts.limits.max_sections_per_revision": {
         "label": "Sections per page revision",
         "area": "server",

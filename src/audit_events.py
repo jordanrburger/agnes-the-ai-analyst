@@ -4689,6 +4689,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A reader removed their unsent answers to an artifact form for one version from the server.",
     ),
+    "artifact.form_response.replay": AuditEvent(
+        "artifact.form_response.replay",
+        "mutation",
+        "A reader sent again a form answer that was already saved under the same ref; nothing new was created.",
+    ),
     "artifact.guest.invite": AuditEvent(
         "artifact.guest.invite",
         "mutation",

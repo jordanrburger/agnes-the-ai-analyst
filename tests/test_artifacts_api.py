@@ -461,6 +461,7 @@ class FakeCommentsRepo:
         page_id=None,
         before_insert=None,
         link_assets=None,
+        with_thread=None,
     ) -> dict:
         thread_id = self._new_id("pct_")
         row = {

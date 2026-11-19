@@ -2954,6 +2954,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /_pub/p/{share_id}/respond": "exempt:noise",
     "GET /_pub/p/{share_id}/drafts": "exempt:self",
     "GET /_pub/p/{share_id}/drafts/{version}": "exempt:self",
+    "GET /_pub/p/{share_id}/receipts/{ref}": "exempt:self",
     "GET /_pub/p/{share_id}/review/frame": "exempt:noise",
     "GET /_pub/p/{share_id}/guest/frame": "exempt:noise",
     "GET /_pub/p/{share_id}/guest": "exempt:ui_support",
