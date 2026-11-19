@@ -186,13 +186,23 @@ def _memory_question_reader_visible(user: dict[str, Any]) -> bool:
 
     if _reads_transcripts_as_admin(user):
         return True
-    return bool(explicit_curated_domain_ids(user))
+    return bool(explicit_curated_domain_ids(user)) or _decision_owner_reads_questions(user)
+
+
+def _decision_owner_reads_questions(user: dict[str, Any]) -> bool:
+    from src.company_decisions.rights import owned_domain_ids
+    from src.corporate_memory.question_routing import owners_on
+
+    if not owners_on():
+        return False
+    owned = owned_domain_ids(user)
+    return owned is not None and bool(owned)
 
 
 def _memory_proposal_reviewer_visible(user: dict[str, Any]) -> bool:
     from src.corporate_memory.curation import metric_owner_scope
 
-    return _memory_reviewer_visible(user) or bool(metric_owner_scope(user))
+    return _memory_reviewer_visible(user) or bool(metric_owner_scope(user)) or _decision_owner_reads_questions(user)
 
 
 def _artifacts_available() -> bool:
@@ -2292,6 +2302,10 @@ def _memory_review_roles(user: dict[str, Any]) -> dict[str, Any]:
         roles["data_requests"] = True
     if _corporate_memory_available() and switch_value("memory_curator_routing"):
         roles["curator_routing"] = True
+    if _corporate_memory_available() and switch_value("memory_business_owner_routing"):
+        roles["business_owner_routing"] = True
+        if _decision_owner_reads_questions(user):
+            roles["decision_owner"] = True
     if _corporate_memory_available() and switch_value("memory_question_decide"):
         from src.semantic.effective import annotations_enabled
 

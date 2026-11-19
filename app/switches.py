@@ -2525,6 +2525,30 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="memory_business_owner_routing",
+        purpose="rollout",
+        issue=3258,
+        introduced="2026-11-18",
+        config_keys=("corporate_memory_v2", "business_owner_routing"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Routes Open Knowledge Questions and memory proposals to the business owners of their Memory Domain. "
+            "Question asks try a metric owner, then the domain's curators, then people who taught on the topic, "
+            "then the domain's Decision Owners, then admins. A curator can ask the domain's Decision Owners to "
+            "decide a question or a proposal, with a short reason; it becomes a Decision Request that the "
+            "Decision Owners see first. Every owner gets an Owner digest of what waits on them, every "
+            "`corporate_memory_v2.owner_digest_days` days (default 7): the item, how many people asked, since "
+            "when and a link. Decision Owners see their domains' open questions on the Improvement page, and "
+            "admins still see every question. Needs `corporate_memory_v2` on. Postgres-only. Makes no LLM calls. "
+            "Off: asks, proposals and Decision Requests route as before and no digest is sent."
+        ),
+    ),
+    Switch(
         name="memory_curator_routing",
         purpose="rollout",
         issue=3258,
