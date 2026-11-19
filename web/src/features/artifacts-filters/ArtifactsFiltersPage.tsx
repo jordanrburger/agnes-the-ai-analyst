@@ -53,6 +53,7 @@ import {
   isNoDefaultChannel,
   type FiltersApi,
 } from './api'
+import { takePreparedArtifactsFirstPage } from './firstPage'
 import {
   ArtifactCard,
   toggleCheck,
@@ -166,6 +167,8 @@ import {
   isFiltered,
   isSentToMe,
   listQuery,
+  pagedListQuery,
+  ARTIFACT_LIST_PAGE_SIZE,
   originFacetQuery,
   spaceFacetQuery,
   ownerIdsToNames,
@@ -188,7 +191,7 @@ const COMPACT_TABLE_MAX = 1100
 const DOCK_MIN = 1100
 const DRAWER_WIDTH = 400
 const AUTO_PAGES = 4
-const RENDER_STEP = 50
+const RENDER_STEP = ARTIFACT_LIST_PAGE_SIZE
 const EXAMPLES_NOTES: Partial<Record<Place, string>> = {
   mine: 'You have not published any artifacts yet.',
 }
@@ -310,6 +313,7 @@ export interface ArtifactsFiltersPageProps {
   client: ApiClient
   search: FiltersSearch
   currentUserId: string | null
+  defaultEntry?: boolean
   isAdmin: boolean
   instanceName: string
   instanceSettings?: ArtifactSettings
@@ -342,6 +346,7 @@ export function ArtifactsFiltersPage({
   client,
   search: routedSearch,
   currentUserId: me,
+  defaultEntry = false,
   isAdmin,
   instanceName,
   instanceSettings,
@@ -495,11 +500,7 @@ export function ArtifactsFiltersPage({
     space: spacesOn ? search.space : undefined,
   }
   const spacesFirst = !search.sort && !search.q && display.group === 'none'
-  const query = listQuery(effective)
-  if (!isFiltered(effective)) {
-    query.limit = RENDER_STEP
-    if (spacesOn && spacesFirst) query.sort = 'spaces_first'
-  }
+  const query = pagedListQuery(effective, spacesOn && spacesFirst)
   const originCounts = useFacets(
     api,
     originFacetQuery(query),
@@ -520,7 +521,11 @@ export function ArtifactsFiltersPage({
   }, [legacySel, legacyBack])
   const list = useInfiniteQuery({
     queryKey: KEYS.list(query),
-    queryFn: ({ pageParam }) => api.list({ ...query, offset: pageParam }),
+    queryFn: async ({ pageParam }) =>
+      (defaultEntry &&
+        pageParam === 0 &&
+        (await takePreparedArtifactsFirstPage(queryClient, api, query))) ||
+      api.list({ ...query, offset: pageParam }),
     initialPageParam: 0,
     getNextPageParam: (last, pages) => {
       const count = pages.reduce((n, page) => n + page.data.length, 0)

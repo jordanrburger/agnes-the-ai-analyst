@@ -48,6 +48,10 @@ On a direct visit to the default Artifacts list, the app shell starts the first
 page request in the document head. The SPA can reuse that response once, when
 the generated list URL and the current identity fingerprint match. Filtered,
 saved and grouped views load through the page's regular query path.
+After Home has painted, the browser prepares the Artifacts route bundle and
+page settings during idle time. For the default ungrouped list, it also prepares
+the first 50 rows in memory. The list can use those rows for 30 seconds if the
+identity and query still match.
 
 ## Adding a page
 

@@ -24,7 +24,8 @@ function ArtifactsFiltersRoute() {
     return valid
   }, [routed, isAdmin, recentlyOpened])
   const navigate = Route.useNavigate()
-  const params = new URLSearchParams(useLocation().searchStr)
+  const { pathname, searchStr } = useLocation()
+  const params = new URLSearchParams(searchStr)
   const legacy =
     params.has('tag') ||
     params.has('live') ||
@@ -47,6 +48,7 @@ function ArtifactsFiltersRoute() {
       client={api}
       search={search}
       currentUserId={bootstrap.user.id}
+      defaultEntry={pathname === '/artifacts' && !searchStr}
       isAdmin={bootstrap.user.is_admin}
       instanceName={bootstrap.instance.name}
       instanceSettings={bootstrap.artifacts}

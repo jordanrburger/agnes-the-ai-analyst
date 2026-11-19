@@ -6,6 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import { createAppRouter } from '../../router'
+import { artifactsFiltersApi } from '../../features/artifacts-filters/api'
+import {
+  prepareArtifactsFirstPage,
+  takePreparedArtifactsFirstPage,
+} from '../../features/artifacts-filters/firstPage'
+import { pagedListQuery } from '../../features/artifacts-filters/state'
 
 type Handler = (req: Request) => Response | Promise<Response>
 const handlers = new Map<string, Handler>()
@@ -184,6 +190,49 @@ function rowOf(title: string) {
 }
 
 describe('ArtifactsFiltersPage', () => {
+  it.each(['same identity', 'changed identity', 'changed grouping'])(
+    'uses the pending Home list download under %s',
+    async (scenario) => {
+      document.cookie = 'agnes_ident=original; path=/'
+      const client = new QueryClient()
+      const api = createApiClient('csrf-test', 'http://localhost')
+      let deliver = () => {}
+      handlers.set(
+        'GET /api/artifacts',
+        (request) =>
+          new Promise((resolve) => {
+            deliver = () => {
+              const response = listHandler()(request) as Response
+              response.headers.set('X-Agnes-Ident', 'original')
+              resolve(response)
+            }
+          }),
+      )
+      try {
+        const prepared = prepareArtifactsFirstPage(client, api, 'original', false)
+        await waitFor(() => expect(listRequests()).toHaveLength(1))
+        if (scenario === 'changed grouping')
+          localStorage.setItem('agnes.artifacts-filters.display', JSON.stringify({ group: 'kind' }))
+        const adopted = takePreparedArtifactsFirstPage(
+          client,
+          artifactsFiltersApi(api),
+          pagedListQuery({}, false),
+        )
+        if (scenario === 'changed identity') document.cookie = 'agnes_ident=changed; path=/'
+        deliver()
+        const page = await adopted
+        await prepared
+        expect(listRequests()).toHaveLength(1)
+        if (scenario === 'same identity')
+          expect(page?.data.map((row) => row.id)).toEqual(['d1', 'd2', 'f1'])
+        else expect(page).toBeUndefined()
+      } finally {
+        client.clear()
+        document.cookie = 'agnes_ident=; Max-Age=0; path=/'
+      }
+    },
+  )
+
   it.each(['ready', 'pending', 'changed identity', 'failed'])(
     'handles a %s first page started by the document',
     async (state) => {
