@@ -352,6 +352,7 @@ class Spaces:
         from src.artifacts.space_index import project_index, validate_memberships
         from src.artifacts import thumbs
         from src.artifacts.covers import cover_extension, cover_source_of
+        from src.artifacts.previews import MEMBER, apply_rendered
         from src.artifacts.service import reader_urls_for
 
         validate_memberships(memberships)
@@ -373,14 +374,15 @@ class Spaces:
             if member.get("index_head_state") != "live":
                 return None
             url = reader_urls_for(member, config).get("url")
+            cover = apply_rendered(
+                {**member, "head_cover_key": member.get("index_head_cover_key")}, audience=MEMBER
+            )
             return {
-                **member,
+                **{k: v for k, v in member.items() if not k.startswith("preview_cover_")},
                 "summary": member.get("index_summary"),
                 "thumb": thumb_of.get(member_id),
-                "cover_source": cover_source_of({**member, "head_cover_key": member.get("index_head_cover_key")}),
-                "cover_url": f"{url}/cover.{cover_extension({**member, 'head_cover_key': member.get('index_head_cover_key')})}"
-                if url
-                else None,
+                "cover_source": cover_source_of(cover),
+                "cover_url": f"{url}/cover.{cover_extension(cover)}" if url else None,
             }
 
         def resolve_locked(member_id: str) -> dict | None:

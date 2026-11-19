@@ -1,4 +1,4 @@
-"""Render jobs and their screenshot evidence (``render_jobs``, ``render_evidence``)."""
+"""Render jobs, their screenshot evidence and the artifact preview queue (``render_jobs``, ``render_evidence``, ``artifact_previews``)."""
 
 from __future__ import annotations
 
@@ -51,3 +51,25 @@ class RenderEvidence(Base):
     height: Mapped[int] = mapped_column(Integer, nullable=False)
     sha256: Mapped[str] = mapped_column(Text, nullable=False)
     png: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+
+
+class ArtifactPreview(Base):
+    __tablename__ = "artifact_previews"
+    __table_args__ = (Index("ix_artifact_previews_status_queued", "status", "queued_at"),)
+
+    artifact_id: Mapped[str] = mapped_column(
+        Text, ForeignKey("artifacts.id", ondelete="CASCADE"), primary_key=True
+    )
+    version_number: Mapped[int] = mapped_column(Integer, primary_key=True)
+    status: Mapped[str] = mapped_column(Text, server_default=text("'queued'"), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    outcome: Mapped[str | None] = mapped_column(Text, nullable=True)
+    attempts: Mapped[int] = mapped_column(Integer, server_default=text("0"), nullable=False)
+    lease_token: Mapped[str | None] = mapped_column(Text, nullable=True)
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    run_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    cover_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    cover_sha256: Mapped[str | None] = mapped_column(Text, nullable=True)
+    queued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"), nullable=False)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
