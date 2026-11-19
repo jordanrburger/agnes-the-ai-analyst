@@ -146,7 +146,7 @@ const oneInvocation = (command: string) => {
 const WRITES = /\b(insert|update|delete|create|drop|alter|truncate|copy|attach|merge|replace)\b/i
 
 const WRAPPERS =
-  '(?:(?:sudo|doas|env|command|nice|nohup|time|exec|eval|timeout|stdbuf)(?:\\s+-\\S+(?:\\s+[\\w.-]+)?|\\s+\\d\\S*|\\s+\\w+=\\S*)*\\s+)*'
+  '(?:(?:sudo|doas|env|command|nice|nohup|time|exec|eval|timeout|stdbuf)(?:\\s+(?:-[ugUG]\\s+[A-Za-z_][\\w.-]*|-\\S+|\\d\\S*|[A-Za-z_]\\w*=\\S*))*\\s+)*'
 
 const COMMAND_START = `(?:^|[;&|(){!\`]|(?:^|[\\s;&|({\`])(?:then|do|else|-exec|-execdir|xargs(?:\\s+-\\S+)*)\\s)\\s*(?:\\w+=\\S*\\s+)*${WRAPPERS}(?:\\S*/)?`
 
