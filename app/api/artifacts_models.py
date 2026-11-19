@@ -201,6 +201,14 @@ class ArtifactCover(_Out):
     )
 
 
+class ArtifactThumb(_Out):
+    """Small WebP delivery copies of the artifact's stored cover, fetched in bundles from ``GET /api/artifacts/thumbs``."""
+
+    widths: list[int] = Field(description="Widths in pixels that have a delivery copy, largest first.")
+    sha: dict[str, str] = Field(description="The sha256 of each width's WebP, keyed by the width as a string.")
+    placeholder: str = Field(description="A tiny blurred WebP as a data URL, shown until the bundle arrives.")
+
+
 class OwnershipTransferPerson(_Out):
     id: str
     name: str | None = None
@@ -503,6 +511,11 @@ class ArtifactListItem(ArtifactDetail):
     )
     capabilities: ArtifactCapabilities | None = Field(
         default=None, description="What the caller may do with this row, so a client never has to guess."
+    )
+    thumb: ArtifactThumb | None = Field(
+        default=None,
+        description="Delivery copies of the stored cover the caller may see; null without one or while "
+        "the artifact_static_previews switch is off.",
     )
 
 

@@ -4732,6 +4732,12 @@ CATALOG: dict[str, AuditEvent] = {
     "artifact.read": AuditEvent(
         "artifact.read", "read", "An artifact's metadata or content was read through the main API."
     ),
+    "artifact.thumbs.read": AuditEvent(
+        "artifact.thumbs.read",
+        "read",
+        "A bundle of artifact card thumbnails was read; params hold the width and how many ids were asked for "
+        "and returned.",
+    ),
     "artifact.presence.read": AuditEvent(
         "artifact.presence.read",
         "read",

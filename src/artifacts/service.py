@@ -60,7 +60,7 @@ from uuid import uuid4
 
 from sqlalchemy.engine import Connection
 
-from src.artifacts import access_ends, asset_refs, comment_images, covers, ids, original_dates, usage_telemetry
+from src.artifacts import access_ends, asset_refs, comment_images, covers, ids, original_dates, thumbs, usage_telemetry
 from src.artifacts import auth_header as auth_header_module
 from src.artifacts.access_requests import ARTIFACT_BINNED, ARTIFACT_DELETED
 from src.artifacts.asset_refs import MediaLookup
@@ -1209,6 +1209,8 @@ class ArtifactsService:
             self._enqueue_summary(artifact_id, number)
         if state == "live":
             self._events_committed()
+            if head == number:
+                thumbs.refresh(artifact_id)
             enqueue_index(artifact_id)
             self._request_code_review(artifact_id)
             if queries is not None:
@@ -2155,6 +2157,8 @@ class ArtifactsService:
                 enforce_head_look(conn, artifact_id, new_head)
                 self._record_head_event(conn, artifact_id, actor, current.get("head_version"), new_head)
         self._events_committed()
+        if new_head != current.get("head_version"):
+            thumbs.refresh(artifact_id)
         self.notify_changed(artifact_id, "version")
         enqueue_index(artifact_id)
         self._request_code_review(artifact_id)
@@ -3219,6 +3223,7 @@ class ArtifactsService:
                 raise InvalidState("only a trashed artifact can be purged", hint="trash it first, then purge")
             keys = self.repo.delete_in(conn, artifact_id)
             self.repo.enqueue_blob_deletions(conn, artifact_id, list(dict.fromkeys([*keys, *derived, *listed_assets])))
+        thumbs.delete(artifact_id)
         from src.repositories import resource_grants_repo
 
         resource_grants_repo().delete_by_resource("artifact", artifact_id)
@@ -3310,6 +3315,7 @@ class ArtifactsService:
         except Exception:
             self._discard_blob(key)
             raise
+        thumbs.refresh(artifact_id)
         log_safe(
             user_id=self._user_id(actor, required=False),
             action="artifact.cover.set",
@@ -3323,6 +3329,7 @@ class ArtifactsService:
         self._refuse_if_trashed(artifact)
         self._reauthorize(actor, artifact, "manage")
         updated, previous = self.repo.replace_cover(artifact_id, cover_key=None, cover_sha256=None)
+        thumbs.refresh(artifact_id)
         if previous:
             log_safe(
                 user_id=self._user_id(actor, required=False),
