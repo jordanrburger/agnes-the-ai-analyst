@@ -70,14 +70,14 @@ again, a resolved one stays resolved. From the command line:
 ## Decisions
 
 **Triage** is the setting **Triage issue reports before the support tracker**
-(`issue_triage`) under
+(`features.issue_triage`) under
 [Integrations › Advanced › Support](/admin/server-config/integrations#setting-features-issue-triage),
 plus a rubric. With it, your teams answer reports without being admins and
 mark duplicates; without it, only admins answer other people's reports. It
 costs one AI call per report on your instance's AI key.
 
 **Failure reports** is the setting **File recurring tool failures as issue
-reports** (`session_analysis_failure_issues`) under
+reports** (`session_analysis.failure_issues.enabled`) under
 [Knowledge & memory › Advanced › Session analysis](/admin/server-config/knowledge#setting-session-analysis-failure-issues-enabled),
 and needs session analysis on. It is your call. With it, {{ brand }} files a
 report from `system:session-analysis` when the same one of its own errors or
