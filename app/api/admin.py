@@ -8998,6 +8998,28 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
             },
         },
+        "launch_date": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "The day this instance went live, as YYYY-MM-DD. The success history's Since launch "
+                "range and new snapshots start here. Empty: the first analysed conversation."
+            ),
+        },
+        "snapshots": {
+            "kind": "object",
+            "hint": (
+                "Saved, dated snapshots of adoption and success by Conversation Theme on "
+                "/admin/session-analysis, to list, compare and export as Markdown or CSV."
+            ),
+            "fields": {
+                "enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("session_analysis", "snapshots", "enabled"), False),
+                    "hint": "Off by default. Applies on the next page load, no restart.",
+                },
+            },
+        },
         "hierarchy": {
             "kind": "object",
             "hint": (
@@ -9387,7 +9409,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "check_early_stop": {
             "kind": "bool",
-            "default": False,
+            "default": _flag_default("corporate_memory_v2", "check_early_stop", False),
             "hint": (
                 "Stop a memory check once the proposal can no longer be verified, instead of running every "
                 "remaining attempt and the neighbouring-item checks."
@@ -9421,7 +9443,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "proposal_merge": {
             "kind": "bool",
-            "default": False,
+            "default": _flag_default("corporate_memory_v2", "proposal_merge", False),
             "hint": (
                 "Keep one piece of knowledge in one proposal: combine knowledge about the same task into the "
                 "open proposal of the same domain and scope, and let reviewers merge two waiting proposals."
@@ -9467,6 +9489,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Answer or Not me, once per conversation and three times a week at most per person."
             ),
         },
+        "question_decide": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Decide an open question in place: see who asked, draft an answer with Agnes, approve it as a memory "
+                "item, decision or metric note in one step, notify the people who asked, and export the Improvement "
+                "Summary as Markdown."
+            ),
+        },
         "impact_honest_numbers": {
             "kind": "bool",
             "default": False,
@@ -9481,6 +9512,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Health & impact: compare only conversations a person started, leaving out scheduled, delegated "
                 "and API runs and notification feeds."
+            ),
+        },
+        "use_judge": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Memory use judge: let a super admin run a capped, paid check of whether loaded or missed items "
+                "applied to a conversation and were used in its answer."
             ),
         },
         "use_report": {
@@ -9903,6 +9942,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Exact counts, sums, averages and medians over what each caller can read, through REST, the CLI and the "
                 "graph_aggregate tool. OFF: all three answer as if they don't exist. Refused while "
                 "sharepoint.read_model is document."
+            ),
+        },
+        "typed_values": {
+            "kind": "bool",
+            "default": _flag_default("graph", "typed_values", False),
+            "hint": (
+                "Parse declared number, date and list attributes when facts are stored, and let graph search and "
+                "exact answers filter on dates (before/after) and list items (contains). OFF: values stay text only, "
+                "exact answers refuse those filters and search reads them as plain values."
             ),
         },
         "document_status": {
@@ -11244,15 +11292,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "documents changed on or after it. OFF by default."
             ),
         },
-        "memory_curator_tools": {
-            "kind": "bool",
-            "default": _flag_default("features", "memory_curator_tools", False),
-            "hint": (
-                "Give domain curators the review tools admins have: an Inbox item per curated domain, "
-                "Improvement in the main navigation, their domains' open questions and co-signing "
-                "proposals that name two domains. ON by default."
-            ),
-        },
         "connection_agent_tool_grants": {
             "kind": "bool",
             "default": _flag_default("features", "connection_agent_tool_grants", False),
@@ -11279,14 +11318,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "deliver those notes only to their own private conversations on their default agent or an agent "
                 "they own. Needs the Personal Knowledge Repository and chat user memory. OFF by default: nothing "
                 "is read from repositories and no such note is delivered anywhere."
-            ),
-        },
-        "improvement_five_tabs": {
-            "kind": "bool",
-            "default": _flag_default("features", "improvement_five_tabs", False),
-            "hint": (
-                "Show Improvement in five tabs: Conflicts becomes a view of Review and Loop "
-                "health and Impact become one Health & impact page. ON by default. Off: the seven tabs."
             ),
         },
         "agnes_private_everywhere": {
@@ -11797,7 +11828,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "memory_defined_term_guard", False),
             "hint": (
                 "Knowledge naming an agreed metric or glossary term waits for a person, is not proposed to everyone, "
-                "and is offered to the metric's owner as a suggested change. OFF by default. Takes effect on the "
+                "and is offered to the metric's owner as a suggested change. ON by default. Takes effect on the "
                 "next run of the improvement agent."
             ),
         },
@@ -11833,7 +11864,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "memory_group_scoped_knowledge", False),
             "hint": (
                 "Groups listed under Groups that keep their own knowledge keep it: new knowledge from a member "
-                "reaches only that group. OFF by default. Takes effect on the next run of the improvement agent."
+                "reaches only that group. ON by default. Takes effect on the next run of the improvement agent."
             ),
         },
         "agent_instruction_proposals": {
@@ -11870,15 +11901,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "The Store's AI review reads up to 256 KB, holds a bundle it could not read in full for an admin, "
                 "gets a second opinion before a security block, reuses the verdict for unchanged files and accepts "
                 "a description that follows its earlier rewrite. OFF by default. Takes effect on the next review."
-            ),
-        },
-        "memory_decision_effects": {
-            "kind": "bool",
-            "default": _flag_default("features", "memory_decision_effects", False),
-            "hint": (
-                "Memory review shows what each decision will do (who it reaches, what it retires, "
-                "whether checks are skipped) and records what happened (who retired an item and why, "
-                "what a proposal produced). ON by default. Takes effect on the next page load."
             ),
         },
         "mcp_skill_read": {
@@ -12105,15 +12127,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "reads everyone's sessions there, except sessions their owner marked private. agnes_sessions, "
                 "telemetry events, turns, LLM calls, the audit log, issue reports and transcripts stay each "
                 "person's own. OFF by default. Takes effect on the next query."
-            ),
-        },
-        "improvement_review_counts": {
-            "kind": "bool",
-            "default": _flag_default("features", "improvement_review_counts", False),
-            "hint": (
-                "Review filters and counts cover every proposal, not only the loaded page, and the Review tab, "
-                "Overview, Inbox and Improvement badge show one waiting count. ON by default. Takes effect on "
-                "the next request."
             ),
         },
         "memory_check_recovery": {
@@ -14831,6 +14844,18 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
         "it is ignored; a phone call from a workflow is part of agentic workflows and on wherever features.agent_workflows is on. "
         "Send null to remove a leftover value."
     ),
+    ("features", "memory_decision_effects"): (
+        "it is ignored; memory decisions state their effect and leave a record on every instance. Send null to remove a leftover value."
+    ),
+    ("features", "improvement_review_counts"): (
+        "it is ignored; Review filters and waiting counts cover every proposal on every instance. Send null to remove a leftover value."
+    ),
+    ("features", "improvement_five_tabs"): (
+        "it is ignored; Improvement shows five tabs on every instance. Send null to remove a leftover value."
+    ),
+    ("features", "memory_curator_tools"): (
+        "it is ignored; domain curators have their review tools on every instance. Send null to remove a leftover value."
+    ),
 }
 
 
@@ -15292,12 +15317,6 @@ def update_server_config(
         _product_events_sink.resume()
         if product_events_patch.get("enabled") is True:
             _product_events_sink.mark_live()
-
-    features_patch = request.sections.get("features")
-    if isinstance(features_patch, dict) and "improvement_review_counts" in features_patch:
-        from app.services.admin_queue_notify import refresh_waiting_counts
-
-        refresh_waiting_counts()
 
     # Audit entry — diff is computed on RAW values then `_diff_dicts`
     # redacts each row whose leaf key matches `_is_secret_key`. Pre-

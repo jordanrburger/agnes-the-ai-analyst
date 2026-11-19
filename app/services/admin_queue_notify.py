@@ -56,9 +56,7 @@ class RolledUpQueue:
     body: Callable[[int], str] | None = None
 
     def text(self, count: int) -> tuple[str, str | None]:
-        from app.services.improvement_waiting import one_count_on
-
-        if self.name and self.body and one_count_on():
+        if self.name and self.body:
             return self.name, self.body(count)
         return self.title(count), None
 
@@ -82,10 +80,8 @@ def _open_proposals(target_kind: str) -> Callable[[], int | None]:
 
 
 def _memory_review_count() -> int | None:
-    from app.services.improvement_waiting import one_count_on, review_waiting
+    from app.services.improvement_waiting import review_waiting
 
-    if not one_count_on():
-        return _open_proposals("memory")()
     waiting = review_waiting()
     return None if waiting is None else waiting.total
 
@@ -471,13 +467,19 @@ def outcome_text(queue_key: str, state: dict | None) -> str:
     return builder(state.get("actor")) if builder else "Handled"
 
 
+COUNTED_IN_REVIEW_QUEUE_KEYS = ("semantic_findings",)
+
+
 def _decision_queue_keys() -> list[str]:
     from app.web.admin_signals import ZONE_NEEDS_YOU, signals_for_zone
 
     return [
-        spec.key
-        for spec in signals_for_zone(ZONE_NEEDS_YOU)
-        if spec.severity == "action" and spec.key not in ROLLED_UP_QUEUE_KEYS
+        *(
+            spec.key
+            for spec in signals_for_zone(ZONE_NEEDS_YOU)
+            if spec.severity == "action" and spec.key not in ROLLED_UP_QUEUE_KEYS
+        ),
+        *COUNTED_IN_REVIEW_QUEUE_KEYS,
     ]
 
 

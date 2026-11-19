@@ -26,14 +26,12 @@ import { SkillPublishDialog } from '../../../../features/improvement/SkillPublis
 import {
   itemPath,
   proposalPath,
-  reviewCountsOn,
   reviewRoles,
   reviewStatusOn,
   teamHintOn,
 } from '../../../../features/improvement/paths'
 import { reviewKinds } from '../../../../features/improvement/proposalList'
 import { reviewFacets } from '../../../../features/improvement/review-facets'
-import { proposalFacets } from '../../../../features/improvement/proposal-columns'
 import {
   type ProposalHandlers,
   proposalAside,
@@ -130,9 +128,7 @@ function ProposalRoute() {
     })
     const roles = reviewRoles(bootstrap)
     const stateFacet = statusOn ? 'status' : 'check'
-    const facets = reviewCountsOn(bootstrap)
-      ? reviewFacets(known, reviewKinds(roles), 'open', undefined, stateFacet)
-      : proposalFacets(known, isAdmin, stateFacet)
+    const facets = reviewFacets(known, reviewKinds(roles), 'open', undefined, stateFacet)
     return nextWaitingProposal(client, roles, { search, facets }, current)
   }
 

@@ -440,6 +440,18 @@ class SessionFacetsPgRepository:
         with self._engine.connect() as conn:
             return {r.thread_id: dict(r._mapping) for r in conn.execute(stmt)}
 
+    def final_answers(self, thread_ids: list[str], *, chars: int) -> dict[str, str]:
+        wanted = list(dict.fromkeys(t for t in thread_ids if t))
+        if not wanted:
+            return {}
+        stmt = sa.text(
+            "SELECT ids.sid, LEFT(m.content, :chars) FROM unnest(CAST(:ids AS text[])) AS ids(sid) "
+            "JOIN LATERAL (SELECT content FROM chat_messages WHERE session_id = ids.sid AND role = 'assistant' "
+            "AND content IS NOT NULL AND TRIM(content) <> '' ORDER BY created_at DESC, id DESC LIMIT 1) m ON TRUE"
+        )
+        with self._engine.connect() as conn:
+            return {sid: text or "" for sid, text in conn.execute(stmt, {"ids": wanted, "chars": int(chars)})}
+
     def get_cache_keys(self, source: str, thread_ids: list[str]) -> dict[str, tuple[datetime | None, int | None]]:
         """``{thread_id: (conversation_end, prompt_version)}`` for the given threads of one corpus.
 
@@ -687,6 +699,67 @@ class SessionFacetsPgRepository:
                     }
                     for r in conn.execute(by_agent)
                 ],
+            }
+
+    def _history_terms(self, since: datetime | None, until: datetime) -> list[Any]:
+        table = SessionFacet.__table__
+        terms = [
+            table.c.conversation_start.isnot(None),
+            table.c.conversation_start < until,
+            table.c.is_probe.is_(False),
+            table.c.correct_refusal.isnot(True),
+            _not_private(),
+        ]
+        if since is not None:
+            terms.append(table.c.conversation_start >= since)
+        return terms
+
+    def first_conversation_start(self) -> datetime | None:
+        table = SessionFacet.__table__
+        stmt = sa.select(sa.func.min(table.c.conversation_start)).where(
+            table.c.conversation_start.isnot(None),
+            table.c.is_probe.is_(False),
+            table.c.correct_refusal.isnot(True),
+            _not_private(),
+        )
+        with self._engine.connect() as conn:
+            return conn.execute(stmt).scalar()
+
+    def adoption(self, *, since: datetime | None, until: datetime) -> dict[str, int]:
+        table = SessionFacet.__table__
+        stmt = sa.select(
+            sa.func.count().label("conversations"),
+            sa.func.count(sa.distinct(table.c.user_id)).label("people"),
+            sa.func.count().filter(table.c.task_succeeded.is_(True)).label("succeeded"),
+        ).where(*self._history_terms(since, until))
+        with self._engine.connect() as conn:
+            row = conn.execute(stmt).one()
+        return {"conversations": int(row.conversations), "people": int(row.people), "succeeded": int(row.succeeded)}
+
+    def weekly_history(self, *, since: datetime, until: datetime) -> dict[int, dict[str, int]]:
+        table = SessionFacet.__table__
+        bucket = sa.cast(
+            sa.func.floor(sa.extract("epoch", table.c.conversation_start - sa.literal(since)) / 604800),
+            sa.Integer,
+        ).label("bucket")
+        stmt = (
+            sa.select(
+                bucket,
+                sa.func.count().label("conversations"),
+                sa.func.count(sa.distinct(table.c.user_id)).label("people"),
+                sa.func.count().filter(table.c.task_succeeded.is_(True)).label("succeeded"),
+            )
+            .where(*self._history_terms(since, until))
+            .group_by(bucket)
+        )
+        with self._engine.connect() as conn:
+            return {
+                int(r.bucket): {
+                    "conversations": int(r.conversations),
+                    "people": int(r.people),
+                    "succeeded": int(r.succeeded),
+                }
+                for r in conn.execute(stmt)
             }
 
     def daily_trend(
