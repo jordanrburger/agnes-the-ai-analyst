@@ -214,9 +214,13 @@ def test_a_picture_belongs_to_the_data_authority_it_was_taken_under(state_backen
 )
 def test_shared_pictures_show_only_while_no_pictured_table_has_a_time_bound_rule(monkeypatch, tables, rules, shown):
     from src.artifacts import previews
+    from src.request_memo import request_memo
+
+    reads: list[int] = []
 
     class _Registry:
         def list_all(self):
+            reads.append(1)
             if isinstance(rules, Exception):
                 raise rules
             return [{"id": key, "access_policy_sql": sql} for key, sql in rules.items()]
@@ -226,7 +230,10 @@ def test_shared_pictures_show_only_while_no_pictured_table_has_a_time_bound_rule
     artifact = {"id": "a1", "data_mode": "shared", "status": "draft", "password_hash": None, "data_generation": 2}
     captured = {**previews.authority_of(artifact), "data_tables": tables}
 
-    assert previews.rendered_visible(artifact, audience=previews.MEMBER, captured=captured) is shown
+    with request_memo():
+        for _card in range(3):
+            assert previews.rendered_visible(artifact, audience=previews.MEMBER, captured=captured) is shown
+    assert len(reads) == (0 if tables is None else 1)
 
 
 def test_a_shared_artifact_reading_a_time_bound_table_is_never_photographed(monkeypatch):

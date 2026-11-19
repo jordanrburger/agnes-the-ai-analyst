@@ -109,23 +109,31 @@ def authority_matches(captured: Mapping[str, Any] | None, artifact: Mapping[str,
     )
 
 
+def _table_rules() -> dict[str, Any] | None:
+    try:
+        from src.repositories import table_registry_repo
+
+        return {str(r.get("id") or ""): r.get("access_policy_sql") for r in table_registry_repo().list_all()}
+    except Exception:
+        log.warning("artifact previews: could not read table access rules", exc_info=True)
+        return None
+
+
 def time_bound_tables(tables: Any) -> bool:
     if not isinstance(tables, list):
         return True
     if not tables:
         return False
-    try:
-        from src.access_policy_time import time_dependent
-        from src.repositories import table_registry_repo
-        from src.request_memo import memoized
+    from src.access_policy_time import time_dependent
+    from src.request_memo import memoized
 
-        rules = memoized(
-            ("artifact_preview_table_rules",),
-            lambda: {str(r.get("id") or ""): r.get("access_policy_sql") for r in table_registry_repo().list_all()},
-        )
+    rules = memoized(("artifact_preview_table_rules",), _table_rules)
+    if rules is None:
+        return True
+    try:
         return any(str(t) not in rules or time_dependent(rules[str(t)]) for t in tables)
     except Exception:
-        log.warning("artifact previews: could not read table access rules", exc_info=True)
+        log.warning("artifact previews: could not evaluate table access rules", exc_info=True)
         return True
 
 
