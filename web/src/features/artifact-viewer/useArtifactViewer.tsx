@@ -1583,7 +1583,7 @@ export function useArtifactViewer(
       assistant: agnes.on ? (
         <AskAgnesButton
           look="pill"
-          label={agnesEdits && !onPage ? `Edit with ${brand}` : `Ask ${brand}`}
+          label={`Ask ${brand}`}
           onClick={() => (panel === AGNES_PANEL ? setPanel(null) : openAgnes())}
         />
       ) : a.viewer?.ask_url && !trashed ? (
@@ -1600,7 +1600,7 @@ export function useArtifactViewer(
       tools: trashed ? undefined : (
         <>
           {wcTools.node}
-          {a.viewer?.edit && !(agnesEdits && !onPage) && (
+          {a.viewer?.edit && (
             <EditTool
               edit={a.viewer.edit}
               artifactId={id}
@@ -1677,14 +1677,16 @@ export function useArtifactViewer(
             ? `/chat?artifact=${encodeURIComponent(a.share_id)}`
             : null,
         edit:
-          a.viewer?.edit && !(agnesEdits && !onPage)
-            ? editHref(a.viewer.edit, id)
-              ? { label: editLabel(a.viewer.edit, brand), href: editHref(a.viewer.edit, id)! }
-              : {
-                  label: editLabel(a.viewer.edit, brand),
-                  onSelect: a.viewer.edit.state === 'final' ? reopenToEdit : startEdit,
-                }
-            : undefined,
+          a.viewer?.edit && agnesEdits && !onPage
+            ? { label: 'Edit', onSelect: openAgnes }
+            : a.viewer?.edit
+              ? editHref(a.viewer.edit, id)
+                ? { label: editLabel(a.viewer.edit, brand), href: editHref(a.viewer.edit, id)! }
+                : {
+                    label: editLabel(a.viewer.edit, brand),
+                    onSelect: a.viewer.edit.state === 'final' ? reopenToEdit : startEdit,
+                  }
+              : undefined,
         settings: () => setSettings(at(a.viewer?.level, 'manage') ? 'pd-sheet' : 'pd-details'),
         offer:
           bootstrap.user.id && a.owner_user_id === bootstrap.user.id

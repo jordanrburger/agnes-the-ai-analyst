@@ -398,18 +398,21 @@ export function EditTool({
   onAgnes?: () => void
 }) {
   if (!edit) return null
-  const label = editLabel(edit, brand)
+  const inPanel = edit.state === 'edit' && edit.route === 'agnes' && onAgnes !== undefined
+  const label = inPanel ? 'Edit' : editLabel(edit, brand)
+  const hint = inPanel
+    ? `Describe the change and ${brand} makes it in your private copy${edit.reason ? `. It can’t be edited by hand because ${edit.reason}` : ''}.`
+    : editHint(edit, brand)
   const content = (
     <>
       <Pencil aria-hidden size={14} />
       {busy ? 'Opening…' : label}
     </>
   )
-  const inPanel = edit.state === 'edit' && edit.route === 'agnes' && onAgnes !== undefined
   const href = inPanel ? null : editHref(edit, artifactId)
   return (
     <TooltipProvider>
-      <Tooltip tooltip={editHint(edit, brand)} placement="bottom" triggerAsChild>
+      <Tooltip tooltip={hint} placement="bottom" triggerAsChild>
         {href ? (
           <Button variant="invisible" size="small" asChild>
             <AppLink href={href}>{content}</AppLink>
@@ -422,7 +425,7 @@ export function EditTool({
             aria-busy={busy || undefined}
             onClick={() => {
               if (busy) return
-              if (inPanel) onAgnes()
+              if (inPanel) onAgnes?.()
               else if (edit.state === 'final') onReopen()
               else onEdit()
             }}
