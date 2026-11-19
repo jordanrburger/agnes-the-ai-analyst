@@ -2043,7 +2043,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="chat_admin_reads",
         purpose="rollout",
-        issue=None,
+        issue=7803,
         introduced="2026-11-19",
         config_keys=("features", "chat_admin_reads"),
         env_var="",

@@ -41,6 +41,7 @@ SHAREPOINT_FLEET_RUNS = "/api/admin/sharepoint/extraction/runs"
 AUTONOMOUS_AGENT_SWITCHES = ("autonomous_agent", "agent_conversations", "agent_topics", "agent_job_durable_runs")
 EXCLUDED_FROM_SWEEP = {
     "data_app_autoscaling": "gates a background agent that has no page or route to probe yet",
+    "chat_admin_reads": "only changes what a chat sandbox's own credential may read; the personas hold person tokens, so there is nothing to probe; covered by tests/test_native_foundation_mcp.py",
     "copilot_conversations": "changes live Copilot admissions and requires all durable-turn, early-admission, agent-job and cancellation prerequisites; covered by isolated engine-selection and live conversation acceptance",
     "copilot_model_choice": "needs a Copilot chat session and a model listed in chat.copilot.choice.models",
     "copilot_model_providers": "needs a Copilot chat session and a named provider with a real key; its broker route takes a sandbox ticket, so the personas have nothing to probe",
@@ -559,9 +560,7 @@ SWEEP: dict[str, SweptFlag] = {
     "memory_team_hint_scope": SweptFlag(
         ("features", "memory_team_hint_scope"), inert_while_off=("corporate_memory_v2",)
     ),
-    "memory_group_checks": SweptFlag(
-        ("features", "memory_group_checks"), inert_while_off=("corporate_memory_v2",)
-    ),
+    "memory_group_checks": SweptFlag(("features", "memory_group_checks"), inert_while_off=("corporate_memory_v2",)),
     "memory_impact_honest_numbers": SweptFlag(
         ("corporate_memory_v2", "impact_honest_numbers"), inert_while_off=("corporate_memory_v2",)
     ),
