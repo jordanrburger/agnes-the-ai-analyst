@@ -32523,7 +32523,7 @@
                 "type": "null"
               }
             ],
-            "description": "Estimate of the next scheduled check sweep; null when no artifact uses the query, because an unused query is not checked automatically.",
+            "description": "Estimate of the next scheduled check sweep; null when no artifact uses the query and it has no inputs, because such a query is not checked automatically.",
             "title": "Next Sweep At"
           },
           "reason": {
@@ -229004,7 +229004,7 @@
     },
     "/api/certified-queries/{query_id}/certification": {
       "put": {
-        "description": "Certify a query against a reference result (owner or admin).\n\nThe query is run as its assigned owner with `reference_params` and compared with\n`expected_result` under `tolerance`. A mismatch answers 422 `reference_mismatch` with a\nbounded diff, a run that fails answers 422 `reference_execution_failed`, and 409\n`definition_changed` means the definition or the owner moved since the review.",
+        "description": "Certify a query against a reference result (owner or admin).\n\nThe query is run as its assigned owner with `reference_params` and compared with\n`expected_result` under `tolerance`. A mismatch answers 422 `reference_mismatch` with a\nbounded diff, a run that fails answers 422 `reference_execution_failed`, and 409\n`definition_changed` means the definition or the owner moved since the review.\nA query with inputs first calls each input's tool as the owner, with the owner's own\nsign-in; an input that fails or returns only part of its rows answers 422 with an\n`input_*` code, the `input` name, `fetch_kind` and `fetch_reason`.",
         "operationId": "certify_certified_query_api_certified_queries__query_id__certification_put",
         "parameters": [
           {

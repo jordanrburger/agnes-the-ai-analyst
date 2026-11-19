@@ -81,6 +81,8 @@ def _relation_refusal(relation: ResolvedRelation, principal: GatePrincipal) -> R
     from connectors.internal.access import is_internal_table
 
     place = relation.place
+    if place == "input":
+        return None
     if not principal.is_admin and relation.name in INTERNAL_EXTRACT_TABLES:
         return Refusal("sql_reference_not_allowed", 403, INTERNAL_EXTRACT_TABLE_MESSAGE, subject=relation.ref.written)
     if place == "system":
@@ -137,6 +139,14 @@ def check_sql(sql: str, *, view: CatalogView, principal: GatePrincipal) -> Parse
         return Refusal("sql_not_inspectable", 400, _UNINSPECTABLE_MESSAGE)
     if isinstance(parsed, Refusal):
         return parsed
+    collision = view.input_collision()
+    if collision is not None:
+        return Refusal(
+            "input_name_collision",
+            422,
+            f"input {collision} has the name of a table or view this query can read; rename the input",
+            subject=collision,
+        )
     try:
         resolved = [resolve(ref, view) for ref in parsed.relations]
         refusal = authorize(parsed, resolved, principal)

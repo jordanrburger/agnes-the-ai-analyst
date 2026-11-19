@@ -5,6 +5,8 @@ import { computersAvailable } from '../computers/api'
 import { ComputerSection } from './ComputerSection'
 import { openEndedLine, otherChannelsLine } from './model'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
+import { readBootstrap } from '../../bootstrap'
+import { PlaceAbout } from './PlaceAbout'
 
 type Area = NonNullable<AgentPanel['reach']>['areas'][number]
 
@@ -133,11 +135,20 @@ export function aboutFacts(panel: AgentPanel): Fact[] {
   return facts
 }
 
+function peopleAvailable(): boolean {
+  try {
+    return readBootstrap().nav?.can.can_people === true
+  } catch {
+    return false
+  }
+}
+
 export function AboutTab({ panel, api }: { panel: AgentPanel; api?: AgentPanelApi }) {
   const computer = api !== undefined && panel.relation === 'owner' && computersAvailable()
   return (
     <div className="tw:flex tw:flex-col tw:gap-4">
       <FactList facts={aboutFacts(panel)} layout="columns" />
+      {peopleAvailable() && panel.kind !== 'default' ? <PlaceAbout panel={panel} /> : null}
       {computer ? <ComputerSection api={api} panel={panel} /> : null}
     </div>
   )

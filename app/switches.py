@@ -3115,6 +3115,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="mcp_refresh_reuse_ends_grant",
+        purpose="config",
+        config_keys=("mcp", "refresh_reuse_ends_grant"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "What happens when an AI tool connected over MCP presents a refresh token it already exchanged "
+            "for a new one, more than a minute after the exchange: a sign that the token was copied, or of a "
+            "tool that keeps an old token. The attempt is always refused and recorded in the audit log as "
+            "mcp_oauth.refresh_reuse. On: it also disconnects that tool for that person, who signs the tool "
+            "in again. Off: nothing else changes. Tools that run several sessions on one sign-in can "
+            "present old tokens in normal use, so read the audit log before turning this on. Requires a "
+            "Postgres-backed instance; on DuckDB reuse is neither recorded nor acted on."
+        ),
+    ),
+    Switch(
         name="kai_broker_mcp_enabled",
         purpose="config",
         config_keys=("kai", "broker_mcp_enabled"),
@@ -3375,9 +3395,12 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "A certified query may declare `inputs`: calls to read-only passthrough tools of MCP sources with "
             "per-person sign-in, each written like an Artifact fetch, whose rows the query's SQL reads by the "
-            "input's name. Inputs are stored, validated as the editing person and part of the definition hash; "
-            "they are not run yet, so certifying a query with inputs answers `422 inputs_not_executable`. "
-            "Off: creating or editing a query with inputs, and certifying one, answers `422 feature_disabled`. "
+            "input's name. Inputs are stored, validated as the editing person and part of the definition hash. "
+            "Certifying calls each input as the query owner and the daily check as the reference owner, with "
+            "that person's own sign-in; a failed, throttled, capped or incomplete input fails the run with an "
+            "`input_*` code. A query with inputs is in the daily sweep even when no artifact uses it. "
+            "Off: creating or editing a query with inputs, and certifying one, answers `422 feature_disabled`, "
+            "and its daily check records `error` with reason `feature_disabled`. "
             "Needs `metric_governance` on."
         ),
     ),

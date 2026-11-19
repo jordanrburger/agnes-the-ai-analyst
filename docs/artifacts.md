@@ -1465,7 +1465,9 @@ An entry may also carry `"reader_filters": ["country"]` and
   "params": {...}, "max_rows"}` (exactly one of `sql`, `metric`,
   `certified_query`). Publishing needs a current certification (not revoked,
   its definition hash and reference owner equal to the query's now), else
-  `422 certified_query_not_certified`; the stored entry pins
+  `422 certified_query_not_certified`; a certified query that declares MCP
+  inputs is refused with `422 certified_query_inputs_not_supported` (artifacts
+  do not run inputs yet, #7178); the stored entry pins
   `certification_id`, `definition_hash`, the reference owner and the tables
   read, and carries the parameters resolved against the declared ones (typed,
   allowed values, min/max) so a refresh binds exactly those values with the
