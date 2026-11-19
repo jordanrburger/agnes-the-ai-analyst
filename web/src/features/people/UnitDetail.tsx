@@ -336,9 +336,9 @@ function PeopleUnitDetail({ api, param, node, backHref }: UnitDetailProps) {
       title: 'People',
       frame: false,
       body:
-        found.direct_members.length > 0 ? (
+        (found.direct_members ?? []).length > 0 ? (
           <QuickFilterRows
-            rows={found.direct_members}
+            rows={found.direct_members ?? []}
             noun={PEOPLE}
             searchText={(member) => [member.name ?? '', member.email, member.title ?? '']}
             nothingFound="Nobody in this unit matches your search."
@@ -401,7 +401,7 @@ function PeopleUnitDetail({ api, param, node, backHref }: UnitDetailProps) {
         }),
         back: backHref ? { href: backHref, label: 'Units' } : undefined,
         secondaryAction: chartLink(
-          found.direct_members[0]?.email ??
+          found.direct_members?.[0]?.email ??
             rows.data?.items.find((row) => row.kind === 'person')?.email ??
             undefined,
         ),

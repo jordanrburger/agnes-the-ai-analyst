@@ -166,6 +166,38 @@ def projected_unit(agent: dict[str, Any], parent_agent_id: str | None, unit_path
     return effective_unit(agent_id, places, dict.fromkeys(places, owner_path), led)[0] or []
 
 
+def _directory_unit_within(path: list[str] | None) -> list[str] | None:
+    found = list(path or [])
+    repo = directory_repo()
+    while found and not repo.unit_path_exists(found):
+        found.pop()
+    return found or None
+
+
+def inherited_units_of_children(agent_id: str) -> dict[str, list[str]]:
+    from src.people.agent_units import led_names
+
+    children = agent_place_repo().children_of([agent_id]).get(agent_id) or []
+    if not children:
+        return {}
+    places = _places_with_ancestors([c["id"] for c in children])
+    led = led_names()
+    owner_paths: dict[str, list[str] | None] = {}
+    kept: dict[str, list[str]] = {}
+    for child in children:
+        owner_id = str(child.get("owner_user_id") or "")
+        if owner_id not in owner_paths:
+            owner_paths[owner_id] = owner_unit(owner_id)
+        path, source = effective_unit(child["id"], places, dict.fromkeys(places, owner_paths[owner_id]), led)
+        if source == "agent_led":
+            path = _directory_unit_within(path)
+        elif source != "parent":
+            continue
+        if path:
+            kept[child["id"]] = list(path)
+    return kept
+
+
 def accountability_for(agents: list[dict[str, Any]], caller_id: str, *, admin: bool) -> dict[str, dict[str, Any]]:
     from src.people.agent_units import led_names, unit_records
 

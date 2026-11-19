@@ -575,7 +575,13 @@ def require_broker_ticket(request: Request) -> Dict[str, Any]:
     refusal = channel_turns.gate_broker_ticket(row)
     if refusal is not None:
         raise HTTPException(status_code=401, detail=refusal)
-    from app.auth.run_identity import AGENT_PAUSED, TASK_YIELDED, agent_is_paused, session_run_is_yielded
+    from app.auth.run_identity import (
+        AGENT_PAUSED,
+        RUN_REFUSAL_HEADER,
+        TASK_YIELDED,
+        agent_is_paused,
+        session_run_is_yielded,
+    )
     from src.workflows.agent_claims import ticket_refusal, ticket_session
 
     session = ticket_session(row)
@@ -597,7 +603,7 @@ def require_broker_ticket(request: Request) -> Dict[str, Any]:
         raise HTTPException(status_code=403, detail=AGENT_PAUSED)
     if session_run_is_yielded(row.get("session_id")):
         note_step_refusal(row.get("session_id"), TASK_YIELDED)
-        raise HTTPException(status_code=403, detail=TASK_YIELDED)
+        raise HTTPException(status_code=403, detail=TASK_YIELDED, headers={RUN_REFUSAL_HEADER: TASK_YIELDED})
     step_refusal = ticket_refusal(row)
     if step_refusal is not None:
         log_safe(
