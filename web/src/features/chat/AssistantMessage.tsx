@@ -39,6 +39,7 @@ import { SetupChoices } from './SetupChoices'
 import { setupChoicesOf } from './setupAnswers'
 import type { ChatConnectionsClient } from '../chat-connections/api'
 import { ConnectionOfferCard } from '../chat-connections/ConnectionOfferCard'
+import { NotConnectedCards } from '../chat-connections/NotConnectedCards'
 import { connectionCardOf } from '../chat-connections/connectionCardResult'
 import type { ArtifactsApi } from './artifactsApi'
 import { DecisionView, type DecisionHandlers } from './DecisionView'
@@ -80,6 +81,8 @@ export interface Suggest {
   onSendAction?: (text: string, turnId: string | null) => void
 }
 
+const QUESTION_TOOL = /(^|__)AskUserQuestion$/
+
 export const AssistantMessage = ({
   message,
   identity,
@@ -96,6 +99,7 @@ export const AssistantMessage = ({
   settingsChanges,
   conversationalAgents,
   chatConnections,
+  chatId,
   fileChips,
   citations,
   paneErrored,
@@ -119,6 +123,7 @@ export const AssistantMessage = ({
   settingsChanges?: SettingsChangesClient
   conversationalAgents?: ConversationalAgentsClient
   chatConnections?: ChatConnectionsClient
+  chatId?: string
   fileChips: FileChipsContext | undefined
   citations: Citations | undefined
   paneErrored: ReadonlySet<string>
@@ -146,6 +151,19 @@ export const AssistantMessage = ({
     [live, message.id, message.parts],
   )
   const steps = segments.flatMap((segment) => (segment.kind === 'steps' ? segment.parts : []))
+  const settledCards = segments.flatMap((segment) => {
+    const card = segment.kind === 'decision' ? decisions[segment.requestId] : undefined
+    return card && card.decision !== null ? [card] : []
+  })
+  const recorded = new Set(
+    settledCards.flatMap((card) =>
+      card.kind === 'approval' && card.toolUseId ? [card.toolUseId] : [],
+    ),
+  )
+  const asked = settledCards.some((card) => card.kind === 'question')
+  const processSteps = steps.filter(
+    (part) => !recorded.has(part.tool_use_id) && !(asked && QUESTION_TOOL.test(part.tool)),
+  )
   const recovered = segments.every(
     (segment, index) =>
       segment.kind !== 'steps' ||
@@ -263,11 +281,12 @@ export const AssistantMessage = ({
         }
       >
         <div className="tw:flex tw:flex-col tw:gap-3">
-          {steps.length > 0 && !message.id.startsWith('local-') && (
+          {processSteps.length > 0 && !message.id.startsWith('local-') && (
             <ChatProcess>
-              <StepRun parts={steps} live={live} recovered={recovered} failed={failed} />
+              <StepRun parts={processSteps} live={live} recovered={recovered} failed={failed} />
             </ChatProcess>
           )}
+          {!live && <NotConnectedCards parts={steps} sessionId={chatId} client={chatConnections} />}
           {segments.map((segment, index) => {
             if (segment.kind === 'decision') {
               const card = decisions[segment.requestId]

@@ -1,7 +1,6 @@
 import { ChatNotice, InlineStepLabel } from '@keboola/design'
 import { Hand, ListChecks } from '@keboola/design/icons'
 import type { ToolPart } from './model'
-import { StepNotes } from './StepNotes'
 import { failedCount, groupFooter, progressLine, runVariant, WAITING_FOR_OK } from './steps'
 import { errorLine, notConnectedTarget, semanticWarnings } from './toolText'
 import { useNow } from './useNow'
@@ -65,7 +64,6 @@ export const ProgressLine = ({
         </ChatNotice>
       ))}
       {footer && <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">{footer}</p>}
-      <StepNotes parts={parts} live={live} recovered={recovered} running={running} />
     </div>
   )
 }

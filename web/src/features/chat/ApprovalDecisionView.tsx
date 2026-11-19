@@ -78,7 +78,10 @@ const ApprovalBody = ({ view }: { view: ApprovalView }) => {
       {details && (
         <DetailsToggle label={view.detailsLabel}>
           {view.message && (
-            <p className="tw:m-0 tw:whitespace-pre-wrap tw:break-words tw:rounded-md tw:bg-muted tw:p-3 tw:text-sm">
+            <p
+              className="tw:m-0 tw:whitespace-pre-wrap tw:break-words tw:rounded-md tw:bg-muted tw:p-3 tw:text-sm"
+              style={{ maxHeight: 160, overflowY: 'auto' }}
+            >
               {view.message}
             </p>
           )}

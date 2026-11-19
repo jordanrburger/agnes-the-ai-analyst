@@ -3,7 +3,6 @@ import { ChevronDown, Hand } from '@keboola/design/icons'
 import { useState, type ReactNode } from 'react'
 import type { ToolPart } from './model'
 import { useLookNext } from '../../patterns'
-import { StepNotes } from './StepNotes'
 import { StepRow } from './StepRow'
 import {
   groupFooter,
@@ -106,7 +105,6 @@ export const StepGroup = ({
           {rows}
         </InlineStepGroup>
       )}
-      <StepNotes parts={parts} live={live} recovered={recovered} running={running} />
     </div>
   )
 }

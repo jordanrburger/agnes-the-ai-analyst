@@ -9,6 +9,8 @@ import { cellText, TABLE_MAX_ROWS } from './toolText'
 
 export const ANSWER_TABLE_ROWS = 8
 
+const ID_LIKE = /(^|_)(id|year|code|zip|postal|phone)$/i
+
 export const downloadText = (name: string, text: string) => {
   const url = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }))
   const link = document.createElement('a')
@@ -42,7 +44,9 @@ export const AnswerDataTable = memo(function AnswerDataTable({
       table.columns.map((key) => ({
         key,
         label: readableName(key),
-        numeric: table.rows.every((row) => row[key] === null || typeof row[key] === 'number'),
+        numeric:
+          !ID_LIKE.test(key) &&
+          table.rows.every((row) => row[key] === null || typeof row[key] === 'number'),
       })),
     [table],
   )

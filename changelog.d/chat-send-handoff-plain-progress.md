@@ -51,3 +51,7 @@
   "Run the Nightly load job?", "Post a message to #sales-pipeline?"), the button says the action (Delete, Run,
   Post) and commands, ids and message bodies sit under Show command or Show message. Quick question cards say
   "Question 1 of 2" and show their keyboard hints on hover or focus.
+- **Connecting a tool happens in the chat.** When a step can't run because a tool isn't connected, the answer
+  shows a card with the tool's logo and a Connect button that signs you in and brings you back to the chat,
+  instead of a link to the Library.
+- **Links in an answer offer Copy link in a small card on hover**, instead of an icon over the next words.

@@ -26,6 +26,7 @@ export interface ArgPanel {
 export interface ConnectTarget {
   label: string
   href: string
+  sourceId: string
 }
 
 const CONSOLE_TABLE = /[─-╿]/
@@ -184,6 +185,7 @@ export const notConnectedTarget = (result: JsonValue | undefined): ConnectTarget
   if (!match?.[1] || !match[2]) return null
   return {
     label: match[1],
+    sourceId: match[2],
     href: `/library?view=connections&sel=${encodeURIComponent(`mcp_source:${match[2]}`)}`,
   }
 }

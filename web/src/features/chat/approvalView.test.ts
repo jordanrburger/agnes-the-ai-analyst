@@ -143,10 +143,7 @@ describe('approvalView in plain words', () => {
       denyLabel: "Don't delete",
       danger: true,
       detailsLabel: 'Show details',
-      facts: [
-        { label: 'Name', value: 'Pipeline Watch' },
-        { label: 'Agent id', value: 'ag_42' },
-      ],
+      facts: [{ label: 'Name', value: 'Pipeline Watch' }],
     })
     expect(
       approvalView(
@@ -181,7 +178,7 @@ describe('approvalView in plain words', () => {
       detailsLabel: 'Show message',
       code: '',
     })
-    expect(view.facts.map((fact) => fact.label)).toEqual(['Channel', 'Thread ts'])
+    expect(view.facts.map((fact) => fact.label)).toEqual(['Channel'])
   })
 
   it('takes the long quote out of a server-worded title', () => {

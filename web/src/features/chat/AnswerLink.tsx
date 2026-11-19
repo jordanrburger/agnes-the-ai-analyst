@@ -1,4 +1,4 @@
-import { Button } from '@keboola/design'
+import { Button, HoverCard } from '@keboola/design'
 import { Copy } from '@keboola/design/icons'
 import type { ComponentProps } from 'react'
 import { AppLink } from '../../patterns/AppLink'
@@ -24,20 +24,23 @@ export const AnswerLink = ({
     )
   }
   return (
-    <span className="chat-link">
-      <AppLink href={href} external externalMark={false} {...rest}>
-        {children}
-      </AppLink>
-      <Button
-        variant="invisible"
-        size="icon-2xs"
-        className="chat-link__copy"
-        aria-label="Copy link"
-        onClick={() => void copyText(href, { copied: 'Link copied' })}
-      >
-        <Copy aria-hidden />
-      </Button>
-    </span>
+    <HoverCard openDelay={300} closeDelay={150}>
+      <HoverCard.Trigger asChild>
+        <AppLink href={href} external externalMark={false} {...rest}>
+          {children}
+        </AppLink>
+      </HoverCard.Trigger>
+      <HoverCard.Content side="top" align="start" sideOffset={4} className="tw:p-1">
+        <Button
+          variant="invisible"
+          size="small"
+          onClick={() => void copyText(href, { copied: 'Link copied' })}
+        >
+          <Copy aria-hidden size={13} />
+          Copy link
+        </Button>
+      </HoverCard.Content>
+    </HoverCard>
   )
 }
 

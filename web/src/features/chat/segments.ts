@@ -45,7 +45,8 @@ export const segmentsOf = (parts: readonly MessagePart[]): Segment[] =>
         ]
       }
       if (part.type === 'tool') {
-        if (isReadinessTool(part.tool)) return out
+        if (isReadinessTool(part.tool))
+          return last?.kind === 'text' ? [...out, { kind: 'gap', key: `gap-${index}` }] : out
         if (isSilentTool(part.tool)) return [...out, { kind: 'gap', key: `gap-${index}` }]
         if (last?.kind === 'steps')
           return [...out.slice(0, -1), { ...last, parts: [...last.parts, part] }]

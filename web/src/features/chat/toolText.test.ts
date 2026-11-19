@@ -61,6 +61,7 @@ describe('tool step text', () => {
       "You are not connected to 'Salesforce'. Connect it at /me/connections?source=sf.prod"
     expect(notConnectedTarget(missing)).toEqual({
       label: 'Salesforce',
+      sourceId: 'sf.prod',
       href: '/library?view=connections&sel=mcp_source%3Asf.prod',
     })
     expect(isFailedResult(null, missing)).toBe(true)

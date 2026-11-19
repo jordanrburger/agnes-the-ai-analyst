@@ -82,13 +82,15 @@ const labelOf = (key: string) => {
   return words.charAt(0).toUpperCase() + words.slice(1)
 }
 
+const HIDDEN_FACTS = /(^|_)(ts|id|uuid)$/i
+
 const argFacts = (command: string, skip: readonly string[] = []): ApprovalFact[] => {
   const value = parsedCommand(command)
   if (!isRecord(value)) return []
   const masked = maskSecrets(value)
   if (!isRecord(masked)) return []
   return Object.entries(masked)
-    .filter(([key]) => !skip.includes(key))
+    .filter(([key]) => !skip.includes(key) && !HIDDEN_FACTS.test(key))
     .map(([key, v]) => ({
       label: labelOf(key),
       value: v === null || v === '' ? '(empty)' : typeof v === 'string' ? v : JSON.stringify(v),

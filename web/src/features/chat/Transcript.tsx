@@ -307,6 +307,7 @@ export const Transcript = ({
           settingsChanges={settingsChanges}
           conversationalAgents={conversationalAgents}
           chatConnections={chatConnections}
+          chatId={notes.chatId ?? undefined}
           fileChips={fileChips ?? undefined}
           citations={citations ?? undefined}
           paneErrored={paneErrored}
