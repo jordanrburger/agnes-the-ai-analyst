@@ -206,6 +206,8 @@ Google account, connect yours once. See
   (it's also in the account menu) and look under **Personal access
   tokens**. You can see every token you've created, when each was last used
   and when it expires. You can also revoke any token you no longer need.
+  A token's name is plain text of at most 200 characters: line breaks, tabs
+  and invisible formatting characters are refused.
 - **Revoke right away if a token might have leaked.** Then generate a new
   one and update your tools.
 - **A Cowork setup bundle** is exchanged for a token named
@@ -239,6 +241,12 @@ Google account, connect yours once. See
   tool signed in through Agnes and revokes its sign-in as it disconnects,
   every credential Agnes gave that tool for your account stops working at
   once. To stop a token-based connection completely, also revoke its token.
+- **Signing out signs out your connectors.** When you sign out of {{ brand }},
+  change or reset your password, or an admin ends your sessions, every tool
+  that signed in through {{ brand }} stops working and asks you to sign in
+  again; a personal access token keeps working until you revoke it. Ending
+  sessions works only on an instance that keeps its application state in
+  Postgres.
 
 ## Troubleshooting
 

@@ -95,6 +95,8 @@ Deploying, configuring, and running an Agnes instance.
 - [`observability.md`](observability.md) — structured logs, metrics, and what each carries
 - [`session-telemetry-managed-machines.md`](session-telemetry-managed-machines.md) — pointing Claude Code and Codex on managed machines at the server's OTLP endpoint: token kinds, `managed-settings.json` and Codex machine-wide config, attribution and identity assignment
 - [`session-analysis.md`](session-analysis.md) — on-instance conversation facet extraction: corpora, config, incremental caching, reconciliation rules, cost
+- [`session-sensitivity-provider-contract.md`](session-sensitivity-provider-contract.md) — the contract an organization's own session sensitivity provider implements
+- [`session-sensitivity-audit.md`](session-sensitivity-audit.md) — session sensitivity for auditors: what is rated, when, who reads what, erase, errors, reproduction
 - [`corporate-memory-v2.md`](corporate-memory-v2.md) — corporate memory (the only store since the legacy `knowledge_items` store was removed in M7 part B, #3838): the item store, the review queue, the `memory_domain_curation` grant, the hourly improvement agent and delivery. The legacy governance design and v1 ADR are in [`archive/`](archive/README.md)
 - [`gcp-logging.md`](gcp-logging.md) — shipping container logs to Google Cloud Logging (fluentd driver + Ops Agent)
 - [`datadog-logging.md`](datadog-logging.md) — shipping container logs to Datadog instead (json-file driver + host agent)

@@ -242,7 +242,7 @@ const STATUS_ORDER = [
   NOT_PUBLISHED,
   'In trash',
 ]
-const ACCESS_ORDER = ['Private', 'Selected', 'Everyone', 'Public link']
+const ACCESS_ORDER = ['Private', 'People and groups', 'Everyone', 'Public link']
 const EDITED_ORDER = ['Today', '1 to 7 days ago', '8 to 30 days ago', 'Over 30 days ago', 'Never']
 const NO_AGENT = '\u0000no-agent'
 const NO_TAGS = '\u0000no-tags'
@@ -372,14 +372,14 @@ export function ArtifactDisplayMenu({
   cards?: boolean
   cardTags?: boolean
   onChange: (next: DisplayPrefs) => void
-  onLayout: (next: Layout) => void
+  onLayout?: (next: Layout) => void
   onPatch: (next: Partial<FiltersSearch>) => void
 }) {
   const sort = sortOf(search)
   const sortChanged = sort !== defaultSort(search)
   return (
     <DisplayMenu
-      layout={{ value: layout, onChange: onLayout }}
+      layout={onLayout ? { value: layout, onChange: onLayout } : undefined}
       ordering={{
         items: sortsFor(search).map((value) => ({ value, label: SORT_LABELS[value] })),
         value: sort,

@@ -1800,6 +1800,28 @@ def _run_artifacts_reserved_expire(payload: dict) -> dict:
         logger.warning("artifacts-reserved-expire: asset cleanup failed; retrying on the next run", exc_info=True)
         result["assets_error"] = True
     try:
+        from src.artifacts.reader_drafts import prune as prune_reader_drafts
+        from src.repositories import use_pg
+
+        if use_pg():
+            result.update(prune_reader_drafts())
+    except Exception:
+        logger.warning(
+            "artifacts-reserved-expire: kept form answer cleanup failed; retrying on the next run", exc_info=True
+        )
+        result["reader_drafts_error"] = True
+    try:
+        from src.artifacts.response_receipts import prune as prune_response_receipts
+        from src.repositories import use_pg
+
+        if use_pg():
+            result.update(prune_response_receipts())
+    except Exception:
+        logger.warning(
+            "artifacts-reserved-expire: form answer receipt cleanup failed; retrying on the next run", exc_info=True
+        )
+        result["response_receipts_error"] = True
+    try:
         from src.artifacts.service import service
         from src.artifacts.transfer_import import sweep_imports
 
@@ -2721,9 +2743,10 @@ def _run_admin_queue_notifications(payload: dict) -> dict:
 
 
 def _run_memory_question_asks(payload: dict) -> dict:
+    from src.corporate_memory.owner_digest import run_owner_digest
     from src.corporate_memory.question_inbox import run_asks
 
-    return run_asks()
+    return {**run_asks(), "digest": run_owner_digest()}
 
 
 def _run_sharepoint_crawl_watch(payload: dict) -> dict:
@@ -2848,6 +2871,12 @@ def _run_jobs_prune(payload: dict) -> dict:
     from app.worker.kinds_jobs_prune import run_jobs_prune
 
     return run_jobs_prune(payload)
+
+
+def _run_session_sensitivity(payload: dict) -> Any:
+    from app.worker.kinds_session_sensitivity import run_session_sensitivity
+
+    return run_session_sensitivity(payload)
 
 
 def _run_product_events_prune(payload: dict) -> dict:
@@ -3797,6 +3826,17 @@ def register_all_kinds() -> None:
             handler=_run_jobs_prune,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    from app.worker.kinds_session_sensitivity import LEASE_SECONDS as SESSION_SENSITIVITY_LEASE_S
+
+    register_kind(
+        JobKind(
+            name="session-sensitivity-rate",
+            handler=_run_session_sensitivity,
+            lane=LIGHT_LANE,
+            lease_seconds=SESSION_SENSITIVITY_LEASE_S,
             retry_in_seconds=None,
         )
     )

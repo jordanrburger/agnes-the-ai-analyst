@@ -7,7 +7,7 @@ import {
 } from './approvalPreview'
 import type { ApprovalCard, ApprovalDecision } from './model'
 import { maskSecrets, maskSecretText } from './secretMask'
-import { toolLabel } from './stepLabels'
+import { actionPhrase, isDestructiveTool, toolLabel } from './stepLabels'
 
 export interface ApprovalFact {
   label: string
@@ -16,6 +16,7 @@ export interface ApprovalFact {
 
 export interface ApprovalView {
   question: string
+  consequence?: string
   allowLabel: string
   denyLabel: string
   danger: boolean
@@ -25,7 +26,8 @@ export interface ApprovalView {
   preview: ApprovalPreview | null
   facts: ApprovalFact[]
   code: string
-  details: string
+  message?: string
+  detailsLabel: string
 }
 
 export const APPROVAL_RECORD: Readonly<Record<ApprovalDecision, string>> = {
@@ -80,15 +82,19 @@ const labelOf = (key: string) => {
   return words.charAt(0).toUpperCase() + words.slice(1)
 }
 
-const argFacts = (command: string): ApprovalFact[] => {
+const HIDDEN_FACTS = /(^|_)(ts|id|uuid)$/i
+
+const argFacts = (command: string, skip: readonly string[] = []): ApprovalFact[] => {
   const value = parsedCommand(command)
   if (!isRecord(value)) return []
   const masked = maskSecrets(value)
   if (!isRecord(masked)) return []
-  return Object.entries(masked).map(([key, v]) => ({
-    label: labelOf(key),
-    value: v === null || v === '' ? '(empty)' : typeof v === 'string' ? v : JSON.stringify(v),
-  }))
+  return Object.entries(masked)
+    .filter(([key]) => !skip.includes(key) && !HIDDEN_FACTS.test(key))
+    .map(([key, v]) => ({
+      label: labelOf(key),
+      value: v === null || v === '' ? '(empty)' : typeof v === 'string' ? v : JSON.stringify(v),
+    }))
 }
 
 const commandText = (command: string) => {
@@ -98,31 +104,254 @@ const commandText = (command: string) => {
   return value === undefined ? maskSecretText(trimmed) : JSON.stringify(maskSecrets(value), null, 2)
 }
 
-const questionFor = (card: ApprovalCard, brand: string, preview: ApprovalPreview | null) => {
-  if (card.plan) return 'Start working from this plan?'
+const stringArg = (args: Record<string, JsonValue> | undefined, keys: readonly string[]) => {
+  for (const key of keys) {
+    const value = args?.[key]
+    if (typeof value === 'string' && value.trim()) return { key, value: value.trim() }
+  }
+  return null
+}
+
+const capitalized = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
+
+const titleCase = (slug: string) =>
+  slug
+    .split(/[-_\s]+/)
+    .filter(Boolean)
+    .map(capitalized)
+    .join(' ')
+
+export const CANT_UNDO = "This can't be undone."
+
+const COMPOUND = /;|&&|\|\||\||>|`|\$\(/
+
+const WRITES = /\b(insert|update|delete|create|drop|alter|truncate|copy|attach|merge|replace)\b/i
+
+const DANGEROUS: readonly (readonly [RegExp, string])[] = [
+  [/(^|[;&|]\s*)(sudo\s+)?(rm|rmdir|shred)\s|\s-delete\b|(^|[;&|]\s*)truncate\s/, 'Delete files?'],
+  [/\b(drop|truncate)\s+table\b|\bdelete\s+from\b/i, 'Delete data?'],
+]
+
+const PLAIN: readonly (readonly [RegExp, string])[] = [
+  [/^\s*agnes\s+(push|admin)\b/, 'Change settings or data on the server?'],
+  [
+    /^\s*curl\s.*\s(-X\s*(POST|PUT|PATCH|DELETE)|-d|--data\S*|-F|--form)\b/i,
+    'Send data to a website?',
+  ],
+  [/^\s*(curl|wget)\s/, 'Read from a website?'],
+  [/^\s*(\S*\/)?python[\d.]*\s/, 'Run a script?'],
+  [/^\s*git\s+push\b/, 'Publish code changes?'],
+]
+
+const REMOVE = /^\s*(?:sudo\s+)?rm\s+((?:-[\w-]+\s+)*)(['"]?)([^\s'";&|*?]+)\2\s*$/
+
+const AGNES_DELETE = /^\s*agnes\s+([a-z]+)\s+(?:delete|remove|rm|purge)\s+(['"]?)([\w.-]+)\2\s*$/i
+
+const removeTitle = (command: string) => {
+  const match = REMOVE.exec(command)
+  if (!match) return null
+  const name = (match[3] ?? '').replace(/\/+$/, '').split('/').pop() ?? ''
+  if (!name || name === '.' || name === '..') return null
+  return /(^|\s)(-[a-zA-Z]*[rR][a-zA-Z]*|--recursive)\s/.test(match[1] ?? '')
+    ? `Delete the ${name} folder?`
+    : `Delete the file ${name}?`
+}
+
+const agnesDeleteTitle = (command: string) => {
+  const match = AGNES_DELETE.exec(command)
+  return match ? `Delete the ${titleCase(match[3] ?? '')} ${match[1]?.toLowerCase()}?` : null
+}
+
+export interface CommandMeaning {
+  title: string | null
+  consequence?: string
+  danger: boolean
+}
+
+export const commandMeaning = (command: string, description = ''): CommandMeaning => {
+  const described = description.trim().replace(/[.:]+$/, '')
+  const own = described ? `${capitalized(described)}?` : null
+  const dangerous = DANGEROUS.find(([pattern]) => pattern.test(command))
+  if (dangerous) {
+    return {
+      title: removeTitle(command) ?? dangerous[1],
+      consequence: CANT_UNDO,
+      danger: true,
+    }
+  }
+  const deleting = agnesDeleteTitle(command)
+  if (deleting) return { title: deleting, danger: true }
+  if (/^\s*agnes\s+query\b/.test(command) && !COMPOUND.test(command) && !WRITES.test(command))
+    return { title: own ?? 'Look up data?', consequence: 'Nothing is changed.', danger: false }
+  if (own || COMPOUND.test(command)) return { title: own, danger: false }
+  const plain = PLAIN.find(([pattern]) => pattern.test(command))
+  return { title: plain?.[1] ?? null, danger: false }
+}
+
+const DESTRUCTIVE_BUTTONS = {
+  command: { allowLabel: 'Delete', denyLabel: "Don't delete" },
+  tool: { allowLabel: 'Delete', denyLabel: "Don't delete" },
+} as const
+
+const NAME_KEYS = ['name', 'title', 'label'] as const
+const TARGET_KEYS = ['channel', 'channel_name', 'channel_id', 'to', 'recipient', 'user'] as const
+const MESSAGE_KEYS = ['text', 'message', 'body', 'content', 'markdown_text'] as const
+const NAME_MAX = 60
+const RUN_VERBS: ReadonlySet<string> = new Set(['run', 'start', 'trigger', 'execute'])
+
+const VERB_BUTTONS: Readonly<Record<string, readonly [string, string]>> = {
+  run: ['Run', "Don't run"],
+  start: ['Start', "Don't start"],
+  trigger: ['Run', "Don't run"],
+  execute: ['Run', "Don't run"],
+  send: ['Send', "Don't send"],
+  post: ['Post', "Don't post"],
+  publish: ['Publish', "Don't publish"],
+  share: ['Share', "Don't share"],
+}
+
+const buttonsFor = (verb: string | undefined) =>
+  verb && Object.hasOwn(VERB_BUTTONS, verb) ? VERB_BUTTONS[verb] : undefined
+
+const bareTool = (tool: string) => plainToolName(tool).split('.').pop() ?? ''
+
+const wordsOf = (bare: string) =>
+  bare
+    .replace(/([a-z])([A-Z])/g, '$1_$2')
+    .toLowerCase()
+    .split(/[_\s-]+/)
+    .filter(Boolean)
+
+const isMessageTool = (bare: string) => {
+  const words = wordsOf(bare)
+  return words.includes('message') && (words.includes('send') || words.includes('post'))
+}
+
+const toolPhrase = (bare: string) => {
+  const phrase = actionPhrase(bare)
+  if (phrase) return phrase
+  const [verb, noun, ...rest] = wordsOf(bare)
+  if (!verb || !noun || rest.length > 0 || !RUN_VERBS.has(verb)) return null
+  return `${verb} ${/^[aeiou]/.test(noun) ? 'an' : 'a'} ${noun}`
+}
+
+const messageTarget = (args: Record<string, JsonValue> | undefined) => {
+  const target = stringArg(args, TARGET_KEYS)?.value
+  return target && target.length <= NAME_MAX ? target : null
+}
+
+const messageVerb = (target: string | null) => (target?.startsWith('#') ? 'post' : 'send')
+
+const namedTitle = (bare: string, args: Record<string, JsonValue> | undefined) => {
+  if (isMessageTool(bare)) {
+    const target = messageTarget(args)
+    return `${capitalized(messageVerb(target))} a message${target ? ` to ${target}` : ''}?`
+  }
+  const name = stringArg(args, NAME_KEYS)?.value
+  const phrase = toolPhrase(bare)
+  if (!name || name.length > NAME_MAX || !phrase) return null
+  const match = /^(look up|\S+) (?:an? )?(.+)$/.exec(phrase)
+  const verb = match?.[1]
+  const noun = match?.[2]
+  if (!verb || !noun || /\s(from|to|in|on|of)\s/.test(` ${noun} `)) return null
+  const named = name.toLowerCase().endsWith(noun.toLowerCase()) ? name : `${name} ${noun}`
+  return `${capitalized(verb)} the ${named}?`
+}
+
+const toolButtons = (bare: string, args: Record<string, JsonValue> | undefined) => {
+  if (isMessageTool(bare)) {
+    const verb = messageVerb(messageTarget(args))
+    return buttonsFor(verb)
+  }
+  return buttonsFor(toolPhrase(bare)?.split(' ')[0])
+}
+
+const PLAN_TITLE = 'Start working from this plan?'
+
+const questionFor = (
+  card: ApprovalCard,
+  brand: string,
+  preview: ApprovalPreview | null,
+  args: Record<string, JsonValue> | undefined,
+  meaning: CommandMeaning | null,
+) => {
+  if (card.plan) return PLAN_TITLE
+  if (meaning?.title) return meaning.title
   if (preview) return preview.question
-  if (plainToolName(card.tool) === 'Bash') return 'Run this command?'
+  if (meaning) return 'Run a command?'
+  const bare = card.tool ? bareTool(card.tool) : ''
+  const named = bare ? namedTitle(bare, args) : null
+  if (named) return named
+  const action = bare ? toolPhrase(bare) : null
+  if (action) return `${capitalized(action)}?`
   const label = card.tool ? toolLabel(card.tool, {}) : ''
   return label ? `Allow ${brand} to use “${label}”?` : `Allow ${brand} to continue?`
 }
 
+const detailsLabel = (
+  message: string | undefined,
+  bash: boolean,
+  kind?: ApprovalPreview['kind'],
+) =>
+  message || kind === 'comment' || kind === 'reply'
+    ? 'Show message'
+    : bash
+      ? 'Show command'
+      : 'Show details'
+
 export const approvalView = (card: ApprovalCard, brand: string): ApprovalView => {
   const args = commandArgs(card.command)
   const preview = card.plan ? null : describePreview(card.preview, brand, args)
+  const bash = !card.plan && plainToolName(card.tool) === 'Bash'
+  const command = bash ? (typeof args?.command === 'string' ? args.command : card.command) : ''
+  const description = typeof args?.description === 'string' ? args.description : ''
+  const meaning = bash ? commandMeaning(command, description) : null
+  const bare = card.tool ? bareTool(card.tool) : ''
+  const local = !card.plan && !preview && !bash
+  const ownMessage =
+    !card.plan && !bash && isMessageTool(bare) ? stringArg(args, MESSAGE_KEYS) : null
+  const message = ownMessage?.value ?? preview?.message
   const buttons = preview
     ? { allowLabel: preview.allowLabel, denyLabel: preview.denyLabel, danger: preview.danger }
     : approvalButtons(card.plan ? 'plan' : plainToolName(card.tool), undefined, args)
-  const facts = card.plan || preview ? [] : argFacts(card.command)
-  const code = card.plan || preview || facts.length > 0 ? '' : commandText(card.command)
+  const verbButtons =
+    !card.plan && !bash && buttons.allowLabel === 'Allow' && !isDestructiveTool(card.tool)
+      ? (buttonsFor(preview?.question.split(' ')[0]?.toLowerCase()) ?? toolButtons(bare, args))
+      : undefined
+  const destructive: keyof typeof DESTRUCTIVE_BUTTONS | null =
+    meaning?.danger === true
+      ? 'command'
+      : local && !buttons.danger && isDestructiveTool(card.tool)
+        ? 'tool'
+        : null
+  const facts = card.plan
+    ? []
+    : bash
+      ? argFacts(card.command, ['command', 'description'])
+      : preview
+        ? []
+        : argFacts(card.command, ownMessage ? [ownMessage.key] : [])
+  const code = card.plan
+    ? ''
+    : bash
+      ? maskSecretText(command.trim())
+      : preview || facts.length === 0
+        ? commandText(card.command)
+        : ''
   return {
-    question: questionFor(card, brand, preview),
+    question: questionFor(card, brand, preview, args, meaning),
+    consequence: meaning?.consequence,
     ...buttons,
+    ...(verbButtons ? { allowLabel: verbButtons[0], denyLabel: verbButtons[1] } : {}),
+    ...(destructive ? DESTRUCTIVE_BUTTONS[destructive] : {}),
+    danger: buttons.danger || destructive !== null,
     warnings: preview?.warnings ?? [],
     refusal: preview?.refusal,
     plan: card.plan,
     preview,
     facts,
-    code,
-    details: preview ? commandText(card.command) : '',
+    code: ownMessage ? '' : code,
+    message,
+    detailsLabel: detailsLabel(message, bash, preview?.kind),
   }
 }

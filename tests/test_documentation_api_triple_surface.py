@@ -837,6 +837,11 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/chat/agents/{agent_ref}/conversations": ("chat conversations", "agent_conversations_list"),
     "/api/chat/agents/{agent_ref}/runs": ("chat conversation-runs", "agent_conversation_runs"),
     "/api/admin/session-analysis/status": ("admin session-analysis status", "admin_session_analysis_status"),
+    "/api/me/sessions/ratings": ("sessions ratings", "session_ratings"),
+    "/api/admin/session-analysis/sensitivity/backfill/estimate": (
+        "admin sensitivity-backfill",
+        "admin_session_sensitivity_backfill_estimate",
+    ),
     "/api/admin/session-analysis/taxonomy": ("admin session-analysis taxonomy list", "admin_session_taxonomy"),
     "/api/admin/session-analysis/history": ("admin session-analysis history", "admin_session_analysis_history"),
     "/api/admin/session-analysis/snapshots": (
@@ -2215,6 +2220,10 @@ _EXEMPT: dict[str, str] = {
         "status and report of a ZIP import, reached by `agnes artifact import` and `agnes artifact import-status`; "
         "no MCP tool by design: it only exists to follow the binary upload above"
     ),
+    "/api/artifacts/{artifact_id}/markdown": (
+        "the viewer's Download Markdown file response; agents read the same text through `artifact_content` "
+        "(MCP) and `agnes artifact read` (same byte-stream download exemption as the archive route below)"
+    ),
     "/api/artifacts/{artifact_id}/archive": (
         "whole-artifact ZIP download, reached by `agnes artifact export`; no MCP tool by design: the response "
         "is a binary archive, not a JSON-shaped tool result (same binary byte-stream exemption as the other "
@@ -2280,6 +2289,25 @@ _EXEMPT: dict[str, str] = {
         "`agnes admin sessions` family, but an agent must not hold a one-call "
         "grep over every user's conversations, so no MCP tool — the sibling "
         "/api/admin/session-analysis reads are exempt on the same grounds"
+    ),
+    "/api/admin/session-analysis/sensitivity": (
+        "admin console read behind the Sensitivity view of /admin/session-analysis: counts and the held-back "
+        "list; no CLI verb or MCP tool, because an agent must not be able to list which sessions hold "
+        "restricted content"
+    ),
+    "/api/admin/session-analysis/sensitivity/{source}/{thread_id}/override": (
+        "a super admin's relabel of one session's decision from the Sensitivity view; no CLI verb or MCP tool, "
+        "because an agent-invokable relabel could release restricted content"
+    ),
+    "/api/admin/session-analysis/sensitivity/ratings": (
+        "every session's sensitivity scores for a super admin; reachable from the CLI as `agnes sessions ratings "
+        "--all`, but no MCP tool, because an agent must not be able to list which sessions hold restricted content "
+        "and how they scored (the `session_ratings` tool covers the caller's own)"
+    ),
+    "/api/admin/session-analysis/sensitivity/backfill": (
+        "queues paid sensitivity rating over a date range; reachable from the web page and `agnes admin "
+        "sensitivity-backfill`, which both show the estimate first. No MCP tool: a mutating, cost-bearing action an "
+        "agent must not start (the read-only `admin_session_sensitivity_backfill_estimate` covers the estimate)"
     ),
     "/api/admin/session-analysis/summary": (
         "admin-console read behind /admin/session-analysis: cross-user "
@@ -3613,6 +3641,10 @@ _EXEMPT: dict[str, str] = {
         "model for the admin screen, deliberately never MCP-exposed, same "
         "reasoning as /api/admin/server-config/settings"
     ),
+    "/api/admin/session-analysis/sensitivity/provider-key": (
+        "the session sensitivity HTTP provider's token presence/set/clear (write-only vault row), "
+        "credential writes are never MCP-exposed; the CLI reaches it through `agnes admin sensitivity-key`"
+    ),
     "/api/admin/ai/key": (
         "AI key presence/set/clear (write-only vault row ai/api_key), "
         "deliberately never MCP-exposed per the 'admin credential-provisioning "
@@ -4811,6 +4843,10 @@ _EXEMPT: dict[str, str] = {
         "a reviewer rewrites a waiting memory proposal's statement and checks it again; CLI only "
         "(agnes admin memory proposals edit), never MCP: an agent never curates (spec §7)"
     ),
+    "/api/memory/proposals/{proposal_id}/decision-owners": (
+        "a curator asks the Decision Owners to decide a memory proposal; CLI only "
+        "(agnes admin memory proposals ask-owners), never MCP: an agent never curates (spec §7)"
+    ),
     "/api/memory/proposals/{proposal_id}/cosign": (
         "a curator co-signs a multi-domain memory proposal for one domain; CLI only "
         "(agnes admin memory proposals cosign), never MCP: an agent never curates (spec §7)"
@@ -4833,6 +4869,10 @@ _EXEMPT: dict[str, str] = {
     "/api/memory/source-gaps/merge": (
         "admin merges open source gaps into one; CLI only (agnes admin memory gaps merge), never MCP (spec §7)"
     ),
+    "/api/memory/owner-digest": (
+        "a person reads what waits on them as a memory-domain owner; CLI only (agnes memory waiting), "
+        "never MCP: it lists their own review work, not knowledge an agent uses (spec §7)"
+    ),
     "/api/memory/question-asks": (
         "a person lists the open knowledge questions they were asked; CLI only (agnes memory asks list), "
         "never MCP: an answer or merge is the person's own act, never an agent's (spec §7)"
@@ -4848,6 +4888,10 @@ _EXEMPT: dict[str, str] = {
     "/api/memory/question-asks/{ask_id}/not-me": (
         "a person passes a question they were asked to the next candidate; CLI only (agnes memory asks not-me), "
         "never MCP (spec §7)"
+    ),
+    "/api/memory/question-asks/{ask_id}/decision-owners": (
+        "a curator asks the Decision Owners to decide a question they were asked; CLI only "
+        "(agnes memory asks ask-owners), never MCP: passing a question on is the person's own act (spec §7)"
     ),
     "/api/memory/question-asks/{ask_id}/dismissal": (
         "a person dismisses a question they were asked; CLI only (agnes memory asks dismiss), never MCP (spec §7)"
@@ -5558,6 +5602,11 @@ _EXEMPT: dict[str, str] = {
         "marks the caller's own Claude Code or Codex session private and erases the content "
         "from its stored telemetry — called by `agnes mark-private` and `agnes push` (client-side delivery "
         "mechanism, like /api/upload/sessions/{filename}); no standalone CLI subcommand or MCP analogue"
+    ),
+    "/api/upload/restricted-sessions/{session_id}": (
+        "restricts or releases the caller's own analyst session or a chat they take part in so only its "
+        "participants and a super admin can read it; reached by `agnes restrict-session` (`--chat` for a chat) "
+        "and the activity page, no MCP tool: an owner's act on their own content, not an agent read"
     ),
     "/api/upload/sessions/{filename}": (
         "removes the caller's own uploaded session transcript — called by "

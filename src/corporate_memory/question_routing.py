@@ -6,11 +6,14 @@ from dataclasses import dataclass
 
 
 SWITCH = "memory_question_routing"
+OWNER_SWITCH = "memory_business_owner_routing"
 METRIC_OWNER = "metric_owner"
 TEACHER = "teacher"
 CURATOR = "curator"
+DECISION_OWNER = "decision_owner"
 ADMIN = "admin"
 REASONS = (METRIC_OWNER, TEACHER, CURATOR, ADMIN)
+OWNER_REASONS = (METRIC_OWNER, CURATOR, TEACHER, DECISION_OWNER, ADMIN)
 _NON_WORD = re.compile(r"[^a-z0-9]+")
 
 
@@ -18,6 +21,12 @@ def asks_on() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("corporate_memory_v2")) and bool(switch_value(SWITCH))
+
+
+def owners_on() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("corporate_memory_v2")) and bool(switch_value(OWNER_SWITCH))
 
 
 @dataclass(frozen=True)
@@ -68,11 +77,16 @@ def candidates(
     curators: Sequence[str],
     admins: Sequence[str],
     askers: Iterable[str] = (),
+    decision_owners: Sequence[str] | None = None,
 ) -> list[Candidate]:
     skip = set(askers)
     ordered: list[Candidate] = []
     seen: set[str] = set()
-    for reason, people in zip(REASONS, (metric_owners, teachers, curators, admins), strict=True):
+    tiers = {METRIC_OWNER: metric_owners, TEACHER: teachers, CURATOR: curators, ADMIN: admins}
+    if decision_owners is not None:
+        tiers[DECISION_OWNER] = decision_owners
+    for reason in OWNER_REASONS if decision_owners is not None else REASONS:
+        people = tiers[reason]
         for user_id in people:
             if user_id in skip or user_id in seen:
                 continue

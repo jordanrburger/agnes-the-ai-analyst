@@ -274,7 +274,7 @@ class NotificationsInboxPgRepository:
             rows = (
                 conn.execute(
                     sa.text(
-                        "SELECT event_key, body, created_at FROM notifications "
+                        "SELECT id, event_key, body, created_at FROM notifications "
                         "WHERE user_id = :uid AND kind = :kind AND target_type = :tt AND target_id = :ti "
                         "AND resolved_at IS NULL ORDER BY created_at DESC, id DESC"
                     ),

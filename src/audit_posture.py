@@ -146,6 +146,8 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/store/submissions/{submission_id}/rescan": "store.submission.rescan",
     "POST /api/admin/store/submissions/{submission_id}/retry": "store.submission.retry",
     "PUT /api/admin/registry/{table_id}": "update_table",
+    "PUT /api/admin/session-analysis/sensitivity/provider-key": "sensitivity.provider_key.update",
+    "DELETE /api/admin/session-analysis/sensitivity/provider-key": "sensitivity.provider_key.update",
     "PUT /api/admin/ai/key": "ai.key.update",
     "DELETE /api/admin/ai/key": "ai.key.update",
     "PUT /api/admin/ai/providers/{name}/key": "ai.key.update",
@@ -261,6 +263,9 @@ POSTURE: dict[str, str] = {
     # re-ran which conversation, and what it cost, is worth keeping.
     "POST /api/admin/session-analysis/facets/{source}/{thread_id}/reextract": "session_analysis.reextract",
     "POST /api/admin/session-analysis/facets/chat/{thread_id}/capture": "session_analysis.capture.run",
+    "PUT /api/admin/session-analysis/sensitivity/{source}/{thread_id}/override": "session_analysis.sensitivity_override",
+    "POST /api/admin/session-analysis/sensitivity/backfill/estimate": "exempt:ui_support",
+    "POST /api/admin/session-analysis/sensitivity/backfill": "session_analysis.sensitivity_backfill",
     # Enqueues a session-topics-fit job under the shared FIT_IDEMPOTENCY_KEY.
     # The handler writes nothing itself — AuditFallbackMiddleware emits this
     # action on its behalf, same shape as `run` immediately above.
@@ -1004,6 +1009,8 @@ POSTURE: dict[str, str] = {
     "POST /api/memory/question-asks/{ask_id}/answer": "memory.question_ask_answered",
     "POST /api/memory/question-asks/{ask_id}/not-me": "memory.question_ask_passed",
     "POST /api/memory/question-asks/{ask_id}/dismissal": "memory.question_ask_dismissed",
+    "POST /api/memory/question-asks/{ask_id}/decision-owners": "memory.question_ask_passed_to_owners",
+    "POST /api/memory/proposals/{proposal_id}/decision-owners": "memory.proposal_passed_to_owners",
     "PUT /api/memory/open-questions/{question_id}/split": "memory.open_question_split",
     "DELETE /api/memory/open-questions/{question_id}/split": "memory.open_question_unsplit",
     "PUT /api/memory/open-questions/{question_id}/domain": "memory.open_question_domain_set",
@@ -1212,6 +1219,7 @@ POSTURE: dict[str, str] = {
     # -- app.api.upload --------------------------------------------------------
     "DELETE /api/upload/sessions/{filename}": "session.retract",
     "PUT /api/upload/private-sessions/{session_id}": "session.private",
+    "PUT /api/upload/restricted-sessions/{session_id}": "session.restricted_by_owner",
     "POST /api/upload/artifacts": "artifact.upload",
     "POST /api/upload/audit-events": "audit_events.upload",
     "POST /api/upload/local-md": "local_md.upload",
@@ -1421,6 +1429,7 @@ POSTURE: dict[str, str] = {
     "DELETE /api/me/artifact-watch-channels/{channel_id}": "artifact.watch_channel.delete",
     "POST /api/me/artifact-watch-channels/{channel_id}/test": "artifact.watch_channel.test",
     "POST /api/artifacts/{artifact_id}/watches": "artifact.watch.create",
+    "PATCH /api/artifacts/{artifact_id}/watches/{watch_id}": "artifact.watch.update",
     "DELETE /api/artifacts/{artifact_id}/watches/{watch_id}": "artifact.watch.delete",
     "POST /api/me/artifact-follows": "artifact.follow.add",
     "DELETE /api/me/artifact-follows/{artifact_id}": "artifact.follow.remove",
@@ -1524,6 +1533,8 @@ POSTURE: dict[str, str] = {
     # handler wrote nothing.
     "POST /_pub/p/{share_id}/comments": "artifact.comment.create",
     "POST /_pub/p/{share_id}/responses": "artifact.comment.create",
+    "PUT /_pub/p/{share_id}/drafts/{version}": "artifact.reader_draft.save",
+    "DELETE /_pub/p/{share_id}/drafts/{version}": "artifact.reader_draft.discard",
     "POST /_pub/p/{share_id}/comments/{thread_id}/replies": "artifact.comment.reply",
     "POST /_pub/p/{share_id}/comments/{thread_id}/status": "artifact.comment.status",
     "DELETE /_pub/p/{share_id}/comments/{thread_id}": "artifact.comment.delete",
@@ -1807,6 +1818,8 @@ READ_POSTURE: dict[str, str] = {
     # one reconstructs and returns a CLIPPED TRANSCRIPT of another user's
     # conversation, not just its summary fields.
     "GET /api/admin/session-analysis/facets/{source}/{thread_id}/extraction": "session_analysis.extraction_view",
+    "GET /api/admin/session-analysis/sensitivity": "exempt:ui_support",
+    "GET /api/admin/session-analysis/sensitivity/ratings": "session_analysis.sensitivity_rating.list_view",
     "GET /api/admin/session-analysis/status": "exempt:ui_support",
     "GET /api/admin/session-analysis/summary": "exempt:ui_support",
     "GET /api/admin/session-analysis/taxonomy/health": "exempt:ui_support",
@@ -1923,6 +1936,7 @@ READ_POSTURE: dict[str, str] = {
     # `split-plan` above; same disclosure class (folder counts, never
     # document content).
     "GET /api/admin/sharepoint/connections/{connection_id}/shard-plan": "sharepoint_connection.shard_plan_read",
+    "GET /api/admin/session-analysis/sensitivity/provider-key": "sensitivity.provider_key.read",
     "GET /api/admin/ai/key": "ai.key.read",
     "GET /api/admin/ai/providers/{name}/key": "ai.key.read",
     "GET /api/admin/ai/chat-gateway/key": "ai.key.read",
@@ -2478,6 +2492,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.me_stats --
     "GET /api/me/stats/queries": "exempt:self",
     "GET /api/me/stats/sessions": "exempt:self",
+    "GET /api/me/sessions/ratings": "exempt:self",
     "GET /api/me/stats/summary": "usage.leaderboard_view",
     "GET /api/me/stats/sync": "exempt:self",
     "GET /api/me/stats/tokens": "exempt:self",
@@ -2501,6 +2516,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/memory/improvements": "memory.improvements_read",
     "GET /api/memory/curated-questions": "memory.signals_browse",
     "GET /api/memory/question-asks": "exempt:self",
+    "GET /api/memory/owner-digest": "exempt:self",
     "GET /api/memory/question-asks/{ask_id}": "exempt:self",
     "GET /api/memory/source-gaps": "memory.signals_browse",
     "GET /api/decisions/bundle": "decision.bundle_download",
@@ -2893,6 +2909,7 @@ READ_POSTURE: dict[str, str] = {
     # Ask Agnes in Artifacts phase 1 (Task 2): main-origin content and
     # per-query data reads, the same action as every other artifact read.
     "GET /api/artifacts/{artifact_id}/content": "artifact.read",
+    "GET /api/artifacts/{artifact_id}/markdown": "artifact.read",
     "GET /api/artifacts/{artifact_id}/sheet": "artifact.sheet.read",
     "GET /api/artifacts/{artifact_id}/sheet/workbook": "artifact.sheet.read",
     "GET /api/artifacts/{artifact_id}/sheet/range": "artifact.sheet.read",
@@ -2946,6 +2963,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /_pub/p/{share_id}/comments/{thread_id}/images/{sha256}": "exempt:noise",
     "GET /_pub/p/{share_id}/review": "exempt:noise",
     "GET /_pub/p/{share_id}/respond": "exempt:noise",
+    "GET /_pub/p/{share_id}/drafts": "exempt:self",
+    "GET /_pub/p/{share_id}/drafts/{version}": "exempt:self",
+    "GET /_pub/p/{share_id}/receipts/{ref}": "exempt:self",
     "GET /_pub/p/{share_id}/review/frame": "exempt:noise",
     "GET /_pub/p/{share_id}/guest/frame": "exempt:noise",
     "GET /_pub/p/{share_id}/guest": "exempt:ui_support",
@@ -3420,6 +3440,7 @@ JOB_POSTURE: dict[str, str] = {
     "product-events-flush": "job.run",
     "product-events-prune": "job.run",
     "jobs-prune": "job.run",
+    "session-sensitivity-rate": "job.run",
     "product-events-unfinished-turns": "job.run",
     "product-events-backfill": "job.run",
     "ops-export": "job.run",
@@ -3685,6 +3706,8 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "admin_store_lint_findings": "exempt:ui_support",
     "admin_session_taxonomy": "exempt:ui_support",
     "admin_session_analysis_status": "exempt:ui_support",
+    "session_ratings": "exempt:self",
+    "admin_session_sensitivity_backfill_estimate": "exempt:ui_support",
     "admin_session_analysis_history": "exempt:ui_support",
     "admin_store_lint_audit": "run_store_lint_audit",
     "admin_store_lint_dismiss": "dismiss_store_lint_finding",
@@ -4088,6 +4111,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_watch_channel_test": "artifact.watch_channel.test",
     "artifact_watch_add": "artifact.watch.create",
     "artifact_watch_list": "exempt:self",
+    "artifact_watch_update": "artifact.watch.update",
     "artifact_watch_remove": "artifact.watch.delete",
     "artifact_follow_list": "exempt:self",
     "artifact_follow_add": "artifact.follow.add",

@@ -1,10 +1,7 @@
 """Per-source directory rows, admin edits and a stable identity row for every person.
 
-A downgrade stashes the rows and admin edits so the upgrade restores them; an admin edit changed while the database is
-downgraded is overwritten by the stashed value on upgrade.
-
-Revision ID: 0594_directory_source_rows
-Revises: 0593_directory_names
+Revision ID: 0604_directory_source_rows
+Revises: 0603_users_admin_reset_token
 
 The downgrade stashes the source rows, the admin edits, the stable person ids and the source settings into
 ``directory_downgrade_stash``, and the upgrade restores them. An edit that was changed while the database was
@@ -21,8 +18,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0594_directory_source_rows"
-down_revision: str | None = "0593_directory_names"
+revision: str = "0604_directory_source_rows"
+down_revision: str | None = "0603_users_admin_reset_token"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

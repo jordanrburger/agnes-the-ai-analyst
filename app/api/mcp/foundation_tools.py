@@ -1245,6 +1245,8 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "admin_store_lint_dismiss",
     "admin_session_taxonomy",
     "admin_session_analysis_status",
+    "session_ratings",
+    "admin_session_sensitivity_backfill_estimate",
     "admin_session_analysis_history",
     "documentation_api",
     # The user guide shipped with the instance (app/user_docs/). Triple-surface
@@ -1781,6 +1783,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_watch_channel_test",
     "artifact_watch_add",
     "artifact_watch_list",
+    "artifact_watch_update",
     "artifact_watch_remove",
     "artifact_follow_list",
     "artifact_follow_add",
@@ -2328,6 +2331,7 @@ _METRIC_INDEX_FIELDS: frozenset[str] = frozenset(
 #: ``data_apps`` are off until an operator opts in. A shared ``default=False``
 #: would have hidden the agent tools from every instance that simply never
 #: mentions the flag — the common case.
+SESSION_SENSITIVITY_TOOL_NAMES = frozenset({"session_ratings", "admin_session_sensitivity_backfill_estimate"})
 PEOPLE_TOOL_NAMES = frozenset(
     {
         "directory_search",
@@ -2692,6 +2696,14 @@ def feature_hidden_tool_names() -> frozenset[str]:
         skill_read_on = False
     if not skill_read_on:
         hidden.add("skill_read")
+    try:
+        from app.instance_config import get_session_sensitivity_config
+
+        sensitivity_on = get_session_sensitivity_config() is not None
+    except Exception:
+        sensitivity_on = False
+    if not sensitivity_on:
+        hidden |= SESSION_SENSITIVITY_TOOL_NAMES
     try:
         from src.workflows import exposure
 
@@ -3504,7 +3516,12 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def collections_search(query: str, k: int = 10, collection_id: str = "", path_prefix: str = "") -> dict:
-        """Hybrid search across your accessible file Collections (RBAC-filtered). Matching is whole word, there is no wildcard, and file names are a fallback, consulted only when no passage explains the question better — so an empty result is a wording miss far more often than an access problem; read the response's ``hint`` before concluding anything from it.
+        """Hybrid search across your accessible file Collections (RBAC-filtered). Search with 2 to 4 distinctive keywords, not a whole sentence: a long sentence can run out of time and return few or no results. Matching is whole word, there is no wildcard, and file names are a fallback, consulted only when no passage explains the question better — so an empty result is a wording miss far more often than an access problem; read the response's ``hint`` before concluding anything from it.
+
+        Search with 2 to 4 distinctive keywords, not a whole sentence. Every extra
+        word adds a pass over the corpus, and on a very large collection a long
+        sentence can run out of time and come back with few or no results; then
+        retry with fewer, more specific words (names, identifiers, rare terms).
 
         Returns ranked chunks with citations (``filename``, ``ordinal``, ``text``,
         ``score``). Optionally restrict to one collection via ``collection_id``.
@@ -3616,7 +3633,7 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def knowledge_search(query: str, k: int = 10) -> dict:
-        """One query across documents, the knowledge base, and the data catalog. Matching is whole word, there is no wildcard, and file names are a fallback, consulted only when no passage explains the question better — so an empty result is a wording miss far more often than an access problem; read the response's ``hint`` before concluding anything from it.
+        """One query across documents, the knowledge base, and the data catalog. Search with 2 to 4 distinctive keywords, not a whole sentence: a long sentence can run out of time and return few or no results. Matching is whole word, there is no wildcard, and file names are a fallback, consulted only when no passage explains the question better — so an empty result is a wording miss far more often than an access problem; read the response's ``hint`` before concluding anything from it.
 
         Fans out server-side over Collections chunks (hybrid lexical+vector),
         corporate-memory knowledge items (fulltext), table catalog cards,
@@ -3641,8 +3658,9 @@ def register_foundation_tools(
         Collections leg of this fan-out is not gated by Stack membership
         either — see ``collections_search``'s note.
 
-        The chunk leg carries the same three surprises as
-        ``collections_search``: matching is whole
+        The chunk leg carries the same surprises as
+        ``collections_search``, including its time limit: send 2 to 4 distinctive
+        keywords, not a whole sentence. Matching is whole
         word, and there is no wildcard. An empty result is not evidence that
         you lack access — it carries ``searched_collections``,
         ``searched_tables`` and a ``hint`` saying which of the two it is;
@@ -4232,11 +4250,14 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def certified_query_get(query_id: str) -> dict:
-        """Read one certified query: its SQL template, parameters and certification state.
+        """Read one certified query: its SQL template, parameters, inputs and certification state.
 
         Adapt the SQL by binding its `$name` parameters; use it only as
         certified when `certification.state` is `certified`. The reference
-        result is not returned here.
+        result is not returned here. `inputs` lists the MCP tool calls the SQL
+        reads by name, each with its source, tool, arguments (a `"$name"`
+        argument takes that parameter's value) and the typed columns its rows
+        become; it is empty when the query reads registered tables only.
 
         Args:
             query_id: The query's id or slug as `certified_queries_list` reports it.
@@ -9424,6 +9445,57 @@ def register_foundation_tools(
         return r.json()
 
     @tool(read_only=True)
+    async def session_ratings(limit: int = 50, offset: int = 0) -> dict:
+        """List how sensitive your own sessions were rated, newest first.
+
+        Each row has ``thread_id``, ``source``, ``rated_at``, ``provider``,
+        ``status``, ``decision`` (``normal``, ``restrict`` or ``erase``),
+        ``categories`` (``{name: {score, decision}}``) and ``versions``;
+        ``total`` counts all of them. Only the caller's own sessions, never
+        conversation text. Reads ``GET /api/me/sessions/ratings``; mirrors
+        ``agnes sessions ratings``. Listed only while the
+        ``session_sensitivity`` switch is on.
+
+        Args:
+            limit: Rows per page, 1 to 200.
+            offset: Rows to skip.
+        """
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/me/sessions/ratings",
+                params={"limit": limit, "offset": offset},
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+        return ensure_output_size(r.json(), "session_ratings", hint="pass a smaller `limit`")
+
+    @tool(read_only=True)
+    async def admin_session_sensitivity_backfill_estimate(window_from: str, window_to: str) -> dict:
+        """Estimate a sensitivity backfill: how many sessions that ended in a window it would rate (super admin).
+
+        Returns ``sessions``, ``chunks_estimate``, ``provider`` and
+        ``estimated_usd`` (the built-in provider only, otherwise null).
+        Spends nothing and starts nothing; the backfill itself runs only
+        from the web page or ``agnes admin sensitivity-backfill``. Reads
+        ``POST /api/admin/session-analysis/sensitivity/backfill/estimate``.
+        Listed only while the ``session_sensitivity`` switch is on.
+
+        Args:
+            window_from: Start of the window, an ISO date or time.
+            window_to: End of the window, an ISO date or time, at most 366 days after the start.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/admin/session-analysis/sensitivity/backfill/estimate",
+                json={"from": window_from, "to": window_to},
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+        return r.json()
+
+    @tool(read_only=True)
     async def admin_store_lint_findings(include_dismissed: bool = False) -> dict:
         """List advisory skill-lint findings across the store (admin only).
 
@@ -12253,7 +12325,7 @@ def register_foundation_tools(
         Moving a report the support tracker holds to a group or ``default``
         withdraws it: support's ticket is closed as withdrawn and nothing more
         is sent to it (``triage.withdraws`` says so before you move it).
-        ``409 withdraw_not_available``: withdraw is off on this instance.
+        ``409 withdraw_not_available``: the report is linked to a ticket but not with the support tracker.
         Moving a report support declined, or one withdrawn, to the support
         tracker sends it to support again (``triage.relinks`` says so before
         you move it, ``relinked_key`` names the released key): support reopens
@@ -12287,7 +12359,7 @@ def register_foundation_tools(
         original as participants, up to 20 (``left_out`` lists who did not, and why). A duplicate the support tracker
         holds is withdrawn from it (``withdrawn_key``). ``409 changed_meanwhile``: read it again and decide again.
         ``409 original_is_duplicate``: mark it a duplicate of that report's original instead.
-        ``409 withdraw_not_available``: the support tracker holds it and withdraw is off.
+        ``409 withdraw_not_available``: it is linked to a ticket but not with the support tracker.
         """
         async with _self_call_client() as c:
             r = await c.post(
@@ -19188,6 +19260,37 @@ def register_foundation_tools(
                 )
             else:
                 r = await c.get(f"{base_url}/api/me/artifact-watches", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, title="Update Artifact Watch")
+    async def artifact_watch_update(
+        artifact_id: str,
+        watch_id: str,
+        events: list[Literal["version", "comment", "read", "expiry"]],
+    ) -> dict:
+        """Change which kinds of change one of your watches delivers, keeping the watch and anything already queued.
+
+        Args:
+            artifact_id: The artifact's id, share id, or reader link.
+            watch_id:       The watch's id (``artifact_watch_list``).
+            events:         Change kinds to deliver from now on — ``version``,
+                             ``comment``, ``read``, ``expiry``. Kinds the watch
+                             already has stay allowed; adding ``read`` or
+                             ``expiry`` needs you to manage the artifact
+                             (owner or Editor).
+
+        Mirrors ``PATCH /api/artifacts/{id}/watches/{watch_id}`` and
+        ``agnes artifact watch update``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        async with _self_call_client() as c:
+            r = await c.patch(
+                f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/watches/{_path_segment(watch_id)}",
+                json={"events": events},
+                headers=headers_fn(),
+                timeout=30,
+            )
             _raise_for_status_with_detail(r)
             return r.json()
 

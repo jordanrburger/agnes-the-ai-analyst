@@ -367,6 +367,25 @@ export {
   type PersonAvatarUser,
 } from './PersonAvatar'
 export { BulkBar, type BulkAction, type BulkBarProps } from './BulkBar'
+export { AgentHandoffRoute, AgentTrail, type AgentHandoffRouteAgent } from './AgentHandoffRoute'
+export {
+  AgentSteps,
+  ChangedWords,
+  ChangeRow,
+  ChatCard,
+  ChatCardActions,
+  ChatCardHead,
+  ChatCardStage,
+  ChatOption,
+  MarginNote,
+  MarkBadge,
+  PairNode,
+  PairStage,
+  WeekStrip,
+  type AgentStep,
+  type AgentStepState,
+  type WeekStripRow,
+} from './ChatCards'
 export { ChoiceList, type ChoiceListItem, type ChoiceListProps } from './ChoiceList'
 export {
   byUrgency,
@@ -529,10 +548,10 @@ export {
   ChatCardEyebrow,
   ChatAnswerActions,
   ChatAnswerFrame,
+  ChatDataTable,
   ChatFootPanel,
   ChatFootToggle,
   ChatDock,
-  ChatFileCards,
   ChatFootToggles,
   ChatInlineNotice,
   ChatProcess,
@@ -543,12 +562,20 @@ export {
   ChatThinking,
   ChatThreadHeader,
   chatColumn,
-  type ChatFileCardItem,
+  type ChatDataColumn,
   type ChatStarterChip,
   type ChatSourceGroup,
   type ChatSourceItem,
   type ChatThreadAgent,
 } from './ChatThread'
+export {
+  ChatCaption,
+  ChatFigure,
+  ChatKeyNumber,
+  ChatThingList,
+  type ChatThingItem,
+  type ChatThingTone,
+} from './ChatBlocks'
 export { PageSheet, sheetLines, type PageSheetProps } from './PageSheet'
 export { SpaceStack, type SpaceStackCover, type SpaceStackProps } from './SpaceStack'
 export { SpaceFolderCard, type SpaceFolderCardProps } from './SpaceFolderCard'

@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import time
+import unicodedata
 from collections.abc import Callable, Collection, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -51,7 +52,9 @@ _PUB_COLS_BASE = (
     "original_created_at, original_updated_at, last_edited_at, origin, imported_from, content_kind, created_at, updated_at"
 )
 
-_PUB_COLS = f"{_PUB_COLS_BASE}, {_ends.ended_columns('id')}"
+_PUB_COLS = (
+    f"{_PUB_COLS_BASE}, {_ends.ended_columns('id')}, {original_dates.CONTENT_EDITED_ROW_SQL} AS content_edited_at"
+)
 
 _REFERENCED_KEYS_SQL = (
     "SELECT cover_key AS k FROM artifact_versions WHERE cover_key IS NOT NULL "
@@ -151,7 +154,7 @@ _LIST_SORT_KEYS = ("updated", "created", "title", "opens", "relevance")
 
 
 def _list_sort(sort: str) -> str:
-    updated = original_dates.updated_sql()
+    updated = original_dates.content_updated_sql()
     return {
         "updated": f"{updated} DESC",
         "created": f"{original_dates.created_sql()} DESC",
@@ -194,6 +197,24 @@ class ReservationLost(LookupError):
 def _escape_like(value: str) -> str:
     """Make ``value`` a literal inside an ``ILIKE ... ESCAPE '\\'`` pattern."""
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _fold(text: str) -> str:
+    return "".join(ch for ch in unicodedata.normalize("NFD", text) if not unicodedata.combining(ch))
+
+
+def _accent_map() -> tuple[str, str]:
+    letters = [(ch, _fold(ch)) for ch in map(chr, range(0xC0, 0x250))]
+    folded = [(ch, base) for ch, base in letters if len(base) == 1 and base != ch]
+    return "".join(ch for ch, _ in folded), "".join(base for _, base in folded)
+
+
+_ACCENTED, _UNACCENTED = _accent_map()
+_FOLD_TABLE = str.maketrans(_ACCENTED, _UNACCENTED)
+
+
+def _folded(column: str) -> str:
+    return f"translate({column}, :acc, :unacc)"
 
 
 #: Ordering for "the strongest level these groups give me".
@@ -1258,7 +1279,7 @@ class ArtifactsPgRepository:
             search_join = _SEARCH_JOIN
             rank_col = (
                 f"COALESCE(ts_rank(si.tsv, {_search_tsquery('qraw')}), 0) "
-                f"+ CASE WHEN p.title ILIKE :q ESCAPE '\\' THEN {_TITLE_MATCH_RANK} ELSE 0 END AS search_rank,"
+                f"+ CASE WHEN {_folded('p.title')} ILIKE :q ESCAPE '\\' THEN {_TITLE_MATCH_RANK} ELSE 0 END AS search_rank,"
             )
         via_group_grant = _resource_grant_reach("g", include_everyone)
         via_everyone_instance = (
@@ -1319,6 +1340,7 @@ class ArtifactsPgRepository:
                    hv.source_type AS head_source_type,
                    hv.cover_key AS head_cover_key,
                    hv.cover_sha256 AS head_cover_sha256,
+                   {original_dates.CONTENT_EDITED_SQL} AS content_edited_at,
                    {_VERIFIABLE_NUMBERS_SQL} AS verifiable_numbers,
                    ag.name AS created_by_agent_name,
                    {_ACCESS_LABEL} AS access_label,
@@ -1412,8 +1434,8 @@ class ArtifactsPgRepository:
               {_SEARCH_JOIN}
              WHERE {where}
              ORDER BY COALESCE(ts_rank(si.tsv, {_search_tsquery("qraw")}), 0)
-                      + CASE WHEN p.title ILIKE :q ESCAPE '\\' THEN {_TITLE_MATCH_RANK} ELSE 0 END DESC,
-                      {original_dates.updated_sql()} DESC, p.id
+                      + CASE WHEN {_folded("p.title")} ILIKE :q ESCAPE '\\' THEN {_TITLE_MATCH_RANK} ELSE 0 END DESC,
+                      {original_dates.content_updated_sql()} DESC, p.id
              LIMIT :limit
         """
         params["limit"] = max(1, min(int(limit), 1000))
@@ -1875,19 +1897,21 @@ class ArtifactsPgRepository:
         if q and q.strip():
             tag_match = (
                 "OR EXISTS (SELECT 1 FROM artifact_user_tags ut "
-                "WHERE ut.user_id = :uid AND ut.artifact_id = p.id AND ut.tag ILIKE :q ESCAPE '\\') "
+                f"WHERE ut.user_id = :uid AND ut.artifact_id = p.id AND {_folded('ut.tag')} ILIKE :q ESCAPE '\\') "
                 if personal
                 else ""
             )
             where += (
-                " AND (p.title ILIKE :q ESCAPE '\\' OR u.name ILIKE :q ESCAPE '\\' "
-                f"OR u.email ILIKE :q ESCAPE '\\' {tag_match}"
-                "OR hv.summary ILIKE :q ESCAPE '\\' OR EXISTS (SELECT 1 FROM "
+                f" AND ({_folded('p.title')} ILIKE :q ESCAPE '\\' OR {_folded('u.name')} ILIKE :q ESCAPE '\\' "
+                f"OR {_folded('u.email')} ILIKE :q ESCAPE '\\' {tag_match}"
+                f"OR {_folded('hv.summary')} ILIKE :q ESCAPE '\\' OR EXISTS (SELECT 1 FROM "
                 "jsonb_array_elements_text(COALESCE(hv.keywords, '[]'::jsonb)) AS kw(k) "
-                "WHERE kw.k ILIKE :q ESCAPE '\\') "
+                f"WHERE {_folded('kw.k')} ILIKE :q ESCAPE '\\') "
                 f"OR si.tsv @@ {_search_tsquery('qraw')})"
             )
-            params["q"] = f"%{_escape_like(q.strip())}%"
+            params["q"] = f"%{_escape_like(q.strip().translate(_FOLD_TABLE))}%"
+            params["acc"] = _ACCENTED
+            params["unacc"] = _UNACCENTED
             params["qraw"] = q.strip()
         return where, params, personal
 
@@ -4201,7 +4225,7 @@ class ArtifactsPgRepository:
                 conn.execute(
                     sa.text(
                         f"SELECT {_PUB_COLS} FROM artifacts p WHERE ({where}) AND p.import_state IS NULL "
-                        f"ORDER BY {original_dates.updated_sql()} DESC, p.id LIMIT :limit"
+                        f"ORDER BY {original_dates.content_updated_sql(original_dates.CONTENT_EDITED_ROW_SQL)} DESC, p.id LIMIT :limit"
                     ),
                     {**params, "limit": max(1, min(int(limit), 1000))},
                 )

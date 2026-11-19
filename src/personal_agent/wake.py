@@ -26,6 +26,9 @@ NOTES_IN_PROMPT = 20
 SENT_IN_PROMPT = 10
 SENT_LOOKBACK = timedelta(days=7)
 LIVE_STOP_CODES = frozenset({"feature_off", "paused", "account_inactive", "audience"})
+FIT_ROUNDS = 4
+FIT_MIN_KEEP_CHARS = 400
+CUT_NOTE = " [cut to fit this wake's input limit; read a smaller part with artifact_read offset and limit]"
 
 
 @dataclass
@@ -52,7 +55,18 @@ def _clip(value: Any, limit: int) -> str:
 
 
 def _as_json(payload: Any) -> str:
-    return json.dumps(payload, default=str)[:TOOL_RESULT_MAX_CHARS]
+    return json.dumps(payload, default=str, ensure_ascii=False)[:TOOL_RESULT_MAX_CHARS]
+
+
+def shrunk(content: str, rounds: int) -> str:
+    keep = max(len(content) >> rounds, FIT_MIN_KEEP_CHARS)
+    if len(content) <= keep:
+        return content
+    return content[:keep] + CUT_NOTE
+
+
+def _shrunk_results(results: list[dict[str, Any]], rounds: int) -> list[dict[str, Any]]:
+    return [{**result, "content": shrunk(str(result["content"]), rounds)} for result in results]
 
 
 def _resolve(ctx: _Context, artifact_ref: Any, event_ids: list[str]) -> tuple[str, list[dict[str, Any]]]:
@@ -307,6 +321,7 @@ def _model_loop(
     messages: list[dict[str, Any]] = [{"role": "user", "content": first_message}]
     batches = personal_agent_batches_repo()
     last_tools: list[str] = []
+    results: list[dict[str, Any]] = []
     while summary.model_calls < max_calls:
         reason = live_reason(ctx.user_id)
         if reason is not None:
@@ -321,6 +336,11 @@ def _model_loop(
         try:
             client, wire_model = messages_client(model, timeout=remaining)
             bound = input_bound(client, model=wire_model, system=system, messages=messages, tools=wake_prompt.TOOLS)
+            rounds = 0
+            while bound > max_in and results and rounds < FIT_ROUNDS:
+                rounds += 1
+                messages[-1] = {"role": "user", "content": _shrunk_results(results, rounds)}
+                bound = input_bound(client, model=wire_model, system=system, messages=messages, tools=wake_prompt.TOOLS)
         except Exception:
             log.warning("personal agent: model client unavailable", exc_info=True)
             summary.error = "model_error"

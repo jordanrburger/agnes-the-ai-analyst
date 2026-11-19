@@ -1,3 +1,5 @@
+import { useEffect, useRef, type ReactNode } from 'react'
+import { mayTakeFocus } from './quickFocus'
 import { AnswerSummary, QuestionBlock, type QuestionAnswers } from '@keboola/design'
 import type { QuestionCard, QuestionDecision } from './model'
 import { QuickClarifyCard } from './QuickClarifyCard'
@@ -76,12 +78,28 @@ export const QuestionDecisionView = ({
     )
   }
   return (
-    <section
-      aria-label={`${title}: ${first.question}`}
-      className="tailwindcss-preflight tw:flex tw:flex-col tw:gap-1"
-    >
+    <FocusedQuestion label={`${title}: ${first.question}`}>
       <p className="tw:m-0 tw:text-sm tw:font-medium">{title}</p>
       <QuestionBlock steps={[first, ...rest]} showSkip onSubmit={submit} onClose={dismiss} />
+    </FocusedQuestion>
+  )
+}
+
+const FocusedQuestion = ({ label, children }: { label: string; children: ReactNode }) => {
+  const ref = useRef<HTMLElement>(null)
+  useEffect(() => {
+    const target = ref.current?.querySelector<HTMLElement>(
+      '[role="group"][tabindex], [role="button"][tabindex="0"]',
+    )
+    if (target && mayTakeFocus()) target.focus({ preventScroll: true })
+  }, [])
+  return (
+    <section
+      ref={ref}
+      aria-label={label}
+      className="tailwindcss-preflight tw:flex tw:flex-col tw:gap-1"
+    >
+      {children}
     </section>
   )
 }

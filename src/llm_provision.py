@@ -24,7 +24,6 @@ _PROJECT_ID = re.compile(r"[a-z][a-z0-9-]{4,28}[a-z0-9]")
 _LABEL_KEY = re.compile(r"[a-z][a-z0-9_-]{0,62}")
 _LABEL_VALUE = re.compile(r"[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?")
 _MAX_EXTRA_LABELS = MAX_LABELS - len(FIXED_LABELS)
-LABELS_SWITCH_KEY = "vertex_request_labels"
 _OVERLAY_ONLY_SECTIONS = frozenset({"chat"})
 _MODEL_ID = re.compile(r"claude-[a-z0-9]+(?:-[a-z0-9]+)*(?:@[a-z0-9]+)?")
 _MAX_MODEL_ID_CHARS = 100
@@ -140,8 +139,6 @@ def sections_for(body: LlmProvisionBody) -> dict[str, dict[str, Any]]:
         sections["instance"] = {"slug": body.instance_slug}
     if body.request_labels is not None:
         ai_vertex["request_labels"] = dict(body.request_labels)
-    if body.request_labels is not None or body.instance_slug is not None:
-        sections["features"] = {LABELS_SWITCH_KEY: True}
     return sections
 
 
