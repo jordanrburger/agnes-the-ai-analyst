@@ -128,6 +128,8 @@ def _identity(svc: Any, artifact_id: str) -> tuple[str, str, Any] | None:
 
 
 def refresh(artifact_id: str) -> None:
+    if not enabled():
+        return
     try:
         _refresh(artifact_id)
     except Exception:
