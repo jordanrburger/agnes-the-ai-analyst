@@ -353,6 +353,14 @@ const scenarios = {
       authorSaw: seen.length > 2,
     };
   },
+  async a_late_restore_fills_only_untouched_fields_once() {
+    const f = form();
+    restore({'f:n:q#0': 'early'});
+    f.q1.value = 'typed'; user(f.q1);
+    port.onmessage({data: {type: 'draft-restore-late', fields: {'f:n:q#0': 'server', 'f:n:q#1': 'server', 'f:i:notes': 'server note'}}});
+    port.onmessage({data: {type: 'draft-restore-late', fields: {'f:i:notes': 'again'}}});
+    return {q0: f.q0.value, q1: f.q1.value, notes: f.notes.value};
+  },
   async binds_only_a_port_its_parent_sends() {
     const f = form();
     f.notes.value = 'typed'; user(f.notes);
@@ -565,7 +573,16 @@ const window = {
 };
 const intervals = [];
 const fetches = [];
-const server = {status: {}, put: {acked: {}, conflicts: {}}, row: {fields: {}}, list: {data: [], has_more: false, next_cursor: null}};
+const server = {status: {}, error: {}, held: null, hold: false, put: {acked: {}, conflicts: {}}, row: {fields: {}},
+  list: {data: [], has_more: false, next_cursor: null}};
+if (SCENARIO === 'server_an_absorbed_value_keeps_the_servers_revision_and_a_conflict_is_not_sent_again') {
+  store.set('agnes.draft.v1:s1:2::g:me', JSON.stringify({fields: {f: {v: 'local', rev: 5, at: 1, deleted: false}}, acked: {f: 5}}));
+  server.row = {fields: {f: {v: 'from the server', rev: 3, at: 2, deleted: false}}};
+}
+if (SCENARIO === 'server_a_late_server_copy_is_restored_into_untouched_fields') {
+  server.hold = true;
+  server.row = {fields: {f: {v: 'late', rev: 2, at: 2, deleted: false}}};
+}
 if (SCENARIO === 'server_sync_merges_and_sends_only_unacked_on_leave') {
   server.row = {fields: {f: {v: 'from another device', rev: 3, at: 1, deleted: false}}};
   server.list = {data: [{version: 1, page: '', fields: 2, updated_at: null}, {version: 2, page: '', fields: 1, updated_at: null}],
@@ -577,8 +594,14 @@ if (SCENARIO.startsWith('server_')) {
     const method = (init && init.method) || 'GET';
     fetches.push({url, method, keepalive: !!(init && init.keepalive), body: init && init.body ? JSON.parse(init.body) : null});
     const code = server.status[method] || 200;
-    const body = method === 'PUT' ? server.put : method === 'DELETE' ? null : url.indexOf('?') === -1 ? server.list : server.row;
-    return Promise.resolve({status: code, ok: code >= 200 && code < 300, json: () => Promise.resolve(body)});
+    const ok = code >= 200 && code < 300;
+    const body = !ok ? server.error[method] || {} : method === 'PUT' ? server.put : method === 'DELETE' ? null :
+      url.indexOf('?') === -1 ? server.list : server.row;
+    const response = {status: code, ok, json: () => Promise.resolve(body)};
+    if (server.hold && method === 'GET' && url.indexOf('?') !== -1) {
+      return new Promise(resolve => { server.held = () => resolve(response); });
+    }
+    return Promise.resolve(response);
   };
 }
 vm.runInNewContext(SOURCE, {window, document, navigator: {}, URL, TextEncoder, Date, MessageChannel});
@@ -900,6 +923,62 @@ const scenarios = {
       gets: fetches.filter(f => f.method === 'GET').map(f => f.url),
       elsewhere: {hidden: box.hidden, text: elsewhere['gr-elsewhere-text'].textContent, href: elsewhere['gr-elsewhere-open'].attrs.href}};
   },
+  async server_a_forbidden_call_that_is_not_an_ended_access_keeps_the_answers() {
+    await settle();
+    const n = hello();
+    n.postMessage({type: 'draft-set', key: 'f', value: 'typed'});
+    runTimers();
+    server.status.PUT = 403;
+    server.error.PUT = {error: 'insufficient_level'};
+    intervals[0]();
+    await settle();
+    n.postMessage({type: 'draft-set', key: 'f', value: 'more'});
+    runTimers();
+    intervals[0]();
+    await settle();
+    return {keys: Array.from(store.keys()).sort(), value: saved().fields.f.v, puts: fetches.filter(f => f.method === 'PUT').length};
+  },
+  async server_a_refused_keepalive_or_restored_page_wipes_the_answers() {
+    await settle();
+    const n = hello();
+    n.postMessage({type: 'draft-set', key: 'f', value: 'typed'});
+    runTimers();
+    server.status.PUT = 403;
+    server.error.PUT = {error: 'access_ended'};
+    pagehide();
+    await settle();
+    const afterKeepalive = Array.from(store.keys()).sort();
+    return {keepalive: fetches.filter(f => f.keepalive).length, afterKeepalive, pageshow: (winListeners.pageshow || []).length};
+  },
+  async server_an_absorbed_value_keeps_the_servers_revision_and_a_conflict_is_not_sent_again() {
+    await settle();
+    const n = hello();
+    n.postMessage({type: 'draft-set', key: 'f', value: 'edited'});
+    runTimers();
+    server.put = {acked: {}, conflicts: {f: {v: 'other device', rev: 9, at: 3, deleted: false}}};
+    intervals[0]();
+    await settle();
+    const first = fetches.filter(f => f.method === 'PUT').map(f => f.body.fields.f.base);
+    intervals[0]();
+    await settle();
+    n.postMessage({type: 'draft-set', key: 'f', value: 'after the conflict'});
+    runTimers();
+    server.put = {acked: {f: 100}, conflicts: {}};
+    intervals[0]();
+    await settle();
+    const puts = fetches.filter(f => f.method === 'PUT');
+    return {restored: portInbox.filter(m => m.type === 'draft-restore').map(m => m.fields),
+      first, afterConflict: puts.length, secondBase: puts.slice(-1)[0].body.fields.f.base};
+  },
+  async server_a_late_server_copy_is_restored_into_untouched_fields() {
+    const n = hello();
+    const waiting = portInbox.filter(m => m.type === 'draft-restore').length;
+    runTimers();
+    const early = portInbox.filter(m => m.type === 'draft-restore').map(m => m.fields);
+    server.held();
+    await settle();
+    return {waiting, early, late: portInbox.filter(m => m.type === 'draft-restore-late').map(m => m.fields), bound: !!n};
+  },
   async server_a_refused_draft_call_wipes_this_readers_answers() {
     await settle();
     const n = hello();
@@ -907,6 +986,7 @@ const scenarios = {
     runTimers();
     const before = Object.keys(saved().fields);
     server.status.PUT = 403;
+    server.error.PUT = {error: 'access_ended'};
     intervals[0]();
     await settle();
     n.postMessage({type: 'draft-set', key: 'f', value: 'after'});
@@ -1242,3 +1322,38 @@ def test_a_refused_draft_call_wipes_this_readers_answers_from_the_browser():
     assert result["shown"] == ""
     assert result["warned"] == 0
     assert result["puts"] == 1
+
+
+def test_a_forbidden_draft_call_that_does_not_end_access_keeps_the_answers_and_stops_syncing():
+    result = _chrome("server_a_forbidden_call_that_is_not_an_ended_access_keeps_the_answers")
+    assert "agnes.draft.v1:s1:2::g:me" in result["keys"] and "agnes.draft.v1:s9:1::g:me" in result["keys"]
+    assert "agnes.draft.signout.v1:g:me" not in result["keys"]
+    assert result["value"] == "more"
+    assert result["puts"] == 1
+
+
+def test_a_refused_keepalive_wipes_the_answers_and_a_restored_page_checks_again():
+    result = _chrome("server_a_refused_keepalive_or_restored_page_wipes_the_answers")
+    assert result["keepalive"] == 1
+    assert result["afterKeepalive"] == ["agnes.draft.signout.v1:g:me", "agnes.draft.v1:s1:2::g:other"]
+    assert result["pageshow"] == 1
+
+
+def test_an_absorbed_server_value_keeps_the_servers_revision_and_a_conflict_takes_the_server_value():
+    result = _chrome("server_an_absorbed_value_keeps_the_servers_revision_and_a_conflict_is_not_sent_again")
+    assert result["restored"] == [{"f": "from the server"}]
+    assert result["first"] == [3]
+    assert result["afterConflict"] == 2
+    assert result["secondBase"] == 9
+
+
+def test_a_late_server_copy_is_restored_again_after_the_wait():
+    result = _chrome("server_a_late_server_copy_is_restored_into_untouched_fields")
+    assert result["bound"] is True and result["waiting"] == 0
+    assert result["early"] == [{}]
+    assert result["late"] == [{"f": "late"}]
+
+
+def test_a_late_restore_fills_only_untouched_fields_once():
+    result = _draft_helper("a_late_restore_fills_only_untouched_fields_once")
+    assert (result["q0"], result["q1"], result["notes"]) == ("server", "typed", "server note")

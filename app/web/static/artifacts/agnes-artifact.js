@@ -88,7 +88,7 @@
   var DRAFT_RESTORE_MS = 5000;
   var DRAFT_RESTORE_WRITES = 5;
   var drafts = {
-    port: null, doc: "", restored: false, restoring: false, touched: {}, latest: {},
+    port: null, doc: "", restored: false, late: false, restoring: false, touched: {}, latest: {},
     custom: {}, customSet: {}, pending: {}, written: {}, writes: {}, observer: null, scheduled: false,
     state: "", submitKeys: null
   };
@@ -1152,6 +1152,24 @@
     }
   }
 
+  function draftRestoreLate(fields) {
+    if (!drafts.restored) {
+      draftRestore(fields);
+      return;
+    }
+    if (drafts.late) { return; }
+    drafts.late = true;
+    endRestore();
+    var untouched = {};
+    Object.keys(fields).forEach(function (key) {
+      if (typeof fields[key] !== "string" || drafts.touched[key]) { return; }
+      if (key.indexOf("c:") === 0 && drafts.customSet[key.slice(2)]) { return; }
+      untouched[key] = fields[key];
+    });
+    drafts.restored = false;
+    draftRestore(untouched);
+  }
+
   function draftCapture(event) {
     if (drafts.restoring) { return; }
     var el = draftControl(event.target);
@@ -1225,6 +1243,8 @@
     if (!data || typeof data !== "object") { return; }
     if (data.type === "draft-restore" && data.fields && typeof data.fields === "object") {
       draftRestore(data.fields);
+    } else if (data.type === "draft-restore-late" && data.fields && typeof data.fields === "object") {
+      draftRestoreLate(data.fields);
     } else if (data.type === "draft-state" && typeof data.state === "string") {
       drafts.state = data.state;
     }

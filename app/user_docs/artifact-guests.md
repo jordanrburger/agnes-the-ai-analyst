@@ -124,7 +124,7 @@ another number of days).
 Answers belong to the version they were typed on. When a guest has unsent
 answers on another version of the artifact, the bar says **You have unsent
 answers on Version 9**, with **Open Version 9** to go back and finish them
-and **Discard them** to remove them. When all of a guest's unsent answers are
+and **Discard unsent answers** to remove them. When all of a guest's unsent answers are
 on one older version, opening the artifact's link brings them back to that
 version, and the bar says that a newer version exists.
 

@@ -20,7 +20,7 @@ MAX_REV = 2**53 - 1
 MAX_AT = 1e15
 BODY_BYTES = 2 * 1024 * 1024
 RATE_LIMIT = "60/minute"
-DEFAULT_RETENTION_DAYS = 30
+ACCESS_ENDED = "access_ended"
 LIST_LIMIT = 100
 _PAGE = re.compile(r"[A-Za-z0-9_-]{1,128}")
 
@@ -210,7 +210,11 @@ def _repo() -> Any:
 def retention_days() -> int:
     from app.instance_config import artifacts_limits
 
-    return max(1, int(artifacts_limits().get("draft_retention_days", DEFAULT_RETENTION_DAYS)))
+    return max(1, int(artifacts_limits()["draft_retention_days"]))
+
+
+def _ended(message: str) -> ArtifactError:
+    return ArtifactError(ACCESS_ENDED, 403, message)
 
 
 def _require_live(conn: Connection, artifact_id: str, reader: Reader, guest: Any) -> None:
@@ -227,18 +231,29 @@ def _require_live(conn: Connection, artifact_id: str, reader: Reader, guest: Any
     if not row["form_responses"]:
         raise ArtifactError("form_responses_disabled", 409, "this artifact does not accept form responses")
     if reader.kind == "g":
-        from src.artifacts.guests import require_live_in
+        from src.artifacts.guests import external_access_denied, guests_enabled
+        from src.repositories import artifact_guests_repo
 
-        if guest is None or str(guest.guest_id) != reader.id:
-            raise InsufficientLevel("guest access to this artifact has ended")
-        require_live_in(conn, guest, need_comment=True)
+        if guest is None or str(guest.guest_id) != reader.id or not guests_enabled() or external_access_denied():
+            raise _ended("guest access to this artifact has ended")
+        level = artifact_guests_repo().lock_live(
+            conn,
+            guest_id=guest.guest_id,
+            artifact_id=guest.artifact_id,
+            generation=guest.generation,
+            epoch=guest.epoch,
+        )
+        if level is None:
+            raise _ended("guest access to this artifact has ended")
+        if level != "contribute":
+            raise InsufficientLevel("a guest Reader can read this artifact but not answer its form")
         return
     active = conn.execute(
         sa.text("SELECT active FROM users WHERE id = :u FOR SHARE"),
         {"u": reader.id},
     ).scalar()
     if not active:
-        raise InsufficientLevel("this account can no longer send answers")
+        raise _ended("this account can no longer send answers")
 
 
 def _require_version(conn: Connection, artifact_id: str, version: int, page: str) -> None:
@@ -305,12 +320,29 @@ def save(
     }
 
 
+def tombstones(fields: dict[str, Entry], at: float) -> dict[str, Entry]:
+    out = {key: Entry(v="", rev=entry.rev + 1, at=max(at, entry.at), deleted=True) for key, entry in fields.items()}
+    _prune(out)
+    return out
+
+
 def discard(artifact_id: str, version: int, page: str, reader: Reader, *, guest: Any = None) -> bool:
+    import time
+
     repo = _repo()
     with repo.engine.begin() as conn:
         _require_live(conn, artifact_id, reader, guest)
         _require_version(conn, artifact_id, version, page)
-        return bool(repo.delete_in(conn, artifact_id, version, page, reader.kind, reader.id))
+        stored = repo.get_for_update_in(conn, artifact_id, version, page, reader.kind, reader.id)
+        if stored is None:
+            return False
+        live = {key: entry for key, entry in _decode(stored).items() if not entry.deleted}
+        if not live:
+            return False
+        fields = {**_decode(stored), **tombstones(live, time.time() * 1000)}
+        _prune(fields)
+        repo.write_in(conn, artifact_id, version, page, reader.kind, reader.id, _encode(fields))
+        return True
 
 
 def parse_cursor(raw: str | None) -> tuple[int, str] | None:
@@ -355,10 +387,6 @@ def resume_version(artifact_id: str, reader: Reader, head: int) -> int | None:
 
 def drop_reader(kind: str, reader_id: str) -> int:
     return int(_repo().delete_reader(kind, reader_id))
-
-
-def drop_reader_in(conn: Connection, kind: str, reader_id: str) -> int:
-    return int(_repo().delete_reader_in(conn, kind, reader_id))
 
 
 def prune(days: int | None = None) -> dict[str, int]:

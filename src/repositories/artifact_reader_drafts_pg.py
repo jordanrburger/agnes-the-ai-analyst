@@ -52,20 +52,20 @@ class ArtifactReaderDraftsPgRepository:
     def lock_in(
         conn: Connection, artifact_id: str, version: int, page: str, kind: str, reader_id: str
     ) -> dict[str, Any]:
-        params = _params(artifact_id, version, page, kind, reader_id)
-        conn.execute(
-            sa.text(
-                "INSERT INTO artifact_reader_drafts (artifact_id, version_number, page_key, reader_kind, reader_id) "
-                "VALUES (:a, :v, :p, :k, :r) ON CONFLICT DO NOTHING"
-            ),
-            params,
-        )
         row = (
-            conn.execute(sa.text(f"SELECT fields FROM artifact_reader_drafts WHERE {_KEY} FOR UPDATE"), params)
+            conn.execute(
+                sa.text(
+                    "INSERT INTO artifact_reader_drafts (artifact_id, version_number, page_key, reader_kind, reader_id) "
+                    "VALUES (:a, :v, :p, :k, :r) "
+                    "ON CONFLICT (artifact_id, version_number, page_key, reader_kind, reader_id) "
+                    "DO UPDATE SET fields = artifact_reader_drafts.fields RETURNING fields"
+                ),
+                _params(artifact_id, version, page, kind, reader_id),
+            )
             .mappings()
-            .first()
+            .one()
         )
-        return _fields(row["fields"] if row is not None else None)
+        return _fields(row["fields"])
 
     @staticmethod
     def write_in(
@@ -75,18 +75,26 @@ class ArtifactReaderDraftsPgRepository:
         if not fields:
             conn.execute(sa.text(f"DELETE FROM artifact_reader_drafts WHERE {_KEY}"), params)
             return
-        conn.execute(
+        written = conn.execute(
             sa.text(f"UPDATE artifact_reader_drafts SET fields = CAST(:f AS jsonb), updated_at = now() WHERE {_KEY}"),
             {**params, "f": json.dumps(fields, ensure_ascii=False)},
         )
+        if written.rowcount != 1:
+            raise RuntimeError("the locked draft row was not written")
 
     @staticmethod
-    def delete_in(conn: Connection, artifact_id: str, version: int, page: str, kind: str, reader_id: str) -> bool:
-        result = conn.execute(
-            sa.text(f"DELETE FROM artifact_reader_drafts WHERE {_KEY}"),
-            _params(artifact_id, version, page, kind, reader_id),
+    def get_for_update_in(
+        conn: Connection, artifact_id: str, version: int, page: str, kind: str, reader_id: str
+    ) -> dict[str, Any] | None:
+        row = (
+            conn.execute(
+                sa.text(f"SELECT fields FROM artifact_reader_drafts WHERE {_KEY} FOR UPDATE"),
+                _params(artifact_id, version, page, kind, reader_id),
+            )
+            .mappings()
+            .first()
         )
-        return bool(result.rowcount)
+        return None if row is None else _fields(row["fields"])
 
     @staticmethod
     def delete_reader_in(conn: Connection, kind: str, reader_id: str) -> int:

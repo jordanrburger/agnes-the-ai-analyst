@@ -4168,36 +4168,53 @@ Anonymous readers keep nothing. The store is `guest-drafts.js`
   `{v, rev, at, deleted}` per field. Every 15 seconds, only while the tab is
   visible and some field changed since the server last confirmed it, the
   chrome sends those fields with `PUT /p/{share_id}/drafts/{version}?page=`,
-  each with `base`, the revision the server last confirmed to this browser
-  (`acked`). The server merges under `SELECT … FOR UPDATE` on the row: a field
+  each with `base`, the server's own revision of that field as this browser
+  last saw it (kept per field next to the local revision, which only orders
+  tabs). The server locks the row with one upsert (`INSERT … ON CONFLICT DO
+  UPDATE … RETURNING`), so a row deleted meanwhile is recreated rather than
+  silently missed, and a write that changes no row fails instead of being
+  confirmed. It then merges: a field
   equal to the stored one is confirmed again (a resent request changes
   nothing), a field whose stored revision is above `base` was changed on
   another device and comes back in `conflicts` unchanged, a field with
-  `base` above zero that the server no longer has (discarded or expired)
-  comes back as `null`, anything else is stored when it is newer by the shared
-  order. The chrome takes a returned field when it is newer or a tombstone,
-  otherwise keeps its own and sends it again on the next round; a `null`
-  becomes a local tombstone, so a stale tab cannot bring discarded answers
-  back. On `pagehide` it sends the unconfirmed fields once with
-  `fetch(…, {keepalive: true})`, skipped above 60 KB. On load it reads
+  `base` above zero that the server no longer has (expired) comes back as
+  `null`, anything else is stored when it is newer by the shared order. The
+  chrome takes every returned field as it is and does not send its own value
+  again (it goes again only after a new edit, with the server's revision as
+  `base`); a `null` becomes a local tombstone. On `pagehide` it sends the
+  unconfirmed fields once with `fetch(…, {keepalive: true})`, skipped above
+  60 KB, and reads the answer like any other; a page restored from the back
+  and forward cache reads the server copy again. On load it reads
   `GET /p/{share_id}/drafts/{version}?page=` and merges it into the local copy
-  before it restores the form (waiting at most four seconds), so the answers
-  come back on another device. The bar then says "Answers kept on this device
+  before it restores the form, waiting at most four seconds; a server copy
+  that arrives later and changes something is sent once more as
+  `draft-restore-late`, which the helper applies, once, only to fields the
+  person has not touched since the load (and fires `agnes:draft` again). So
+  the answers come back on another device. The bar then says "Answers kept on this device
   and for your account" once nothing is waiting for the server. Server limits
   are the chrome's (200 fields, 32 KB per value, 256 KB per page, keys up to
   256 characters, UTF-8 bytes, 200 tombstones, a 2 MiB request), refused with
   `413 draft_too_large` before anything is stored, plus 60 requests a minute per
-  reader and artifact (`429`). Any `401` or `403` from these routes removes
-  every local copy of that reader in the browser, as a sign-out does.
+  reader and artifact (`429`). A `401`, or a `403` with `sign_in_required` or
+  `access_ended` (the guest or account no longer has access, checked inside
+  the write's transaction), removes every local copy of that reader in the
+  browser, as a sign-out does. Any other `403` (a trashed artifact, a guest
+  made a Reader) and any other `4xx` except `429` only stop the sync for that
+  page load and keep the local copy.
 - *Returning to the version.* On load the chrome reads `GET
   /p/{share_id}/drafts` and, when this reader has unsent answers on another
   live version of the same page, shows "You have unsent answers on Version N"
-  with **Open Version N** and **Discard them** (`DELETE
-  /p/{share_id}/drafts/{version}?page=`). Values from one version are never
+  with **Open Version N** and **Discard unsent answers** (`DELETE
+  /p/{share_id}/drafts/{version}?page=`, which turns every field into a
+  tombstone one revision up and keeps the row, so a request replayed from a
+  tab that missed the answer brings nothing back). Values from one version are never
   put into another. Opening `/p/{share_id}` without a version, when the
   reader's only unsent answers are on one older live version, serves that
   version's chrome and frame with the notice "You're reading Version N, where
-  your unsent answers are" and a link to the latest version.
+  your unsent answers are". Its "Read the latest" link, like that link on any
+  older version, is `/p/{share_id}?latest=1`, which never returns to an older
+  version; the guest pill's **Switch** asks before leaving unsent answers and
+  goes to the same address.
 - *Routes.* All four are on the reader host, gated like `POST
   /p/{share_id}/responses`: the guest switches and `form_responses` on, a
   signed-in reader who may comment (a guest Commenter, or a member with a
@@ -4215,11 +4232,12 @@ Anonymous readers keep nothing. The store is `guest-drafts.js`
   `artifact.reader_draft.save` (counts) and `artifact.reader_draft.discard`,
   never the text. Nobody but that reader can read a row: no admin, owner,
   export, CLI, MCP, webhook or search access.
-- *Retention.* A row goes when the reader discards it, when the guest is
-  revoked (in the same transaction), when the user is deactivated, when the
-  artifact is purged, and otherwise
+- *Retention.* A row goes when the guest is revoked (in the same
+  transaction), when the user is deactivated or deleted, when the artifact is
+  purged, and otherwise (a discarded row included)
   `artifacts.limits.draft_retention_days` (default 30) after its last change,
-  in the daily `artifacts-reserved-expire` job.
+  in the daily `artifacts-reserved-expire` job, which skips this step on a
+  DuckDB-backed instance.
 
 Limits: copies stay in a browser after the guest's access ends until that
 guest signs out there or the server refuses that browser; only the same

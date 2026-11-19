@@ -54,6 +54,9 @@
   var syncing = false;
   var synced = false;
   var restoreWaiting = false;
+  var restoredEarly = false;
+  var serverLoaded = false;
+  var ENDED = ["sign_in_required", "access_ended"];
 
   function draftRowUrl(version) {
     return draftsUrl + "/" + encodeURIComponent(version) + "?page=" + encodeURIComponent(draftPage);
@@ -150,6 +153,7 @@
 
   function restore() {
     restoreWaiting = false;
+    if (!serverLoaded) { restoredEarly = true; }
     if (drafts && !drafts.gone() && draftPort) {
       toDocument({ type: "draft-restore", fields: drafts.values() });
     }
@@ -164,6 +168,26 @@
     if (draftApi) { draftApi.wipe(draftReader); }
   }
 
+  function serverStopped() {
+    var waiting = restoreWaiting;
+    serverState = "off";
+    if (waiting) { restore(); }
+  }
+
+  function refusal(response) {
+    if (response.status === 401) {
+      serverRefused();
+      return Promise.resolve(true);
+    }
+    if (response.status !== 403) { return Promise.resolve(false); }
+    return Promise.resolve().then(function () { return response.json(); }).then(function (body) {
+      return body && ENDED.indexOf(body.error) !== -1;
+    }, function () { return false; }).then(function (ended) {
+      if (ended) { serverRefused(); } else { serverStopped(); }
+      return true;
+    });
+  }
+
   function serverCall(method, url, body) {
     var init = { method: method, credentials: "same-origin", headers: { accept: "application/json" } };
     if (body !== undefined) {
@@ -171,16 +195,15 @@
       init.body = body;
     }
     return window.fetch(url, init).then(function (response) {
-      if (response.status === 401 || response.status === 403) {
-        serverRefused();
-        throw new Error("refused");
-      }
-      if (!response.ok) {
-        var failure = new Error("failed");
-        failure.status = response.status;
-        throw failure;
-      }
-      return response.status === 204 ? null : response.json();
+      return refusal(response).then(function (refused) {
+        if (refused) { throw new Error("refused"); }
+        if (!response.ok) {
+          var failure = new Error("failed");
+          failure.status = response.status;
+          throw failure;
+        }
+        return response.status === 204 ? null : response.json();
+      });
     });
   }
 
@@ -194,12 +217,21 @@
     window.setTimeout(serverReady, LOAD_WAIT_MS);
     serverCall("GET", rowUrl).then(function (body) {
       if (body && body.fields && typeof body.fields === "object" && !drafts.gone()) {
-        drafts.absorb(body.fields, true);
+        serverLoaded = true;
+        var late = drafts.absorb(body.fields, true) && restoredEarly && draftPort;
         synced = true;
+        if (late) { toDocument({ type: "draft-restore-late", fields: drafts.values() }); }
       }
       serverReady();
       showDraft();
     }, serverReady);
+  }
+
+  function recheck(event) {
+    if (!event || !event.persisted || serverState === "off" || drafts.gone()) { return; }
+    serverCall("GET", rowUrl).then(function (body) {
+      if (body && body.fields && typeof body.fields === "object" && !drafts.gone()) { drafts.absorb(body.fields, true); }
+    }, function () {});
   }
 
   function sync() {
@@ -231,7 +263,7 @@
       window.fetch(rowUrl, {
         method: "PUT", keepalive: true, credentials: "same-origin",
         headers: { "content-type": "application/json" }, body: body
-      }).catch(function () {});
+      }).then(refusal).catch(function () {});
     } catch (e) { return; }
   }
 
@@ -286,6 +318,7 @@
       sendOnLeave();
     });
     if (rowUrl) {
+      window.addEventListener("pageshow", recheck);
       loadServer();
       loadElsewhere();
       if (typeof window.setInterval === "function") { window.setInterval(sync, SYNC_MS); }

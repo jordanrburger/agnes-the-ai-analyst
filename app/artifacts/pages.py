@@ -2778,10 +2778,9 @@ def guest_reader_page(
     )
     notices = []
     if older:
-        latest = "/p/" + quote(share_id, safe="")
+        latest = "/p/" + quote(share_id, safe="") + "?latest=1"
         reading = f"You're reading Version {int(version or 0)}."
         if resumed:
-            latest += "?latest=1"
             reading = f"You're reading Version {int(version or 0)}, where your unsent answers are."
         notices.append(
             f'<div class="gr-notice gr-notice--info" role="note">{_guest_icon("info")}<span><strong>'
@@ -2790,9 +2789,9 @@ def guest_reader_page(
         )
     if draft_reader:
         notices.append(
-            f'<div class="gr-notice gr-notice--info" id="gr-elsewhere" role="note" hidden>{_guest_icon("info")}'
+            f'<div class="gr-notice gr-notice--info" id="gr-elsewhere" role="status" hidden>{_guest_icon("info")}'
             '<span><strong id="gr-elsewhere-text"></strong> <a id="gr-elsewhere-open" href="#">Open it</a> · '
-            '<button type="button" class="gr-inline" id="gr-elsewhere-discard">Discard them</button></span></div>'
+            '<button type="button" class="gr-inline" id="gr-elsewhere-discard">Discard unsent answers</button></span></div>'
         )
     if link_ends_at:
         notices.append(

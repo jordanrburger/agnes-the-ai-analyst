@@ -1170,7 +1170,7 @@ def test_a_guest_commenter_keeps_answers_for_their_account_and_a_resent_put_is_i
 def test_a_change_from_another_device_is_kept_and_returned_while_other_fields_merge(client, drafts):
     share = str(drafts["doc"]["share_id"])
     _signed_in_guest(client, drafts, "ada@example.org", level="contribute")
-    assert _put(client, share, {"q": _field_entry("laptop", 2, base=1)}).status_code == 200
+    assert _put(client, share, {"q": _field_entry("laptop", 2)}).json()["acked"] == {"q": 2}
     phone = _put(client, share, {"q": _field_entry("phone", 1), "other": _field_entry("phone only", 1)})
     assert phone.json() == {
         "acked": {"other": 1},
@@ -1187,13 +1187,17 @@ def test_a_change_from_another_device_is_kept_and_returned_while_other_fields_me
 def test_a_stale_put_after_discard_does_not_bring_the_answers_back(client, drafts):
     share = str(drafts["doc"]["share_id"])
     _signed_in_guest(client, drafts, "ada@example.org", level="contribute")
-    assert _put(client, share, {"q": _field_entry("draft", 1)}).status_code == 200
+    first = {"q": _field_entry("draft", 1)}
+    assert _put(client, share, first).json()["acked"] == {"q": 1}
     gone = client.delete(f"/p/{share}/drafts/1", headers=ORIGIN)
     assert gone.status_code == 204
-    assert _draft_rows(drafts) == []
+    replayed = _put(client, share, first)
+    assert replayed.json()["acked"] == {}
+    assert replayed.json()["conflicts"]["q"]["deleted"] is True
     stale = _put(client, share, {"q": _field_entry("draft again", 2, base=1)})
-    assert stale.json() == {"acked": {}, "conflicts": {"q": None}}
-    assert _draft_rows(drafts) == []
+    assert stale.json()["acked"] == {} and stale.json()["conflicts"]["q"]["deleted"] is True
+    fields = client.get(f"/p/{share}/drafts/1").json()["fields"]
+    assert fields["q"]["deleted"] is True and fields["q"]["v"] == ""
     assert client.get(f"/p/{share}/drafts").json()["data"] == []
     discards = [row for row in drafts["audit"] if row.get("action") == "artifact.reader_draft.discard"]
     assert any(row["params"].get("removed") is True for row in discards)
@@ -1255,6 +1259,7 @@ def test_a_guest_revoked_mid_request_writes_nothing_and_revocation_removes_their
     monkeypatch.setattr(reader_drafts, "_require_live", revoke_first)
     refused = _put(client, share, {"late": _field_entry("late", 1)})
     assert refused.status_code == 403, refused.text
+    assert refused.json()["error"] == "access_ended"
     assert [set(row["fields"]) for row in _draft_rows(drafts)] == [{"kept"}]
     monkeypatch.setattr(reader_drafts, "_require_live", real)
     guests.revoke_guest(str(guest["id"]), actor_user_id="owner-r")
@@ -1311,7 +1316,7 @@ def test_oversized_or_too_many_fields_and_unavailable_versions_are_refused_befor
     assert _draft_rows(drafts) == []
 
 
-def test_old_drafts_are_removed_after_the_retention_days(client, drafts):
+def test_old_drafts_are_removed_after_the_retention_days(client, drafts, monkeypatch):
     from src.artifacts import reader_drafts
 
     share = str(drafts["doc"]["share_id"])
@@ -1321,6 +1326,8 @@ def test_old_drafts_are_removed_after_the_retention_days(client, drafts):
         conn.execute(sa.text("UPDATE artifact_reader_drafts SET updated_at = now() - interval '31 days'"))
     _signed_in_guest(client, drafts, "bob@example.org", level="contribute", name="Bob")
     assert _put(client, share, {"q": _field_entry("fresh", 1)}).status_code == 200
+    monkeypatch.setattr("app.instance_config.artifacts_limits", lambda: {"draft_retention_days": 40})
+    assert reader_drafts.prune() == {"reader_drafts_pruned": 0}
     assert reader_drafts.prune(30) == {"reader_drafts_pruned": 1}
     assert [row["fields"]["q"]["v"] for row in _draft_rows(drafts)] == ["fresh"]
 
@@ -1345,3 +1352,78 @@ def test_opening_the_artifact_returns_to_the_older_version_with_unsent_answers(c
     assert f'href="/p/{share}?latest=1"' in page.text
     latest = client.get(f"/p/{share}?latest=1", headers=NAVIGATE)
     assert 'data-draft-version="2"' in latest.text and 'id="gr-elsewhere"' in latest.text
+    older = client.get(f"/p/{share}/v/1", headers=NAVIGATE)
+    assert f'href="/p/{share}?latest=1"' in older.text
+    assert "where your unsent answers are" not in older.text
+
+
+def test_a_save_that_waits_on_a_row_deleted_meanwhile_still_stores_what_it_acks(client, drafts):
+    import threading
+
+    from src.artifacts import reader_drafts
+
+    guest = _signed_in_guest(client, drafts, "ada@example.org", level="contribute")
+    artifact_id = str(drafts["doc"]["id"])
+    reader = reader_drafts.Reader(kind="g", id=str(guest["id"]))
+    principal = _principal(guest)
+    repo = drafts["drafts"]
+    with pytest.raises(RuntimeError):
+        with drafts["engine"].begin() as conn:
+            repo.write_in(
+                conn, artifact_id, 1, "", "g", "nobody", {"a": {"v": "x", "rev": 1, "at": 1, "deleted": False}}
+            )
+    results: list = []
+    with drafts["engine"].begin() as held:
+        repo.lock_in(held, artifact_id, 1, "", "g", reader.id)
+        other = threading.Thread(
+            target=lambda: results.append(
+                reader_drafts.save(
+                    artifact_id,
+                    1,
+                    "",
+                    reader,
+                    {"b": (reader_drafts.Entry(v="kept", rev=1, at=1.0, deleted=False), 0)},
+                    guest=principal,
+                )
+            )
+        )
+        other.start()
+        other.join(0.5)
+        held.execute(sa.text("DELETE FROM artifact_reader_drafts WHERE reader_id = :r"), {"r": reader.id})
+    other.join(10)
+    assert results and results[0]["acked"] == {"b": 1}
+    stored = repo.get(artifact_id, 1, "", "g", reader.id)
+    assert stored is not None and stored["fields"]["b"]["v"] == "kept"
+
+
+def test_deleting_a_user_removes_their_kept_answers(drafts):
+    from src.repositories.users_pg import UsersPgRepository
+
+    with drafts["engine"].begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO users (id, email, name, created_at) VALUES ('leaver-x', 'leaver@example.com', 'L', now())"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO artifact_reader_drafts (artifact_id, version_number, page_key, reader_kind, reader_id, fields) "
+                "VALUES (:a, 1, '', 'u', 'leaver-x', CAST(:f AS jsonb))"
+            ),
+            {"a": str(drafts["doc"]["id"]), "f": '{"q": {"v": "x", "rev": 1, "at": 1, "deleted": false}}'},
+        )
+    UsersPgRepository(drafts["engine"]).delete("leaver-x")
+    assert _draft_rows(drafts) == []
+
+
+def test_a_duckdb_instance_never_looks_up_a_version_to_resume(monkeypatch):
+    from app.api import artifacts_reader
+    from src.artifacts import reader_drafts
+
+    def fail(*_args, **_kwargs):
+        raise AssertionError("resume_version reached on DuckDB")
+
+    monkeypatch.setattr("src.repositories.use_pg", lambda: False)
+    monkeypatch.setattr(reader_drafts, "resume_version", fail)
+    ctx = type("Ctx", (), {"artifact_id": "a1"})()
+    assert artifacts_reader._resume_draft_version(ctx, "u:someone", 3) is None
