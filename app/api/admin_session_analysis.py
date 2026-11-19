@@ -77,6 +77,7 @@ from src.session_analysis.llm_model import extractor_model
 from src.session_analysis.prompt import (
     abridgement_note,
     ending_is_shortened,
+    messages_for_model,
     system_prompt,
     transcript_for_extraction,
 )
@@ -1455,7 +1456,7 @@ def extraction(
     current_version = facets_prompt_version(knowledge_signals=knowledge_signals, personal_signals=personal_signals)
     if row.get("prompt_version") != current_version:
         return {"state": "stale", "row": row, "current_prompt_version": current_version}
-    if personal_signals and not _rendered_as_today(row, record):
+    if not _rendered_as_today(row, record, personal_signals=personal_signals):
         return {"state": "stale", "row": row, "current_prompt_version": current_version, "rendered_differently": True}
     transcript, _truncated = transcript_for_extraction(
         record, knowledge_signals=knowledge_signals, personal_signals=personal_signals
@@ -1497,14 +1498,20 @@ def _personal_signals(source: str, knowledge_signals: bool) -> bool:
     return knowledge_signals and source == "chat" and personal_capture_on()
 
 
-def _rendered_as_today(row: dict, record: ConversationRecord) -> bool:
-    from app.worker.kinds_session_facets import ENDING_KEPT_WATERMARK
-
-    if not ending_is_shortened(record.messages):
-        return True
-    since = export_watermarks_repo().get(ENDING_KEPT_WATERMARK)
+def _extracted_since(row: dict, watermark: str) -> bool:
+    since = export_watermarks_repo().get(watermark)
     extracted_at = row.get("extracted_at")
     return since is not None and extracted_at is not None and extracted_at >= since[0]
+
+
+def _rendered_as_today(row: dict, record: ConversationRecord, *, personal_signals: bool) -> bool:
+    from app.worker.kinds_session_facets import DELIVERED_RESULT_WATERMARK, ENDING_KEPT_WATERMARK
+
+    if record.delivered_result and not _extracted_since(row, DELIVERED_RESULT_WATERMARK):
+        return False
+    if personal_signals and ending_is_shortened(messages_for_model(record)):
+        return _extracted_since(row, ENDING_KEPT_WATERMARK)
+    return True
 
 
 @router.post("/facets/{source}/{thread_id}/reextract", response_model=ReextractResult)
@@ -1543,9 +1550,11 @@ def reextract(
     extractor, model = _build_extractor(cfg)
     knowledge_signals = get_memory_config() is not None
     personal_signals = _personal_signals(source, knowledge_signals)
-    if personal_signals:
-        from app.worker.kinds_session_facets import note_ending_kept_rendering
+    from app.worker.kinds_session_facets import note_delivered_result_rendering, note_ending_kept_rendering
 
+    if record.delivered_result:
+        note_delivered_result_rendering()
+    if personal_signals:
         note_ending_kept_rendering()
     facets = extract_facets(
         record,
@@ -1706,9 +1715,15 @@ def _clustering_availability(*, needs_embedder: bool = True) -> tuple[dict | Non
                 f"the embedding model degraded on a worker at {degraded['at']} — restart the worker to recover"
             )
         if not embedding_capability():
-            return None, "clustering requires the agnes[embeddings] extra's embedding model, which the standard image ships"
+            return (
+                None,
+                "clustering requires the agnes[embeddings] extra's embedding model, which the standard image ships",
+            )
     if not clustering_available():
-        return None, "clustering requires the agnes[embeddings] extra's scikit-learn dependency, which the standard image ships"
+        return (
+            None,
+            "clustering requires the agnes[embeddings] extra's scikit-learn dependency, which the standard image ships",
+        )
     # LAST, and unconditional on `needs_embedder`: resolving a PG-only repo on
     # a DuckDB instance raises, and both callers need that answer. `/topics`
     # already caught it at its own repo call, but `/topics/refit` touches only

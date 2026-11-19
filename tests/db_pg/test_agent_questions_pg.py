@@ -663,3 +663,90 @@ def test_a_copilot_failure_after_a_wait_yield_still_fails(world):
     assert row["status"] == "failed"
     assert row["error_code"] == "copilot_error"
     assert row["report_kind"] == "problem"
+
+
+def _facet_verdict(world, run_id):
+    from app.worker.kinds_session_facets import with_run_ends
+    from src.session_analysis.deterministic import compute_deterministic
+    from src.session_analysis.prompt import build_prompt
+    from src.session_analysis.reconcile import LlmFacets, reconcile
+    from src.session_analysis.record import ConversationRecord, Message
+
+    session_id = f"sess_{run_id}"
+    _run(world, "UPDATE agent_runs SET session_id = :s WHERE id = :r", s=session_id, r=run_id)
+    dispatch = Message(role="user", content="Look at every customer and keep a task for each.")
+    record = ConversationRecord(
+        source="chat",
+        thread_id=session_id,
+        conversation_start=None,
+        conversation_end=None,
+        transcript=f"user: {dispatch.content}",
+        messages=(dispatch,),
+        turn_count=1,
+        message_count=1,
+        tool_call_count=0,
+        tool_names=(),
+        tool_error_count=0,
+        last_run_status="ok",
+        error_types=(),
+        explicit_feedback_rating=None,
+        total_tokens=None,
+        total_cost=None,
+        primary_model=None,
+        unattended=True,
+    )
+    record = with_run_ends([record])[0]
+    deterministic = compute_deterministic(record)
+    prompt = build_prompt(record, deterministic)
+    answered = "\nassistant: " in prompt.split("BEGIN TRANSCRIPT", 1)[1]
+    model = LlmFacets(
+        task_summary="s",
+        task_label="l",
+        task_category="other",
+        outcome_type="explanation" if answered else "other",
+        task_succeeded=answered,
+        failure_type="" if answered else "abrupt_termination",
+        failure_detail="",
+        improvement_suggestion="",
+        conversation_completed=answered,
+        user_acknowledgment=False,
+        follow_up_question=False,
+        task_completed=answered,
+        user_sentiment="no_reaction",
+        task_success_confidence=0.8,
+        explicit_feedback="",
+    )
+    return record, prompt, reconcile(record, deterministic, model)
+
+
+def test_session_analysis_judges_a_delivered_task_run_by_its_delivered_result(world):
+    from src.agent_tasks.commands import deliver_result
+
+    run_id, _task = _hold(world)
+    deliver_result(run_id=run_id, content="Acme stays on the Pro plan until March.")
+    _close_with_engine_error(world, run_id)
+
+    record, prompt, verdict = _facet_verdict(world, run_id)
+
+    assert record.run_end_reason == "completed"
+    assert "Acme stays on the Pro plan until March." in prompt.split("BEGIN TRANSCRIPT", 1)[1]
+    assert "delivered its result" in prompt.split("BEGIN TRANSCRIPT", 1)[0]
+    assert (verdict.task_succeeded, verdict.success_signal_source) == (True, "llm_verdict")
+
+
+def test_session_analysis_still_fails_a_task_run_that_failed_after_delivering(world):
+    from src.agent_tasks.commands import deliver_result
+
+    run_id, _task = _hold(world)
+    deliver_result(run_id=run_id, content="Acme stays on the Pro plan until March.")
+    world.runs.close_run(run_id, "failed", error_code="schema_validation_failed", error_message="bad shape")
+
+    record, prompt, verdict = _facet_verdict(world, run_id)
+
+    assert record.delivered_result is None
+    assert "Acme stays on the Pro plan" not in prompt
+    assert (verdict.task_succeeded, verdict.success_signal_source, verdict.failure_type) == (
+        False,
+        "run_end",
+        "technical_error",
+    )

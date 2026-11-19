@@ -758,6 +758,32 @@ extracted long ago as long as the run row exists. The kai engine mostly records
 `unknown`, even for runs that finish well, so read `unknown` as "not recorded"
 rather than as a problem; the compaction count and stop reason say more there.
 
+### A task run that delivered its result
+
+A task run (a handoff, or a scheduled task's continuation) runs in a conversation
+of its own, and the result it hands back with `deliver_result` is posted to the
+task's topic, not to that conversation. After the delivery the platform refuses
+the run's next model call, and the engine drops the empty turn that refusal
+leaves, so the run's conversation often holds only the message that started it.
+Read on its own, that looks like a task given and nothing back.
+
+So when the conversation's latest agent run ended as `completed` on a `deliver`
+yield, `with_run_ends` (`app/worker/kinds_session_facets.py`) reads the delivered
+text from the topic post its receipt names (`agent_task_runs.yield_receipt`), and
+the model sees it as the run's last assistant message inside the transcript, with
+a metadata line saying the platform recorded the delivery. The model then judges
+the run by its result, so a wrong or incomplete result is still a failure. A run
+that failed after delivering does not end as `completed`, gets no delivered text
+and is decided by Rule 4 (`run_end`), and a run cut off before it delivered has
+no receipt, so neither changes.
+
+Only delivered task runs see different input, so this came without a prompt
+version change. The worker records when it first ran with it
+(`session_facets:delivered_result` in `export_watermarks`), and the per-conversation
+extraction read answers `stale` with `rendered_differently` for a delivered task
+run whose row was extracted before then. Re-extract now brings that row up to
+date; nothing re-extracts it on its own.
+
 ### Failure signatures
 
 `session_facets.failure_signatures` (Postgres-only, migration `0519`) holds the
