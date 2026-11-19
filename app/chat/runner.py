@@ -5446,6 +5446,10 @@ async def _consume_turn(
         if isinstance(msg, AssistantMessage):
             for block in msg.content:
                 if isinstance(block, TextBlock):
+                    if getattr(msg, "error", None) is not None and block.text.strip().lower().startswith(
+                        _PROMPT_TOO_LONG_MARKER
+                    ):
+                        continue
                     if not streamed_pieces:
                         _emit({"type": "token", "text": block.text})
                     collected_text.append(block.text)
@@ -5543,9 +5547,6 @@ async def _consume_turn(
             # persisted history). Deltas keep "" — they are sub-block
             # fragments of one segment.
             if _result_context_exhausted(msg):
-                if "".join(collected_text or streamed_pieces).strip().lower().startswith(_PROMPT_TOO_LONG_MARKER):
-                    collected_text.clear()
-                    streamed_pieces.clear()
                 _emit({"type": "error", "kind": "context_exhausted", "message": CONTEXT_EXHAUSTED_MESSAGE})
             _settle_answer()
             answered = True
