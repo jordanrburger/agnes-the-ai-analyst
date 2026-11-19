@@ -20666,6 +20666,17 @@
             ],
             "title": "Status"
           },
+          "thumb": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactThumb"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Delivery copies of the stored cover the caller may see; null without one or while the artifact_static_previews switch is off."
+          },
           "title": {
             "anyOf": [
               {
@@ -23616,6 +23627,59 @@
           "tags"
         ],
         "title": "ArtifactTagsUpdateResponse",
+        "type": "object"
+      },
+      "ArtifactThumb": {
+        "description": "Small WebP delivery copies of the artifact's stored cover, fetched in bundles from ``GET /api/artifacts/thumbs``.",
+        "properties": {
+          "placeholder": {
+            "description": "A tiny blurred WebP as a data URL, shown until the bundle arrives.",
+            "title": "Placeholder",
+            "type": "string"
+          },
+          "sha": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The sha256 of each width's WebP, keyed by the width as a string.",
+            "title": "Sha",
+            "type": "object"
+          },
+          "widths": {
+            "description": "Widths in pixels that have a delivery copy, largest first.",
+            "items": {
+              "type": "integer"
+            },
+            "title": "Widths",
+            "type": "array"
+          }
+        },
+        "required": [
+          "widths",
+          "sha",
+          "placeholder"
+        ],
+        "title": "ArtifactThumb",
+        "type": "object"
+      },
+      "ArtifactThumbImage": {
+        "properties": {
+          "sha": {
+            "description": "The sha256 of the WebP, the same value as the list row's thumb.sha entry.",
+            "title": "Sha",
+            "type": "string"
+          },
+          "webp": {
+            "description": "The WebP bytes, base64-encoded.",
+            "title": "Webp",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sha",
+          "webp"
+        ],
+        "title": "ArtifactThumbImage",
         "type": "object"
       },
       "ArtifactUnavailableReason": {
@@ -144609,6 +144673,16 @@
             ],
             "title": "Summary"
           },
+          "thumb": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactThumb"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "title": {
             "title": "Title",
             "type": "string"
@@ -218884,6 +218958,93 @@
         ]
       }
     },
+    "/api/artifacts/thumbs": {
+      "get": {
+        "description": "One bundle of small cover thumbnails for a page of artifact cards.\n\nReturns ``{\"<artifact id>\": {\"sha\", \"webp\"}}`` for each requested artifact the caller may read that has a\nstored delivery copy of width ``w``; anything else is left out silently. Ids are deduplicated and sorted, at\nmost 50. Read access is checked again on every request. Cached privately and revalidated on every use\n(``Cache-Control: private, no-cache`` with a weak ``ETag``): an unchanged bundle answers ``304`` without\nimage bytes. ``401`` (``no-store``) without a session, ``404`` while artifacts or the\n``artifact_static_previews`` switch are off.",
+        "operationId": "get_thumbs_api_artifacts_thumbs_get",
+        "parameters": [
+          {
+            "description": "Width of the delivery copies, one of render.previews.sizes.",
+            "in": "query",
+            "name": "w",
+            "required": true,
+            "schema": {
+              "description": "Width of the delivery copies, one of render.previews.sizes.",
+              "title": "W",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Comma-separated artifact ids, at most 50.",
+            "in": "query",
+            "name": "ids",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "Comma-separated artifact ids, at most 50.",
+              "maxLength": 4000,
+              "title": "Ids",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "$ref": "#/components/schemas/ArtifactThumbImage"
+                  },
+                  "title": "Response Get Thumbs Api Artifacts Thumbs Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "304": {
+            "description": "The bundle the browser holds is still current."
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Thumbs",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/api/artifacts/working-copies": {
       "get": {
         "operationId": "list_working_copies_api_artifacts_working_copies_get",
@@ -222724,7 +222885,7 @@
             }
           },
           {
-            "description": "480 serves a 480-wide rendition; any other value serves the 1200 one.",
+            "description": "480 serves a 480-wide rendition, a stored WebP delivery copy when one exists for that width (the widths in render.previews.sizes); any other value serves the 1200 one.",
             "in": "query",
             "name": "w",
             "required": false,
@@ -222737,7 +222898,7 @@
                   "type": "null"
                 }
               ],
-              "description": "480 serves a 480-wide rendition; any other value serves the 1200 one.",
+              "description": "480 serves a 480-wide rendition, a stored WebP delivery copy when one exists for that width (the widths in render.previews.sizes); any other value serves the 1200 one.",
               "title": "W"
             }
           },

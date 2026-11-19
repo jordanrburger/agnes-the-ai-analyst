@@ -6,6 +6,7 @@ import type { components } from '../../api/schema'
 import { SpaceOverview, type SpaceOverviewGroup } from '../../patterns'
 import { formatRelative } from '../../patterns/timeFormat'
 import { memberSpacePath, spaceManageHref } from '../artifact-detail/model'
+import { GRID_CARD_WIDTH, SMALL_CARD_WIDTH, useThumbs } from '../artifacts-filters/thumbs'
 
 type SpaceIndex = components['schemas']['SpaceIndex']
 
@@ -41,6 +42,7 @@ export function mergeIndex(
   pages: SpaceIndex[],
   shareId: string | null | undefined,
   trail: string[] | null,
+  thumbFor: (id: string) => string | null = () => null,
 ): SpaceOverviewGroup[] {
   const path = memberSpacePath(trail ?? [], shareId)
   const seen = new Set<string>()
@@ -69,10 +71,7 @@ export function mergeIndex(
           id: item.id,
           title: item.title,
           summary: item.summary,
-          ...(item.cover_url &&
-          (item.cover_source === 'author' || item.cover_source === 'extracted')
-            ? coverUrls(item.id)
-            : { cover: null }),
+          ...coverOf(item, thumbFor(item.id)),
           meta: item.updated_at ? `Updated ${formatRelative(item.updated_at)}` : undefined,
           href:
             trail === null
@@ -125,7 +124,11 @@ export function SpaceHome({
     placeholderData: keepPreviousData,
   })
   const pages = index.data?.pages ?? []
-  const groups = mergeIndex(pages, shareId, trail)
+  const thumbFor = useThumbs(
+    pages.flatMap((page) => page.groups.flatMap((group) => group.items)),
+    first.index_layout === 'cards' ? GRID_CARD_WIDTH : SMALL_CARD_WIDTH,
+  )
+  const groups = mergeIndex(pages, shareId, trail, thumbFor)
   const latest = pages.at(-1) ?? first
   return (
     <SpaceOverview
@@ -170,6 +173,13 @@ export function SpaceHome({
       }}
     />
   )
+}
+
+function coverOf(item: SpaceIndex['groups'][number]['items'][number], thumb: string | null) {
+  if (thumb) return { cover: thumb }
+  return item.cover_url && (item.cover_source === 'author' || item.cover_source === 'extracted')
+    ? coverUrls(item.id)
+    : { cover: null }
 }
 
 function coverUrls(id: string) {

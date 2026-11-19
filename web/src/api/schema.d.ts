@@ -9023,6 +9023,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/thumbs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_thumbs_api_artifacts_thumbs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/working-copies": {
         parameters: {
             query?: never;
@@ -29993,6 +30009,7 @@ export interface components {
             space_preview?: string[] | null;
             spaces?: components["schemas"]["ArtifactSpaceRef"][] | null;
             status?: string | null;
+            thumb?: components["schemas"]["ArtifactThumb"] | null;
             title?: string | null;
             trashed_at?: string | null;
             updated_at?: string | null;
@@ -30379,6 +30396,17 @@ export interface components {
         ArtifactTagsUpdateResponse: {
             artifact_id: string;
             tags: string[];
+        };
+        ArtifactThumb: {
+            placeholder: string;
+            sha: {
+                [key: string]: string;
+            };
+            widths: number[];
+        };
+        ArtifactThumbImage: {
+            sha: string;
+            webp: string;
         };
         ArtifactUnavailableReason: {
             kind: "artifact_unavailable";
@@ -48500,6 +48528,7 @@ export interface components {
             locked: boolean;
             request_access_url?: string | null;
             summary?: string | null;
+            thumb?: components["schemas"]["ArtifactThumb"] | null;
             title: string;
             updated_at?: string | null;
             url?: string | null;
@@ -82460,6 +82489,58 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ArtifactTagsResponse"];
                 };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_thumbs_api_artifacts_thumbs_get: {
+        parameters: {
+            query: {
+                w: number;
+                ids?: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: components["schemas"]["ArtifactThumbImage"];
+                    };
+                };
+            };
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             401: {
                 headers: {
