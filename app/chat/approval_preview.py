@@ -286,10 +286,10 @@ def _resolve_artifact(ref: Any, user: Any) -> tuple[dict | None, str | None]:
         return None, None
     try:
         from app.artifacts import access
-        from src.artifacts.refs import ArtifactRefError, parse_artifact_ref
+        from src.artifacts.refs import ArtifactRefError
 
         try:
-            _kind, token = parse_artifact_ref(ref)
+            token = access.ref_token(ref, user)
         except ArtifactRefError:
             return None, None
         artifact = access.resolve_agent_artifact(token)
