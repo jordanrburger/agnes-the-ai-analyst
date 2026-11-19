@@ -27,6 +27,10 @@ function text(value: unknown): string {
   return typeof value === 'string' ? value : ''
 }
 
+function onOwnSchedule(job: AppJob): boolean {
+  return job.schedule !== 'manual'
+}
+
 export function useServiceJobs(client: WorkflowsApi, initialApp: string): ServiceJobs {
   const [app, setApp] = useState(initialApp)
   const apps = useQuery({ queryKey: SERVICE_APPS_KEY, queryFn: client.serviceApps, retry: false })
@@ -110,15 +114,20 @@ export function useServiceJobs(client: WorkflowsApi, initialApp: string): Servic
         value: job.name,
         label: job.name,
         hint: job.schedule_words,
+        unavailable: onOwnSchedule(job)
+          ? 'Runs on its own schedule; set it to manual first'
+          : undefined,
       })),
-      help: (values) => {
-        const job = jobRows.find((row) => row.name === text(values.job))
-        const who = chosenApp
+      help: [
+        chosenApp
           ? `It runs with the rights of ${chosenApp.accountName ?? chosenApp.accountId}, never yours.`
-          : ''
-        if (!job || job.schedule === 'manual') return who
-        return `${who} It also runs on its own schedule (${job.schedule_words}); the workflow starts extra runs.`
-      },
+          : '',
+        jobRows.some(onOwnSchedule)
+          ? 'A job that runs on its own schedule cannot be picked: set its schedule to manual in the app’s agnes-config/jobs.json and deploy the app, so only this workflow starts it.'
+          : '',
+      ]
+        .filter(Boolean)
+        .join(' '),
     },
   ]
 
@@ -127,7 +136,10 @@ export function useServiceJobs(client: WorkflowsApi, initialApp: string): Servic
     if (appRows.length === 0) return 'No app runs as a service account yet.'
     if (chosenApp === null) return 'Pick the app whose job it starts.'
     if (jobs.isPending) return 'Loading the app’s jobs…'
-    if (!jobRows.some((job) => job.name === text(values.job))) return 'Pick the job it starts.'
+    const job = jobRows.find((row) => row.name === text(values.job))
+    if (!job) return 'Pick the job it starts.'
+    if (onOwnSchedule(job))
+      return `${job.name} runs on its own schedule. Set its schedule to manual first, or pick another job.`
     return undefined
   }
 

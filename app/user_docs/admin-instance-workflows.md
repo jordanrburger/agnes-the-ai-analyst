@@ -45,7 +45,9 @@ it runs as the Agnes identity, and admins operate it.
    workflow** and opens the form directly).
 3. Pick the app and its job, say whether it starts on a schedule or when an
    admin starts it, and set its time limit in minutes. The form shows the
-   definition it saves.
+   definition it saves. A job that still runs on its own schedule is shown
+   but cannot be picked: set its `schedule` to `manual` first, as described
+   below.
 4. Press **Create workflow**. It saves version 1 and grants the workflow that
    job; nothing runs yet. Then press **Activate** on its page.
 
