@@ -176,6 +176,12 @@ def _repo() -> Any:
     return artifact_reader_drafts_repo()
 
 
+def available() -> bool:
+    from src.repositories import use_pg
+
+    return bool(use_pg())
+
+
 def retention_days() -> int:
     from app.instance_config import artifacts_limits
 

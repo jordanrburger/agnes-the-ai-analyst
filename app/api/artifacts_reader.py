@@ -3876,9 +3876,8 @@ def _forms_only_tail(ctx: ReaderContext, number: int, *, draft_load: str = "") -
 
 def _resume_draft_version(ctx: ReaderContext, draft_reader: str, head: int) -> int | None:
     from src.artifacts import reader_drafts
-    from src.repositories import use_pg
 
-    if not use_pg():
+    if not reader_drafts.available():
         return None
     kind, _sep, reader_id = draft_reader.partition(":")
     try:
