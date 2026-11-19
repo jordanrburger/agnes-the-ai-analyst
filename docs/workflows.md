@@ -54,8 +54,13 @@ and none for version 1. With v1, v2, v3 and v4 = restore of v2, the target of v4
 is v1 and the target of v3 is v2, so an undo never redoes an edit that was
 discarded. A trashed workflow refuses a restore.
 
-While the switch is off every route answers `404 feature_disabled`, the CLI says
-workflows are not turned on, and the MCP tools are hidden from the tool list.
+While the switch is off, every route that writes, starts or tests a workflow
+answers `404 feature_disabled`. A run can still be listed, read, cancelled and
+reconciled (`app/api/workflow_runs.py`), and a workflow can still be paused,
+deactivated or have a consent withdrawn (see below), because those only reduce
+what runs. The CLI says workflows are not turned on, and the MCP tool list keeps
+only `workflow_runs`, `workflow_run_show`, `workflow_cancel_run` and
+`workflow_reconcile`.
 The switch is read on every request, so turning it off during an operation stops
 the next call.
 

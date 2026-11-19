@@ -74,10 +74,10 @@ do:
       agent: $bindings.reviewer
       tools: [linear.read_comments]
       input: {project: $bindings.project, since: $run.previous_success}
-      output_schema: {comments: [{id: string, text: string}]}
+      output_schema: {summary: string, comments: [{id: string, text: string}]}
   - notify:
       call: slack.post_message
-      input: {channel: $bindings.channel, text: $read.output}
+      input: {channel: $bindings.channel, text: $read.output.summary}
       approval: person($bindings.lead)
 ```
 
