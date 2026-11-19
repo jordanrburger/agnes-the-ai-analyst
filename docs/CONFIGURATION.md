@@ -1185,8 +1185,8 @@ later one), then one earlier day at a time, and stops once it has the requested
 number. The limits cover the database part of the read: each statement is
 cancelled after the first limit and all of them after the second, including
 waiting for a database connection; the request then answers
-`503 identity_claims_timeout`, so a slow read cannot hold a database connection
-that the telemetry receiver needs. An unset value, a value outside the range or
+`503 identity_claims_timeout`, so one slow read holds a database connection for
+at most these limits instead of minutes. An unset value, a value outside the range or
 one that is not a whole number means the default. The maximum is 25 s because
 the CLI and the MCP tool give up after 30 s. Read on every call, so a save in
 `/admin/server-config` applies without a restart.

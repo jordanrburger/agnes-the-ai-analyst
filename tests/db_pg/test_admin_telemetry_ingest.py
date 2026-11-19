@@ -369,8 +369,8 @@ def test_claims_read_day_partitions_newest_first_and_stop_at_the_limit(admin_cli
     days_read: list = []
 
     def record(conn, cursor, statement, parameters, context, executemany):
-        if "from telemetry_batches" in statement and isinstance(parameters, dict) and "day" in parameters:
-            days_read.append(parameters["day"])
+        if "from telemetry_batches" in statement:
+            days_read.append(parameters.get("day") if isinstance(parameters, dict) else None)
 
     engine = client_sessions_repo().engine
     sa.event.listen(engine, "before_cursor_execute", record)
@@ -379,22 +379,36 @@ def test_claims_read_day_partitions_newest_first_and_stop_at_the_limit(admin_cli
     finally:
         sa.event.remove(engine, "before_cursor_execute", record)
     assert [b["user_emails"] for b in two] == [["newest@personal.example"], ["older@personal.example"]]
+    assert None not in days_read
     assert min(days_read) == (now - timedelta(days=2)).date()
 
 
-@pytest.mark.timeout(15)
 def test_a_claims_read_past_its_statement_limit_answers_503(admin_client, hints_on):
+    from src.db_pg import statement_budget_ms
+
     _shared_prompt("s1", account="acct-1", email="someone@personal.example")
     url = f"/api/admin/telemetry/identities/{_identities(admin_client)['acct-1']['id']}/claims"
     limits = {"claims_statement_timeout_s": 1, "claims_read_timeout_s": 25}
     saved = admin_client.post("/api/admin/server-config", json={"sections": {"session_telemetry": limits}})
     assert saved.status_code == 200, saved.text
-    with client_sessions_repo().engine.connect() as holder:
-        holder.execute(sa.text("lock table telemetry_batches in access exclusive mode"))
-        r = admin_client.get(url)
-        holder.rollback()
+    budgets: list = []
+
+    def record(conn, cursor, statement, parameters, context, executemany):
+        if "from telemetry_batches" in statement:
+            budgets.append(statement_budget_ms())
+
+    engine = client_sessions_repo().engine
+    sa.event.listen(engine, "before_cursor_execute", record)
+    try:
+        with engine.connect() as holder:
+            holder.execute(sa.text("lock table telemetry_batches in access exclusive mode"))
+            r = admin_client.get(url)
+            holder.rollback()
+    finally:
+        sa.event.remove(engine, "before_cursor_execute", record)
     assert r.status_code == 503, r.text
     assert r.json()["detail"]["code"] == "identity_claims_timeout"
+    assert budgets and max(budgets) <= 1000
 
 
 @pytest.fixture
