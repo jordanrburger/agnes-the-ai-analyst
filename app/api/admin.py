@@ -10758,6 +10758,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "extraction_facts_empty_reply_guard switch). Off: the empty reply replaces its facts."
                     ),
                 },
+                "canonical_id_prefix_enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("extraction", "facts", "canonical_id_prefix_enabled"), False),
+                    "hint": (
+                        "Keeps a node whose id prefix spells its ontology type with other separators or case, "
+                        "rewriting the id to the type (the extraction_facts_canonical_id_prefix switch). Off: "
+                        "such a node and its relationships are dropped as off-ontology."
+                    ),
+                },
                 "empty_reply_min_chars": {
                     "kind": "int",
                     "default": 10000,
