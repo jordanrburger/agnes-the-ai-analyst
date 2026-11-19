@@ -56,6 +56,7 @@ from connectors.sharepoint.crawler import (
 )
 from connectors.sharepoint.content_delta_log import age_seconds, log_event
 from connectors.sharepoint.drive_paths import scope_kind
+from connectors.sharepoint.run_liveness import is_stalled
 from connectors.sharepoint.settings import resolve_sharepoint_settings
 from src.repositories import (
     RequiresPostgresBackend,
@@ -782,15 +783,16 @@ def run_content_delta(
         return {"status": "skipped", "reason": "connection_missing"}
     crawl = _running_crawl(connection_id)
     if crawl is not None:
-        log_event(
-            connection_id,
-            drive_id,
-            "deferred",
-            crawl_run=crawl.get("id"),
-            crawl_phase=crawl.get("phase"),
-            crawl_checkpoint_age_s=age_seconds(crawl.get("checkpoint_at")),
-        )
-        return {"status": "deferred", "run_after_s": DEFER_WHILE_CRAWLING_S}
+        checkpoint_age = age_seconds(crawl.get("checkpoint_at"))
+        crawl_fields = {
+            "crawl_run": crawl.get("id"),
+            "crawl_phase": crawl.get("phase"),
+            "crawl_checkpoint_age_s": checkpoint_age,
+        }
+        if not is_stalled(checkpoint_age):
+            log_event(connection_id, drive_id, "deferred", **crawl_fields)
+            return {"status": "deferred", "run_after_s": DEFER_WHILE_CRAWLING_S}
+        log_event(connection_id, drive_id, "stalled crawl ignored", logging.WARNING, **crawl_fields)
     epoch = repo.acquire_stream(connection_id, drive_id, Stream.CONTENT)
     try:
         return asyncio.run(
