@@ -44,6 +44,7 @@ class AuthContext:
     is_admin: bool = False
     admin_elevated: bool = False
     features: dict[str, bool] = field(default_factory=dict)
+    person_is_admin: bool = False
 
 
 def _is_agent_principal(user: Principal) -> bool:
@@ -195,6 +196,13 @@ def build_auth_context(user: Principal, *, request: Any = None, conn: Any = None
         features = _features(conn, request=request, user=user, account_id=uid)
     except Exception:  # noqa: BLE001
         features = dict.fromkeys(FEATURE_KEYS, False)
+    try:
+        from app.auth.admin_gate import person_is_admin
+
+        person_admin = is_admin or person_is_admin(uid)
+    except Exception:  # noqa: BLE001
+        logger.warning("person_is_admin(%s) failed; reporting the person as non-admin", uid, exc_info=True)
+        person_admin = is_admin
     return AuthContext(
         user=user,
         account_id=uid,
@@ -203,4 +211,5 @@ def build_auth_context(user: Principal, *, request: Any = None, conn: Any = None
         is_admin=is_admin,
         admin_elevated=admin_elevated,
         features=features,
+        person_is_admin=person_admin,
     )
