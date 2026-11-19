@@ -202,11 +202,7 @@ describe('ImportWizard', () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     render(
       <QueryClientProvider client={queryClient}>
-        <ImportWizard
-          open
-          onOpenChange={() => {}}
-          revert={{ source: 'hr', importId: 'i1' }}
-        />
+        <ImportWizard open onOpenChange={() => {}} revert={{ source: 'hr', importId: 'i1' }} />
       </QueryClientProvider>,
     )
     const user = userEvent.setup()
