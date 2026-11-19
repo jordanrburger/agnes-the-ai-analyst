@@ -1,14 +1,3 @@
-"""An account outside the sign-in domains needs an admin's confirmation in the web UI.
-
-Google, Microsoft and the magic-link provider enforce `auth.allowed_domain`,
-but `keboola`, `password` and `sso` do not, so an out-of-domain account is
-legitimate on an instance offering one of those and creating it stays possible.
-It is a deliberate act of a person, though: `POST /api/users` answers 409 until
-the admin confirms, and a token (a PAT, an MCP connector token, a chat-session
-credential) cannot confirm at all, so an agent holding an admin's token cannot
-bring an outsider in on its own.
-"""
-
 import pytest
 
 
