@@ -247,19 +247,30 @@ def _set_emails(raw: dict[str, Any], selector: str | None, sub: str | None, valu
             raise ScimError(400, f"emails.{sub} cannot be set.", "invalidPath")
         hit = [e for e in entries if matches(e)]
         if sub == "primary":
-            flag = _flag(value)
+            makes_primary = _flag(value)
+            if makes_primary and hit:
+                for e in entries:
+                    e["primary"] = False
+                hit[0]["primary"] = True
+            elif not makes_primary:
+                for e in hit:
+                    e["primary"] = False
+        elif sub == "type":
             for e in hit:
-                e["primary"] = flag
+                e["type"] = _text(value, "emails.type") or "work"
         elif hit:
-            for e in hit:
-                e[sub] = _text(value, f"emails.{sub}")
-        elif selector and sub == "value":
-            kind = _EMAIL_SELECTOR.match(selector)
-            made = {"value": _text(value, "emails.value"), "type": "work", "primary": False}
-            if kind and kind.group("key").lower() == "type":
-                made["type"] = kind.group("wanted").lower()
-            made["primary"] = made["type"] == "work"
-            entries.append(made)
+            address = _text(value, "emails.value")
+            if address is None:
+                raw["emails"] = [e for e in entries if not matches(e)]
+            else:
+                for e in hit:
+                    e["value"] = address
+        else:
+            address = _text(value, "emails.value")
+            chosen = _EMAIL_SELECTOR.match(selector) if selector else None
+            kind = chosen.group("wanted").lower() if chosen and chosen.group("key").lower() == "type" else "work"
+            if address:
+                entries.append({"value": address, "type": kind, "primary": kind == "work"})
         return
     incoming = _emails(value if isinstance(value, list) else [value])
     raw["emails"] = [e for e in entries if not matches(e)] + incoming

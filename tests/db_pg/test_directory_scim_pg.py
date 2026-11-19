@@ -359,3 +359,35 @@ def test_a_patch_on_one_email_leaves_the_others_and_a_removed_status_source_retu
         )
     assert scim.admin("DELETE", "/api/admin/directory/sources/hr-scim").status_code == 200
     assert scim.scalar("SELECT status FROM directory_people WHERE id = :p", p=person) == "active"
+
+
+def test_email_patches_keep_one_primary_and_never_store_an_empty_entry(scim):
+    scim.add_source("hr-scim")
+    created = scim.call(
+        "POST",
+        "/Users",
+        {
+            "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
+            "userName": "bo@x.example",
+            "emails": [
+                {"value": "bo@x.example", "type": "work", "primary": True},
+                {"value": "bo@home.example", "type": "home"},
+            ],
+        },
+    )
+    scim_id = created.json()["id"]
+
+    def patch(op, path, value=None):
+        operation = {"op": op, "path": path, **({"value": value} if value is not None else {})}
+        return scim.call("PATCH", f"/Users/{scim_id}", {"Operations": [operation]})
+
+    swapped = patch("replace", 'emails[type eq "home"].primary', True)
+    assert swapped.status_code == 200, swapped.text
+    assert [e.get("primary") for e in swapped.json()["emails"]] == [False, True]
+    emptied = patch("replace", 'emails[type eq "home"].value', "")
+    assert emptied.status_code == 200, emptied.text
+    assert [e["value"] for e in emptied.json()["emails"]] == ["bo@x.example"]
+    assert patch("replace", 'emails[type eq "work"].type', "home").status_code == 200
+    added = patch("add", "emails.value", "bo@work2.example")
+    assert added.status_code == 200, added.text
+    assert sorted(e["value"] for e in added.json()["emails"]) == ["bo@work2.example", "bo@x.example"]
