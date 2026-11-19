@@ -576,8 +576,12 @@ const fetches = [];
 const server = {status: {}, error: {}, held: null, hold: false, put: {acked: {}, conflicts: {}}, row: {fields: {}},
   list: {data: [], has_more: false, next_cursor: null}};
 if (SCENARIO === 'server_an_absorbed_value_keeps_the_servers_revision_and_a_conflict_is_not_sent_again') {
-  store.set('agnes.draft.v1:s1:2::g:me', JSON.stringify({fields: {f: {v: 'local', rev: 5, at: 1, deleted: false}}, acked: {f: 5}}));
-  server.row = {fields: {f: {v: 'from the server', rev: 3, at: 2, deleted: false}}};
+  store.set('agnes.draft.v1:s1:2::g:me', JSON.stringify({fields: {f: {v: 'local', rev: 5, at: 1, deleted: false}},
+    acked: {f: 4}, server: {f: 3}}));
+  server.row = {fields: {f: {v: 'local before', rev: 3, at: 2, deleted: false}}};
+}
+if (SCENARIO === 'server_a_late_get_keeps_what_was_typed_meanwhile') {
+  server.hold = true;
 }
 if (SCENARIO === 'server_a_late_server_copy_is_restored_into_untouched_fields') {
   server.hold = true;
@@ -595,9 +599,9 @@ if (SCENARIO.startsWith('server_')) {
     fetches.push({url, method, keepalive: !!(init && init.keepalive), body: init && init.body ? JSON.parse(init.body) : null});
     const code = server.status[method] || 200;
     const ok = code >= 200 && code < 300;
-    const body = !ok ? server.error[method] || {} : method === 'PUT' ? server.put : method === 'DELETE' ? null :
-      url.indexOf('?') === -1 ? server.list : server.row;
-    const response = {status: code, ok, json: () => Promise.resolve(body)};
+    const body = () => (!ok ? server.error[method] || {} : method === 'PUT' ? server.put : method === 'DELETE' ? null :
+      url.indexOf('?') === -1 ? server.list : server.row);
+    const response = {status: code, ok, json: () => Promise.resolve(body())};
     if (server.hold && method === 'GET' && url.indexOf('?') !== -1) {
       return new Promise(resolve => { server.held = () => resolve(response); });
     }
@@ -953,12 +957,12 @@ const scenarios = {
   async server_an_absorbed_value_keeps_the_servers_revision_and_a_conflict_is_not_sent_again() {
     await settle();
     const n = hello();
-    n.postMessage({type: 'draft-set', key: 'f', value: 'edited'});
-    runTimers();
     server.put = {acked: {}, conflicts: {f: {v: 'other device', rev: 9, at: 3, deleted: false}}};
     intervals[0]();
     await settle();
     const first = fetches.filter(f => f.method === 'PUT').map(f => f.body.fields.f.base);
+    runTimers();
+    const tookServer = D.store('agnes.draft.v1:s1:2::g:me', 'g:me').values().f;
     intervals[0]();
     await settle();
     n.postMessage({type: 'draft-set', key: 'f', value: 'after the conflict'});
@@ -968,7 +972,37 @@ const scenarios = {
     await settle();
     const puts = fetches.filter(f => f.method === 'PUT');
     return {restored: portInbox.filter(m => m.type === 'draft-restore').map(m => m.fields),
-      first, afterConflict: puts.length, secondBase: puts.slice(-1)[0].body.fields.f.base};
+      first, tookServer, afterConflict: puts.length, secondBase: puts.slice(-1)[0].body.fields.f.base,
+      secondValue: puts.slice(-1)[0].body.fields.f.v};
+  },
+  async server_a_late_get_keeps_what_was_typed_meanwhile() {
+    const n = hello();
+    runTimers();
+    n.postMessage({type: 'draft-set', key: 'q', value: 'typed'});
+    runTimers();
+    server.row = {fields: {q: {v: 'old', rev: 3, at: 1, deleted: false}}};
+    server.held();
+    await settle();
+    runTimers();
+    const kept = saved().fields.q.v;
+    intervals[0]();
+    await settle();
+    const put = fetches.filter(f => f.method === 'PUT').map(f => [f.body.fields.q.v, f.body.fields.q.base]);
+    return {kept, put, reloaded: D.store('agnes.draft.v1:s1:2::g:me', 'g:me').values().q,
+      late: portInbox.filter(m => m.type === 'draft-restore-late').length};
+  },
+  async server_tabs_merge_a_value_with_its_own_server_base() {
+    const key = 'agnes.draft.v1:s1:20::g:me';
+    store.set(key, JSON.stringify({fields: {q: {v: 'offline', rev: 1, at: 1, deleted: false}}}));
+    const tabB = D.store(key, 'g:me');
+    const tabC = D.store(key, 'g:me');
+    const tabA = D.store(key, 'g:me');
+    tabA.absorb({q: {v: 'newer', rev: 3, at: 2, deleted: false}}, false);
+    tabA.flush();
+    tabB.set('q', 'typed in B');
+    storageEvent(key, store.get(key));
+    return {bValue: tabB.values().q, bBase: tabB.pending().q.base, cValue: tabC.values().q,
+      cPending: Object.keys(tabC.pending())};
   },
   async server_a_late_server_copy_is_restored_into_untouched_fields() {
     const n = hello();
@@ -1225,8 +1259,8 @@ def test_storage_the_browser_refuses_never_reads_as_kept():
     assert result == {"idle": "", "typed": "blocked", "flushed": "blocked", "thrown": "blocked"}
 
 
-def test_equal_revisions_and_times_converge_on_one_value_in_every_tab():
-    assert _chrome("equal_revisions_converge_on_one_value") == {"a": "B", "b": "B", "stored": "B"}
+def test_two_tabs_typing_one_field_each_keep_what_was_typed_in_them_and_store_one_value():
+    assert _chrome("equal_revisions_converge_on_one_value") == {"a": "A", "b": "B", "stored": "B"}
 
 
 def test_leaving_right_after_typing_flushes_first_and_never_promises_unkept_answers():
@@ -1341,10 +1375,28 @@ def test_a_refused_keepalive_wipes_the_answers_and_a_restored_page_checks_again(
 
 def test_an_absorbed_server_value_keeps_the_servers_revision_and_a_conflict_takes_the_server_value():
     result = _chrome("server_an_absorbed_value_keeps_the_servers_revision_and_a_conflict_is_not_sent_again")
-    assert result["restored"] == [{"f": "from the server"}]
+    assert result["restored"] == [{"f": "local"}]
     assert result["first"] == [3]
+    assert result["tookServer"] == "other device"
     assert result["afterConflict"] == 2
     assert result["secondBase"] == 9
+    assert result["secondValue"] == "after the conflict"
+
+
+def test_a_late_server_copy_never_replaces_what_was_typed_meanwhile():
+    result = _chrome("server_a_late_get_keeps_what_was_typed_meanwhile")
+    assert result["kept"] == "typed"
+    assert result["put"] == [["typed", 3]]
+    assert result["reloaded"] == "typed"
+    assert result["late"] == 0
+
+
+def test_tabs_merge_a_value_together_with_the_server_base_it_came_from():
+    result = _chrome("server_tabs_merge_a_value_with_its_own_server_base")
+    assert result["bValue"] == "typed in B"
+    assert result["bBase"] == 0
+    assert result["cValue"] == "newer"
+    assert result["cPending"] == []
 
 
 def test_a_late_server_copy_is_restored_again_after_the_wait():

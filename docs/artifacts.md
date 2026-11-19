@@ -4133,11 +4133,13 @@ Anonymous readers keep nothing. The store is `guest-drafts.js`
   sees everything typed into its form.
 - *Storage.* One key per reader, artifact, version and page:
   `agnes.draft.v1:{share}:{version}:{page}:{reader}` (`g:<guest_id>` or
-  `u:<user_id>`), each field `{v, rev, at, deleted}`, plus `opened` and
-  `acked` revisions only for fields that exist. Writes are debounced 300 ms
+  `u:<user_id>`), each field `{v, rev, at, deleted}`, plus `opened`, `acked`
+  and `server` revisions only for fields that exist. Writes are debounced 300 ms
   and flushed on `pagehide`. Each write re-reads the stored record and
-  merges it per field (higher `rev`, then later `at`, wins; tombstones
-  count), and every tab merges the record again on a `storage` event and
+  merges it per field, a value together with its `acked` and `server`
+  revisions (higher `rev`, then later `at`, wins; tombstones count; a field
+  the person typed into in this tab during this load keeps this tab's value),
+  and every tab merges the record again on a `storage` event and
   writes again when it holds a field storage lacks, so two tabs of the same
   page converge on both sets of answers. Limits, in UTF-8 bytes
   in both the helper and the chrome: 200 fields, 32 KB per value, 256 KB per
@@ -4146,8 +4148,9 @@ Anonymous readers keep nothing. The store is `guest-drafts.js`
   storage the browser does not allow at all, or an oversized record shows "Answers not kept on this device: …" in the chrome
   instead of "Answers kept on this device", in the warning colour and on
   its own row on a phone, and `draft-state` tells the document. "Answers
-  kept" appears only after a write succeeded; equal revisions and times
-  resolve the same way in every tab (a tombstone, then the greater value).
+  kept" appears only after a write succeeded; among fields neither tab typed
+  into, equal revisions and times resolve the same way in every tab (a
+  tombstone, then the greater value).
   An explicit guest **Sign out**, from the chrome or the review page, asks
   first when any stored record of that reader (any artifact, version or
   page) holds unsent answers, then removes every key of that reader on the device and writes a
@@ -4179,9 +4182,14 @@ Anonymous readers keep nothing. The store is `guest-drafts.js`
   another device and comes back in `conflicts` unchanged, a field with
   `base` above zero that the server no longer has (expired) comes back as
   `null`, anything else is stored when it is newer by the shared order. The
-  chrome takes every returned field as it is and does not send its own value
-  again (it goes again only after a new edit, with the server's revision as
-  `base`); a `null` becomes a local tombstone. On `pagehide` it sends the
+  chrome follows one rule for a returned field, for the server copy read on
+  load and for another tab's copy seen through a `storage` event: a field the
+  person typed into in this tab during this page load keeps the local value,
+  which is what they see, and is sent again on top of the server's revision
+  (so the tab being typed in wins); every other field takes the newest copy.
+  A value always travels with the server revision it was based on, never
+  with another tab's. A `null` becomes a local tombstone unless the field was
+  typed into in this tab. On `pagehide` it sends the
   unconfirmed fields once with `fetch(…, {keepalive: true})`, skipped above
   60 KB, and reads the answer like any other; a page restored from the back
   and forward cache reads the server copy again. On load it reads
@@ -4207,7 +4215,9 @@ Anonymous readers keep nothing. The store is `guest-drafts.js`
   with **Open Version N** and **Discard unsent answers** (`DELETE
   /p/{share_id}/drafts/{version}?page=`, which turns every field into a
   tombstone one revision up and keeps the row, so a request replayed from a
-  tab that missed the answer brings nothing back). Values from one version are never
+  tab that missed the answer brings nothing back; a request replayed after
+  the retention cleanup removed those tombstones could, which in practice no
+  tab does after 30 days). Values from one version are never
   put into another. Opening `/p/{share_id}` without a version, when the
   reader's only unsent answers are on one older live version, serves that
   version's chrome and frame with the notice "You're reading Version N, where
