@@ -35,7 +35,7 @@ const PENDING: Readonly<Record<ApprovalChoice, ToolCallApprovalAction>> = {
 const notices = (
   warnings: readonly string[],
   refusal: string | undefined,
-  meaning?: { text: string; danger: boolean },
+  meaning?: { text: string; caution: boolean },
 ): ToolCallApprovalNoticeItem[] => [
   ...(refusal
     ? [{ tone: 'destructive', content: refusal } satisfies ToolCallApprovalNoticeItem]
@@ -43,7 +43,7 @@ const notices = (
   ...(meaning
     ? [
         {
-          tone: meaning.danger ? 'warning' : 'info',
+          tone: meaning.caution ? 'warning' : 'info',
           content: meaning.text,
         } satisfies ToolCallApprovalNoticeItem,
       ]

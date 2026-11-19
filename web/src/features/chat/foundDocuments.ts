@@ -26,7 +26,11 @@ const httpUrl = (value: JsonValue | undefined) => {
 }
 
 const snippetOf = (value: JsonValue | undefined) => {
-  const line = text(value).replace(/\s+/g, ' ')
+  const line = text(value)
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/(\*\*|__|`)/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
   return line.length > SNIPPET_CHARS ? `${line.slice(0, SNIPPET_CHARS - 1).trimEnd()}…` : line
 }
 
@@ -46,7 +50,8 @@ export const documentsOf = (part: ToolPart): FoundDocument[] => {
       name,
       url: httpUrl(hit.source_url),
       snippet: snippetOf(hit.text),
-      nameOnly: hit.matched_on === 'filename' || hit.confidence === 'low',
+      nameOnly:
+        hit.matched_on === undefined ? hit.confidence === 'low' : hit.matched_on === 'filename',
     })
   }
   return [...seen.values()].sort((a, b) => Number(a.nameOnly) - Number(b.nameOnly))
@@ -55,5 +60,5 @@ export const documentsOf = (part: ToolPart): FoundDocument[] => {
 export const documentLinks = (documents: readonly FoundDocument[]) =>
   documents
     .filter((document) => document.url)
-    .map((document) => `${document.name} — ${document.url}`)
+    .map((document) => `- [${document.name}](${document.url})`)
     .join('\n')

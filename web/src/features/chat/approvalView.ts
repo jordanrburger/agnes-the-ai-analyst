@@ -7,7 +7,7 @@ import {
 } from './approvalPreview'
 import type { ApprovalCard, ApprovalDecision } from './model'
 import { maskSecrets, maskSecretText } from './secretMask'
-import { actionPhrase, toolLabel } from './stepLabels'
+import { actionPhrase, isDestructiveTool, toolLabel } from './stepLabels'
 
 export interface ApprovalFact {
   label: string
@@ -20,7 +20,7 @@ export interface ApprovalView {
   denyLabel: string
   danger: boolean
   warnings: string[]
-  meaning?: { text: string; danger: boolean }
+  meaning?: CommandMeaning
   refusal?: string
   plan: string
   preview: ApprovalPreview | null
@@ -99,24 +99,50 @@ const commandText = (command: string) => {
   return value === undefined ? maskSecretText(trimmed) : JSON.stringify(maskSecrets(value), null, 2)
 }
 
-const COMMAND_MEANINGS: readonly (readonly [RegExp, string, boolean])[] = [
-  [/(^|[\s;&|])rm\s+(-\w*\s+)*/, 'This deletes files. It cannot be undone.', true],
+const COMPOUND = /;|&&|\|\||\||>|`|\$\(/
+
+const WRITES = /\b(insert|update|delete|create|drop|alter|truncate|copy|attach|merge|replace)\b/i
+
+const DANGEROUS: readonly (readonly [RegExp, string])[] = [
   [
-    /\b(drop|truncate)\s+table\b|\bdelete\s+from\b/i,
-    'This deletes data. It cannot be undone.',
-    true,
+    /(^|[;&|]\s*)(sudo\s+)?(rm|rmdir|shred)\s|\s-delete\b|(^|[;&|]\s*)truncate\s/,
+    'This deletes files. It cannot be undone.',
   ],
-  [/^\s*agnes\s+query\b/, 'This looks up data. Nothing is changed.', false],
-  [/^\s*agnes\s+(push|admin)\b/, 'This changes settings or data on the server.', false],
-  [/(^|[\s;&|])(curl|wget)\s/, 'This contacts a website.', false],
-  [/(^|[\s;&|])python3?\s/, 'This runs a calculation script.', false],
-  [/(^|[\s;&|])git\s+push\b/, 'This publishes code changes.', false],
+  [/\b(drop|truncate)\s+table\b|\bdelete\s+from\b/i, 'This deletes data. It cannot be undone.'],
 ]
 
-export const commandMeaning = (command: string): { text: string; danger: boolean } | null => {
-  const found = COMMAND_MEANINGS.find(([pattern]) => pattern.test(command))
-  return found ? { text: found[1], danger: found[2] } : null
+const PLAIN: readonly (readonly [RegExp, string, boolean])[] = [
+  [/^\s*agnes\s+(push|admin)\b/, 'This changes settings or data on the server.', true],
+  [
+    /^\s*curl\s.*\s(-X\s*(POST|PUT|PATCH|DELETE)|-d|--data\S*|-F|--form)\b/i,
+    'This sends data to a website.',
+    true,
+  ],
+  [/^\s*(curl|wget)\s/, 'This reads from a website.', false],
+  [/^\s*(\S*\/)?python[\d.]*\s/, 'This runs a script.', false],
+  [/^\s*git\s+push\b/, 'This publishes code changes.', true],
+]
+
+export interface CommandMeaning {
+  text: string
+  danger: boolean
+  caution: boolean
 }
+
+export const commandMeaning = (command: string): CommandMeaning | null => {
+  const dangerous = DANGEROUS.find(([pattern]) => pattern.test(command))
+  if (dangerous) return { text: dangerous[1], danger: true, caution: true }
+  if (/^\s*agnes\s+query\b/.test(command) && !COMPOUND.test(command) && !WRITES.test(command))
+    return { text: 'This looks up data. Nothing is changed.', danger: false, caution: false }
+  if (COMPOUND.test(command)) return null
+  const plain = PLAIN.find(([pattern]) => pattern.test(command))
+  return plain ? { text: plain[1], danger: false, caution: plain[2] } : null
+}
+
+const DESTRUCTIVE_BUTTONS = {
+  command: { allowLabel: 'Delete', denyLabel: "Don't delete" },
+  tool: { allowLabel: 'Delete', denyLabel: 'Keep it' },
+} as const
 
 const questionFor = (card: ApprovalCard, brand: string, preview: ApprovalPreview | null) => {
   if (card.plan) return 'Start working from this plan?'
@@ -140,10 +166,17 @@ export const approvalView = (card: ApprovalCard, brand: string): ApprovalView =>
     !card.plan && !preview && plainToolName(card.tool) === 'Bash'
       ? commandMeaning(commandArgs(card.command)?.command?.toString() ?? card.command)
       : null
+  const destructive: keyof typeof DESTRUCTIVE_BUTTONS | null =
+    meaning?.danger === true
+      ? 'command'
+      : !card.plan && !preview && !buttons.danger && isDestructiveTool(card.tool)
+        ? 'tool'
+        : null
   return {
     question: questionFor(card, brand, preview),
     ...buttons,
-    danger: buttons.danger || meaning?.danger === true,
+    ...(destructive ? DESTRUCTIVE_BUTTONS[destructive] : {}),
+    danger: buttons.danger || destructive !== null,
     warnings: preview?.warnings ?? [],
     meaning: meaning ?? undefined,
     refusal: preview?.refusal,

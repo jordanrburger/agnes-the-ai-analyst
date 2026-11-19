@@ -32,7 +32,7 @@ describe('found documents', () => {
       ['Notes.pdf', null, 'n', false],
       ['rates.xlsx', null, '', true],
     ])
-    expect(documentLinks(documents)).toBe('Acme SOW.docx — https://x.test/a')
+    expect(documentLinks(documents)).toBe('- [Acme SOW.docx](https://x.test/a)')
   })
 
   it('ignores other tools and failed searches', () => {

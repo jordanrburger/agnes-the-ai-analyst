@@ -246,8 +246,6 @@ def _remember_scenario(message: str) -> list[dict] | None:
 
 
 SCENARIOS: dict[str, list[dict]] = {
-    # The turn shape from #1504: text, a tool, more text, another tool, a
-    # closing paragraph. Anything that renders this out of order is broken.
     "findfiles": [
         _text("I'll look through your documents. "),
         _tool_call(
@@ -335,6 +333,8 @@ SCENARIOS: dict[str, list[dict]] = {
         ),
         {"type": "finish"},
     ],
+    # The turn shape from #1504: text, a tool, more text, another tool, a
+    # closing paragraph. Anything that renders this out of order is broken.
     "interleav": [
         _text("Let me check the server status first. "),
         _tool_call("call_health", "server_info", {}),

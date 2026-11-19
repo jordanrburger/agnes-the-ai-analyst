@@ -22,7 +22,13 @@ export const DocumentResults = memo(function DocumentResults({
     <section className="chat-documents" aria-label={`${documents.length} documents`}>
       <header className="chat-documents__head">
         <span className="chat-documents__count">
-          {pluralize(documents.length, 'document', 'documents')}
+          {pluralize(documents.length, 'matching file', 'matching files')}
+          {linked < documents.length && (
+            <span className="chat-documents__hint">
+              {' · '}
+              {pluralize(documents.length - linked, 'file has', 'files have')} no link
+            </span>
+          )}
         </span>
         {linked > 0 && (
           <ButtonInline
@@ -34,7 +40,7 @@ export const DocumentResults = memo(function DocumentResults({
             }
           >
             <Copy aria-hidden size={13} />
-            {pluralWord(linked, 'Copy link', 'Copy all links')}
+            {pluralWord(linked, 'Copy link', `Copy ${linked} links`)}
           </ButtonInline>
         )}
       </header>

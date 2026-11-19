@@ -53,15 +53,16 @@ describe('approvalView in plain words', () => {
   it('asks about the action, not the tool name', () => {
     expect(
       approvalView(plainCard('mcp__crm__crm_update_opportunity', '{"id":"o1"}'), 'Agnes').question,
-    ).toBe('Let Agnes update CRM opportunity?')
+    ).toBe('Let Agnes update a CRM opportunity?')
   })
 
   it('says what a shell command does and marks deleting as dangerous', () => {
     const remove = approvalView(plainCard('Bash', '{"command":"rm -rf /data/scratch"}'), 'Agnes')
-    expect(remove.meaning).toEqual({
+    expect(remove.meaning).toMatchObject({
       text: 'This deletes files. It cannot be undone.',
       danger: true,
     })
+    expect(remove).toMatchObject({ allowLabel: 'Delete', denyLabel: "Don't delete" })
     expect(remove.danger).toBe(true)
     const lookup = approvalView(
       plainCard('Bash', '{"command":"agnes query \\"SELECT 1\\""}'),
@@ -69,5 +70,30 @@ describe('approvalView in plain words', () => {
     )
     expect(lookup.meaning?.danger).toBe(false)
     expect(lookup.danger).toBe(false)
+  })
+  it('stays general when the tool name would read wrong', () => {
+    expect(
+      approvalView(plainCard('mcp__agnes__notification_mark_read', '{}'), 'Agnes').question,
+    ).toBe('Allow Agnes to use “Notification mark read”?')
+    expect(approvalView(plainCard('mcp__agnes__library_remove', '{}'), 'Agnes')).toMatchObject({
+      question: 'Let Agnes remove an item from the library?',
+      danger: true,
+    })
+  })
+
+  it('does not promise that a chained command changes nothing', () => {
+    const chained = approvalView(
+      plainCard('Bash', '{"command":"agnes query \\"SELECT 1\\" && curl -X POST https://x.test"}'),
+      'Agnes',
+    )
+    expect(chained.meaning).toBeUndefined()
+    const write = approvalView(
+      plainCard('Bash', '{"command":"agnes query \\"INSERT INTO t VALUES (1)\\""}'),
+      'Agnes',
+    )
+    expect(write.meaning).toBeUndefined()
+    expect(
+      approvalView(plainCard('Bash', '{"command":"grep \\"rm \\" notes.md"}'), 'Agnes').danger,
+    ).toBe(false)
   })
 })

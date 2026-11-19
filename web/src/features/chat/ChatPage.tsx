@@ -1330,7 +1330,7 @@ export const ChatPage = ({
 
   const lastQuestion = history[history.length - 1]
   const askAgain = lastQuestion && !readOnly ? () => session.send(lastQuestion) : null
-  const failedNotice = failedTurnNotice(picked.state, row?.status, askAgain)
+  const failedNotice = failedTurnNotice(picked.state, row?.status, askAgain, brand)
   const shownState = failedNotice
     ? {
         ...picked.state,

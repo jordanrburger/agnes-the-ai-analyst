@@ -297,20 +297,59 @@ export const readableName = (raw: string): string => {
   return words ? words.charAt(0).toUpperCase() + words.slice(1) : raw
 }
 
-export const actionPhrase = (tool: string): string | null => {
-  const words = plainToolName(tool)
+const VERBISH: ReadonlySet<string> = new Set([
+  'mark',
+  'set',
+  'toggle',
+  'enable',
+  'disable',
+  'run',
+  'start',
+  'stop',
+  'reset',
+  'sync',
+  'add',
+])
+
+const VAGUE_SUBJECTS: ReadonlySet<string> = new Set(['web', 'data', 'it', 'all', 'item', 'items'])
+
+const DESTRUCTIVE_VERBS: ReadonlySet<string> = new Set([
+  'delete',
+  'remove',
+  'purge',
+  'drop',
+  'trash',
+])
+
+const withArticle = (phrase: string) => {
+  const last = phrase.split(' ').at(-1) ?? ''
+  if (/s$/.test(last)) return phrase
+  return `${/^[aeiou]/i.test(phrase) ? 'an' : 'a'} ${phrase}`
+}
+
+const toolWords = (tool: string) =>
+  plainToolName(tool)
     .replace(/([a-z])([A-Z])/g, '$1_$2')
     .toLowerCase()
     .split(/[_\s-]+/)
     .filter(Boolean)
+
+export const isDestructiveTool = (tool: string) =>
+  toolWords(tool).some((word) => DESTRUCTIVE_VERBS.has(word))
+
+export const actionPhrase = (tool: string): string | null => {
+  const words = toolWords(tool)
   if (words.length > 4 || words.some((word) => /\d/.test(word))) return null
   const index = verbIndex(words)
   const verb = index === -1 ? undefined : words[index]
   if (!verb) return null
-  const rest = words
-    .filter((_, at) => at !== index)
-    .map((word) => PROPER_WORDS[word] ?? SUBJECT_WORDS[word] ?? word)
-    .join(' ')
+  const others = words.filter((_, at) => at !== index)
+  if (others.length === 0 || others.some((word) => VERBISH.has(word) || word === 'draft'))
+    return null
+  if (others.slice(1).some((word) => SUBJECT_WORDS[word])) return null
+  if (others.length === 1 && VAGUE_SUBJECTS.has(others[0] ?? '')) return null
+  const rest = others.map((word) => PROPER_WORDS[word] ?? SUBJECT_WORDS[word] ?? word).join(' ')
   const base = verb === 'get' || verb === 'fetch' ? 'read' : verb === 'query' ? 'look up' : verb
-  return rest ? `${base} ${rest}` : null
+  if (verb === 'remove' && others.length === 1) return `remove an item from the ${rest}`
+  return `${base} ${withArticle(rest)}`
 }
