@@ -24,7 +24,7 @@ SSO_PROVIDER_TYPE = "entra_oidc"
 
 _lock = threading.Lock()
 _factory: Callable[[str, str, str], GraphClient] | None = None
-_clients: dict[tuple[str, str, str], GraphClient] = {}
+_clients: dict[tuple, GraphClient] = {}
 
 
 @dataclass(frozen=True)

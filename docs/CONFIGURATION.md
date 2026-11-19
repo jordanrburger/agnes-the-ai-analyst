@@ -319,6 +319,10 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Named browse destinations instead of a single Library: the rail draws Marketplace, Data Packages, Memory and Activity center as their own pages instead of Library bands / a hidden profile-menu page. `false` (default): the rail and `/library` render exactly as they do today. Wins over `rail_library_bands` when both are on | `AGNES_NAMED_BROWSE_DESTINATIONS` | `instance.named_browse_destinations` | `false` | `get_named_browse_destinations_enabled()` |
 | Opt-in leaderboard on the Activity center (`/me/activity`): ranks people by tokens used over the chosen period (then prompts, then active days) with per-team tokens and participation (teams from groups, or from the imported directory when `instance.activity_leaderboard_teams` is `directory` and the `directory` switch is on), plus, while the rollout switch `features.activity_skills` is on too, a Skills section: the top skills by invocations among those at least 3 people used, with their author, and new and updated skills per week with the top contributors. Names colleagues, so `false` (default) renders no such section at all; the personal activity strip is unaffected. Never shows anyone's prompt text | `AGNES_ACTIVITY_LEADERBOARD` | `instance.activity_leaderboard` | `false` | `switch_value("activity_leaderboard")` |
 | Show helped counts on person cards while the rollout switch `features.people` is on: how many people confirmed someone's help in the last 90 days. `false` hides every helped count on the instance (`helped_count` is `null` on `GET /api/directory/person`); the Help Records themselves stay. Editable in Instance settings, read on every call | — | `capabilities.help_counts` | `true` | `get_value("capabilities", "help_counts")` in `src/people/switch.py::help_counts_shown` |
+| IdP directory sync: a scheduled sweep of the identity provider whose Group Source the instance already uses (Entra with `User.Read.All`, Okta with `okta.users.read`, Google with `admin.directory.user.readonly`): it lists everyone, adds people who never signed in, follows renames and departures, pairs people by the provider's id, then email, then alias, and fills what an import or admin edit leaves empty, into the sources `sync:entra`, `sync:okta` and `sync:google`. Takes effect only while the rollout switch `features.people` is on. While it is off, `GET /api/admin/directory/sync` and `POST /api/admin/directory/sync/run` answer `409 directory_sync_off`, the MCP tools answer the same and nothing is read; with `people` off they answer `409 people_disabled`. Read on every call | — | `directory.sync.enabled` | `false` | `get_value("directory", "sync", "enabled")` in `src/directory/sync.py::directory_sync_enabled` |
+| Days a person the provider reports as having left stays in the chart, counts and search before they drop out of them (their records are kept). `0` drops them on the next sweep. Read on every call | — | `directory.sync.departure_grace_days` | `30` | `get_value("directory", "sync", "departure_grace_days")` in `src/directory/sync.py::departure_grace_days` |
+| Per identity provider (`entra`, `okta`, `google`) of the directory sweep: `kind` (`idp:entra`, `idp:okta` or `idp:google`), an optional `base_url` (https only, an optional path prefix, checked at save time and again by the outbound SSRF guard, which is unchanged) for a sovereign cloud, a custom domain or a test double, `login_url` (Entra, when sign-in is on another host than `base_url`), `interval_minutes` between sweeps (`60`, `360` for Google, 5 to 10080) and `rank` among the providers. A provider with a Group Source and no entry sweeps with the defaults. Read on every call | — | `directory.sources.<provider>` | `{}` | `source_settings()` in `src/directory/sync.py` |
+| Per SCIM source (any name that is not an identity provider): `kind` (`scim`) and `rate_limit_per_minute` (600); its place in the source order is set with `PATCH /api/admin/directory/sources/{source}`, not here. A SCIM source has no secret in the vault; its bearer token is issued with `POST /api/admin/directory/sources/{source}/scim-token`. Added with `POST /api/admin/directory/sources`, read on every call | — | `directory.sources.<name>` | `{}` | `hr_settings()` in `src/directory/sources/hr.py` |
 | Groups (names or ids) whose members the People section leaves out while `features.people` is on: they are not listed by `GET /api/directory/people`, not counted by `GET /api/directory/units`, and `GET /api/directory/person` about them answers `404 directory_person_not_found` to everyone else; their own card carries `hidden_from_listing: true`. For external guests, for example. Editable in Instance settings, read on every call | — | `people.hidden_groups` | `[]` | `get_value("people", "hidden_groups")` in `src/people/hidden.py` |
 | Stack membership mode (auto-membership vs. the classic subscribe model); an explicit `false` still wins over the default | `AGNES_STACK_AUTO_MEMBERSHIP` | `features.stack_auto_membership` | `true` (explicit `false` still wins) | `get_stack_auto_membership()` |
 | Analyst workspace folder name (`~/<name>`; ASCII letters, digits, `.`, `_` and `-` only, at most 64 — the install guide prints it unquoted in shell commands, so anything else is not used) | `AGNES_WORKSPACE_DIR_NAME` | `instance.workspace_dir` | derived from brand (non-alphanumerics stripped) | `get_workspace_dir_name()` |
@@ -1169,6 +1173,53 @@ the store-first receiver answers `503` with `Retry-After: 1`. An unset value, a
 value outside the range or one that is not a whole number means 512. The
 receiver refreshes it together with its pending-total read (at most every two
 seconds), so a save in `/admin/server-config` applies without a restart.
+
+### Identity claims read limits: `session_telemetry.claims_statement_timeout_s`, `session_telemetry.claims_read_timeout_s`
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| Limit per database statement of one claims read, in seconds | `session_telemetry.claims_statement_timeout_s` | `10` (valid 1 to 25) | `app.api.admin_telemetry_ingest.claims_timeout_s()` |
+| Limit for all statements of one claims read together, in seconds | `session_telemetry.claims_read_timeout_s` | `20` (valid 1 to 25) | `app.api.admin_telemetry_ingest.claims_timeout_s()` |
+
+`GET /api/admin/telemetry/identities/{identity_id}/claims` (`agnes admin
+telemetry claims`, MCP `admin_telemetry_identity_claims`) reads the identity's
+latest stored telemetry batches newest first, first today's partition (and any
+later one), then one earlier day at a time, and stops once it has the requested
+number. Batches are found through the identity's latest 100 sessions; each
+found batch is then decoded for every session of the identity it carries. The
+limits apply to the identity and batch queries: each query gets at most the
+first limit, or what is left of the second, shared by all of them, whichever is
+smaller, and the wait for a free connection slot is bounded the same way; a
+query or wait cut off this way makes the request answer
+`503 identity_claims_timeout`. Neither the pool's own connection checkout nor the
+audit write after a successful read is covered. An unset value, a value outside the
+range or one that is not a whole number means the default. The maximum is 25 s because
+the CLI and the MCP tool give up after 30 s. Read on every call, so a save in
+`/admin/server-config` applies without a restart.
+
+The read relies on the GIN index `ix_telemetry_batches_session_refs`. Migration
+0369 skips building it when the heaps of the `telemetry_batches` day partitions
+add up to more than 1 GiB (TOAST and indexes not counted) and logs the
+`CREATE INDEX` statement to run once off-peak. Without the index every day read
+is a sequential scan of that day's partition, which on a busy instance can run
+into these limits: build the index rather than raising the limits. Check with
+`select indexrelid::regclass, indisvalid from pg_index where indrelid =
+'telemetry_batches'::regclass`.
+
+The build statement, `create index if not exists
+ix_telemetry_batches_session_refs on telemetry_batches using gin (session_refs)
+where session_refs is not null` (the one migration 0369 logs when it skips the
+build), indexes every partition in one go and blocks telemetry inserts while it
+runs, so run it in a maintenance window. If the index is listed but not valid,
+rebuild it in a maintenance window in one transaction: `begin; drop index
+ix_telemetry_batches_session_refs; create index
+ix_telemetry_batches_session_refs on telemetry_batches using gin (session_refs)
+where session_refs is not null; commit;` (a failure rolls both back). Until it ends, both reads and writes of `telemetry_batches` wait, so
+the window has to allow for both. Building it while telemetry keeps arriving is possible with
+PostgreSQL's per-partition procedure
+(https://www.postgresql.org/docs/current/ddl-partitioning.html#DDL-PARTITIONING-DECLARATIVE-MAINTENANCE),
+but it needs care with lock waits and with the day partitions ingest creates
+and retention drops while it runs.
 
 ---
 

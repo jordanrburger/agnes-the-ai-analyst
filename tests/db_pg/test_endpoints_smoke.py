@@ -750,6 +750,15 @@ class TestPeopleAndCapabilitiesSmoke:
             "corrections": c.get("/api/admin/directory/corrections", headers=admin),
             "orphans": c.get("/api/admin/directory/orphans", headers=admin),
             "differences": c.get("/api/admin/directory/differences", headers=admin),
+            "unmatched": c.get("/api/admin/directory/unmatched", headers=admin),
+            "departed": c.get("/api/admin/directory/departed", headers=admin),
+            "alias": c.post(
+                "/api/admin/directory/people/analyst@test.com/aliases", json={"email": "ana.old@test.com"}, headers=admin
+            ),
+            "unalias": c.delete("/api/admin/directory/people/analyst@test.com/aliases/ana.old@test.com", headers=admin),
+            "link": c.post("/api/admin/directory/people/analyst@test.com/link", json={}, headers=admin),
+            "unlink": c.delete("/api/admin/directory/people/analyst@test.com/link", headers=admin),
+            "photo": c.get("/api/directory/people/analyst@test.com/photo", headers=analyst),
             "edit": c.patch("/api/admin/directory/people/analyst@test.com", json={"title": "Lead"}, headers=admin),
             "release": c.delete("/api/admin/directory/people/analyst@test.com/edits/title", headers=admin),
             "rank": c.patch("/api/admin/directory/sources/hr", json={"rank": 1}, headers=admin),
@@ -764,8 +773,24 @@ class TestPeopleAndCapabilitiesSmoke:
             for r in reads.values():
                 assert r.status_code == 501, r.text
             return
-        for name in ("people", "units", "lines", "job", "help", "find", "mine", "corrections", "orphans", "differences"):
+        for name in (
+            "people",
+            "units",
+            "lines",
+            "job",
+            "help",
+            "find",
+            "mine",
+            "corrections",
+            "orphans",
+            "differences",
+            "unmatched",
+            "departed",
+        ):
             assert reads[name].status_code == 200, (name, reads[name].text)
+        assert reads["alias"].status_code == 200 and reads["unalias"].status_code == 200
+        assert reads["link"].status_code == 422 and reads["unlink"].status_code in (200, 404)
+        assert reads["photo"].status_code == 404
         assert reads["edit"].status_code == 200, reads["edit"].text
         assert reads["edit"].json()["record"]["title"] == "Lead"
         assert reads["release"].status_code == 200, reads["release"].text
