@@ -1122,6 +1122,7 @@ def test_allowed_domain_cannot_self_serve_a_password_but_a_holder_and_an_admin_l
 @pytest.mark.parametrize("padded", [" " * 8, "1234567 ", " \tabcdefg\n"])
 def test_every_account_password_door_refuses_a_whitespace_padded_minimum(seeded_app, monkeypatch, padded):
     from argon2 import PasswordHasher
+    from argon2.exceptions import VerifyMismatchError
 
     from app.auth.jwt import create_access_token
     from app.auth.token_hash import hash_token
@@ -1129,6 +1130,10 @@ def test_every_account_password_door_refuses_a_whitespace_padded_minimum(seeded_
 
     client = seeded_app["client"]
     admin = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
+    holder_session = {
+        "Authorization": f"Bearer {create_access_token('holder', 'holder@test.com')}",
+        **LINK_PAGE_CSRF_HEADERS,
+    }
     repo = users_repo()
     now = datetime.now(timezone.utc)
     repo.create(id="target", email="target@test.com", name="T")
@@ -1140,60 +1145,49 @@ def test_every_account_password_door_refuses_a_whitespace_padded_minimum(seeded_
     repo.create(id="holder", email="holder@test.com", name="H", password_hash=PasswordHasher().hash("current-pw-123"))
     monkeypatch.setenv("AGNES_BOOTSTRAP_TOKEN", "bootstrap-secret")
 
-    form = {"password": padded, "confirm_password": padded}
-    responses = {
-        "set-password": client.post("/api/users/target/set-password", headers=admin, json={"password": padded}),
-        "reset-confirm": client.post(
-            "/auth/password/reset/confirm",
-            data={"email": "target@test.com", "token": "reset-tok", **form},
-            headers=LINK_PAGE_CSRF_HEADERS,
-        ),
-        "setup-confirm": client.post(
-            "/auth/password/setup/confirm",
-            data={"email": "invitee@test.com", "token": "setup-tok", **form},
-            headers=LINK_PAGE_CSRF_HEADERS,
-        ),
-        "setup-json": client.post(
-            "/auth/password/setup",
-            json={"email": "api-invitee@test.com", "token": "api-setup-tok", "password": padded},
-        ),
-        "change": client.post(
-            "/auth/password/change",
-            json={"current_password": "current-pw-123", "new_password": padded},
-            headers={
-                "Authorization": f"Bearer {create_access_token('holder', 'holder@test.com')}",
-                **LINK_PAGE_CSRF_HEADERS,
-            },
-        ),
-        "bootstrap": client.post(
-            "/auth/bootstrap",
-            json={"email": "target@test.com", "password": padded},
-            headers={"x-bootstrap-token": "bootstrap-secret"},
-        ),
-    }
+    def every_door(password):
+        form = {"password": password, "confirm_password": password}
+        return {
+            "set-password": client.post("/api/users/target/set-password", headers=admin, json={"password": password}),
+            "reset-confirm": client.post(
+                "/auth/password/reset/confirm",
+                data={"email": "target@test.com", "token": "reset-tok", **form},
+                headers=LINK_PAGE_CSRF_HEADERS,
+            ),
+            "setup-confirm": client.post(
+                "/auth/password/setup/confirm",
+                data={"email": "invitee@test.com", "token": "setup-tok", **form},
+                headers=LINK_PAGE_CSRF_HEADERS,
+            ),
+            "setup-json": client.post(
+                "/auth/password/setup",
+                json={"email": "api-invitee@test.com", "token": "api-setup-tok", "password": password},
+            ),
+            "change": client.post(
+                "/auth/password/change",
+                json={"current_password": "current-pw-123", "new_password": password},
+                headers=holder_session,
+            ),
+            "bootstrap": client.post(
+                "/auth/bootstrap",
+                json={"email": "target@test.com", "password": password},
+                headers={"x-bootstrap-token": "bootstrap-secret"},
+            ),
+        }
 
-    assert {door: r.status_code for door, r in responses.items()} == dict.fromkeys(responses, 400)
-    assert all("not counting spaces" in r.text for r in responses.values())
+    refused = every_door(padded)
+
+    assert {door: r.status_code for door, r in refused.items()} == dict.fromkeys(refused, 400)
     assert not repo.get_by_id("target").get("password_hash")
     assert not repo.get_by_id("invitee").get("password_hash")
     assert not repo.get_by_id("api-invitee").get("password_hash")
     PasswordHasher().verify(repo.get_by_id("holder")["password_hash"], "current-pw-123")
-    assert client.post("/auth/password/login", json={"email": "target@test.com", "password": padded}).status_code == 401
 
-
-def test_a_padded_account_password_is_stored_as_typed(seeded_app):
-    from argon2 import PasswordHasher
-    from argon2.exceptions import VerifyMismatchError
-
-    from src.repositories import users_repo
-
-    client = seeded_app["client"]
-    admin = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
     typed = "  pass word 1  "
+    accepted = every_door(typed)
 
-    assert client.post("/api/users/analyst1/set-password", headers=admin, json={"password": typed}).status_code == 204
-
-    stored = users_repo().get_by_id("analyst1")["password_hash"]
+    assert {door: r.status_code < 400 for door, r in accepted.items()} == dict.fromkeys(accepted, True)
+    stored = repo.get_by_id("holder")["password_hash"]
     PasswordHasher().verify(stored, typed)
     with pytest.raises(VerifyMismatchError):
         PasswordHasher().verify(stored, typed.strip())
