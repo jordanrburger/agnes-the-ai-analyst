@@ -80,6 +80,12 @@ current_tool_name: contextvars.ContextVar[str | None] = contextvars.ContextVar("
 ADMIN_CHANGE_WAIT_TOTAL_S = 240.0
 ADMIN_CHANGE_POLL_S = 25
 ADMIN_CHANGE_POLL_TIMEOUT_S = 35.0
+ADMIN_CHANGE_HEADER = "X-Agnes-Admin-Change"
+_ADMIN_CHANGE_REFUSAL_STATES = {
+    "admin_change_declined": "declined",
+    "admin_change_expired": "expired",
+    "admin_change_failed": "failed",
+}
 _clock = time.monotonic
 
 
@@ -91,6 +97,21 @@ def _is_held_body(response: httpx.Response) -> bool:
     except ValueError:
         return False
     return isinstance(body, dict) and body.get("status") == "admin_change_pending"
+
+
+def _still_pending_response(request: httpx.Request, change_id: str) -> httpx.Response:
+    from app.chat.admin_changes import HEADER
+
+    message = (
+        "Still waiting for the person's decision on the card in the chat; the change has not run. "
+        f"Call admin_change_wait with request id {change_id}."
+    )
+    return httpx.Response(
+        409,
+        json={"detail": {"code": "admin_change_still_pending", "message": message, "request_id": change_id}},
+        headers={HEADER: change_id},
+        request=request,
+    )
 
 
 class _AdminChangeWaitTransport(httpx.AsyncBaseTransport):
@@ -121,9 +142,11 @@ class _AdminChangeWaitTransport(httpx.AsyncBaseTransport):
             poll = httpx.Request("GET", poll_url, headers=poll_headers, extensions={"timeout": timeout})
             last = await self._inner.handle_async_request(poll)
             await last.aread()
-            if not _is_held_body(last) or _clock() >= deadline:
+            if not _is_held_body(last):
                 return last
             await last.aclose()
+            if _clock() >= deadline:
+                return _still_pending_response(request, change_id)
 
     async def aclose(self) -> None:
         await self._inner.aclose()
@@ -9772,13 +9795,15 @@ def register_foundation_tools(
         Args:
             request_id: The ``request_id`` of the held change, from the pending answer of the write tool.
 
-        Returns ``{"state", "status", "body"}``. ``state`` is ``pending`` while the person has not
-        decided (call again), ``executed`` with the real response in ``body`` once it ran,
-        ``declined`` or ``expired`` when it did not run, and ``failed`` otherwise.
+        Returns ``{"source": "server", "state", "status", "body"}``. ``state`` is ``pending`` while
+        the person has not decided (call again), ``executed`` once it ran (``status`` and ``body`` are
+        the real response of the change, an error status included, or ``admin_change_result_gone``
+        when the stored result is gone), ``declined`` or ``expired`` when it did not run, ``failed``
+        when it did not complete, and ``error`` when the request itself could not be answered.
 
         Mirrors ``GET /api/chat/admin-changes/{id}`` and ``agnes chat admin-change wait``.
         """
-        async with httpx.AsyncClient(verify=_self_call_tls()) as c:
+        async with httpx.AsyncClient(transport=httpx.AsyncHTTPTransport(verify=_self_call_tls())) as c:
             r = await c.get(
                 f"{base_url}/api/chat/admin-changes/{_path_segment(request_id)}",
                 params={"wait": ADMIN_CHANGE_POLL_S},
@@ -9789,17 +9814,17 @@ def register_foundation_tools(
             body: Any = r.json()
         except ValueError:
             body = r.text
+        detail = body.get("detail") if isinstance(body, dict) else None
+        code = detail.get("code") if isinstance(detail, dict) else None
         if _is_held_body(r):
             state = "pending"
-        elif r.status_code < 400:
+        elif code in _ADMIN_CHANGE_REFUSAL_STATES:
+            state = _ADMIN_CHANGE_REFUSAL_STATES[code]
+        elif r.headers.get(ADMIN_CHANGE_HEADER) or r.status_code < 400:
             state = "executed"
-        elif r.status_code == 403:
-            state = "declined"
-        elif r.status_code == 410:
-            state = "expired"
         else:
-            state = "failed"
-        return {"state": state, "status": r.status_code, "body": body}
+            state = "error"
+        return {"source": "server", "state": state, "status": r.status_code, "body": body}
 
     @tool(read_only=False)
     async def admin_register_table(

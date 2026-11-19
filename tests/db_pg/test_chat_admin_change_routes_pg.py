@@ -193,3 +193,36 @@ def test_the_lists_and_the_outside_content_state_are_the_persons_own(admin_chang
     assert state.json()["tainted"] is True and state.json()["sources"][0]["label"] == "example.com"
     foreign = w.client.get(f"/api/chat/sessions/{w.session_id}/outside-content", headers=w.browser_headers("analyst1"))
     assert foreign.status_code == 404
+
+
+def test_a_chat_credential_lists_only_its_own_session_and_never_the_persons_overall_list(admin_change_world):
+    from src.repositories import chat_session_repo
+
+    from app.chat.types import Surface
+
+    w = admin_change_world
+    held_request(w, **_ask_knowledge(w))
+    own = w.client.get(f"/api/chat/sessions/{w.session_id}/admin-changes", headers=w.chat_headers())
+    assert own.status_code == 200 and len(own.json()["changes"]) == 1
+    sibling = chat_session_repo().create_session(user_email=ADMIN_EMAIL, surface=Surface.WEB)
+    assert w.client.get(f"/api/chat/sessions/{sibling.id}/admin-changes", headers=w.chat_headers()).status_code == 404
+    assert w.client.get("/api/me/admin-changes", headers=w.chat_headers()).status_code == 403
+    assert w.client.get("/api/me/admin-changes", headers=_pat_headers()).status_code == 200
+    assert w.client.get(f"/api/chat/sessions/{sibling.id}/admin-changes", headers=_pat_headers()).status_code == 200
+
+
+def test_waiters_over_the_cap_get_the_pending_answer_at_once(admin_change_world):
+    import time
+
+    from app.api import chat_admin_changes
+
+    w = admin_change_world
+    change_id, _ = held_request(w, **_ask_knowledge(w))
+    chat_admin_changes._waiters[change_id] = chat_admin_changes.MAX_WAITERS_PER_CHANGE
+    try:
+        started = time.monotonic()
+        answer = w.client.get(f"/api/chat/admin-changes/{change_id}?wait=25", headers=w.chat_headers())
+    finally:
+        chat_admin_changes._waiters.pop(change_id, None)
+    assert answer.status_code == 202 and answer.json()["status"] == "admin_change_pending"
+    assert time.monotonic() - started < 10

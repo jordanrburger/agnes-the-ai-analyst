@@ -2642,6 +2642,9 @@ def chat_admin_change_wait(
     if resp is None:
         if as_json:
             typer.echo(json.dumps({"state": "pending", "request_id": request_id, "origin": "server"}))
+        else:
+            typer.echo(admin_change_wait.keep_waiting_hint(request_id))
+            typer.echo("source: server")
         raise typer.Exit(2)
     try:
         body: Any = resp.json()

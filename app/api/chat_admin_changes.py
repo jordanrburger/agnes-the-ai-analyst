@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 import anyio
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict
 
 from app.auth.dependencies import credential_chat_session_id, get_current_user, require_session_token
@@ -22,6 +23,9 @@ from app.chat.types import validate_chat_session_id
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["chat-admin-changes"])
+
+MAX_WAITERS_PER_CHANGE = 4
+_waiters: dict[str, int] = {}
 
 _STATE_REFUSALS: dict[str, tuple[int, str, str]] = {
     "declined": (403, "admin_change_declined", "The person declined this admin change."),
@@ -211,17 +215,33 @@ def _visible_row(request: Request, change_id: str, user: dict) -> dict:
         502: {"description": "The change did not complete."},
     },
 )
-def get_admin_change(
+async def get_admin_change(
     change_id: str,
     request: Request,
     wait: int = Query(0, ge=0, le=admin_changes.WAIT_MAX_S),
     user: dict = Depends(get_current_user),
 ) -> Response:
     person = _person(user)
-    row = _visible_row(request, change_id, person)
-    if wait and admin_changes.effective_state(row, _now()) in ("pending", "approved"):
-        anyio.from_thread.run(_wait, change_id, wait)
-        row = _visible_row(request, change_id, person)
+    row = await run_in_threadpool(_visible_row, request, change_id, person)
+    if (
+        wait
+        and admin_changes.effective_state(row, _now()) in ("pending", "approved")
+        and _waiters.get(change_id, 0) < MAX_WAITERS_PER_CHANGE
+    ):
+        _waiters[change_id] = _waiters.get(change_id, 0) + 1
+        try:
+            await _wait(change_id, wait)
+        finally:
+            remaining = _waiters.get(change_id, 1) - 1
+            if remaining > 0:
+                _waiters[change_id] = remaining
+            else:
+                _waiters.pop(change_id, None)
+        row = await run_in_threadpool(_visible_row, request, change_id, person)
+    return await run_in_threadpool(_answer, change_id, row, person)
+
+
+def _answer(change_id: str, row: dict, person: dict) -> Response:
     state = admin_changes.effective_state(row, _now())
     headers = {admin_changes.HEADER: change_id}
     if state in ("pending", "approved"):
@@ -267,8 +287,13 @@ def get_admin_change(
 
 
 @router.get("/api/chat/sessions/{chat_id}/admin-changes", response_model=AdminChangeList)
-def list_session_admin_changes(chat_id: str, user: dict = Depends(get_current_user)) -> AdminChangeList:
+def list_session_admin_changes(
+    chat_id: str, request: Request, user: dict = Depends(get_current_user)
+) -> AdminChangeList:
     person = _person(user)
+    bound = credential_chat_session_id(request)
+    if bound is not None and bound != chat_id:
+        raise HTTPException(status_code=404)
     now = _now()
     rows = _changes().list_for_session(chat_id, str(person["id"]))
     return AdminChangeList(changes=[AdminChangeView(**admin_changes.public_view(row, now)) for row in rows])
@@ -276,11 +301,14 @@ def list_session_admin_changes(chat_id: str, user: dict = Depends(get_current_us
 
 @router.get("/api/me/admin-changes", response_model=AdminChangeList)
 def list_my_admin_changes(
+    request: Request,
     before: datetime | None = None,
     limit: int = Query(50, ge=1, le=100),
     user: dict = Depends(get_current_user),
 ) -> AdminChangeList:
     person = _person(user)
+    if credential_chat_session_id(request) is not None:
+        raise _refuse(403, "admin_change_person_only", "Only the person's own session can list every change.")
     now = _now()
     rows = _changes().list_for_user(str(person["id"]), before=before, limit=limit)
     return AdminChangeList(changes=[AdminChangeView(**admin_changes.public_view(row, now)) for row in rows])

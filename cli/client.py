@@ -605,7 +605,15 @@ def _wait_for_held_change(path: str, resp: httpx.Response) -> httpx.Response:
     request_id = admin_change_wait.pending_request_id(resp)
     if request_id is None:
         return resp
-    return admin_change_wait.wait_for(request_id, expires_at=admin_change_wait.held_expiry(resp)) or resp
+    settled = admin_change_wait.wait_for(request_id, expires_at=admin_change_wait.held_expiry(resp))
+    if settled is None:
+        error = AgnesTransportError(
+            "The change has not run: the person has not decided yet. "
+            + admin_change_wait.keep_waiting_hint(request_id)
+        )
+        error.exit_code = 2
+        raise error
+    return settled
 
 
 def api_get(
