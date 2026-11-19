@@ -1676,6 +1676,10 @@ class TestReportingLinesHighlights:
         body, _ = self._lines(client, amb, depth=5, highlight="my_unit")
         counts = client.get("/api/directory/people", headers=_auth(amb)).json()["view_counts"]
         assert body["highlight_total"] == counts["my_unit"]
+        body, nodes = self._lines(client, amb, depth=5, unit="Finance / A / Ops")
+        listed = client.get("/api/directory/people", params={"unit": "Finance / A / Ops"}, headers=_auth(amb)).json()
+        assert "person:amb@test.com" not in {i for i, n in nodes.items() if n["highlight_match"]}
+        assert body["highlight_total"] == listed["view_counts"]["everyone"]
 
         agents_repo().create(id="ag_t", owner_user_id="petra1", name="T", slug="t", status="ready")
         agent_place_repo().set_place("ag_t", parent_agent_id=None, unit_path=["Finance", "Treasury"], owner_id="petra1")

@@ -34,6 +34,7 @@ export function ReportingChartControls({
   onExpandAll,
   onCollapseAll,
   onLevels,
+  onResetDisplay,
 }: {
   startLabel: string
   from: boolean
@@ -46,6 +47,7 @@ export function ReportingChartControls({
   onExpandAll: () => void
   onCollapseAll: () => void
   onLevels: (levels: number) => void
+  onResetDisplay?: () => void
 }) {
   const choices = Array.from({ length: MAX_LEVELS - MIN_LEVELS + 1 }, (_, index) => {
     const value = MIN_LEVELS + index
@@ -86,6 +88,10 @@ export function ReportingChartControls({
           }
           changed={levels !== DEFAULT_LEVELS || !agents}
           onReset={() => {
+            if (onResetDisplay) {
+              onResetDisplay()
+              return
+            }
             onLevels(DEFAULT_LEVELS)
             onAgents?.(true)
           }}

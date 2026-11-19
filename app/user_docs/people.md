@@ -129,7 +129,9 @@ panel beside it instead of a new page: their unit, title and email, whom they
 report to, what colleagues can come to them for (their Responsibilities, right under the
 details, or a line saying they have not written them yet), their Capabilities, who reports
 to them and who shares their manager (their colleagues, up to 20), and the agents they answer
-for; **Show N more** opens the rest of a list in place. Click a name in the panel to move
+for; **Show all N** opens the rest of a list in place, and a list of more than six has a search
+box. If the colleagues of someone cannot be read, the panel says so and a click tries again.
+Click a name in the panel to move
 to that person. **Open profile** opens their full page, **Start chart here**
 starts the chart from them (only for someone in the directory), and **Report a
 correction** opens the correction form right there. Esc or × closes the

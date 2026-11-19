@@ -8,6 +8,7 @@ import { agentKey, peopleApi } from './api'
 import { UnitLinks } from './PersonFacts'
 import { agentHref, askHref, personName, type AgentBrief } from './model'
 import { PersonFace } from './PeopleTable'
+import { QuickFilterRows } from './QuickFilter'
 
 const FIRST = 3
 
@@ -90,18 +91,37 @@ function Facts({
         {place.leads_unit && (
           <ListRow interactive={false} title={place.leads_unit.name} sub="Leads this unit" />
         )}
-        {children.slice(0, FIRST).map((child) => (
-          <AgentRow key={child.id} agent={child} role="Under it" onPickAgent={onPickAgent} />
-        ))}
+        <QuickFilterRows
+          rows={children}
+          noun={{ one: 'agent', other: 'agents' }}
+          searchText={(child) => child.name}
+          nothingFound="No agent under it matches."
+        >
+          {(visible) =>
+            visible.map((child) => (
+              <AgentRow key={child.id} agent={child} role="Under it" onPickAgent={onPickAgent} />
+            ))
+          }
+        </QuickFilterRows>
         {!owner && !place.parent && (
           <ListRow interactive={false} muted title="Nobody in the directory answers for it." />
         )}
       </SidePanelSection>
       {responsibilities.length > 0 && (
         <SidePanelSection title="Responsibilities">
-          {responsibilities.slice(0, FIRST).map((item) => (
-            <ListRow key={item.text} interactive={false} title={item.text} />
-          ))}
+          <QuickFilterRows
+            rows={responsibilities}
+            noun={{ one: 'Responsibility', other: 'Responsibilities' }}
+            initialCount={FIRST}
+            searchText={(item) => item.text}
+            nothingFound="No Responsibility matches."
+          >
+            {(visible) =>
+              visible.map((item) => (
+                <ListRow key={item.text} interactive={false} title={item.text} />
+              ))
+            }
+          </QuickFilterRows>
         </SidePanelSection>
       )}
       <SidePanelSection title="Next">

@@ -296,6 +296,9 @@ def route(
     The answer names the person who answers for the topic and why, an agent you may run for it, their
     backup and the line above. The topic is matched against Responsibilities the way `agnes directory search` ranks them. When nothing
     matches, the answer says so and lists people whose title or unit matched. The output ends with `source: server`.
+
+    This command is server-only: the directory, Responsibilities and the agents you may run live in the server's app data,
+    which `agnes pull` never copies, so there is no local copy to search and no `--scope` flag.
     """
     resp = api_get("/api/directory/route", params={"topic": topic})
     if resp.status_code != 200:

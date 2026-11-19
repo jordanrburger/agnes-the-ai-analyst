@@ -248,7 +248,7 @@ def set_handover_on(
     res = conn.execute(
         sa.text(
             "UPDATE agent_questions SET addressee_user_id = :u, handover_at = :at, "
-            "addressee_message_id = COALESCE(:m, addressee_message_id) WHERE id = :id AND state = 'open'"
+            "addressee_message_id = :m WHERE id = :id AND state = 'open'"
         ),
         {"u": addressee_user_id, "at": handover_at, "m": addressee_message_id, "id": question_id},
     )
@@ -289,7 +289,8 @@ def shift_deadlines_on(conn: Connection, agent_id: str, *, paused_at: datetime, 
     rows = (
         conn.execute(
             sa.text(
-                "SELECT id, timezone, remind_at, reminded_at, expires_at FROM agent_questions "
+                "SELECT id, timezone, addressee_user_id, remind_at, reminded_at, expires_at, handover_at "
+                "FROM agent_questions "
                 "WHERE agent_id = :a AND state = 'open' FOR UPDATE"
             ),
             {"a": agent_id},
@@ -303,9 +304,15 @@ def shift_deadlines_on(conn: Connection, agent_id: str, *, paused_at: datetime, 
         remind_at = row["remind_at"]
         if row["reminded_at"] is None:
             remind_at = add_working_time(now, working_time(paused_at, row["remind_at"], zone), zone)
+        handover_at = row["handover_at"]
+        if handover_at is not None:
+            from src.agent_tasks.questions import addressee_timezone
+
+            handover_zone = zone_of(addressee_timezone(str(row["addressee_user_id"])))
+            handover_at = add_working_time(now, working_time(paused_at, handover_at, handover_zone), handover_zone)
         conn.execute(
-            sa.text("UPDATE agent_questions SET remind_at = :r, expires_at = :e WHERE id = :id"),
-            {"r": remind_at, "e": expires_at, "id": row["id"]},
+            sa.text("UPDATE agent_questions SET remind_at = :r, expires_at = :e, handover_at = :h WHERE id = :id"),
+            {"r": remind_at, "e": expires_at, "h": handover_at, "id": row["id"]},
         )
     return len(rows)
 
