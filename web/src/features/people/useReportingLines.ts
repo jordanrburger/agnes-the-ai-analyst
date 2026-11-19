@@ -31,13 +31,15 @@ export function useReportingLines({
   accessGroup,
   unit,
 }: ReportingLinesArgs) {
-  const highlight = asked === 'access_group' && !accessGroup ? undefined : asked
-  const lensOn = Boolean(highlight || unit)
+  const incomplete = asked === 'access_group' && !accessGroup
+  const highlight = incomplete ? undefined : asked
+  const scope = incomplete ? undefined : unit
+  const lensOn = Boolean(highlight || scope)
   const wanted = focus ?? (from || lensOn ? undefined : viewer)
   const lens = {
     ...(highlight && { highlight }),
     ...(highlight === 'access_group' && { accessGroup }),
-    ...(unit && { unit }),
+    ...(scope && { unit: scope }),
   }
   const base: LinesQuery = {
     root: from,

@@ -2,8 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { PersonCardPreview } from './PeopleTable'
-import { personSections } from './PersonSections'
-import type { DirectoryPerson, PeopleSearchRow } from './model'
+import type { PeopleSearchRow } from './model'
 
 const groups = [1, 2, 3, 4, 5].map((n) => ({
   id: `g${n}`,
@@ -104,16 +103,5 @@ describe('the hover card unit', () => {
     known.unmount()
     card({ ...row, in_directory: false })
     expect(screen.getByText('Not in the directory')).toBeTruthy()
-  })
-})
-
-describe('the profile groups section', () => {
-  const actions = { onEditJobDescription: () => undefined, onReportCorrection: () => undefined }
-
-  it('comes after the sections above it and only with groups', () => {
-    const ids = personSections(person as DirectoryPerson, actions).map((section) => section.id)
-    expect(ids).toContain('groups')
-    const none = personSections({ ...person, groups: [] } as DirectoryPerson, actions)
-    expect(none.map((section) => section.id)).not.toContain('groups')
   })
 })

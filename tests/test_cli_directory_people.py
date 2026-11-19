@@ -350,6 +350,30 @@ def test_group_resolves_a_name_and_asks_for_the_id_when_two_share_it(monkeypatch
     assert "No group you can see is named Finance" in result.output
 
 
+def test_group_names_with_a_slash_and_later_pages_are_resolved_by_name(monkeypatch):
+    detail = {
+        **_group_row("g9", "Finance / EMEA"),
+        "members": {"data": [], "has_more": False, "next_cursor": None, "total": 0},
+    }
+    pages = {
+        None: {"data": [_group_row("g1", "Finance / EMEA extra")], "has_more": True, "next_cursor": "c2"},
+        "c2": {"data": [_group_row("g9", "Finance / EMEA")], "has_more": False, "next_cursor": None},
+    }
+    seen = []
+
+    def fake(path, params=None):
+        seen.append(path)
+        if path == "/api/directory/groups":
+            return Reply(200, pages[params.get("cursor")])
+        assert path == "/api/directory/groups/g9"
+        return Reply(200, detail)
+
+    monkeypatch.setattr("cli.commands.directory.api_get", fake)
+    result = CliRunner().invoke(directory_app, ["group", "Finance / EMEA"])
+    assert result.exit_code == 0, result.output
+    assert seen[0] == "/api/directory/groups"
+
+
 def test_reporting_lines_access_group_implies_the_lens(monkeypatch):
     seen = {}
 

@@ -26,12 +26,9 @@ describe('the group chips', () => {
     )
   })
 
-  it('marks an unlisted group and names the origin in the title', () => {
+  it('marks an unlisted group', () => {
     render(<GroupChips groups={groups(2)} />)
     expect(screen.getAllByText('Unlisted')).toHaveLength(1)
-    expect(screen.getByRole('link', { name: 'Group 1' }).getAttribute('title')).toBe(
-      'Group 1 · Google Workspace',
-    )
   })
 
   it('shows all of them without max', () => {

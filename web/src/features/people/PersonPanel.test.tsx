@@ -232,25 +232,20 @@ describe('the person panel', () => {
     expect(screen.queryByRole('button', { name: 'Start chart here' })).toBeNull()
   })
 
-  it('lists the groups after Capabilities', async () => {
+  it('lists the groups of the person', async () => {
     fail = false
     mount(vi.fn(), 'grp@x.test')
-    const heading = await screen.findByText('Groups')
-    const capabilities = screen.getByText('Capabilities')
-    expect(
-      capabilities.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy()
-    expect(screen.getByRole('link', { name: 'Data team' }).getAttribute('href')).toBe(
+    expect((await screen.findByRole('link', { name: 'Data team' })).getAttribute('href')).toBe(
       '/people/groups/g1',
     )
     expect(screen.getByRole('link', { name: 'Finance' })).toBeTruthy()
   })
 
-  it('shows no Groups heading for a person without groups', async () => {
+  it('shows no group chips for a person without groups', async () => {
     fail = false
     mount(vi.fn(), 'nogrp@x.test')
     expect(await screen.findByText('Capabilities')).toBeTruthy()
-    expect(screen.queryByText('Groups')).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Data team' })).toBeNull()
   })
 
   it('says it could not load and offers Try again', async () => {

@@ -29,7 +29,7 @@ export interface ChartLens {
 
 export const lensOn = (lens: ChartLens | undefined): boolean =>
   Boolean(
-    lens && (lens.unit || (lens.group && (lens.group !== 'access_group' || lens.accessGroup))),
+    lens && !(lens.group === 'access_group' && !lens.accessGroup) && (lens.unit || lens.group),
   )
 
 export const LENS_NOUNS: Record<PeopleGroup | 'unit', readonly [string, string]> = {

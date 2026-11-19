@@ -344,15 +344,25 @@ def groups(
 
 
 def _group_by_name(name: str) -> str:
-    resp = api_get("/api/directory/groups", params={"q": name, "limit": 200})
-    if resp.status_code != 200:
-        _fail(resp)
     wanted = name.strip().casefold()
-    found = [
-        row
-        for row in resp.json().get("data") or []
-        if wanted in {str(row.get("label") or "").casefold(), str(row.get("name") or "").casefold()}
-    ]
+    found: list[dict] = []
+    cursor: str | None = None
+    while len(found) < 2:
+        params: dict = {"q": name, "limit": 200}
+        if cursor:
+            params["cursor"] = cursor
+        resp = api_get("/api/directory/groups", params=params)
+        if resp.status_code != 200:
+            _fail(resp)
+        body = resp.json()
+        found.extend(
+            row
+            for row in body.get("data") or []
+            if wanted in {str(row.get("label") or "").casefold(), str(row.get("name") or "").casefold()}
+        )
+        cursor = body.get("next_cursor") if body.get("has_more") else None
+        if not cursor:
+            break
     if not found:
         typer.echo(f"No group you can see is named {name}; list them with agnes directory groups.", err=True)
         raise typer.Exit(1)
@@ -381,8 +391,11 @@ def group(
         params["q"] = query.strip()
     if cursor:
         params["cursor"] = cursor
-    resp = api_get(f"/api/directory/groups/{quote(group_ref, safe='')}", params=params)
-    if resp.status_code != 200 and _error_code(resp) == "people_group_not_found":
+    if "/" in group_ref:
+        resp = api_get(f"/api/directory/groups/{quote(_group_by_name(group_ref), safe='')}", params=params)
+    else:
+        resp = api_get(f"/api/directory/groups/{quote(group_ref, safe='')}", params=params)
+    if resp.status_code != 200 and _error_code(resp) == "people_group_not_found" and "/" not in group_ref:
         resp = api_get(f"/api/directory/groups/{quote(_group_by_name(group_ref), safe='')}", params=params)
     if resp.status_code != 200:
         _fail(resp)

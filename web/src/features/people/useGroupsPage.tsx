@@ -24,6 +24,8 @@ export function useGroupsPage({
   })
   const rows = useMemo(() => list.data?.pages.flatMap((page) => page.data), [list.data])
 
+  const nothing = !q && !term.trim() && !list.isPending && !list.isError && rows?.length === 0
+
   return {
     header: {
       title: 'Groups',
@@ -31,6 +33,7 @@ export function useGroupsPage({
       count: 'auto',
       back: { href: '/people', label: 'People' },
     },
+    chrome: nothing ? 'none' : undefined,
     search: {
       label: 'Search groups',
       placeholder: 'Search by group name',

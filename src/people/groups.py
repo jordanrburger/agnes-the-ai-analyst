@@ -232,7 +232,7 @@ def group_page(
         for m in _member_rows(accounts)
         if matches_all(
             " ".join(
-                [m["name"] or "", m["email"].split("@", 1)[0], m["title"] or "", " / ".join(m["unit_path"] or [])]
+                [m["name"] or "", m["email"], m["title"] or "", " / ".join(m["unit_path"] or []) or m["unit"] or ""]
             ),
             wanted,
         )

@@ -38,6 +38,8 @@ export function useGroupPage({
   const rows = useMemo(() => list.data?.pages.flatMap((page) => page.members.data), [list.data])
   const gone = list.error instanceof ApiError && list.error.status === 404
 
+  const nothing = !q && !term.trim() && !list.isPending && !list.isError && rows?.length === 0
+
   return {
     header: {
       title: first?.label ?? 'Group',
@@ -60,6 +62,7 @@ export function useGroupPage({
     secondaryAction: first
       ? { label: 'Show on the org chart', href: chartGroupHref(first.id) }
       : undefined,
+    chrome: nothing ? 'none' : undefined,
     search: {
       label: 'Search members',
       placeholder: 'Search by name, email or unit',
