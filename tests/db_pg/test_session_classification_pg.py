@@ -948,3 +948,71 @@ def test_an_agent_owner_and_any_participant_can_restrict_a_chat(pg_engine_at_hea
     repo.set_override("analyst", "placeholder", "erase", "admin", erase_after=timedelta(days=7))
     assert repo.set_owner_restricted("analyst", "placeholder", "owner", False)
     assert repo.get("analyst", "placeholder")["override_decision"] == "erase"
+
+
+def test_automatic_decisions_leave_an_override_deadline_alone(pg_engine_at_head):
+    from datetime import timedelta
+
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    ended = datetime.now(UTC) - timedelta(days=10)
+    _rate(repo, "held", "restrict", last_event_at=ended)
+    repo.set_override("analyst", "held", "erase", "super", erase_after=timedelta(days=7))
+    due = repo.get("analyst", "held")["erase_due_at"]
+    repo.redecide(
+        "analyst",
+        "held",
+        decision="erase",
+        was_decision="restrict",
+        was_rated_at=repo.get("analyst", "held")["rated_at"],
+        erase_after=timedelta(days=7),
+    )
+    _rate(repo, "held", "normal", last_event_at=ended)
+    assert repo.get("analyst", "held")["erase_due_at"] == due
+
+
+def test_clearing_an_override_reschedules_an_erase_rating_from_now(pg_engine_at_head):
+    from datetime import timedelta
+
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    now = datetime.now(UTC)
+    _rate(repo, "restored", "erase", last_event_at=now - timedelta(days=10))
+    repo.set_override("analyst", "restored", "restrict", "super", erase_after=timedelta(days=7), hold=timedelta(days=7))
+    repo.set_override("analyst", "restored", None, "super", erase_after=timedelta(days=7), hold=timedelta(days=7))
+    due = [
+        [row["thread_id"] for row in repo.due_for_purge(at, 10)]
+        for at in (now + timedelta(days=6), now + timedelta(days=8))
+    ]
+    assert due == [[], ["restored"]]
+
+
+def test_a_release_while_the_erase_runs_is_refused(pg_engine_at_head, monkeypatch):
+    import threading
+
+    from src import session_sensitivity_purge as purge
+    from src.repositories.session_classification_pg import SessionAlreadyErased
+
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    _classify(repo, "racing", "erase")
+    _due_all(repo, ["racing"])
+    outcome = []
+
+    def release():
+        try:
+            outcome.append(repo.set_override("analyst", "racing", "normal", "super"))
+        except SessionAlreadyErased:
+            outcome.append("already erased")
+
+    def erase(thread_id, user_id, failed):
+        worker = threading.Thread(target=release)
+        worker.start()
+        worker.join(1)
+        workers.append(worker)
+        return True
+
+    workers = []
+    monkeypatch.setattr(purge, "_purge_one", erase)
+    monkeypatch.setattr("src.repositories.session_classification_repo", lambda: repo)
+    purge.purge_not_saved(7, now=datetime.now(UTC))
+    for worker in workers:
+        worker.join(10)
+    assert outcome == ["already erased"]

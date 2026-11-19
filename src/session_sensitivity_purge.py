@@ -111,38 +111,43 @@ def purge_not_saved(hold_days: int, *, now: datetime | None = None) -> dict[str,
     while True:
         rows = repo.due_for_purge(now, PURGE_PAGE, after)
         for row in rows:
-            thread_id = row["thread_id"]
-            erase = {ANALYST_SOURCE: _purge_one, CHAT_SOURCE: _erase_chat}.get(row["source"])
-            if erase is None or not _still_erase(repo.get(row["source"], thread_id)):
+            source, thread_id = row["source"], row["thread_id"]
+            erase = {ANALYST_SOURCE: _purge_one, CHAT_SOURCE: _erase_chat}.get(source)
+            if erase is None:
                 continue
-            if _resumed(repo, row, delay, now):
-                result["deferred"] += 1
-                continue
-            if erase(thread_id, row["user_id"], result["failed"]):
-                repo.mark_purged(row["source"], thread_id)
-                repo.drop_provider_details(row["source"], thread_id)
-                result["purged"] += 1
+            with repo.erase_lock(source, thread_id):
+                current = repo.get(source, thread_id)
+                if not _still_due(current, now):
+                    continue
+                if _resumed(repo, current, delay, now):
+                    result["deferred"] += 1
+                    continue
+                if erase(thread_id, current["user_id"], result["failed"]):
+                    repo.mark_purged(source, thread_id)
+                    repo.drop_provider_details(source, thread_id)
+                    result["purged"] += 1
         if len(rows) < PURGE_PAGE:
             return result
         after = (rows[-1]["due_at"], rows[-1]["thread_id"])
 
 
-def _still_erase(current: dict[str, Any] | None) -> bool:
-    if current is None or current.get("purged_at") is not None:
+def _still_due(current: dict[str, Any] | None, now: datetime) -> bool:
+    if current is None or current.get("purged_at") is not None or current.get("user_id") is None:
         return False
-    return (current.get("override_decision") or current.get("decision")) == "erase"
+    due = current.get("erase_due_at")
+    return (current.get("override_decision") or current.get("decision")) == "erase" and due is not None and due <= now
 
 
-def _resumed(repo: Any, row: dict[str, Any], delay: timedelta, now: datetime) -> bool:
-    baseline = row["content_seen_at"] or row["rated_at"]
-    live = repo.latest_activity(row["source"], row["thread_id"])
+def _resumed(repo: Any, current: dict[str, Any], delay: timedelta, now: datetime) -> bool:
+    baseline = current["content_seen_at"] or current["rated_at"] or current["classified_at"]
+    live = repo.latest_activity(current["source"], current["thread_id"])
     if live is None or baseline is None or live <= baseline:
         return False
     moved = live + delay
     if moved <= now:
         return False
-    if moved != row["due_at"]:
-        repo.set_erase_due(row["source"], row["thread_id"], moved)
+    if moved != current["erase_due_at"]:
+        repo.set_erase_due(current["source"], current["thread_id"], moved)
     return True
 
 

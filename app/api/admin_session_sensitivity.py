@@ -16,6 +16,7 @@ from app.cursor import MAX_OFFSET
 from app.instance_config import get_session_sensitivity_config, get_session_sensitivity_hold_days
 from src.audit_helpers import log_safe
 from src.repositories import jobs_repo, session_classification_repo
+from src.repositories.session_classification_pg import SessionAlreadyErased, SessionEraseInProgress
 from src.session_sensitivity.policy import DECISIONS, SensitivityConfig, erase_delay
 
 router = APIRouter(prefix="/api/admin/session-analysis/sensitivity", tags=["admin-session-analysis"])
@@ -144,11 +145,21 @@ def set_override(
         raise HTTPException(status_code=403, detail=SUPER_ADMIN_REQUIRED)
     if source not in RATED_SOURCES:
         raise HTTPException(status_code=400, detail="only analyst sessions and chats are rated")
-    config = get_session_sensitivity_config()
-    erase_after = erase_delay(config or SensitivityConfig(erase_hold_days=get_session_sensitivity_hold_days()))
-    if not session_classification_repo().set_override(
-        source, thread_id, body.decision, str(user["id"]), erase_after=erase_after
-    ):
+    config = get_session_sensitivity_config() or SensitivityConfig(erase_hold_days=get_session_sensitivity_hold_days())
+    try:
+        stored = session_classification_repo().set_override(
+            source,
+            thread_id,
+            body.decision,
+            str(user["id"]),
+            erase_after=erase_delay(config),
+            hold=timedelta(days=config.erase_hold_days),
+        )
+    except SessionAlreadyErased:
+        raise HTTPException(status_code=409, detail={"error": "session_already_erased"}) from None
+    except SessionEraseInProgress:
+        raise HTTPException(status_code=409, detail={"error": "session_erase_in_progress"}) from None
+    if not stored:
         raise HTTPException(status_code=404, detail="no classification stored for this session")
     if body.decision in ("restrict", "erase"):
         from src.session_purge import withdraw_held_signals

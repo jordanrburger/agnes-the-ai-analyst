@@ -394,7 +394,7 @@ def test_super_admin_overrides_a_chat_rating_and_unknown_sources_are_refused(mon
 
     calls, withdrawn = [], []
     repo = SimpleNamespace(
-        set_override=lambda source, thread_id, decision, by, erase_after=None: (
+        set_override=lambda source, thread_id, decision, by, erase_after=None, hold=None: (
             calls.append((source, thread_id, decision)) or True
         )
     )

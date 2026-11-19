@@ -129,6 +129,28 @@ _USAGE = sa.table(
 )
 _UNCHECKED: Any = object()
 _RATING_LEASE_ID = 0x41474E59
+_ERASE_LOCK_NAMESPACE = 0x41475345
+_ERASE_LOCK = sa.text("select pg_advisory_lock(:ns, hashtext(:key))")
+_ERASE_UNLOCK = sa.text("select pg_advisory_unlock(:ns, hashtext(:key))")
+_ERASE_XACT_LOCK = sa.text("select pg_advisory_xact_lock(:ns, hashtext(:key))")
+OVERRIDE_LOCK_TIMEOUT = "5s"
+_LOCK_NOT_AVAILABLE = "55P03"
+
+
+class SessionAlreadyErased(Exception):
+    pass
+
+
+class SessionEraseInProgress(Exception):
+    pass
+
+
+def _erase_key(source: str, thread_id: str) -> dict[str, Any]:
+    return {"ns": _ERASE_LOCK_NAMESPACE, "key": f"{source}:{thread_id}"}
+
+
+def _keep_override_deadline(automatic: Any) -> Any:
+    return sa.case((_TABLE.c.override_decision.is_not(None), _TABLE.c.erase_due_at), else_=automatic)
 
 
 def _received_at(thread_id: Any) -> Any:
@@ -146,6 +168,16 @@ def _chat_activity(thread_id: Any) -> Any:
 def _effective() -> Any:
     decided = sa.func.coalesce(_TABLE.c.override_decision, _TABLE.c.decision)
     return sa.case((sa.and_(_TABLE.c.owner_restricted, decided == "normal"), "restrict"), else_=decided)
+
+
+def _override_deadline(decision: str | None, rated: str, erase_after: timedelta | None, hold: timedelta | None) -> Any:
+    if decision == "erase":
+        return sa.func.now() + erase_after
+    if decision is not None or rated != "erase":
+        return None
+    if erase_after is None or hold is None:
+        raise ValueError("restoring an erase rating needs erase_after and hold")
+    return sa.func.greatest(_TABLE.c.last_event_at + erase_after, sa.func.now() + hold)
 
 
 class SessionClassificationPgRepository:
@@ -220,7 +252,10 @@ class SessionClassificationPgRepository:
             written = conn.execute(
                 stmt.on_conflict_do_update(
                     index_elements=["source", "thread_id"],
-                    set_={key: stmt.excluded[key] for key in values},
+                    set_={
+                        **{key: stmt.excluded[key] for key in values},
+                        "erase_due_at": _keep_override_deadline(stmt.excluded.erase_due_at),
+                    },
                     where=_TABLE.c.rated_at.is_not_distinct_from(was_rated_at) if guarded else None,
                 )
             ).rowcount
@@ -664,9 +699,9 @@ class SessionClassificationPgRepository:
     ) -> bool:
         values: dict[str, Any] = {"decision": decision}
         if decision != "erase":
-            values["erase_due_at"] = None
+            values["erase_due_at"] = _keep_override_deadline(sa.null())
         elif was_decision != "erase":
-            values["erase_due_at"] = _TABLE.c.last_event_at + erase_after
+            values["erase_due_at"] = _keep_override_deadline(_TABLE.c.last_event_at + erase_after)
         if categories is not None:
             values["categories"] = dict(categories)
         if versions is not None:
@@ -765,21 +800,55 @@ class SessionClassificationPgRepository:
         }
 
     def set_override(
-        self, source: str, thread_id: str, decision: str | None, by: str, erase_after: timedelta | None = None
+        self,
+        source: str,
+        thread_id: str,
+        decision: str | None,
+        by: str,
+        erase_after: timedelta | None = None,
+        hold: timedelta | None = None,
     ) -> bool:
         if decision == "erase" and erase_after is None:
             raise ValueError("an erase override needs erase_after")
-        values = {
-            "override_decision": decision,
-            "override_by": by if decision else None,
-            "override_at": sa.func.now() if decision else None,
-            "erase_due_at": sa.func.now() + erase_after if decision == "erase" else None,
-        }
-        with self._engine.begin() as conn:
-            result = conn.execute(
-                sa.update(_TABLE).where(_TABLE.c.source == source, _TABLE.c.thread_id == thread_id).values(**values)
-            )
-        return result.rowcount > 0
+        where = (_TABLE.c.source == source, _TABLE.c.thread_id == thread_id)
+        try:
+            with self._engine.begin() as conn:
+                conn.execute(sa.text(f"SET LOCAL lock_timeout = '{OVERRIDE_LOCK_TIMEOUT}'"))
+                conn.execute(_ERASE_XACT_LOCK, _erase_key(source, thread_id))
+                row = conn.execute(
+                    sa.select(_TABLE.c.decision, _TABLE.c.purged_at).where(*where).with_for_update()
+                ).first()
+                if row is None:
+                    return False
+                if row.purged_at is not None:
+                    raise SessionAlreadyErased(f"{source}/{thread_id}")
+                conn.execute(
+                    sa.update(_TABLE)
+                    .where(*where)
+                    .values(
+                        override_decision=decision,
+                        override_by=by if decision else None,
+                        override_at=sa.func.now() if decision else None,
+                        erase_due_at=_override_deadline(decision, row.decision, erase_after, hold),
+                    )
+                )
+        except sa.exc.OperationalError as exc:
+            if getattr(exc.orig, "sqlstate", None) == _LOCK_NOT_AVAILABLE:
+                raise SessionEraseInProgress(f"{source}/{thread_id}") from exc
+            raise
+        return True
+
+    @contextlib.contextmanager
+    def erase_lock(self, source: str, thread_id: str) -> Iterator[None]:
+        key = _erase_key(source, thread_id)
+        with self._engine.connect() as conn:
+            conn.execute(_ERASE_LOCK, key)
+            conn.commit()
+            try:
+                yield
+            finally:
+                conn.execute(_ERASE_UNLOCK, key)
+                conn.commit()
 
     def backfill_scope(self, window: tuple[datetime, datetime]) -> dict[str, Any]:
         with self._engine.connect() as conn:

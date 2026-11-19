@@ -1628,8 +1628,12 @@ scores for a super admin. `PUT /api/admin/session-analysis/sensitivity/{source}/
 (`source` `analyst` or `chat`; super admin with super admin mode on; audited as
 `session_analysis.sensitivity_override`) sets `normal`, `restrict` or `erase`, or
 clears it with `{"decision": null}`; an `erase` override starts its own quiet time
-and hold. Both are on the Sensitivity view of the Session analysis page
-(`?view=sensitivity`). A person reads their own ratings with
+and hold, which later ratings never move, and clearing an override from an `erase`
+rating schedules the erase no sooner than `erase_hold_days` from then. The
+override and the retention sweep's erase of one session never overlap: a session
+already erased answers 409 `session_already_erased`, and one whose erase runs
+longer than five seconds answers 409 `session_erase_in_progress`. Both are on
+the Sensitivity view of the Session analysis page (`?view=sensitivity`). A person reads their own ratings with
 `GET /api/me/sessions/ratings` (`agnes sessions ratings`, MCP `session_ratings`;
 refused while viewing as someone), and `/me/activity` shows the scores and rating
 date in its Sessions table (`GET /api/me/stats/sessions` adds `scores` and
