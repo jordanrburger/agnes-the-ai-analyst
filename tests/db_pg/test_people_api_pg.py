@@ -818,6 +818,33 @@ class TestAgentPlace:
         assert (place("B"), place("D")) == ((audit, "agent"), (audit, "agent"))
         assert agents_repo().get_by_id(ids["B"])["owner_user_id"] == "analyst1"
 
+    def test_a_transfer_reads_the_units_under_it_after_a_placement_change_committed_meanwhile(
+        self, tmp_path, monkeypatch, pg_engine
+    ):
+        from src import agents_managed
+        from src.repositories import agent_place_repo
+
+        world = self._world(tmp_path, monkeypatch, pg_engine)
+        ids = world.ids
+        audit, controlling = ["Finance", "Controlling", "Audit"], ["Finance", "Controlling"]
+        for key, patch in (("A", {"unit_path": audit}), ("B", {"parent_agent_id": ids["A"]})):
+            done = self._change(world, key, patch)
+            assert done.status_code == 201 and done.json()["status"] == "applied", done.text
+        real = agents_managed.assert_unmanaged
+
+        def moved_meanwhile(agent_id):
+            agent_place_repo().set_place(ids["A"], parent_agent_id=None, unit_path=controlling, owner_id="analyst1")
+            real(agent_id)
+
+        monkeypatch.setattr(agents_managed, "assert_unmanaged", moved_meanwhile)
+        moved = world.client.post(
+            f"/api/admin/agents/{ids['A']}/transfer-ownership",
+            json={"new_owner_user_id": "petra1"},
+            headers=_auth(world.admin),
+        )
+        assert moved.status_code == 200, moved.text
+        assert agent_place_repo().places([ids["B"]])[ids["B"]] == {"parent_agent_id": None, "unit_path": controlling}
+
     def test_place_keys_are_refused_while_people_is_off(self, tmp_path, monkeypatch, pg_engine):
         world = self._world(tmp_path, monkeypatch, pg_engine)
         _set_people_switch(tmp_path, False)
