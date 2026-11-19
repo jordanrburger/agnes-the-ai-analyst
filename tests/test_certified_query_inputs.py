@@ -106,3 +106,30 @@ def test_admission_arguments_take_defaults_and_report_bindings_without_one():
     resolved, unbound = inputs.admission_arguments(arguments, specs)
     assert resolved == {"date_from": "$date_from", "nested": {"since": "2026-01-01"}, "keep": {"$concat": ["$since"]}}
     assert unbound == [("date_from",)]
+
+
+ONE_OF_N = {
+    "anyOf": [
+        {"type": "object", "properties": {"n": {"type": "integer"}}, "required": ["n"], "additionalProperties": False},
+        {"type": "object", "properties": {"n": {"type": "null"}}, "required": ["n"], "additionalProperties": False},
+    ]
+}
+
+
+@pytest.mark.parametrize(
+    ("arguments", "refused"),
+    [
+        pytest.param({"n": "$n"}, False, id="unresolved_binding_alone"),
+        pytest.param({"n": "$n", "extra": 1}, True, id="fixed_argument_still_checked"),
+    ],
+)
+def test_an_unresolved_binding_never_refuses_an_alternative_schema_by_itself(arguments, refused):
+    from dataclasses import replace
+
+    from src.artifacts.mcp_fetch_admission import _schema_refusal
+
+    specs = binder.normalize_parameters([{"name": "n", "type": "int"}])
+    fetch = inputs.normalize_inputs([_spec(arguments=arguments)])[0]
+    resolved, unbound = inputs.admission_arguments(fetch.arguments, specs)
+    code, _message = _schema_refusal(replace(fetch, arguments=resolved), ONE_OF_N, ignored_paths=unbound)
+    assert (code is not None) is refused

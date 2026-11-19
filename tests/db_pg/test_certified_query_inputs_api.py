@@ -348,3 +348,14 @@ def test_the_switch_gates_inputs_and_certification_of_queries_with_inputs(env, m
     assert plain.status_code == 201, plain.text
     renamed = client.patch(f"/api/certified-queries/{query['id']}", json={"title": "CAC"}, headers=_h(admin_token))
     assert renamed.status_code == 200, renamed.text
+
+
+def test_a_remote_databricks_table_named_like_an_input_does_not_hide_the_query(env):
+    client, admin_token, analyst_token = env
+    assert _create(client, admin_token, sql=INPUT_ONLY_SQL).status_code == 201
+    from src.repositories import table_registry_repo
+
+    table_registry_repo().register(id="crm_mrr_dbx", name="crm_mrr", source_type="databricks", query_mode="remote")
+    listed = client.get("/api/certified-queries", headers=_h(analyst_token)).json()["data"]
+    assert [q["slug"] for q in listed] == ["cac"]
+    assert client.get("/api/certified-queries/cac", headers=_h(analyst_token)).status_code == 200

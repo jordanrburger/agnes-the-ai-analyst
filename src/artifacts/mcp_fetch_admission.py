@@ -215,7 +215,7 @@ def _schema_refusal(
         validator_class.check_schema(schema)
         validator = validator_class(schema, registry=Registry(retrieve=_refuse_retrieval))
         errors = sorted(
-            (e for e in validator.iter_errors(arguments) if not _under(tuple(e.absolute_path), ignored_paths)),
+            (e for e in validator.iter_errors(arguments) if not _ignorable(e, ignored_paths)),
             key=lambda e: [str(p) for p in e.absolute_path],
         )
     except Exception:  # noqa: BLE001
@@ -233,5 +233,13 @@ def _schema_refusal(
     )
 
 
-def _under(path: tuple[Any, ...], prefixes: Collection[tuple[Any, ...]]) -> bool:
-    return any(path[: len(prefix)] == prefix for prefix in prefixes)
+def _ignorable(error: Any, prefixes: Collection[tuple[Any, ...]]) -> bool:
+    path = tuple(error.absolute_path)
+    if any(path[: len(prefix)] == prefix for prefix in prefixes):
+        return True
+    if error.validator not in ("anyOf", "oneOf") or not error.context:
+        return False
+    branches: dict[Any, list[Any]] = {}
+    for sub in error.context:
+        branches.setdefault(sub.relative_schema_path[0], []).append(sub)
+    return any(all(_ignorable(sub, prefixes) for sub in subs) for subs in branches.values())
