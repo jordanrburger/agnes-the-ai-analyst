@@ -59,9 +59,7 @@ export function ImportHistoryPanel({
             type="button"
             variant="secondary"
             size="small"
-            onClick={() =>
-              onRevert({ source, importId: item.plan_id })
-            }
+            onClick={() => onRevert({ source, importId: item.plan_id })}
           >
             Revert
           </Button>
