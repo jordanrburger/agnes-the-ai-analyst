@@ -6,7 +6,7 @@ import pytest
 import sqlalchemy as sa
 
 from src.workflows.engine.deterministic import Scripted
-from src.workflows.engine.executors import SendResult, StepFailed
+from src.workflows.engine.executors import AsyncObservation, SendResult, StepFailed
 from src.workflows.engine.rerun import start_rerun
 from src.workflows.engine.runs import RunRefused
 from tests.db_pg.test_workflows_engine_pg import _artifacts_env, _claim_authority_is_not_under_test, _drive, _root
@@ -68,6 +68,42 @@ class RecordedSend(Scripted):
 
         email.persist_send_record(ctx, SEND_RECORD)
         return super().send(ctx, plan, attempt)
+
+
+PHONED = """
+workflow: rerun-call
+goal: "Ask the branch head again after a failed run"
+trigger: {manual: true}
+bindings:
+  reviewer: {agent: reviewer}
+  approver: {person: "wf-owner@example.com"}
+  branch_head: {phone: "+420000000002"}
+  caller: {agent: scout}
+do:
+  - ring:
+      action: phone.call
+      input:
+        to: $bindings.branch_head
+        agent: $bindings.caller
+        questions: ["When do you open?"]
+        brief: "Ask about opening hours."
+        language: en
+      approval: person($bindings.approver)
+  - publish: {agent: $bindings.reviewer, task: "publish", output_schema: {ok: bool}}
+"""
+
+ANSWERED = {
+    "call_id": "c2",
+    "outcome": "answered",
+    "quotes": [],
+    "processing_failed": False,
+    "placement_uncertain": False,
+}
+
+
+class ObservedCall(Scripted):
+    def observe(self, ctx, plan):
+        return AsyncObservation("done", output=dict(self.outputs.get(ctx.step_name, {})))
 
 
 def _rerun(source: str, by: str = OWNER) -> dict:
@@ -159,6 +195,32 @@ def test_the_replies_to_an_email_a_rerun_took_over_stay_readable(svc):
         mode="live",
     )
     assert (record.message_id, record.reply_address) == (MESSAGE_ID, SEND_RECORD["reply_address"])
+
+
+def test_a_call_settled_as_placed_whose_result_failed_its_step_is_placed_again(svc, monkeypatch):
+    from app import switches
+    from src.repositories import workflow_engine_repo
+    from src.workflows import reconcile
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: name == "voice_calls" or real(name))
+    _, activation = _save(svc, PHONED)
+    source = _root(activation)
+    first = ObservedCall(sends={"ring": [SendResult("unknown", error="timeout")]}, outputs={"ring": {"call_id": "c1"}})
+    assert _drive(source, first).state == "outcome_unknown"
+    (placed,) = workflow_engine_repo().invocations_for_root(source)
+    reconcile.reconcile_invocation(
+        user_id=OWNER, run_id=source, invocation_id=placed["id"], outcome="accepted", note=None
+    )
+    assert _drive(source, first).state == "failed"
+    assert "invalid output" in _steps(source)["ring"]["decision"]["error"]
+
+    rerun = _rerun(source)
+    assert rerun["takes_over"] == []
+    second = ObservedCall(outputs={"ring": ANSWERED, "publish": {"ok": True}})
+    assert _drive(rerun["id"], second).state == "succeeded"
+    assert [name for name, _ in second.delivered] == ["ring"]
+    assert _steps(rerun["id"])["ring"]["output"] == ANSWERED
 
 
 def test_retention_keeps_the_first_run_of_a_rerun_chain_while_a_later_rerun_exists(svc, pg_engine, monkeypatch):

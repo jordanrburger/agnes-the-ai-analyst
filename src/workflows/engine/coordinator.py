@@ -127,13 +127,15 @@ def rerun_source_steps(
         if invocation["state"] == "succeeded"
         and invocation["receipts"]
         and invocation["receipts"][-1]["state"] == "reconciled_accepted"
+        and contract_registry.in_flight_contract(str(invocation["contract_name"])) is None
     }
     result: list[dict[str, Any]] = []
     for step in steps:
         if step["run_id"] != source_run_id:
             continue
         receipt = accepted.get(step["id"])
-        if step["state"] == "failed" and receipt is not None:
+        closed_by_the_run = step["state"] == "failed" and bool((step["decision"] or {}).get("cancelled"))
+        if closed_by_the_run and receipt is not None:
             step = step | {"state": "succeeded", "output": _settled_output(step, receipt)}
         result.append(step)
     return result
