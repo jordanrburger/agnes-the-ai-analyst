@@ -405,7 +405,9 @@ describe('AreaConnections', () => {
       <AreaConnections api={{} as never} data={settings('keboola')} area="chat" client={c} />,
     )
     await userEvent.type(await screen.findByLabelText('LLM gateway key'), 'gateway-secret')
-    await userEvent.click(screen.getAllByRole('button', { name: /Save key/ })[0])
+    const [saveGatewayKey] = screen.getAllByRole('button', { name: /Save key/ })
+    if (!saveGatewayKey) throw new Error('the gateway key has no Save key button')
+    await userEvent.click(saveGatewayKey)
     await waitFor(() => expect(saveChatGatewayKey).toHaveBeenCalledWith('gateway-secret'))
     expect(saveChatKey).not.toHaveBeenCalled()
     await waitFor(() => expect(testChatKey).toHaveBeenCalledWith(true))
