@@ -1,0 +1,153 @@
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from typing import Any
+
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.engine import Engine
+
+from src.models.chat import ChatMessage
+from src.models.chat_admin_changes import ChatOutsideContent, ChatOutsideValue
+
+_MARKS = ChatOutsideContent.__table__
+_VALUES = ChatOutsideValue.__table__
+_MESSAGES = ChatMessage.__table__
+
+VALUE_CAP = 20_000
+CAP_SENTINEL = b"\x00" * 8
+PERSON_WROTE_LIMIT = 50
+
+
+class ChatOutsideContentPgRepository:
+    def __init__(self, engine: Engine):
+        self._engine = engine
+
+    def mark(self, *, session_id: str, source_kind: str, source_label: str, turn_id: str | None, now: datetime) -> bool:
+        stmt = (
+            pg_insert(_MARKS)
+            .values(
+                id=uuid.uuid4().hex,
+                session_id=session_id,
+                source_kind=source_kind,
+                source_label=source_label,
+                turn_id=turn_id,
+                first_seen_at=now,
+            )
+            .on_conflict_do_nothing(
+                index_elements=["session_id", "source_kind", "source_label"],
+                index_where=sa.text("cleared_at IS NULL"),
+            )
+            .returning(_MARKS.c.id)
+        )
+        with self._engine.begin() as conn:
+            return conn.execute(stmt).first() is not None
+
+    def uncleared(self, session_id: str) -> list[dict[str, Any]]:
+        stmt = (
+            sa.select(*_MARKS.c)
+            .where(_MARKS.c.session_id == session_id, _MARKS.c.cleared_at.is_(None))
+            .order_by(_MARKS.c.first_seen_at, _MARKS.c.id)
+        )
+        with self._engine.connect() as conn:
+            return [dict(r) for r in conn.execute(stmt).mappings()]
+
+    def is_tainted(self, session_id: str) -> bool:
+        stmt = sa.select(sa.literal(1)).where(_MARKS.c.session_id == session_id, _MARKS.c.cleared_at.is_(None)).limit(1)
+        with self._engine.connect() as conn:
+            return conn.execute(stmt).first() is not None
+
+    def clear(self, session_id: str, *, by_user_id: str, now: datetime) -> int:
+        stmt = (
+            sa.update(_MARKS)
+            .where(_MARKS.c.session_id == session_id, _MARKS.c.cleared_at.is_(None))
+            .values(cleared_at=now, cleared_by_user_id=by_user_id)
+        )
+        with self._engine.begin() as conn:
+            return conn.execute(stmt).rowcount
+
+    def reset(self, session_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(sa.delete(_MARKS).where(_MARKS.c.session_id == session_id))
+            conn.execute(sa.delete(_VALUES).where(_VALUES.c.session_id == session_id))
+
+    def add_values(self, session_id: str, rows: list[tuple[bytes, str, str, str]], now: datetime) -> None:
+        if not rows:
+            return
+        with self._engine.begin() as conn:
+            conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"outside_values:{session_id}"})
+            held = int(
+                conn.execute(
+                    sa.select(sa.func.count())
+                    .select_from(_VALUES)
+                    .where(_VALUES.c.session_id == session_id, _VALUES.c.value_hash != CAP_SENTINEL)
+                ).scalar_one()
+            )
+            room = max(VALUE_CAP - held, 0)
+            accepted = rows[:room]
+            capped = len(rows) > room
+            payload = [
+                {
+                    "session_id": session_id,
+                    "value_hash": value_hash,
+                    "kind": kind,
+                    "source_kind": source_kind,
+                    "source_label": source_label,
+                    "first_seen_at": now,
+                }
+                for value_hash, kind, source_kind, source_label in accepted
+            ]
+            if capped:
+                payload.append(
+                    {
+                        "session_id": session_id,
+                        "value_hash": CAP_SENTINEL,
+                        "kind": "cap",
+                        "source_kind": "cap",
+                        "source_label": "cap",
+                        "first_seen_at": now,
+                    }
+                )
+            if payload:
+                conn.execute(
+                    pg_insert(_VALUES)
+                    .values(payload)
+                    .on_conflict_do_nothing(index_elements=["session_id", "value_hash"])
+                )
+
+    def value_hits(self, session_id: str, hashes: list[bytes]) -> dict[bytes, dict[str, Any]]:
+        if not hashes:
+            return {}
+        with self._engine.connect() as conn:
+            sentinel = (
+                conn.execute(
+                    sa.select(*_VALUES.c).where(
+                        _VALUES.c.session_id == session_id, _VALUES.c.value_hash == CAP_SENTINEL
+                    )
+                )
+                .mappings()
+                .first()
+            )
+            if sentinel is not None:
+                return {h: dict(sentinel) for h in hashes}
+            rows = conn.execute(
+                sa.select(*_VALUES.c).where(_VALUES.c.session_id == session_id, _VALUES.c.value_hash.in_(hashes))
+            ).mappings()
+            return {bytes(r["value_hash"]): dict(r) for r in rows}
+
+    def person_wrote(self, session_id: str, values: list[str]) -> set[str]:
+        candidates = [v.lower() for v in values[:PERSON_WROTE_LIMIT] if v]
+        if not candidates:
+            return set()
+        candidate = sa.func.unnest(sa.bindparam("vals", candidates, type_=ARRAY(sa.Text))).column_valued("v")
+        stmt = sa.select(candidate).where(
+            sa.exists().where(
+                _MESSAGES.c.session_id == session_id,
+                _MESSAGES.c.role == "user",
+                sa.func.strpos(sa.func.lower(_MESSAGES.c.content), candidate) > 0,
+            )
+        )
+        with self._engine.connect() as conn:
+            return {r[0] for r in conn.execute(stmt)}
