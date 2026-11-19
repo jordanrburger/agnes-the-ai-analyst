@@ -26,3 +26,12 @@
   answers say which version readers see (`head_pinned`, `readers_see_version`),
   the edit receipt summary is one plain sentence, and a published copy gets a
   plain version note such as `Edited with Agnes: 7% to 8%`.
+- **Edit with Agnes on the page, behind the same switch.** The artifact viewer
+  gets an Agnes tab beside Comments and Decisions. Editors ask for a change in
+  plain words, or select text and pick "Ask Agnes to change this"; Agnes edits
+  their private copy without an approval card, the page shows what changed
+  (new words tinted, old words struck through), each answer that changed the
+  page can be undone, and the bar offers "Unpublished changes · Discard ·
+  Publish vN", warning when someone else published meanwhile. Readers get the
+  same tab as Ask only. The conversation is one per artifact and continues in
+  the full chat. "Edit with Agnes" opens the tab instead of leaving for chat.
