@@ -25,11 +25,9 @@ def skips_working_copy_edit(arguments: dict | None, user: Any, bound_ref: str | 
         return False
     try:
         from app.artifacts import access
-        from src.artifacts import html_working_copies
+        from src.artifacts import agnes_working_copy
         from src.artifacts.refs import ArtifactRefError, parse_artifact_ref
 
-        if not html_working_copies.enabled():
-            return False
         ref = arguments.get("artifact_id")
         if not isinstance(ref, str) or not ref.strip():
             return False
@@ -39,7 +37,7 @@ def skips_working_copy_edit(arguments: dict | None, user: Any, bound_ref: str | 
         bound = access.resolve_agent_artifact(bound_token)
         if not artifact or not bound or artifact.get("id") != bound.get("id"):
             return False
-        if artifact.get("status") == "trashed":
+        if artifact.get("status") == "trashed" or not agnes_working_copy.enabled(artifact):
             return False
         return access.at_least(access.effective_level(user, artifact), "manage")
     except ArtifactRefError:

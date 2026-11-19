@@ -40,6 +40,7 @@ import { SHEET_TARGETS, SettingsSheet } from './settings/SettingsSheet'
 import { DecisionsBody } from './DecisionsPanel'
 import {
   EditTool,
+  editToolShown,
   editHref,
   Lead,
   editLabel,
@@ -107,7 +108,7 @@ import {
   useAgnesOutcomes,
   useAgnesPanel,
   type AgnesPassage,
-} from './agnesPanel'
+} from '../agnes-panel/panel'
 import {
   AnswerEdits,
   headOf,
@@ -115,7 +116,7 @@ import {
   useWorkingCopy,
   useWorkingCopyTools,
   type Publisher,
-} from './workingCopy'
+} from '../agnes-panel/workingCopy'
 
 const RAIL_HOLD_QUERY = '(max-width: 1599px)'
 
@@ -650,7 +651,10 @@ export function useArtifactViewer(
   const clearAgnesPassage = useCallback(() => setAgnesPassage(null), [])
   const agnesOn = bootstrap.switches?.artifact_agnes_panel === true && !!viewer?.ask_url && !trashed
   const agnesEdits =
-    agnesOn && manage && viewer?.edit?.state === 'edit' && viewer.edit.route === 'agnes'
+    agnesOn &&
+    manage &&
+    viewer?.edit?.state === 'edit' &&
+    (viewer.edit.route === 'agnes' || viewer.edit.route === 'editor')
   const wc = useWorkingCopy(api, id, agnesOn && manage)
   const agnesOutcomes = useAgnesOutcomes(id)
   const agnesThread = useRef<Parameters<typeof lastTurnId>[0] | null>(null)
@@ -684,6 +688,7 @@ export function useArtifactViewer(
     },
     onStale: () => void wc.query.refetch(),
     onSeeChanges: (from, to) => setComparing({ from, to }),
+    onRebase: () => mutateEditor(undefined),
   })
   const copyHead = wc.copy ? headOf(wc.copy) : null
   useEffect(() => {
@@ -744,11 +749,7 @@ export function useArtifactViewer(
   }
   const openAgnesRef = useRef(openAgnes)
   openAgnesRef.current = openAgnes
-  const askLabel = agnes.on
-    ? manage
-      ? `Ask ${brand} to change this`
-      : `Ask ${brand} about this`
-    : ''
+  const askLabel = agnes.on ? (agnesEdits ? `Change with ${brand}` : `Ask ${brand} about this`) : ''
   const askLabelRef = useRef(askLabel)
   askLabelRef.current = askLabel
   const hides = readerHides(data, viewer?.level)
@@ -1583,7 +1584,8 @@ export function useArtifactViewer(
       assistant: agnes.on ? (
         <AskAgnesButton
           look="pill"
-          label={`Ask ${brand}`}
+          label={brand}
+          tooltip={agnesEdits ? 'Ask, or describe a change' : 'Ask about this page'}
           onClick={() => (panel === AGNES_PANEL ? setPanel(null) : openAgnes())}
         />
       ) : a.viewer?.ask_url && !trashed ? (
@@ -1600,7 +1602,7 @@ export function useArtifactViewer(
       tools: trashed ? undefined : (
         <>
           {wcTools.node}
-          {a.viewer?.edit && (
+          {a.viewer?.edit && editToolShown(a.viewer.edit, agnes.on) && (
             <EditTool
               edit={a.viewer.edit}
               artifactId={id}
@@ -1608,7 +1610,6 @@ export function useArtifactViewer(
               busy={openEditor.isPending}
               onEdit={startEdit}
               onReopen={reopenToEdit}
-              onAgnes={agnes.on && !onPage ? openAgnes : undefined}
             />
           )}
           {a.url && !standalone() && (
@@ -1677,8 +1678,8 @@ export function useArtifactViewer(
             ? `/chat?artifact=${encodeURIComponent(a.share_id)}`
             : null,
         edit:
-          a.viewer?.edit && agnesEdits && !onPage
-            ? { label: 'Edit', onSelect: openAgnes }
+          a.viewer?.edit && !editToolShown(a.viewer.edit, agnes.on)
+            ? undefined
             : a.viewer?.edit
               ? editHref(a.viewer.edit, id)
                 ? { label: editLabel(a.viewer.edit, brand), href: editHref(a.viewer.edit, id)! }

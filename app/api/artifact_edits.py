@@ -151,6 +151,7 @@ class WorkingCopyEditResult(BaseModel):
 
 class WorkingCopyRevision(BaseModel):
     revision: int
+    before_revision: int | None = None
     html_sha256: str
     text_changes: int | None = None
     summary: str | None = None
@@ -171,7 +172,7 @@ class WorkingCopyTurn(BaseModel):
 class WorkingCopyRead(BaseModel):
     id: str
     artifact_id: str
-    kind: Literal["html", "composed"]
+    kind: Literal["html", "composed", "markdown"]
     base_version: int
     head_version: int | None = None
     head_pinned: bool
@@ -223,7 +224,7 @@ class VersionOutline(BaseModel):
     artifact_id: str
     version: int
     working_copy_revision: int | None = None
-    kind: Literal["html"]
+    kind: Literal["html", "markdown"]
     html_sha256: str
     total_spans: int
     data: list[OutlineSpan]
@@ -345,7 +346,9 @@ def create_edit(
     working_copy_revision, base_version, head_version, head_pinned, readers_see_version, replayed, receipt}` with no
     `published_version`; the receipt's `summary` is one plain sentence ready to quote.
     `base_version` must be the version the working copy started from (`409 base_not_head` otherwise); `take` and
-    `from_version` do not apply. Publish the copy with `POST .../working-copy/publish`. Needs the working-copy
+    `from_version` do not apply. Publish the copy with `POST .../working-copy/publish`. On a Markdown artifact the copy is the
+    Editor's web-editor draft (needs `artifact_web_editor`) and only `replace_text` with `old` applies, the text on one
+    line outside code, links and math (`409 text_not_found`, `409 text_ambiguous`). Needs the working-copy
     switch (`404 artifact_agnes_panel_disabled` while it is off).
     """
     from src.artifacts.artifact_edit import ArtifactEditor, request_digest, validate
@@ -389,6 +392,7 @@ def create_edit(
                 "working_copy_revision": result["working_copy_revision"],
                 "ops": len(ops),
                 "base_version": base,
+                "kind": result["receipt"].get("kind") or "html",
                 "replayed": result["replayed"],
                 "request_sha256": request_digest(ops, base, source, note, take),
             },
@@ -445,7 +449,7 @@ def version_outline(
 
     `working_copy=true` outlines the caller's own working copy at its current revision instead (`number` is
     ignored; the answer's `version` is the version the copy started from and `working_copy_revision` its
-    revision); the span ids belong to that revision's page and `POST .../edits` with `to: "working_copy"`
+    revision); the span ids belong to that revision's page (a Markdown artifact answers `kind: "markdown"`; its span ids are not accepted, send `old`) and `POST .../edits` with `to: "working_copy"`
     accepts them. While the caller has none yet it lists the head version with `working_copy_revision` 0, whose span
     ids the first `to: "working_copy"` edit accepts. `404 artifact_agnes_panel_disabled`
     while the working-copy switch is off.
@@ -454,10 +458,10 @@ def version_outline(
 
     user, pub, level = ctx
     if working_copy:
-        from src.artifacts.html_working_copies import HtmlWorkingCopies
+        from src.artifacts.agnes_working_copy import AgnesWorkingCopies
 
         try:
-            return HtmlWorkingCopies(svc).outline(
+            return AgnesWorkingCopies(svc).outline(
                 actor=_actor(user, level=level), artifact_id=pub["id"], cursor=cursor, limit=limit
             )
         except ArtifactError as exc:
@@ -499,10 +503,10 @@ def read_part(
 
     user, pub, level = ctx
     if working_copy:
-        from src.artifacts.html_working_copies import HtmlWorkingCopies
+        from src.artifacts.agnes_working_copy import AgnesWorkingCopies
 
         try:
-            return HtmlWorkingCopies(svc).part(
+            return AgnesWorkingCopies(svc).part(
                 actor=_actor(user, level=level),
                 artifact_id=pub["id"],
                 part=part,
@@ -573,17 +577,17 @@ def get_working_copy(ctx: Any = Depends(_require_working_copy_manager), svc: Any
     answer carries `revision` (the number to send as `expected_revision`), `base_version` (the version it started
     from), `head_version` (the newest version now),
     `head_pinned` (true when readers see a pinned version, not the newest), `readers_see_version` (the version
-    readers see now), `stale` (true when `base_version` and `head_version` differ), `kind` (`html` or
-    `composed`), `updated_at` and `revisions`, newest first, each with `revision`, `created_at`,
+    readers see now), `stale` (true when `base_version` and `head_version` differ), `kind` (`html`,
+    `composed` or `markdown`), `updated_at` and `revisions`, newest first, each with `revision`, `created_at`,
     `chat_session_id`, `turn_id`, `restored_from`, `text_changes` and the receipt `summary`. Someone without
     manage access, and a caller with no working copy, get `404`. Answers `404 artifact_agnes_panel_disabled` while
     the switch is off.
     """
-    from src.artifacts.html_working_copies import HtmlWorkingCopies
+    from src.artifacts.agnes_working_copy import AgnesWorkingCopies
 
     user, pub, level = ctx
     try:
-        return HtmlWorkingCopies(svc).get(actor=_actor(user, level=level), artifact_id=pub["id"])
+        return AgnesWorkingCopies(svc).get(actor=_actor(user, level=level), artifact_id=pub["id"])
     except ArtifactError as exc:
         raise _translate(exc) from exc
 
@@ -594,11 +598,11 @@ def discard_working_copy(ctx: Any = Depends(_require_working_copy_manager), svc:
 
     Nothing was published, so readers see no change. `404 working_copy_not_found` when there is none.
     """
-    from src.artifacts.html_working_copies import HtmlWorkingCopies
+    from src.artifacts.agnes_working_copy import AgnesWorkingCopies
 
     user, pub, level = ctx
     try:
-        HtmlWorkingCopies(svc).discard(actor=_actor(user, level=level), artifact_id=pub["id"])
+        AgnesWorkingCopies(svc).discard(actor=_actor(user, level=level), artifact_id=pub["id"])
     except ArtifactError as exc:
         raise _translate(exc) from exc
     log_safe(user_id=human_id(user), action="artifact.working_copy.delete", resource=pub["id"], params={})
@@ -617,11 +621,11 @@ def restore_working_copy(
     copy has moved on the answer is `409 working_copy_revision_mismatch`. A revision that is no longer kept answers
     `404 working_copy_revision_not_found`. The answer has the same shape as an edit with `to: "working_copy"`.
     """
-    from src.artifacts.html_working_copies import HtmlWorkingCopies
+    from src.artifacts.agnes_working_copy import AgnesWorkingCopies
 
     user, pub, level = ctx
     try:
-        result = HtmlWorkingCopies(svc).restore(
+        result = AgnesWorkingCopies(svc).restore(
             actor=_actor(user, level=level),
             artifact_id=pub["id"],
             revision=body.revision,
@@ -655,17 +659,18 @@ def publish_working_copy(
     already succeeded for that copy returns the same result with `replayed: true`; without it, or with the id of
     another copy, a retry finds no working copy (`404 working_copy_not_found`).
     """
-    from src.artifacts.html_working_copies import HtmlWorkingCopies
+    from src.artifacts.agnes_working_copy import AgnesWorkingCopies
 
     user, pub, level = ctx
     try:
-        result = HtmlWorkingCopies(svc).publish(
+        result = AgnesWorkingCopies(svc).publish(
             actor=_actor(user, level=level),
             artifact_id=pub["id"],
             expected_revision=body.expected_revision,
             overwrite=body.overwrite,
             note=body.note,
             working_copy_id=body.working_copy_id,
+            user=user,
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc

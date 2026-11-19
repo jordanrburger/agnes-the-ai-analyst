@@ -26,6 +26,13 @@
   answers say which version readers see (`head_pinned`, `readers_see_version`),
   the edit receipt summary is one plain sentence, and a published copy gets a
   plain version note such as `Edited with Agnes: 7% to 8%`.
+- **Agnes edits Markdown drafts too.** On a Markdown artifact (with the web
+  editor on) Agnes changes the Editor's own draft one text change at a time,
+  without an approval card; the working-copy routes, MCP tools and CLI commands
+  answer `kind: "markdown"` for it, each Agnes change can be undone (the newest
+  30 are kept), publish and discard work as for any draft, and the preview can
+  highlight the changes against an earlier revision. A stale Markdown draft is
+  brought onto the newest version in the editor, not overwritten.
 - **Edit with Agnes on the page, behind the same switch.** The artifact viewer
   gets an Agnes tab beside Comments and Decisions. Editors ask for a change in
   plain words, or select text and pick "Ask Agnes to change this"; Agnes edits

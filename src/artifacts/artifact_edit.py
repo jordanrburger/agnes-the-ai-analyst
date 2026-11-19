@@ -464,12 +464,13 @@ class ArtifactEditor:
         chat_session_id: str | None,
         turn_id: str | None,
     ) -> dict:
-        from src.artifacts.html_working_copies import HtmlWorkingCopies, require_enabled as require_working_copies
+        from src.artifacts.agnes_working_copy import AgnesWorkingCopies
+        from src.artifacts.html_working_copies import require_enabled as require_working_copies
 
         require_working_copies()
         if take is not None or source != base:
             raise _invalid("A working copy is edited from its own current content; take and from_version do not apply")
-        return HtmlWorkingCopies(self.artifacts).apply(
+        return AgnesWorkingCopies(self.artifacts).apply(
             actor=actor,
             artifact_id=artifact_id,
             base_version=base,

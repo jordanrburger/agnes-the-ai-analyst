@@ -1,4 +1,4 @@
-import { Button } from '@keboola/design'
+import { Button, Tooltip, TooltipProvider } from '@keboola/design'
 import { AgnesSparkle } from './AgnesSparkle'
 import { AppLink } from './AppLink'
 import { IconButton } from './IconButton'
@@ -8,7 +8,7 @@ export type AskAgnesButtonProps = (
   | { prompt: string; href?: never; onClick?: never; label?: string }
   | { href: string; prompt?: never; onClick?: never; label: string }
   | { onClick: () => void; prompt?: never; href?: never; label: string }
-) & { look?: 'quiet' | 'icon' | 'pill' }
+) & { look?: 'quiet' | 'icon' | 'pill'; tooltip?: string }
 
 export function AskAgnesButton({
   prompt,
@@ -16,6 +16,7 @@ export function AskAgnesButton({
   onClick,
   label = 'Ask Agnes to make one',
   look = 'quiet',
+  tooltip,
 }: AskAgnesButtonProps) {
   const ask = () => {
     if (onClick) onClick()
@@ -30,20 +31,30 @@ export function AskAgnesButton({
         </AppLink>
       </Button>
     )
-  if (look === 'pill')
-    return (
+  if (look === 'pill') {
+    const pill = (
       <Button
         type="button"
         variant="invisible"
         size="small"
         className="agnes-ai-pill"
-        aria-label={label}
+        aria-label={tooltip ? `${label}. ${tooltip}` : label}
         onClick={ask}
       >
         <AgnesSparkle size={14} />
         <span className="record-bar__label">{label}</span>
       </Button>
     )
+    return tooltip ? (
+      <TooltipProvider>
+        <Tooltip tooltip={tooltip} placement="bottom" triggerAsChild>
+          {pill}
+        </Tooltip>
+      </TooltipProvider>
+    ) : (
+      pill
+    )
+  }
   if (look === 'icon' && href)
     return (
       <IconButton

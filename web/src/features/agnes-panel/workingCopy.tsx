@@ -99,6 +99,7 @@ export interface WorkingCopyToolsProps {
   onDiscarded: () => void
   onStale: () => void
   onSeeChanges?: (from: number, to: number) => void
+  onRebase?: () => void
 }
 
 export function useWorkingCopyTools({
@@ -110,6 +111,7 @@ export function useWorkingCopyTools({
   onDiscarded,
   onStale,
   onSeeChanges,
+  onRebase,
 }: WorkingCopyToolsProps) {
   const [confirm, setConfirm] = useState<'discard' | 'stale' | null>(null)
   const publish = useMutation({
@@ -176,7 +178,7 @@ export function useWorkingCopyTools({
       <ConfirmAction
         open={confirm === 'discard'}
         title="Discard your unpublished changes?"
-        body={`${pluralize(changes, 'change', 'changes')} ${brand} made since v${copy.base_version} will be lost. Readers keep seeing v${readersSee(copy)}.`}
+        body={`${copy.kind === 'markdown' || changes === 0 ? 'Your changes' : `${pluralize(changes, 'change', 'changes')} ${brand} made`} since v${copy.base_version} will be lost. Readers keep seeing v${readersSee(copy)}.`}
         confirmLabel="Discard"
         busyLabel="Discarding…"
         busy={discard.isPending}
@@ -186,7 +188,7 @@ export function useWorkingCopyTools({
       <DialogShell
         open={confirm === 'stale'}
         title={`v${head} was published while you were editing`}
-        body={`${by ? `${by.who} published v${head}${by.when ? ` ${by.when}` : ''}. ` : ''}Your changes start from v${copy.base_version}. Publishing anyway makes them v${nextVersion(copy)}, and what changed in v${head} won’t show any more.`}
+        body={`${by ? `${by.who} published v${head}${by.when ? ` ${by.when}` : ''}. ` : ''}Your changes start from v${copy.base_version}. ${copy.kind === 'markdown' ? `Open them in the editor to bring in what changed in v${head}, then publish.` : `Publishing anyway makes them v${nextVersion(copy)}, and what changed in v${head} won’t show any more.`}`}
         onDismiss={() => setConfirm(null)}
         actions={
           <>
@@ -205,14 +207,28 @@ export function useWorkingCopyTools({
                 See what changed
               </Button>
             )}
-            <Button
-              type="button"
-              variant="danger"
-              disabled={publish.isPending}
-              onClick={() => publish.mutate(true)}
-            >
-              {publish.isPending ? 'Publishing…' : 'Publish anyway'}
-            </Button>
+            {copy.kind === 'markdown' ? (
+              onRebase && (
+                <Button
+                  type="button"
+                  onClick={() => {
+                    setConfirm(null)
+                    onRebase()
+                  }}
+                >
+                  Open in the editor
+                </Button>
+              )
+            ) : (
+              <Button
+                type="button"
+                variant="danger"
+                disabled={publish.isPending}
+                onClick={() => publish.mutate(true)}
+              >
+                {publish.isPending ? 'Publishing…' : 'Publish anyway'}
+              </Button>
+            )}
           </>
         }
       >
@@ -261,17 +277,21 @@ export function AnswerEdits({
   client,
   brand,
   onRestored,
+  hold,
 }: {
   answer: AskAnswer
   copy: WorkingCopy | null
   client: WorkingCopyApi
   brand: string
   onRestored: () => void
+  hold?: (work: (revision: number) => Promise<unknown>) => Promise<unknown>
 }) {
   const turn = copy?.turns.find((t) => t.turn_id === answer.turnId)
   const restore = useMutation({
     mutationFn: (v: { turn: WorkingCopyTurn; expected: number }) =>
-      client.restore(v.turn.before_revision, v.expected),
+      hold
+        ? hold((revision) => client.restore(v.turn.before_revision, revision))
+        : client.restore(v.turn.before_revision, v.expected),
     meta: { success: { inPlace: true } },
     onSuccess: onRestored,
     onError: (error) => toast.error(humanError(error)),

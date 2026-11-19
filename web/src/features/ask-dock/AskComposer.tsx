@@ -14,7 +14,7 @@ export function AskComposer({
   focusKey = 0,
 }: {
   thread: AskThread
-  onAsk: (question: string) => boolean | void
+  onAsk: (question: string) => boolean | void | Promise<boolean>
   label: string
   ideas?: readonly string[]
   above?: ReactNode
@@ -30,8 +30,13 @@ export function AskComposer({
   const busy = isBusy(thread.answer)
   const send = (question: string) => {
     const text = question.trim()
-    if (!text || disabled || busy || onAsk(text) === false) return
-    setDraft('')
+    if (!text || disabled || busy) return
+    const result = onAsk(text)
+    if (result instanceof Promise)
+      void result.then((sent) => {
+        if (sent) setDraft((now) => (now.trim() === text ? '' : now))
+      })
+    else if (result !== false) setDraft('')
   }
   return (
     <div className="ask-composer">

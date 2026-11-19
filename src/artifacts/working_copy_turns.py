@@ -4,21 +4,32 @@ from typing import Any
 
 
 def turn_spans(revisions: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    by_turn: dict[tuple[str, str], list[int]] = {}
+    by_turn: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for row in revisions:
         session_id, turn_id = row.get("chat_session_id"), row.get("turn_id")
         if session_id and turn_id:
-            by_turn.setdefault((session_id, turn_id), []).append(int(row["revision"]))
+            by_turn.setdefault((session_id, turn_id), []).append(row)
     spans = []
-    for (session_id, turn_id), numbers in by_turn.items():
-        first, last = min(numbers), max(numbers)
+    for (session_id, turn_id), rows in by_turn.items():
+        rows = sorted(rows, key=lambda row: int(row["revision"]))
+        numbers = [int(row["revision"]) for row in rows]
+        first, last = numbers[0], numbers[-1]
+        if all(row.get("before_revision") is not None for row in rows):
+            before = int(rows[0]["before_revision"])
+            clean = all(
+                int(current["before_revision"]) == int(previous["revision"])
+                for previous, current in zip(rows, rows[1:])
+            )
+        else:
+            before = first - 1
+            clean = last - first + 1 == len(numbers)
         spans.append(
             {
                 "chat_session_id": session_id,
                 "turn_id": turn_id,
-                "before_revision": first - 1,
+                "before_revision": before,
                 "after_revision": last,
-                "clean": last - first + 1 == len(numbers),
+                "clean": clean,
             }
         )
     return sorted(spans, key=lambda span: span["after_revision"])

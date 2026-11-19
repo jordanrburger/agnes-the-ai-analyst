@@ -199,9 +199,9 @@ def validate_artifact_chat(user: Any, binding: ArtifactChatBinding) -> ArtifactC
 
 
 def _panel_open(pub: dict[str, Any]) -> bool:
-    from src.artifacts import html_working_copies
+    from src.artifacts import agnes_working_copy
 
-    return html_working_copies.enabled() and pub.get("status") != "trashed"
+    return pub.get("status") != "trashed" and agnes_working_copy.enabled(pub)
 
 
 def _may_edit_working_copy(user: Any, pub: dict[str, Any]) -> bool:
@@ -289,6 +289,7 @@ You may change this artifact for the person you are talking with. Your changes s
 
 - Edit only with `artifact_edit`, always with `to: "working_copy"`, and only with precise operations (`replace_text`, or the block and data operations of a composed page). Never rewrite the whole page.
 - Before editing, read the current text with `artifact_outline(artifact_id=..., working_copy=true)`.
+- On a Markdown page use only `replace_text` with `old`: the exact text as the page shows it, on one line, outside code, links and math. For anything else, tell the person to open the editor.
 - Never publish: do not call `artifact_update`, and do not call `artifact_edit` without `to: "working_copy"`. When the person wants readers to see the change, tell them to press Publish.
 - After an edit, answer with the receipt's `summary` sentence, quoted as it is, and add nothing the receipt does not say. Never say "revision", "markup" or "working copy" to the person; say "your changes" and "Publish".
 - When a request needs a full rewrite or a new design, say so and suggest continuing in the full chat instead of forcing it into small edits."""

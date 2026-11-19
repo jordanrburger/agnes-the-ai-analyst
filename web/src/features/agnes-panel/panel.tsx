@@ -37,6 +37,8 @@ export interface AgnesPanelOptions {
   onClearPassage: () => void
   answerExtra?: (answer: AskAnswer, thread: AskThread) => ReactNode
   onTurnDone?: (turn: AskTurn) => void
+  beforeAsk?: () => Promise<boolean>
+  footerExtra?: ReactNode
 }
 
 export interface AgnesPanel {
@@ -44,6 +46,7 @@ export interface AgnesPanel {
   thread: AskThread
   panel: ViewerPanel | null
   focus: () => void
+  send: (question: string, about?: AgnesPassage | null) => Promise<boolean>
 }
 
 export const boundConversation = async (client: ChatApi, id: string): Promise<string | null> => {
@@ -70,6 +73,8 @@ export function useAgnesPanel(
     onClearPassage,
     answerExtra,
     onTurnDone,
+    beforeAsk,
+    footerExtra,
   }: AgnesPanelOptions,
 ): AgnesPanel {
   const [engaged, setEngaged] = useState(active)
@@ -86,13 +91,16 @@ export function useAgnesPanel(
   })
   const [focusKey, setFocusKey] = useState(0)
   const focus = useCallback(() => setFocusKey((k) => k + 1), [])
-  if (!on) return { on, thread, panel: null, focus }
-  const ask = (question: string) => {
+  const send = async (question: string, about: AgnesPassage | null = passage) => {
+    if (!on || (beforeAsk && !(await beforeAsk()))) return false
     const selection =
-      passage && version !== null ? withTarget({ ...passage }, { ref: id, version }) : undefined
+      about && version !== null ? withTarget({ ...about }, { ref: id, version }) : undefined
     void thread.ask(question, selection ? { selection } : undefined)
-    if (passage) onClearPassage()
+    if (about && about === passage) onClearPassage()
+    return true
   }
+  if (!on) return { on, thread, panel: null, focus, send }
+  const ask = (question: string) => (beforeAsk ? send(question) : void send(question))
   const chips = (
     <div className="ask-panel__chips">
       <ContextChip
@@ -122,6 +130,7 @@ export function useAgnesPanel(
     on,
     thread,
     focus,
+    send,
     panel: {
       value: AGNES_PANEL,
       label: brand,
@@ -169,9 +178,10 @@ export function useAgnesPanel(
             )
           }
           footer={
-            thread.chatId ? (
+            thread.chatId || footerExtra ? (
               <div className="ask-panel__foot">
-                <OpenInChat chatId={thread.chatId} />
+                {thread.chatId && <OpenInChat chatId={thread.chatId} />}
+                {footerExtra}
               </div>
             ) : undefined
           }

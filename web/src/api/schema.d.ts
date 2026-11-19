@@ -50571,7 +50571,7 @@ export interface components {
             data: components["schemas"]["OutlineSpan"][];
             has_more: boolean;
             html_sha256: string;
-            kind: "html";
+            kind: "html" | "markdown";
             next_cursor?: string | null;
             total_spans: number;
             version: number;
@@ -51551,7 +51551,7 @@ export interface components {
             head_pinned: boolean;
             head_version?: number | null;
             id: string;
-            kind: "html" | "composed";
+            kind: "html" | "composed" | "markdown";
             readers_see_version?: number | null;
             revision: number;
             revisions: components["schemas"]["WorkingCopyRevision"][];
@@ -51570,6 +51570,7 @@ export interface components {
             revision: number;
         };
         WorkingCopyRevision: {
+            before_revision?: number | null;
             chat_session_id?: string | null;
             created_at?: string | null;
             html_sha256: string;

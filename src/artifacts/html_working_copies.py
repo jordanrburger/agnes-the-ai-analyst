@@ -27,12 +27,13 @@ class AgnesPanelDisabled(NotFound):
 
 
 class WorkingCopyStale(ArtifactError):
-    def __init__(self, message: str, extra: dict[str, Any]) -> None:
+    def __init__(self, message: str, extra: dict[str, Any], hint: str | None = None) -> None:
         super().__init__(
             "working_copy_stale",
             409,
             message,
-            hint="publish with overwrite to replace the newer version, or discard the working copy and start again",
+            hint=hint
+            or "publish with overwrite to replace the newer version, or discard the working copy and start again",
             extra=extra,
         )
 

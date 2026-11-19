@@ -4046,6 +4046,8 @@ def working_copy_preview(request: Request, working_copy_id: str, c: str = "") ->
         raise NotFound("no such preview")
     if ticket[0].get("kind") == "html":
         return _html_working_copy_preview(request, working_copy_id, ticket)
+    if ticket[0].get("kind") == "markdown":
+        return _markdown_working_copy_preview(request, working_copy_id, ticket)
     row = _preview_code_row(ticket, working_copy_id)
     if row is None:
         raise NotFound("no such preview")
@@ -4105,8 +4107,9 @@ def _preview_ticket(code: str, working_copy_id: str) -> tuple[dict, dict] | None
     except (AttributeError, TypeError, ValueError):
         return None
     is_html = ticket.get("kind") == "html"
+    is_markdown = ticket.get("kind") == "markdown"
     if (
-        not (html_enabled() if is_html else switch_on())
+        not (html_enabled() if is_html else (html_enabled() and switch_on()) if is_markdown else switch_on())
         or str(ticket.get("host") or "") != _host()
         or str(ticket.get("parent") or "") != main_origin()
         or str(ticket.get("working_copy_id") or "") != working_copy_id
@@ -4145,6 +4148,56 @@ def _html_working_copy_preview(request: Request, working_copy_id: str, redeemed:
     if before is not None:
         page += _diff_island(after["html"], before["html"], revision > (vs or 0), inline=True).decode("utf-8")
     page += plan.tail.decode("utf-8") + "\n" + pages.review_helper_script_tag(parent)
+    response = Response(content=page, media_type="text/html; charset=utf-8")
+    apply_content_headers(response, asset_origin=asset_origin_for(request), google_frames=plan.google_frames)
+    apply_embed_headers(
+        response,
+        csp=embed_csp(asset_origin_for(request), parent, ask=False, google_frames=plan.google_frames),
+        parent_origin=parent,
+    )
+    return response
+
+
+def _markdown_working_copy_preview(request: Request, working_copy_id: str, redeemed: tuple[dict, dict]) -> Response:
+    from src.artifacts import page_links
+    from src.artifacts.errors import ArtifactError
+    from src.artifacts.markdown_agnes_edits import MarkdownAgnesEdits
+    from src.artifacts.page_design import render_page
+    from src.artifacts.working_copies import page_title
+    from src.repositories import artifacts_repo
+
+    ticket, user = redeemed
+    revision = int(ticket["revision"])
+    vs = ticket.get("vs_revision")
+    vs = int(vs) if vs is not None else None
+    svc = _service()
+    edits = MarkdownAgnesEdits(svc)
+    try:
+        copy = edits.preview_source(user, working_copy_id, revision, vs)
+    except ArtifactError:
+        raise NotFound("no such preview") from None
+    artifact = artifacts_repo().get(copy["artifact_id"])
+    after = edits.markdown_at(copy, revision)
+    before = edits.markdown_at(copy, vs) if vs is not None else None
+    if artifact is None or after is None or (vs is not None and before is None):
+        raise NotFound("no such preview")
+    title = page_title(after, copy["title"] or "", artifact["title"]) or ""
+
+    def build(markdown: str) -> str:
+        built = render_page(
+            markdown, title or None, design_systems=svc.design_systems, store=svc.store, web_editor=True, media=None
+        )
+        svc.check_built_sizes(built, markdown.encode("utf-8"))
+        return built.html
+
+    parent = main_origin()
+    after_html = page_links.rewrite_text(build(after), page_links.resolver_for(artifact, svc))
+    plan = _embed_plan(request, artifact, mode=embed_support.FRAMED, parent_origin=parent)
+    page = after_html
+    if before is not None:
+        before_html = page_links.rewrite_text(build(before), page_links.resolver_for(artifact, svc))
+        page += _diff_island(after_html, before_html, revision > (vs or 0), inline=True).decode("utf-8")
+    page += "\n" + pages.present_script_tag(str(copy["id"]), presentation="available") + plan.tail.decode("utf-8")
     response = Response(content=page, media_type="text/html; charset=utf-8")
     apply_content_headers(response, asset_origin=asset_origin_for(request), google_frames=plan.google_frames)
     apply_embed_headers(

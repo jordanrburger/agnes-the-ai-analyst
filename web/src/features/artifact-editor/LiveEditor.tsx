@@ -26,11 +26,16 @@ import { bundleChanged, loadedBundle, servedBundle } from './bundle'
 import { applyEdit } from './assistant/applyEdit'
 import type { EditOperation } from './assistant/blockEdit'
 import {
+  ASSISTANT_TAB,
   AssistantBubbleAction,
   AssistantBubbleRow,
   refreshAssistantChat,
+  useAssistantSettings,
   useAssistantTab,
 } from './assistantSlot'
+import type { AgnesHoldLink } from './agnesHold'
+import { useEditorAgnes } from './agnesTab'
+import { workingCopyKey } from '../agnes-panel/workingCopy'
 import { InsertButton, TableToolbar } from './BlockTools'
 import { BubbleToolbar } from './BubbleToolbar'
 import { SpaceContext, hasSpaceContext, showsIndexNote, useSpaceContext } from './SpaceContext'
@@ -720,7 +725,30 @@ export function LiveEditor({
   })
   const lockReason = listLock ?? serverLock?.reason ?? null
   const locked = lockReason !== null
-  const frozen = locked || switchBusy || handingOff
+  const brand = bootstrap.instance.brand_short || 'Agnes'
+  const assistantSettings = useAssistantSettings()
+  const agnesPanelOn =
+    bootstrap.switches?.artifact_agnes_panel === true &&
+    !!artifactView.data?.viewer?.ask_url &&
+    artifactId !== null &&
+    pageId === null &&
+    !copy.parent_working_copy_id
+  const agnesLink = useRef<AgnesHoldLink>({
+    flush: async () => false,
+    reload: async () => undefined,
+    revision: () => 0,
+  })
+  const agnes = useEditorAgnes(client, {
+    on: agnesPanelOn,
+    artifactId,
+    version: baseVersion,
+    brand,
+    moreTools: assistantSettings.enabled,
+    link: agnesLink,
+  })
+  const agnesRef = useRef(agnes)
+  agnesRef.current = agnes
+  const frozen = locked || switchBusy || handingOff || agnes.held
   lockedRef.current = locked
   frozenRef.current = frozen
 
@@ -1071,18 +1099,56 @@ export function LiveEditor({
     )
   }
 
+  const reloadDraft = async () => {
+    const saver = saverRef.current
+    if (!saver || !editor) return
+    try {
+      const fresh = await api.get(copy.id)
+      if (fresh.revision <= saver.revision) return
+      const source = prepare(fresh.markdown)
+      if (source.refusal) {
+        saver.resolve(fresh.revision)
+        setRevision(fresh.revision)
+        setRefusal(source.refusal)
+        return
+      }
+      const draft: Draft = { markdown: fresh.markdown, title: fresh.title, mode: fresh.mode }
+      applyDocument(draft, source)
+      originalRef.current = fresh.markdown
+      editedRef.current = false
+      baselineRef.current = contentKey(editor)
+      saver.resolve(fresh.revision, digest(draft))
+      setRevision(fresh.revision)
+      showStatus({ state: 'saved' })
+      await clearLocal(key).catch(() => undefined)
+    } catch (error) {
+      toast.error(readableError(error, `Could not load ${brand}’s changes. Reload the page.`))
+    }
+  }
+
   const conflict = status.state === 'conflict'
+  agnesLink.current = {
+    flush: async () => {
+      const saver = saverRef.current
+      if (!saver || !ready || recovery !== null || conflict || locked) return false
+      return (await saver.flush()) === 'saved'
+    },
+    reload: reloadDraft,
+    revision: () => saverRef.current?.revision ?? revision,
+  }
   const lockedReason = !ready
     ? 'The editor is still loading.'
     : conflict
       ? 'Someone else changed this page. Resolve the conflict first.'
-      : locked
-        ? 'This page is read-only.'
-        : switchBusy
-          ? 'Another page is opening.'
-          : handingOff
-            ? 'Opening the published page…'
-            : undefined
+      : agnes.held
+        ? `${brand} is changing the page…`
+        : locked
+          ? 'This page is read-only.'
+          : switchBusy
+            ? 'Another page is opening.'
+            : handingOff
+              ? 'Opening the published page…'
+              : undefined
 
   useEffect(() => {
     if (!conflict) setConflictHidden(false)
@@ -1270,8 +1336,32 @@ export function LiveEditor({
             resolve: (id: string) => commentLinkRef.current?.resolve(id),
           }
         : undefined,
+      agnes: agnesPanelOn
+        ? {
+            brand,
+            ask: (question, about) => {
+              writePanel(panelKey, { open: true, tab: ASSISTANT_TAB })
+              void agnesRef.current.send(question, about)
+            },
+            open: (about) => {
+              writePanel(panelKey, { open: true, tab: ASSISTANT_TAB })
+              agnesRef.current.open(about)
+            },
+          }
+        : undefined,
     }
-  }, [editor, api, copy.id, artifactId, readiness, generation, frontMatter, panelKey])
+  }, [
+    editor,
+    api,
+    copy.id,
+    artifactId,
+    readiness,
+    generation,
+    frontMatter,
+    panelKey,
+    agnesPanelOn,
+    brand,
+  ])
 
   const commentPages = useMemo(
     () =>
@@ -1326,7 +1416,7 @@ export function LiveEditor({
           body: <EditorComments ctx={comments.ctx} state={comments.state} />,
         }
       : null
-  const assistantTab = useAssistantTab(slotContext)
+  const assistantTab = useAssistantTab(slotContext, agnes)
   const pagesOff = errorCode(pagesQuery.error) === PAGES_OFF
   const documentRootId = copy.parent_working_copy_id ?? copy.id
   const rows = draftRows(draftList, { id: copy.id, title })
@@ -1723,6 +1813,11 @@ export function LiveEditor({
           </Note>
         </div>
       )}
+      {agnes.held && (
+        <div style={{ padding: '8px 16px' }}>
+          <Note tone="neutral">{`${brand} is changing the page…`}</Note>
+        </div>
+      )}
       {status.state === 'offline' && (
         <div style={{ padding: '8px 16px' }}>
           <Note tone="warn">
@@ -1894,7 +1989,11 @@ export function LiveEditor({
                   setDialog('formula')
                 }
           }
-          extra={slotContext ? (open) => <AssistantBubbleAction onOpen={open} /> : undefined}
+          extra={
+            slotContext
+              ? (open) => <AssistantBubbleAction context={slotContext} onOpen={open} />
+              : undefined
+          }
           agnesRow={
             slotContext
               ? (back) => <AssistantBubbleRow context={slotContext} onBack={back} />
@@ -2041,6 +2140,9 @@ export function LiveEditor({
             void queryClient.invalidateQueries({ queryKey: KEYS.mine })
             void queryClient.invalidateQueries({ queryKey: KEYS.pages(result.artifact_id) })
             if (assistantTab) refreshAssistantChat(slotContext)
+            void queryClient.invalidateQueries({
+              queryKey: workingCopyKey(result.artifact_id),
+            })
           }}
           onKeepEditing={() => {
             setDialog(null)

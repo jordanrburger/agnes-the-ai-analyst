@@ -1,7 +1,7 @@
 import type { AnyExtension } from '@tiptap/core'
 import { useRouteContext } from '@tanstack/react-router'
 import { useEditorState } from '@tiptap/react'
-import { Button } from '@keboola/design'
+import { Button, ButtonInline } from '@keboola/design'
 import { ChevronLeftIcon } from '@keboola/design/icons'
 import { useEffect, useId, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { AgnesSparkle, IconButton, Note } from '../../patterns'
@@ -17,10 +17,11 @@ import { setDocumentCharLimit } from './assistant/summary'
 import type { CommentThread } from './api'
 import type { QuoteSelector } from './highlight'
 import type { EditorSlotContext, PanelTab } from './slots'
+import { QUICK_PROMPTS, passageOf, type EditorAgnes } from './agnesTab'
 
 export const ASSISTANT_TAB = 'agnes'
 
-function useAssistantSettings(): { enabled: boolean; configured: boolean } {
+export function useAssistantSettings(): { enabled: boolean; configured: boolean } {
   const settings = useRouteContext({ from: '__root__' }).bootstrap.artifacts?.editor_assistant
   return {
     enabled: settings?.enabled === true,
@@ -36,7 +37,10 @@ function useDocumentLimit(): void {
   }, [limit])
 }
 
-export function useAssistantTab(context: EditorSlotContext | null): PanelTab | null {
+export function useAssistantTab(
+  context: EditorSlotContext | null,
+  agnes: EditorAgnes | null = null,
+): PanelTab | null {
   const { enabled, configured } = useAssistantSettings()
   useDocumentLimit()
   const editor = context?.editor ?? null
@@ -50,6 +54,34 @@ export function useAssistantTab(context: EditorSlotContext | null): PanelTab | n
       ),
     )
   }, [enabled, editor, subscribe])
+  if (context && agnes?.panel) {
+    const brand = agnes.panel.label
+    return agnes.more
+      ? {
+          value: ASSISTANT_TAB,
+          label: brand,
+          title: brand,
+          fill: true,
+          body: (
+            <>
+              <div style={{ alignSelf: 'flex-start', paddingBottom: 'var(--space-2)' }}>
+                <ButtonInline onClick={agnes.back}>
+                  <ChevronLeftIcon aria-hidden size={14} />
+                  Back
+                </ButtonInline>
+              </div>
+              <AssistantPanel context={context} configured={configured} />
+            </>
+          ),
+        }
+      : {
+          value: ASSISTANT_TAB,
+          label: brand,
+          title: brand,
+          body: agnes.panel.body,
+          footer: agnes.panel.footer,
+        }
+  }
   if (!enabled || !context) return null
   return {
     value: ASSISTANT_TAB,
@@ -68,12 +100,18 @@ export function assistantExtensions(): AnyExtension[] {
   return [AssistantTarget, SlideBreaks, SummaryPreview, EditPreview, DiagramAnchor]
 }
 
-export function AssistantBubbleAction({ onOpen }: { onOpen: () => void }): ReactNode {
+export function AssistantBubbleAction({
+  context,
+  onOpen,
+}: {
+  context: EditorSlotContext
+  onOpen: () => void
+}): ReactNode {
   const { enabled, configured } = useAssistantSettings()
-  if (!enabled || !configured) return null
+  if (!context.agnes && (!enabled || !configured)) return null
   return (
     <IconButton
-      label="Ask Agnes"
+      label={context.agnes ? `Change with ${context.agnes.brand}` : 'Ask Agnes'}
       variant="invisible"
       size="icon-sm"
       onMouseDown={(event) => event.preventDefault()}
@@ -92,7 +130,13 @@ export function AssistantBubbleRow({
   onBack: () => void
 }): ReactNode {
   const store = storeFor(context.editor)
+  const agnes = context.agnes
   const run = (action: (typeof QUICK_ACTIONS)[number]['value']) => {
+    if (agnes) {
+      agnes.ask(QUICK_PROMPTS[action], passageOf(context.editor))
+      onBack()
+      return
+    }
     store.send(context, { action })
     context.openPanel(ASSISTANT_TAB)
     onBack()
@@ -127,12 +171,13 @@ export function AssistantBubbleRow({
         size="small"
         onMouseDown={keep}
         onClick={() => {
+          if (agnes) agnes.open(passageOf(context.editor))
           context.openPanel(ASSISTANT_TAB)
           onBack()
         }}
       >
         <AgnesSparkle size={14} />
-        Ask Agnes…
+        {agnes ? 'Describe a change…' : 'Ask Agnes…'}
       </Button>
     </>
   )
@@ -167,6 +212,32 @@ export function AskAgnesAboutComment({
   })
   const [note, setNote] = useState<string | null>(null)
   const hintId = useId()
+  const agnes = context.agnes
+  if (agnes)
+    return (
+      <Button
+        type="button"
+        variant="invisible"
+        size="small"
+        disabled={context.readiness !== 'ready'}
+        disabledReason={
+          context.readiness !== 'ready'
+            ? `${agnes.brand} can’t change the page until it’s saved and editable.`
+            : undefined
+        }
+        onClick={() =>
+          agnes.ask(
+            `Change the page as this comment asks: “${thread.body ?? ''}”`,
+            quote
+              ? { exact: quote.exact, prefix: quote.prefix ?? '', suffix: quote.suffix ?? '' }
+              : passageOf(context.editor),
+          )
+        }
+      >
+        <AgnesSparkle size={14} />
+        {`Ask ${agnes.brand} to fix this`}
+      </Button>
+    )
   if (!enabled || !configured) return null
   const busy = state.phase === 'pending' || context.readiness !== 'ready'
   const needsSelection = !quote && !(selection?.ok ?? false)

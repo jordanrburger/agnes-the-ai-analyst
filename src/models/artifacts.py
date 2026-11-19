@@ -219,9 +219,7 @@ class Artifact(Base):
         Index("ix_artifacts_owner", "owner_user_id"),
         Index("ix_artifacts_status", "status"),
         Index("ix_artifacts_effective_created", text("COALESCE(original_created_at, created_at)")),
-        Index(
-            "ix_artifacts_effective_updated", text("COALESCE(last_edited_at, original_updated_at, updated_at)")
-        ),
+        Index("ix_artifacts_effective_updated", text("COALESCE(last_edited_at, original_updated_at, updated_at)")),
         CheckConstraint(
             "last_edited_at IS NULL OR original_updated_at IS NOT NULL", name="ck_artifacts_last_edited_original"
         ),
@@ -610,7 +608,6 @@ class ArtifactMetricUsage(Base):
 
 
 class ArtifactVisit(Base):
-
     __tablename__ = "artifact_visits"
 
     id: Mapped[str] = mapped_column(PG_UUID(as_uuid=False), primary_key=True)
@@ -1677,6 +1674,38 @@ class ArtifactWorkingCopyRevision(Base):
     companion: Mapped[str | None] = mapped_column(Text, nullable=True)
     parts: Mapped[Any | None] = mapped_column(JSONB, nullable=True)
     html_sha256: Mapped[str] = mapped_column(Text, nullable=False)
+    ops: Mapped[Any] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    receipt: Mapped[Any] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    restored_from: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    chat_session_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    turn_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    key_sha256: Mapped[str | None] = mapped_column(Text, nullable=True)
+    request_sha256: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+
+class ArtifactWorkingCopyMdEdit(Base):
+    __tablename__ = "artifact_working_copy_md_edits"
+    __table_args__ = (
+        Index(
+            "uq_artifact_working_copy_md_edits_key",
+            "working_copy_id",
+            "key_sha256",
+            unique=True,
+            postgresql_where=text("key_sha256 IS NOT NULL"),
+        ),
+        ForeignKeyConstraint(
+            ["working_copy_id"],
+            ["artifact_working_copies.id"],
+            name="fk_artifact_working_copy_md_edits_copy",
+            ondelete="CASCADE",
+        ),
+    )
+    working_copy_id: Mapped[str] = mapped_column(String, primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer, primary_key=True)
+    before_revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    markdown_before: Mapped[str] = mapped_column(Text, nullable=False)
+    markdown: Mapped[str] = mapped_column(Text, nullable=False)
     ops: Mapped[Any] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
     receipt: Mapped[Any] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
     restored_from: Mapped[int | None] = mapped_column(Integer, nullable=True)

@@ -1229,7 +1229,7 @@ keep seeing the published version, and every change is kept as a revision. Use `
 it started from and whether a newer version exists. `agnes artifact working-copy publish <id>
 --expected-revision 3` makes it a new version and removes the copy; if someone published in the meantime it is
 refused unless you add `--overwrite`. `restore --revision 2 --expected-revision 3` brings an earlier revision
-back, and `discard` drops the copy. A working copy needs manage access to the artifact. Add `--working-copy-id`
+back, and `discard` drops the copy. A working copy needs manage access to the artifact. On a Markdown artifact the working copy is your draft in the web editor (it needs the web editor turned on): Agnes changes it one line of text at a time, you can undo each change, and publishing it, or opening it in the editor to catch up with a newer version, works as for any draft. Add `--working-copy-id`
 (the id `working-copy show --json` prints) to `publish` so a retry after a success reports the same version.
 
 ### Composed artifacts: words, numbers and look kept apart

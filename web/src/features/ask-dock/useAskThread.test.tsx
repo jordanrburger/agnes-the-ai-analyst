@@ -1,7 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
-import { boundConversation } from '../artifact-viewer/agnesPanel'
+import { boundConversation } from '../agnes-panel/panel'
 import type { OpenSocket, SocketHandlers } from '../chat/stream'
 import { useAskThread } from './useAskThread'
 
