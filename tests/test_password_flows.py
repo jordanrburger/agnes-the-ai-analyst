@@ -1173,6 +1173,7 @@ def test_every_account_password_door_refuses_a_whitespace_padded_minimum(seeded_
     }
 
     assert {door: r.status_code for door, r in responses.items()} == dict.fromkeys(responses, 400)
+    assert all("not counting spaces" in r.text for r in responses.values())
     assert not repo.get_by_id("target").get("password_hash")
     assert not repo.get_by_id("invitee").get("password_hash")
     assert not repo.get_by_id("api-invitee").get("password_hash")

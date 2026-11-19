@@ -79,8 +79,13 @@ def bootstrap(
         data = resp.json()
         from cli.config import save_token
 
-        save_token(data["access_token"], data["email"])
         typer.echo(f"Admin user created: {data['email']}")
+        try:
+            save_token(data["access_token"], data["email"])
+        except OSError as e:
+            typer.echo(f"Could not save the token locally: {e}", err=True)
+            typer.echo("The admin exists. Fix the config directory, then sign in with: agnes auth login")
+            raise typer.Exit(1)
         typer.echo("Token saved — you are now logged in as admin.")
         typer.echo("\nNext: agnes setup test-connection")
     elif resp.status_code == 403:
