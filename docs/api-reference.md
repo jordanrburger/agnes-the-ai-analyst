@@ -6483,7 +6483,10 @@ below), and never from `instance.yaml`. All five are read per call, so a
 change needs no restart. The scheduler re-derives its rows every minute, so
 the `support-sync` retry row appears, changes cadence or goes away within about
 a minute of the change (it is dropped only after two consecutive checks find it
-unconfigured, so a brief vault or database error does not unregister it).
+unconfigured, so a brief vault or database error does not unregister it). A
+send that fails transiently also queues one extra `support-sync` run for when
+its backoff ends, or for the answer's `Retry-After` if that is later, unless
+that is a whole retry interval away or more.
 
 ### Issue connector API
 
@@ -8083,6 +8086,7 @@ resolves) and an admin reads the queue with `certification_request_list`.
 - /api/admin/data-requests
 - /api/admin/data-requests/{request_id}
 - /api/admin/data-requests/{request_id}/resolve
+- /api/admin/data-requests/{request_id}/start
 
 A Can't-Answer Report is what an agent files when it cannot answer because data or a definition is
 missing: the question, what is missing and where it looked, never an answer. Missing data becomes a
@@ -8101,19 +8105,34 @@ typed `501 requires_postgres_backend`.
   `201 {outcome: "recorded", report_id, message}`, whether the report started a request or joined one,
   and never says whether anyone else asked. Asking the same question twice in one session records it
   once. More than 20 reports an hour, or 3 in one conversation, answer `429 cant_answer_rate_limited`:
-  nothing was logged.
+  nothing was logged. With the `data_request_source_hints` switch on, a missing-data report also takes
+  an optional `source_hint` `{system, location, report, quote}`: where the person said the data lives
+  (the system, the schema or table, a report or dashboard that already uses it, at most 200 characters
+  each) and `quote`, their own words that say so (at most 280), required with any of the others
+  (`400 hint_quote_required`; `400 data_only_field` on a definition report). Control characters are
+  stripped. When the filing conversation is a private one, the hint is kept without its quote. With the
+  switch off a `source_hint` is ignored.
 - `GET /api/cant-answer-reports?limit=&offset=` (the same callers) returns `{items, has_more}`: the
   reports filed for you, newest first. Each item carries your `question`, `missing`, `what`, `detail`,
-  `table_ids`, `connector`, `created_at`, `state` (`open`, `added` or `declined` for missing data,
+  `table_ids`, `connector`, `created_at`, `state` (`open`, `in_progress`, `added` or `declined` for missing data,
   `open` or `resolved` for a missing definition), `resolved_at`, and `closing_note`, the admin's note on
   a closed data request (a definition report shows its state alone). A report whose request was closed as
   a duplicate follows the request it moved to. Nothing about other reporters is returned.
 - `GET /api/admin/data-requests?state=open|closed|all&q=&limit=&offset=` (admin)
   returns `{items, has_more}`, open first, then by how many people asked; `q` keeps the requests
   whose `what` holds every word, ignoring case and accents. Each item carries `what`,
-  `state` (`open`, `added`, `duplicate`, `declined`), `people` and `reports`.
+  `state` (`open`, `in_progress`, `added`, `duplicate`, `declined`), `people` and `reports`; an
+  `in_progress` request is still open and carries `in_progress_at` and `in_progress_by`.
 - `GET /api/admin/data-requests/{request_id}` (admin) adds `request_reports`: each
-  report's reporter, surface, question, detail and tables.
+  report's reporter, surface, question, detail and tables. With `data_request_source_hints` on, each
+  report carries its `source_hint`, `source_hints` lists the distinct ones, and `can_mark_in_progress`
+  says whether the request can be started; the admins' Inbox item names where the first hint says the
+  data lives. With the switch off, a request in progress reads as `open` everywhere.
+- `POST /api/admin/data-requests/{request_id}/start` (admin) marks an open request in progress: it
+  stays open, records `in_progress_at` and `in_progress_by`, and its reporters see `in_progress` on
+  their own reports with no notification. Starting one already in progress changes nothing; `409
+  data_request_closed` when it was resolved; `409 data_request_source_hints_disabled` while the
+  `data_request_source_hints` switch is off.
 - `POST /api/admin/data-requests/{request_id}/resolve` (admin) takes
   `resolution`: `added` with optional registered `table_ids` (`422 table_not_registered`), `duplicate`
   with `duplicate_of`, another open request that its reports move to (`409 duplicate_target_not_open`),
@@ -8123,10 +8142,10 @@ typed `501 requires_postgres_backend`.
   note; a `duplicate` sends none.
 
 Audited as `cant_answer_report.file`, `data_request.list`, `data_request.read` and
-`data_request.resolve`. The CLI is `agnes report cant-answer`, `agnes report cant-answer-list` and `agnes admin data-request
-list|show|resolve`; agents file with the MCP tool `report_cant_answer`, list their person's reports with
+`data_request.resolve` and `data_request.start`. The CLI is `agnes report cant-answer`, `agnes report cant-answer-list` and `agnes admin data-request
+list|show|resolve|start`; agents file with the MCP tool `report_cant_answer`, list their person's reports with
 `cant_answer_reports_list`, and an admin works the queue with
-`data_request_list`, `data_request_get` and `data_request_resolve`.
+`data_request_list`, `data_request_get`, `data_request_resolve` and `data_request_start`.
 
 ### `/api/chat` — Chat sessions
 
@@ -8908,7 +8927,7 @@ now takes `?limit=` (default 25, max 200), returns claims newest first and a
 **Exact answers** (`graph_exact_answers`, off by default) — `POST /api/graph/aggregate`
 `{metric: "count"|"sum"|"avg"|"median"|"min"|"max", type? | edge_type?, src_type?,
 dst_type?, src_id?, dst_id?, of?: "node"|"edge"|"src"|"dst", attribute?, divided_by?,
-period?: {attribute, value}, filters?: [{attribute, on?, op: "eq"|"gt"|"gte"|"lt"|"lte",
+period?: {attribute, value}, filters?: [{attribute, on?, op: "eq"|"gt"|"gte"|"lt"|"lte"|"before"|"after"|"contains",
 value, period?}], group_by?: {attribute, on?, period?} | {node: "src"|"dst"|"far"},
 via?: {edge_type, from?: "src"|"dst", far_type?, far_id?}, row_attributes?: [≤5],
 limit≤1000, rows_after?, groups_after?, include_provisional?}` returns an exact number over what the caller
@@ -8927,7 +8946,21 @@ draft, proposed or superseded document by default) is left out and counted as
 `provisional`, a value from a Claim that isn't provisional always wins over one that is,
 and `include_provisional: true` counts them; the response then carries `provisional`,
 `provisional_included`, `provisional` on each group and `provisional: true` on each such
-row. Rows and groups
+row. With `graph_typed_values` on, an attribute the ontology declares `number` or `integer`
+is read from its typed value (separators and currency symbols stripped, the symbol or code
+kept as its unit), and `op` also takes `before`/`after` for an attribute declared `date` or
+`datetime` (strict; a date compares as a date, a datetime in UTC, and a date bound on a
+datetime covers that whole UTC day) and `contains` for one declared `list: true` (one item
+of a JSON array, case and spacing ignored; any other value, and a list over 1,000 items or with
+an item over 500 characters, is `unparsed`, and a subject whose
+readable claims give different lists is `conflicted`, not counted). An op on an
+attribute not declared for it is a `422` naming the fix. A measure in more than one unit
+returns `value: null` with `units: [{unit, counted, value}]` (no stated unit is its own
+unit), a group in more than one gets `mixed_units: true` and no value, and each row carries
+its `unit`. `POST /api/graph/search` takes the same typed filters as a filter value
+(`{"start_date": {"after": "2024-11-18"}}`, `{"standards": {"contains": "ASC 606"}}`,
+`{"revenue": {"gte": 1000}}`), and several ops in one value all apply
+(`{"start_date": {"after": "2024-01-01", "before": "2025-01-01"}}`). Rows and groups
 page with stable cursors, and every page recomputes the number. `via` follows one more
 relationship type from the first hop's `from` end (`dst` by default) and joins it the way
 `edges` with `extend_edge_type` does; the far end must pass the same node rule as the
@@ -10806,7 +10839,7 @@ route answers `200` for any signed-in caller, `401` otherwise, and is exempt
 from audit as UI support.
 
 `GET /api/page-data/settings` — `{memory, watches, personal_agent, personal_agent_href, inbox}`: which of the caller's settings areas the settings pages show.
-`GET /api/page-data/memory-review` — `{curator, metric_owner, topic_findings?, curator_tools?, curated_domain_ids?, five_tabs?, review_status?}`: the caller's memory review roles for the Improvement pages.
+`GET /api/page-data/memory-review` — `{curator, metric_owner, curated_domain_ids, topic_findings?, review_status?}`: the caller's memory review roles for the Improvement pages.
 `GET /api/page-data/artifacts` — the instance's Artifact settings (`web_editor`, `editor_assistant`, `edit_prompt`, `static_previews`, `public_links`, `default_visibility`, `host`, `origin`, `apps`, `metric_governance`).
 `GET /api/page-data/chat` — `{artifacts, web_journey_metrics, user_memory, media_upload, pin_to_home, voice}`: what the chat composer offers the caller.
 `GET /api/page-data/personal-agent` — `{agent_conversations, standing_instructions}`.
@@ -11314,9 +11347,8 @@ answered meanwhile.
 - /api/memory/domains
 - /api/memory/curated-questions
   The open knowledge questions in the domains the caller curates, read-only
-  (no conversation samples, no merge suggestions); `404 not_found` while
-  `memory_curator_tools` is off, `403 not_a_curator` without a curation
-  grant. An admin with transcript access sees every question with a domain.
+  (no conversation samples, no merge suggestions); `403 not_a_curator`
+  without a curation grant. An admin with transcript access sees every question with a domain.
 - /api/memory/domains/{slug}
   The domain's metadata and the active memory items in it that reach the
   caller (an admin sees every active item), each
@@ -11329,6 +11361,9 @@ answered meanwhile.
 - /api/memory/items/{item_id}
 - /api/memory/items/{item_id}/retire
 - /api/memory/items/{item_id}/usage
+- /api/memory/use-report
+- /api/memory/use-report/judge
+- /api/memory/use-report/judge/{job_id}
 - /api/memory/open-questions
 - /api/memory/open-questions/merge
 - /api/memory/open-questions/{question_id}
@@ -11359,8 +11394,7 @@ answered meanwhile.
 - /api/memory/proposals/{proposal_id}/cosign
   `PUT {domain_id}`: a curator of one domain of a proposal that no one
   curator may decide records that it looks right for that domain; it shows in
-  the proposal's `cosigns`, and an admin still decides. `404 not_found` while
-  `memory_curator_tools` is off; `409 curator_decides`, `409 admin_decides`,
+  the proposal's `cosigns`, and an admin still decides. `409 curator_decides`, `409 admin_decides`,
   `409 proposal_not_open`, `403 not_a_curator`.
 - /api/memory/proposals/{proposal_id}/evaluations
 - /api/memory/proposals/{proposal_id}/merge
@@ -11668,6 +11702,51 @@ unattributed. Probe conversations are never counted. A share is `null` when
 there is nothing to divide. Both are Postgres-only: the typed `501` on the
 DuckDB app-state backend.
 
+`GET /api/memory/use-report` (`days`, 1-90, default 30) says whether approved
+memory items are used when they apply, admin only, over the window's
+conversations that session analysis analysed. `404 not_found` while the
+`memory_use_report` switch is off. `items` lists every active organisation
+item, most loaded first, with `loaded` (conversations it was delivered into),
+`retrieved` (returned by a search or cited), `searched` and `cited` (chat
+only: cited means a memory claim in an answer's sources, searched means
+retrieved and never cited), `retrieved_unsplit` (analyst, where the two are
+not separable), `loaded_and_cited`, `loaded_not_cited`, `cited_without_load`,
+`token_estimate` and `context_tokens` (`token_estimate` × `loaded`),
+`success_rate_when_loaded` and `success_rate_when_cited` (`null` under 10
+conversations), and `candidate_misses` (`same_topic`, `entity_terms`,
+`either`): conversations whose user the item could reach, where it was
+neither loaded nor cited, in a Conversation Topic where it was cited
+elsewhere or whose task summary names one of its entities or title terms.
+Candidates are not confirmed. `totals` adds the conversation counts,
+`loaded_never_cited_share`, `context_tokens_loaded` and `budget_tokens` (the
+organisation share of the memory rules budget). `corpora` lists `chat` and
+`analyst` with `kind_separable`. Counts and item titles only. Without
+transcript access `transcript_derived` is false and the searched, cited and
+candidate fields are `null`. Postgres-only.
+
+`POST /api/memory/use-report/judge` (`days` 1-90, default 30; `max_usd` above 0
+and at most 50; `confirm`) prices, and with `confirm: true` starts, the memory
+use judge: one paid run that asks the session analysis model, per chat
+conversation in the window, whether each item that was loaded but not cited,
+or that the report counts as a candidate miss, applied to the task and was
+used in the final answer. Without `confirm` it answers `estimate`
+(`model`, `conversations`, `calls`, `pairs`, `estimated_usd_ceiling` with
+every first attempt priced at its upper bound, `max_usd`, `fits_cap`) and
+calls nothing. With it, it queues one job and answers 202 with `job_id`;
+`409 nothing_to_judge` when no conversation qualifies. Each call is one
+attempt on one model (a cascade or fallback model is refused), and the run
+stops before a call whose ceiling, added to the actual cost spent so far,
+would pass `max_usd`. It records its calls in the LLM ledger under
+purpose `memory_use_judge`, sends only the facet task summary, the final
+answer (capped) and the item statements, and writes nothing to memory.
+`GET /api/memory/use-report/judge/{job_id}` returns the run's state and, once
+done, `result`: calls planned, made and failed, `spent_usd` (actual cost,
+or the ceiling for `calls_priced_by_estimate`),
+`stopped`, and per item `judged_loaded`, `applied_when_loaded`,
+`used_when_loaded`, `judged_candidates`, `confirmed_misses` and `unanswered`.
+Both are super admin only, `404` while the `memory_use_judge` switch is off,
+and Postgres-only. `POST /api/jobs` refuses the `memory-use-judge` kind.
+
 `GET /api/memory/proposals` (`status`, `limit`, `action` — one of `create`,
 `update`, `retire` or `resolve_conflict`), `GET /api/memory/proposals/{proposal_id}`
 and `PATCH /api/memory/proposals/{proposal_id}` are the rebuilt memory's review
@@ -11793,8 +11872,7 @@ item answers `409 target_not_active` on a second retire (which still closes a re
 `404 item_not_found`. Every one of these routes is
 Postgres-only: the typed `501` on the DuckDB app-state backend.
 
-While the `memory_decision_effects` switch is on, decisions state their effect
-and leave a record. Every memory proposal (list and detail) carries `effects`:
+Decisions state their effect and leave a record. Every memory proposal (list and detail) carries `effects`:
 `{retires: [{id, title, active}], reason, result: {item_id, revision}, moved_to_memory, moved_to}`
 (`retires` names the items an approval retires, with `id` and `title` null for an
 item in a domain the reader cannot see; `reason` is a retire proposal's reason;
@@ -11808,8 +11886,7 @@ repeated `domain_id`; admins, or a curator of every domain asked about) answers
 `{shared_with, reaches_almost_no_one}` for a scope and domains before they are
 approved, the same `shared_with` proposals and items carry;
 `reaches_almost_no_one` is true when the scope's group cannot read the domains.
-It answers `404` while the switch is off, when `effects` and `retirement` are
-`null`. The retire `note` is kept on the item either way.
+The retire `note` is kept on the item.
 
 Source gaps found in conversations are kept apart from it as
 `target_kind=source_gap`: the improvement agent writes every proposal it draws
@@ -14070,7 +14147,11 @@ Behind the `agent_handoffs` switch (needs `autonomous_agent`); Postgres only.
 
 `POST /api/v1/agent-handoffs` — `{agent, goal, context?}` → `201 {status: handed_off, handoff_id, agent, session_id, waiting, message}` from a live run of the handing agent. The other agent works on it as a task, as the owner; its result is posted into the conversation where the work was handed off (from a channel or an unattended run: the owner's private conversation with the handing agent). From an unattended run the handing task waits for the result (`agent_handoffs.wait_hours`) and continues with it in its note. `403 handoff_owner_only`, `409 handoff_depth_exceeded|handoff_from_answer_run`, `429 handoff_limit_open|handoff_daily_limit|handoff_budget_exhausted` (`agent_handoffs.max_open`, `max_per_day`). `GET /api/v1/agent-handoffs` lists them with `status`. Audited as `agent.handoff.start`, `agent.handoff.deliver`. MCP `hand_off_to_agent`, `agent_handoffs_list`.
 
-With `agent_handoff_chains` on, the receiving agent may be any agent the caller's person may use, work handed to an agent may be handed on, and a first handoff between two agents answers `status: needs_permission` until the person allows it. `POST /api/v1/agent-handoffs/{handoff_id}/allow|deny` → `{handoff_id, state, changed}` records or refuses that one-time permission (the person only, own credential; anyone else `404 handoff_not_found`). `GET /api/v1/agent-handoff-chains?session_id=|agent_id=` lists the person's chains and `GET /api/v1/agent-handoff-chains/{chain_id}` reads one: `{chain_id, agents: [{id, name, openable}], status, stoppable, session_id, steps}`. `POST /api/v1/agent-handoff-chains/{chain_id}/stop` cancels every task in the chain. `409 handoff_loop|handoff_chain_too_long` (`agent_handoffs.max_chain`). Off: `404 agent_handoff_chains_disabled`. Audited as `agent.handoff.allow`, `agent.handoff.deny`, `agent.handoff.stop`.
+An unattended run (scheduled, webhook, API or task) hands off only between two agents the person allowed, with chains on or off: without that permission it answers `409 handoff_needs_permission` with `{handoff_id, waiting, message}`, the person is asked in a card (the agent's page shows it as "Wants to hand off to …" with Allow/Deny), and a waiting task continues once they decide.
+
+`GET /api/v1/agent-handoff-permissions?agent_id=` → `{data: [{from_agent_id, from_agent, to_agent_id, to_agent, allowed_at}], waiting: [{handoff_id, from_agent_id, from_agent, to_agent_id, to_agent, goal, origin, created_at}], candidates: [{id, name}]}` lists the pairs the person allowed and the handoffs waiting for them; with `agent_id`, `candidates` are the agents that agent may still be allowed to hand work to. `POST /api/v1/agent-handoff-permissions` `{from_agent, to_agent}` → `201` pre-allows a pair (own web session or full-surface personal token, like `/allow`) and starts the handoffs of that pair waiting for the person (`started`); `DELETE /api/v1/agent-handoff-permissions/{from_agent_id}/{to_agent_id}` takes it back (`404 handoff_permission_not_found`). A permission is the person's own and is dropped when the handing or receiving agent changes owner. Audited as `agent.handoff.permission.allow`, `agent.handoff.permission.revoke`. MCP `agent_handoff_permissions_list` (read only, a person's own connector with `agent_surface_parity`); CLI `agnes agent handoff-permission list|allow|revoke`.
+
+With `agent_handoff_chains` on, the receiving agent may be another agent of the handing agent's owner that the caller's person may use, or, from the person's own agent, an agent shared with them (a shared agent hands off only to its own owner's agents, `403 handoff_agent_not_yours`), work handed to an agent may be handed on, and a first handoff between two agents answers `status: needs_permission` until the person allows it. `POST /api/v1/agent-handoffs/{handoff_id}/allow|deny` → `{handoff_id, state, changed}` records or refuses that one-time permission (the person only, own credential; anyone else `404 handoff_not_found`). `GET /api/v1/agent-handoff-chains?session_id=|agent_id=` lists the person's chains and `GET /api/v1/agent-handoff-chains/{chain_id}` reads one: `{chain_id, agents: [{id, name, openable}], status, stoppable, session_id, steps}`. `POST /api/v1/agent-handoff-chains/{chain_id}/stop` cancels every task in the chain. `409 handoff_loop|handoff_chain_too_long` (`agent_handoffs.max_chain`). Off: `404 agent_handoff_chains_disabled`. Audited as `agent.handoff.allow`, `agent.handoff.deny`, `agent.handoff.stop`.
 
 With `agent_surface_parity` on, the chain reads, `/stop` and `/deny` also accept the person's own CLI login token, personal token or Claude connector (never an agent run, chat sandbox or agent token); `/allow` keeps needing a web session or a full-surface personal token. MCP `agent_handoff_chains_list`, `agent_handoff_chain_get`, `agent_handoff_chain_stop`, `agent_handoff_deny` (listed to a person's own connector only); CLI `agnes agent handoff chains|show|stop|allow|deny`.
 
@@ -14080,6 +14161,8 @@ With `agent_surface_parity` on, the chain reads, `/stop` and `/deny` also accept
 - /api/v1/agent-handoff-chains
 - /api/v1/agent-handoff-chains/{chain_id}
 - /api/v1/agent-handoff-chains/{chain_id}/stop
+- /api/v1/agent-handoff-permissions
+- /api/v1/agent-handoff-permissions/{from_agent_id}/{to_agent_id}
 
 ### `/api/v1/agent-schedules` — every schedule one owner has
 

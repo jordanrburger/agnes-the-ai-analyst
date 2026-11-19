@@ -186,6 +186,9 @@ CATALOG: dict[str, AuditEvent] = {
     "usage.route_compare_result": AuditEvent(
         "usage.route_compare_result", "read", "An admin read the result of an LLM route comparison run."
     ),
+    "memory.use_judge_result": AuditEvent(
+        "memory.use_judge_result", "read", "An admin read the per-item counts of a finished memory use judge run."
+    ),
     "usage.next_actions": AuditEvent(
         "usage.next_actions", "read", "An admin read the suggested-actions acceptance telemetry across users."
     ),
@@ -637,6 +640,11 @@ CATALOG: dict[str, AuditEvent] = {
         "usage.route_compare",
         "mutation",
         "An admin priced the comparison of one LLM purpose on another model, or started it as a paid run.",
+    ),
+    "memory.use_judge": AuditEvent(
+        "memory.use_judge",
+        "mutation",
+        "An admin priced the memory use judge over a window of conversations, or started it as a paid run.",
     ),
     "user_display_name_updated": AuditEvent(
         "user_display_name_updated", "mutation", "A user's display name was updated."
@@ -1255,6 +1263,16 @@ CATALOG: dict[str, AuditEvent] = {
         "agent.handoff.stop",
         "mutation",
         "A person stopped a whole chain of work agents had handed to one another.",
+    ),
+    "agent.handoff.permission.allow": AuditEvent(
+        "agent.handoff.permission.allow",
+        "mutation",
+        "A person allowed, ahead of time, one agent to hand work to another of the same owner.",
+    ),
+    "agent.handoff.permission.revoke": AuditEvent(
+        "agent.handoff.permission.revoke",
+        "mutation",
+        "A person took back their permission for one agent to hand work to another.",
     ),
     "broker_exchange_answer_write_rejected": AuditEvent(
         "broker_exchange_answer_write_rejected",
@@ -2690,6 +2708,9 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "data_request.resolve": AuditEvent(
         "data_request.resolve", "mutation", "An admin resolved a Data Request as added, a duplicate or declined."
+    ),
+    "data_request.start": AuditEvent(
+        "data_request.start", "mutation", "An admin marked a Data Request in progress: someone is bringing the data in."
     ),
     "certification_request.file": AuditEvent(
         "certification_request.file",

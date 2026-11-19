@@ -2562,6 +2562,18 @@ FIELDS: dict[str, _Field] = {
         "permissions are read per document, because that mode's timing hasn't been measured.",
         "control": "toggle",
     },
+    "graph.typed_values": {
+        "label": "Typed numbers, dates and lists in the graph",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "Numbers, dates and lists the ontology declares are also stored as typed values, so graph search and "
+        'exact answers can filter on a date range or a list item, and "$1,200" counts as 1200. Values in different '
+        "units are never added together. Off, values stay as text, exact answers refuse those filters, and search "
+        "reads them as plain values, as before. Facts stored before "
+        "this was turned on need a one-off rebuild.",
+        "control": "toggle",
+    },
     "graph.document_status": {
         "label": "Mark facts from drafts as provisional",
         "area": "knowledge",
@@ -4139,6 +4151,17 @@ FIELDS: dict[str, _Field] = {
         "on each person's next agnes update.",
         "control": "toggle",
     },
+    "features.telemetry_opt_in": {
+        "label": "Let people choose where session telemetry is sent",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "People can set session telemetry up so it sends only from folders where they turn it on (agnes "
+        "telemetry enable --mode opt-in, then agnes telemetry on), or keep a folder out with agnes telemetry off. "
+        "Members of a group that must send session telemetry cannot choose. Applied on each person's next agnes "
+        "update.",
+        "control": "toggle",
+    },
     "features.otlp_store_first": {
         "label": "Store telemetry before processing it",
         "area": "privacy",
@@ -4174,6 +4197,16 @@ FIELDS: dict[str, _Field] = {
         "help": "Lets agents report a question they could not answer because data or a definition is missing. "
         "Missing data becomes a Data Request that admins see in their Inbox and on the Data requests tab of "
         "the Improvement page.",
+        "control": "toggle",
+    },
+    "features.data_request_source_hints": {
+        "label": "Where the missing data lives, on Data Requests",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Keeps what the person said about where missing data lives (the system, the table, a report that "
+        "already uses it) on the Data Request with their own words, so the admin knows where to look, and lets "
+        "an admin mark a request in progress for the people who reported it. Needs Can't-Answer Reports.",
         "control": "toggle",
     },
     "features.quiet_telemetry": {
@@ -4735,7 +4768,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Corporate memory",
         "tier": "advanced",
         "help": "Knowledge naming an agreed metric or glossary term waits for a person, is not proposed to everyone, "
-        "and is offered to the metric's owner as a suggested change. Off by default.",
+        "and is offered to the metric's owner as a suggested change. On by default.",
         "control": "toggle",
     },
     "features.memory_keep_quoted_evidence": {
@@ -4754,7 +4787,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Corporate memory",
         "tier": "advanced",
         "help": "New knowledge from a member of a listed group reaches only that group. Only a person can widen it. "
-        "Off by default.",
+        "On by default.",
         "control": "toggle",
     },
     "features.memory_team_hint_scope": {
@@ -4785,33 +4818,6 @@ FIELDS: dict[str, _Field] = {
         "help": "For example one group per company in a group of companies. Someone in several of them waits "
         "for a person to choose; someone in none stays organization-wide, and admins are told.",
         "control": "checks",
-    },
-    "features.memory_curator_tools": {
-        "label": "Curator review tools",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "Curators get an Inbox item per domain they curate, Improvement in the main navigation, their "
-        "domains' open questions read-only, and can co-sign proposals that name two domains. On by default.",
-        "control": "toggle",
-    },
-    "features.improvement_five_tabs": {
-        "label": "Show Improvement in five tabs",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "Conflicts becomes a view of Review, and Loop health and Impact become one Health & impact "
-        "page. On by default. Off: the seven tabs.",
-        "control": "toggle",
-    },
-    "features.improvement_review_counts": {
-        "label": "Review filters and counts cover every proposal",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "The Review page filters and counts every proposal on the server, not only the loaded page, and "
-        "the Review tab, Overview, Inbox and Improvement badge show the same waiting number.",
-        "control": "toggle",
     },
     "features.memory_check_recovery": {
         "label": "Recover memory checks that wait for ever",
@@ -5043,6 +5049,16 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A person asks the chat to share an artifact with people or groups, and in their own live chat it "
         "is shared at once with an Undo. Sharing with everyone still asks. Off by default.",
+        "control": "toggle",
+    },
+    "features.settings_follow_approval_level": {
+        "label": "Agent settings changes follow the approval level",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "Changes an agent makes to its own settings and schedules from a person's chat follow how much that "
+        "person lets the agent do without asking. Deleting an agent, raising its autonomy, sharing with everyone "
+        "and removing every limit always ask. Off by default.",
         "control": "toggle",
     },
     "features.approval_levels": {
@@ -8134,13 +8150,24 @@ FIELDS: dict[str, _Field] = {
         "comparison of conversations an item reached with those it didn't.",
         "control": "toggle",
     },
-    "features.memory_decision_effects": {
-        "label": "Show what memory decisions do",
+    "corporate_memory_v2.use_judge": {
+        "label": "Memory use judge",
         "area": "knowledge",
         "group": "Corporate memory",
         "tier": "advanced",
-        "help": "The approve dialog shows who an item will reach and what it retires, edited text is approved "
-        "as Approve without checks, and retired items say who retired them and why. On by default.",
+        "help": "Let a super admin price, and then start, one paid run that asks the session analysis model whether "
+        "each loaded or possibly missed item applied to a conversation and was used in its final answer. Each run "
+        "has a USD cap and keeps only per-item counts.",
+        "control": "toggle",
+    },
+    "corporate_memory_v2.use_report": {
+        "label": "Memory use report",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Turn on GET /api/memory/use-report and agnes admin memory use-report: per approved item, the "
+        "conversations it was loaded into, searched for and cited in, the context it cost, and conversations where "
+        "it may have applied but was neither loaded nor cited.",
         "control": "toggle",
     },
     "corporate_memory_v2.check_daily_budget_usd": {
@@ -8191,7 +8218,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "characters",
         "help": "When a re-read misses a lesson, its evidence stays only if the quote is still in the conversation "
-        "and at least this long, so a short reply such as \"yes\" never keeps evidence. Between 1 and 500.",
+        'and at least this long, so a short reply such as "yes" never keeps evidence. Between 1 and 500.',
     },
     "corporate_memory_v2.stale_after_days": {
         "label": "Propose retiring unused items after",

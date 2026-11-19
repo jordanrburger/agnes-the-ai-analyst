@@ -226,9 +226,7 @@ export const BootstrapSchema = z.object({
       curator: z.boolean(),
       metric_owner: z.boolean(),
       topic_findings: z.boolean().optional(),
-      curator_tools: z.boolean().optional(),
       curated_domain_ids: z.array(z.string()).optional(),
-      five_tabs: z.boolean().optional(),
       review_status: z.boolean().optional(),
       team_hint: z.boolean().optional(),
       data_requests: z.boolean().optional(),
@@ -246,7 +244,6 @@ export const BootstrapSchema = z.object({
   news: z.boolean().optional(),
   graph: z.boolean().optional(),
   quiet_telemetry: z.boolean().optional(),
-  review_counts: z.boolean().optional(),
   telemetry_health: z.boolean().optional(),
   issue_triage: z.boolean().optional(),
   error: PageErrorSchema.optional(),
@@ -294,6 +291,7 @@ export const BootstrapSchema = z.object({
   chat_quick_choices: z.boolean().optional(),
   chat_approval_ask_again: z.boolean().optional(),
   chat_question_offers: z.boolean().optional(),
+  chat_message_max_chars: z.number().int().positive().optional(),
   voice: z.object({ available: z.boolean(), ready: z.boolean() }).optional(),
   user_memory: z
     .object({

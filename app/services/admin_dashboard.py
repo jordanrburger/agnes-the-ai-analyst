@@ -140,9 +140,6 @@ def resolve_waiting_decisions() -> list[ResolvedSignal]:
     return out
 
 
-REVIEWED_IN_REVIEW = frozenset({"semantic_findings"})
-
-
 @dataclass(frozen=True)
 class NavSignal:
     path: str
@@ -154,15 +151,12 @@ def nav_signals(resolved: list[ResolvedSignal]) -> list[NavSignal]:
     from urllib.parse import urlsplit
 
     from app.services.admin_queue_notify import waiting_phrase
-    from app.services.improvement_waiting import one_count_on, review_waiting
+    from app.services.improvement_waiting import review_waiting
 
-    one_count = one_count_on()
-    waiting = review_waiting() if one_count else None
+    waiting = review_waiting()
     out = []
     for item in resolved:
         if item.signal is None or item.failed or item.severity != "action":
-            continue
-        if one_count and item.key in REVIEWED_IN_REVIEW:
             continue
         if waiting is not None and item.key == "memory_review":
             phrase = waiting.phrase()
