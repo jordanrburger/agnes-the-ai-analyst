@@ -6,7 +6,7 @@ import pytest
 import sqlalchemy as sa
 
 from src.workflows.engine.deterministic import Scripted
-from src.workflows.engine.executors import StepFailed
+from src.workflows.engine.executors import SendResult, StepFailed
 from src.workflows.engine.rerun import start_rerun
 from src.workflows.engine.runs import RunRefused
 from tests.db_pg.test_workflows_engine_pg import _artifacts_env, _claim_authority_is_not_under_test, _drive, _root
@@ -34,6 +34,40 @@ do:
         draft: {agent: $bindings.reviewer, task: "draft", output_schema: {ok: bool}}
   - publish: {agent: $bindings.reviewer, task: "publish", output_schema: {ok: bool}}
 """
+
+
+EMAILED = """
+workflow: rerun-email
+goal: "Read the replies to a note a failed run sent"
+trigger: {manual: true}
+bindings:
+  reviewer: {agent: reviewer}
+  partner: {email: "p@example.com"}
+  sender_person: {person: "wf-owner@example.com"}
+do:
+  - note:
+      action: email.send
+      input: {to: [$bindings.partner], subject: "Hello", body: "Hi there"}
+      approval: person($bindings.sender_person)
+  - publish: {agent: $bindings.reviewer, task: "publish", output_schema: {ok: bool}}
+"""
+
+MESSAGE_ID = "<wf-" + "a" * 32 + "@agnes.invalid>"
+SEND_RECORD = {
+    "message_id": MESSAGE_ID,
+    "reply_address": "agnes-replies+abcdefghijklmnopqrst@agnes.invalid",
+    "mailbox": "bot@imap.agnes.invalid",
+    "recipients": ["p@example.com"],
+    "send_started_at": "2026-11-19T12:00:00+00:00",
+}
+
+
+class RecordedSend(Scripted):
+    def send(self, ctx, plan, attempt):
+        from src.workflows.actions import email
+
+        email.persist_send_record(ctx, SEND_RECORD)
+        return super().send(ctx, plan, attempt)
 
 
 def _rerun(source: str, by: str = OWNER) -> dict:
@@ -68,6 +102,94 @@ def test_a_rerun_takes_over_the_finished_branch_and_runs_the_failed_step_once(sv
     assert _refusal(source).code == "already_rerun"
     assert _refusal(source).run_id == rerun["id"]
     assert _refusal(rerun["id"]).code == "not_failed"
+
+
+@pytest.mark.parametrize(("outcome", "sent_again"), [("accepted", []), ("not_sent", ["tell"])])
+def test_a_rerun_takes_over_a_send_settled_as_sent_after_the_run_failed(svc, outcome, sent_again):
+    from src.repositories import workflow_engine_repo
+    from src.workflows import reconcile
+
+    _, activation = _save(svc, FORKED)
+    source = _root(activation)
+    first = Scripted(
+        sends={"tell": [SendResult("unknown", output={"ts": "1.2"}, provider_ref="slack-1", error="timeout")]},
+        steps={"draft": [StepFailed("model down")]},
+    )
+    assert _drive(source, first).state == "failed"
+    assert _refusal(source).code == "source_in_flight"
+    (unknown,) = workflow_engine_repo().invocations_for_root(source)
+    reconcile.reconcile_invocation(
+        user_id=OWNER, run_id=source, invocation_id=unknown["id"], outcome=outcome, note=None
+    )
+
+    rerun = _rerun(source)
+    second = Scripted(outputs={"draft": {"ok": True}, "publish": {"ok": True}})
+    assert _drive(rerun["id"], second).state == "succeeded"
+    assert [name for name, _ in second.delivered] == sent_again
+    assert ({step["step_path"] for step in rerun["takes_over"]} == {"tell"}) is (outcome == "accepted")
+    if outcome == "accepted":
+        tell = _steps(rerun["id"])["tell"]
+        assert (tell["state"], tell["output"]) == ("succeeded", {"ts": "1.2", "ref": "slack-1"})
+        assert tell["decision"]["taken_over"] is True
+
+
+def test_the_replies_to_an_email_a_rerun_took_over_stay_readable(svc):
+    from src.repositories import workflow_engine_repo
+    from src.workflows.actions import email
+
+    _, activation = _save(svc, EMAILED)
+    source = _root(activation)
+    sent = {"ref": MESSAGE_ID, "message_id": MESSAGE_ID, "recipients": ["p@example.com"]}
+    first = RecordedSend(outputs={"note": sent}, steps={"publish": [StepFailed("model down")]})
+    assert _drive(source, first).state == "failed"
+
+    rerun = _rerun(source)
+    second = Scripted(outputs={"publish": {"ok": True}})
+    assert _drive(rerun["id"], second).state == "succeeded"
+    assert second.delivered == []
+    note = _steps(rerun["id"])["note"]
+    assert note["decision"]["taken_over"] is True
+    record = email.resolve_send(
+        workflow_engine_repo().steps_for_root(rerun["id"]),
+        run_id=rerun["id"],
+        branch="",
+        iteration=0,
+        step_name="note",
+        rendered=note["output"],
+        mode="live",
+    )
+    assert (record.message_id, record.reply_address) == (MESSAGE_ID, SEND_RECORD["reply_address"])
+
+
+def test_retention_keeps_the_first_run_of_a_rerun_chain_while_a_later_rerun_exists(svc, pg_engine, monkeypatch):
+    from src.repositories import workflow_retention_pg, workflow_retention_repo, workflow_runs_repo
+
+    _, activation = _save(svc, FORKED)
+    first = _root(activation)
+    assert _drive(first, Scripted(steps={"draft": [StepFailed("model down")]})).state == "failed"
+    second = _rerun(first)["id"]
+    assert _drive(second, Scripted(steps={"draft": [StepFailed("still down")]})).state == "failed"
+    third = _rerun(second)["id"]
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE workflow_runs SET finished_at = now() - interval '40 days' "
+                "WHERE root_run_id = ANY(CAST(:ids AS VARCHAR[]))"
+            ),
+            {"ids": [first, second]},
+        )
+        conn.execute(sa.text("UPDATE workflow_watch_items SET handled_at = now()"))
+    monkeypatch.setattr(workflow_retention_pg, "KEEP_NEWEST_PER_WORKFLOW", 1)
+    pruned = workflow_retention_repo().prune_finished_runs(
+        all_before=datetime.now(UTC) - timedelta(days=30),
+        instance_before=None,
+        instance_owner_id=None,
+        audit_before=None,
+    )
+    assert pruned == 0
+    runs = workflow_runs_repo()
+    assert runs.get(first) is not None
+    assert (runs.get(second)["rerun_of_run_id"], runs.get(third)["rerun_of_run_id"]) == (first, second)
 
 
 def test_a_rerun_waits_for_what_is_in_flight_and_tells_the_owner_about_a_deputy(svc, pg_engine):

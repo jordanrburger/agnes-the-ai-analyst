@@ -107,6 +107,36 @@ class RunBudget:
 
 
 RERUN_CHAIN_LIMIT = 100
+UNKNOWN_SEND_KEYS = ("receipt_id", "unknown_output")
+
+
+def _settled_output(step: dict[str, Any], receipt: dict[str, Any]) -> dict[str, Any]:
+    decision = step["decision"] or {}
+    output = dict(decision.get("unknown_output") or {}) if decision.get("receipt_id") == receipt["id"] else {}
+    if receipt.get("provider_ref"):
+        output.setdefault("ref", receipt["provider_ref"])
+    return output
+
+
+def rerun_source_steps(
+    source_run_id: str, steps: list[dict[str, Any]], invocations: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    accepted = {
+        invocation["step_run_id"]: invocation["receipts"][-1]
+        for invocation in invocations
+        if invocation["state"] == "succeeded"
+        and invocation["receipts"]
+        and invocation["receipts"][-1]["state"] == "reconciled_accepted"
+    }
+    result: list[dict[str, Any]] = []
+    for step in steps:
+        if step["run_id"] != source_run_id:
+            continue
+        receipt = accepted.get(step["id"])
+        if step["state"] == "failed" and receipt is not None:
+            step = step | {"state": "succeeded", "output": _settled_output(step, receipt)}
+        result.append(step)
+    return result
 
 
 def parse_start_step(trigger_key: str | None) -> str | None:
@@ -333,11 +363,11 @@ class Coordinator:
         source = self.rerun_source(run)
         if source is None:
             return {}
-        return {
-            step["invocation_key"]: step
-            for step in self.engine.steps_for_root(source["root_run_id"])
-            if step["run_id"] == source["id"]
-        }
+        root_id = source["root_run_id"]
+        steps = rerun_source_steps(
+            source["id"], self.engine.steps_for_root(root_id), self.engine.invocations_for_root(root_id)
+        )
+        return {step["invocation_key"]: step for step in steps}
 
     def rerun_origin(self, run: dict[str, Any]) -> dict[str, Any] | None:
         origin = self.rerun_source(run)
@@ -678,13 +708,15 @@ class Coordinator:
         self.cleanup(root_run_id)
         any_unconfirmed = False
         for step in self.engine.open_step_runs(root_run_id):
-            unconfirmed = bool((step.get("decision") or {}).get("stop_unconfirmed"))
+            decision = step.get("decision") or {}
+            unconfirmed = bool(decision.get("stop_unconfirmed"))
             any_unconfirmed = any_unconfirmed or unconfirmed
             self.engine.finish_step(
                 root_run_id,
                 step["id"],
                 "failed",
-                {"cancelled": True, "error": f"the run {reason}"}
+                {key: decision[key] for key in UNKNOWN_SEND_KEYS if key in decision}
+                | {"cancelled": True, "error": f"the run {reason}"}
                 | ({"stop_unconfirmed": True, "error_code": STOP_UNCONFIRMED} if unconfirmed else {}),
                 None,
                 fence=self.fence,
