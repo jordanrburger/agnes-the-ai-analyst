@@ -25,8 +25,10 @@ export const Route = createFileRoute('/documentation/')({
 
 const rowKey = (page: DocumentationEntry) => page.slug
 
-function resultsTitle(count: number, term: string): string {
-  return `${pluralize(count, 'result')} for “${term}”`
+function resultsTitle(count: number | undefined, term: string): string {
+  return count === undefined
+    ? `Results for “${term}”`
+    : `${pluralize(count, 'result')} for “${term}”`
 }
 
 function openPage(page: DocumentationEntry) {
@@ -36,8 +38,7 @@ function openPage(page: DocumentationEntry) {
 function NothingMatchedActions({ brandShort }: { brandShort: string }) {
   return (
     <>
-      <AppLink href="/documentation">Browse every page</AppLink> or ask {brandShort} in{' '}
-      <AppLink href="/chat">chat</AppLink>; it reads these same pages.
+      Or ask {brandShort} in <AppLink href="/chat">chat</AppLink>; it reads these same pages.
     </>
   )
 }
@@ -80,7 +81,7 @@ function DocumentationRoute() {
       }}
       sections={
         <IndexSection
-          title={submitted ? resultsTitle(query.data?.length ?? 0, submitted) : 'Documentation'}
+          title={submitted ? resultsTitle(query.data?.length, submitted) : 'Documentation'}
           query={query}
           search={{
             label: 'Search the documentation',

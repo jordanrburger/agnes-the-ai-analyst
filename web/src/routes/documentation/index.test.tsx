@@ -122,10 +122,7 @@ describe('DocumentationRoute', () => {
     await screen.findByText('Quickstart')
     await userEvent.type(screen.getByLabelText('Search the documentation'), 'zzz')
     await screen.findByText(/Nothing matched/)
-    expect(screen.getByRole('link', { name: 'Browse every page' })).toHaveAttribute(
-      'href',
-      '/documentation',
-    )
+    expect(screen.getByRole('button', { name: 'Clear search and filters' })).toBeInTheDocument()
     expect(screen.getByText(/ask Acme in/)).toBeInTheDocument()
   })
 
