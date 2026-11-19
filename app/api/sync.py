@@ -1389,7 +1389,11 @@ _leave(compute_exit_code(result, len(configs)))
     except SyncCancelled:
         _terminate_process_group(proc)
         _discard_cancelled_extraction(env)
-        print("[SYNC] Extractor stopped (job cancelled or lease lost) — process group killed", file=_sys.stderr, flush=True)
+        print(
+            "[SYNC] Extractor stopped (job cancelled or lease lost) — process group termination requested",
+            file=_sys.stderr,
+            flush=True,
+        )
         raise
     except subprocess.TimeoutExpired:
         _terminate_process_group(proc)
