@@ -5,6 +5,7 @@ import { AppLink, DialogShell, Timestamp } from '../../patterns'
 import { pluralize } from '../../patterns/pluralize'
 import { toast } from '../../patterns/toast'
 import { firstName, personName, type OrphanAgent, type OrphanCandidate } from '../people/model'
+import { QuickFilterRows } from '../people/QuickFilter'
 import { orphansKey, transferFailure, type AdminDirectoryApi } from './api'
 
 export const TRANSFER_SENTENCE =
@@ -20,6 +21,17 @@ export function candidateLabel(candidate: OrphanCandidate): string {
 }
 
 type Outcome = { ok: true; owner: string } | { ok: false; message: string }
+
+const AGENTS = { one: 'agent', other: 'agents' }
+
+function rowText(row: OrphanAgent): string[] {
+  return [
+    row.agent.name,
+    personName(row.owner),
+    row.owner.email,
+    ...row.candidates.map((candidate) => personName(candidate.person)),
+  ]
+}
 
 function candidateItems(row: OrphanAgent) {
   return row.candidates.flatMap((candidate) =>
@@ -104,56 +116,65 @@ export function TransferDialog({ client, open, rows, onClose }: TransferDialogPr
         </>
       }
     >
-      {shown.map((row) => {
-        const id = `adm-dir-transfer-${row.agent.id}`
-        const outcome = outcomes[row.agent.id]
-        const items = candidateItems(row)
-        const owner = (
-          <>
-            {`${firstName(row.owner)}’s, deactivated `}
-            <Timestamp value={row.owner_deactivated_at} />
-          </>
-        )
-        if (outcome?.ok)
-          return (
-            <FormGroup key={row.agent.id}>
-              <Label>{row.agent.name}</Label>
-              <FormGroup.Help>{`Transferred to ${outcome.owner}.`}</FormGroup.Help>
-            </FormGroup>
-          )
-        return (
-          <FormGroup key={row.agent.id} state={outcome ? 'error' : 'default'}>
-            <Label htmlFor={items.length > 0 ? id : undefined}>{row.agent.name}</Label>
-            <FormGroup.Help>{owner}</FormGroup.Help>
-            {items.length > 0 ? (
-              <Select
-                id={id}
-                items={items}
-                value={choices[row.agent.id] ?? items[0]!.value}
-                disabled={run.isPending}
-                onValueChange={(value) =>
-                  value && setChoices((current) => ({ ...current, [row.agent.id]: value }))
-                }
-              />
-            ) : (
-              <FormGroup.Help>
-                No backup or owner’s manager with an active account.{' '}
-                <AppLink href={`/admin/agents#agent-${row.agent.id}`}>
-                  Pick an owner on Admin → Agents
-                </AppLink>
-              </FormGroup.Help>
-            )}
-            {outcome && !outcome.ok && (
-              <FormGroup.Error role="alert">
-                {`${row.agent.name} was not transferred: ${outcome.message} `}
-                <AppLink href={`/admin/agents#agent-${row.agent.id}`}>
-                  Pick an owner on Admin → Agents
-                </AppLink>
-              </FormGroup.Error>
-            )}
-          </FormGroup>
-        )
-      })}
+      <QuickFilterRows
+        rows={shown}
+        noun={AGENTS}
+        searchText={rowText}
+        nothingFound="No agent matches your search. The choices you made stay as they are."
+      >
+        {(visible) =>
+          visible.map((row) => {
+            const id = `adm-dir-transfer-${row.agent.id}`
+            const outcome = outcomes[row.agent.id]
+            const items = candidateItems(row)
+            const owner = (
+              <>
+                {`${firstName(row.owner)}’s, deactivated `}
+                <Timestamp value={row.owner_deactivated_at} />
+              </>
+            )
+            if (outcome?.ok)
+              return (
+                <FormGroup key={row.agent.id}>
+                  <Label>{row.agent.name}</Label>
+                  <FormGroup.Help>{`Transferred to ${outcome.owner}.`}</FormGroup.Help>
+                </FormGroup>
+              )
+            return (
+              <FormGroup key={row.agent.id} state={outcome ? 'error' : 'default'}>
+                <Label htmlFor={items.length > 0 ? id : undefined}>{row.agent.name}</Label>
+                <FormGroup.Help>{owner}</FormGroup.Help>
+                {items.length > 0 ? (
+                  <Select
+                    id={id}
+                    items={items}
+                    value={choices[row.agent.id] ?? items[0]!.value}
+                    disabled={run.isPending}
+                    onValueChange={(value) =>
+                      value && setChoices((current) => ({ ...current, [row.agent.id]: value }))
+                    }
+                  />
+                ) : (
+                  <FormGroup.Help>
+                    No backup or owner’s manager with an active account.{' '}
+                    <AppLink href={`/admin/agents#agent-${row.agent.id}`}>
+                      Pick an owner on Admin → Agents
+                    </AppLink>
+                  </FormGroup.Help>
+                )}
+                {outcome && !outcome.ok && (
+                  <FormGroup.Error role="alert">
+                    {`${row.agent.name} was not transferred: ${outcome.message} `}
+                    <AppLink href={`/admin/agents#agent-${row.agent.id}`}>
+                      Pick an owner on Admin → Agents
+                    </AppLink>
+                  </FormGroup.Error>
+                )}
+              </FormGroup>
+            )
+          })
+        }
+      </QuickFilterRows>
     </DialogShell>
   )
 }

@@ -32,8 +32,30 @@ function holderPath(holder: CapabilityHolderQuery): string {
   return `/api/directory/capabilities?${params.toString()}`
 }
 
+export const MINE_PAGE = 200
+export const MINE_BOUND = 2000
+
+function minePagePath(cursor: string | null): string {
+  const params = new URLSearchParams({ limit: String(MINE_PAGE) })
+  if (cursor) params.set('cursor', cursor)
+  return `${MINE_PATH}?${params.toString()}`
+}
+
+async function mineAll(bound = MINE_BOUND): Promise<CapabilityList> {
+  const data: CapabilityOut[] = []
+  let total = 0
+  let cursor: string | null = null
+  do {
+    const page: CapabilityList = await call('GET', minePagePath(cursor))
+    data.push(...page.data)
+    total = Math.max(total, page.total)
+    cursor = page.has_more ? page.next_cursor : null
+  } while (cursor && data.length < bound)
+  return { data, has_more: cursor !== null, next_cursor: cursor, total }
+}
+
 export const capabilitiesApi = {
-  mine: (): Promise<CapabilityList> => call('GET', MINE_PATH),
+  mine: (): Promise<CapabilityList> => mineAll(),
   ofHolder: (holder: CapabilityHolderQuery): Promise<CapabilityList> =>
     call('GET', holderPath(holder)),
   declare: (body: CapabilityIn): Promise<CapabilityOut> => call('POST', MINE_PATH, body),
