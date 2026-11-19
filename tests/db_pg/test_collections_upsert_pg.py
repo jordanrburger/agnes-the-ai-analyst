@@ -874,19 +874,22 @@ def test_purging_a_collection_removes_its_text_blobs_and_graph_facts(pg_repos_fa
     assert _node_exists(pg_engine_at_head, kept_fact)
 
 
-def test_a_sharepoint_only_purge_leaves_the_files_somebody_uploaded_by_hand(pg_repos_facts):
+def test_a_sharepoint_only_purge_leaves_the_files_somebody_uploaded_by_hand(pg_repos_facts, monkeypatch):
+    from connectors.sharepoint import site_registration
     from connectors.sharepoint.site_registration import purge_collection_files
 
+    monkeypatch.setattr(site_registration, "_PURGE_BATCH", 2)
+    manual = [
+        _add_synced_or_manual_file(pg_repos_facts, CORPUS_ID, f"manual{i}", origin="non_sharepoint") for i in range(3)
+    ]
     synced, synced_blob = _add_synced_or_manual_file(pg_repos_facts, CORPUS_ID, "synced")
-    manual, manual_blob = _add_synced_or_manual_file(pg_repos_facts, CORPUS_ID, "manual", origin="non_sharepoint")
 
     assert purge_collection_files(CORPUS_ID, trigger="test", sharepoint_only=True) == 1
 
     files = pg_repos_facts.corpus_files_repo()
     assert files.get(synced) is None
     assert not Path(synced_blob).exists()
-    assert files.get(manual) is not None
-    assert Path(manual_blob).exists()
+    assert all(files.get(file_id) is not None and Path(blob).exists() for file_id, blob in manual)
 
 
 def test_removing_a_connection_retires_a_synced_collection_and_keeps_one_with_a_hand_uploaded_file(
