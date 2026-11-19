@@ -4413,9 +4413,7 @@ def test_fixed_provider_model_runs_on_its_named_provider_with_its_own_key(
     monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "llm.internal:8000")
     monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
     _reset_ephemeral_key_for_tests()
-    settings["features"].update(
-        copilot_model_providers=True, llm_model_routing_enabled=True, inprocess_llm_runtime_enabled=True
-    )
+    settings["features"].update(llm_model_routing_enabled=True, inprocess_llm_runtime_enabled=True)
     messages = [{"role": "user", "content": "ping"}]
     completions = "/api/broker/openai/chat/completions"
     responses = "/api/broker/openai/responses"
@@ -4522,7 +4520,7 @@ def test_fixed_provider_model_runs_on_its_named_provider_with_its_own_key(
                     headers=headers,
                 )
                 assert (claude.status_code, claude.json()["detail"]["code"]) == (403, "model_not_allowed")
-                settings["features"]["copilot_model_providers"] = False
+                settings["features"]["llm_model_routing_enabled"] = False
                 switched_off = await client.post(path, json=body, headers=headers)
                 assert (switched_off.status_code, switched_off.json()["detail"]["code"]) == (
                     503,
@@ -4573,7 +4571,7 @@ def test_named_provider_tiers_pick_each_calls_model_on_the_provider_path(routing
     monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "llm.internal:8000")
     monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
     _reset_ephemeral_key_for_tests()
-    settings["features"].update(copilot_model_providers=True, llm_model_routing_enabled=True)
+    settings["features"].update(llm_model_routing_enabled=True)
     settings["ai"] = {
         "providers": {
             "local": {
@@ -4678,8 +4676,6 @@ def test_a_person_holds_a_conversation_to_a_model_the_admin_allowed(fixed_app, m
                     copilot_runner_policy, "route-agent", surface="web", session_id=session.id
                 )
 
-            assert await choose("claude-opus-5-5") == (409, "model_choice_unavailable")
-            settings["features"]["copilot_model_choice"] = True
             offered = await client.get("/api/chat/models", headers=owner)
             assert offered.json() == {"models": ["claude-opus-5-5"], "cache_seconds": 300}
             assert await choose("not-served") == (422, "model_not_allowed")
@@ -4697,9 +4693,8 @@ def test_a_person_holds_a_conversation_to_a_model_the_admin_allowed(fixed_app, m
             assert await choose("claude-opus-5-5") == (409, "model_choice_locked")
             assert (await frame())["model"] == "claude-sonnet-5-5"
             agents_repo().update("route-agent", model=None)
-            settings["features"]["copilot_model_choice"] = False
-            assert (await frame()).get("copilot_routing") == {"max_changes": 8}
             assert await choose(None) == (200, None)
+            assert (await frame()).get("copilot_routing") == {"max_changes": 8}
 
     asyncio.run(run())
 

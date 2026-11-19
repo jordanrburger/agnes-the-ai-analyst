@@ -311,8 +311,8 @@ def _warn_llm_dispatcher_deprecated() -> None:
     logging.getLogger("app.main").warning(
         "LLM_DISPATCHER_URL is deprecated and will be removed in a later release. Chat reaches an endpoint you own "
         "through chat.llm.provider: gateway instead: chat.llm.gateway.base_url in instance.yaml with its host on "
-        "AGNES_LLM_BASE_URL_HOST_ALLOWLIST, the key through `agnes admin ai-key set --chat-gateway`, and the "
-        "chat_llm_gateway switch on (docs/llm-routing.md, Chat through an LLM gateway)."
+        "AGNES_LLM_BASE_URL_HOST_ALLOWLIST and the key through `agnes admin ai-key set --chat-gateway` "
+        "(docs/llm-routing.md, Chat through an LLM gateway)."
     )
 
 

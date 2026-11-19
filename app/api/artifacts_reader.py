@@ -5438,9 +5438,6 @@ def data_manifest(ctx: DataContext = _DATA_READ, live=_LIVE) -> Response:
             entry["auto_refresh_due"] = False
     manifest["held"] = hold
     manifest["numbers"] = verifiable_numbers_capability(ctx.artifact, signed_in=ctx.user is not None)
-    from src.artifacts import reader_params
-
-    manifest["reader_parameters"] = reader_params.enabled()
     return _data_json(manifest)
 
 

@@ -875,9 +875,8 @@ pinned to another model also needs this model listed in
 Chat can also run through an LLM gateway your organization runs, such as a
 LiteLLM proxy, so nothing goes to the AI company directly. Whoever runs the
 server first allows the gateway's address. Then, under **Chat → Advanced
-settings** in [Instance settings](/admin/server-config), turn on **Chat through
-your LLM gateway**, pick **Your LLM gateway** under **Where chat's model calls
-go**, enter the **LLM gateway address** and save (`agnes admin config apply`
+settings** in [Instance settings](/admin/server-config), pick **Your LLM
+gateway** under **Where chat's model calls go**, enter the **LLM gateway address** and save (`agnes admin config apply`
 sets the same `chat.llm.provider` and `chat.llm.gateway.base_url`). A gateway
 your instance does not use yet receives
 customer data, so {{ brand }} asks you to confirm it as a new subprocessor
@@ -887,10 +886,8 @@ gateway is saved, or with `agnes admin ai-key set --chat-gateway`; the key is
 never shown again. Chat moves to the gateway from its next message, so add
 the key first; from then on chats, their titles and **Test chat** go there,
 with the gateway's own key. The card reads **Uses your LLM gateway** once
-the switch, the address and the key are in place, and says what to do for each
-one that is missing. The gateway must answer to the Claude model names chat
-uses. With the switch off, chat on a gateway stops working rather than going to
-the AI company.
+the address and the key are in place, and says what to do for each one that is
+missing. The gateway must answer to the Claude model names chat uses.
 
 If your gateway also serves the other AI calls, add it once as a named provider
 instead (**Other compatible service**) and turn on **Also speaks the Anthropic
@@ -986,8 +983,7 @@ Under the list, the area says which model does what:
 On the Copilot engine the rest of chat's model settings are in the **Chat
 models** group under **Advanced settings**: the model for agent runs, the
 three models **Automatic** picks from (for simple messages, harder work and
-the hardest work), the reasoning efforts, **Model choice in chat** with
-**Models people can choose**, and **Chat on models from other providers**.
+the hardest work), the reasoning efforts and **Models people can choose**.
 They moved there from **Server & operations**. Every picker offers only the models chat can run
 now. A model that needs a switch that is off shows greyed out with the switch
 to turn on, and a saved model that no provider serves any more stays shown as
@@ -995,8 +991,8 @@ the current value until you pick another. The area's summary at the top names
 what {{ brand }}'s own work runs on and what chat runs on.
 
 Chat does not need a Claude provider on the Copilot engine. Connect an OpenAI
-or OpenAI-compatible provider as a named provider, turn on **Chat on models
-from other providers**, and pick its models for **Model for chat** and
+or OpenAI-compatible provider as a named provider, turn on **Route AI calls by
+task**, and pick its models for **Model for chat** and
 **Model for agent runs** (or leave either on **Automatic** and pick its models
 for the three models **Automatic** picks from). Chat then starts without an
 Anthropic key, and the **Chat key** card says no key is needed. While chat has
@@ -1067,7 +1063,7 @@ ignored:
   removed. A named provider your instance does not use yet receives customer
   data, so {{ brand }} asks you to confirm it as a new subprocessor before it
   saves. A gateway's address must also be allowed by whoever runs the server;
-  until it is, the save is refused. When **Chat on models from other providers** is on,
+  until it is, the save is refused. With **Route AI calls by task** on,
   an agent on the Copilot chat engine can also run on a model from an OpenAI
   or OpenAI-compatible named provider, or on a model that is not Claude from a
   Google Cloud (Vertex) one, which needs no key: set that model as the agent's

@@ -166,8 +166,8 @@ Checked when you publish and again at every refresh:
 
 ### Let readers pick a date range (reader parameters)
 
-When the `artifact_reader_parameters` switch is on, a SQL query can declare
-typed `parameters` and use them as `$name` placeholders, so a reader picks
+A SQL query can declare typed `parameters` and use them as `$name`
+placeholders, so a reader picks
 the period instead of you precomputing every day. This is how a report with
 a custom From/To range (most Tableau dashboards) stays an artifact:
 
