@@ -572,6 +572,8 @@ apiWeb -> cliSharedContracts "Client capability table" "in-process"
 apiWeb -> appState "Page data" "SQL"
 apiWeb -> apiMarketplaceApi "Store page visibility gate, covers and owner display" "in-process"
 apiWeb -> apiArtifactsService "Artifact list, detail and content-system pages" "in-process"
+apiWeb -> coordination "Readable-link slowdown buckets" "in-process or Redis"
+apiWeb -> apiArtifactsReader "Link-preview tags and the anonymous-read rule for a readable link" "in-process"
 apiWeb -> cdnjs "/admin/prompts links the CodeMirror editor the browser loads" "HTTPS"
 
 apiChatClient -> gwChatApi "Chat WebSocket with last_seq; chat REST; per-user status stream" "WebSocket, HTTPS"

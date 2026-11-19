@@ -1,7 +1,7 @@
 """Import plans and their history: plan, apply, refuse and revert per source.
 
-Revision ID: 0606_directory_imports
-Revises: 0605_directory_source_rows
+Revision ID: 0607_directory_imports
+Revises: 0606_directory_source_rows
 """
 
 from __future__ import annotations
@@ -10,8 +10,8 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "0606_directory_imports"
-down_revision: str | None = "0605_directory_source_rows"
+revision: str = "0607_directory_imports"
+down_revision: str | None = "0606_directory_source_rows"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

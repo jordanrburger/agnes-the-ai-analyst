@@ -526,6 +526,18 @@ _Avoid_: Publication, page, report (as the name of the thing); artifact (for an 
 The second host an instance serves Artifacts from (`artifacts.<domain>`), where every reader link opens. It has its own sign-in and its own, stricter security rules, and none of the app's navigation; the app's own pages live on the main host.
 _Avoid_: Hub, artifacts domain, share host
 
+**Reader link**:
+An Artifact's address on the reader host, carrying its share id, which is the key of a public link. Rotating the link replaces it.
+_Avoid_: Share link, public URL
+
+**Readable link**:
+An Artifact's short address on the main host, made of its Link words and offered next to the reader link once the Artifact has a published version. It leads a person who can open the Artifact to the Artifact viewer and everyone else to the reader link, and carries nothing from the title.
+_Avoid_: Slug, pretty URL, short link, vanity link
+
+**Link words**:
+The four random English words of a readable link. They are the Artifact's key, unrelated to its content; rotating the link issues new ones, and words once issued never name another Artifact.
+_Avoid_: Code, slug, name
+
 **Visit**:
 One load of an Artifact's document or Page by any reader, recorded with its time, scroll and UTM label while Access analytics is on. A reload or another Page is another Visit. A signed-in reader's Visit names them to the owner and managers; a public-link reader's Visit is Anonymous, and no webhook delivery names anyone. It is not an open, which is the separate per-reader record behind Access analytics and the Open count.
 _Avoid_: Session, pageview, read (for this record)

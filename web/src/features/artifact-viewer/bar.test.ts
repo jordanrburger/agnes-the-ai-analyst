@@ -170,6 +170,38 @@ describe('reader menu parity', () => {
   })
 })
 
+describe('copying the artifact link', () => {
+  const readable = {
+    ...artifact,
+    title: 'Q2 report',
+    share_url: 'https://agnes.example.com/a/brisk-otter-lunar-plaza',
+  } as ArtifactView
+
+  it('copies the readable link with the title, and only the address on request', () => {
+    const menu = handlers({ shownUrl: `${artifact.url}/` })
+    const items = viewerMenu(readable, { level: 'read' } as never, menu)
+    items.find((i) => i.label === 'Copy link')?.onSelect?.()
+    expect(menu.copy).toHaveBeenCalledWith(readable.share_url, 'Link', 'Q2 report')
+    items.find((i) => i.label === 'Copy address only')?.onSelect?.()
+    expect(menu.copy).toHaveBeenLastCalledWith(readable.share_url, 'Address')
+  })
+
+  it('keeps the reader link of a Page or version, without a title', () => {
+    const shown = `${artifact.url}/v/2`
+    const menu = handlers({ shownUrl: shown })
+    const items = viewerMenu(readable, { level: 'read' } as never, menu)
+    items.find((i) => i.label === 'Copy link')?.onSelect?.()
+    expect(menu.copy).toHaveBeenCalledWith(shown, 'Link')
+  })
+
+  it('falls back to the reader link before the first published version', () => {
+    const menu = handlers()
+    const items = viewerMenu({ ...artifact, title: 'Draft' } as ArtifactView, null, menu)
+    items.find((i) => i.label === 'Copy link')?.onSelect?.()
+    expect(menu.copy).toHaveBeenCalledWith(artifact.url, 'Link', 'Draft')
+  })
+})
+
 describe('guests in the Share dialog', () => {
   it('offers guests only to an Editor or above while guests are on and the artifact is not in the trash', () => {
     const on = { guests_enabled: true }

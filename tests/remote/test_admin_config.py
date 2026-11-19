@@ -192,7 +192,6 @@ SWEEP: dict[str, SweptFlag] = {
     "store_review_gates": SweptFlag(("features", "store_review_gates")),
     "unsaved_changes_guard": SweptFlag(("features", "unsaved_changes_guard")),
     "mutation_success_toast": SweptFlag(("features", "mutation_success_toast")),
-    "new_version_notice": SweptFlag(("features", "new_version_notice")),
     "admin_apps_status_marks": SweptFlag(("features", "admin_apps_status_marks")),
     "learned_check_results": SweptFlag(("features", "learned_check_results")),
     "better_search": SweptFlag(("features", "better_search")),
@@ -447,6 +446,7 @@ SWEEP: dict[str, SweptFlag] = {
     "telemetry_identity_hints": SweptFlag(("features", "telemetry_identity_hints")),
     "telemetry_identity_paging": SweptFlag(("features", "telemetry_identity_paging")),
     "telemetry_identity_assign": SweptFlag(("features", "telemetry_identity_assign")),
+    "cowork_telemetry_ingest": SweptFlag(("features", "cowork_telemetry_ingest")),
     "service_accounts_v2": SweptFlag(
         ("features", "service_accounts_v2"),
         (

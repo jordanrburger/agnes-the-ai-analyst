@@ -3461,3 +3461,42 @@ def test_activity_top_skills_keeps_one_marketplace_attribution_per_skill(usage_r
         {"skill_name": "split", "invocations": 2, "distinct_users": 1, "source": None, "ref_id": None},
         {"skill_name": "flea:xlsx-by-al", "invocations": 1, "distinct_users": 1, "source": "flea", "ref_id": None},
     ]
+
+
+def test_summary_mcp_clients_counts_tool_calls_by_client(usage_repo):
+    import json
+
+    repo, conn, backend = usage_repo
+    now = datetime.now(UTC)
+    rows = [
+        ("m1", now, "u1", "mcp.tool_call", {"tool": "whoami", "client": "claude_code"}, "success"),
+        ("m2", now, "u2", "mcp.tool_call", {"tool": "query", "client": "claude_code"}, "error:tool_error"),
+        ("m3", now, "u1", "mcp.tool_call", {"tool": "query", "client": "cursor"}, "success"),
+        ("m4", now, "u1", "mcp.tool_call", {"tool": "query"}, "success"),
+        ("m5", now - timedelta(days=3), "u1", "mcp.tool_call", {"tool": "query", "client": "cursor"}, "success"),
+        ("m6", now, "u1", "query.local", {"client": "claude_code"}, "success"),
+    ]
+    keys = ("id", "ts", "user_id", "action", "params", "result")
+    if backend == "duckdb":
+        for row in rows:
+            values = dict(zip(keys, row), params=json.dumps(row[4]))
+            conn.execute(
+                "INSERT INTO audit_log (id, timestamp, user_id, action, params, result) VALUES (?, ?, ?, ?, ?, ?)",
+                [values[k] for k in keys],
+            )
+    else:
+        with repo._engine.begin() as c:
+            for row in rows:
+                c.execute(
+                    sa.text(
+                        "INSERT INTO audit_log (id, timestamp, user_id, action, params, result) "
+                        "VALUES (:id, :ts, :user_id, :action, CAST(:params AS JSONB), :result)"
+                    ),
+                    dict(zip(keys, row), params=json.dumps(row[4])),
+                )
+
+    assert repo.summary_mcp_clients(now - timedelta(days=1)) == [
+        {"client": "claude_code", "tool_calls": 2, "users": 2, "failed": 1},
+        {"client": "cursor", "tool_calls": 1, "users": 1, "failed": 0},
+        {"client": None, "tool_calls": 1, "users": 1, "failed": 0},
+    ]

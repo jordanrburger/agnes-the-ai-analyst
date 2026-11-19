@@ -1439,12 +1439,13 @@ The artifacts.host side, reached only through ArtifactsHostMiddleware: renders /
   - → `apiProductEvents` Product events — Records product events [in-process]
 - Used by:
   - ← `apiArtifacts` Artifacts API — Lists who is reading an artifact page from the live-cursor rooms and applies a reader's Show/Hide choice to their open sockets [in-process]
+  - ← `apiWeb` Web pages — Link-preview tags and the anonymous-read rule for a readable link [in-process]
 
 ##### Artifacts service — `apiArtifactsService`
 
 *Component · Python*
 
-ArtifactsService, the single place artifact state changes (publish and build, versions, diff, Markdown export, comment anchors, decisions, links, reader-host secrets, read access for Ask Agnes) for the REST API, the reader host, the CLI and the MCP tools; plus design-system bundle validation and atomic HTML or Markdown Page publication with an agent-readable companion; and, behind artifact_content_and_design_separation, artifact edits of an HTML home page: edit operations (today replace_text) applied to any live version and published as the new version, which change only chosen text spans, patch the companion the same way or refuse, answer with a server-made edit receipt and record it once per idempotency key in artifact_text_edits, plus a reader-level outline of a version's editable text spans; and composed artifacts: a home-page version published as design, behaviour, tagged content and static dataset parts, compiled into the same index.html with a derived reading Markdown, its parts stored by hash in the blob store and recorded per version in artifact_parts and artifact_version_parts inside the finalize transaction, block, data and part operations and take on composed versions, and an owner's look lock in artifact_look_locks enforced inside every home-page publish. A rule enforced in a router instead of here drifts across those four surfaces.
+ArtifactsService, the single place artifact state changes (publish and build, versions, diff, Markdown export, comment anchors, decisions, links, reader-host secrets, read access for Ask Agnes, and the link words of the readable link: issued with the first live head, replaced on rotation in the same transaction as the share id, reserved for good in artifact_link_words) for the REST API, the reader host, the CLI and the MCP tools; plus design-system bundle validation and atomic HTML or Markdown Page publication with an agent-readable companion; and, behind artifact_content_and_design_separation, artifact edits of an HTML home page: edit operations (today replace_text) applied to any live version and published as the new version, which change only chosen text spans, patch the companion the same way or refuse, answer with a server-made edit receipt and record it once per idempotency key in artifact_text_edits, plus a reader-level outline of a version's editable text spans; and composed artifacts: a home-page version published as design, behaviour, tagged content and static dataset parts, compiled into the same index.html with a derived reading Markdown, its parts stored by hash in the blob store and recorded per version in artifact_parts and artifact_version_parts inside the finalize transaction, block, data and part operations and take on composed versions, and an owner's look lock in artifact_look_locks enforced inside every home-page publish. A rule enforced in a router instead of here drifts across those four surfaces.
 
 - Uses:
   - → `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Checks explicit content editing grants and publishes additional page versions [in-process]
@@ -2105,7 +2106,7 @@ Phone and browser voice sessions with an agent: bridges resampled audio to the G
 
 *Component · FastAPI, Jinja2*
 
-One catch-all serves the SPA document (spa_document.html, or spa_document_bare.html for the sign-in pages) for every route record in web/pages, with the bootstrap JSON; every page is React and the API is the authority on access. Also the bundled user documentation and what's new, and the data-app waking page. The catch-all resolves the caller before it renders and labels a document load with the matched page route.
+One catch-all serves the SPA document (spa_document.html, or spa_document_bare.html for the sign-in pages) for every route record in web/pages, with the bootstrap JSON; every page is React and the API is the authority on access. Also the bundled user documentation and what's new, and the data-app waking page. The catch-all resolves the caller before it renders and labels a document load with the matched page route. Also an artifact's readable link /a/{words}: four link words resolved to the artifact, a signed-in reader redirected as /artifacts/open does, an anonymous one given a page of link-preview tags (the artifact's own only when its public link may be read anonymously, a generic card otherwise), behind a token-bucket slowdown per account and client address shared with /api/artifacts/by-code.
 
 - Uses:
   - → `apiPatResolver` Caller resolution — Resolves the cookie session [in-process]
@@ -2116,6 +2117,8 @@ One catch-all serves the SPA document (spa_document.html, or spa_document_bare.h
   - → `appState` App state — Page data [SQL]
   - → `apiMarketplaceApi` Marketplace and Store API — Store page visibility gate, covers and owner display [in-process]
   - → `apiArtifactsService` Artifacts service — Artifact list, detail and content-system pages [in-process]
+  - → `coordination` Coordination backend — Readable-link slowdown buckets [in-process or Redis]
+  - → `apiArtifactsReader` Artifacts reader host — Link-preview tags and the anonymous-read rule for a readable link [in-process]
   - → `cdnjs` cdnjs — /admin/prompts links the CodeMirror editor the browser loads [HTTPS]
   - → `apiSharepointAccess` SharePoint read scope — Scopes page reads of files and the graph [in-process]
   - → `apiPeople` People API — The people route guard and whether a /people/{id} page exists [in-process]
@@ -3595,6 +3598,7 @@ Leases, pub/sub, streams, TTL keys and counters behind one contract. A default i
   - ← `apiNotify` Notifications and operator mirrors — Publishes notify:{user} [in-process or Redis]
   - ← `apiWalletPayments` Agent wallet payments — Manifest refetch claims [in-process or Redis]
   - ← `apiVoice` Voice calls — Stop requests and call presence [in-process or Redis]
+  - ← `apiWeb` Web pages — Readable-link slowdown buckets [in-process or Redis]
   - ← `apiSharepointAccess` SharePoint read scope — Clears every replica's readable-ACL-Set cache on sp-readability-invalidate [in-process or Redis]
   - ← `gwChatApi` Chat API — Join tickets; replay and inbound streams [in-process or Redis]
   - ← `gwAgentSessions` Agent sessions API — Per-session turn lease [in-process or Redis]

@@ -2581,24 +2581,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="new_version_notice",
-        purpose="rollout",
-        issue=6957,
-        introduced="2026-11-09",
-        config_keys=("features", "new_version_notice"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "A browser tab left open across an upgrade says that a new version is live and offers "
-            "Reload, so it stops running the previous version against the new server. Off: the "
-            "tab keeps the version it loaded until the person reloads it."
-        ),
-    ),
-    Switch(
         name="admin_apps_status_marks",
         purpose="rollout",
         issue=6534,
@@ -6801,6 +6783,27 @@ SWITCHES: tuple[Switch, ...] = (
             "per identity. Off: the page "
             "lists the identities without actions or suggestions and no notification is sent. Postgres only. "
             "Read on every request and run."
+        ),
+    ),
+    Switch(
+        name="cowork_telemetry_ingest",
+        purpose="rollout",
+        issue=6433,
+        introduced="2026-11-19",
+        config_keys=("features", "cowork_telemetry_ingest"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Cowork sessions over telemetry: OTLP logs sent with `service.name` `cowork` (the Claude admin "
+            "console's Monitoring setting) are stored as sessions of client `cowork`, with prompts, responses, "
+            "token usage, tool calls and rejected tool decisions, and reach session analysis like Claude Code "
+            "sessions. The owner is resolved as for Claude Code: the token's account, or for a service-account "
+            "token the `agnes.user` resource attribute, then `user.email`. Off: Cowork batches are answered "
+            "and dropped, as before. Postgres only. Read on every batch."
         ),
     ),
     Switch(

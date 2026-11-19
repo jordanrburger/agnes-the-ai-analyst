@@ -79,7 +79,14 @@ export { CodeBlock, type CodeBlockProps } from './CodeBlock'
 export { TranscriptView, type TranscriptViewProps } from './TranscriptView'
 export { ConfirmAction, type ConfirmActionProps } from './ConfirmAction'
 export { CopyValue, type CopyValueProps } from './CopyValue'
-export { copyObtained, copyText, readClipboardText, useCopy, type CopyMessages } from './useCopy'
+export {
+  copyObtained,
+  copyText,
+  copyTitledLink,
+  readClipboardText,
+  useCopy,
+  type CopyMessages,
+} from './useCopy'
 export {
   ResourcePicker,
   pickerKey,
