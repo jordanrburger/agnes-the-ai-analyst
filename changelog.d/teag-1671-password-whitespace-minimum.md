@@ -5,4 +5,5 @@
   account then signed in with it. Every path now applies the same rule as artifact link
   passwords; the password is still stored exactly as typed, so existing passwords keep working.
   First-admin bootstrap now refuses a password shorter than 8 characters, which the setup page
-  already enforced in the browser.
+  already enforced in the browser, and `agnes setup bootstrap` reports that refusal instead of
+  a connection error.

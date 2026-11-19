@@ -76,7 +76,7 @@ def bootstrap(
         typer.echo("Is the server running? Check: docker compose ps")
         raise typer.Exit(1)
     if resp.status_code == 200:
-        from cli.config import get_server_url, save_token
+        from cli.config import save_token
 
         try:
             data = resp.json()
@@ -89,9 +89,10 @@ def bootstrap(
             save_token(token, admin_email)
         except OSError as e:
             typer.echo(f"Could not save the token locally: {e}", err=True)
+            server = f"{resp.request.url.scheme}://{resp.request.url.netloc.decode()}"
             typer.echo(
-                "The admin exists. Fix the config directory, then sign in with: "
-                f"agnes auth login --server {get_server_url()}"
+                f"The admin exists on {server}. Fix the CLI config directory, then run "
+                "agnes auth login with the same server and profile as this command."
             )
             raise typer.Exit(1)
         typer.echo("Token saved — you are now logged in as admin.")
