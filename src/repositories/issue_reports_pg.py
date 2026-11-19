@@ -1644,9 +1644,9 @@ class IssueReportsPgRepository:
             if triage is not None:
                 write_initial_triage(conn, issue_id, triage)
             if requests_threads(source_surface=source_surface, page_url=page_url):
-                from src.repositories import issue_connectors_repo
+                from src.repositories.issue_connectors_pg import request_threads as request_connector_threads
 
-                issue_connectors_repo().request_threads(conn, issue_id)
+                request_connector_threads(conn, issue_id)
             if in_transaction is not None:
                 in_transaction(conn, issue_id)
         if triage is not None and triage.state == "waiting":
