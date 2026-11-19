@@ -164,7 +164,9 @@ from src.models.graph_merge import (
 from src.models.facts_llm_cache import FactsLlmCache
 from src.models.google_chat import GoogleChatBinding
 from src.models.google_group_sync_state import GoogleGroupSyncState
-from src.models.directory import OrgSource, UserOrgAttributes
+from src.models.directory import DirectorySyncRow, OrgSource, UserOrgAttributes
+from src.models.people import DirectoryCorrection, HelpRecord, JobDescription
+from src.models.people import AgentUnit, Capability, CapabilityEvidence, CapabilityEvidenceAsk
 from src.models.source_access import (
     BigQueryEnforcementEpoch,
     MaterializedResultBases,
@@ -602,6 +604,7 @@ __all__ = [
     "GlossaryTerm",
     "GoogleGroupSyncState",
     "OrgSource",
+    "DirectorySyncRow",
     "OtlpInboxRow",
     "UserOrgAttributes",
     "BigQueryEnforcementEpoch",
@@ -810,4 +813,11 @@ __all__ = [
     "GoogleChatBinding",
     "TeamsBindingCode",
     "TeamsThread",
+    "JobDescription",
+    "HelpRecord",
+    "DirectoryCorrection",
+    "AgentUnit",
+    "Capability",
+    "CapabilityEvidence",
+    "CapabilityEvidenceAsk",
 ]

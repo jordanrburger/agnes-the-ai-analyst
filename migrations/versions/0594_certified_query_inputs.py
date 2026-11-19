@@ -1,7 +1,7 @@
 """certified queries: declared MCP inputs
 
-Revision ID: 0587_certified_query_inputs
-Revises: 0586_session_analysis_snapshots
+Revision ID: 0594_certified_query_inputs
+Revises: 0593_directory_names
 Create Date: 2026-11-19
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0587_certified_query_inputs"
-down_revision: str | Sequence[str] | None = "0586_session_analysis_snapshots"
+revision: str = "0594_certified_query_inputs"
+down_revision: str | Sequence[str] | None = "0593_directory_names"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

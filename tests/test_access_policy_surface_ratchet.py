@@ -353,6 +353,10 @@ EXEMPT_WITH_REASON: dict[str, str] = {
         "refuse a table that carries an access policy or is internal first, so no row filter or column mask is ever "
         "bypassed; it returns no row, column or value"
     ),
+    "src/people/also_owns.py::_metrics": (
+        "asks only which tables a caller may read, to decide which of a person's metrics their card lists; it reads "
+        "no row, column or value and returns metric ids and display names only"
+    ),
     "src/source_anchors.py::_metric_reader": (
         "mirrors the metric API's rule from the caller's accessible table ids and each metric's declared table names: "
         "it returns metric ids only and reads no row, column or value. Only a metric's display name enters the graph"
