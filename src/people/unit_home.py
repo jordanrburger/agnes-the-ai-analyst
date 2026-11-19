@@ -207,7 +207,12 @@ def build(
         lines = [
             line
             for line in lines
-            if matches_all(" ".join([line["text"], line["note"] or "", line["person"].get("name") or ""]), wanted)
+            if matches_all(
+                " ".join(
+                    [line["text"], line["note"] or "", line["person"].get("name") or line["person"].get("email") or ""]
+                ),
+                wanted,
+            )
         ]
     asked = agent_questions_repo().received_since(window_start(), member_ids)
     operations = {

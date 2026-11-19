@@ -141,7 +141,9 @@ function ResponsibilityLines({
       />
       {found.isError && settled !== '' ? (
         <StateView state="failed" message="The lines could not be searched." />
-      ) : settled !== '' && !found.isPending && rows.length === 0 ? (
+      ) : settled !== '' && found.isPending ? (
+        <StateView state="loading" message="Searching the lines" />
+      ) : settled !== '' && rows.length === 0 ? (
         <StateView state="nothing_found" message="No line matches." />
       ) : (
         rows.map((item) => lineRow(item, onPick))
