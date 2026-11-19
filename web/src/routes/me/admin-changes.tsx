@@ -4,7 +4,7 @@ import { useEffect, useMemo } from 'react'
 import { chatApi, type AdminChangeView } from '../../features/chat/api'
 import { IndexPage, StatusMark, Timestamp, type Column } from '../../patterns'
 import { useUrlSearchTerm } from '../../patterns/listState'
-import type { StatusTone } from '../../patterns/statusWords'
+import { SETTLED_TONES, type StatusTone } from '../../patterns/statusWords'
 
 const PAGE_SIZE = 50
 
@@ -24,13 +24,19 @@ const POLICY: Readonly<Record<string, string>> = {
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : '')
 
+const stateLabel = (row: AdminChangeView): string | undefined => {
+  const status = row.result_status ?? 0
+  if (row.state === 'executed' && status >= 400) return `Ran, the server answered ${status}`
+  return STATE[row.state]?.label
+}
+
 const searchText = (row: AdminChangeView): string =>
   [
     text(row.preview?.category_label),
     row.category,
     text(row.preview?.summary),
     POLICY[row.policy ?? ''],
-    STATE[row.state]?.label,
+    stateLabel(row),
   ]
     .filter(Boolean)
     .join(' ')
@@ -52,7 +58,13 @@ const columns: Column<AdminChangeView>[] = [
     header: 'State',
     cell: (row) => {
       const known = STATE[row.state]
-      return known ? <StatusMark {...known} quiet /> : row.state
+      if (!known) return row.state
+      const label = stateLabel(row) ?? known.label
+      return SETTLED_TONES.has(known.tone) ? (
+        label
+      ) : (
+        <StatusMark tone={known.tone} label={label} quiet />
+      )
     },
   },
   { id: 'summary', header: 'Change', cell: (row) => text(row.preview?.summary) },

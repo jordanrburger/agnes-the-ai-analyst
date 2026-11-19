@@ -4,7 +4,7 @@ import json
 import logging
 import re
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import parse_qsl
 
@@ -227,11 +227,16 @@ def _source_phrase(kind: str, label: str) -> str:
 
 
 def _time_text(value: Any) -> str:
-    if isinstance(value, datetime):
-        return value.strftime("%H:%M")
-    if isinstance(value, str) and "T" in value:
-        return value.split("T", 1)[1][:5]
-    return ""
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value)
+        except ValueError:
+            return ""
+    if not isinstance(value, datetime):
+        return ""
+    if value.tzinfo is not None:
+        value = value.astimezone(timezone.utc)
+    return value.strftime("%H:%M UTC")
 
 
 def ask_reason_lines(ask_reason: dict | None) -> list[str]:
@@ -250,11 +255,16 @@ def ask_reason_lines(ask_reason: dict | None) -> list[str]:
             _source_phrase(str(t.get("source_kind", "")), str(t.get("source_label", ""))) for t in taint
         )
         lines.append(f"This conversation read content from outside Agnes: {sources}.")
+    shown: set[tuple[str, str]] = set()
     for item in ask_reason.get("outside_values") or []:
-        when = _time_text(item.get("first_seen_at"))
+        value = _clip(item.get("value", ""))
         origin = _source_phrase(str(item.get("source_kind", "")), str(item.get("source_label", "")))
-        suffix = f", {when}" if when else ""
-        lines.append(f"{_clip(item.get('value', ''))} first appeared in content from outside Agnes ({origin}{suffix}).")
+        if (value, origin) in shown:
+            continue
+        shown.add((value, origin))
+        when = _time_text(item.get("first_seen_at"))
+        suffix = f" at {when}" if when else ""
+        lines.append(f"{value} first appeared in content from outside Agnes: {origin}{suffix}.")
     if ask_reason.get("own_reach"):
         lines.append(OWN_REACH_LINE)
     return lines

@@ -1,6 +1,6 @@
 import { ToolCallApproval } from '@keboola/design'
 import { Hand } from '@keboola/design/icons'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ChatCardEyebrow, CodeBlock, FactList, formatTimestamp } from '../../patterns'
 import { pluralize } from '../../patterns/pluralize'
 import { DetailsToggle } from './DetailsToggle'
@@ -36,6 +36,22 @@ const outcomeLabel = (card: AdminChangeDecisionCard): string => {
   }
 }
 
+const isPast = (iso: string | undefined): boolean => {
+  const at = iso ? Date.parse(iso) : Number.NaN
+  return !Number.isNaN(at) && at <= Date.now()
+}
+
+const useExpired = (iso: string | undefined): boolean => {
+  const [expired, setExpired] = useState(() => isPast(iso))
+  useEffect(() => {
+    const at = iso ? Date.parse(iso) : Number.NaN
+    if (Number.isNaN(at)) return
+    const timer = window.setTimeout(() => setExpired(true), Math.max(0, at - Date.now()))
+    return () => window.clearTimeout(timer)
+  }, [iso])
+  return expired
+}
+
 const bodyLabel = (card: AdminChangeDecisionCard): string => {
   return `Request body (${pluralize(card.bodyFields, 'field')}, ${card.hiddenFields} hidden)`
 }
@@ -48,11 +64,22 @@ export const AdminChangeCard = ({
   onDecide: (decision: 'run' | 'decline', digest: string) => void
 }) => {
   const [submitted, setSubmitted] = useState<'approve' | 'reject'>('approve')
+  const expired = useExpired(card.expiresAt)
   if (card.decision) {
     return (
       <ToolCallApproval
         status={STATUS[card.decision]}
         statusLabel={outcomeLabel(card)}
+        density="record"
+        title={card.summary}
+      />
+    )
+  }
+  if (expired && !card.sending) {
+    return (
+      <ToolCallApproval
+        status="expired"
+        statusLabel="Expired"
         density="record"
         title={card.summary}
       />
