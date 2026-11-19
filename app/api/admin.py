@@ -13598,7 +13598,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "value_kind": "string",
                     "default": {},
                     "hint": (
-                        "Extra billing labels sent with every Vertex call, "
+                        "Extra billing labels sent with Claude calls and Gemini generation calls on Vertex, "
                         "next to agnes_instance and agnes_workload (chat models on Vertex's OpenAI-compatible "
                         "endpoint are not labelled). Setting agnes_instance here replaces the instance slug. Lowercase letters, digits, _ and -, at most 63 characters; anything else "
                         "is cleaned or dropped. Keep values few and fixed: Google allows 1,000 distinct values per "

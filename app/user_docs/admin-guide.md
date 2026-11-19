@@ -809,7 +809,7 @@ needs a region that serves it; the built-in Haiku default is Haiku 5.5, which
 `eu` serves. A key matches every snapshot of the model, and the change applies to the next
 call. To remove a mapping, send `null` for it through the API.
 
-Claude and Gemini calls on Vertex always carry billing
+Claude calls and Gemini generation calls on Vertex carry billing
 labels: `agnes_instance` (the instance's name: **Instance slug** under
 **AI → AI provider**, else the product events name, else the host of the
 public URL), `agnes_hostname` (the

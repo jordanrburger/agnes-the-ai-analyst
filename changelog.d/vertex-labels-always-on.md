@@ -1,7 +1,7 @@
 ### Changed
 - **Vertex billing labels are sent on every instance.** Every Claude call to Google Vertex AI now carries
   the billing labels (`agnes_instance`, `agnes_workload`, `agnes_hostname`, `gcp_project_id`,
-  `gcp_project_number` and the static labels in `ai.vertex.request_labels`), and Gemini calls through the
+  `gcp_project_number` and the static labels in `ai.vertex.request_labels`), and Gemini generation calls through the
   Vertex SDK carry them in the request body, with no setting to turn them on or off. Instances on an
   Anthropic key, a gateway or an OpenAI-compatible endpoint send no label, as before. A label that cannot
   be built is left out and the call goes out anyway.

@@ -1051,7 +1051,7 @@ Every Claude call an instance
 sends to Vertex AI carries the `X-Vertex-AI-Labels` header (base64 of a JSON
 object, the only form Vertex accepts for Anthropic models on `rawPredict` and
 `streamRawPredict`; a `labels` field in the body is rejected), and every
-Gemini call through `genai.Client(vertexai=True)` carries the same labels in
+Gemini generation call through `genai.Client(vertexai=True)` carries the same labels in
 the request body, resolved per request inside the call's workload context. Vertex copies them into the `labels` column of the Cloud
 Billing export, so one Vertex project shared by several instances can still be
 split per instance:
