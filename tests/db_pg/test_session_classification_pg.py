@@ -332,6 +332,27 @@ def test_enabled_since_is_set_once(pg_engine_at_head):
     assert repo.enabled_since() == repo.enabled_since()
 
 
+def test_turning_the_switch_on_records_the_floor_at_save_time(state_backend, seeded_app_both, monkeypatch):
+    if state_backend != "pg":
+        pytest.skip("PG-only")
+    from src.repositories import session_classification_repo
+
+    monkeypatch.delenv("STATE_DIR", raising=False)
+    client, admin = seeded_app_both["client"], {"Authorization": f"Bearer {seeded_app_both['admin_token']}"}
+    repo = session_classification_repo()
+    assert repo.enabled_floor() is None
+    before = datetime.now(UTC)
+    saved = client.post(
+        "/api/admin/server-config",
+        json={"sections": {"session_analysis": {"sensitivity": {"enabled": True}}}},
+        headers=admin,
+    )
+    assert saved.status_code == 200, saved.text
+    floor = repo.enabled_floor()
+    assert floor is not None and before <= floor <= datetime.now(UTC)
+    assert repo.enabled_since() == floor
+
+
 def test_redecide_leaves_other_providers_rows_alone(pg_engine_at_head, monkeypatch):
     from app import instance_config
     from src import session_purge, session_sensitivity_purge

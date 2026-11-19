@@ -15455,6 +15455,12 @@ def update_server_config(
         except Exception:
             logger.exception("server-config: artifact guests were turned off but their sessions could not be ended")
             artifact_guest_shutdown_failed = True
+        from src.session_sensitivity.switch import record_switch_save as _record_sensitivity_switch
+
+        try:
+            _record_sensitivity_switch(before, after, at=datetime.now(UTC))
+        except Exception:
+            logger.exception("server-config: session sensitivity was turned on but its start time was not recorded")
     rebuild_bigquery_extract_if_projects_moved(background, projects_before)
 
     # Saving the usage-telemetry config resumes a paused flush (spec

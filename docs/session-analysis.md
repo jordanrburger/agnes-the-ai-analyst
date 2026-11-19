@@ -1489,11 +1489,18 @@ For an organization building its own provider:
 telemetry. `chat`: web chat, Slack and Teams direct messages and threads, API
 conversations and agent runs, private chats included. Collaborative channel
 threads are not rated and read as before; Telegram stores no conversations.
-An analyst session is rated when its first event is on or after the day rating
-started (the first rating run with the switch on, recorded once in
-`session_sensitivity_state`); earlier ones stay closed to other people unless a
-super admin backfills them. A chat is rated, its whole history included, once it
-has a message on or after that day, also when it started earlier. A chat whose
+An analyst session is rated when its first event is at or after the moment rating
+started; earlier ones stay closed to other people unless a super admin backfills
+them. A chat is rated, its whole history included, once it has a message at or
+after that moment, also when it started earlier. That moment is recorded once in
+`session_sensitivity_state` (key `enabled_since`): when a save through
+`/admin/server-config` (and `agnes admin config apply`, which uses it) turns
+`session_analysis.sensitivity.enabled` on, it is the time of that save, so
+sessions uploaded before the first rating run are rated. An instance that turns
+the switch on in the static `instance.yaml` has no save; there it is the first
+rating run with the switch on. Turning the switch off and on again keeps the
+first moment, so sessions from the off period are after it and are rated when
+the switch is back on, like any other. A chat whose
 owner email matches no account is never rated and stays closed to everyone but
 its participants. An analyst session marked private, or attributed to more than
 one account, is not rated.

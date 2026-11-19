@@ -39,8 +39,12 @@ Routes, settings and screens: [`session-analysis.md`](session-analysis.md#sessio
 | | Analyst sessions their owner marked private, and sessions already erased |
 | | A session id attributed to more than one account |
 
-"The day rating started" is when the rating job first ran with the switch on.
-Agnes records it once and keeps it.
+"The day rating started" is the moment a server-config save (the
+`/admin/server-config` page or `agnes admin config apply`) turned
+`session_analysis.sensitivity.enabled` on. When the switch is turned on in the
+static `instance.yaml` instead, no save happens, and it is when the rating job
+first ran with the switch on. Agnes records it once and keeps it: turning the
+switch off and on again does not move it.
 
 ## When a session is rated
 

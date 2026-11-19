@@ -383,11 +383,13 @@ class SessionClassificationPgRepository:
         return result.rowcount or 0
 
     def enabled_since(self) -> datetime:
-        now = datetime.now(UTC)
+        return self.record_enabled_since(datetime.now(UTC))
+
+    def record_enabled_since(self, at: datetime) -> datetime:
         with self._engine.begin() as conn:
             conn.execute(
                 pg_insert(_STATE)
-                .values(key=ENABLED_SINCE_KEY, value=now.isoformat(), updated_at=now)
+                .values(key=ENABLED_SINCE_KEY, value=at.isoformat(), updated_at=at)
                 .on_conflict_do_nothing(index_elements=["key"])
             )
             value = conn.execute(sa.select(_STATE.c.value).where(_STATE.c.key == ENABLED_SINCE_KEY)).scalar_one()
