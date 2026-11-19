@@ -393,12 +393,14 @@ def dedupe_facts(facts: Sequence[dict]) -> list[dict]:
 
 
 def _exact_unique(facts: Sequence[dict]) -> list[dict]:
-    seen: set[str] = set()
+    position: dict[str, int] = {}
     kept: list[dict] = []
     for fact in facts:
         key = json.dumps([fact.get(k) for k in ("id", "src", "type", "dst", "attrs")], sort_keys=True, default=str)
-        if key not in seen:
-            seen.add(key)
+        if key in position:
+            kept[position[key]] = merged_fact(kept[position[key]], fact)
+        else:
+            position[key] = len(kept)
             kept.append(fact)
     return kept
 
@@ -482,11 +484,29 @@ def note_submitted(work: _Work, entry: dict[str, Any], retry_parts: list[tuple[_
     first = work.parts[0].part
     if first is not None:
         entry["part_limits"] = list(first.limits)
+    reasked = [request.part.position for request in work.parts if request.part and request.part.reasked]
+    capped = [request.part.position for request in work.parts if request.part and request.part.reask_capped]
+    if reasked:
+        entry["reasked_parts"] = reasked
+    if capped:
+        entry["reask_capped_parts"] = capped
     if retry_parts is not None:
         entry["retry_parts"] = {str(part.part.position): len(failures) for part, failures in retry_parts if part.part}
         entry["retry_part_identities"] = {
             str(part.part.position): failed_identities(failures) for part, failures in retry_parts if part.part
         }
+
+
+def restore_reask_flags(parts: Sequence[_Work], entry: dict[str, Any]) -> None:
+    reasked = {int(position) for position in entry.get("reasked_parts") or ()}
+    capped = {int(position) for position in entry.get("reask_capped_parts") or ()}
+    for request in parts:
+        part = request.part
+        if part is not None and (part.position in reasked or part.position in capped):
+            request.part = part._replace(
+                reasked=part.reasked or part.position in reasked,
+                reask_capped=part.reask_capped or part.position in capped,
+            )
 
 
 def gate_initial_reply(work: _Work, reply_text: str) -> tuple[list[dict], list[dict], int, Failures, int]:
@@ -770,6 +790,7 @@ class SplitBatchCollector:
     def _finalize_retry(self, work: _Work, parts: list[_Work], entry: dict[str, Any], replies: dict[int, str]) -> None:
         from connectors.sharepoint.facts_extraction import _merge_retry_reply
 
+        restore_reask_flags(parts, entry)
         failed_counts = entry.get("retry_parts") or {}
         identities = entry.get("retry_part_identities") or {}
         nodes = list(entry.get("kept_nodes") or [])

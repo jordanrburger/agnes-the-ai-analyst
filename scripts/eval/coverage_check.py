@@ -955,8 +955,8 @@ def reask_decision(
         "reask_short_parts": len(short),
         "reask_calls": len(asked),
         "reask_capped": len(short) - len(asked),
-        "reask_rows": sum(gap.rows for _, gap in short),
-        "reask_rows_tied": sum(gap.tied for _, gap in short),
+        "reask_rows": sum(gap.rows for _, gap in asked),
+        "reask_rows_tied": sum(gap.tied for _, gap in asked),
         "reask_sent_tokens": sum(_approx_tokens(part, tabular=True) for part, _ in asked),
     }
 

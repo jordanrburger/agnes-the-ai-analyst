@@ -1,22 +1,3 @@
-"""Which table parts of a reply to ask about again, and how many times a run may.
-
-A table part, or a document whose tables fit in one part, is asked about once
-more when its reply ties under half the rows of the tables that can state a
-fact. A table can state a fact when its header names, by the ontology's own
-type names, the source and target entity types of a relationship type, or an
-entity type and one of that type's attributes. A row is tied when one kept
-fact names two of its cells, as :func:`connectors.sharepoint.facts_coverage.coverage_manifest`
-measures it, so an entity with its attribute value ties its row just as an
-edge between two entities does.
-
-Re-asks are bounded per document and per run by :class:`ReaskBudget`, and
-every call still draws on the run's own spend cap.
-
-This module imports nothing but :mod:`connectors.sharepoint.facts_coverage`,
-so the read-only coverage replay can bundle it and price the re-ask rate on a
-real corpus before the switch is turned on.
-"""
-
 from __future__ import annotations
 
 import threading

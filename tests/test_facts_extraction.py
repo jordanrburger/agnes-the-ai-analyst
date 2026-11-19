@@ -3561,8 +3561,9 @@ def test_the_revised_table_row_rule_replaces_the_old_one_only_with_its_switch():
         assert rule in on and TABLE_ROW_RELATIONSHIPS_RULE.strip() not in on
         assert on.index(rule) < on.index(ontology.strip())
         assert "led_by: project -> person" in on and "worked_on_by: project -> person" in on
-    assert "two or more remain and the column header does not say which one applies,\n  emit no edge" in rule
-    assert "Use such a type for a row only when the row, its column header or the" in rule
+    flat = " ".join(rule.split())
+    assert "two or more remain and the column header does not say which one applies, emit no edge" in flat
+    assert "Use such a type for a row only when the row, its column header or the document" in flat
 
 
 def _deal_shape():
