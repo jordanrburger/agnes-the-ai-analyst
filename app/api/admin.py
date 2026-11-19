@@ -3900,18 +3900,6 @@ def _validate_support_section(sections: dict[str, dict[str, Any]]) -> None:
                 ),
             )
 
-    features = sections.get("features")
-    rollout = features.get("support_pull_inbound") if isinstance(features, dict) else None
-    if (
-        str(patch.get("inbound") or "").strip().lower() == "pull"
-        and switch_value("support_inbound") != "pull"
-        and not (switch_value("support_pull_inbound") if rollout is None else rollout is True)
-    ):
-        raise HTTPException(
-            status_code=422,
-            detail="support.inbound can be pull only while the support_pull_inbound switch is on",
-        )
-
 
 def _validate_sharepoint_access(patch: dict[str, Any]) -> None:
     access_patch = patch.get("access")
@@ -6556,7 +6544,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "How tracker changes reach this instance. push: the tracker calls this instance, "
                 "authenticated with the push secret. pull: this instance asks the tracker for them "
                 "every pull_interval seconds with the intake secret, for an instance the tracker "
-                "cannot reach; no push secret is needed. pull needs the support_pull_inbound switch."
+                "cannot reach; no push secret is needed."
             ),
         },
         "pull_interval": {
@@ -11924,14 +11912,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "OFF by default. Needs product events turned on. Takes effect on the next refusal."
             ),
         },
-        "admin_queue_skips_linked_reports": {
-            "kind": "bool",
-            "default": _flag_default("features", "admin_queue_skips_linked_reports", False),
-            "hint": (
-                "A report that reached the support tracker no longer waits in the admins' Needs you or the "
-                "Admin count. OFF by default. Takes effect on the next queue check."
-            ),
-        },
         "keboola_precision_notice": {
             "kind": "bool",
             "default": _flag_default("features", "keboola_precision_notice", False),
@@ -12127,25 +12107,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "their group on My reports and can reassign them. OFF by default. Takes effect on the next request."
             ),
         },
-        "issue_withdraw": {
-            "kind": "bool",
-            "default": _flag_default("features", "issue_withdraw", False),
-            "hint": (
-                "With responder queues on, reassigning a report the support tracker holds to a group or the "
-                "coordinators withdraws it from the tracker, and coordinators see and reply to the tracker's "
-                "reports. Needs a support intake that answers op withdraw. OFF by default. Takes effect on the next "
-                "request."
-            ),
-        },
-        "issue_relink": {
-            "kind": "bool",
-            "default": _flag_default("features", "issue_relink", False),
-            "hint": (
-                "With responder queues on, reassigning a report support declined, or one withdrawn here, to the "
-                "support tracker sends it there again: support reopens its ticket, or opens a new one. Needs a "
-                "support intake that takes relinks. OFF by default. Takes effect on the next request."
-            ),
-        },
         "issue_participants": {
             "kind": "bool",
             "default": _flag_default("features", "issue_participants", False),
@@ -12196,24 +12157,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Automated answers: with Issue Connectors and triage on, a triaged report waits for the answer-first "
                 "connector before it reaches its responder. OFF by default. Takes effect on the next request."
-            ),
-        },
-        "support_pull_inbound": {
-            "kind": "bool",
-            "default": _flag_default("features", "support_pull_inbound", False),
-            "hint": (
-                "Lets support.inbound be pull: an instance the support tracker cannot reach fetches its "
-                "changes instead of receiving them. OFF by default. Turn it on only once the support intake "
-                "answers op changes. Takes effect within a minute."
-            ),
-        },
-        "issue_reply_follow_up": {
-            "kind": "bool",
-            "default": _flag_default("features", "issue_reply_follow_up", False),
-            "hint": (
-                "A reply on an issue report whose support ticket was closed opens a follow-up ticket "
-                "instead of being refused. OFF by default. Turn it on only once the support intake "
-                "answers op rebind. Takes effect on the next reply."
             ),
         },
         "memory_defined_term_guard": {
@@ -15285,6 +15228,25 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
     ("features", "artifact_reader_parameters"): (
         "it is ignored; readers of an artifact can always change the parameters its SQL live-data queries declare. "
         "Send null to remove a leftover value."
+    ),
+    ("features", "admin_queue_skips_linked_reports"): (
+        "it is ignored; a report sent to the support tracker never waits in the admins' Needs you. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "issue_reply_follow_up"): (
+        "it is ignored; a reply on a report whose support ticket was closed always opens a follow-up ticket. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "issue_withdraw"): (
+        "it is ignored; moving a report the support tracker holds to a group or the coordinators always "
+        "withdraws it. Send null to remove a leftover value."
+    ),
+    ("features", "issue_relink"): (
+        "it is ignored; moving a report support declined, or one withdrawn here, to the support tracker always "
+        "sends it there again. Send null to remove a leftover value."
+    ),
+    ("features", "support_pull_inbound"): (
+        "it is ignored; support.inbound: pull alone turns pulling on. Send null to remove a leftover value."
     ),
 }
 

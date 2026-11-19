@@ -615,8 +615,7 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Support",
         "tier": "advanced",
-        "help": "Pull is for an instance the support tracker cannot reach. It needs the switch to pull "
-        "changes from the support tracker.",
+        "help": "Pull is for an instance the support tracker cannot reach.",
         "control": "radio",
         "option_labels": {
             "push": ["The tracker sends them", "The support tracker calls this instance, with the push secret"],
@@ -3825,15 +3824,6 @@ FIELDS: dict[str, _Field] = {
         "where people are blocked. Needs product events turned on. Off by default.",
         "control": "toggle",
     },
-    "features.admin_queue_skips_linked_reports": {
-        "label": "Leave reports sent to the support tracker out of Needs you",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "A report that reached the support tracker is handled there, so it no longer waits in the "
-        "admins' Needs you or the Admin count. Clearing its tracker link brings it back. Off by default.",
-        "control": "toggle",
-    },
     "features.keboola_precision_notice": {
         "label": "Mark partitioned Keboola tables whose numbers lose precision",
         "area": "data",
@@ -3884,26 +3874,6 @@ FIELDS: dict[str, _Field] = {
         "to their group on My reports, and can reassign them. Off by default.",
         "control": "toggle",
     },
-    "features.issue_withdraw": {
-        "label": "Withdraw issue reports from the support tracker",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "With responder queues on, moving a report the support tracker holds to a group or the "
-        "coordinators withdraws it: support's ticket is closed as withdrawn and nothing more is sent to it. "
-        "Coordinators also see the tracker's reports. Needs a support intake that answers withdraw. Off by default.",
-        "control": "toggle",
-    },
-    "features.issue_relink": {
-        "label": "Send released issue reports back to the support tracker",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "With responder queues on, moving a report support declined, or one withdrawn here, back to the "
-        "support tracker sends it there again: support reopens its ticket, or opens a new one. Needs a support "
-        "intake that takes relinks. Off by default.",
-        "control": "toggle",
-    },
     "features.issue_participants": {
         "label": "Participants on issue reports",
         "area": "integrations",
@@ -3940,7 +3910,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "With responder queues and participants on, a responder or an admin marks a report a duplicate of "
         "another: it is resolved here, its reporter and participants join the original, and a duplicate the support "
-        "tracker holds is withdrawn from it (needs withdraw on). Off by default.",
+        "tracker holds is withdrawn from it. Off by default.",
         "control": "toggle",
     },
     "features.issue_connectors": {
@@ -3986,24 +3956,6 @@ FIELDS: dict[str, _Field] = {
         "group": "Support",
         "tier": "advanced",
         "help": "Between 0 and 1. A report triage is less sure of than this goes to the coordinators. Default 0.6.",
-    },
-    "features.support_pull_inbound": {
-        "label": "Pull changes from the support tracker",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "Lets support tracker changes be pulled, for an instance the support tracker cannot reach. "
-        "Off by default. Turn it on only once the support intake answers changes.",
-        "control": "toggle",
-    },
-    "features.issue_reply_follow_up": {
-        "label": "Open a follow-up ticket on a reply to a closed report",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "A reply on a report whose support ticket was closed opens a follow-up ticket instead "
-        "of being refused. Off by default. Turn it on only once the support intake answers rebind.",
-        "control": "toggle",
     },
     "features.maintainer_ops": {
         "label": "Maintainer operating numbers",

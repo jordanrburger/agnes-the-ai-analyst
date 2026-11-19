@@ -22,14 +22,12 @@ Each is off by default.
 | `issue_reports_enabled` | Postgres app-state | [What it does](#what-it-does) |
 | `issue_triage` | A rubric, turned on | [Triage](#triage-who-answers-a-report) |
 | `issue_responders` | `issue_triage` | [Responder queues](#responder-queues-who-works-a-report) |
-| `issue_withdraw`, `issue_relink`, `issue_responder_reply_items` | `issue_responders` | [Responder queues](#responder-queues-who-works-a-report) |
+| `issue_responder_reply_items` | `issue_responders` | [Responder queues](#responder-queues-who-works-a-report) |
 | `issue_awaiting_reporter` | Nothing for admins; `issue_responders` for responders | [Waiting on the reporter](#waiting-on-the-reporter) |
 | `issue_participants` | Nothing | [Participants](#participants-people-besides-the-reporter) |
 | `issue_duplicates` | `issue_responders`, `issue_participants` | [Duplicates](#duplicates-the-same-problem-reported-twice) |
 | `issue_connectors` | Nothing | [Issue connectors](#issue-connectors) |
 | `issue_answer_first` | `issue_connectors`, `issue_triage` | [Automated answers](#automated-answers) |
-| `admin_queue_skips_linked_reports`, `issue_reply_follow_up` | A support tracker | [Looking up your own reports](#looking-up-your-own-reports) |
-| `support_pull_inbound` | A support tracker | [Pull](#when-the-support-tracker-cannot-reach-the-instance-pull) |
 | `session_analysis.failure_issues.enabled` | Session analysis | [Recurring failures](session-analysis.md#recurring-failures-become-issues) |
 
 ## What it does
@@ -180,8 +178,7 @@ notifications (`app/services/admin_queue_notify.py`): the report's title,
 then its tracker key or "Report #N", then the reporter. A report waits on an
 admin while it is not resolved (`src/repositories/admin_queue_items_pg.py`,
 the `issue_reports` queue), and the `/admin` "Needs you" count reads the same
-predicate. With the rollout switch `admin_queue_skips_linked_reports` on
-(`features.admin_queue_skips_linked_reports`, off by default, #5736), a report
+predicate. A report
 with an `external_key` does not wait: the support tracker handles it, an item
 already open for it is marked handled with "Sent to the support tracker", and
 clearing the link on a still-open report brings it back as new. Linking, a
@@ -199,37 +196,23 @@ client-side — there is no separate web-only endpoint.
 
 **A reply on a closed ticket.** When the support tracker closes a ticket for
 good it pushes `replies_closed` (see [`api-reference.md`](api-reference.md)
-under `/api/support/changes`). What a reply does then depends on the rollout
-switch `issue_reply_follow_up` (`features.issue_reply_follow_up`, off by
-default; turn it on only once the support intake answers `op: "rebind"`).
+under `/api/support/changes`). A closed report that has a ticket keeps its
+reply box: the reporter and an admin can comment and attach files as on any
+report, the box reads "Support closed this ticket. A reply opens a follow-up
+ticket.", and the admin's External tracker panel says the next reply moves the
+report on. `agnes issue show` prints `ticket closed` in its header line.
 
-With the switch off, a closed report takes no more replies. The report stays
-**Resolved**, its panel's badge row adds **Replies closed**, and its reply box
-is replaced by an info alert: "This report is closed. If you still need help,
-report a new problem.", with a **Report a new problem** button under it that
-closes the report's panel and opens the same **Report a problem** dialog as
-everywhere else, with nothing prefilled. The admin's report panel shows the
-same badge and an alert reading "This report is closed in the support tracker,
-so replies are turned off." instead, with no button. The API refuses a comment
-or a comment upload on such a report with `409 replies_closed`, for the
-reporter and for an admin, so `agnes issue comment`, `agnes admin issue reply`
-and the MCP comment tools say the same; a panel that meets the refusal shows
-it and swaps the reply box for the notice. A file uploaded after the close onto a
-comment posted moments before it is refused, so the comment goes without it. The same refusal
-holds with the switch on for a report the tracker closed without naming a
-ticket, since there is no ticket to follow up.
-
-With the switch on, a closed report that has a ticket keeps its reply box: the
-reporter and an admin can comment and attach files as on any report, the box
-reads "Support closed this ticket. A reply opens a follow-up ticket.", and the
-admin's External tracker panel says the next reply moves the report on. The
-detail response carries `replies_open`, which the panels read to choose
-between the two. `agnes issue show` prints `ticket closed` in its header line
-in both cases.
+A report the tracker closed without naming a ticket takes no more replies,
+since there is no ticket to follow up. Its badge row adds **Replies closed**
+and its reply box is replaced by "This report is closed. If you still need
+help, report a new problem." with a **Report a new problem** button (the
+admin's panel reads "This report is closed in the support tracker, so replies
+are turned off.", with no button), and the API refuses a comment or a comment
+upload with `409 replies_closed`. The detail response carries `replies_open`,
+which the panels read to choose between the two.
 
 The reply is stored as usual and waits in the outbound queue. Before the sender
-delivers any comment or comment file of a report with `replies_closed`, with the
-switch on or off, it asks
+delivers any comment or comment file of a report with `replies_closed`, it asks
 the support intake to move the report (`op: "rebind"`, below) and waits for the
 answer; the upload queue skips such a report until then. Only after the new key
 is recorded does it deliver the queued replies, with the ordinary `comment` and
@@ -238,9 +221,8 @@ is in flight while the key changes, and the guard that refuses to record a
 comment against a key the report no longer holds never fires for it. Both
 senders (the write path's background task and the retry worker) do this; the
 intake answers both with the same key and the write below makes the second a
-no-op. The switch decides only whether a reply is accepted: a reply accepted
-while it was on, and one posted moments before the close arrived, both go to
-the follow-up ticket, even if the switch is off by the time they are sent.
+no-op. A reply posted moments before the close arrived goes to the follow-up
+ticket too.
 
 The support contract operation:
 
@@ -698,20 +680,17 @@ Refusals: `400 missing_reason`, `400 unknown_responder`, `409 not_triaged`,
 withheld from outside services cannot go to the support tracker),
 `409 tracker_unavailable` (the outbound mirror is not configured, or the report
 was filed before its cutover, so the sender would never file it),
-`409 declined_by_support` (support declined it and released its key; sending
-it back needs a relink), `409 withdrawn_from_support` (the same, for a report
-withdrawn from support), both only with `issue_relink` off,
+`409 declined_by_support` and `409 withdrawn_from_support` (the support tracker
+still holds a report whose key it declined or that was withdrawn),
 `409 withdraw_pending` and `409 relink_pending` (see Relink below) and
-`409 withdraw_not_available`: with the `issue_withdraw` switch off, a report
-already linked to a support tracker ticket cannot move elsewhere, because that
-withdraws it from the tracker. The filing write itself checks the hold, so a
+`409 withdraw_not_available` (a report linked to a ticket that is not with the
+support tracker). The filing write itself checks the hold, so a
 report moved away while it was being filed is not linked to the ticket the
 tracker created; the sender logs that ticket as one to check.
 
-**Withdraw.** Behind the `issue_withdraw` rollout switch (on top of the two
-above). Reassigning a report that the support tracker holds on a ticket to a
+**Withdraw.** Reassigning a report that the support tracker holds on a ticket to a
 group or the coordinators withdraws it from support. The coordinators respond
-to such reports while the switch is on, as to their own: they see them under
+to such reports as to their own: they see them under
 Assigned to my teams, read them as an admin does (thread, files, context),
 reply to them (a reply is sent to support's ticket, author kind `admin`, as an
 admin's is) and withdraw them; admins always could. In the
@@ -745,7 +724,7 @@ reassign transaction, with the same version check, the report gets a
 
 A report reassigned away from the support tracker while its filing was in
 flight is not linked to the ticket the tracker created (see Reassign above);
-with withdraw on, that ticket gets the same release and withdraw message, so
+that ticket gets the same release and withdraw message, so
 support is not left holding it.
 
 On the answer the link is cleared (`_detach`): the key moves into
@@ -757,17 +736,15 @@ withdraw first, and the decline's push is ignored whether it lands before or
 after the answer, so both orders end the same); `already_resolved` or
 `already_closed` (support had finished with it; it is still withdrawn here).
 When the answer names another key (the intake followed a superseded ticket),
-that key is released too. A report withdrawn from support cannot be
-reassigned back to the support tracker (`409 withdrawn_from_support`) unless
-`issue_relink` is on (Relink below). The reporter sees none of this: the report stays open, its
+that key is released too. A report withdrawn from support goes back to it with
+a relink (below). The reporter sees none of this: the report stays open, its
 tracker key is gone from the page once the link is cleared, and the reason
 lives in the responder history here and, on the support side, only in an
 internal note on the ticket (the support intake never posts it publicly). A reply sent in the moment the withdraw
 commits may still reach the ticket, where the intake refuses it for good once
 the ticket is withdrawn.
 
-**Relink.** Behind the `issue_relink` rollout switch (on top of responder
-queues and triage). Reassigning a report whose key is released, because
+**Relink.** Reassigning a report whose key is released, because
 support declined it or it was withdrawn, to the support tracker sends it to
 support again. In the reassign transaction, with the same version check, the
 report's release rows are deleted first, so every hold that reads them lets
@@ -1006,9 +983,7 @@ reassign.
   withdraw path: its key is released at once, the move's release row queues
   `op: "withdraw"` with the reason "Duplicate of #N (KEY): <reason>" (the
   original's own ticket key, when it has one), and the
-  report moves to the coordinators. Nothing else is sent for that key. This
-  needs `issue_withdraw` on; with it off the mark answers
-  `409 withdraw_not_available` and changes nothing. A duplicate with the
+  report moves to the coordinators. Nothing else is sent for that key. A duplicate with the
   support tracker but not yet filed also moves to the coordinators, so a ticket
   filed while the mark landed is withdrawn as an orphan ticket. The reason is
   at most 700 characters, so it arrives whole.
@@ -1089,14 +1064,12 @@ By default the support tracker pushes each change to
 `POST /api/support/changes`. An instance on a private network, reached only
 through a VPN or a zero-trust client, never receives that push, while its own
 calls to the tracker still work. Such an instance can ask for its changes
-instead: with the rollout switch `support_pull_inbound`
-(`features.support_pull_inbound`, off by default, #7392) on and
-`support.inbound` set to `pull`, the `support-pull` job calls the tracker's
+instead: with `support.inbound` set to `pull`, the `support-pull` job calls the tracker's
 `changes` op every `support.pull_interval` seconds (default 300, whole
 minutes), authenticated with the intake secret. No push secret and no inbound
 route are needed; `POST /api/support/changes` keeps answering
 `503 not_configured` while the push secret is unset. Switching back to push
-needs only the setting. Neither setting has an environment override.
+needs only the setting. Neither `support.inbound` nor `support.pull_interval` has an environment override.
 
 The job applies each answer with the same code the push endpoint runs
 (`apply_support_changes` in `app/api/support.py`): validation, per-change

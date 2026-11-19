@@ -1023,10 +1023,9 @@ def _withdraw_unlinked(issue_id: str, key: str, current: dict[str, Any]) -> bool
         return False
     if current.get("status") == "resolved" and _repo().duplicate_of(issue_id) is None:
         return False
-    from src.issue_triage import withdraw_on
     from src.repositories import issue_triage_repo
 
-    if not withdraw_on() or not issue_triage_repo().withdraw_unlinked_ticket(issue_id, key):
+    if not issue_triage_repo().withdraw_unlinked_ticket(issue_id, key):
         return False
     logger.info("issue %s left the support tracker while %s was being filed; withdrawing that ticket", issue_id, key)
     deliver_withdraw(issue_id)
@@ -1636,12 +1635,6 @@ def _deliver_claimed_comment(comment: dict[str, Any], repo: Any, *, deadline: fl
             logger.info("comment %s: one of its linked files is held elsewhere; not sending", comment["id"])
             return False
         return _post_comment_with_files(comment, repo, issue_key=issue_key, named=files.named, links=links)
-
-
-def follow_up_on() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("issue_reply_follow_up"))
 
 
 def _rebind(comment: dict[str, Any], issue: dict[str, Any], repo: Any) -> str | None:

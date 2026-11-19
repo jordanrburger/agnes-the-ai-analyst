@@ -68,8 +68,10 @@ and when.
 
 A reply from the support team lands in the report's conversation, on
 [My reports](/me/issues) for the reporter and on
-[Issue reports](/admin/issues) for admins. With withdrawing on, coordinators
-also see the reports the support team holds, under
+[Issue reports](/admin/issues) for admins. An instance the support team's
+tracker cannot reach pulls their replies every few minutes; the **Support
+mirror** card shows the last pull and its error. Coordinators also see the
+reports the support team holds, under
 [**Assigned to my teams**](/me/issues?scope=assigned), and can reply to them.
 
 ## Reports the support team holds
@@ -104,27 +106,8 @@ which you want off, if any.
 | **Replies in Needs you**: tell a team when the reporter replies | **Tell responder groups when a reporter replies** (`issue_responder_reply_items`) | A team sees a reply only when it opens the report. | Team queues |
 | **Participants**: add colleagues to a report | **Participants on issue reports** (`issue_participants`) | Only the reporter, the team holding it and admins see a report. | With the support team: their side must take participants first, which your operator knows. |
 | **Duplicates**: mark a report a duplicate of another | **Mark issue reports as duplicates** (`issue_duplicates`) | Duplicates are resolved by hand. | Triage, team queues and participants |
-| **Quiet admin queue**: leave reports the support team holds out of the admins' Needs you | **Leave reports sent to the support tracker out of Needs you** (`admin_queue_skips_linked_reports`) | Admins get a Needs you item for every open report, including the ones the support team holds. | The support team |
 | **Waiting on reporter**: mark a report as waiting on its reporter | **Mark issue reports as waiting on the reporter** (`issue_awaiting_reporter`) | Only the support team sets a report to waiting. | For teams: team queues |
 | **Failure reports**: file a report on its own when the same error or tool keeps failing | **File recurring tool failures as issue reports** (`session_analysis_failure_issues`), under [Knowledge & memory › Advanced › Session analysis](/admin/server-config/knowledge#setting-session-analysis-failure-issues-enabled) | Only people file reports. | Session analysis on |
-
-With the support team, your operator also turns on four more switches once
-the support team's side handles them; they are not a decision for you:
-
-- **Withdraw issue reports from the support tracker** (`issue_withdraw`):
-  coordinators and admins can take a report back from the support team.
-  Coordinators also see and reply to the reports the support team holds, and
-  marking a report a duplicate while the support team holds it needs this.
-- **Send released issue reports back to the support tracker**
-  (`issue_relink`): they can send it to the support team again.
-- **Open a follow-up ticket on a reply to a closed report**
-  (`issue_reply_follow_up`): a reporter can reply after the support team
-  closed a report for good.
-- **Pull changes from the support tracker** (`support_pull_inbound`): for an
-  instance the support team's tracker cannot reach, such as one only open
-  through your VPN, {{ brand }} pulls the support team's replies and status
-  changes every few minutes instead of waiting for them. The **Support
-  mirror** card then shows when it last pulled them and the last error.
 
 **Failure reports.** {{ brand }} files a report from
 `system:session-analysis` when the same one of {{ brand }}'s own errors (an

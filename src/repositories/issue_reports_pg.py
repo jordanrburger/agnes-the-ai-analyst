@@ -850,7 +850,6 @@ class IssueReportsPgRepository:
         resolved_by: str,
         version: int,
         default_responder: Responder,
-        allow_withdraw: bool,
         cap: int = MAX_PARTICIPANTS,
     ) -> MarkedDuplicate:
         if issue_id == original_id:
@@ -907,7 +906,7 @@ class IssueReportsPgRepository:
             )
             withdraws = key is not None and not released
             on_tracker = current["responder_kind"] == "support_tracker"
-            if withdraws and not (allow_withdraw and on_tracker):
+            if withdraws and not on_tracker:
                 raise DuplicateRefused(REFUSED_WITHDRAW)
             end_hold(conn, issue_id, outcome=OUTCOME_STAFF, route=False)
             target = (
