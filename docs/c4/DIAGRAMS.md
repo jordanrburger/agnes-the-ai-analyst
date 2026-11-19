@@ -173,6 +173,8 @@ flowchart TB
     e_dataAppsEgressProxy["dataapps-egress-proxy<br/>[Container: Python]"]
     e_renderBrowser["Render browser<br/>[Container: Docker, Chromium]"]
     e_renderEgressProxy["Render egress proxy<br/>[Container: Python]"]
+    e_previewBrowser["Preview browser<br/>[Container: Docker, Chromium]"]
+    e_previewEgressProxy["Preview egress proxy<br/>[Container: Python]"]
     e_stepEgressProxy["Workflow step egress proxy<br/>[Container: Python]"]
     e_computersRunner["computers-runner<br/>[Container: Python]"]
     e_computersHost["Computers host setup<br/>[Container: bash, Incus CLI]"]
@@ -256,6 +258,10 @@ flowchart TB
   e_appsRunner -->|"Creates the job's egress proxy with its allowlist and removes it with the job…"| e_renderEgressProxy
   e_renderBrowser -->|"Every navigation, redirect and subresource [HTTP proxy, CONNECT]"| e_renderEgressProxy
   e_renderEgressProxy -->|"Artifact version pages and assets on the reader host, opened with a render…"| e_api
+  e_appsRunner -->|"Creates the preview network and the long-lived preview browser, runs one…"| e_previewBrowser
+  e_appsRunner -->|"Creates the preview egress proxy with the reader host allowlist and removes it…"| e_previewEgressProxy
+  e_previewBrowser -->|"Every navigation, redirect and subresource [HTTP proxy, CONNECT]"| e_previewEgressProxy
+  e_previewEgressProxy -->|"Artifact version pages, assets and shared data snapshots on the reader host…"| e_api
   e_appsRunner -->|"Creates the step's internal network and its egress proxy with the step's…"| e_stepEgressProxy
   e_sandbox -->|"Workflow agent step: every outbound connection, Agnes API and MCP calls and…"| e_stepEgressProxy
   e_stepEgressProxy -->|"The step sandbox's Agnes API and MCP calls, to the Agnes server's own host and…"| e_api
@@ -303,7 +309,7 @@ flowchart TB
   class e_spa,e_api,e_gateway,e_worker,e_cli,e_claudeCode,e_codex,e_grokBot container
   class e_appState,e_extracts,e_analytics,e_stateDisk,e_localAnalytics datastore
   class e_renderBrowser,e_renderEgressProxy,e_stepEgressProxy,e_computer,e_sandbox,e_sandboxMetadataGuard,e_fetchSqlRunner,e_sheetEngineWorker,e_dataApp ephemeral
-  class e_caddy,e_scheduler,e_migrate,e_stateApplier,e_hostCollector,e_dbBackupJobs,e_dataMigrate,e_oneShotExtract,e_appsRunner,e_egressProxy,e_dataAppsEgressProxy,e_computersRunner,e_computersHost,e_telegramBot,e_kaiAgent,e_coordination,e_nativeRuntimeHost infra
+  class e_caddy,e_scheduler,e_migrate,e_stateApplier,e_hostCollector,e_dbBackupJobs,e_dataMigrate,e_oneShotExtract,e_appsRunner,e_egressProxy,e_dataAppsEgressProxy,e_previewBrowser,e_previewEgressProxy,e_computersRunner,e_computersHost,e_telegramBot,e_kaiAgent,e_coordination,e_nativeRuntimeHost infra
   class e_businessUser,e_administrator person
 ```
 
@@ -1939,6 +1945,9 @@ flowchart LR
   e_apiRender -->|"Render jobs, findings and screenshots [SQL]"| e_appState
   e_apiRender -->|"Stores single-use render grants [in-process or Redis]"| e_coordination
   e_apiArtifactsReader -->|"Redeems a render grant and holds a render-bound asset token only while the job…"| e_apiRender
+  e_apiRender -->|"Takes one artifact preview screenshot at a time and asks for a recycle after a…"| e_appsRunner
+  e_apiArtifactsReader -->|"Redeems an identity-less preview grant; preview-bound data and asset tokens…"| e_apiRender
+  e_apiArtifactsService -->|"Queues a preview after a live publish or head pin, and cancels previews and…"| e_apiRender
   e_apiArtifactsReader -->|"Audience, secrets and the design kit; renders a working-copy preview with the…"| e_apiArtifactsService
   e_apiArtifactsReader -->|"Serves live data and queues a refresh [in-process]"| e_apiArtifactsLiveData
   e_apiArtifactsReader -->|"Reads current curation and bounded hierarchy snapshots using reader-host…"| e_apiArtifactKnowledgeSpaces

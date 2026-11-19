@@ -842,7 +842,7 @@ imported artifact gets words of its own.
 
 Every artifact has a **cover image**. When you share a public link in
 Facebook, LinkedIn, Slack or Teams, that image, the title and the summary are
-what the link shows. The cover comes from one of three places, in this order:
+what the link shows. The cover comes from one of four places, in this order:
 
 1. **author** — an image an Editor uploaded.
 2. **extracted** — the image the document itself names for link previews
@@ -853,7 +853,16 @@ what the link shows. The cover comes from one of three places, in this order:
    uses a picture of the top of your document, laid out on a narrow page so the
    text stays readable at link-preview size; a document whose top part holds a
    table with more than six columns gets no such picture.
-3. **generated** — a card {{ brand }} draws from the title, summary, owner and
+3. **rendered** — a screenshot {{ brand }} takes in the background, usually
+   within a minute of publishing, of a version that has neither of the above.
+   It is never taken when readers see their own data (`viewer`), when the
+   artifact reads live data from tools or has a password; setting a password
+   or switching to `viewer` later deletes these screenshots. Someone who may
+   not see the artifact's shared data sees the generated card instead, and a
+   public link shows the screenshot of shared data only when you allowed a
+   public data snapshot. Until a new version's screenshot is ready the card
+   keeps the previous one.
+4. **generated** — a card {{ brand }} draws from the title, summary, owner and
    instance name, so a link never shows a blank box.
 
 Every cover is shown at 1200 by 630 pixels. Upload PNG, JPEG, WebP or GIF

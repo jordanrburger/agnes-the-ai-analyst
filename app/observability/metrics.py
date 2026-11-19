@@ -818,6 +818,18 @@ class _SharePointSyncCollector:
 
 REGISTRY.register(_SharePointSyncCollector())
 
+
+# No auth dependency — mirrors app/api/health_probes.py's unauthenticated LB
+# probes. Internal scrape only; operators must not expose this publicly (see
+# docs/observability.md).
+router = APIRouter(tags=["metrics"])
+
+
+@router.get(METRICS_PATH)
+def metrics_endpoint() -> Response:
+    return metrics_response()
+
+
 _PREVIEW_REASONS = frozenset({"new_version", "backfill"})
 _PREVIEW_RENDER_BUCKETS = (1, 2, 5, 10, 20, 30, 60, 120, float("inf"))
 
@@ -908,25 +920,3 @@ class _ArtifactPreviewQueueCollector:
 
 
 REGISTRY.register(_ArtifactPreviewQueueCollector())
-
-
-# No auth dependency — mirrors app/api/health_probes.py's unauthenticated LB
-# probes. Internal scrape only; operators must not expose this publicly (see
-# docs/observability.md).
-router = APIRouter(tags=["metrics"])
-
-
-@router.get(METRICS_PATH)
-def metrics_endpoint() -> Response:
-    return metrics_response()
-
-
-# No auth dependency — mirrors app/api/health_probes.py's unauthenticated LB
-# probes. Internal scrape only; operators must not expose this publicly (see
-# docs/observability.md).
-router = APIRouter(tags=["metrics"])
-
-
-@router.get(METRICS_PATH)
-def metrics_endpoint() -> Response:
-    return metrics_response()
