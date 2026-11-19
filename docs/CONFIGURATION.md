@@ -1205,12 +1205,13 @@ into these limits: build the index rather than raising the limits. Check with
 
 The statement migration 0369 logs builds the index on every partition in one
 go and blocks telemetry inserts while it runs, so run it only in a maintenance
-window. To build it while telemetry keeps arriving, create the parent alone, in
-its own short transaction after `set lock_timeout = '2s'` so it gives up instead
-of queueing inserts behind it (retry when it times out), with `create index if
-not exists ix_telemetry_batches_session_refs on only telemetry_batches using gin
-(session_refs) where session_refs is not null`; it stays not valid until every
-partition has its index attached. Then list the
+window. To build it while telemetry keeps arriving, first create the parent
+alone in one short transaction, so its lock wait gives up instead of queueing
+inserts behind it: `begin; set local lock_timeout = '2s'; create index if not
+exists ix_telemetry_batches_session_refs on only telemetry_batches using gin
+(session_refs) where session_refs is not null; commit;` (on a timeout, roll back
+and retry later). It stays not valid until every partition has its index
+attached. Run the steps below after that transaction, outside any transaction. Then list the
 partitions with no attached index: `select c.inhrelid::regclass from pg_inherits
 c where c.inhparent = 'telemetry_batches'::regclass and not exists (select 1
 from pg_inherits i join pg_index x on x.indexrelid = i.inhrelid where
