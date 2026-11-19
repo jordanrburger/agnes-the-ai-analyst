@@ -1871,3 +1871,48 @@ class ImprovementProposalsPgRepository:
         with self._engine.connect() as conn:
             row = conn.execute(_IMPACT, {"since": since, "until": until, "group_scope": GROUP_SCOPE_SQL}).one()
         return {key: int(value or 0) for key, value in row._mapping.items()}
+
+    def capability_evidence(
+        self,
+        *,
+        since: datetime,
+        limit: int,
+        reader: MemoryReader,
+        holder_id: str | None = None,
+        receiver_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        from src.repositories.capability_evidence_pg import live_person_sql
+
+        p, e = self._proposals, self._evidence
+        conditions = [
+            p.c.target_kind == "memory",
+            p.c.status == "applied",
+            p.c.decided_at >= since,
+            p.c.decided_by.is_not(None),
+            e.c.confirmed_by_user.is_(True),
+            e.c.withdrawn_at.is_(None),
+            e.c.user_id.is_not(None),
+            e.c.user_id != p.c.decided_by,
+            sa.text(live_person_sql("improvement_proposals.decided_by")),
+            reader.proposal_clause(p),
+        ]
+        if holder_id is not None:
+            conditions.append(e.c.user_id == holder_id)
+        if receiver_id is not None:
+            conditions.append(p.c.decided_by == receiver_id)
+        stmt = (
+            sa.select(
+                p.c.id.label("ref"),
+                e.c.user_id.label("holder_id"),
+                p.c.decided_by.label("receiver_user_id"),
+                p.c.decided_at.label("occurred_at"),
+            )
+            .distinct()
+            .select_from(p.join(e, e.c.proposal_id == p.c.id))
+            .where(*conditions)
+            .order_by(p.c.decided_at.desc(), p.c.id)
+            .limit(max(1, int(limit)))
+        )
+        with self._engine.connect() as conn:
+            rows = conn.execute(stmt).mappings().all()
+        return [dict(r) for r in rows]
