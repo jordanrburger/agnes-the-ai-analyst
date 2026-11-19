@@ -32,7 +32,8 @@
     "0599_oauth_refresh_rotated_at",
     "0600_business_owner_routing",
     "0601_artifact_reader_drafts",
-    "0602_artifact_response_receipts"
+    "0602_artifact_response_receipts",
+    "0603_users_admin_reset_token"
   ],
-  "stamp": "0603_computer_held_profile"
+  "stamp": "0604_computer_held_profile"
 }
