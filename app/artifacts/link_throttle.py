@@ -41,19 +41,35 @@ _clock = time.monotonic
 _sleep = asyncio.sleep
 
 
+def _positive(raw: Any, default: int) -> int:
+    if isinstance(raw, bool):
+        return default
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return default
+    return value if value >= 1 else default
+
+
 def limits() -> dict[str, int]:
     """``artifacts.readable_link`` from instance.yaml, each a positive integer or its default."""
     from app.instance_config import get_value
 
-    out: dict[str, int] = {}
-    for key, default in DEFAULTS.items():
-        raw = get_value("artifacts", "readable_link", key, default=default)
-        try:
-            value = int(raw)
-        except (TypeError, ValueError):
-            value = default
-        out[key] = value if value >= 1 and not isinstance(raw, bool) else default
-    return out
+    return {
+        "burst": _positive(get_value("artifacts", "readable_link", "burst", default=None), DEFAULTS["burst"]),
+        "refill_seconds": _positive(
+            get_value("artifacts", "readable_link", "refill_seconds", default=None), DEFAULTS["refill_seconds"]
+        ),
+        "max_wait_seconds": _positive(
+            get_value("artifacts", "readable_link", "max_wait_seconds", default=None), DEFAULTS["max_wait_seconds"]
+        ),
+        "max_waiters": _positive(
+            get_value("artifacts", "readable_link", "max_waiters", default=None), DEFAULTS["max_waiters"]
+        ),
+        "idle_ttl_seconds": _positive(
+            get_value("artifacts", "readable_link", "idle_ttl_seconds", default=None), DEFAULTS["idle_ttl_seconds"]
+        ),
+    }
 
 
 def _keys(request: Request, user: Any) -> list[str]:

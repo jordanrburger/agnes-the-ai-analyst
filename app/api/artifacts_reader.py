@@ -963,6 +963,13 @@ def meta_tags_html(tags: list[tuple[str, str]]) -> str:
     return "".join(lines)
 
 
+def _share_url(artifact: dict) -> str | None:
+    from app.instance_config import artifacts_config
+    from src.artifacts.service import share_url_for
+
+    return share_url_for(artifact, artifacts_config())
+
+
 def _preview_snippet(ctx: ReaderContext) -> bytes:
     return meta_tags_html(preview_tags(ctx.artifact)).encode("utf-8")
 
@@ -2195,9 +2202,7 @@ def _menu_tail(
         space_home=space_home,
         copy_path=copy_path,
         share_url=(
-            _service().reader_urls(pub).get("share_url")
-            if page is None and copy_path == "/p/" + quote(str(pub["share_id"]), safe="")
-            else None
+            _share_url(pub) if page is None and copy_path == "/p/" + quote(str(pub["share_id"]), safe="") else None
         ),
         open_comments=open_comments,
         xlsx=page is None and _serves_sheet(ctx, number if number is not None else pub.get("head_version")),

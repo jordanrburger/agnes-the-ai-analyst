@@ -2348,6 +2348,7 @@ def share(
 
     if end_given and level is None and state.get("share_generation") is not None:
         body["expected_share_generation"] = state["share_generation"]
+    links = _share_link_fields(artifact_id)
     resp = api_put(f"/api/sharing/artifact/{artifact_id}", json=body)
     if resp.status_code == 409 and _detail_code(resp) == "share_changed_since":
         typer.echo("The artifact's sharing changed meanwhile, so nothing was written. Run the command again.", err=True)
@@ -2355,7 +2356,6 @@ def share(
     if resp.status_code not in (200, 202):
         _fail(resp, ref=artifact_id)
     result = resp.json()
-    links = _share_link_fields(artifact_id)
     if as_json:
         typer.echo(json.dumps({**result, **_without_url(links)}, indent=2, default=str))
         return
