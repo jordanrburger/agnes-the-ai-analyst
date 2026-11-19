@@ -1208,7 +1208,8 @@ go and blocks telemetry inserts while it runs, so run it in a maintenance
 window. If the index is listed but not valid, rebuild it in a maintenance window
 in one transaction: `begin; drop index ix_telemetry_batches_session_refs;`
 followed by the statement migration 0369 logged, then `commit;` (a failure rolls
-both back). Building it while telemetry keeps arriving is possible with
+both back). Until it ends, both reads and writes of `telemetry_batches` wait, so
+the window has to allow for both. Building it while telemetry keeps arriving is possible with
 PostgreSQL's per-partition procedure
 (https://www.postgresql.org/docs/current/ddl-partitioning.html#DDL-PARTITIONING-DECLARATIVE-MAINTENANCE),
 but it needs care with lock waits and with the day partitions ingest creates
