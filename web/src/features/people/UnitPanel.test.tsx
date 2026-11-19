@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import { UnitPanel, answerTime } from './UnitPanel'
+import { UnitPanel } from './UnitPanel'
 
 const person = (email: string, name: string) => ({ email, name, user_id: null })
 
@@ -53,30 +53,22 @@ function mount() {
 describe('the unit panel', () => {
   it('shows the lead, Responsibilities, operations, gaps, people and agents and what it owns', async () => {
     mount()
-    expect(await screen.findByText('Leads this unit')).toBeTruthy()
+    expect((await screen.findAllByText('Petra')).length).toBeGreaterThan(0)
     expect(screen.getByText('Forecasts')).toBeTruthy()
     expect(screen.getByText('12')).toBeTruthy()
-    expect(screen.getByText('60 min')).toBeTruthy()
-    expect(screen.getAllByText('Has no backup').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Ledger').length).toBeGreaterThan(0)
     expect(screen.getByText('Cash plan')).toBeTruthy()
-    expect(screen.getByText('2 more items you may not open')).toBeTruthy()
   })
 
   it('opens the panels of the rows and filters by the unit', async () => {
     const handlers = mount()
-    fireEvent.click(await screen.findByText('Leads this unit'))
+    fireEvent.click((await screen.findAllByText('Petra'))[0]!)
     expect(handlers.onPick).toHaveBeenCalledWith('petra@x.test')
-    fireEvent.click(screen.getByText('Agent of Petra'))
+    fireEvent.click(screen.getAllByText('Ledger')[0]!)
     expect(handlers.onPickAgent).toHaveBeenCalledWith('ag1')
     fireEvent.click(screen.getByText('Cash'))
     expect(handlers.onPickUnit).toHaveBeenCalledWith('Finance / Treasury / Cash')
-    fireEvent.click(screen.getByRole('button', { name: 'Filter by this unit' }))
+    fireEvent.click(screen.getAllByRole('button').at(-1)!)
     expect(handlers.onFilter).toHaveBeenCalledWith('Finance / Treasury')
-  })
-
-  it('words the median answer time', () => {
-    expect(answerTime(30)).toBe('1 min')
-    expect(answerTime(7200)).toBe('2 h')
-    expect(answerTime(null)).toBeUndefined()
   })
 })

@@ -3,12 +3,13 @@ import { useQuery } from '@tanstack/react-query'
 import { FactList, ListRow, SidePanelSection, StateView, type Fact } from '../../patterns'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { humanError } from '../../api/errorMessages'
+import { formatNumber } from '../../patterns/numberFormat'
 import { pluralize } from '../../patterns/pluralize'
 import { peopleApi, unitKey, type DirectoryUnit } from './api'
 import { personName, unitParam, unitPathOf } from './model'
 import { PersonFace } from './PeopleTable'
 import { UnitLinks } from './PersonFacts'
-import { ShowMoreRow, useShowMore } from './ShowMore'
+import { QuickFilterRows } from './QuickFilter'
 
 const FIRST = 5
 
@@ -44,9 +45,9 @@ export function unitSubtitle(unit: DirectoryUnit): string {
 }
 
 function details(unit: DirectoryUnit): Fact[] {
-  const facts: Fact[] = [{ label: 'People', value: String(unit.member_count) }]
+  const facts: Fact[] = [{ label: 'People', value: formatNumber(unit.member_count) }]
   if (unit.agent_count !== null && unit.agent_count !== undefined)
-    facts.push({ label: 'Agents', value: String(unit.agent_count) })
+    facts.push({ label: 'Agents', value: formatNumber(unit.agent_count) })
   return facts
 }
 
@@ -99,11 +100,6 @@ function Home({
   const hiddenOwned = unit.owned_hidden_count ?? 0
   const operations = unit.operations
   const median = answerTime(operations?.median_answer_seconds)
-  const lines = useShowMore(responsibilities, FIRST)
-  const gaps = useShowMore(coverage, FIRST)
-  const members = useShowMore(directMembers, FIRST)
-  const unitAgents = useShowMore(agents, FIRST)
-  const items = useShowMore(owned, FIRST)
   const unlisted = Math.max((unit.responsibility_count ?? 0) - responsibilities.length, 0)
   return (
     <>
@@ -129,18 +125,27 @@ function Home({
           title="Responsibilities"
           description={pluralize(unit.responsibility_count ?? responsibilities.length, 'line')}
         >
-          {lines.shown.map((item) => (
-            <ListRow
-              key={`${item.person.email}:${item.text}`}
-              size="large"
-              mark={<PersonFace person={item.person} size={32} />}
-              title={item.text}
-              sub={personName(item.person)}
-              onClick={() => onPick(item.person.email)}
-            />
-          ))}
-          <ShowMoreRow {...lines} singular="more line" />
-          {unlisted > 0 && (lines.open || lines.hidden === 0) && (
+          <QuickFilterRows
+            rows={responsibilities}
+            noun={{ one: 'line', other: 'lines' }}
+            initialCount={FIRST}
+            searchText={(item) => [item.text, personName(item.person)]}
+            nothingFound="No line matches."
+          >
+            {(visible) =>
+              visible.map((item) => (
+                <ListRow
+                  key={`${item.person.email}:${item.text}`}
+                  size="large"
+                  mark={<PersonFace person={item.person} size={32} />}
+                  title={item.text}
+                  sub={personName(item.person)}
+                  onClick={() => onPick(item.person.email)}
+                />
+              ))
+            }
+          </QuickFilterRows>
+          {unlisted > 0 && (
             <ListRow interactive={false} muted title={pluralize(unlisted, 'more line')} />
           )}
         </SidePanelSection>
@@ -152,8 +157,8 @@ function Home({
         >
           <FactList
             facts={[
-              { label: 'Questions', value: String(operations.questions) },
-              { label: 'People asked', value: String(operations.people_asked) },
+              { label: 'Questions', value: formatNumber(operations.questions) },
+              { label: 'People asked', value: formatNumber(operations.people_asked) },
               ...(median ? [{ label: 'Median answer time', value: median }] : []),
             ]}
             label="Operations of this unit"
@@ -164,28 +169,41 @@ function Home({
         {coverage.length === 0 ? (
           <ListRow interactive={false} muted title="No gaps found." />
         ) : (
-          gaps.shown.map((gap) => {
-            const person = gap.person
-            const agent = gap.agent
-            return (
-              <ListRow
-                key={`${gap.reason}:${agent?.id ?? person?.email}`}
-                size="large"
-                mark={
-                  agent ? (
-                    <AgentAvatar seed={agent.id} size={32} />
-                  ) : person ? (
-                    <PersonFace person={person} size={32} />
-                  ) : undefined
-                }
-                title={agent ? agent.name : person ? personName(person) : ''}
-                sub={gapLine(gap)}
-                onClick={() => (agent ? onPickAgent(agent.id) : person && onPick(person.email))}
-              />
-            )
-          })
+          <QuickFilterRows
+            rows={coverage}
+            noun={{ one: 'gap', other: 'gaps' }}
+            initialCount={FIRST}
+            searchText={(gap) => [
+              gap.agent?.name ?? '',
+              gap.person ? personName(gap.person) : '',
+              gapLine(gap),
+            ]}
+            nothingFound="No gap matches."
+          >
+            {(visible) =>
+              visible.map((gap) => {
+                const person = gap.person
+                const agent = gap.agent
+                return (
+                  <ListRow
+                    key={`${gap.reason}:${agent?.id ?? person?.email}`}
+                    size="large"
+                    mark={
+                      agent ? (
+                        <AgentAvatar seed={agent.id} size={32} />
+                      ) : person ? (
+                        <PersonFace person={person} size={32} />
+                      ) : undefined
+                    }
+                    title={agent ? agent.name : person ? personName(person) : ''}
+                    sub={gapLine(gap)}
+                    onClick={() => (agent ? onPickAgent(agent.id) : person && onPick(person.email))}
+                  />
+                )
+              })
+            }
+          </QuickFilterRows>
         )}
-        <ShowMoreRow {...gaps} singular="more gap" />
       </SidePanelSection>
       {(unit.sub_units.length > 0 || directMembers.length > 0 || agents.length > 0) && (
         <SidePanelSection title="People and agents">
@@ -197,42 +215,69 @@ function Home({
               onClick={() => onPickUnit(unitParam([...path, sub]))}
             />
           ))}
-          {members.shown.map((member) => (
-            <ListRow
-              key={member.email}
-              size="large"
-              mark={<PersonFace person={member} size={32} />}
-              title={personName(member)}
-              sub={member.title ?? undefined}
-              onClick={() => onPick(member.email)}
-            />
-          ))}
-          <ShowMoreRow {...members} singular="more person" plural="more people" />
-          {unitAgents.shown.map((agent) => (
-            <ListRow
-              key={agent.id}
-              size="large"
-              mark={<AgentAvatar seed={agent.id} size={32} />}
-              title={agent.name}
-              sub={agent.owner ? `Agent of ${personName(agent.owner)}` : 'Agent'}
-              onClick={() => onPickAgent(agent.id)}
-            />
-          ))}
-          <ShowMoreRow {...unitAgents} singular="more agent" />
+          <QuickFilterRows
+            rows={directMembers}
+            noun={{ one: 'person', other: 'people' }}
+            initialCount={FIRST}
+            searchText={(member) => [personName(member), member.email, member.title ?? '']}
+            nothingFound="Nobody matches."
+          >
+            {(visible) =>
+              visible.map((member) => (
+                <ListRow
+                  key={member.email}
+                  size="large"
+                  mark={<PersonFace person={member} size={32} />}
+                  title={personName(member)}
+                  sub={member.title ?? undefined}
+                  onClick={() => onPick(member.email)}
+                />
+              ))
+            }
+          </QuickFilterRows>
+          <QuickFilterRows
+            rows={agents}
+            noun={{ one: 'agent', other: 'agents' }}
+            initialCount={FIRST}
+            searchText={(agent) => [agent.name, agent.owner ? personName(agent.owner) : '']}
+            nothingFound="No agent matches."
+          >
+            {(visible) =>
+              visible.map((agent) => (
+                <ListRow
+                  key={agent.id}
+                  size="large"
+                  mark={<AgentAvatar seed={agent.id} size={32} />}
+                  title={agent.name}
+                  sub={agent.owner ? `Agent of ${personName(agent.owner)}` : 'Agent'}
+                  onClick={() => onPickAgent(agent.id)}
+                />
+              ))
+            }
+          </QuickFilterRows>
         </SidePanelSection>
       )}
       {(owned.length > 0 || hiddenOwned > 0) && (
         <SidePanelSection title="Owned">
-          {items.shown.map((item) => (
-            <ListRow
-              key={`${item.kind}:${item.id}`}
-              title={item.name}
-              sub={item.kind.replace('_', ' ')}
-              href={item.href ?? undefined}
-              interactive={Boolean(item.href)}
-            />
-          ))}
-          <ShowMoreRow {...items} singular="more item" />
+          <QuickFilterRows
+            rows={owned}
+            noun={{ one: 'item', other: 'items' }}
+            initialCount={FIRST}
+            searchText={(item) => [item.name, item.kind.replace('_', ' ')]}
+            nothingFound="No item matches."
+          >
+            {(visible) =>
+              visible.map((item) => (
+                <ListRow
+                  key={`${item.kind}:${item.id}`}
+                  title={item.name}
+                  sub={item.kind.replace('_', ' ')}
+                  href={item.href ?? undefined}
+                  interactive={Boolean(item.href)}
+                />
+              ))
+            }
+          </QuickFilterRows>
           {hiddenOwned > 0 && (
             <ListRow
               interactive={false}

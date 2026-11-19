@@ -15,23 +15,16 @@ const open: AgentQuestion = {
 
 const client = { answerQuestion: vi.fn() } as unknown as ChatApi
 
+const why = 'Handed over because the owner did not answer in time.'
+
 describe('AgentQuestionCard', () => {
-  it('says why a handed-over question reached the reader', () => {
-    render(
-      <AgentQuestionCard
-        question={{
-          ...open,
-          why: "You are Ondrej Sova's backup for Briefing; Ondrej Sova did not answer for 4 working hours.",
-        }}
-        client={client}
-      />,
-    )
-    expect(screen.getByText(/You are Ondrej Sova's backup for Briefing/)).toBeTruthy()
-    expect(screen.getByText(/Waiting for your answer/)).toBeTruthy()
+  it('shows the reason a handed-over question reached the reader', () => {
+    render(<AgentQuestionCard question={{ ...open, why }} client={client} />)
+    expect(screen.getByText(why)).toBeTruthy()
   })
 
-  it('shows no why line for a question that was not handed over', () => {
+  it('shows no reason for a question that was not handed over', () => {
     render(<AgentQuestionCard question={open} client={client} />)
-    expect(screen.queryByText(/backup for/)).toBeNull()
+    expect(screen.queryByText(why)).toBeNull()
   })
 })

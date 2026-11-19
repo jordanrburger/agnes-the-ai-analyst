@@ -363,7 +363,7 @@ def test_resuming_keeps_the_working_time_that_was_left_across_a_weekend(world):
     tuesday_resume = datetime(2026, 10, 20, 9, 0, tzinfo=UTC)
     _run(
         world,
-        "UPDATE agent_questions SET timezone = 'UTC', remind_at = :d, expires_at = :d WHERE id = :i",
+        "UPDATE agent_questions SET timezone = 'UTC', remind_at = :d, expires_at = :d, handover_at = :d WHERE id = :i",
         d=monday_deadline,
         i=question_id,
     )
@@ -373,6 +373,7 @@ def test_resuming_keeps_the_working_time_that_was_left_across_a_weekend(world):
     assert _scalar(world, "SELECT expires_at FROM agent_questions WHERE id = :i", i=question_id) == datetime(
         2026, 10, 21, 3, 0, tzinfo=UTC
     )
+    assert _scalar(world, "SELECT handover_at > :t FROM agent_questions WHERE id = :i", t=tuesday_resume, i=question_id)
 
 
 def test_two_answers_racing_resolve_once_and_an_answer_racing_expiry_agrees_with_the_stored_state(world):

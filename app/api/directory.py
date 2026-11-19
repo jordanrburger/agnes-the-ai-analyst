@@ -358,6 +358,10 @@ def get_directory_unit(
     """One unit of the company: its place in the tree, the units directly below it, how many people sit in it or below it (`member_count`, the count the Units tree shows), how many have it as their own unit (`direct_member_count`) and those people (`direct_members`; the people of the sub-units are not listed). The directory records no lead for a unit of people; with the People section on the answer derives one (`lead`). `name` is the unit's name, or its path from the top with ` / ` between the levels (`Engineering / Operations`) when the same name exists in more than one branch; a bare name that matches several branches answers `409 directory_unit_ambiguous` with the paths to choose from. A name that itself contains ` / ` is tried as a literal unit name first. A person imported with a unit but no path is counted and listed where the People section's Units tree puts them: under the only branch with that name, else in the deepest unit its branches share, else in no unit. A name no imported row carries answers 404. It describes the organization; it grants nothing. With the People section on, `direct_members`, `direct_member_count`, `member_count` and `sub_units` leave out the members of groups the admin keeps out of the People listing (`people.hidden_groups`). With the People section on, each of `direct_members` carries `status` (`active`, `deactivated` or `not_reported`, with `not_reported_by` and `not_reported_since`) as on a person card; with it off the answer keeps its earlier shape, the people whose own unit it is under `members`, without `direct_member_count` and `direct_members`. With the People section on the answer also carries the unit's home, everyone in the unit or below it: `lead` (derived: the person placed in the unit whose manager is outside it, the one with most reports inside it when several, `person: null` with `candidates` on a tie), `agent_count` and `agents` (ready agents you may see whose unit is this one or below it), `responsibilities` (from the Job Descriptions, the first 100, `responsibility_count` all), `operations` (agent questions addressed to them in the last 7 days and the median answer time), `coverage` (agents without a backup, agents whose owner is deactivated for admins with admin rights active, people whose Responsibilities have no backup, topics only one person holds) and `owned` (artifacts, data apps, Metric Owner metrics, decision and curated domains they own that you may open; `owned_hidden_count` counts the artifacts and data apps you may not). While the directory is switched off on the instance it answers `409 directory_disabled`."""
     people_on = people_enabled()
     found = resolve.unit(name, frozenset(hidden_people()) if people_on else frozenset())
+    if found is None and people_on and isinstance(user, dict):
+        from src.people import unit_home
+
+        found = unit_home.agent_led_unit(name, str(user.get("id") or ""), admin=sees_private_agents(user))
     if found is None:
         raise HTTPException(
             status_code=404,
@@ -386,6 +390,7 @@ def get_directory_unit(
                 _caller(user),
                 admin=sees_private_agents(user),
                 agents_visible=isinstance(user, dict),
+                subject=user,
             )
         )
     log_safe(

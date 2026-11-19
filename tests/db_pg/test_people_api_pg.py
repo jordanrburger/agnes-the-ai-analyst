@@ -1676,6 +1676,10 @@ class TestReportingLinesHighlights:
         body, _ = self._lines(client, amb, depth=5, highlight="my_unit")
         counts = client.get("/api/directory/people", headers=_auth(amb)).json()["view_counts"]
         assert body["highlight_total"] == counts["my_unit"]
+        body, nodes = self._lines(client, amb, depth=5, unit="Finance / A / Ops")
+        listed = client.get("/api/directory/people", params={"unit": "Finance / A / Ops"}, headers=_auth(amb)).json()
+        assert "person:amb@test.com" not in {i for i, n in nodes.items() if n["highlight_match"]}
+        assert body["highlight_total"] == listed["view_counts"]["everyone"]
 
         agents_repo().create(id="ag_t", owner_user_id="petra1", name="T", slug="t", status="ready")
         agent_place_repo().set_place("ag_t", parent_agent_id=None, unit_path=["Finance", "Treasury"], owner_id="petra1")
@@ -1841,6 +1845,31 @@ class TestUnitHomeAndLenses:
         assert ("no_backup", "petra@test.com", None) in reasons
         assert home["owned"] == [] and home["owned_hidden_count"] == 0
         assert "of a unit failed" not in caplog.text
+
+        import sqlalchemy as sa
+
+        with pg_engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO agent_question_hops (question_id, seq, user_id, role, handed_at) "
+                    "VALUES ('q_open', 0, 'petra1', 'owner', now())"
+                )
+            )
+            conn.execute(sa.text("UPDATE agent_questions SET addressee_user_id = 'analyst1' WHERE id = 'q_open'"))
+        handed = client.get(self.UNIT, params={"name": "Finance / Treasury"}, headers=_auth(petra)).json()
+        assert handed["operations"]["questions"] == 2
+
+    def test_an_agent_led_unit_opens_as_a_unit_panel(self, tmp_path, monkeypatch, pg_engine):
+        client, _admin, analyst = self._world(tmp_path, monkeypatch, pg_engine)
+        petra = create_access_token("petra1", "petra@test.com")
+        led = client.put("/api/v1/agents/ag_fin", json={"leads_unit": "Bots"}, headers=_auth(petra))
+        assert led.status_code == 200, led.text
+
+        opened = client.get(self.UNIT, params={"name": "Finance / Treasury / Bots"}, headers=_auth(petra))
+        assert opened.status_code == 200, opened.text
+        assert opened.json()["unit_path"] == ["Finance", "Treasury", "Bots"]
+        missing = client.get(self.UNIT, params={"name": "Finance / Treasury / Nope"}, headers=_auth(petra))
+        assert missing.status_code == 404
 
     def test_the_unit_home_is_absent_while_people_is_off(self, tmp_path, monkeypatch, pg_engine):
         client, _admin, analyst = self._world(tmp_path, monkeypatch, pg_engine)

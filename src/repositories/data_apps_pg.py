@@ -131,9 +131,10 @@ class DataAppsPgRepository:
         include_trashed: bool = False,
         trashed_only: bool = False,
         limit: int = 1000,
+        offset: int = 0,
     ) -> builtins.list[dict[str, Any]]:
         clauses: list[str] = []
-        params: dict[str, Any] = {"limit": limit}
+        params: dict[str, Any] = {"limit": limit, "offset": offset}
         if trashed_only:
             clauses.append("trashed_at IS NOT NULL")
         elif not include_trashed:
@@ -156,7 +157,9 @@ class DataAppsPgRepository:
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
-                    sa.text(f"SELECT * FROM data_apps {where} ORDER BY created_at DESC LIMIT :limit"),
+                    sa.text(
+                        f"SELECT * FROM data_apps {where} ORDER BY created_at DESC, id LIMIT :limit OFFSET :offset"
+                    ),
                     params,
                 )
                 .mappings()

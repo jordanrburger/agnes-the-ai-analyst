@@ -31,6 +31,7 @@ export interface QuickFilterRowsProps<T> {
   noun: Noun
   searchText: (row: T) => string | string[]
   nothingFound: string
+  initialCount?: number
   children: (visible: T[]) => ReactNode
 }
 
@@ -39,12 +40,14 @@ export function QuickFilterRows<T>({
   noun,
   searchText,
   nothingFound,
+  initialCount,
   children,
 }: QuickFilterRowsProps<T>) {
   return (
     <LongList
       rows={[...rows]}
       noun={noun}
+      initialCount={initialCount}
       searchFrom={QUICK_FILTER_THRESHOLD}
       matches={(row, term) => matchesAllTerms(searchText(row), term)}
     >

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator
 from typing import Any
 
 from src.directory import resolve
@@ -26,6 +27,7 @@ logger = logging.getLogger(__name__)
 
 RESPONSIBILITIES_SHOWN = 100
 OWNER_SCAN_LIMIT = 500
+DATA_APP_PAGE = 1000
 
 
 def _safely(label: str, loader: Any) -> Any:
@@ -36,13 +38,33 @@ def _safely(label: str, loader: Any) -> Any:
         return None
 
 
-def _owned(member_ids: list[str], caller: dict[str, Any]) -> tuple[list[dict[str, Any]], int]:
-    from app.artifacts.access import readable_artifact_ids
+def _all_data_apps(owner_ids: list[str]) -> Iterator[dict[str, Any]]:
+    offset = 0
+    while True:
+        page = data_apps_repo().list(owner_user_ids=owner_ids, include_drafts=False, limit=DATA_APP_PAGE, offset=offset)
+        yield from page
+        if len(page) < DATA_APP_PAGE:
+            return
+        offset += DATA_APP_PAGE
+
+
+def _may_open(caller: Any, caller_id: str, row: dict[str, Any]) -> bool:
+    from app.auth.access import can_access_session
     from app.auth.data_app_viewer import can_view_data_app
+    from app.auth.session_principal import PRINCIPAL_TYPES
+    from app.resource_types import ResourceType
+
+    if isinstance(caller, PRINCIPAL_TYPES):
+        return can_access_session(caller, ResourceType.DATA_APP.value, row["slug"])
+    return can_view_data_app(caller_id, row)
+
+
+def _owned(member_ids: list[str], caller: Any) -> tuple[list[dict[str, Any]], int]:
+    from app.artifacts.access import readable_artifact_ids
     from app.resource_types import ResourceType
     from src.corporate_memory.who_decides import curated_domains_by_person
 
-    caller_id = str(caller.get("id") or "")
+    caller_id = str(caller.get("id") or "") if isinstance(caller, dict) else ""
     items: list[dict[str, Any]] = []
     hidden = 0
     owner_ids = set(member_ids)
@@ -65,8 +87,8 @@ def _owned(member_ids: list[str], caller: dict[str, Any]) -> tuple[list[dict[str
 
     def data_apps() -> None:
         nonlocal hidden
-        for row in data_apps_repo().list(owner_user_ids=member_ids, include_drafts=False):
-            if can_view_data_app(caller_id, row):
+        for row in _all_data_apps(member_ids):
+            if _may_open(caller, caller_id, row):
                 items.append(
                     {
                         "kind": "data_app",
@@ -106,6 +128,32 @@ def _owned(member_ids: list[str], caller: dict[str, Any]) -> tuple[list[dict[str
     return items, hidden
 
 
+def agent_led_unit(name: str, caller_id: str, *, admin: bool) -> dict[str, Any] | None:
+    from src.directory.resolve import PATH_SEPARATOR
+    from src.people.agent_units import _folded
+
+    parts = [p.strip() for p in (name or "").split(PATH_SEPARATOR) if p.strip()]
+    if not parts:
+        return None
+    shown, _hidden = split_by_lead_visibility(unit_records(), caller_id, admin=admin)
+    wanted = _folded(parts)
+    exact = [r for r in shown if _folded(r["unit_path"]) == wanted]
+    named = [r for r in shown if len(wanted) == 1 and _folded([r["name"]]) == wanted]
+    matches = exact or (named if len(named) == 1 else [])
+    if not matches:
+        return None
+    record = matches[0]
+    return {
+        "unit": record["name"],
+        "unit_path": list(record["unit_path"]),
+        "sub_units": [],
+        "member_count": 0,
+        "direct_member_count": 0,
+        "direct_members": [],
+        "members": [],
+    }
+
+
 def _agent_row(agent: dict[str, Any], owners: dict[str, dict[str, Any]]) -> dict[str, Any]:
     info = owners.get(agent.get("owner_user_id") or "") or {}
     return {
@@ -118,7 +166,9 @@ def _agent_row(agent: dict[str, Any], owners: dict[str, dict[str, Any]]) -> dict
     }
 
 
-def build(unit_path: list[str], user: dict[str, Any], *, admin: bool, agents_visible: bool) -> dict[str, Any]:
+def build(
+    unit_path: list[str], user: dict[str, Any], *, admin: bool, agents_visible: bool, subject: Any = None
+) -> dict[str, Any]:
     caller_id = str(user.get("id") or "")
     hidden = hidden_people()
     rows = resolve.members(unit_path, frozenset(hidden))
@@ -174,7 +224,7 @@ def build(unit_path: list[str], user: dict[str, Any], *, admin: bool, agents_vis
         for code, detail in gaps.people.get(user_id, []):
             coverage.append({"reason": code, "detail": detail, "person": refs[user_id], "agent": None})
 
-    owned, owned_hidden = _owned(member_ids, user)
+    owned, owned_hidden = _owned(member_ids, user if subject is None else subject)
     return {
         "lead": lead_of(unit_path, rows),
         "agent_count": len(agents),
