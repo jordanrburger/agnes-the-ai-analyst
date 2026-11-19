@@ -25,11 +25,11 @@ def _server_name(code: str, brand: str | None) -> str:
 
 
 def test_sse_server_is_named_after_the_brand():
-    assert _server_name(SSE, "Cuesta IQ") == "Cuesta IQ"
+    assert _server_name(SSE, "Acme IQ") == "Acme IQ"
 
 
 def test_streamable_server_is_named_after_the_brand():
-    assert _server_name(STREAMABLE, "Cuesta IQ") == "Cuesta IQ"
+    assert _server_name(STREAMABLE, "Acme IQ") == "Acme IQ"
 
 
 def test_server_name_defaults_to_agnes_without_a_brand():

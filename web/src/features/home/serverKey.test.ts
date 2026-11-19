@@ -3,7 +3,7 @@ import { CODEX_SERVER_KEY, serverKey, verifyQuestion } from './serverKey'
 
 describe('serverKey', () => {
   it('slugs the brand', () => {
-    expect(serverKey('Cuesta IQ')).toBe('cuesta-iq')
+    expect(serverKey('Acme IQ')).toBe('acme-iq')
     expect(serverKey('  Foundry  AI! ')).toBe('foundry-ai')
   })
 
@@ -17,8 +17,8 @@ describe('serverKey', () => {
   })
 
   it('caps the key at 20 characters without a trailing hyphen', () => {
-    expect(serverKey('Cuesta Insights Platform Plus')).toBe('cuesta-insights-plat')
-    expect(serverKey('Cuesta Insights Pla Zeta')).toBe('cuesta-insights-pla')
+    expect(serverKey('Acme Insights Platform Plus')).toBe('acme-insights-platfo')
+    expect(serverKey('Acme Insights Platf Zeta')).toBe('acme-insights-platf')
   })
 
   it('keeps the Codex server name fixed', () => {
@@ -28,6 +28,6 @@ describe('serverKey', () => {
 
 describe('verifyQuestion', () => {
   it('names the brand', () => {
-    expect(verifyQuestion('Cuesta IQ')).toBe('Using Cuesta IQ, what can you see for me?')
+    expect(verifyQuestion('Acme IQ')).toBe('Using Acme IQ, what can you see for me?')
   })
 })
