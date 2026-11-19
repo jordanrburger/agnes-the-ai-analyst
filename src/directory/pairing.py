@@ -326,7 +326,7 @@ def apply_user(conn: sa.Connection, source: str, user: ListedUser, *, linked: bo
             ),
             {"s": source, "e": external_id},
         )
-        person = row["person_id"]
+        person = row["person_id"] if row else None
         return Applied("applied", person_id=person, touched={person} if person else set())
     merged = _merged(user, row)
     if not merged["email"]:
