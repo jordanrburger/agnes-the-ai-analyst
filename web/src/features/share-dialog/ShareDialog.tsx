@@ -942,20 +942,11 @@ export function ShareDialog({
                   void (request.linkTitle === undefined
                     ? copyText(request.linkUrl ?? '', { copied: 'Link copied' })
                     : copyTitledLink(request.linkUrl ?? '', request.linkTitle, {
-                        copied: 'Clickable title copied',
+                        copied: 'Link copied',
                       }))
                 }
               >
                 <LinkIcon aria-hidden size={16} />
-                {request.linkTitle === undefined ? 'Copy link' : 'Copy clickable title'}
-              </Button>
-            )}
-            {request.linkUrl && request.linkTitle !== undefined && (
-              <Button
-                type="button"
-                variant="secondary"
-                onClick={() => void copyText(request.linkUrl ?? '', { copied: 'Link copied' })}
-              >
                 Copy link
               </Button>
             )}

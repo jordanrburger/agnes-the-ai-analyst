@@ -177,20 +177,20 @@ describe('copying the artifact link', () => {
     share_url: 'https://agnes.example.com/a/brisk-otter-lunar-plaza',
   } as ArtifactView
 
-  it('copies the readable link with the title, and only the address on request', () => {
+  it('copies the readable link with the title as one Copy link', () => {
     const menu = handlers({ shownUrl: `${artifact.url}/` })
     const items = viewerMenu(readable, { level: 'read' } as never, menu)
-    items.find((i) => i.label === 'Copy clickable title')?.onSelect?.()
-    expect(menu.copy).toHaveBeenCalledWith(readable.share_url, 'Clickable title', 'Q2 report')
+    expect(labels(items).filter((l) => l.startsWith('Copy') && l.includes('link'))).toEqual([
+      'Copy link',
+    ])
     items.find((i) => i.label === 'Copy link')?.onSelect?.()
-    expect(menu.copy).toHaveBeenLastCalledWith(readable.share_url, 'Link')
+    expect(menu.copy).toHaveBeenCalledWith(readable.share_url, 'Link', 'Q2 report')
   })
 
   it('keeps the reader link of a Page or version, without a title', () => {
     const shown = `${artifact.url}/v/2`
     const menu = handlers({ shownUrl: shown })
     const items = viewerMenu(readable, { level: 'read' } as never, menu)
-    expect(labels(items)).not.toContain('Copy clickable title')
     items.find((i) => i.label === 'Copy link')?.onSelect?.()
     expect(menu.copy).toHaveBeenCalledWith(shown, 'Link')
   })
@@ -198,8 +198,8 @@ describe('copying the artifact link', () => {
   it('falls back to the reader link before the first published version', () => {
     const menu = handlers()
     const items = viewerMenu({ ...artifact, title: 'Draft' } as ArtifactView, null, menu)
-    items.find((i) => i.label === 'Copy clickable title')?.onSelect?.()
-    expect(menu.copy).toHaveBeenCalledWith(artifact.url, 'Clickable title', 'Draft')
+    items.find((i) => i.label === 'Copy link')?.onSelect?.()
+    expect(menu.copy).toHaveBeenCalledWith(artifact.url, 'Link', 'Draft')
   })
 })
 
