@@ -237,7 +237,7 @@ flowchart TB
   e_worker -->|"Rebuilds master views under the rebuild mutex [DuckDB]"| e_analytics
   e_worker -->|"Singleton leases for some job kinds; publishes notify:{user} [in-process or…"| e_coordination
   e_worker -->|"Marketplace clones, packaged knowledge, collected sessions [File]"| e_stateDisk
-  e_worker -->|"Starts, polls, stops and removes App job containers [HTTP]"| e_appsRunner
+  e_worker -->|"Starts, polls, stops and removes App job containers; checks the preview…"| e_appsRunner
   e_scheduler -->|"Calls run-* and other endpoints on offset cadences [HTTP + bearer]"| e_api
   e_scheduler -->|"Reads the support-mirror vault secrets to decide whether to schedule…"| e_appState
   e_gateway -->|"Queues agent_response and agent_run jobs [job queue]"| e_worker
@@ -3160,6 +3160,7 @@ flowchart LR
   e_wkRuntime -->|"jira-refresh updates _meta; jira-org-refresh rebuilds organizations [in-process]"| e_apiJiraConnector
   e_wkRuntime -->|"admin-queue-notifications, sharepoint-crawl-watch, telemetry-identity-watch…"| e_apiNotify
   e_wkRuntime -->|"data-app-jobs-due starts, polls, stops and removes App job containers [HTTP]"| e_appsRunner
+  e_wkRuntime -->|"render-sweep checks the preview service's status and takes queued artifact…"| e_appsRunner
   e_wkProductJobs -->|"Runs the agent turn on the live ChatManager [in-process]"| e_gwChatManager
   e_wkProductJobs -->|"Posts exchange status notes, wakes waiting tasks and delivers finished…"| e_gwAgentExchanges
   e_wkProductJobs -->|"Retries undelivered support reports and comments [in-process]"| e_apiNotify

@@ -739,7 +739,7 @@ The page in Agnes where an Artifact is read and managed: the document on the who
 _Avoid_: Details page (the classic page it replaces), reading page, preview
 
 **Artifact cover**:
-The picture of an Artifact on its card in the list and in a Space and in a public link's preview, 1200x630. Its source, in order: `author` (uploaded by an Editor), `extracted` (the version's own image or web editor snapshot), `rendered` (a screenshot the Preview service took) and `generated` (a text card).
+The picture of an Artifact on its card in the list and in a Space and in a public link's preview. It comes, in order, from the image the author uploaded, the image taken from the version (its own preview image or the web editor's snapshot), the picture Agnes photographed with the Preview service, or the generated card with the title and summary.
 _Avoid_: Thumbnail (a smaller size of the cover), og image
 
 **Preview service**:
