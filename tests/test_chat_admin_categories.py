@@ -1,0 +1,156 @@
+from __future__ import annotations
+
+import pytest
+from fastapi.routing import APIRoute
+
+from app.auth import admin_routes
+from app.auth.admin_routes import (
+    WRITE_METHODS,
+    RouteClass,
+    classify,
+    classify_body,
+    route_fixed_reason,
+    route_is_admin,
+)
+from src.chat_admin_categories import (
+    ADMIN_ON_REFUSAL,
+    ADMIN_WRITE_TOOL_CATEGORIES,
+    BODY_CLASSIFIERS,
+    JOB_KIND_CATEGORIES,
+    ROUTE_CATEGORIES,
+    category_for,
+)
+from src.chat_admin_policy import CATEGORIES
+
+
+def _write_routes(app):
+    for route in app.routes:
+        if isinstance(route, APIRoute):
+            for method in sorted((route.methods or set()) & WRITE_METHODS):
+                yield f"{method} {route.path}", route
+
+
+def _all_write_routes(app):
+    return [(k, r) for k, r in _write_routes(app)]
+
+
+def _admin_write_routes(app):
+    return [(k, route_fixed_reason(r) is not None) for k, r in _write_routes(app) if route_is_admin(r)]
+
+
+def _category_or_body(key):
+    return ROUTE_CATEGORIES.get(key) or (key in BODY_CLASSIFIERS and "body") or None
+
+
+def _registered_job_kinds():
+    from app.worker.kinds import register_all_kinds
+    from app.worker.registry import JOB_KINDS
+
+    saved = dict(JOB_KINDS)
+    JOB_KINDS.clear()
+    try:
+        register_all_kinds()
+        return set(JOB_KINDS) - {"agent_response"}
+    finally:
+        JOB_KINDS.clear()
+        JOB_KINDS.update(saved)
+
+
+def _json_body_route(app, key):
+    method, template = key.split(" ", 1)
+    route = next(r for k, r in _write_routes(app) if k == key)
+    return route.body_field is not None and route.body_field.field_info.annotation is not bytes
+
+
+def _admin_write_tool_names():
+    from app.api import mcp_http
+    from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES
+
+    read_only = {
+        t.name for t in mcp_http.mcp._tool_manager.list_tools() if t.annotations and t.annotations.read_only_hint
+    }
+    return set(ADMIN_TOOL_NAMES) - read_only
+
+
+def _mode(monkeypatch, on):
+    monkeypatch.setattr(admin_routes, "super_admin_mode", lambda: on)
+    admin_routes._match.cache_clear()
+
+
+def test_every_admin_write_route_is_fixed_or_categorised(shared_app):
+    missing = [k for k, fixed in _admin_write_routes(shared_app) if not fixed and _category_or_body(k) is None]
+    assert not missing, f"categorise these in src/chat_admin_categories.py: {missing}"
+
+
+def test_no_fixed_route_is_also_categorised(shared_app):
+    assert not [k for k, fixed in _admin_write_routes(shared_app) if fixed and _category_or_body(k) is not None]
+
+
+def test_every_registered_job_kind_has_a_category():
+    registered = _registered_job_kinds()
+    assert registered == set(JOB_KIND_CATEGORIES), registered ^ set(JOB_KIND_CATEGORIES)
+
+
+def test_every_rule_names_a_live_route(shared_app):
+    live = {k for k, _ in _all_write_routes(shared_app)}
+    assert set(ROUTE_CATEGORIES) | set(BODY_CLASSIFIERS) | set(ADMIN_ON_REFUSAL) <= live
+
+
+def test_opt_in_routes_take_a_json_body(shared_app):
+    assert all(_json_body_route(shared_app, k) for k in ADMIN_ON_REFUSAL)
+
+
+def test_categories_and_tools_are_valid():
+    used = set(ROUTE_CATEGORIES.values()) | set(JOB_KIND_CATEGORIES.values()) | set(ADMIN_ON_REFUSAL.values())
+    assert used <= set(CATEGORIES)
+    assert all(cats <= set(CATEGORIES) for cats in ADMIN_WRITE_TOOL_CATEGORIES.values())
+    assert set(ADMIN_WRITE_TOOL_CATEGORIES) <= _admin_write_tool_names()
+
+
+def test_every_listed_admin_write_tool_has_categories():
+    assert all(ADMIN_WRITE_TOOL_CATEGORIES[name] for name in ADMIN_WRITE_TOOL_CATEGORIES)
+
+
+def test_super_admin_routes_follow_the_live_mode(shared_app, monkeypatch):
+    _mode(monkeypatch, True)
+    assert classify(shared_app, "POST", "/api/admin/server-config").kind == "fixed_deny"
+    _mode(monkeypatch, False)
+    rc = classify(shared_app, "POST", "/api/admin/server-config")
+    assert (rc.kind, rc.needs_body) == ("admin", True)
+
+
+def test_fixed_gates_classify_as_fixed_deny(shared_app, monkeypatch):
+    _mode(monkeypatch, False)
+    assert classify(shared_app, "POST", "/auth/tokens").reason == "durable_credential"
+    assert classify(shared_app, "POST", "/api/admin/session-analysis/run").reason == "super_admin"
+    assert classify(shared_app, "POST", "/api/admin/graph/merges/apply").reason == "data_surface"
+
+
+def test_ordinary_and_opt_in_routes(shared_app, monkeypatch):
+    _mode(monkeypatch, False)
+    assert classify(shared_app, "GET", "/api/me/home-stats").kind == "pass"
+    rc = classify(shared_app, "POST", "/api/data-apps")
+    assert (rc.kind, rc.category) == ("admin_on_refusal", "data_apps")
+    assert classify(shared_app, "POST", "/api/admin/register-table").category == "tables"
+
+
+def test_body_classifiers(shared_app, monkeypatch):
+    _mode(monkeypatch, False)
+    jobs = classify(shared_app, "POST", "/api/jobs")
+    assert classify_body(jobs, {"kind": "jobs-prune"}).category == "deletes_and_purges"
+    assert classify_body(jobs, {"kind": "no-such-kind"}).category == "deletes_and_purges"
+    assert classify_body(jobs, {"kind": "marketplaces-sync"}).category == "jobs_routine"
+    cfg = classify(shared_app, "POST", "/api/admin/server-config")
+    assert classify_body(cfg, {"sections": {"chat_admin_policy": {"tables": "allow"}}}) == RouteClass(
+        "fixed_deny", "/api/admin/server-config", None, "self_escalation", False
+    )
+    assert classify_body(cfg, {"sections": {"features": {"chat_admin_writes": True}}}).kind == "fixed_deny"
+    assert classify_body(cfg, {"sections": {"features": {"other": True}}}).category == "instance_config"
+    conf = classify(shared_app, "POST", "/api/admin/configure")
+    assert classify_body(conf, {"allowed_domain": "x.example"}).reason == "self_escalation"
+    assert classify_body(conf, {"data_source": "keboola"}).category == "instance_config"
+
+
+@pytest.mark.parametrize("method,template", [("POST", "/api/admin/register-table"), ("POST", "/api/data-apps")])
+def test_category_for(method, template):
+    assert category_for(method, template) in CATEGORIES

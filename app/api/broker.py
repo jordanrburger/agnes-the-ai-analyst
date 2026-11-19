@@ -37,7 +37,6 @@ import httpcore
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
-from fastapi.routing import APIRoute
 from starlette.requests import ClientDisconnect
 
 from app.api import broker_count_tokens_cache
@@ -64,12 +63,13 @@ from app.api.broker_vertex import (
     validate_vertex_target,
     vertex_upstream_base,
 )
-from app.auth.access import mint_agent_session_jwt, mint_co_session_jwt, require_admin
+from app.auth.access import mint_agent_session_jwt, mint_co_session_jwt
+from app.auth.admin_routes import dependant_calls as _dependant_calls
+from app.auth.admin_routes import route_requires_admin as _route_requires_admin
+from app.auth.admin_routes import route_requires_session_token as _route_requires_session_token
 from app.auth.data_app_viewer import is_data_app_collaborator
-from app.auth.dependencies import require_session_token
 from app.auth.jwt import create_access_token
 from app.auth.pat_resolver import ADMIN_GATE_CLOSED_CLAIM
-from app.auth.super_admin import SUPER_ADMIN_GATES
 from app.chat.config import foundation_mcp_enabled
 from app.chat.turn_context import TurnRecord, read_turn, started_no_later_than
 from app.chat.turn_usage import add_turn_timing, add_turn_usage
@@ -113,6 +113,8 @@ _SSE_EDGE_BYTES = 64 * 1024
 
 router = APIRouter(prefix="/api/broker", tags=["broker"])
 
+__all__ = ["router", "_dependant_calls"]
+
 _ADMIN_PATH_PREFIX = "/api/admin/"
 
 #: Read-only methods a brokered admin route may be replayed with. Safe as the
@@ -135,62 +137,6 @@ def _broker_admin_reads_enabled() -> bool:
     from app.instance_config import feature_enabled
 
     return feature_enabled("chat", "broker_admin_reads", env_var="AGNES_CHAT_BROKER_ADMIN_READS", default=True)
-
-
-def _dependant_calls(dependant: Any) -> set:
-    """Every dependency callable in a route's dependant tree (recursive)."""
-    calls: set = set()
-    stack = [dependant]
-    while stack:
-        d = stack.pop()
-        call = getattr(d, "call", None)
-        if call is not None:
-            calls.add(call)
-        stack.extend(getattr(d, "dependencies", None) or [])
-    return calls
-
-
-def _route_depends_on(app: Any, method: str, path: str, dependency: Any) -> bool:
-    """True if ANY app route matching ``method`` + ``path`` has ``dependency``
-    anywhere in its dependant tree — fail-closed over every match, see
-    ``_route_requires_admin``."""
-    m = method.upper()
-    for route in app.routes:
-        if not isinstance(route, APIRoute):
-            continue
-        if m not in (route.methods or set()):
-            continue
-        if not route.path_regex.match(path):
-            continue
-        if dependency in _dependant_calls(route.dependant):
-            return True
-    return False
-
-
-def _route_requires_session_token(app: Any, method: str, path: str) -> bool:
-    """True if ``method`` + ``path`` resolves to a route gated by
-    ``Depends(require_session_token)`` — the routes that mint durable
-    credentials (PATs, agent PATs, setup codes). The replay identity is a
-    chat-session credential, which that dependency refuses anyway; the broker
-    refuses first so the sandbox never reaches the handler."""
-    return _route_depends_on(app, method, path, require_session_token)
-
-
-def _route_requires_admin(app: Any, method: str, path: str) -> bool:
-    """True if the concrete ``method`` + ``path`` resolves to an app route
-    gated by ``Depends(require_admin)``.
-
-    Introspects the real route table (not a path prefix), so it catches admin
-    mutations at any path — the exact gap the prefix-only check left open.
-    A path that matches no route returns False (the replay will 404 harmlessly).
-
-    Fail-closed over ALL matching routes: if *any* route that matches this
-    method+path is admin-gated, the whole request is treated as admin — never
-    just the first match. This removes any dependence on route-registration
-    order (a non-admin catch-all like ``/{full_path:path}`` registered before
-    the real admin route must not shadow the gate) — the safe direction.
-    """
-    return any(_route_depends_on(app, method, path, gate) for gate in (require_admin, *SUPER_ADMIN_GATES))
 
 
 def _normalize_broker_path(raw: Any) -> httpx.URL:
