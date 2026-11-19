@@ -13274,8 +13274,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "default": 5000000,
                     "hint": (
                         "Registering an unfiltered full_refresh Keboola table in query_mode='local' whose row count "
-                        "is above this number returns a warning suggesting query_mode='materialized', unless the "
-                        "keboola_export_full_refresh switch is on. 0 turns the warning off. Read on every registration."
+                        "is above this number returns a warning suggesting query_mode='materialized'. 0 turns the warning off. Read on every registration."
                     ),
                 },
             },
@@ -15245,6 +15244,10 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
     ("features", "memory_curator_tools"): (
         "it is ignored; domain curators have their review tools on every instance. Send null to remove a leftover value."
     ),
+    ("features", "keboola_export_full_refresh"): (
+        "it is ignored; a Direct extract (local) Keboola table reads through the DuckDB Keboola extension on every "
+        "instance. Send null to remove a leftover value."
+    ),
     ("chat", "bootstrap_marketplace"): (
         "it is ignored; the marketplace skills a person may use are always delivered into their chat sessions. "
         "Send null to remove a leftover value."
@@ -15971,15 +15974,6 @@ def _validate_keboola_filter_spec(sq: str) -> None:
         raise ValueError(str(e)) from e
 
 
-def _has_where_filters(raw: Any) -> bool:
-    from connectors.keboola.where_filters import InvalidFilterError, parse_filters
-
-    try:
-        return bool(parse_filters(raw))
-    except InvalidFilterError:
-        return True
-
-
 MAX_HISTORY_DAYS = 36500
 
 
@@ -16101,23 +16095,6 @@ class RegisterTableRequest(BaseModel):
             "app-state backend a value other than 'inherit' answers 501."
         ),
     )
-
-    @model_validator(mode="before")
-    @classmethod
-    def _default_keboola_query_mode(cls, data: Any) -> Any:
-        if not isinstance(data, dict) or data.get("query_mode") not in (None, ""):
-            return data
-        if (
-            data.get("source_type") == "keboola"
-            and (data.get("sync_strategy") or "full_refresh") == "full_refresh"
-            and not _has_where_filters(data.get("where_filters"))
-            and str(data.get("bucket") or "").strip()
-        ):
-            from app.switches import switch_value
-
-            if switch_value("keboola_export_full_refresh"):
-                return {**data, "query_mode": "materialized"}
-        return data
 
     @model_validator(mode="after")
     def _check_server_only_query_mode(self):
@@ -16449,10 +16426,7 @@ def _verify_keboola_source_table(request: "RegisterTableRequest") -> list[str]:
         logger.warning("keboola source-table check for %s failed: %s", table_id, type(exc).__name__)
         return [f"Keboola table '{table_id}' could not be verified ({type(exc).__name__}); registered anyway."]
     if request.query_mode == "local" and request.sync_strategy == "full_refresh" and not request.where_filters:
-        from app.switches import switch_value
-
-        if not switch_value("keboola_export_full_refresh"):
-            return _keboola_large_local_table_warnings(table_id, table_info)
+        return _keboola_large_local_table_warnings(table_id, table_info)
     return []
 
 
