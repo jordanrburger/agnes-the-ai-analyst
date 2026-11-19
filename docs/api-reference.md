@@ -1363,6 +1363,8 @@ interactive session and never Admin-group-eligible.
   default), `bootstrap-analyst` or `telemetry`; any other scope is `400`. A
   `telemetry` token expires after 90 days unless the body sets
   `expires_in_days` (`null` for no expiry); `ttl_seconds` is `400` for it.
+  `name` follows the rule of `POST /auth/tokens`: at most 200 characters of
+  plain text, otherwise `422`.
   With `service_accounts_v2` on, `scopes` (`["read:data"]`) limits the token
   to the routes its token scopes admit (`422 token_scope_invalid` for any
   other value; `409 service_accounts_v2_disabled` while the switch is off),
@@ -9814,7 +9816,11 @@ session (a personal access token gets `403`) and returns `201` with the token,
 shown once. `expires_in_days` defaults to 90 and `ttl_seconds` wins over it;
 both are capped at one year, and a token must expire. `scope` is `general`
 (the default) or `bootstrap-analyst` (clamped to at most one hour); any other
-scope, `telemetry` included, is `400`. CLI: `agnes auth token create`. A
+scope, `telemetry` included, is `400`. `name` is at most 200 characters after
+surrounding spaces are stripped and plain text: a line break, tab, other control
+character or invisible formatting character (bidi overrides and isolates such as
+U+202E and U+2066 among them) is `422` and mints nothing. Names stored before
+this rule are still listed as they are. CLI: `agnes auth token create`. A
 personal access token whose stored scope is anything else (minted before this
 route was restricted), or a person's `telemetry` token that has an expiry, is
 refused with `401` on every route ("Token scope does not allow this request" on
