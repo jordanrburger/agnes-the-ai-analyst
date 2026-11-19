@@ -1003,6 +1003,68 @@ def _refuse_unpinning_chat_models(before_ai: dict, after_ai: dict, prospective: 
         )
 
 
+def _directory_source_refusal(provider: str, key: str, message: str) -> HTTPException:
+    return HTTPException(
+        status_code=422,
+        detail={"error": "directory_source_invalid", "field": f"directory.sources.{provider}.{key}", "message": message},
+    )
+
+
+def _validate_directory_sources(before: dict, prospective: dict) -> None:
+    from src.directory.sync import (
+        INTERVAL_MAX,
+        INTERVAL_MIN,
+        PROVIDERS,
+        SOURCE_KINDS,
+        base_url_error,
+    )
+    from src.directory.sources.hr import ALLOWED_KEYS as SCIM_SOURCE_KINDS
+    from src.directory.sources.hr import validate_source_settings
+
+    def block(config: dict) -> Any:
+        directory = config.get("directory")
+        return directory.get("sources") if isinstance(directory, dict) else None
+
+    after = block(prospective)
+    if after is None or after == block(before):
+        return
+    if not isinstance(after, dict):
+        raise _directory_source_refusal("sources", "", "directory.sources must map a provider name to its settings")
+    for provider, settings in after.items():
+        if provider not in PROVIDERS and isinstance(settings, dict) and settings.get("kind") in SCIM_SOURCE_KINDS:
+            problem = validate_source_settings(str(provider), settings)
+            if problem is not None:
+                raise _directory_source_refusal(str(provider), problem[0], problem[1])
+            continue
+        if provider not in PROVIDERS:
+            raise _directory_source_refusal(
+                str(provider), "", f"the provider must be one of {', '.join(PROVIDERS)}, not {provider!r}"
+            )
+        if settings is None:
+            continue
+        if not isinstance(settings, dict):
+            raise _directory_source_refusal(provider, "", "a provider's settings must be an object")
+        for key, value in settings.items():
+            if key not in ("kind", "base_url", "login_url", "interval_minutes", "rank"):
+                raise _directory_source_refusal(
+                    provider, key, f"{key} is not a setting; use kind, base_url, login_url, interval_minutes or rank"
+                )
+            if value is None:
+                continue
+            if key == "kind" and value != SOURCE_KINDS[provider]:
+                raise _directory_source_refusal(provider, key, f"kind of {provider} must be {SOURCE_KINDS[provider]}")
+            if key in ("base_url", "login_url") and (error := base_url_error(value)):
+                raise _directory_source_refusal(provider, key, error.replace("base_url", key))
+            if key == "interval_minutes" and (
+                isinstance(value, bool) or not isinstance(value, int) or not INTERVAL_MIN <= value <= INTERVAL_MAX
+            ):
+                raise _directory_source_refusal(
+                    provider, key, f"interval_minutes must be a whole number from {INTERVAL_MIN} to {INTERVAL_MAX}"
+                )
+            if key == "rank" and (isinstance(value, bool) or not isinstance(value, int) or value < 1):
+                raise _directory_source_refusal(provider, key, "rank must be a whole number from 1")
+
+
 def _validate_ai_providers(before: dict, prospective: dict) -> None:
     from app.instance_config import coerce_flag_value
     from connectors.llm.providers import named_providers
@@ -5192,6 +5254,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "service_accounts",
     "capabilities",
     "people",
+    "directory",
     "computers",
 )
 
@@ -5590,6 +5653,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "knowledge_repository": "live",
     "capabilities": "live",
     "people": "live",
+    "directory": "live",
 }
 
 _KEY_EFFECT: dict[tuple[str, ...], str] = {
@@ -5895,6 +5959,25 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "more than this the receiver answers 503 with Retry-After: 1. Raise it when the worker cannot "
                 "keep up at peak. A value outside the range or not a whole number counts as 512. Needs the "
                 "otlp_store_first switch. Applies within a few seconds, no restart."
+            ),
+        },
+        "claims_statement_timeout_s": {
+            "kind": "int",
+            "default": 10,
+            "hint": (
+                "Limit (1-25 s) for each database statement of an identity claims read (`agnes admin telemetry "
+                "claims`, GET /api/admin/telemetry/identities/{id}/claims). A statement that runs longer is "
+                "cancelled and the read answers 503 identity_claims_timeout. A value outside the range or not a "
+                "whole number counts as 10. Read on every call."
+            ),
+        },
+        "claims_read_timeout_s": {
+            "kind": "int",
+            "default": 20,
+            "hint": (
+                "Limit (1-25 s, below the 30 s the CLI and MCP wait) for all database statements of one identity "
+                "claims read together; past it the read is cancelled and answers 503 identity_claims_timeout. A value outside the range or not a "
+                "whole number counts as 20. Read on every call."
             ),
         },
     },
@@ -7252,6 +7335,47 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Days without new confirmed evidence before a Capability shows as stale; twice that and it "
                 "retires. From 7 to 3650. Read on every call."
+            ),
+        },
+    },
+    "directory": {
+        "sync": {
+            "kind": "object",
+            "hint": "IdP Directory sync, available while the People section is on.",
+            "fields": {
+                "enabled": {
+                    "kind": "bool",
+                    "default": False,
+                    "hint": (
+                        "Sweep the identity provider whose Group Source the instance already uses (Microsoft Entra ID, "
+                        "Okta or Google Workspace) on a schedule: list everyone, add people who never signed in, follow "
+                        "renames and departures, and fill what an import or admin edit leaves empty. Takes effect only "
+                        "while the People section is on. OFF reads nothing from any provider; rows already stored stay "
+                        "stored. Read on every call."
+                    ),
+                },
+                "departure_grace_days": {
+                    "kind": "int",
+                    "default": 30,
+                    "hint": (
+                        "Days a person the provider reports as having left stays in the chart, counts and search "
+                        "before they are dropped from them. 0 drops them on the next sweep. Their records are kept "
+                        "either way. Read on every call."
+                    ),
+                },
+            },
+        },
+        "sources": {
+            "kind": "map",
+            "key_kind": "string",
+            "value_kind": "object",
+            "default": {},
+            "hint": (
+                "Per identity provider (entra, okta or google): kind (idp:entra, idp:okta or idp:google), an "
+                "optional base_url (https only, with an optional path prefix) for a sovereign cloud, a custom "
+                "domain or a test double, login_url (Entra only, when the sign-in host differs from base_url), "
+                "interval_minutes between sweeps (default 60, 360 for Google) and rank among the providers. "
+                "A provider with a Group Source and no entry here sweeps with the defaults. Read on every call."
             ),
         },
     },
@@ -15760,6 +15884,7 @@ def update_server_config(
             before, prospective, leased=leased, confirm_widen=request.confirm_widen
         )
         _validate_ai_providers(before, prospective)
+        _validate_directory_sources(before, prospective)
         _validate_chat_gateway(before, prospective)
         _validate_chat_main(before, prospective)
         _validate_chat_llm_route(before, prospective)

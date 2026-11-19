@@ -76,6 +76,14 @@ _COHORT: dict[str, tuple[str, str]] = {
         "admin_directory_person_release",
     ),
     "/api/admin/directory/differences": ("admin directory differences", "admin_directory_differences"),
+    "/api/admin/directory/unmatched": ("admin directory unmatched", "admin_directory_unmatched"),
+    "/api/admin/directory/people/{person}/link": ("admin directory link", "admin_directory_link"),
+    "/api/admin/directory/people/{person}/aliases": ("admin directory alias add", "admin_directory_alias_add"),
+    "/api/admin/directory/people/{person}/aliases/{email}": (
+        "admin directory alias remove",
+        "admin_directory_alias_remove",
+    ),
+    "/api/admin/directory/departed": ("admin directory departed", "admin_directory_departed"),
     "/api/admin/directory/sources": ("admin directory sources", "admin_directory_sources"),
     "/api/admin/directory/sources/{source}": ("admin directory remove-source", "admin_directory_source_remove"),
     "/api/admin/directory/sources/{source}/imports": ("admin directory import", "admin_directory_import_plan"),
@@ -1681,7 +1689,13 @@ _COLLAB_SESSIONS_REASON = (
     "tools; the approvals are not, by design: accepting an invitation and its guard rails, or answering a "
     "guard-rail question, is the lender's approval, which an agent must never give for its person"
 )
+_DIRECTORY_SOURCE_SECRETS_REASON = (
+    "issuing a SCIM token hands out a credential, so it is never MCP-exposed (CONTRIBUTING.md's 'admin "
+    "credential-provisioning writes' standing exemption); the CLI reaches it through `agnes admin directory "
+    "source token`"
+)
 _EXEMPT: dict[str, str] = {
+    "/api/admin/directory/sources/{source}/scim-token": _DIRECTORY_SOURCE_SECRETS_REASON,
     "/api/directory/sources/{source}": (
         "Directory import job route — CLI-reachable via `agnes directory import`, deliberately never "
         "MCP-exposed: it answers only to a service account token scoped `directory-import:<source>`, which an "
@@ -5286,6 +5300,10 @@ _EXEMPT: dict[str, str] = {
         "maintenance op, mirrors the run-audit-prune exemption; no analyst "
         "CLI/MCP analogue"
     ),
+    "/api/directory/people/{person}/photo": (
+        "an image the web UI draws next to a person, served from the identity provider through the instance; "
+        "binary content an agent or script has no use for, so no CLI/MCP surface"
+    ),
     "/api/v1/agents/avatar-looks": (
         "presentation read model for the glass-bot avatar the web UI draws next to an agent; "
         "behind a rollout switch, no agent-reachable data, so no CLI/MCP surface"
@@ -6093,3 +6111,17 @@ def test_data_app_secret_writes_have_no_mcp_tool():
     assert setters <= {"data_app_secret_unset"}, (
         f"vault writes are never MCP-exposed - {sorted(_VAULT_WRITE_PUT_ROUTES)}: {_DATA_APPS_SECRETS_REASON}"
     )
+
+
+def test_directory_source_credential_actions_have_no_mcp_tool():
+    import asyncio
+
+    from app.api.mcp_http import mcp
+
+    names = {t.name for t in asyncio.run(mcp.list_tools())}
+    credential_tools = {
+        n
+        for n in names
+        if n.startswith("admin_directory_source_") and any(w in n for w in ("add", "create", "secret", "token"))
+    }
+    assert not credential_tools, f"{sorted(credential_tools)}: {_DIRECTORY_SOURCE_SECRETS_REASON}"

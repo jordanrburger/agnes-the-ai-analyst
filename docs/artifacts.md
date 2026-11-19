@@ -2821,7 +2821,7 @@ cards of existing artifacts and treats the cover keys as referenced.
 cards in the Artifacts grid and on a Space home load small WebP copies of the
 stored cover instead of resizing it on every view (`src/artifacts/thumbs.py`).
 
-- **What is stored.** `artifact_thumbs` (migration `0608_artifact_thumbs`,
+- **What is stored.** `artifact_thumbs` (migration `0610_artifact_thumbs`,
   Postgres-only; primary key `artifact_id, width`, rows cascade with the
   artifact) holds one WebP per width in `render.previews.sizes` (default
   `[480, 240]`, each 64-1200, at most 4), quality 70, method 6, never upscaled,

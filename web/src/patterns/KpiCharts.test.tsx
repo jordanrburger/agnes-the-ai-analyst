@@ -69,6 +69,47 @@ describe('KpiTiles', () => {
 })
 
 describe('ChartTile', () => {
+  it('keeps tabular values and KPI tiles when chart code cannot load', async () => {
+    vi.resetModules()
+    vi.doMock('@keboola/design/charts', () => {
+      throw new Error('Chart download failed')
+    })
+    try {
+      const { ChartTile: LazyChartTile, KpiTiles: LazyKpiTiles } = await import('./KpiCharts')
+      const data = [{ day: 'Oct 1', sessions: 3 }]
+      render(
+        <>
+          <LazyChartTile
+            title="Daily sessions"
+            label="Daily sessions in October"
+            kind="bar"
+            data={data}
+            xKey="day"
+            series={[{ dataKey: 'sessions', name: 'Sessions' }]}
+            empty="No sessions."
+          />
+          <LazyKpiTiles
+            label="Your activity"
+            tiles={[
+              {
+                label: 'Sessions',
+                value: 3,
+                spark: { data, xKey: 'day', dataKey: 'sessions', name: 'Sessions' },
+              },
+            ]}
+          />
+        </>,
+        { onCaughtError: () => {} },
+      )
+      expect(await screen.findByRole('button', { name: 'Reload page' })).toBeInTheDocument()
+      expect(screen.getByRole('row', { name: 'Oct 1 3' })).toBeInTheDocument()
+      expect(screen.getByRole('group', { name: 'Your activity' })).toHaveTextContent('Sessions3')
+    } finally {
+      vi.doUnmock('@keboola/design/charts')
+      vi.resetModules()
+    }
+  })
+
   it.each(['bar', 'line', 'area'] as const)(
     'TEAG-585: populated %s charts identify their metric and period at each keyboard stop',
     async (kind) => {
