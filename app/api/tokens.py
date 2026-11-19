@@ -68,14 +68,6 @@ class CreateTokenRequest(BaseModel):
         ),
     )
 
-    @field_validator("name")
-    @classmethod
-    def _bounded_plain_name(cls, value: str) -> str:
-        if len(value.strip()) > TOKEN_NAME_MAX_LENGTH:
-            raise ValueError(f"name must be at most {TOKEN_NAME_MAX_LENGTH} characters")
-        if not is_plain_text(value.strip()):
-            raise ValueError("name must be plain text (no line breaks, control or invisible formatting characters)")
-        return value
 
 
 def server_token_name(text: str) -> str:
@@ -199,6 +191,13 @@ def mint_pat(
     """
     if not payload.name.strip():
         raise HTTPException(status_code=400, detail="name is required")
+    if len(payload.name.strip()) > TOKEN_NAME_MAX_LENGTH:
+        raise HTTPException(status_code=422, detail=f"name must be at most {TOKEN_NAME_MAX_LENGTH} characters")
+    if not is_plain_text(payload.name):
+        raise HTTPException(
+            status_code=422,
+            detail="name must be plain text: no line breaks, tabs, control or invisible formatting characters",
+        )
     if payload.surface not in ("all", "stack"):
         raise HTTPException(status_code=400, detail="surface must be 'all' or 'stack'")
     if payload.expires_in_days is None and payload.ttl_seconds is None and payload.scope != TELEMETRY_SCOPE:
@@ -311,7 +310,7 @@ async def create_token(
         user["id"],
         "token.create",
         result.id,
-        {"name": payload.name, "scope": payload.scope, "surface": payload.surface},
+        {"name": result.name, "scope": payload.scope, "surface": payload.surface},
     )
     return result
 
