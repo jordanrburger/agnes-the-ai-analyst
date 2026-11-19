@@ -70,6 +70,9 @@ def keys_in(conn: Connection, artifact_id: str) -> list[str]:
 
 
 def after_change(artifact_id: str, removed_keys: list[str]) -> None:
+    from src.artifacts import thumbs
+
+    thumbs.refresh(artifact_id)
     if not removed_keys:
         return
     try:
@@ -175,6 +178,16 @@ _PREVIEW_FIELDS = (
     "preview_public_snapshot_allowed",
     "preview_data_tables",
 )
+
+
+def drop_fields(row: dict[str, Any]) -> dict[str, Any]:
+    for field in _PREVIEW_FIELDS:
+        row.pop(field, None)
+    return row
+
+
+def captured_of(row: Mapping[str, Any]) -> dict[str, Any]:
+    return {field[len("preview_") :]: row.get(field) for field in _PREVIEW_FIELDS}
 
 
 def load_into(row: dict[str, Any]) -> dict[str, Any]:

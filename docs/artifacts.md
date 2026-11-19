@@ -2844,11 +2844,14 @@ stored cover instead of resizing it on every view (`src/artifacts/thumbs.py`).
   `[480, 240]`, each 64-1200, at most 4), quality 70, method 6, never upscaled,
   with its sha256, the head version number, the cover source, the sha256 of the
   cover it was made from and a 16 px blurred
-  WebP placeholder as a `data:` URL. Only stored covers get copies: `author` and
-  `extracted`; the generated card gets none, and the card keeps its page sheet.
+  WebP placeholder as a `data:` URL. Only stored covers get copies: `author`,
+  `extracted` and `rendered` (the system view of the screenshot: its fixed
+  rules and the data authority it was taken under); the generated card gets
+  none, and the card keeps its page sheet.
 - **When it is written.** `thumbs.refresh(artifact_id)` runs after a publish
-  that becomes the head, a head change, a cover set or clear and an import's
-  finalize; `thumbs.delete` after a purge. It reads the winning cover through
+  that becomes the head, a head change, a cover set or clear, an import's
+  finalize, and after the preview service stores or deletes a screenshot
+  (`previews.after_change`); `thumbs.delete` after a purge. It reads the winning cover through
   `covers.cover_source_of` and `ArtifactsService.cover_bytes`, checks the bytes
   against the stored sha256, encodes every width, then replaces the artifact's
   rows in one transaction under a per-artifact advisory lock, after checking
@@ -2865,8 +2868,10 @@ stored cover instead of resizing it on every view (`src/artifacts/thumbs.py`).
   (`GET /api/artifacts/{id}/space-index`) carry `thumb: {widths, sha, placeholder}`
   or `null`. It is set only when the copy's source, source digest and head
   version match the row's current cover, and only when
-  `thumbs.viewer_may_see(user, artifact, source)` passes; no image bytes are in
-  the list.
+  `thumbs.viewer_may_see(user, artifact, source)` passes; for a `rendered` copy
+  that re-runs the screenshot's per-request data check
+  (`previews.rendered_visible`, member audience) on every list, bundle and
+  cover request. No image bytes are in the list.
 - **Bundles.** `GET /api/artifacts/thumbs?w=<width>&ids=<a,b,...>` returns
   `{"<id>": {"sha", "webp"}}` (base64) for at most 50 ids, deduplicated and
   sorted. It re-runs the read check per artifact (a list response is not

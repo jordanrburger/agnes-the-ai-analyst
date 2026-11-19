@@ -281,3 +281,24 @@ def test_the_previous_picture_waits_only_for_a_version_with_the_same_queries(sta
             {"a": row["id"]},
         )
     assert _cover_source(seeded_app_both, row["id"]) == "generated"
+
+
+@pytest.mark.parametrize("generation", [2, 3])
+def test_a_stored_thumbnail_of_a_screenshot_reruns_the_data_check_per_request(generation):
+    from src.artifacts import previews, thumbs
+
+    artifact = {
+        "id": "a1",
+        "data_mode": "none",
+        "status": "draft",
+        "password_hash": None,
+        "data_generation": generation,
+        "preview_cover_key": "k.jpg",
+        "preview_cover_sha256": "h",
+        **{f"preview_{k}": v for k, v in previews.authority_of({"data_generation": 2}).items()},
+        "preview_data_tables": [],
+    }
+
+    assert thumbs.viewer_may_see(None, artifact, "author", level="read")
+    assert thumbs.viewer_may_see(None, artifact, "rendered", level="read") is (generation == 2)
+    assert not thumbs.viewer_may_see(None, artifact, "rendered", level=None)
