@@ -2294,7 +2294,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="memory_reconcile_earlier_captures",
         purpose="rollout",
-        issue=0,
+        issue=7853,
         introduced="2026-11-19",
         config_keys=("features", "memory_reconcile_earlier_captures"),
         env_var="",
