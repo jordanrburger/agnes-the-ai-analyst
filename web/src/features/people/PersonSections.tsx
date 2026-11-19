@@ -14,6 +14,7 @@ import type { KindGlyphName } from '../../patterns/KindGlyph'
 import { ProseBlock } from '../../patterns/ProseView'
 import { pluralize } from '../../patterns/pluralize'
 import { PersonFace } from './PeopleTable'
+import { QuickFilterRows } from './QuickFilter'
 import { capabilitiesSection, type MyCapabilitiesQuery } from './CapabilitiesSection'
 import type { CapabilityDialogMode } from './CapabilityDialog'
 import {
@@ -113,7 +114,15 @@ const OWNS_KIND: Record<AlsoOwnsItem['kind'], { kind: ResourceKind; glyph?: Kind
   curated_domain: { kind: 'memory' },
 }
 
-function teamRow(card: DirectoryPersonCard, role?: string) {
+interface TeamMember {
+  card: DirectoryPersonCard
+  role?: string
+}
+
+const PEOPLE = { one: 'person', other: 'people' }
+const AGENTS = { one: 'agent', other: 'agents' }
+
+function teamRow({ card, role }: TeamMember) {
   const sub = [role, card.title].filter(Boolean).join(' · ')
   return (
     <ListRow
@@ -127,6 +136,23 @@ function teamRow(card: DirectoryPersonCard, role?: string) {
   )
 }
 
+function Team({ person }: { person: DirectoryPerson }) {
+  const members: TeamMember[] = [
+    ...(person.manager ? [{ card: person.manager, role: 'Reports to' }] : []),
+    ...person.reports.map((card) => ({ card })),
+  ]
+  return (
+    <QuickFilterRows
+      rows={members}
+      noun={PEOPLE}
+      searchText={({ card, role }) => [personName(card), card.email, card.title ?? '', role ?? '']}
+      nothingFound="Nobody in this team matches your search."
+    >
+      {(visible) => visible.map(teamRow)}
+    </QuickFilterRows>
+  )
+}
+
 function agentSub(agent: PersonAgent, names: ReadonlyMap<string, string>): string {
   const under = agent.under ? names.get(agent.under) : undefined
   return [agent.role, agent.trust, under ? `under ${under}` : null].filter(Boolean).join(' · ')
@@ -137,26 +163,39 @@ export function AgentRows({ person }: { person: DirectoryPerson }) {
   const owner = { email: person.email, user_id: person.user_id, name: person.name }
   return (
     <>
-      {person.agents.map((agent) => {
-        const word = needsWord(agent.needs, owner)
-        return (
-          <ListRow
-            key={agent.id}
-            size="large"
-            href={agentHref(agent.id)}
-            mark={<AgentAvatar seed={agent.id} size={32} outline={agent.status === 'draft'} />}
-            title={agent.name}
-            sub={agentSub(agent, names) || undefined}
-            trailing={
-              word ? (
-                <StatusMark quiet tone="needs-you" label={word} />
-              ) : agent.status === 'draft' ? (
-                <StatusMark quiet tone="draft" />
-              ) : undefined
-            }
-          />
-        )
-      })}
+      {person.agents.length > 0 && (
+        <QuickFilterRows
+          rows={person.agents}
+          noun={AGENTS}
+          searchText={(agent) => [agent.name, agentSub(agent, names)]}
+          nothingFound="No agent matches your search."
+        >
+          {(visible) =>
+            visible.map((agent) => {
+              const word = needsWord(agent.needs, owner)
+              return (
+                <ListRow
+                  key={agent.id}
+                  size="large"
+                  href={agentHref(agent.id)}
+                  mark={
+                    <AgentAvatar seed={agent.id} size={32} outline={agent.status === 'draft'} />
+                  }
+                  title={agent.name}
+                  sub={agentSub(agent, names) || undefined}
+                  trailing={
+                    word ? (
+                      <StatusMark quiet tone="needs-you" label={word} />
+                    ) : agent.status === 'draft' ? (
+                      <StatusMark quiet tone="draft" />
+                    ) : undefined
+                  }
+                />
+              )
+            })
+          }
+        </QuickFilterRows>
+      )}
       {(person.private_agent_count ?? 0) > 0 && (
         <ListRow
           interactive={false}
@@ -263,12 +302,7 @@ export function personSections(person: DirectoryPerson, actions: PersonActions):
       id: 'team',
       title: 'Team',
       frame: false,
-      body: (
-        <>
-          {person.manager && teamRow(person.manager, 'Reports to')}
-          {person.reports.map((report) => teamRow(report))}
-        </>
-      ),
+      body: <Team person={person} />,
     })
   if (person.agents.length > 0 || (person.private_agent_count ?? 0) > 0)
     sections.push({

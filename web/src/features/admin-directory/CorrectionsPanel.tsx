@@ -8,14 +8,20 @@ import {
 import {
   AppLink,
   FactList,
+  formatNumber,
+  ListRow,
+  ListSearch,
   LoadMore,
+  matchesAllTerms,
   Note,
+  QUICK_FILTER_THRESHOLD,
   SidePanelSection,
   StateView,
   Timestamp,
   type Fact,
 } from '../../patterns'
 import { useRouter } from '@tanstack/react-router'
+import { useEffect, useState } from 'react'
 import { noteHandled } from '../../handledNote'
 import type { RouterContext } from '../../router'
 import { toast } from '../../patterns/toast'
@@ -28,6 +34,7 @@ import {
 } from '../people/model'
 import { PEOPLE_KEY } from '../people/api'
 import {
+  CORRECTIONS_SEARCH_BOUND,
   correctionsKey,
   decideFailure,
   decideSettled,
@@ -98,6 +105,22 @@ function facts(row: CorrectionOut): Fact[] {
   return list
 }
 
+const REPORTS = { one: 'report', other: 'reports' }
+
+export function correctionText(row: CorrectionOut): string[] {
+  return [
+    personName(row.about),
+    row.about.email,
+    personName(row.reporter),
+    fieldWord(row.field),
+    row.current ?? '',
+    row.current_manager ? personName(row.current_manager) : '',
+    row.proposed,
+    row.proposed_manager ? personName(row.proposed_manager) : '',
+    row.note ?? '',
+  ]
+}
+
 type Decision = { row: CorrectionOut; decision: 'apply' | 'decline' }
 
 function outcome({ row, decision }: Decision): string {
@@ -118,6 +141,15 @@ export interface CorrectionsPanelProps {
 
 export function CorrectionsPanel({ client, query }: CorrectionsPanelProps) {
   const queryClient = useQueryClient()
+  const [term, setTerm] = useState('')
+  const searching = term.trim() !== ''
+  const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = query
+  const loaded = query.data?.pages.reduce((count, page) => count + page.data.length, 0) ?? 0
+  const readsRest =
+    searching && hasNextPage && !isFetchNextPageError && loaded < CORRECTIONS_SEARCH_BOUND
+  useEffect(() => {
+    if (readsRest && !isFetchingNextPage) void fetchNextPage()
+  }, [readsRest, isFetchingNextPage, fetchNextPage])
   const router = useRouter({ warn: false }) as ReturnType<typeof useRouter> | undefined
   const inInbox = (router?.options.context as Partial<RouterContext> | undefined)?.embedded === true
   const drop = (id: string) =>
@@ -170,46 +202,77 @@ export function CorrectionsPanel({ client, query }: CorrectionsPanelProps) {
   if (items.length === 0)
     return <StateView state="empty" message="No correction reports wait for a decision." />
   const busy = decide.isPending ? decide.variables?.row.id : undefined
+  const shown = searching
+    ? items.filter((row) => matchesAllTerms(correctionText(row), term.trim()))
+    : items
+  const results = () => {
+    if (readsRest)
+      return (
+        <StateView
+          state="loading"
+          message={`Reading all ${formatNumber(total)} reports to search them…`}
+        />
+      )
+    if (shown.length === 0)
+      return <StateView state="nothing_found" message="No correction report matches your search." />
+    return null
+  }
   return (
     <div className="tw:flex tw:flex-col tw:gap-6">
-      {items.map((row) => (
-        <SidePanelSection
-          key={row.id}
-          title={personName(row.about)}
-          description={<AppLink href={personHref(row.about.email)}>{row.about.email}</AppLink>}
-        >
-          <FactList layout="properties" facts={facts(row)} />
-          <ButtonGroup>
-            <Button
-              type="button"
-              size="small"
-              disabled={busy === row.id}
-              onClick={() => decide.mutate({ row, decision: 'apply' })}
-            >
-              {busy === row.id && decide.variables?.decision === 'apply' ? 'Applying…' : 'Apply'}
-            </Button>
-            <Button
-              type="button"
-              size="small"
-              variant="secondary"
-              disabled={busy === row.id}
-              onClick={() => decide.mutate({ row, decision: 'decline' })}
-            >
-              {busy === row.id && decide.variables?.decision === 'decline'
-                ? 'Declining…'
-                : 'Decline'}
-            </Button>
-          </ButtonGroup>
-        </SidePanelSection>
-      ))}
-      <LoadMore
-        hasMore={query.hasNextPage}
-        busy={query.isFetchingNextPage}
-        onLoad={() => void query.fetchNextPage()}
-        label="Show more reports"
-        busyLabel="Loading more reports…"
-        shown={{ count: items.length, noun: `of ${String(total)} reports` }}
-      />
+      {(total > QUICK_FILTER_THRESHOLD || searching) && (
+        <ListSearch count={total} noun={REPORTS} value={term} onChange={setTerm} />
+      )}
+      {results()}
+      {!readsRest &&
+        shown.map((row) => (
+          <SidePanelSection
+            key={row.id}
+            title={personName(row.about)}
+            description={<AppLink href={personHref(row.about.email)}>{row.about.email}</AppLink>}
+          >
+            <FactList layout="properties" facts={facts(row)} />
+            <ButtonGroup>
+              <Button
+                type="button"
+                size="small"
+                disabled={busy === row.id}
+                onClick={() => decide.mutate({ row, decision: 'apply' })}
+              >
+                {busy === row.id && decide.variables?.decision === 'apply' ? 'Applying…' : 'Apply'}
+              </Button>
+              <Button
+                type="button"
+                size="small"
+                variant="secondary"
+                disabled={busy === row.id}
+                onClick={() => decide.mutate({ row, decision: 'decline' })}
+              >
+                {busy === row.id && decide.variables?.decision === 'decline'
+                  ? 'Declining…'
+                  : 'Decline'}
+              </Button>
+            </ButtonGroup>
+          </SidePanelSection>
+        ))}
+      {searching ? (
+        !readsRest &&
+        hasNextPage && (
+          <ListRow
+            interactive={false}
+            muted
+            title={`Searched the first ${formatNumber(items.length)} of ${formatNumber(total)} reports.`}
+          />
+        )
+      ) : (
+        <LoadMore
+          hasMore={query.hasNextPage}
+          busy={query.isFetchingNextPage}
+          onLoad={() => void query.fetchNextPage()}
+          label="Show more reports"
+          busyLabel="Loading more reports…"
+          shown={{ count: items.length, noun: `of ${String(total)} reports` }}
+        />
+      )}
     </div>
   )
 }
