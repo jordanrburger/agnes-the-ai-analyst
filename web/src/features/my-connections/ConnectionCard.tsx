@@ -214,7 +214,7 @@ export function ConnectionSignIn({
             <>
               {source.can_act && (
                 <>
-                  <div className="tw:flex-1" style={{ minWidth: 200 }}>
+                  <div className="tw:flex-1 tw:min-w-[200px]">
                     <PasswordInput
                       value={token}
                       onValueChange={setToken}
