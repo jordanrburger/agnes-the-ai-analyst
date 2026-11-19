@@ -9,6 +9,7 @@ import {
   type Topic,
 } from '../../features/admin-session-analysis/api'
 import { useAudit } from '../../features/admin-session-analysis/audit'
+import { useSensitivity } from '../../features/admin-session-analysis/sensitivity'
 import {
   rowKey,
   useAudienceFilters,
@@ -106,6 +107,7 @@ function SessionAnalysisRoute() {
   const range = changesRange(search)
   const changes = useTaxonomyEvents(client, range, hierarchy && overview)
   const audit = useAudit(client, resolved.days, resolved.corpus, resolved.view === 'audit')
+  const sensitivity = useSensitivity(client, resolved.days, resolved.view === 'sensitivity')
 
   useEffect(() => {
     document.title = `Session analysis — ${bootstrap.instance.name}`
@@ -165,6 +167,7 @@ function SessionAnalysisRoute() {
     audience,
     conversations,
     audit,
+    sensitivity,
     topics,
     openKey: openRow ? rowKey(openRow) : null,
     onOpen,

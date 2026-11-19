@@ -196,6 +196,10 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "with every agent in editor mode would fill the admin card with Bind buttons for a "
         "feature that cannot work on this backend."
     ),
+    "GET /api/admin/session-analysis/sensitivity": (
+        "session_classification_repo() is PG-only (0595_session_classification, A3 ratchet) -- DuckDB has no "
+        "implementation to resolve; see src/repositories/session_classification_pg.py"
+    ),
     "GET /api/admin/session-analysis/summary": (
         "session_facets_repo() is PG-only (0122_session_facets, A3 ratchet) -- DuckDB has no "
         "implementation to resolve; see src/repositories/session_facets_pg.py"

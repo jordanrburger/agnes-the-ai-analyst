@@ -816,6 +816,11 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/chat/agents/{agent_ref}/conversations": ("chat conversations", "agent_conversations_list"),
     "/api/chat/agents/{agent_ref}/runs": ("chat conversation-runs", "agent_conversation_runs"),
     "/api/admin/session-analysis/status": ("admin session-analysis status", "admin_session_analysis_status"),
+    "/api/me/sessions/ratings": ("sessions ratings", "session_ratings"),
+    "/api/admin/session-analysis/sensitivity/backfill/estimate": (
+        "admin sensitivity-backfill",
+        "admin_session_sensitivity_backfill_estimate",
+    ),
     "/api/admin/session-analysis/taxonomy": ("admin session-analysis taxonomy list", "admin_session_taxonomy"),
     "/api/admin/session-analysis/history": ("admin session-analysis history", "admin_session_analysis_history"),
     "/api/admin/session-analysis/snapshots": (
@@ -2259,6 +2264,25 @@ _EXEMPT: dict[str, str] = {
         "grep over every user's conversations, so no MCP tool — the sibling "
         "/api/admin/session-analysis reads are exempt on the same grounds"
     ),
+    "/api/admin/session-analysis/sensitivity": (
+        "admin console read behind the Sensitivity view of /admin/session-analysis: counts and the held-back "
+        "list; no CLI verb or MCP tool, because an agent must not be able to list which sessions hold "
+        "restricted content"
+    ),
+    "/api/admin/session-analysis/sensitivity/{source}/{thread_id}/override": (
+        "a super admin's relabel of one session's decision from the Sensitivity view; no CLI verb or MCP tool, "
+        "because an agent-invokable relabel could release restricted content"
+    ),
+    "/api/admin/session-analysis/sensitivity/ratings": (
+        "every session's sensitivity scores for a super admin; reachable from the CLI as `agnes sessions ratings "
+        "--all`, but no MCP tool, because an agent must not be able to list which sessions hold restricted content "
+        "and how they scored (the `session_ratings` tool covers the caller's own)"
+    ),
+    "/api/admin/session-analysis/sensitivity/backfill": (
+        "queues paid sensitivity rating over a date range; reachable from the web page and `agnes admin "
+        "sensitivity-backfill`, which both show the estimate first. No MCP tool: a mutating, cost-bearing action an "
+        "agent must not start (the read-only `admin_session_sensitivity_backfill_estimate` covers the estimate)"
+    ),
     "/api/admin/session-analysis/summary": (
         "admin-console read behind /admin/session-analysis: cross-user "
         "conversation-facet aggregates that back one page's charts. Not a "
@@ -3602,6 +3626,10 @@ _EXEMPT: dict[str, str] = {
         "just ran (write), both a formatted view of audit rows; a web-page "
         "model for the admin screen, deliberately never MCP-exposed, same "
         "reasoning as /api/admin/server-config/settings"
+    ),
+    "/api/admin/session-analysis/sensitivity/provider-key": (
+        "the session sensitivity HTTP provider's token presence/set/clear (write-only vault row), "
+        "credential writes are never MCP-exposed; the CLI reaches it through `agnes admin sensitivity-key`"
     ),
     "/api/admin/ai/key": (
         "AI key presence/set/clear (write-only vault row ai/api_key), "
@@ -5548,6 +5576,11 @@ _EXEMPT: dict[str, str] = {
         "marks the caller's own Claude Code or Codex session private and erases the content "
         "from its stored telemetry — called by `agnes mark-private` and `agnes push` (client-side delivery "
         "mechanism, like /api/upload/sessions/{filename}); no standalone CLI subcommand or MCP analogue"
+    ),
+    "/api/upload/restricted-sessions/{session_id}": (
+        "restricts or releases the caller's own analyst session or a chat they take part in so only its "
+        "participants and a super admin can read it; reached by `agnes restrict-session` (`--chat` for a chat) "
+        "and the activity page, no MCP tool: an owner's act on their own content, not an agent read"
     ),
     "/api/upload/sessions/{filename}": (
         "removes the caller's own uploaded session transcript — called by "

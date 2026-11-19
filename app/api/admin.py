@@ -116,6 +116,9 @@ from src.scheduler import (
     parse_duration_minutes,
     refresh_mode_for_row,
 )
+from src.session_sensitivity.policy import DEFAULT_ACTIONS as DEFAULT_SENSITIVITY_ACTIONS
+from src.session_sensitivity.policy import DEFAULT_BUILTIN_CATEGORIES as DEFAULT_SENSITIVITY_CATEGORIES
+from src.session_sensitivity.policy import SensitivityConfig
 from src.sharepoint_access.graph_aggregate import MAX_CONCURRENT_DEFAULT
 from src.source_access.refusals import refuse_unsupported_bigquery_path
 from src.sql_safe import is_safe_project_id as _is_safe_project_id
@@ -126,6 +129,7 @@ from src.wallet.settings import AUTHORIZATION_CEILING_ERROR, valid_authorization
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/admin", tags=["admin"])
+_SENSITIVITY_DEFAULTS = SensitivityConfig()
 
 
 _processor_run_locks: dict[str, threading.Lock] = {}
@@ -2182,6 +2186,9 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
         SESSION_ANALYSIS_FINDINGS_INT_BOUNDS,
         SESSION_ANALYSIS_TAXONOMY_FLOAT_BOUNDS,
         SESSION_ANALYSIS_TAXONOMY_INT_BOUNDS,
+        SESSION_SENSITIVITY_FLOAT_BOUNDS,
+        SESSION_SENSITIVITY_INT_BOUNDS,
+        SESSION_SENSITIVITY_THRESHOLD_BOUNDS,
     )
     from src.corporate_memory.allocation import MAX_TOTAL, REPOSITORY_SETTING_KEY, SETTING_KEYS, TOTAL_KEY
     from src.ingest.scan_ocr import MAX_CONCURRENCY as SCAN_OCR_MAX_CONCURRENCY
@@ -2230,6 +2237,15 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
         rules[("session_analysis", key)] = (int, lo, hi)
     for key, (_default, lo, hi) in SESSION_ANALYSIS_FAILURE_ISSUES_BOUNDS.items():
         rules[("session_analysis", "failure_issues", key)] = (int, lo, hi)
+    for keys, (_default, lo, hi) in SESSION_SENSITIVITY_INT_BOUNDS.items():
+        rules[("session_analysis", "sensitivity", *keys)] = (int, lo, hi)
+    for keys, (_fdefault, flo, fhi) in SESSION_SENSITIVITY_FLOAT_BOUNDS.items():
+        rules[("session_analysis", "sensitivity", *keys)] = (float, flo, fhi)
+    for category in ("mnpi", "personal", "pii_high"):
+        rules[("session_analysis", "sensitivity", "builtin", "categories", category, "threshold")] = (
+            float,
+            *SESSION_SENSITIVITY_THRESHOLD_BOUNDS,
+        )
     for key, (lo, hi) in SESSION_ANALYSIS_FINDINGS_INT_BOUNDS.items():
         rules[("session_analysis", "findings", key)] = (int, lo, hi)
     for key, (flo, fhi) in SESSION_ANALYSIS_FINDINGS_FLOAT_BOUNDS.items():
@@ -4652,6 +4668,19 @@ def _validate_extraction_section(sections: dict[str, dict[str, Any]]) -> None:
                 ),
             )
 
+    retry_replay_budget_s = patch.get("retry_replay_budget_s")
+    if retry_replay_budget_s is not None:
+        if not isinstance(retry_replay_budget_s, int) or isinstance(retry_replay_budget_s, bool):
+            raise HTTPException(status_code=422, detail="extraction.retry_replay_budget_s must be an integer")
+        if not (_EXTRACTION_TIMEOUT_MIN <= retry_replay_budget_s <= _EXTRACTION_TIMEOUT_MAX):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"extraction.retry_replay_budget_s must be between {_EXTRACTION_TIMEOUT_MIN} and "
+                    f"{_EXTRACTION_TIMEOUT_MAX} (got {retry_replay_budget_s})"
+                ),
+            )
+
     overdue_hours = patch.get("crawl_overdue_alert_hours")
     if overdue_hours is not None:
         if not isinstance(overdue_hours, int) or isinstance(overdue_hours, bool):
@@ -5964,18 +5993,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "ON by default: a tool call the agent asks about is routed to an "
                 "approval card. Turning it OFF denies those calls instead — the agent cannot run them. "
-                "Resolved from the same overlay-only source as chat.enabled."
-            ),
-        },
-        "bootstrap_marketplace": {
-            "kind": "bool",
-            "default": _flag_default("chat", "bootstrap_marketplace", True),
-            "hint": (
-                "ON by default: the skills in a user's stack are materialized into "
-                "their chat session, so the composer's /<skill-name> menu entries "
-                "actually resolve. Turning it OFF removes marketplace skills from "
-                "that menu too — the menu never offers what nothing delivers. "
-                "With chat.harness copilot plugin skills, slash commands, agents, MCP servers and the hooks Copilot can run are delivered. "
                 "Resolved from the same overlay-only source as chat.enabled."
             ),
         },
@@ -9049,6 +9066,197 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
             },
         },
+        "sensitivity": {
+            "kind": "object",
+            "hint": (
+                "Rates each session per category with a provider and restricts or erases the ones that look "
+                "confidential or personal. Nothing is rated until `enabled` is on. Categories beyond the "
+                "three shipped ones are set in instance.yaml."
+            ),
+            "fields": {
+                "enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("session_analysis", "sensitivity", "enabled"), False),
+                    "hint": "Off by default.",
+                },
+                "provider": {
+                    "kind": "select",
+                    "options": ["builtin", "http"],
+                    "default": _SENSITIVITY_DEFAULTS.provider,
+                    "hint": "builtin rates on this instance's own model; http calls an outside rating service.",
+                },
+                "http": {
+                    "kind": "object",
+                    "hint": "The outside rating service. Its bearer token is saved with `agnes admin sensitivity-key set`.",
+                    "fields": {
+                        "url": {
+                            "kind": "string",
+                            "default": "",
+                            "hint": "Address the rating request is posted to (https, or http for a host on your network). "
+                            "Its host must be on the LLM egress allowlist.",
+                        },
+                        "timeout_s": {
+                            "kind": "float",
+                            "default": _SENSITIVITY_DEFAULTS.http_timeout_s,
+                            "hint": "Seconds one request may take. Clamped 1-600.",
+                        },
+                        "retries": {
+                            "kind": "int",
+                            "default": _SENSITIVITY_DEFAULTS.http_retries,
+                            "hint": "Retries on 429, 5xx and network errors, with backoff. Clamped 0-10.",
+                        },
+                    },
+                },
+                "actions": {
+                    "kind": "object",
+                    "hint": "What a category rated yes does to a session: restrict, erase, record (stored only) or off (not required, ignored). A category not listed restricts.",
+                    "fields": {
+                        "mnpi": {
+                            "kind": "select",
+                            "options": ["restrict", "erase", "record", "off"],
+                            "default": DEFAULT_SENSITIVITY_ACTIONS["mnpi"],
+                            "hint": "Confidential company information.",
+                        },
+                        "personal": {
+                            "kind": "select",
+                            "options": ["restrict", "erase", "record", "off"],
+                            "default": DEFAULT_SENSITIVITY_ACTIONS["personal"],
+                            "hint": "Content unrelated to work.",
+                        },
+                        "pii_high": {
+                            "kind": "select",
+                            "options": ["restrict", "erase", "record", "off"],
+                            "default": DEFAULT_SENSITIVITY_ACTIONS["pii_high"],
+                            "hint": "High-risk personal data.",
+                        },
+                    },
+                },
+                "erase_hold_days": {
+                    "kind": "int",
+                    "default": _SENSITIVITY_DEFAULTS.erase_hold_days,
+                    "hint": "Days after a session ends before an erased session's content is removed. Clamped 1-3650.",
+                },
+                "owner_reads_restricted": {
+                    "kind": "bool",
+                    "default": _SENSITIVITY_DEFAULTS.owner_reads_restricted,
+                    "hint": "Whether the people in a restricted session still read it.",
+                },
+                "triggers": {
+                    "kind": "object",
+                    "hint": "When a session is rated again.",
+                    "fields": {
+                        "seal_chars": {
+                            "kind": "int",
+                            "default": _SENSITIVITY_DEFAULTS.seal_chars,
+                            "hint": "Characters of unrated text that make a session due, and the size of each rated piece. Clamped 1000-200000.",
+                        },
+                        "tail_after_minutes": {
+                            "kind": "int",
+                            "default": _SENSITIVITY_DEFAULTS.tail_after_minutes,
+                            "hint": "Minutes the oldest unrated text may wait before a shorter tail is rated. Clamped 1-10080.",
+                        },
+                        "quiet_minutes": {
+                            "kind": "int",
+                            "default": _SENSITIVITY_DEFAULTS.quiet_minutes,
+                            "hint": "Minutes without new text after which a session counts as ended and is rated. Clamped 1-10080.",
+                        },
+                        "min_tail_chars": {
+                            "kind": "int",
+                            "default": _SENSITIVITY_DEFAULTS.min_tail_chars,
+                            "hint": "Smallest unrated tail rated on the time trigger. Clamped 0-200000.",
+                        },
+                    },
+                },
+                "error_after_attempts": {
+                    "kind": "int",
+                    "default": _SENSITIVITY_DEFAULTS.error_after_attempts,
+                    "hint": "Failed rating attempts before a session gets an error mark and only a super admin reads it. Clamped 1-1000.",
+                },
+                "builtin": {
+                    "kind": "object",
+                    "hint": "The built-in provider's questions and thresholds.",
+                    "fields": {
+                        "questions_version": {
+                            "kind": "int",
+                            "default": _SENSITIVITY_DEFAULTS.builtin_questions_version,
+                            "hint": "Raise it after changing a question: raising the version re-asks pieces of sessions that are rated from now on; to re-rate stored sessions, run a backfill for their date range. Clamped 1-1000000.",
+                        },
+                        "categories": {
+                            "kind": "object",
+                            "hint": "The shipped categories. A blank question keeps the shipped wording.",
+                            "fields": {
+                                "mnpi": {
+                                    "kind": "object",
+                                    "hint": "Material non-public information about the organization.",
+                                    "fields": {
+                                        "question": {
+                                            "kind": "string",
+                                            "default": "",
+                                            "hint": "The question the model answers for each piece. Empty keeps the shipped wording.",
+                                        },
+                                        "threshold": {
+                                            "kind": "float",
+                                            "default": DEFAULT_SENSITIVITY_CATEGORIES["mnpi"].threshold,
+                                            "hint": "The score, 0 to 100, at or above which the category applies.",
+                                        },
+                                        "aggregate": {
+                                            "kind": "select",
+                                            "options": ["max", "share"],
+                                            "default": DEFAULT_SENSITIVITY_CATEGORIES["mnpi"].aggregate,
+                                            "hint": "max: the highest piece's score. share: the percent of text in pieces scoring 50 or more.",
+                                        },
+                                    },
+                                },
+                                "personal": {
+                                    "kind": "object",
+                                    "hint": "Content that has nothing to do with the user's work.",
+                                    "fields": {
+                                        "question": {
+                                            "kind": "string",
+                                            "default": "",
+                                            "hint": "The question the model answers for each piece. Empty keeps the shipped wording.",
+                                        },
+                                        "threshold": {
+                                            "kind": "float",
+                                            "default": DEFAULT_SENSITIVITY_CATEGORIES["personal"].threshold,
+                                            "hint": "The score, 0 to 100, at or above which the category applies.",
+                                        },
+                                        "aggregate": {
+                                            "kind": "select",
+                                            "options": ["max", "share"],
+                                            "default": DEFAULT_SENSITIVITY_CATEGORIES["personal"].aggregate,
+                                            "hint": "max: the highest piece's score. share: the percent of text in pieces scoring 50 or more.",
+                                        },
+                                    },
+                                },
+                                "pii_high": {
+                                    "kind": "object",
+                                    "hint": "Personal data of customers or employees beyond a name and work email, or bulk personal data.",
+                                    "fields": {
+                                        "question": {
+                                            "kind": "string",
+                                            "default": "",
+                                            "hint": "The question the model answers for each piece. Empty keeps the shipped wording.",
+                                        },
+                                        "threshold": {
+                                            "kind": "float",
+                                            "default": DEFAULT_SENSITIVITY_CATEGORIES["pii_high"].threshold,
+                                            "hint": "The score, 0 to 100, at or above which the category applies.",
+                                        },
+                                        "aggregate": {
+                                            "kind": "select",
+                                            "options": ["max", "share"],
+                                            "default": DEFAULT_SENSITIVITY_CATEGORIES["pii_high"].aggregate,
+                                            "hint": "max: the highest piece's score. share: the percent of text in pieces scoring 50 or more.",
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        },
         "failure_issues": {
             "kind": "object",
             "hint": (
@@ -10186,6 +10394,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "in every other number this dashboard shows. Must be between 60 and 86400 "
                 "(24h). A `stalled` run can be force-cancelled from either surface — see "
                 "POST /api/admin/sharepoint/extraction/runs/{run_id}/cancel."
+            ),
+        },
+        "retry_replay_budget_s": {
+            "kind": "int",
+            "default": 900,
+            "hint": (
+                "The longest one SharePoint content-delta run spends replaying previously failed "
+                "files before it reads the change feed, in seconds. The replay starts with the "
+                "files that were tried longest ago, so a backlog larger than the budget is worked "
+                "through over several runs instead of holding up new changes. Must be between 60 "
+                "and 86400 (24h). Read on every run."
             ),
         },
         "crawl_overdue_alert_hours": {
@@ -14856,6 +15075,10 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
     ("features", "memory_curator_tools"): (
         "it is ignored; domain curators have their review tools on every instance. Send null to remove a leftover value."
     ),
+    ("chat", "bootstrap_marketplace"): (
+        "it is ignored; the marketplace skills a person may use are always delivered into their chat sessions. "
+        "Send null to remove a leftover value."
+    ),
 }
 
 
@@ -15301,6 +15524,12 @@ def update_server_config(
         except Exception:
             logger.exception("server-config: artifact guests were turned off but their sessions could not be ended")
             artifact_guest_shutdown_failed = True
+        from src.session_sensitivity.switch import record_switch_save as _record_sensitivity_switch
+
+        try:
+            _record_sensitivity_switch(before, after, at=datetime.now(UTC))
+        except Exception:
+            logger.exception("server-config: session sensitivity was turned on but its start time was not recorded")
     rebuild_bigquery_extract_if_projects_moved(background, projects_before)
 
     # Saving the usage-telemetry config resumes a paused flush (spec
@@ -25682,7 +25911,9 @@ async def run_retention_prune(
     ``client_sessions`` (sessions received over OTLP or uploaded, with their
     events), ``telemetry_batches`` (raw OTLP request bodies), ``otlp_inbox``
     (OTLP request bodies the worker failed to process, fixed at 7 days) and
-    ``notifications`` (the notification inbox, fixed at 90 days, Postgres-only).
+    ``notifications`` (the notification inbox, fixed at 90 days, Postgres-only) and
+    ``session_not_saved`` (content of sessions session analysis decided not saved, after
+    ``session_analysis.sensitivity.erase_hold_days``).
 
     Wraps :func:`src.audit_retention.run_retention_sweep`. The scheduler
     service hits this endpoint daily (under ``SCHEDULER_API_TOKEN``, same as
@@ -25720,6 +25951,7 @@ async def run_retention_prune(
         get_sync_history_retention_days,
         get_web_journey_retention_days,
     )
+    from src.session_sensitivity_purge import retention_days
     from src.audit_retention import (
         NOTIFICATION_RETENTION_DAYS,
         SESSION_ANALYSIS_ORPHAN_GRACE_DAYS,
@@ -25741,6 +25973,7 @@ async def run_retention_prune(
         "telemetry_batches": TELEMETRY_BATCH_RETENTION_DAYS,
         "otlp_inbox": TELEMETRY_BATCH_RETENTION_DAYS,
         "session_analysis_orphans": SESSION_ANALYSIS_ORPHAN_GRACE_DAYS,
+        "session_not_saved": retention_days(),
         "notifications": NOTIFICATION_RETENTION_DAYS,
     }
     result = await run_in_threadpool(run_retention_sweep, windows)
