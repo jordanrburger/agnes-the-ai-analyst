@@ -4441,8 +4441,7 @@ MCP-exposed).
 The key chat sends to its LLM gateway when `chat.llm.provider` is `gateway` (see
 [`llm-routing.md`](llm-routing.md#chat-through-an-llm-gateway)): admin-only,
 write-only vault secret `chat/llm_gateway/api_key` (writes need a super admin
-while super admin mode is on). Every method answers `404
-chat_llm_gateway_disabled` while the `chat_llm_gateway` switch is off.
+while super admin mode is on).
 `GET` → `{set, configured}` (presence only; `configured` says whether
 `chat.llm.provider` is `gateway`), `PUT {value}` → `204` (`422` empty, `409
 vault_key_not_configured` or `vault_key_invalid`), `DELETE` → `204`. The chat
@@ -5207,8 +5206,7 @@ of the feature: `docs/CONFIGURATION.md` → *Voice calls to agents*.
 Admin-only, write-only vault (writes need a super admin while super admin mode
 is on) for the Microsoft Teams bot's `app_password` (the client secret of the
 Azure Bot's Entra app registration), stored as the `system_secrets` row
-`teams/app_password`. Behind the `teams_bot` switch: while it is off every
-route answers 404 `{"kind": "teams_bot_disabled"}`. `GET` returns
+`teams/app_password`. `GET` returns
 `{"secrets": [{name, source, has_value, usable}], "settings": [{name, source}],
 "app_type", "messaging_endpoint"}`: whether the password is stored (never its
 value), whether `teams.app_id` and `teams.tenant_id` are filled in
@@ -7250,7 +7248,7 @@ browser-only routes are `embed-codes` (the compare modal's visual side-by-side a
 - /api/artifacts/{artifact_id}/data-settings
 - /api/artifacts/{artifact_id}/data: `GET ?rows=false` leaves every snapshot's `rows` out; it reads a stored result only for a metric or certified-query entry, whose verification needs it, so for SQL entries its cost does not grow with their size (`agnes artifact data` without `--json`).
 - /api/artifacts/{artifact_id}/data/refresh
-- /api/artifacts/{artifact_id}/data/{name}/runs — `POST {filters?, time_range?}` or `POST {params}` (read level): run a verified-metric entry with the caller's own filters, or a sql entry that declares `parameters` with the caller's own values (`artifact_reader_parameters` switch, else `404 feature_disabled`; `params` typed as declared, a date `"YYYY-MM-DD"`, `"today"` or `{"days_ago": N}`; `422 invalid_parameter_value` / `parameter_out_of_range` / `parameter_not_allowed` / `unexpected_parameter`, `422 filters_not_allowed`, `422 params_not_allowed`; the result is `unverified` `sql_entry` and echoes the resolved values as `filters.params`; CLI `--param`, MCP `artifact_query(params)`). `filters` is `{dimension: value | [values]}` with typed values (string, number, boolean, `{"date": "YYYY-MM-DD"}`; one type per key, no null, no repeated value, at most 8 keys / 100 values per key / 4 KiB) and `time_range` is `{from, to}` (UTC, half-open) or `{last_days}` within the entry's own range. The entry must opt in (`reader_filters`, `reader_time_range`) and the approved contract and the metric owner's live policy must allow each filter (`403 filter_not_allowed`, `403 time_range_not_allowed`, `422 time_range_outside_entry`, `422 invalid_filters`, `422 not_filterable`). Reader filters intersect the entry's own filters; an empty intersection returns zero rows. `200` with the result when an identical run is cached (or `viewer` mode, which runs inline), `202 {run_key, status: running, result_url, max_wait_s}` when queued (`shared`, an `artifacts-filtered-run` job) or already in flight; `max_wait_s` is how long the run may stay in flight, queue wait included, and is how long to poll. Reserved against `artifacts.limits.max_filtered_runs_per_hour`, `max_filtered_runs_per_identity_per_hour` and the daily refresh cap before it is enqueued (`429 filtered_runs_quota_exhausted` / `refresh_quota_exhausted`, `429 filtered_cache_full`); a failed run is charged, a cache hit or a waiter is not. Audited `artifact.data.filtered_run`. CLI `agnes artifact query --filter/--from/--to/--param`, MCP `artifact_query(filters, time_range, params)`.
+- /api/artifacts/{artifact_id}/data/{name}/runs — `POST {filters?, time_range?}` or `POST {params}` (read level): run a verified-metric entry with the caller's own filters, or a sql entry that declares `parameters` with the caller's own values (`params` typed as declared, a date `"YYYY-MM-DD"`, `"today"` or `{"days_ago": N}`; `422 invalid_parameter_value` / `parameter_out_of_range` / `parameter_not_allowed` / `unexpected_parameter`, `422 filters_not_allowed`, `422 params_not_allowed`; the result is `unverified` `sql_entry` and echoes the resolved values as `filters.params`; CLI `--param`, MCP `artifact_query(params)`). `filters` is `{dimension: value | [values]}` with typed values (string, number, boolean, `{"date": "YYYY-MM-DD"}`; one type per key, no null, no repeated value, at most 8 keys / 100 values per key / 4 KiB) and `time_range` is `{from, to}` (UTC, half-open) or `{last_days}` within the entry's own range. The entry must opt in (`reader_filters`, `reader_time_range`) and the approved contract and the metric owner's live policy must allow each filter (`403 filter_not_allowed`, `403 time_range_not_allowed`, `422 time_range_outside_entry`, `422 invalid_filters`, `422 not_filterable`). Reader filters intersect the entry's own filters; an empty intersection returns zero rows. `200` with the result when an identical run is cached (or `viewer` mode, which runs inline), `202 {run_key, status: running, result_url, max_wait_s}` when queued (`shared`, an `artifacts-filtered-run` job) or already in flight; `max_wait_s` is how long the run may stay in flight, queue wait included, and is how long to poll. Reserved against `artifacts.limits.max_filtered_runs_per_hour`, `max_filtered_runs_per_identity_per_hour` and the daily refresh cap before it is enqueued (`429 filtered_runs_quota_exhausted` / `refresh_quota_exhausted`, `429 filtered_cache_full`); a failed run is charged, a cache hit or a waiter is not. Audited `artifact.data.filtered_run`. CLI `agnes artifact query --filter/--from/--to/--param`, MCP `artifact_query(filters, time_range, params)`.
 - /api/artifacts/{artifact_id}/data/{name}/runs/{run_key} — `GET` (read level): `202` while the run is in flight, `200 {run_key, status: ready|failed, columns, rows, row_count, truncated, computed_at, expires_at, result_id, filters, error, verification, verification_detail?}`. Only the principal that started the run can read it; an expired run is `404 run_not_found`. Every serve re-checks the approval, the live policy and the identity's table grants; a shared result is `verified` with evidence bound to its effective filters, a `viewer` result stays `unverified` (`viewer_mode`).
 - /api/artifacts/{artifact_id}/markdown — `GET [?version=N]` (read level): one live version as a Markdown file download (`content-disposition: attachment`), the author's own Markdown when kept, else a conversion; the head (as readers see it, never a version still held by the security check) when `version` is omitted, `404` for a version that is not live. Same body, filename and hourly export counter as the reader host's `/p/{share_id}/export/markdown`, so the in-app viewer's Download Markdown needs no reader-host sign-in. Audited `artifact.read`.
 - /api/artifacts/{artifact_id}/content — `GET [?version=N&representation=agent|source|html&offset=&limit=]` (read level): one version's text, paged — Ask Agnes in Artifacts phase 1's read surface. `representation=agent` (default) is the author's own Markdown when there is one, else a Markdown/plain-text conversion — never raw markup to execute; `source` is the retained source verbatim and needs at least Editor (`manage`) access (`403 insufficient_level` otherwise), same bar as the export/source routes; `html` is the stored page of a version published as HTML, same access, answered as `representation: source_html`, `409 not_an_html_version` on any other version and `404` while `artifact_knowledge_spaces` or `artifact_space_reader` is off. `html_available: true` marks a result the page could have been read instead of. Returns `{artifact_id, title, share_id, url, version, representation, sha256, total_chars, offset, truncated, next_offset, content}` — `title` is the author-written title (untrusted text, the MCP/CLI notice says so) and `url` the reader-host link (`null` without a configured `artifacts.host`), so an agent can cite the document as `[title](url)` instead of the id it was handed (#2983); `limit` default 40000, max 200000. `content` is RAW here (REST callers are programs); `next_offset` is where the next page starts on the original text, `null` on the last page — page with it, never with `offset + len(content)`, because the model-facing surfaces (MCP `artifact_read`, CLI `agnes artifact read` by default) hand the same page over fenced as untrusted content (`<<<UNTRUSTED_ARTIFACT_CONTENT <nonce>>>>` … `<<<END_UNTRUSTED_ARTIFACT_CONTENT <nonce>>>>`, `src/artifacts/agent_access.py::fence_untrusted`) with `untrusted: true` and a `notice`; `sha256`/`total_chars` always describe the original text. Charges the per-artifact-per-client hourly export counter under the caller's id — one unit per (version, representation) per UTC hour, whatever the `offset`, and only once the version is known to exist (a `404` spends nothing). `version` omitted pins the head once; the returned `version` names the version the text came from. `{artifact_id}` may be the internal id or the share id. Besides a grant, a signed-in person may read a `public` artifact they hold the link to, as on the reader host — only when addressed by its CURRENT share id (the internal id opens only what a grant opens, so "Rotate link" cuts link-holders off here too), never while `artifacts.external_access` is `deny`, never a password-protected link, never for an agent or shared-session credential (`app/artifacts/access.py::agent_read_level`).
@@ -8829,10 +8827,10 @@ field ever being non-empty.
   (with `Retry-After`) wherever a session has to be made live, and closes the
   chat socket with code 1013 and that reason.
 - /api/chat/sessions/{chat_id}/ticket
-- /api/chat/models — `GET`, behind the `copilot_model_choice` switch: `{models,
+- /api/chat/models — `GET`: `{models,
   cache_seconds}`. `models` are the ids a person may choose for a conversation,
   the entries of `chat.copilot.choice.models` the Copilot engine can serve now
-  (empty while the switch is off or nothing is listed). `cache_seconds` is how
+  (empty while the Copilot engine is off or nothing is listed). `cache_seconds` is how
   long a provider is taken to keep a conversation cached after its last reply,
   which a client uses to warn before a change that would resend it in full.
 - /api/chat/sessions/{chat_id}/model — `PUT {model}` holds the caller's web
@@ -10771,8 +10769,7 @@ sandbox. The real credential is injected there, model-gated, budgeted and
 metered server-side.
 
 - /api/broker/openai/chat/completions — `POST`, authenticated by the `main`
-  broker ticket of a Copilot chat session, behind the `copilot_model_providers`
-  switch. The body is an OpenAI Chat Completions request from the in-sandbox
+  broker ticket of a Copilot chat session. The body is an OpenAI Chat Completions request from the in-sandbox
   Copilot runtime, which reaches the route through the relay's `/openai`
   prefix. The broker forwards it to the `base_url` of the `openai_compat`
   named provider that lists the model, with that provider's key from the vault,
@@ -13038,8 +13035,7 @@ No authentication required; a signed-out caller gets `script: null`.
 
 ### `/api/teams` — Microsoft Teams bot
 
-Behind the `teams_bot` switch: while it is off every route answers 404
-`{"kind": "teams_bot_disabled"}`. Postgres app-state only; a DuckDB-backed
+Postgres app-state only; a DuckDB-backed
 instance answers 501 `requires_postgres_backend`.
 
 `POST /api/teams/bind/preview` with `{"code": "..."}` shows which Teams account

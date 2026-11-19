@@ -1149,14 +1149,11 @@ def _validate_chat_gateway(before: dict, prospective: dict) -> None:
         BASE_URL_FIELD,
         PROVIDER,
         SET_KEY_COMMAND,
-        SWITCH,
         base_url_problem,
         configured_base_url,
-        gateway_enabled,
         configured_provider,
         host_allowed,
     )
-    from app.instance_config import coerce_flag_value
     from connectors.llm.providers import SECRET_KEYS
 
     before_llm, after_llm = _chat_llm_block(before), _chat_llm_block(prospective)
@@ -1189,16 +1186,6 @@ def _validate_chat_gateway(before: dict, prospective: dict) -> None:
             raise _provider_host_refusal(BASE_URL_FIELD)
     if not uses_gateway:
         return
-    raw_features = prospective.get("features")
-    features = raw_features if isinstance(raw_features, dict) else {}
-    switch_key = "chat_llm_gateway_enabled"
-    switch_on = coerce_flag_value(features[switch_key], False) if switch_key in features else gateway_enabled()
-    if not switch_on:
-        raise _ai_routing_refusal(
-            "chat_llm_gateway_disabled",
-            "chat.llm.provider",
-            f"chat.llm.provider: {PROVIDER} needs the {SWITCH} switch on; turn it on first",
-        )
     if str(after_llm.get("auth") or "api_key").strip().lower() == "workload_identity":
         raise _ai_routing_refusal(
             "chat_llm_gateway_conflict",
@@ -4422,7 +4409,6 @@ def _validate_copilot_activation(before: dict, prospective: dict) -> None:
         select_model_policy,
         select_routing_policy,
     )
-    from app.chat.copilot_providers import SWITCH as PROVIDERS_SWITCH
     from app.chat.copilot_providers import chat_model_block, provider_models
     from app.instance_config import coerce_flag_value
     from app.switches import get_switch
@@ -4445,7 +4431,7 @@ def _validate_copilot_activation(before: dict, prospective: dict) -> None:
         )
 
     def providers_on(config: dict) -> bool:
-        return switches_on(config, PROVIDERS_SWITCH, "llm_model_routing")
+        return switches_on(config, "llm_model_routing")
 
     def provider_switches(config: dict) -> tuple[bool, bool]:
         return providers_on(config), switches_on(config, RUNTIME_SWITCH)
@@ -4527,8 +4513,7 @@ def _validate_copilot_activation(before: dict, prospective: dict) -> None:
                     "copilot_model_providers_required",
                     field,
                     "This model comes from a named provider, which Copilot chat uses only while "
-                    + PROVIDERS_SWITCH
-                    + " and llm_model_routing are on; turn them on in the same save or set a Claude model.",
+                    "llm_model_routing is on; turn it on in the same save or set a Claude model.",
                 )
             if blocked == "runtime_off":
                 refuse(
@@ -5121,6 +5106,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "data_source",
     "email",
     "telegram",
+    "teams",
     "theme",
     "server",
     "auth",
@@ -5944,8 +5930,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "anthropic (default): the Anthropic API with the chat key. vertex: Claude on Google Vertex AI, "
                         "with chat.llm.vertex.project_id and region set in instance.yaml. gateway: an "
                         "Anthropic-compatible LLM gateway the instance's owner runs, at chat.llm.gateway.base_url, with "
-                        "the gateway's own key, or the named provider in chat.llm.gateway.provider; needs the "
-                        "chat_llm_gateway switch on. main: the main AI provider "
+                        "the gateway's own key, or the named provider in chat.llm.gateway.provider. "
+                        "main: the main AI provider "
                         "(ai.provider, anthropic or vertex) with its key or its ai.vertex project and region; setting "
                         "it needs the ai_settings_redesign switch on. Read on every call, so a change applies from "
                         "the next message."
@@ -6054,7 +6040,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                             "item_kind": "string",
                             "default": None,
                             "hint": (
-                                "Models a person may choose for a conversation while copilot_model_choice is on: "
+                                "Models a person may choose for a conversation: "
                                 "Claude models the Copilot engine serves and models a named provider serves to "
                                 "chat. Empty offers no choice. Read on every call."
                             ),
@@ -10120,11 +10106,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "teams": {
-        "enabled": {
-            "kind": "bool",
-            "default": False,
-            "hint": "Microsoft Teams bot: shows the Teams card for the app password and messaging endpoint. People chat with the bot in a 1:1 Teams chat once they have linked their Teams account.",
-        },
         "app_id": {
             "kind": "string",
             "default": "",
@@ -11117,18 +11098,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "release that carries it."
             ),
         },
-        "chat_llm_gateway_enabled": {
-            "kind": "bool",
-            "default": _flag_default("features", "chat_llm_gateway_enabled", False),
-            "hint": (
-                "Chat through an LLM gateway the instance's owner runs: with chat.llm.provider: gateway, every chat "
-                "completion and token count goes to chat.llm.gateway.base_url, whose host must be on "
-                "AGNES_LLM_BASE_URL_HOST_ALLOWLIST, with the gateway's own key (agnes admin ai-key set "
-                "--chat-gateway), and nothing goes to Anthropic directly. Off: chat.llm.provider: gateway cannot be "
-                "saved, and a gateway already set is refused on every call. Read on every call; changing "
-                "chat.llm.provider itself needs a restart."
-            ),
-        },
         "otlp_store_first": {
             "kind": "bool",
             "default": _flag_default("features", "otlp_store_first", False),
@@ -11236,14 +11205,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "A marketplace plugin granted to Everyone is in every account's stack and reaches their agents "
                 "without Agents use it in the Library. OFF keeps the opt-in for an Optional grant to Everyone."
-            ),
-        },
-        "slack_rich_replies": {
-            "kind": "bool",
-            "default": _flag_default("features", "slack_rich_replies", False),
-            "hint": (
-                "Agnes answers in Slack as native cards (fields, a table, charts drawn in text, next-step buttons) "
-                "and updates the reply in place while the agent writes it. OFF posts each reply once as plain text."
             ),
         },
         "mcp_display_names": {
@@ -12612,14 +12573,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "artifact_mcp_live_data", False),
             "hint": (
                 "Let an artifact's live data fetch rows from MCP tools as each reader, and query them with SQL. "
-                "OFF by default. Takes effect on the next request."
-            ),
-        },
-        "artifact_reader_parameters": {
-            "kind": "bool",
-            "default": _flag_default("features", "artifact_reader_parameters", False),
-            "hint": (
-                "Let readers pick values, such as a date range, for artifact SQL entries that declare parameters. "
                 "OFF by default. Takes effect on the next request."
             ),
         },
@@ -15298,6 +15251,28 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
     ),
     ("features", "data_sync_cancel"): (
         "it is ignored; admins can cancel a queued or running data sync on every instance. Send null to remove a leftover value."
+    ),
+    ("features", "slack_rich_replies"): (
+        "it is ignored; Slack answers are always posted as native cards. Send null to remove a leftover value."
+    ),
+    ("teams", "enabled"): (
+        "it is ignored; the Teams bot is available on every instance and works once it is set up. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "chat_llm_gateway_enabled"): (
+        "it is ignored; chat uses an LLM gateway when chat.llm.provider is gateway. Send null to remove a leftover value."
+    ),
+    ("features", "copilot_model_choice"): (
+        "it is ignored; people choose a conversation's model wherever copilot_conversations is on. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "copilot_model_providers"): (
+        "it is ignored; the Copilot engine uses named providers' models wherever copilot_conversations and "
+        "llm_model_routing are on. Send null to remove a leftover value."
+    ),
+    ("features", "artifact_reader_parameters"): (
+        "it is ignored; readers of an artifact can always change the parameters its SQL live-data queries declare. "
+        "Send null to remove a leftover value."
     ),
 }
 

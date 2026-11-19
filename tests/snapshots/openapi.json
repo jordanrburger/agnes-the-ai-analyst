@@ -170669,7 +170669,7 @@
     },
     "/api/admin/ai/chat-gateway/key": {
       "delete": {
-        "description": "Remove the chat gateway's key. Chat on the gateway fails until a key is set again; it never falls back to\nanother key. Only while the chat_llm_gateway switch is on.",
+        "description": "Remove the chat gateway's key. Chat on the gateway fails until a key is set again; it never falls back to\nanother key.",
         "operationId": "remove_chat_gateway_key_api_admin_ai_chat_gateway_key_delete",
         "parameters": [
           {
@@ -170716,7 +170716,7 @@
         ]
       },
       "get": {
-        "description": "Whether chat's LLM gateway (`chat.llm.provider: gateway`) has its key saved, and whether the configuration\nuses the gateway. Only while the chat_llm_gateway switch is on.",
+        "description": "Whether chat's LLM gateway (`chat.llm.provider: gateway`) has its key saved, and whether the configuration\nuses the gateway.",
         "operationId": "chat_gateway_key_status_api_admin_ai_chat_gateway_key_get",
         "parameters": [
           {
@@ -170770,7 +170770,7 @@
         ]
       },
       "put": {
-        "description": "Store the key chat sends to its LLM gateway. Chat uses it on its next call, and no other AI provider ever\ndoes. Only while the chat_llm_gateway switch is on.",
+        "description": "Store the key chat sends to its LLM gateway. Chat uses it on its next call, and no other AI provider ever\ndoes.",
         "operationId": "set_chat_gateway_key_api_admin_ai_chat_gateway_key_put",
         "parameters": [
           {

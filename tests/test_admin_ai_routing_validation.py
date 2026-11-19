@@ -289,11 +289,10 @@ def test_removing_a_provider_a_route_still_uses_is_refused(seeded_app, monkeypat
     assert _save_flags(seeded_app, {"providers": {"gw": None}, "routes": {"knowledge": None}}).status_code == 200
 
 
-def test_a_chat_gateway_needs_its_switch_an_allowed_host_and_an_acknowledgement(seeded_app, monkeypatch):
+def test_a_chat_gateway_needs_an_allowed_host_and_an_acknowledgement(seeded_app, monkeypatch):
     monkeypatch.delenv("LLM_DISPATCHER_URL", raising=False)
     monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "gw.example.com:4000")
     gateway = {"provider": "gateway", "gateway": {"base_url": "https://gw.example.com:4000"}}
-    switch_on = {"features": {"chat_llm_gateway_enabled": True}}
 
     def save(sections: dict, **flags):
         return seeded_app["client"].post(
@@ -302,21 +301,19 @@ def test_a_chat_gateway_needs_its_switch_an_allowed_host_and_an_acknowledgement(
             headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
         )
 
-    off = save({"chat": {"llm": gateway}})
-    assert (off.status_code, off.json()["detail"]["error"]) == (422, "chat_llm_gateway_disabled")
-    keyed = save({"chat": {"llm": {**gateway, "gateway": {**gateway["gateway"], "api_key": "sk-x"}}}, **switch_on})
+    keyed = save({"chat": {"llm": {**gateway, "gateway": {**gateway["gateway"], "api_key": "sk-x"}}}})
     assert (keyed.status_code, keyed.json()["detail"]["error"]) == (422, "chat_llm_gateway_key_in_config")
-    elsewhere = save({"chat": {"llm": {**gateway, "gateway": {"base_url": "https://evil.example.com"}}}, **switch_on})
+    elsewhere = save({"chat": {"llm": {**gateway, "gateway": {"base_url": "https://evil.example.com"}}}})
     assert (elsewhere.status_code, elsewhere.json()["detail"]["error"]) == (422, "llm_base_url_host_not_allowed")
-    asked = save({"chat": {"llm": gateway}, **switch_on})
+    asked = save({"chat": {"llm": gateway}})
     assert asked.status_code == 409, asked.text
     assert asked.json()["detail"]["providers"] == [{"name": "chat.llm.gateway", "subprocessor": "gw.example.com:4000"}]
-    assert save({"chat": {"llm": gateway}, **switch_on}, acknowledge_subprocessor=True).status_code == 200
+    assert save({"chat": {"llm": gateway}}, acknowledge_subprocessor=True).status_code == 200
     same_host = save({"chat": {"llm": {"gateway": {"base_url": "https://gw.example.com:4000/proxy"}}}})
     assert same_host.status_code == 200, same_host.text
     named = {"provider": "openai_compat", "base_url": "https://gw.example.com:4000/v1", "models": ["mistral-large-2"]}
     assert save({"ai": {"providers": {"gw": named}}}).status_code == 200
-    on_gateway = {"chat": {"llm": {"provider": "gateway", "gateway": {"provider": "gw"}}}, **switch_on}
+    on_gateway = {"chat": {"llm": {"provider": "gateway", "gateway": {"provider": "gw"}}}}
     missing = save(on_gateway)
     assert (missing.status_code, missing.json()["detail"]["error"]) == (422, "chat_llm_gateway_provider_invalid")
     both_formats = {**named, "anthropic_base_url": "https://gw.example.com:4000"}
@@ -432,7 +429,6 @@ _NAMED_CHAT = {
     },
     "features": {
         "ai_settings_redesign": True,
-        "copilot_model_providers": True,
         "llm_model_routing_enabled": True,
         "inprocess_llm_runtime_enabled": True,
     },
@@ -454,14 +450,6 @@ def _with(config: dict, path: str, value) -> dict:
     [
         pytest.param(
             _NAMED_CHAT, "chat.copilot.work.model", "claude-opus-5-5", "", "chat.copilot.work.model", id="claude"
-        ),
-        pytest.param(
-            _NAMED_CHAT,
-            "features.copilot_model_providers",
-            False,
-            "",
-            "features.copilot_model_providers",
-            id="switch-off",
         ),
         pytest.param(_NAMED_CHAT, "chat.harness", "claude-code", "", "chat.harness", id="engine"),
         pytest.param(
