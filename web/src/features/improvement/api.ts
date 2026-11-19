@@ -14,6 +14,7 @@ import type {
   ItemListParams,
   ItemPage,
   Impact,
+  Improvements,
   OpenQuestion,
   OpenQuestionDetail,
   QuestionDraft,
@@ -201,6 +202,8 @@ export function improvementApi(api: ApiClient) {
           body,
         }),
       ),
+    improvements: (since: string): Promise<Improvements> =>
+      unwrap(api.GET('/api/memory/improvements', { params: { query: { since } } })),
     dismissQuestion: (id: string, note: string | null): Promise<OpenQuestion> =>
       unwrap(
         api.PUT('/api/memory/open-questions/{question_id}/dismissal', {

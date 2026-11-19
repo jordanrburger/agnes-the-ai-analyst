@@ -270,6 +270,7 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/session-analysis/taxonomy/nodes/{node_id}/merge": "session_analysis.taxonomy.merge",
     "POST /api/admin/session-analysis/taxonomy/nodes/{node_id}/retire": "session_analysis.taxonomy.retire",
     "POST /api/admin/session-analysis/taxonomy/rebuilds": "session_analysis.taxonomy.rebuild",
+    "POST /api/admin/session-analysis/snapshots": "session_analysis.snapshot.create",
     "POST /api/admin/session-analysis/taxonomy/findings/{finding_id}/dismiss": "session_analysis.finding.dismiss",
     # -- app.api.admin_sharepoint ----------------------------------------------
     "DELETE /api/admin/sharepoint/connections/{connection_id}/scopes": "sharepoint_connection.scope_remove",
@@ -1797,6 +1798,11 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/session-analysis/taxonomy/events": "exempt:ui_support",
     "GET /api/admin/session-analysis/taxonomy/nodes/{node_id}": "session_analysis.taxonomy.node_view",
     "GET /api/admin/session-analysis/taxonomy/findings": "session_analysis.finding.list_view",
+    "GET /api/admin/session-analysis/history": "exempt:ui_support",
+    "GET /api/admin/session-analysis/snapshots": "exempt:ui_support",
+    "GET /api/admin/session-analysis/snapshots/compare": "exempt:ui_support",
+    "GET /api/admin/session-analysis/snapshots/{snapshot_id}": "exempt:ui_support",
+    "GET /api/admin/session-analysis/snapshots/{snapshot_id}/download": "session_analysis.snapshot.export",
     # -- app.api.admin_sessions --
     "GET /api/admin/sessions/facets": "admin.sessions_facets",
     "GET /api/admin/sessions/kpis": "admin.sessions_kpis",
@@ -2463,6 +2469,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/memory/reach": "memory.items_browse",
     "GET /api/memory/open-questions": "memory.signals_browse",
     "GET /api/memory/open-questions/{question_id}": "memory.signals_browse",
+    "GET /api/memory/improvements": "memory.improvements_read",
     "GET /api/memory/curated-questions": "memory.signals_browse",
     "GET /api/memory/question-asks": "exempt:self",
     "GET /api/memory/question-asks/{ask_id}": "exempt:self",
@@ -3644,6 +3651,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "admin_store_lint_findings": "exempt:ui_support",
     "admin_session_taxonomy": "exempt:ui_support",
     "admin_session_analysis_status": "exempt:ui_support",
+    "admin_session_analysis_history": "exempt:ui_support",
     "admin_store_lint_audit": "run_store_lint_audit",
     "admin_store_lint_dismiss": "dismiss_store_lint_finding",
     "documentation_api": "exempt:static",  # reads a bundled markdown file, no self-call

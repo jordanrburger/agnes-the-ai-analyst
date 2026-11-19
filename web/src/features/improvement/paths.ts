@@ -17,7 +17,6 @@ const ADMIN_ONLY_TABS = new Set([
   SOURCE_GAPS_PATH,
   QUESTIONS_PATH,
   HEALTH_PATH,
-  IMPACT_PATH,
   DATA_REQUESTS_PATH,
   FINDINGS_PATH,
 ])
@@ -38,7 +37,6 @@ export interface ReviewRoles {
   isAdmin: boolean
   curator: boolean
   metricOwner: boolean
-  curatorTools: boolean
   curatedDomainIds: readonly string[]
   questions: boolean
   skillProposals?: boolean
@@ -52,7 +50,6 @@ export function reviewRoles(bootstrap: Bootstrap): ReviewRoles {
     isAdmin,
     curator: roles ? roles.curator : true,
     metricOwner: roles ? roles.metric_owner : false,
-    curatorTools: roles?.curator_tools === true,
     curatedDomainIds: roles?.curated_domain_ids ?? [],
     questions: roles?.questions ?? true,
     skillProposals: roles?.skill_proposals === true,
@@ -73,23 +70,18 @@ export const CONFLICT_FILTER = { action: [RESOLVE_CONFLICT] }
 export function improvementTabs(bootstrap: Bootstrap, path: string): SectionTab[] {
   const tabs = sectionTabsFor(bootstrap, path)
   const roles = reviewRoles(bootstrap)
-  const fiveTabs = fiveTabsOn(bootstrap)
   return tabs
     .filter(
       (tab) =>
         (tab.href !== FINDINGS_PATH || topicFindingsOn(bootstrap)) &&
         (tab.href !== QUESTIONS_PATH || roles.questions) &&
         (tab.href !== DATA_REQUESTS_PATH || dataRequestsOn(bootstrap)) &&
-        !(fiveTabs && FOLDED_TABS.has(tab.href)) &&
+        !FOLDED_TABS.has(tab.href) &&
         (tab.href === IMPROVEMENT_PATH ||
           (roles.curator &&
-            (roles.isAdmin ||
-              !ADMIN_ONLY_TABS.has(tab.href) ||
-              (roles.curatorTools && tab.href === QUESTIONS_PATH)))),
+            (roles.isAdmin || !ADMIN_ONLY_TABS.has(tab.href) || tab.href === QUESTIONS_PATH))),
     )
-    .map((tab) =>
-      fiveTabs && tab.href === HEALTH_PATH ? { ...tab, label: HEALTH_AND_IMPACT } : tab,
-    )
+    .map((tab) => (tab.href === HEALTH_PATH ? { ...tab, label: HEALTH_AND_IMPACT } : tab))
 }
 
 export function topicFindingsOn(bootstrap: Bootstrap): boolean {
@@ -110,14 +102,6 @@ export function metricNotesOn(bootstrap: Bootstrap): boolean {
 
 export function dataRequestsOn(bootstrap: Bootstrap): boolean {
   return bootstrap.memory_review?.data_requests === true
-}
-
-export function reviewCountsOn(bootstrap: Bootstrap): boolean {
-  return bootstrap.review_counts === true
-}
-
-export function fiveTabsOn(bootstrap: Bootstrap): boolean {
-  return bootstrap.memory_review?.five_tabs === true
 }
 
 export function isConflictFilter(filter: Record<string, string[]> | undefined): boolean {

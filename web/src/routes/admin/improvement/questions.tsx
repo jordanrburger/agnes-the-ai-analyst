@@ -9,6 +9,7 @@ import { improvementApi } from '../../../features/improvement/api'
 import { NoteField } from '../../../features/improvement/NoteField'
 import { questionAside } from '../../../features/improvement/QuestionPanel'
 import { DecideDialog } from '../../../features/improvement/DecideDialog'
+import { ImprovementsDialog } from '../../../features/improvement/ImprovementsDialog'
 import {
   improvementTabs,
   REVIEW_GUIDE_MENU,
@@ -100,6 +101,7 @@ function QuestionsRoute() {
   )
   const deciding = questionDecideOn(bootstrap) && !readOnly
   const [decidingOn, setDecidingOn] = useState<OpenQuestion | null>(null)
+  const [improvementsOpen, setImprovementsOpen] = useState(false)
   const [answering, setAnswering] = useState<OpenQuestion | null>(null)
   const [dismissing, setDismissing] = useState<OpenQuestion | null>(null)
   const [note, setNote] = useState('')
@@ -247,6 +249,11 @@ function QuestionsRoute() {
         subtitle: <UnclampedSubtitle text={readOnly ? CURATOR_SUBTITLE : SUBTITLE} />,
         menu: REVIEW_GUIDE_MENU,
       }}
+      secondaryAction={
+        deciding
+          ? { label: 'Improvement summary', onClick: () => setImprovementsOpen(true) }
+          : undefined
+      }
       tabs={<SectionTabs items={improvementTabs(bootstrap, QUESTIONS_PATH)} />}
       views={
         readOnly ? undefined : (
@@ -391,16 +398,23 @@ function QuestionsRoute() {
         onAnswer={(text) => answering && answer.mutate({ id: answering.question_id, text })}
       />
       {deciding ? (
-        <DecideDialog
-          question={decidingOn}
-          metricNotes={metricNotesOn(bootstrap)}
-          decisions={decisionsOn.data === true}
-          busy={resolve.isPending}
-          error={resolve.error ? 'Could not decide it: ' + humanError(resolve.error) : undefined}
-          onDraft={(q) => client.draftQuestionAnswer(q.question_id)}
-          onCancel={() => setDecidingOn(null)}
-          onDecide={(body) => decidingOn && resolve.mutate({ id: decidingOn.question_id, body })}
-        />
+        <>
+          <DecideDialog
+            question={decidingOn}
+            metricNotes={metricNotesOn(bootstrap)}
+            decisions={decisionsOn.data === true}
+            busy={resolve.isPending}
+            error={resolve.error ? 'Could not decide it: ' + humanError(resolve.error) : undefined}
+            onDraft={(q) => client.draftQuestionAnswer(q.question_id)}
+            onCancel={() => setDecidingOn(null)}
+            onDecide={(body) => decidingOn && resolve.mutate({ id: decidingOn.question_id, body })}
+          />
+          <ImprovementsDialog
+            open={improvementsOpen}
+            client={client}
+            onClose={() => setImprovementsOpen(false)}
+          />
+        </>
       ) : null}
       <ConfirmAction
         open={dismissing !== null}

@@ -220,7 +220,7 @@ def _routes() -> set[str]:
 
 
 @functools.cache
-def _cli_root():
+def _cli_tree():
     from typer.main import get_command
 
     from cli.main import app
@@ -229,7 +229,7 @@ def _cli_root():
 
 
 def _cli_resolves(command: str) -> bool:
-    node = _cli_root()
+    node = _cli_tree()
     for token in command.split(" "):
         children = getattr(node, "commands", None)
         if not children or token not in children:

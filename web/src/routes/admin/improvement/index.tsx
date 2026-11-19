@@ -15,7 +15,6 @@ import { UnsharedDomainsNote } from '../../../features/improvement/UnsharedDomai
 import { useProposalDecisions } from '../../../features/improvement/useProposalDecisions'
 import {
   fetchFilteredPage,
-  fetchProposalsPage,
   firstCursors,
   mergePages,
   reviewKinds,
@@ -26,12 +25,10 @@ import { labelledFacetCounts } from '../../../features/improvement/reviewFilters
 import { ProposalQuickActions } from '../../../features/improvement/ProposalQuickActions'
 import { approveHeldBack } from '../../../features/improvement/approveHeldBack'
 import {
-  fiveTabsOn,
   IMPROVEMENT_PATH,
   improvementTabs,
   isConflictFilter,
   REVIEW_GUIDE_MENU,
-  reviewCountsOn,
   topicFindingsOn,
   reviewRoles,
   reviewStatusOn,
@@ -42,7 +39,6 @@ import {
   decidedOrder,
   proposalTitle,
   proposalColumns,
-  proposalFacets,
   PROPOSAL_VIEWS,
   type ProposalView,
   waitingColumns,
@@ -111,28 +107,17 @@ function ReviewRoute() {
   const statusOn = reviewStatusOn(bootstrap)
   const checksLead = bootstrap.switches?.learned_check_results === true
 
-  const serverFilters = reviewCountsOn(bootstrap)
   const status = VIEW_STATUS[view]
   const domains = useQuery({ queryKey: ['improvement', 'domains'], queryFn: client.domains })
-  const awaitsDomainNames = serverFilters && (selection.domain?.length ?? 0) > 0 && !domains.data
+  const awaitsDomainNames = (selection.domain?.length ?? 0) > 0 && !domains.data
   const proposals = useInfiniteQuery({
-    queryKey: [
-      'improvement',
-      'proposals',
-      'review',
-      roles,
-      view,
-      search.q ?? '',
-      serverFilters ? selection : null,
-    ],
+    queryKey: ['improvement', 'proposals', 'review', roles, view, search.q ?? '', selection],
     queryFn: ({ pageParam }) =>
-      serverFilters
-        ? fetchFilteredPage(client, roles, status, pageParam, {
-            selection,
-            domains: domains.data ?? [],
-            query: search.q,
-          })
-        : fetchProposalsPage(client, status, pageParam, search.q),
+      fetchFilteredPage(client, roles, status, pageParam, {
+        selection,
+        domains: domains.data ?? [],
+        query: search.q,
+      }),
     initialPageParam: firstCursors(roles),
     getNextPageParam: (last) => last.next ?? undefined,
     enabled: !awaitsDomainNames,
@@ -152,7 +137,7 @@ function ReviewRoute() {
   const counts = firstPage?.counts
   const stateFacet = !statusOn ? 'check' : waiting ? 'status' : 'none'
   const filteredHere = (selection.status?.length ?? 0) > 0
-  const total = serverFilters && !filteredHere ? firstPage?.total : undefined
+  const total = !filteredHere ? firstPage?.total : undefined
   const narrowed = Boolean(search.q) || Object.keys(selection).length > 0
   const linkFor = (row: ProposalSummary) => queuedProposalHref(row.id, search)
   const open = (row: ProposalSummary) => void navigate({ href: linkFor(row) })
@@ -174,7 +159,7 @@ function ReviewRoute() {
           teamHintOn(bootstrap),
         )
       : decidedColumns(isAdmin, knownDomains, linkFor)
-  const conflictView = fiveTabsOn(bootstrap) && isConflictFilter(search.f)
+  const conflictView = isConflictFilter(search.f)
   const chosen = useMemo(() => rows?.filter((row) => selected.has(row.id)) ?? [], [rows, selected])
 
   const cancelDialog = () => {
@@ -236,15 +221,13 @@ function ReviewRoute() {
       }}
       facets={{
         label: 'Filter proposals',
-        list: serverFilters
-          ? reviewFacets(
-              knownDomains,
-              reviewKinds(roles),
-              status,
-              labelledFacetCounts(firstPage?.facetSources, knownDomains, status),
-              stateFacet,
-            )
-          : proposalFacets(knownDomains, isAdmin, stateFacet),
+        list: reviewFacets(
+          knownDomains,
+          reviewKinds(roles),
+          status,
+          labelledFacetCounts(firstPage?.facetSources, knownDomains, status),
+          stateFacet,
+        ),
         selection,
         onChange: setSelection,
         noun: 'proposal',
@@ -295,7 +278,7 @@ function ReviewRoute() {
           failed: proposals.error ? 'Failed to load: ' + proposals.error.message : undefined,
         },
         footer:
-          counts && rows && (!serverFilters || proposals.hasNextPage) ? (
+          counts && rows && proposals.hasNextPage ? (
             <LoadMore
               hasMore={proposals.hasNextPage}
               busy={proposals.isFetchingNextPage}

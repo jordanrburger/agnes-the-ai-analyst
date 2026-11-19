@@ -106,6 +106,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.api.admin_sharepoint import _require_sharepoint_enabled
 from app.auth.access import require_admin, require_graph_enabled
+from connectors.sharepoint.run_liveness import STALL_AFTER_S as _STALL_AFTER_S
+from connectors.sharepoint.run_liveness import is_stalled
+from connectors.sharepoint.run_liveness import stall_after_s as _stall_after_s
 from src.audit_helpers import log_safe
 
 logger = logging.getLogger(__name__)
@@ -145,42 +148,6 @@ _RATE_SAMPLES_CAP = 400
 #: inheriting the previous run's rate.
 _rate_samples_lock = threading.Lock()
 _rate_samples: Dict[str, "Deque[Tuple[float, int]]"] = {}
-
-
-#: Default for :func:`_stall_after_s` — how stale a ``running`` run's last
-#: checkpoint may be before the UI is told to call it ``stalled``, absent an
-#: ``extraction.stall_after_s`` override. The crawl checkpoints once per
-#: 200-row delta page; a page that downloads and converts 200 documents can
-#: legitimately take several minutes, so this is deliberately generous —
-#: several times the worst plausible cadence. Being late to say "stalled"
-#: costs an admin a little patience; being early costs them trust in every
-#: other number here. Admin-editable (``/admin/server-config`` → Extraction
-#: → Stall threshold) since a fleet whose checkpoint cadence legitimately
-#: runs longer (a slow tenant, a large-file-heavy scope) needs a looser
-#: tripwire without an instance.yaml edit + restart.
-_STALL_AFTER_S = 900
-
-
-def _stall_after_s() -> int:
-    """The EFFECTIVE stall threshold — ``extraction.stall_after_s`` if set,
-    else :data:`_STALL_AFTER_S`. Read fresh on every call (no restart
-    needed, same posture as every other ``extraction.*`` leaf) rather than
-    cached, since a config change should be visible on the very next poll.
-
-    A malformed or out-of-range value (a hand-edited YAML, not something
-    ``/admin/server-config``'s own validation would ever write) falls back
-    to the default rather than raising — this function backs a READ path
-    that must never 500 an operator out of the one screen that would show
-    them the misconfiguration.
-    """
-    from app.instance_config import get_value
-
-    value = get_value("extraction", "stall_after_s", default=_STALL_AFTER_S)
-    try:
-        resolved = int(value)
-    except (TypeError, ValueError):
-        return _STALL_AFTER_S
-    return resolved if resolved > 0 else _STALL_AFTER_S
 
 
 #: Run outcomes in SEVERITY order. A crashed run is both "did not finish"
@@ -300,7 +267,7 @@ def _derived_outcome(run: Dict[str, Any], *, now: Optional[datetime] = None) -> 
         }
 
     stale_s = _age_s(run.get("checkpoint_at"), now=now)
-    if stale_s is not None and stale_s > _stall_after_s():
+    if is_stalled(stale_s):
         return {
             "outcome": "stalled",
             "stored_status": stored,

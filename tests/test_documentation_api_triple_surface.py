@@ -804,6 +804,23 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/chat/agents/{agent_ref}/runs": ("chat conversation-runs", "agent_conversation_runs"),
     "/api/admin/session-analysis/status": ("admin session-analysis status", "admin_session_analysis_status"),
     "/api/admin/session-analysis/taxonomy": ("admin session-analysis taxonomy list", "admin_session_taxonomy"),
+    "/api/admin/session-analysis/history": ("admin session-analysis history", "admin_session_analysis_history"),
+    "/api/admin/session-analysis/snapshots": (
+        "admin session-analysis snapshots list",
+        "admin_session_analysis_history",
+    ),
+    "/api/admin/session-analysis/snapshots/compare": (
+        "admin session-analysis snapshots compare",
+        "admin_session_analysis_history",
+    ),
+    "/api/admin/session-analysis/snapshots/{snapshot_id}": (
+        "admin session-analysis snapshots show",
+        "admin_session_analysis_history",
+    ),
+    "/api/admin/session-analysis/snapshots/{snapshot_id}/download": (
+        "admin session-analysis snapshots export",
+        "admin_session_analysis_history",
+    ),
     "/api/admin/session-analysis/taxonomy/nodes/{node_id}": (
         "admin session-analysis taxonomy show",
         "admin_session_taxonomy",
@@ -4718,6 +4735,10 @@ _EXEMPT: dict[str, str] = {
     "/api/memory/open-questions/{question_id}/resolution": (
         "admin decides an open knowledge question in one step and tells the askers; CLI only "
         "(agnes admin memory questions decide), never MCP: an agent never curates (spec §7)"
+    ),
+    "/api/memory/improvements": (
+        "admin reads what was improved in a period for release notes; CLI only (agnes admin memory improvements), "
+        "never MCP: an agent never curates (spec §7)"
     ),
     "/api/memory/open-questions/{question_id}/split": (
         "admin splits an open knowledge question out of its group or undoes it; CLI only "
