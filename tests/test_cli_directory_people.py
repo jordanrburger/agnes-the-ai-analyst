@@ -197,3 +197,11 @@ def test_route_prints_who_answers_the_agent_and_the_line_above(monkeypatch):
     assert "Nobody has a Responsibility" in unknown.output
     raw = json.loads(_run(monkeypatch, "api_get", Reply(200, body), ["route", "stripe", "--json"]).output)
     assert raw["topic"] == "stripe"
+
+
+def test_a_unit_answered_without_the_people_section_lists_its_members(monkeypatch):
+    unit = {"unit": "Eng", "unit_path": ["Eng"], "sub_units": [], "member_count": 1, "members": [_CARD]}
+    result = _run(monkeypatch, "api_get", Reply(200, unit), ["unit", "Eng"])
+    assert result.exit_code == 0, result.output
+    assert "1 directly in it" in result.output
+    assert "Ann" in result.output

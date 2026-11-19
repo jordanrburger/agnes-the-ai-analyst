@@ -840,11 +840,15 @@ def _own_zone(owner_user_id: str, override: str | None) -> tuple[str, Any]:
     return name, zone_of(name)
 
 
-def _own_serialize(row: dict[str, Any], zone_name: str, zone: Any, now: datetime) -> dict[str, Any]:
-    from src.agent_tasks.when import schedule_to_local
+def shown_local(row: dict[str, Any], zone: Any, now: datetime) -> str:
+    from src.agent_tasks.when import schedule_between, zone_of
 
+    return schedule_between(row["schedule"], zone_of(row.get("timezone")), zone, now)
+
+
+def _own_serialize(row: dict[str, Any], zone_name: str, zone: Any, now: datetime) -> dict[str, Any]:
     out = _serialize(row)
-    out["schedule_local"] = schedule_to_local(row["schedule"], zone, now)
+    out["schedule_local"] = shown_local(row, zone, now)
     out["schedule_local_label"] = describe_schedule(out["schedule_local"]).replace(" UTC", f" {zone_name}")
     out["timezone"] = zone_name
     return out
