@@ -27312,6 +27312,7 @@ export interface components {
         };
         AdminChangeView: {
             category?: string | null;
+            chat_session_id?: string | null;
             created_at?: string | null;
             digest?: string | null;
             expires_at?: string | null;

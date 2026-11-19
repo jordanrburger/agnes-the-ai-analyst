@@ -34,6 +34,7 @@ class AdminChangeView(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     request_id: str
+    chat_session_id: str | None = None
     state: str
     state_reason: str | None = None
     category: str | None = None

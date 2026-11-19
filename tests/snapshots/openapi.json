@@ -4508,6 +4508,17 @@
             ],
             "title": "Category"
           },
+          "chat_session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Session Id"
+          },
           "created_at": {
             "anyOf": [
               {

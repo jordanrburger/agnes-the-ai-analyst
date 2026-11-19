@@ -464,6 +464,7 @@ def public_view(row: dict, now: datetime) -> dict[str, Any]:
         reason = "timeout"
     return {
         "request_id": row["id"],
+        "chat_session_id": row.get("chat_session_id"),
         "state": state,
         "state_reason": reason,
         "category": row.get("category"),

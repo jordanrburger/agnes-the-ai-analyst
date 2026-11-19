@@ -1,5 +1,5 @@
 import { useInfiniteQuery } from '@tanstack/react-query'
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, Link } from '@tanstack/react-router'
 import { useEffect, useMemo } from 'react'
 import { chatApi, type AdminChangeView } from '../../features/chat/api'
 import { IndexPage, StatusMark, Timestamp, type Column } from '../../patterns'
@@ -44,6 +44,16 @@ const columns: Column<AdminChangeView>[] = [
     },
   },
   { id: 'summary', header: 'Change', cell: (row) => text(row.preview?.summary) },
+  {
+    id: 'conversation',
+    header: 'Conversation',
+    cell: (row) =>
+      row.chat_session_id ? (
+        <Link to="/chat" search={{ session: row.chat_session_id }}>
+          Open the chat
+        </Link>
+      ) : null,
+  },
 ]
 
 export const Route = createFileRoute('/me/admin-changes')({
