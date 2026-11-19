@@ -9729,16 +9729,20 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True)
-    async def directory_unit(unit: str) -> dict:
+    async def directory_unit(unit: str, responsibilities: str = "") -> dict:
         """One unit of the company from the imported directory: its place in the tree (``unit_path``), the units directly below it (``sub_units``), ``member_count`` (people in it or below it), ``direct_member_count`` and ``direct_members`` (only the people whose own unit it is, each with ``status``: ``active``, ``deactivated`` or ``not_reported`` with ``not_reported_by`` and ``not_reported_since``; while the People section is off they are listed under ``members`` instead, without ``status``). With the People section on it also carries the unit's home, everyone in the unit or below it: ``lead`` (derived: the person placed in the unit whose manager is outside it; ``person`` is null with ``candidates`` on a tie), ``agent_count`` and ``agents``, ``responsibilities`` (``responsibility_count`` counts all), ``operations`` (agent questions to them in the last 7 days, ``median_answer_seconds``), ``coverage`` (gaps: ``agent_no_backup``, ``owner_deactivated`` for admins, ``no_backup``, ``only_holder``) and ``owned`` (what they own that you may open, ``owned_hidden_count`` the artifacts and data apps you may not). Use it to find who is in a team or department before you ask someone; it describes the organization and grants nothing, and it names no lead for a unit of people.
 
         Args:
             unit: The unit's name as the directory spells it (``Data Platform``), or its path with `` / `` between the levels (``Engineering / Operations``) when several branches share the name (``directory_unit_ambiguous`` lists the paths).
+            responsibilities: Words to find in the unit's Responsibilities across all of them; ``responsibility_count`` then counts the matches. Empty for the first 100.
 
         Mirrors ``GET /api/directory/unit`` and ``agnes directory unit``. 404 for a name no imported row carries.
         """
         async with _self_call_client() as c:
-            r = await c.get(f"{base_url}/api/directory/unit", headers=headers_fn(), params={"name": unit}, timeout=30)
+            params = {"name": unit}
+            if responsibilities.strip():
+                params["responsibilities"] = responsibilities.strip()
+            r = await c.get(f"{base_url}/api/directory/unit", headers=headers_fn(), params=params, timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
 

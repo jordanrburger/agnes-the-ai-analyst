@@ -12,6 +12,7 @@ from src.people.hidden import hidden_people
 from src.people.place import person_ref
 from src.people.search import agents_with_units
 from src.people.status import account_deactivated
+from src.people.text import matches_all, terms
 from src.people.units import accounts_for, lead_of, ref_for
 from src.repositories import (
     agent_questions_repo,
@@ -139,14 +140,18 @@ def agent_led_unit(name: str, caller_id: str, *, admin: bool) -> dict[str, Any] 
     wanted = _folded(parts)
     exact = [r for r in shown if _folded(r["unit_path"]) == wanted]
     named = [r for r in shown if len(wanted) == 1 and _folded([r["name"]]) == wanted]
-    matches = exact or (named if len(named) == 1 else [])
+    if not exact and len(named) > 1:
+        return {"ambiguous": [list(r["unit_path"]) for r in named]}
+    matches = exact or named
     if not matches:
         return None
     record = matches[0]
+    below = _folded(record["unit_path"])
     return {
         "unit": record["name"],
         "unit_path": list(record["unit_path"]),
-        "sub_units": [],
+        "lead_agent": dict(record["lead"]),
+        "sub_units": sorted(r["name"] for r in shown if _folded(r["parent_path"]) == below),
         "member_count": 0,
         "direct_member_count": 0,
         "direct_members": [],
@@ -167,7 +172,13 @@ def _agent_row(agent: dict[str, Any], owners: dict[str, dict[str, Any]]) -> dict
 
 
 def build(
-    unit_path: list[str], user: dict[str, Any], *, admin: bool, agents_visible: bool, subject: Any = None
+    unit_path: list[str],
+    user: dict[str, Any],
+    *,
+    admin: bool,
+    agents_visible: bool,
+    subject: Any = None,
+    responsibilities_query: str = "",
 ) -> dict[str, Any]:
     caller_id = str(user.get("id") or "")
     hidden = hidden_people()
@@ -191,6 +202,13 @@ def build(
                 }
             )
 
+    wanted = terms(responsibilities_query)
+    if wanted:
+        lines = [
+            line
+            for line in lines
+            if matches_all(" ".join([line["text"], line["note"] or "", line["person"].get("name") or ""]), wanted)
+        ]
     asked = agent_questions_repo().received_since(window_start(), member_ids)
     operations = {
         "questions": sum(asked["by_user"].values()),

@@ -670,6 +670,34 @@ def _make_due(world, question_id):
     _run(world, "UPDATE agent_questions SET handover_at = now() - interval '1 minute' WHERE id = :i", i=question_id)
 
 
+def test_the_subject_of_a_handover_is_never_a_hidden_manager(world):
+    from src.agent_tasks.handover import _manager_of
+    from src.repositories import users_repo
+
+    top, top_id = "top@test.com", "top1"
+    users_repo().create(id=BOSS_ID, email=BOSS, name="Bea Boss")
+    users_repo().create(id=top_id, email=top, name="Tom Top")
+    imported = world.client.put(
+        "/api/admin/directory/sources/hr",
+        json={
+            "generated_at": "2026-11-07T08:00:00Z",
+            "rows": [
+                {"email": top, "unit_path": ["Finance"], "title": "CEO"},
+                {"email": BOSS, "unit_path": ["Finance"], "manager_email": top, "title": "CFO"},
+                {"email": OWNER, "unit_path": ["Finance"], "manager_email": BOSS, "title": "Controller"},
+            ],
+        },
+        headers=world.admin,
+    )
+    assert imported.status_code == 200, imported.text
+
+    found = _manager_of(OWNER, {OWNER_ID}, {BOSS: BOSS_ID})
+    assert found is not None
+    account, subject = found
+    assert account["email"] == top
+    assert subject == OWNER
+
+
 def test_a_question_to_a_contact_has_no_handover(world):
     _run_id, _task, question_id = _asked(world)
     assert _scalar(world, "SELECT handover_at IS NULL FROM agent_questions WHERE id = :i", i=question_id)

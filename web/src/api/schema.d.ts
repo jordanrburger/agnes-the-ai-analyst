@@ -35749,6 +35749,7 @@ export interface components {
             direct_member_count?: number | null;
             direct_members?: components["schemas"]["DirectoryPersonCard"][];
             lead?: components["schemas"]["UnitLead"] | null;
+            lead_agent?: components["schemas"]["UnitLeadAgent"] | null;
             member_count: number;
             members?: components["schemas"]["DirectoryPersonCard"][];
             operations?: components["schemas"]["UnitOperations"] | null;
@@ -50257,6 +50258,10 @@ export interface components {
             candidates?: components["schemas"]["app__api__people_models__PersonRefOut"][];
             person?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
             why: string;
+        };
+        UnitLeadAgent: {
+            id: string;
+            name: string;
         };
         UnitNode: {
             accountable?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
@@ -98946,6 +98951,7 @@ export interface operations {
         parameters: {
             query: {
                 name: string;
+                responsibilities?: string;
             };
             header?: {
                 authorization?: string | null;
