@@ -3486,7 +3486,7 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def collections_search(query: str, k: int = 10, collection_id: str = "", path_prefix: str = "") -> dict:
-        """Hybrid search across your accessible file Collections (RBAC-filtered). Matching is whole word, there is no wildcard, and file names are a fallback, consulted only when no passage explains the question better — so an empty result is a wording miss far more often than an access problem; read the response's ``hint`` before concluding anything from it.
+        """Hybrid search across your accessible file Collections (RBAC-filtered). Search with 2 to 4 distinctive keywords, not a whole sentence: a long sentence can run out of time and return few or no results. Matching is whole word, there is no wildcard, and file names are a fallback, consulted only when no passage explains the question better — so an empty result is a wording miss far more often than an access problem; read the response's ``hint`` before concluding anything from it.
 
         Search with 2 to 4 distinctive keywords, not a whole sentence. Every extra
         word adds a pass over the corpus, and on a very large collection a long
@@ -3603,7 +3603,7 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def knowledge_search(query: str, k: int = 10) -> dict:
-        """One query across documents, the knowledge base, and the data catalog. Matching is whole word, there is no wildcard, and file names are a fallback, consulted only when no passage explains the question better — so an empty result is a wording miss far more often than an access problem; read the response's ``hint`` before concluding anything from it.
+        """One query across documents, the knowledge base, and the data catalog. Search with 2 to 4 distinctive keywords, not a whole sentence: a long sentence can run out of time and return few or no results. Matching is whole word, there is no wildcard, and file names are a fallback, consulted only when no passage explains the question better — so an empty result is a wording miss far more often than an access problem; read the response's ``hint`` before concluding anything from it.
 
         Fans out server-side over Collections chunks (hybrid lexical+vector),
         corporate-memory knowledge items (fulltext), table catalog cards,
