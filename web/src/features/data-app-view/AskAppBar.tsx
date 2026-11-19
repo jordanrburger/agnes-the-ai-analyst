@@ -1,5 +1,5 @@
 import { AppLink, Composer } from '../../patterns'
-import { ASK_PLACEHOLDER, type AskAvailability } from './askModel'
+import { askPlaceholder, type AskAvailability } from './askModel'
 
 export interface AskAppBarProps {
   brand: string
@@ -34,7 +34,7 @@ export function AskAppBar({
         )}
         <Composer
           label={`Ask ${brand} about this app`}
-          placeholder={enabled ? ASK_PLACEHOLDER : availability.reason}
+          placeholder={enabled ? askPlaceholder(brand) : availability.reason}
           value={value}
           onChange={onChange}
           onSubmit={onSubmit}

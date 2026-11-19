@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
+from urllib.parse import unquote
 
 import sqlglot
 from sqlglot import exp
@@ -35,6 +36,7 @@ _NAME = re.compile(r"[a-z][a-z0-9_-]{0,63}")
 _PARAM_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
 _TAB_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 _NUMERIC = re.compile(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?")
+_ENCODED_PATH_CHAR = re.compile(r"%(?:2e|2f|5c)", re.IGNORECASE)
 _TABLE_REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,199}")
 
 
@@ -300,6 +302,26 @@ def _tab_ref(raw: dict[str, Any], code: str, **detail: Any) -> str:
     return value
 
 
+def _safe_tab_path(path: Any) -> bool:
+    if (
+        not isinstance(path, str)
+        or not path.startswith("/")
+        or path.startswith("//")
+        or len(path) > 500
+        or any(c in path for c in ("\\", "?", "#"))
+        or any(ord(c) < 32 for c in path)
+        or _ENCODED_PATH_CHAR.search(path)
+    ):
+        return False
+    try:
+        decoded = unquote(path, errors="strict")
+    except UnicodeDecodeError:
+        return False
+    if any(c in decoded for c in ("\\", "?", "#")) or any(ord(c) < 32 for c in decoded):
+        return False
+    return not any(part in (".", "..") for part in decoded.split("/"))
+
+
 def _parse_tab(raw: Any) -> TabDeclaration:
     if not isinstance(raw, dict):
         raise _invalid("tab_invalid")
@@ -308,14 +330,7 @@ def _parse_tab(raw: Any) -> TabDeclaration:
         raise _invalid("tab_invalid", field="id")
     if not isinstance(label, str) or not label.strip() or len(label) > 100:
         raise _invalid("tab_invalid", tab=tab_id, field="label")
-    if (
-        not isinstance(path, str)
-        or not path.startswith("/")
-        or path.startswith("//")
-        or len(path) > 500
-        or "\\" in path
-        or any(ord(c) < 32 for c in path)
-    ):
+    if not _safe_tab_path(path):
         raise _invalid("tab_invalid", tab=tab_id, field="path")
     description = _text(raw, "description", "tab_invalid", MAX_DESCRIPTION_CHARS, tab=tab_id)
     return TabDeclaration(id=tab_id, label=label.strip(), path=path, description=description)

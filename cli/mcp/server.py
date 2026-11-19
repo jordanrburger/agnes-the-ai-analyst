@@ -1533,7 +1533,7 @@ def data_app_views_list(slug: str) -> dict:
         slug: The app's slug.
 
     Returns ``{app, declared, views: [{name, description, parameters, row_limit}], tabs:
-    [{id, label, path}]}``. Read one with ``data_app_view_read``. Mirrors
+    [{id, label, path}], untrusted_data, notice}``. Read one with ``data_app_view_read``. Mirrors
     ``GET /api/data-apps/{slug}/views`` and ``agnes app views list``.
     """
     try:
@@ -1586,7 +1586,7 @@ def data_app_agent_info(slug: str) -> dict:
         slug: The app's slug.
 
     Returns ``{app, enabled, status, problems, synced_at, about, metrics, charts, views,
-    tabs}``. Mirrors ``GET /api/data-apps/{slug}/agent-access`` and ``agnes app agent-info``.
+    tabs, untrusted_data, notice}``. Mirrors ``GET /api/data-apps/{slug}/agent-access`` and ``agnes app agent-info``.
     """
     try:
         body = api_get_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/agent-access")

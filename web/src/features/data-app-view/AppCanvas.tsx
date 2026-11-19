@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { IconButton } from '../../patterns/IconButton'
 import { AppLink } from '../../patterns'
 import { StateView } from '../../patterns/StateView'
+import type { FrameTarget } from './model'
 import type { GrantState } from './usePreviewGrant'
 
 const SLEEP_NOTE = 'Opening the app. An app that was asleep starts first, which can take a moment.'
@@ -25,6 +26,7 @@ function Frame({ src, title }: { src: string; title: string }) {
       <iframe
         src={src}
         title={title}
+        referrerPolicy="no-referrer"
         onLoad={() => setLoaded(true)}
         className="tw:h-full tw:w-full tw:border-0"
       />
@@ -39,15 +41,29 @@ function Frame({ src, title }: { src: string; title: string }) {
 
 export interface AppCanvasProps {
   grant: GrantState
-  src: string
+  target: FrameTarget
   title: string
   openHref: string
   onRetry: () => void
 }
 
-export function AppCanvas({ grant, src, title, openHref, onRetry }: AppCanvasProps) {
-  if (grant === 'granting') return <StateView state="loading" message={SLEEP_NOTE} />
-  if (grant === 'denied')
+const OWNER_ONLY_MESSAGE =
+  "Showing it here needs an app address of its own, which this app doesn't have yet. Only its owner can view it inside Agnes on the shared address. You can still open it in a new tab."
+
+export function AppCanvas({ grant, target, title, openHref, onRetry }: AppCanvasProps) {
+  if (target.mode === 'owner_only')
+    return (
+      <StateView
+        size="page"
+        state="blocked"
+        title="This app can't be shown inside Agnes here"
+        message={OWNER_ONLY_MESSAGE}
+        action={<OpenElsewhere href={openHref} />}
+      />
+    )
+  if (target.mode === 'preview' && grant === 'granting')
+    return <StateView state="loading" message={SLEEP_NOTE} />
+  if (target.mode === 'preview' && grant === 'denied')
     return (
       <StateView
         size="page"
@@ -56,7 +72,7 @@ export function AppCanvas({ grant, src, title, openHref, onRetry }: AppCanvasPro
         message="Ask the app's owner to share it with you."
       />
     )
-  if (grant === 'unavailable')
+  if (target.mode === 'preview' && grant === 'unavailable')
     return (
       <StateView
         size="page"
@@ -66,7 +82,7 @@ export function AppCanvas({ grant, src, title, openHref, onRetry }: AppCanvasPro
         action={<OpenElsewhere href={openHref} />}
       />
     )
-  if (grant === 'failed')
+  if (target.mode === 'preview' && grant === 'failed')
     return (
       <StateView
         size="page"
@@ -80,7 +96,7 @@ export function AppCanvas({ grant, src, title, openHref, onRetry }: AppCanvasPro
         }
       />
     )
-  return <Frame key={src} src={src} title={title} />
+  return <Frame key={target.src} src={target.src} title={title} />
 }
 
 export function SettingsBlocked({

@@ -105251,6 +105251,24 @@
         "title": "PreviewFieldIssue",
         "type": "object"
       },
+      "PreviewGrantRequest": {
+        "properties": {
+          "purpose": {
+            "anyOf": [
+              {
+                "const": "view",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purpose"
+          }
+        },
+        "title": "PreviewGrantRequest",
+        "type": "object"
+      },
       "PreviewIntrospectRequest": {
         "description": "A connection the admin has typed but not yet registered.",
         "properties": {
@@ -224929,6 +224947,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/PreviewGrantRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -249023,6 +249058,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NavPin"
+                }
+              }
+            },
+            "description": "The pin was created."
           },
           "401": {
             "description": "Not authenticated"

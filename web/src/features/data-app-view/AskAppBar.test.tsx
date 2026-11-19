@@ -7,23 +7,14 @@ const base = { brand: 'Agnes', value: '', onChange: vi.fn(), busy: false, onStop
 
 describe('AskAppBar', () => {
   it('stays visible but disabled, says why and links to the settings', () => {
+    const link = { href: '/apps/detail/sales', label: 'Settings link' }
+    const reason = 'Why it is off.'
     render(
-      <AskAppBar
-        {...base}
-        onSubmit={vi.fn()}
-        availability={{
-          enabled: false,
-          reason: 'Allow agents to read this app in the app settings first.',
-          link: { href: '/apps/detail/sales', label: 'App settings' },
-        }}
-      />,
+      <AskAppBar {...base} onSubmit={vi.fn()} availability={{ enabled: false, reason, link }} />,
     )
-    expect(screen.getByRole('textbox', { name: /ask agnes about this app/i })).toBeDisabled()
-    expect(screen.getByRole('status')).toHaveTextContent('Allow agents to read this app')
-    expect(screen.getByRole('link', { name: 'App settings' })).toHaveAttribute(
-      'href',
-      '/apps/detail/sales',
-    )
+    expect(screen.getByRole('textbox')).toBeDisabled()
+    expect(screen.getByRole('status')).toHaveTextContent(reason)
+    expect(screen.getByRole('link', { name: link.label })).toHaveAttribute('href', link.href)
   })
 
   it('sends the typed question when enabled', async () => {

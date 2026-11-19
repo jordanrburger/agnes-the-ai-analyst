@@ -6,7 +6,7 @@
 
 Behind the ``app_nav_pins`` switch, which also needs ``data_app_in_agnes_view``: a pin opens that view.
 A signed-in person only, acting on their own pins. A pin whose app the person can no longer open is left
-out of the list without naming the app; one whose app is deleted is removed on the next read.
+out of the list without naming the app; the pins of an app are removed when the app is purged.
 """
 
 from __future__ import annotations
@@ -110,7 +110,6 @@ def _present(pin: dict[str, Any], row: dict[str, Any], tabs: dict[str, str]) -> 
 def list_nav_pins(user: dict = Depends(require_person_credential)) -> NavPinList:
     repo = nav_pins_repo()
     visible: list[NavPin] = []
-    gone: list[str] = []
     rows: dict[str, dict[str, Any] | None] = {}
     tabs: dict[str, dict[str, str]] = {}
     for pin in repo.list_for_user(user["id"]):
@@ -119,18 +118,14 @@ def list_nav_pins(user: dict = Depends(require_person_credential)) -> NavPinList
             rows[slug] = _openable_row(slug, user["id"])
         row = rows[slug]
         if row is None:
-            if data_apps_repo().get_by_slug(slug, include_trashed=True) is None:
-                gone.append(pin["id"])
             continue
         if pin["kind"] == "app_tab" and slug not in tabs:
             tabs[slug] = _declared_tabs(row)
         visible.append(_present(pin, row, tabs.get(slug, {})))
-    if gone:
-        repo.delete_many(user["id"], gone)
     return NavPinList(pins=visible)
 
 
-@router.post("", response_model=NavPin)
+@router.post("", response_model=NavPin, responses={201: {"model": NavPin, "description": "The pin was created."}})
 def create_nav_pin(payload: NavPinCreate, response: Response, user: dict = Depends(require_person_credential)):
     if (payload.kind == "app") != (payload.tab_id is None):
         raise HTTPException(

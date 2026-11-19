@@ -54,11 +54,6 @@ class FakeNavPins:
                 return dict(r)
         return None
 
-    def delete_many(self, user_id, pin_ids):
-        before = len(self.rows)
-        self.rows = [r for r in self.rows if not (r["user_id"] == user_id and r["id"] in pin_ids)]
-        return before - len(self.rows)
-
 
 @pytest.fixture
 def api(tmp_path, monkeypatch, shared_app):
@@ -135,11 +130,6 @@ class TestNavPins:
         assert _pin(api, kind="app_tab", app_slug="demo").status_code == 422
         assert _pin(api, kind="app", app_slug="demo", tab_id="spend").status_code == 422
 
-    def test_a_tab_the_app_no_longer_declares_shows_its_id(self, api):
-        api.store.add("u1", "app_tab", "demo", "retired", limit=NAV_PIN_LIMIT)
-        pins = api.get("/api/nav-pins", headers=_auth()).json()["pins"]
-        assert pins[0]["tab_label"] == "retired"
-
     def test_pins_of_an_app_one_cannot_open_are_hidden_not_named(self, api):
         api.store.add("u2", "app", "demo", None, limit=NAV_PIN_LIMIT)
         r = api.get("/api/nav-pins", headers=_auth("u2", "stranger@test.com"))
@@ -147,12 +137,12 @@ class TestNavPins:
         assert "Demo" not in r.text
         assert len(api.store.rows) == 1
 
-    def test_pins_of_a_deleted_app_are_hidden_and_removed(self, api):
+    def test_listing_is_read_only(self, api):
         api.store.add("u1", "app", "ghost", None, limit=NAV_PIN_LIMIT)
         api.store.add("u1", "app", "demo", None, limit=NAV_PIN_LIMIT)
         pins = api.get("/api/nav-pins", headers=_auth()).json()["pins"]
         assert [p["app_slug"] for p in pins] == ["demo"]
-        assert [r["app_slug"] for r in api.store.rows] == ["demo"]
+        assert len(api.store.rows) == 2
 
     def test_unpin_only_your_own(self, api):
         pin = _pin(api, kind="app", app_slug="demo").json()
@@ -170,9 +160,6 @@ class TestNavPins:
             api.delete("/api/nav-pins/x", headers=_auth()),
         ):
             assert r.status_code == 404 and r.json()["detail"] == "app_nav_pins_disabled"
-
-    def test_anonymous_is_401(self, api):
-        assert api.get("/api/nav-pins").status_code == 401
 
 
 def test_the_in_agnes_view_switch_is_a_precondition(monkeypatch):

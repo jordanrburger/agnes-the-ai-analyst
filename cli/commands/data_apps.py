@@ -1302,6 +1302,8 @@ def views_list(
         return
     if not body.get("declared"):
         typer.echo(body.get("message") or "This app declares no views.")
+    if body.get("notice"):
+        typer.echo(body["notice"])
     for view in body.get("views") or []:
         params = ", ".join(
             f"{p['name']}:{p['type']}{'' if p.get('required') else '?'}" for p in view.get("parameters") or []
@@ -1422,6 +1424,8 @@ def agent_info(
         typer.echo(json_lib.dumps(body, indent=2, default=str))
         return
     _echo_agent_access(body)
+    if body.get("notice"):
+        typer.echo(body["notice"])
     if body.get("about"):
         typer.echo(f"About: {body['about']}")
     items = [("metric", m) for m in body.get("metrics") or []]

@@ -41351,6 +41351,9 @@ export interface components {
             field: string;
             message: string;
         };
+        PreviewGrantRequest: {
+            purpose?: "view" | null;
+        };
         PreviewIntrospectRequest: {
             args?: string[] | null;
             auth_method?: string | null;
@@ -90999,7 +91002,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PreviewGrantRequest"] | null;
+            };
+        };
         responses: {
             200: {
                 headers: {
@@ -105800,6 +105807,14 @@ export interface operations {
         };
         responses: {
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NavPin"];
+                };
+            };
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };

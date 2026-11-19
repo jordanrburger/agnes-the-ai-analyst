@@ -85,12 +85,7 @@ class NavPinsPgRepository:
             )
             return dict(row) if row else None
 
-    def delete_many(self, user_id: str, pin_ids: list[str]) -> int:
-        if not pin_ids:
-            return 0
+    def delete_for_app(self, app_slug: str) -> int:
         with self._engine.begin() as conn:
-            result = conn.execute(
-                sa.text("DELETE FROM nav_pins WHERE user_id = :u AND id = ANY(:ids)"),
-                {"u": user_id, "ids": pin_ids},
-            )
+            result = conn.execute(sa.text("DELETE FROM nav_pins WHERE app_slug = :s"), {"s": app_slug})
             return result.rowcount

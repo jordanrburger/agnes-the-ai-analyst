@@ -110,12 +110,40 @@ def _repo() -> Any:
     return data_app_agent_access_repo()
 
 
+def unsupported_row(row: Mapping[str, Any]) -> bool:
+    return bool(row.get("is_draft")) or row.get("repo_mode") == "linked"
+
+
+def _refuse_unsupported(row: Mapping[str, Any]) -> None:
+    if unsupported_row(row):
+        raise ViewAccessError(
+            "agent_access_unsupported",
+            409,
+            {"message": "Agent access is only available for a deployed hosted app, not a draft or a linked app."},
+        )
+
+
 def _problem_detail(exc: ViewsError) -> str:
     parts = [f"{k}={v}" for k, v in exc.detail.items()]
     return ", ".join(parts)
 
 
 def agent_access_state(row: Mapping[str, Any]) -> dict[str, Any]:
+    if unsupported_row(row):
+        return {
+            "app": row["slug"],
+            "enabled": False,
+            "status": "off",
+            "problems": [],
+            "synced_at": None,
+            "about": "",
+            "metrics": [],
+            "charts": [],
+            "views": [],
+            "tabs": [],
+            "_sha": None,
+            "_declaration": None,
+        }
     stored = _repo().get(str(row["id"])) or {}
     enabled = bool(stored.get("enabled"))
     problems: list[dict[str, str]] = []
@@ -158,6 +186,7 @@ def agent_access_state(row: Mapping[str, Any]) -> dict[str, Any]:
         "views": [v.public() for v in declaration.views] if declaration else [],
         "tabs": [t.public() for t in declaration.tabs] if declaration else [],
         "_sha": sha,
+        "_declaration": declaration,
     }
 
 
@@ -165,10 +194,11 @@ def public_state(state: Mapping[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in state.items() if not k.startswith("_")}
 
 
-def require_agent_ready(row: Mapping[str, Any]) -> None:
+def require_agent_ready(row: Mapping[str, Any]) -> ViewsDeclaration:
+    _refuse_unsupported(row)
     state = agent_access_state(row)
-    if state["status"] == "ready":
-        return
+    if state["status"] == "ready" and state["_declaration"] is not None:
+        return state["_declaration"]
     if state["status"] == "off":
         raise ViewAccessError(
             "agent_access_off",
@@ -187,11 +217,13 @@ def require_agent_ready(row: Mapping[str, Any]) -> None:
 
 
 def set_agent_access(row: Mapping[str, Any], enabled: bool, user_id: str) -> dict[str, Any]:
+    _refuse_unsupported(row)
     _repo().set_enabled(str(row["id"]), enabled, user_id)
     return public_state(agent_access_state(row))
 
 
 def sync_agent_access(row: Mapping[str, Any], user_id: str) -> tuple[dict[str, Any], bool]:
+    _refuse_unsupported(row)
     state = agent_access_state(row)
     if state["problems"] or state["_sha"] is None:
         return public_state(state), False
@@ -199,21 +231,15 @@ def sync_agent_access(row: Mapping[str, Any], user_id: str) -> tuple[dict[str, A
     return public_state(agent_access_state(row)), True
 
 
-def list_views(row: Mapping[str, Any]) -> dict[str, Any]:
-    declaration = load_declaration(row)
-    if declaration is None:
-        return {
-            "app": row["slug"],
-            "declared": False,
-            "views": [],
-            "tabs": [],
-            "message": f"This app declares no views: {VIEWS_FILE} is missing from its deployed version.",
-        }
+def list_views(row: Mapping[str, Any], declaration: ViewsDeclaration) -> dict[str, Any]:
+    _refuse_unsupported(row)
     return {
         "app": row["slug"],
         "declared": True,
         "views": [v.public() for v in declaration.views],
         "tabs": [t.public() for t in declaration.tabs],
+        "untrusted_data": True,
+        "notice": UNTRUSTED_NOTICE,
     }
 
 
@@ -250,6 +276,13 @@ def _caller_person(caller: Any) -> tuple[str, Mapping[str, frozenset[str]] | Non
     if isinstance(caller, dict) and isinstance(caller.get("id"), str) and caller["id"]:
         return caller["id"], None, None
     raise _deny()
+
+
+def caller_person_id(caller: Any) -> str | None:
+    try:
+        return _caller_person(caller)[0]
+    except ViewAccessError:
+        return None
 
 
 def caller_can_reach_app(caller: Any, row: Mapping[str, Any]) -> bool:
@@ -299,9 +332,6 @@ def resolve_acting_identity(row: Mapping[str, Any], caller: Any) -> ActingIdenti
     else:
         kind = "person"
     label = str(identity.get("email") or identity_id)
-    if agent_scope is None and mode != DATA_IDENTITY_VIEWER:
-        return ActingIdentity(kind, label, identity_id, dict(identity))
-
     owner = _active_user(owner_id)
     runner = DataAppViewerPrincipal(
         slug=str(row["slug"]),
@@ -343,11 +373,10 @@ def run_view(
     parameters: Mapping[str, Any] | None,
     caller: Any,
     *,
+    declaration: ViewsDeclaration,
     runner: Callable[..., Any] | None = None,
 ) -> tuple[dict[str, Any], ActingIdentity]:
-    declaration = load_declaration(row)
-    if declaration is None:
-        raise ViewAccessError("no_views_declared", 404)
+    _refuse_unsupported(row)
     view = declaration.get(view_name)
     if view is None:
         raise ViewAccessError("view_not_found", 404)
@@ -358,11 +387,10 @@ def run_view(
     )
     columns = [str(c) for c in result.columns]
     fetched = list(result.rows)
-    if view.source == "table":
-        keep = [i for i, c in enumerate(columns) if c not in _SYSTEM_COLUMN_NAMES]
-        if len(keep) != len(columns):
-            columns = [columns[i] for i in keep]
-            fetched = [[r[i] for i in keep] for r in fetched]
+    keep = [i for i, c in enumerate(columns) if c not in _SYSTEM_COLUMN_NAMES]
+    if len(keep) != len(columns):
+        columns = [columns[i] for i in keep]
+        fetched = [[r[i] for i in keep] for r in fetched]
     truncated = bool(getattr(result, "truncated", False)) or len(fetched) > view.row_limit
     rows = [[_json_safe(v) for v in r] for r in fetched[: view.row_limit]]
     return (

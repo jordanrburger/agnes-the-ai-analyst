@@ -1,15 +1,31 @@
 import { describe, expect, it } from 'vitest'
-import { framePath, tabsOf } from './model'
+import { frameTarget, tabsOf } from './model'
 
-describe('framePath', () => {
+const pathApp = { url: '/apps/my-app/', slug: 'my-app', myRole: 'owner' }
+const subApp = { url: 'https://my-app.apps.example.test/', slug: 'my-app', myRole: 'viewer' }
+
+describe('frameTarget', () => {
   it('serves the root and declared paths under the app', () => {
-    expect(framePath('my-app', '')).toBe('/apps/my-app/')
-    expect(framePath('my-app', '/orders?x=1')).toBe('/apps/my-app/orders?x=1')
+    expect(frameTarget(pathApp, '')).toEqual({ mode: 'preview', src: '/apps/my-app/' })
+    expect(frameTarget(pathApp, '/orders?x=1')).toEqual({
+      mode: 'preview',
+      src: '/apps/my-app/orders?x=1',
+    })
   })
   it('never leaves the app', () => {
-    expect(framePath('my-app', '../other')).toBe('/apps/my-app/')
-    expect(framePath('my-app', 'https://evil.test')).toBe('/apps/my-app/')
-    expect(framePath('my-app', '//evil.test/x')).toBe('/apps/my-app/evil.test/x')
+    for (const bad of ['../other', '%2e%2e/other', '%2E%2e%2fother', 'https://evil.test', 'a\\b']) {
+      expect(frameTarget(pathApp, bad)).toEqual({ mode: 'preview', src: '/apps/my-app/' })
+    }
+  })
+  it('puts an app with an address of its own on that origin, for any viewer', () => {
+    expect(frameTarget(subApp, '/orders')).toEqual({
+      mode: 'isolated',
+      src: 'https://my-app.apps.example.test/orders',
+    })
+  })
+  it('shows a path-prefix app inside Agnes only to its owner', () => {
+    expect(frameTarget({ ...pathApp, myRole: 'viewer' }, '')).toEqual({ mode: 'owner_only' })
+    expect(frameTarget({ ...pathApp, myRole: 'admin' }, '')).toEqual({ mode: 'owner_only' })
   })
 })
 

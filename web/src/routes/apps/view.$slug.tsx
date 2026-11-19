@@ -15,7 +15,7 @@ import { AppAskThread } from '../../features/data-app-view/AppAskThread'
 import { AppCanvas, LoadFailed, SettingsBlocked } from '../../features/data-app-view/AppCanvas'
 import { AskAppBar } from '../../features/data-app-view/AskAppBar'
 import { askAvailability } from '../../features/data-app-view/askModel'
-import { ROOT_TAB, framePath, tabsOf } from '../../features/data-app-view/model'
+import { ROOT_TAB, frameTarget, isIsolatedOrigin, tabsOf } from '../../features/data-app-view/model'
 import { useAppAsk } from '../../features/data-app-view/useAppAsk'
 import { usePreviewGrant } from '../../features/data-app-view/usePreviewGrant'
 import { usePinMenu } from '../../features/nav-pins/usePinMenu'
@@ -72,7 +72,8 @@ function DataAppViewRoute() {
   })
 
   const [attempt, setAttempt] = useState(0)
-  const grant = usePreviewGrant(api, slug, running, attempt)
+  const needsGrant = running && !!app && !isIsolatedOrigin(app.url) && app.my_role === 'owner'
+  const grant = usePreviewGrant(api, slug, needsGrant, attempt)
 
   useEffect(() => {
     if (app) document.title = `${app.name} — ${bootstrap.instance.name}`
@@ -176,7 +177,7 @@ function DataAppViewRoute() {
         const open = (path: string, title: string) => (
           <AppCanvas
             grant={grant}
-            src={framePath(slug, path)}
+            target={frameTarget({ url: entity.url, slug, myRole: entity.my_role }, path)}
             title={title}
             openHref={entity.url}
             onRetry={() => setAttempt((n) => n + 1)}

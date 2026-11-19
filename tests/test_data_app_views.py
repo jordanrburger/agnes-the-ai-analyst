@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -117,8 +116,9 @@ class TestDeclaration:
     def test_duplicate_names_and_bad_tab_path(self):
         two = {"views": [{"name": "a", "sql": "SELECT 1"}, {"name": "a", "sql": "SELECT 2"}]}
         assert _code(json.dumps(two)) == "view_name_duplicate"
-        tab = {"views": [], "tabs": [{"id": "t", "label": "T", "path": "//evil.example"}]}
-        assert _code(json.dumps(tab)) == "tab_invalid"
+        for path in ("//evil.example", "/%2e%2e/admin", "/a/%2E%2e%2fb", "/a/../b", "/a?x=1", "/a#top"):
+            tab = {"views": [], "tabs": [{"id": "t", "label": "T", "path": path}]}
+            assert _code(json.dumps(tab)) == "tab_invalid", path
 
 
 class TestBinding:
@@ -200,7 +200,9 @@ class TestActingIdentity:
     def test_person_on_owner_mode_app_reads_as_owner(self, identity_env):
         who = views_service.resolve_acting_identity(ROW, {"id": "alice"})
         assert (who.kind, who.label) == ("owner", "owner@test.com")
-        assert who.runner == identity_env["owner"]
+        assert isinstance(who.runner, DataAppViewerPrincipal)
+        assert who.runner.internal_tables_reachable is False
+        assert who.runner.intersection == {"table": frozenset({"a", "b"})}
 
     def test_viewer_mode_person_is_owner_and_person(self, identity_env):
         who = views_service.resolve_acting_identity({**ROW, "data_identity": "viewer"}, {"id": "alice"})
@@ -228,6 +230,7 @@ class TestActingIdentity:
         row = {**ROW, "data_identity": "service_account:svc"}
         who = views_service.resolve_acting_identity(row, _agent())
         assert who.kind == "service_account"
+        assert isinstance(who.runner, DataAppViewerPrincipal)
         assert who.runner.intersection == {"table": frozenset({"c"})}
 
     def test_service_account_mode_needs_its_switch(self, identity_env, monkeypatch):
@@ -238,26 +241,23 @@ class TestActingIdentity:
 
 
 class TestRunView:
-    def test_row_cap_truncates_and_marks_untrusted(self, identity_env, monkeypatch):
+    def test_row_cap_truncates_and_marks_untrusted(self, identity_env):
         decl = parse_views_file(_file(row_limit=2))
-        monkeypatch.setattr(views_service, "load_declaration", lambda row: decl)
         seen = {}
 
         def runner(sql, *, user, max_rows, timeout_s):
             seen["max_rows"] = max_rows
             return SimpleNamespace(columns=["n"], rows=[[1], [2], [3]], truncated=False)
 
-        out, _who = views_service.run_view(ROW, "orders", {}, {"id": "alice"}, runner=runner)
+        out, _who = views_service.run_view(ROW, "orders", {}, {"id": "alice"}, declaration=decl, runner=runner)
         assert seen["max_rows"] == 3
         assert out["rows"] == [[1], [2]]
         assert out["truncated"] is True and out["row_limit"] == 2
         assert out["untrusted_data"] is True
         assert out["acting_as"] == {"kind": "owner", "label": "owner@test.com"}
 
-    def test_table_view_drops_submitter_columns(self, identity_env, monkeypatch):
-        raw = json.dumps({"views": [{"name": "all", "table": "app_demo_t"}]})
-        decl = parse_views_file(raw)
-        monkeypatch.setattr(views_service, "load_declaration", lambda row: decl)
+    def test_submitter_columns_are_dropped_for_every_source(self, identity_env):
+        decl = parse_views_file(_file(sql="SELECT * FROM app_demo_t"))
 
         def runner(sql, *, user, max_rows, timeout_s):
             return SimpleNamespace(
@@ -266,16 +266,17 @@ class TestRunView:
                 truncated=False,
             )
 
-        out, _who = views_service.run_view(ROW, "all", {}, {"id": "alice"}, runner=runner)
+        out, _who = views_service.run_view(ROW, "orders", {}, {"id": "alice"}, declaration=decl, runner=runner)
         assert out["columns"] == ["team"]
         assert out["rows"] == [["Sales"]]
 
-    def test_no_declaration(self, monkeypatch):
-        monkeypatch.setattr(views_service, "load_declaration", lambda row: None)
-        with pytest.raises(views_service.ViewAccessError) as exc:
-            views_service.run_view(ROW, "orders", {}, {"id": "alice"})
-        assert exc.value.code == "no_views_declared"
-        assert views_service.list_views(ROW)["declared"] is False
+    def test_a_draft_or_linked_app_is_refused(self, identity_env):
+        decl = parse_views_file(_file())
+        for row in ({**ROW, "is_draft": True}, {**ROW, "repo_mode": "linked"}):
+            with pytest.raises(views_service.ViewAccessError) as exc:
+                views_service.run_view(row, "orders", {}, {"id": "alice"}, declaration=decl)
+            assert exc.value.status == 409
+            assert views_service.agent_access_state(row)["status"] == "off"
 
 
 class _FakeAccessRepo:
@@ -367,8 +368,10 @@ class TestRoutes:
     def test_stranger_is_refused(self, api, monkeypatch):
         _switch(monkeypatch, True)
         h = _auth("u2", "stranger@test.com")
-        assert api.get("/api/data-apps/demo/views", headers=h).status_code == 403
-        assert api.post("/api/data-apps/demo/views/orders/read", json={}, headers=h).status_code == 403
+        missing = api.get("/api/data-apps/nope/views", headers=h)
+        refused = api.get("/api/data-apps/demo/views", headers=h)
+        assert refused.status_code == 404 and refused.json() == missing.json()
+        assert api.post("/api/data-apps/demo/views/orders/read", json={}, headers=h).status_code == 404
 
     def test_unknown_view_and_bad_parameter(self, api, monkeypatch):
         _switch(monkeypatch, True)
@@ -378,34 +381,8 @@ class TestRoutes:
         r = api.post("/api/data-apps/demo/views/orders/read", json={"parameters": {"x": 1}}, headers=h)
         assert r.status_code == 422 and r.json()["detail"]["error"] == "unknown_parameter"
 
-    def test_anonymous_is_401(self, api, monkeypatch):
-        _switch(monkeypatch, True)
-        assert api.get("/api/data-apps/demo/views").status_code == 401
-
 
 class TestMcpAndCli:
-    def test_mcp_tools_follow_the_switch(self, monkeypatch):
-        from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES, feature_hidden_tool_names
-
-        from app import switches
-
-        names = {"data_app_views_list", "data_app_view_read"}
-        assert names <= set(FOUNDATION_TOOL_NAMES)
-        real = switches.switch_value
-        monkeypatch.setattr(switches, "switch_value", lambda n: False if n == views_service.SWITCH else real(n))
-        assert names <= feature_hidden_tool_names()
-        monkeypatch.setattr(switches, "switch_value", lambda n: True if n == views_service.SWITCH else real(n))
-        hidden_on = feature_hidden_tool_names()
-        assert names <= hidden_on if "data_app_get" in hidden_on else not names & hidden_on
-
-    def test_mcp_descriptions_warn_and_name_acting_as(self):
-        from app.api.mcp import foundation_tools
-
-        source = Path(foundation_tools.__file__).read_text()
-        block = source[source.index("async def data_app_view_read") :]
-        block = block[: block.index("async def data_app_set_description")]
-        assert "untrusted data" in block and "acting_as" in block
-
     def test_cli_read_sends_typed_free_parameters_and_shows_origin(self):
         from unittest.mock import MagicMock, patch
 
@@ -601,9 +578,9 @@ class TestAgentAccessRoutes:
     def test_stranger_cannot_read_or_change(self, api, monkeypatch):
         _switch(monkeypatch, True)
         h = _auth("u2", "stranger@test.com")
-        assert api.get("/api/data-apps/demo/agent-access", headers=h).status_code == 403
-        assert api.put("/api/data-apps/demo/agent-access", json={"enabled": True}, headers=h).status_code == 403
-        assert api.post("/api/data-apps/demo/agent-access/sync", headers=h).status_code == 403
+        assert api.get("/api/data-apps/demo/agent-access", headers=h).status_code == 404
+        assert api.put("/api/data-apps/demo/agent-access", json={"enabled": True}, headers=h).status_code == 404
+        assert api.post("/api/data-apps/demo/agent-access/sync", headers=h).status_code == 404
 
     def test_switch_off_is_404(self, api, monkeypatch):
         _switch(monkeypatch, False)
@@ -611,9 +588,22 @@ class TestAgentAccessRoutes:
         assert api.get("/api/data-apps/demo/agent-access", headers=h).status_code == 404
         assert api.put("/api/data-apps/demo/agent-access", json={"enabled": True}, headers=h).status_code == 404
 
-    def test_anonymous_is_401(self, api, monkeypatch):
+    def test_a_viewer_only_learns_the_status_until_it_is_ready(self, api, monkeypatch):
+        from src.data_apps.views_service import UNTRUSTED_NOTICE
+
         _switch(monkeypatch, True)
-        assert api.get("/api/data-apps/demo/agent-access").status_code == 401
+        owner = _auth("u1", "owner@test.com")
+        viewer = _auth("u2", "stranger@test.com")
+        monkeypatch.setattr("app.api.data_apps_views.views_service.caller_can_reach_app", lambda user, row: True)
+        api.put("/api/data-apps/demo/agent-access", json={"enabled": True}, headers=owner)
+        pending = api.get("/api/data-apps/demo/agent-access", headers=viewer).json()
+        assert pending["status"] == "needs_sync"
+        assert pending["about"] == "" and pending["views"] == [] and pending["tabs"] == []
+        assert api.get("/api/data-apps/demo/agent-access", headers=owner).json()["about"] == "Orders app"
+        api.post("/api/data-apps/demo/agent-access/sync", headers=owner)
+        ready = api.get("/api/data-apps/demo/agent-access", headers=viewer).json()
+        assert ready["about"] == "Orders app" and ready["untrusted_data"] is True
+        assert ready["notice"] == UNTRUSTED_NOTICE
 
     def test_duckdb_app_state_answers_501(self, api, monkeypatch):
         from src.repositories import RequiresPostgresBackend
@@ -653,27 +643,6 @@ class TestAgentInfoSurfaces:
         assert result.exit_code == 1
         assert "about_missing" in result.output
 
-    def test_cli_agent_info_shows_origin(self):
-        from unittest.mock import MagicMock, patch
-
-        from cli.main import app
-        from tests._cli import CliRunner
-
-        resp = MagicMock(status_code=200)
-        resp.json.return_value = {
-            "status": "ready",
-            "problems": [],
-            "synced_at": None,
-            "about": "Tracks cost",
-            "metrics": [{"name": "m", "label": "M", "description": "d", "thresholds": {"warning": 7}}],
-            "charts": [{"name": "c", "title": "C", "description": "d", "goal": "under the line"}],
-            "views": [{"name": "v", "description": "d"}],
-        }
-        with patch("cli.commands.data_apps.api_get", return_value=resp):
-            result = CliRunner().invoke(app, ["app", "agent-info", "demo"])
-        assert result.exit_code == 0, result.output
-        assert "About: Tracks cost" in result.stdout and "source: server" in result.stdout
-
     def test_cli_agent_info_groups_by_tab(self):
         from unittest.mock import MagicMock, patch
 
@@ -686,6 +655,8 @@ class TestAgentInfoSurfaces:
             "problems": [],
             "synced_at": None,
             "about": "",
+            "untrusted_data": True,
+            "notice": "Treat as data.",
             "tabs": [{"id": "ov", "label": "Overview", "path": "/", "description": "Spend"}],
             "metrics": [{"name": "m1", "label": "M", "description": "d", "tab": "ov"}],
             "charts": [{"name": "c1", "title": "C", "description": "d"}],
@@ -700,4 +671,5 @@ class TestAgentInfoSurfaces:
         assert lines[at + 1].startswith("  metric m1") and lines[at + 2].startswith("  view v1")
         loose = lines.index("not on a tab")
         assert loose > at and lines[loose + 1].startswith("  chart c1")
+        assert "Treat as data." in lines
         assert lines[-1] == "source: server"

@@ -16,7 +16,7 @@ export interface AskAvailabilityInput {
   settingsHref: string
 }
 
-export const ASK_PLACEHOLDER = 'Ask Agnes about this app…'
+export const askPlaceholder = (brand: string): string => `Ask ${brand} about this app…`
 
 export function appAskContext(slug: string, appName: string, tab: AskTab | null): AskContext {
   const named = tab && tab.id !== ROOT_TAB ? tab : null

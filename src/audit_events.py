@@ -3558,8 +3558,8 @@ CATALOG: dict[str, AuditEvent] = {
         "data_app.agent_view_read",
         "read",
         "A declared view of a hosted data app was read through the agent view surface. Params carry the view "
-        "name, the agent id when an agent asked, the identity it ran as, the data identity, the surface and the "
-        "row count, never the rows or the SQL.",
+        "name, the agent id when an agent asked, the person who asked, the identity it ran as, the data identity, "
+        "the surface and the row count, never the rows or the SQL. A refused read carries the refusal code.",
     ),
     "data_app.agent_access_set": AuditEvent(
         "data_app.agent_access_set",
