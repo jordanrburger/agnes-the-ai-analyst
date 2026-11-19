@@ -166,6 +166,7 @@ from src.models.google_chat import GoogleChatBinding
 from src.models.google_group_sync_state import GoogleGroupSyncState
 from src.models.directory import (
     DirectoryAdminEdit,
+    DirectoryChange,
     DirectoryIdentity,
     DirectoryImport,
     DirectoryPerson,
@@ -616,6 +617,7 @@ __all__ = [
     "GoogleGroupSyncState",
     "OrgSource",
     "DirectoryAdminEdit",
+    "DirectoryChange",
     "DirectoryIdentity",
     "DirectoryImport",
     "DirectoryPerson",

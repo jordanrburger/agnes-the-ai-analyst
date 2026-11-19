@@ -62,6 +62,8 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/directory/people": ("directory search", "directory_search"),
     "/api/directory/units": ("directory units", "directory_units"),
     "/api/directory/route": ("directory route", "directory_route"),
+    "/api/directory/resolve": ("directory resolve", "directory_resolve"),
+    "/api/directory/changes": ("directory changes", "directory_changes"),
     "/api/directory/reporting-lines": ("directory reporting-lines", "directory_reporting_lines"),
     "/api/directory/me/job-description": ("directory job-description show", "directory_job_description"),
     "/api/directory/corrections": ("directory correction", "directory_correction_report"),

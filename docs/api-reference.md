@@ -5593,7 +5593,7 @@ counts the artifacts and data apps you may not). With the switch off these field
 
 Behind the rollout switch `people` (`features.people`, off by default, and only on while `directory` is
 on); while it is off, the directory included, every route here answers `409 people_disabled`, the MCP
-tools `directory_search`, `directory_units`, `directory_reporting_lines`, `directory_route`, `directory_job_description`,
+tools `directory_search`, `directory_units`, `directory_reporting_lines`, `directory_route`, `directory_resolve`, `directory_changes`, `directory_job_description`,
 `directory_job_description_set`, `directory_correction_report` and the three `admin_directory_*` queue tools are hidden, and `GET /api/directory/person` answers exactly what it
 answers without it: the People fields (`job_description`, `responsibilities`, `agents`, `helped_count`, `capabilities`, `field_sources` and the rest) are absent from the card, its manager,
 its reports and the members of `GET /api/directory/unit`, not empty, and `GET /api/directory/unit` lists
@@ -5702,11 +5702,19 @@ people up the manager line, members of `people.hidden_groups` left out. With no 
 and grants nothing. The person card (`GET /person`) also carries `colleagues`: the people with the same manager,
 not the person, at most 20, active accounts only, hidden groups left out, each with `email`, `user_id`, `name` and
 `title`; with the People section off the field is absent.
-Audited as `directory.people_read`, `directory.units_read`, `directory.reporting_lines_read`, `directory.route_read`,
+`GET /api/directory/resolve?address=` turns a role address into the person who holds it now: `lead:<unit path>` (levels joined with
+` / ` or `/`), `manager:<email>` or `responsible:<topic>`. The answer is `{address, kind, person, since, why}`; `since` is when the
+directory row behind the answer was last written (for `lead` their own row, for `manager` the report's row, for `responsible` their
+Job Description), not a hire date. Refusals: `400 role_unknown`, `404 role_unresolved` (nobody active holds it; members of
+`people.hidden_groups` are never returned) and `409 role_ambiguous` with `candidates`. `GET /api/directory/changes?since=&limit=&cursor=`
+lists who joined, left, moved unit, changed manager or title (`kind`, `before`, `after`, `source`, `at`), newest first, `since`
+defaulting to 7 days ago and `limit` at most 500, as `{since, data, has_more, next_cursor}` (pass `next_cursor` back as `cursor`; a hidden member named as a manager is null); an admin whose admin rights are active also gets `agent_orphaned` rows for agents
+whose owner was deactivated in the period. A workflow binding `{role: "<address>"}` is resolved with the same logic when a step runs.
+Audited as `directory.people_read`, `directory.units_read`, `directory.reporting_lines_read`, `directory.route_read`, `directory.resolve_read`, `directory.changes_read`,
 `directory.job_description_read` and `directory.job_description_update` (counts only). CLI: `agnes
 directory search`, `agnes directory units`, `agnes directory reporting-lines [--focus EMAIL] [--root
-ID] [--depth N] [--agents] [--roots-offset N] [--json]`, `agnes directory route TOPIC [--json]`, `agnes directory
-job-description show|set`; MCP adds `directory_reporting_lines` and `directory_route`.
+ID] [--depth N] [--agents] [--roots-offset N] [--json]`, `agnes directory route TOPIC [--json]`, `agnes directory resolve ADDRESS [--json]`, `agnes directory changes [--since DATE|7d] [--limit N] [--json]`, `agnes directory
+job-description show|set`; MCP adds `directory_reporting_lines`, `directory_route`, `directory_resolve` and `directory_changes`.
 `highlight=my_unit|leads|agents|needs_fixing|operations|coverage` marks one view on the tree (`highlight_match`,
 `highlight_below`, `highlight_total`, `reveal`). `operations` marks the people agents asked in the last 7
 days and puts the count on the node (`operations_count`); `coverage` marks agents without a backup, people
@@ -5718,6 +5726,8 @@ what the caller may see.
 - /api/directory/units
 - /api/directory/reporting-lines
 - /api/directory/route
+- /api/directory/resolve
+- /api/directory/changes
 - /api/directory/me/job-description
 #### Correction reports
 

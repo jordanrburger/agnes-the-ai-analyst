@@ -7,6 +7,7 @@ from typing import Any
 
 import sqlalchemy as sa
 
+from src.directory.changes import entries_for, record
 from src.directory.sync import SYNC_FIELDS, SYNC_SOURCES, departure_grace_days
 from src.directory.units import unit_path_of
 
@@ -267,6 +268,7 @@ def derive(conn: sa.Connection, person_ids: Iterable[str], *, locked: bool = Fal
     }
     changed: dict[str, list[str]] = {}
     writes: list[dict[str, Any]] = []
+    logged: list[dict[str, Any]] = []
     removals: list[str] = []
     resolved = {c.email: resolve(c) for c in contributions.values()}
     canonical = canonical_managers(conn, (r["manager_email"] for r in resolved.values() if r and r["manager_email"]))
@@ -291,6 +293,8 @@ def derive(conn: sa.Connection, person_ids: Iterable[str], *, locked: bool = Fal
             and (old.get("filled_from") or None) == new["filled_from"]
         ):
             continue
+        if old is None or fields:
+            logged.extend(entries_for(email, old, new, new["source"]))
         writes.append(
             {
                 "email": email,
@@ -312,6 +316,7 @@ def derive(conn: sa.Connection, person_ids: Iterable[str], *, locked: bool = Fal
         if any(w["source"] == ADMIN_SOURCE for w in writes):
             ensure_admin_source(conn)
         conn.execute(sa.text(_UPSERT), writes)
+    record(conn, logged)
     return changed
 
 

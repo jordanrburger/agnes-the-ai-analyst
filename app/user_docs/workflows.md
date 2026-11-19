@@ -526,6 +526,11 @@ When a run reaches it, that person gets a question in their {{ brand }} Inbox un
 **Waiting for you** on the workflow page; the notification opens a page of its own for the question, which you can answer even if the workflow is not shared with you. They fill in the fields and send the answer; the run goes on with it.
 A step that declares no `output_schema` asks for one piece of text and returns it as `answer`.
 
+- A binding can name a role instead of a person, when the People section is on: `reviewer: {role: "lead:Finance / Controlling"}`
+  (or `manager:<email>`, `responsible:<topic>`). The role is resolved to the person who holds it when the step
+  runs, as the workflow's owner; the audit log records which address went to whom, and the readiness check says
+  when no active person holds it. It works for `human:` and for `person(...)` approvals, not as a recipient
+  of `email.send`.
 - Only the person the binding names can answer, in their own signed-in web session. The owner, a deputy,
   an agent and a token cannot answer for them. `agnes workflow tasks` and the `workflow_tasks` tool only list
   what waits for you.

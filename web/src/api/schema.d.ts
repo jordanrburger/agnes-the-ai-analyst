@@ -13487,6 +13487,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/directory/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_changes_api_directory_changes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/directory/corrections": {
         parameters: {
             query?: never;
@@ -13623,6 +13639,22 @@ export interface paths {
             cookie?: never;
         };
         get: operations["get_reporting_lines_api_directory_reporting_lines_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/directory/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_resolve_api_directory_resolve_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -35367,6 +35399,21 @@ export interface components {
         DirectoryAliasIn: {
             email: string;
         };
+        DirectoryChangeOut: {
+            after?: unknown | null;
+            at: string;
+            before?: unknown | null;
+            email: string;
+            kind: "joined" | "left" | "moved" | "manager" | "title" | "agent_orphaned";
+            name?: string | null;
+            source?: string | null;
+        };
+        DirectoryChanges: {
+            data: components["schemas"]["DirectoryChangeOut"][];
+            has_more: boolean;
+            next_cursor?: string | null;
+            since: string;
+        };
         DirectoryDeparted: {
             data: components["schemas"]["DepartedPerson"][];
             has_more: boolean;
@@ -45138,6 +45185,13 @@ export interface components {
         };
         RevokeBody: {
             reason: string;
+        };
+        RoleAddressAnswer: {
+            address: string;
+            kind: "lead" | "manager" | "responsible";
+            person: components["schemas"]["app__api__people_models__PersonRefOut"];
+            since?: string | null;
+            why: string;
         };
         RotateChallengeKeyResponse: {
             rotated: boolean;
@@ -98161,6 +98215,51 @@ export interface operations {
             };
         };
     };
+    get_changes_api_directory_changes_get: {
+        parameters: {
+            query?: {
+                since?: string | null;
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryChanges"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     report_directory_correction_api_directory_corrections_post: {
         parameters: {
             query?: never;
@@ -98691,6 +98790,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReportingLines"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_resolve_api_directory_resolve_get: {
+        parameters: {
+            query: {
+                address: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleAddressAnswer"];
                 };
             };
             401: {

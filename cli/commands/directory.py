@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote
 
@@ -11,6 +11,9 @@ from cli.client import api_get, api_post, api_put
 from cli.commands.admin_directory import read_import_file
 from cli.lib.user_input import read_user_file, read_user_text_or_stdin
 
+_SECTION_FIND = "Find and follow"
+_SECTION_C = "Your record"
+_SECTION_A = "Admin"
 directory_app = typer.Typer(help="Who sits where in the company and who reports to whom.")
 
 
@@ -63,7 +66,7 @@ def _card(card: dict) -> str:
     return " · ".join(parts)
 
 
-@directory_app.command("person")
+@directory_app.command("person", rich_help_panel=_SECTION_FIND)
 def person(
     email: str | None = typer.Argument(None, help="Whose card; your own when left out"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
@@ -94,7 +97,7 @@ def person(
     _source()
 
 
-@directory_app.command("unit")
+@directory_app.command("unit", rich_help_panel=_SECTION_FIND)
 def unit(
     name: str = typer.Argument(..., help="The unit's name, or its path with ' / ' between levels"),
     responsibilities: str = typer.Option(
@@ -206,7 +209,7 @@ def _row_line(row: dict) -> str:
     return line
 
 
-@directory_app.command("search")
+@directory_app.command("search", rich_help_panel=_SECTION_FIND)
 def search(
     query: str = typer.Argument("", help="Words to find in a name, title, unit or Responsibility"),
     view: str = typer.Option("everyone", "--view", help="everyone, my-unit, leads, operations or coverage"),
@@ -271,7 +274,7 @@ def _tree(nodes: list[dict], depth: int) -> None:
         _tree(node.get("children") or [], depth + 1)
 
 
-@directory_app.command("units")
+@directory_app.command("units", rich_help_panel=_SECTION_FIND)
 def units(
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ) -> None:
@@ -295,7 +298,7 @@ def _who(ref: dict | None) -> str:
     return str((ref or {}).get("name") or (ref or {}).get("email") or "")
 
 
-@directory_app.command("route")
+@directory_app.command("route", rich_help_panel=_SECTION_FIND)
 def route(
     topic: str = typer.Argument(..., help="What needs handling, in a few words"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
@@ -335,6 +338,90 @@ def route(
     line = body.get("escalation") or []
     if line:
         typer.echo("Escalation: " + " > ".join(_who(p) for p in line))
+    _source()
+
+
+@directory_app.command("resolve", rich_help_panel=_SECTION_FIND)
+def resolve_role(
+    address: str = typer.Argument(..., help="lead:<unit path>, manager:<email> or responsible:<topic>"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """Show who holds a role right now.
+
+    The address is `lead:<unit path>`, `manager:<email>` or `responsible:<topic>`.
+    `since` is when the directory row behind the answer was last written, not a hire or promotion date.
+    A role nobody holds or two people tie for is an error that says so. The output ends with `source: server`.
+
+    This command is server-only: the directory and the Job Descriptions behind a role live in the server's app data,
+    which `agnes pull` never copies, so there is no local copy to search and no `--scope` flag.
+    """
+    resp = api_get("/api/directory/resolve", params={"address": address})
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    since = str(body.get("since") or "")[:10]
+    typer.echo(f"{body['address']} is {_who(body['person'])}" + (f" since {since}" if since else ""))
+    typer.echo(f"  {body['why']}")
+    _source()
+
+
+def _since_value(value: str | None) -> str | None:
+    text = (value or "").strip()
+    if not text:
+        return None
+    if text[:-1].isdigit() and text[-1] in "dwh":
+        unit = {"d": "days", "w": "weeks", "h": "hours"}[text[-1]]
+        return (datetime.now(UTC) - timedelta(**{unit: int(text[:-1])})).isoformat()
+    return text
+
+
+@directory_app.command("changes", rich_help_panel=_SECTION_FIND)
+def changes(
+    since: str = typer.Option("", "--since", help="A date or time, or 7d, 2w, 12h ago; the last 7 days when left out"),
+    limit: int = typer.Option(100, "--limit", min=1, max=500, help="How many changes at most"),
+    cursor: str = typer.Option("", "--cursor", help="next_cursor of the previous page, with the same --since"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """List what changed in the directory, newest first.
+
+    Shows who joined, left, moved unit, changed manager or title.
+    An admin with admin rights active also sees agents whose owner was deactivated in the period. When older changes
+    remain, the output says so and gives the --cursor that reads them. The output ends with `source: server`.
+
+    This command is server-only: the directory and its change log live in the server's app data, which `agnes pull`
+    never copies, so there is no local copy to search and no `--scope` flag.
+    """
+    params: dict = {"limit": limit}
+    if cursor:
+        params["cursor"] = cursor
+    start = _since_value(since)
+    if start:
+        params["since"] = start
+    resp = api_get("/api/directory/changes", params=params)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    rows = body.get("data") or []
+    if not rows:
+        typer.echo("No changes in this period.")
+    for row in rows:
+        who = row.get("name") or row["email"]
+        kind = row["kind"]
+        if kind in ("moved", "manager", "title"):
+            detail = f": {row.get('before') or '-'} -> {row.get('after') or '-'}"
+        elif kind == "agent_orphaned":
+            detail = f": agent {(row.get('after') or {}).get('agent_name') or (row.get('after') or {}).get('agent_id')}"
+        else:
+            detail = ""
+        typer.echo(f"{str(row['at'])[:10]} {who} {kind}{detail}")
+    if body.get("has_more"):
+        typer.echo(f"More changes: --cursor {body['next_cursor']}")
     _source()
 
 
@@ -402,7 +489,7 @@ _FIX_REASONS = {
 }
 
 
-@directory_app.command("reporting-lines")
+@directory_app.command("reporting-lines", rich_help_panel=_SECTION_FIND)
 def reporting_lines(
     focus: str | None = typer.Option(None, "--focus", help="Open the chain down to this person (email) or agent"),
     root: str | None = typer.Option(None, "--root", help="Start from this person or agent instead of the top"),
@@ -494,7 +581,7 @@ def reporting_lines(
 
 
 job_description_app = typer.Typer(help="Your Job Description and Responsibilities.")
-directory_app.add_typer(job_description_app, name="job-description")
+directory_app.add_typer(job_description_app, name="job-description", rich_help_panel=_SECTION_C)
 
 
 def _stored_job_description() -> dict:
@@ -559,7 +646,7 @@ def job_description_set(
     typer.echo(f"Saved your Job Description ({len(body.get('responsibilities') or [])} Responsibilities).")
 
 
-@directory_app.command("correction")
+@directory_app.command("correction", rich_help_panel=_SECTION_C)
 def correction(
     email: str = typer.Argument(..., help="Whose place the directory has wrong"),
     field: str = typer.Option(..., "--field", help="manager, unit, title, name or other"),
@@ -587,7 +674,7 @@ def correction(
     typer.echo("An admin decides; you get an Inbox update either way.")
 
 
-@directory_app.command("correction-confirm")
+@directory_app.command("correction-confirm", rich_help_panel=_SECTION_C)
 def correction_confirm(
     correction_id: str = typer.Argument(..., help="The report's id"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
@@ -604,7 +691,7 @@ def correction_confirm(
     typer.echo("An admin decides; the report now shows that you confirmed it.")
 
 
-@directory_app.command("capabilities")
+@directory_app.command("capabilities", rich_help_panel=_SECTION_FIND)
 def capabilities(
     query: str = typer.Argument("", help="Words to find in a Capability's name or description"),
     person: str | None = typer.Option(None, "--person", help="Only this person's Capabilities, by email"),
@@ -648,7 +735,7 @@ def capabilities(
     _source()
 
 
-@directory_app.command("import")
+@directory_app.command("import", rich_help_panel=_SECTION_A)
 def import_rows(
     file: Path = typer.Argument(..., exists=True, dir_okay=False, readable=True, help="A .json or .csv file"),
     source: str = typer.Option(..., "--source", help="The source the token may refresh, e.g. hr"),
