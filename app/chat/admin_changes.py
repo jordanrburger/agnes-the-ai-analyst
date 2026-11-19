@@ -166,20 +166,19 @@ def _parsed_body(held: HeldRequest) -> Any:
         return None
 
 
-def seal_request(raw_query: str, body: bytes) -> bytes:
-    from app.secrets_vault import encrypt_secret
-
-    payload = {"raw_query": raw_query, "body_b64": base64.b64encode(body).decode("ascii")}
-    return encrypt_secret(json.dumps(payload))
+def request_payload(raw_query: str, body: bytes) -> dict[str, str]:
+    return {"raw_query": raw_query, "body_b64": base64.b64encode(body).decode("ascii")}
 
 
 def unseal_request(row: dict) -> tuple[str, bytes] | None:
-    token = row.get("request_encrypted")
-    if not token:
-        return None
-    from app.secrets_vault import decrypt_secret
+    from src.repositories import chat_admin_changes_repo
 
-    payload = json.loads(decrypt_secret(bytes(token)))
+    change_id = str(row.get("id") or "")
+    if not change_id:
+        return None
+    payload = chat_admin_changes_repo().get_request(change_id)
+    if not isinstance(payload, dict) or "raw_query" not in payload or "body_b64" not in payload:
+        return None
     return str(payload["raw_query"]), base64.b64decode(payload["body_b64"])
 
 
@@ -642,7 +641,7 @@ def hold(
         route_template=route_template,
         content_type=held.content_type or None,
         request_digest=digest,
-        request_encrypted=seal_request(held.raw_query, held.body),
+        request=request_payload(held.raw_query, held.body),
         preview=preview,
         expires_at=expires_at,
         now=now,
