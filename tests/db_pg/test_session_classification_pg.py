@@ -872,7 +872,7 @@ def _rate_chat(repo, chat_id, decision, ended):
 
 
 def test_an_agent_owner_and_any_participant_can_restrict_a_chat(pg_engine_at_head):
-    from datetime import UTC, datetime
+    from datetime import UTC, datetime, timedelta
 
     repo = SessionClassificationPgRepository(pg_engine_at_head)
     now = datetime.now(UTC)
@@ -890,7 +890,11 @@ def test_an_agent_owner_and_any_participant_can_restrict_a_chat(pg_engine_at_hea
         )
     assert repo.chat_readers(["c1"], "builder", "builder@example.com") == {"c1": "participant"}
     assert repo.chat_readers(["c1"], "stranger", "stranger@example.com") == {}
-    assert repo.set_chat_restricted("c1", True)
+    assert repo.restrict_chat("c1")
     assert repo.effective_decisions("chat", ["c1"]) == {"c1": "restrict"}
-    assert repo.set_chat_restricted("c1", False)
-    assert repo.get("chat", "c1") is None
+    assert not hasattr(repo, "set_chat_restricted")
+    _facet(pg_engine_at_head, "placeholder")
+    assert repo.set_owner_restricted("analyst", "placeholder", "owner", True)
+    repo.set_override("analyst", "placeholder", "erase", "admin", erase_after=timedelta(days=7))
+    assert repo.set_owner_restricted("analyst", "placeholder", "owner", False)
+    assert repo.get("analyst", "placeholder")["override_decision"] == "erase"

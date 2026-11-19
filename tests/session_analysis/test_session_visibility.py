@@ -158,3 +158,10 @@ def test_view_as_decides_as_the_real_actor(world, monkeypatch):
     assert _kind("owner") == "none"
     assert visibility.visibility({"id": "owner"}, "analyst", None, owner_id="owner").kind == "none"
     assert session_audience.hidden_under_view_as(chat, {"id": "owner"})
+    seen = SimpleNamespace(id="s1", private_since=None, last_message_at=RATED)
+    world["row"] = _row(decision="normal", checked=("a",), content_seen_at=RATED)
+    assert session_audience.hidden_ids_under_view_as([seen], {"id": "owner"}) == set()
+    world["row"] = _row(decision="restrict", checked=("a",), content_seen_at=RATED)
+    world["reaches"] = True
+    assert session_audience.hidden_ids_under_view_as([seen], {"id": "owner"}) == set()
+    assert world["audit"] == []

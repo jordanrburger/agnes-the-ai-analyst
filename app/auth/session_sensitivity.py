@@ -282,6 +282,32 @@ def chats_shown_in_full(actor: dict, chat_ids: Iterable[str | None], *, via: str
     }
 
 
+def _seen_whole(row: Mapping[str, Any] | None, session: Any) -> bool:
+    seen = (row or {}).get("content_seen_at")
+    last = getattr(session, "last_message_at", None)
+    return seen is not None and (last is None or last <= seen)
+
+
+def chats_hidden_from(actor: dict, sessions: Iterable[Any]) -> set[str]:
+    config = _config()
+    by_id = {str(session.id): session for session in sessions if getattr(session, "id", None)}
+    if config is None or not by_id:
+        return set()
+    joined = chat_participations(actor, by_id)
+    try:
+        rows = session_classification_repo().rows_for_threads(CHAT, list(by_id))
+    except RequiresPostgresBackend:
+        rows = {}
+    hidden: set[str] = set()
+    for chat_id, session in by_id.items():
+        row = rows.get(chat_id)
+        vis = _decide(actor, CHAT, chat_id, row, None, config, None, False, chat_id in joined)
+        if vis.kind == "full" or (vis.reason == "unchecked_tail" and _seen_whole(row, session)):
+            continue
+        hidden.add(chat_id)
+    return hidden
+
+
 def reads_as_participant(actor: dict, chat_id: str) -> bool:
     config = _config()
     if config is None:
@@ -408,6 +434,7 @@ __all__ = [
     "analysis_readiness",
     "chat_analysis_readiness",
     "chat_message_view",
+    "chats_hidden_from",
     "chats_shown_in_full",
     "chat_participant",
     "chat_participations",

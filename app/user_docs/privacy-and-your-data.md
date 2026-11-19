@@ -271,7 +271,8 @@ session instead, use `agnes mark-private`.
 
 To restrict a chat you take part in, run `agnes restrict-session --chat <id>`
 (the id is in the chat's address). Everyone in the chat keeps reading it, but
-other people do not, and any of you can remove the restriction with `--release`.
+other people do not. A chat's restriction cannot be removed afterwards; only a
+super admin can change its decision.
 
 ## Who can see your conversations
 

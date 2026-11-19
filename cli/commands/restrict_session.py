@@ -23,10 +23,13 @@ def restrict_session(
     release: bool = typer.Option(False, "--release", help="Remove the restriction instead of setting it."),
     chat: str = typer.Option(None, "--chat", help="Chat id to restrict instead of a session: a chat you take part in."),
 ) -> None:
-    """Keep a session or a chat stored but readable only by its participants and a super admin; `--release` removes the restriction."""
+    """Keep a session or a chat stored but readable only by its participants and a super admin; `--release` removes a session's restriction."""
     from cli.client import api_put
 
     chat_id = (chat if isinstance(chat, str) else "").strip()
+    if chat_id and release:
+        typer.echo("Error: a chat's restriction cannot be removed; ask a super admin to change its decision.", err=True)
+        raise typer.Exit(2)
     if chat_id:
         _send(api_put, chat_id, release, "chat")
         return

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 
 from src.source_access.principal import PassthroughHuman
 from src.source_access.refusals import SourceAccessRefusal
@@ -271,20 +272,27 @@ def delegated_answer_may_return(parent_id: str, child_id: str) -> bool:
 def hidden_under_view_as(session: object, user: object) -> bool:
     if session is None:
         return False
+    if getattr(session, "private_since", None) is not None:
+        from src.source_access.principal import is_view_as
+
+        return is_view_as(user)
+    return str(getattr(session, "id", "") or "") in hidden_ids_under_view_as([session], user)
+
+
+def hidden_ids_under_view_as(sessions: Sequence[object], user: object) -> set[str]:
     from src.source_access.principal import is_view_as
 
-    if not is_view_as(user):
-        return False
-    return getattr(session, "private_since", None) is not None or _held_from_viewer(session, user)
+    listed = [session for session in sessions if session is not None and getattr(session, "id", None)]
+    if not listed or not is_view_as(user):
+        return set()
+    hidden = {str(session.id) for session in listed if getattr(session, "private_since", None) is not None}
+    rest = [session for session in listed if str(session.id) not in hidden]
+    if rest and isinstance(user, dict):
+        from app.auth.session_sensitivity import chats_hidden_from, sensitivity_on
 
-
-def _held_from_viewer(session: object, user: object) -> bool:
-    chat_id = getattr(session, "id", None)
-    if not chat_id or not isinstance(user, dict):
-        return False
-    from app.auth.session_sensitivity import sensitivity_on, visibility
-
-    return sensitivity_on() and not visibility(user, "chat", str(chat_id), via="view_as").whole
+        if sensitivity_on():
+            hidden |= chats_hidden_from(user, rest)
+    return hidden
 
 
 def repository_touched_ids(session_ids: list[str]) -> set[str]:

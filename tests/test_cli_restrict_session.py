@@ -26,6 +26,9 @@ def test_hold_session_sets_and_releases_the_hold():
         result = runner.invoke(app, ["restrict-session", "--chat", "c-1"])
         assert result.exit_code == 0
         assert put.call_args.kwargs["json"] == {"restricted": True, "source": "chat"}
+        put.reset_mock()
+        result = runner.invoke(app, ["restrict-session", "--chat", "c-1", "--release"])
+        assert result.exit_code == 2 and not put.called
 
 
 def test_hold_session_explains_a_server_without_sensitivity():

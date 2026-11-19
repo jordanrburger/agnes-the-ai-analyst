@@ -541,7 +541,7 @@ def test_a_participant_restricts_a_chat_and_a_stranger_cannot(seeded_app, monkey
     from src.session_sensitivity.policy import SensitivityConfig
 
     restricted, withdrawn = [], []
-    repo = SimpleNamespace(set_chat_restricted=lambda chat_id, value: restricted.append((chat_id, value)) or True)
+    repo = SimpleNamespace(restrict_chat=lambda chat_id: restricted.append((chat_id, True)) or True)
     monkeypatch.setattr(instance_config, "get_session_sensitivity_config", lambda: SensitivityConfig())
     monkeypatch.setattr("src.repositories.session_classification_repo", lambda: repo)
     monkeypatch.setattr(
@@ -555,6 +555,12 @@ def test_a_participant_restricts_a_chat_and_a_stranger_cannot(seeded_app, monkey
             headers=_auth(seeded_app["analyst_token"]),
         )
         assert resp.status_code == status, resp.text
+    release = seeded_app["client"].put(
+        "/api/upload/restricted-sessions/c1",
+        json={"restricted": False, "source": "chat"},
+        headers=_auth(seeded_app["analyst_token"]),
+    )
+    assert (release.status_code, release.json()["detail"]["error"]) == (409, "chat_restriction_is_add_only")
     assert (restricted, withdrawn) == ([("c1", True)], ["chat"])
 
 

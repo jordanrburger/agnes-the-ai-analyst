@@ -1551,8 +1551,9 @@ stored chunk scores on the next daily retention sweep (trail
 
 Under view-as the participant rule follows the viewing admin, never the person
 viewed, also for `GET /profile/sessions/{filename}` (a hidden session answers 404)
-and the viewed person's chats (a chat the admin may not read in full is hidden like a
-private chat).
+and the viewed person's chats: a chat the admin may not read in full (held, not rated,
+or with an unrated tail) is hidden like a private chat, decided for a whole list at
+once from the stored ratings, and a listing writes no `restricted_read` audit row.
 A search row with no session id cannot be rated, so only its owner gets a snippet.
 
 The **checked part** is the run of events from the start that the last
@@ -1637,8 +1638,11 @@ the Restrict button in the Sessions table of `/me/activity` or with
 Codex session; `--release` undoes it), and a chat they take part in with
 `agnes restrict-session --chat <id>`. Both call
 `PUT /api/upload/restricted-sessions/{session_id}` (`{"restricted": true}`, plus
-`"source": "chat"` for a chat; `false` releases it). Any participant can restrict
-or release a chat. It only adds to the decision, needs only a signed-in caller
+`"source": "chat"` for a chat; `false` releases an analyst session). A chat's
+restriction is add-only: any participant can set it, nobody but a super admin (through
+an override) changes it afterwards, and a release answers 409
+`chat_restriction_is_add_only`. A release never deletes a row that holds a super admin
+override. It only adds to the decision, needs only a signed-in caller
 because a session attributed to someone else, or a chat the caller does not take
 part in, is refused (404), answers
 404 `session_sensitivity_disabled` while the switch is off, and is audited as

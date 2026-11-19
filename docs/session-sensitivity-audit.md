@@ -115,7 +115,8 @@ Under view-as, the participant rule follows the admin who is viewing, never
 the person viewed: an admin viewing as a colleague reads the colleague's
 sessions as any other admin would, also through the colleague's own
 download links and chat pages: a chat the admin may not read in full is
-hidden from them there, like a private chat. A session whose transcript row carries no session id cannot
+hidden from them there, like a private chat. Listing those pages writes no
+`restricted_read` event; only reading content does. A session whose transcript row carries no session id cannot
 be rated, so search shows its owner a snippet and nobody else.
 
 Other admins see that a session exists, its decision label (`pending`,
@@ -223,8 +224,9 @@ still be shown, but it can no longer be re-derived.
 A super admin (super admin mode on) can set or clear a decision for one
 session or chat. A person can restrict one of their own analyst sessions, and
 any participant can restrict a chat they take part in (`agnes restrict-session
---chat`); a restriction only adds to the decision, and any participant can
-remove a chat's restriction again. Both withdraw memory signals and proposal
+--chat`); a restriction only adds to the decision. A chat's restriction cannot
+be removed by a participant: only a super admin's override changes it
+afterwards, and no release deletes a row that holds an override. Both withdraw memory signals and proposal
 evidence when the result is `restrict` or `erase`.
 
 ## Backfill
@@ -243,7 +245,7 @@ so a backfill can rate fewer sessions than the estimate says.
 |---|---|
 | `session_analysis.restricted_read` | A super admin reads the content of another person's `restrict`, `erase` or error-marked session, including the prompt and summary of agent runs listed from such a chat (one event per chat shown) |
 | `session_analysis.sensitivity_override` | A super admin sets or clears a decision |
-| `session.restricted_by_owner` | A person restricts or releases their own session or a chat they take part in |
+| `session.restricted_by_owner` | A person restricts or releases their own session, or restricts a chat they take part in |
 | `session_analysis.sensitivity_rating.list_view` | A super admin lists every rating with scores |
 | `session_analysis.sensitivity_backfill` | A super admin queues a backfill |
 | `sensitivity.provider_key.read`, `sensitivity.provider_key.update` | An admin checks, or a super admin sets or removes, the HTTP provider's token (never its value) |

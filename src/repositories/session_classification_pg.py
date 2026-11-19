@@ -815,45 +815,38 @@ class SessionClassificationPgRepository:
             ).mappings()
             return int(total), [dict(row) for row in rows]
 
-    def set_chat_restricted(self, chat_id: str, restricted: bool) -> bool:
+    def restrict_chat(self, chat_id: str) -> bool:
         with self._engine.begin() as conn:
-            row = conn.execute(
-                sa.select(_TABLE.c.thresholds_version).where(
-                    _TABLE.c.source == CHAT_SOURCE, _TABLE.c.thread_id == chat_id
-                )
-            ).first()
-            if row is None:
-                owner = conn.execute(
-                    sa.text(
-                        "select " + _CHAT_OWNER + " from chat_sessions cs "
-                        "where cs.id = :id and cs.channel_thread_id is null"
-                    ),
-                    {"id": chat_id},
-                ).scalar()
-                if owner is None or not restricted:
-                    return False
-                conn.execute(
-                    pg_insert(_TABLE).values(
-                        source=CHAT_SOURCE,
-                        thread_id=chat_id,
-                        user_id=str(owner),
-                        decision="restrict",
-                        thresholds_version=0,
-                        owner_restricted=True,
-                    )
-                )
-                return True
             where = (_TABLE.c.source == CHAT_SOURCE, _TABLE.c.thread_id == chat_id)
-            if not restricted and row.thresholds_version == 0:
-                conn.execute(sa.delete(_TABLE).where(*where))
+            if conn.execute(sa.select(_TABLE.c.thread_id).where(*where)).first() is not None:
+                conn.execute(sa.update(_TABLE).where(*where).values(owner_restricted=True))
                 return True
-            conn.execute(sa.update(_TABLE).where(*where).values(owner_restricted=restricted))
+            owner = conn.execute(
+                sa.text(
+                    "select "
+                    + _CHAT_OWNER
+                    + " from chat_sessions cs where cs.id = :id and cs.channel_thread_id is null"
+                ),
+                {"id": chat_id},
+            ).scalar()
+            if owner is None:
+                return False
+            conn.execute(
+                pg_insert(_TABLE).values(
+                    source=CHAT_SOURCE,
+                    thread_id=chat_id,
+                    user_id=str(owner),
+                    decision="restrict",
+                    thresholds_version=0,
+                    owner_restricted=True,
+                )
+            )
         return True
 
     def set_owner_restricted(self, source: str, thread_id: str, user_id: str, restricted: bool) -> bool:
         with self._engine.begin() as conn:
             row = conn.execute(
-                sa.select(_TABLE.c.user_id, _TABLE.c.thresholds_version).where(
+                sa.select(_TABLE.c.user_id, _TABLE.c.thresholds_version, _TABLE.c.override_decision).where(
                     _TABLE.c.source == source, _TABLE.c.thread_id == thread_id
                 )
             ).first()
@@ -877,7 +870,7 @@ class SessionClassificationPgRepository:
                 return True
             if row.user_id != user_id:
                 return False
-            if not restricted and row.thresholds_version == 0:
+            if not restricted and row.thresholds_version == 0 and row.override_decision is None:
                 conn.execute(sa.delete(_TABLE).where(_TABLE.c.source == source, _TABLE.c.thread_id == thread_id))
                 return True
             conn.execute(
