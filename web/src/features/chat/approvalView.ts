@@ -182,7 +182,7 @@ const RUNS_THE_REST: ReadonlySet<string> = new Set(['-exec', '-execdir', '-ok', 
 
 const ASSIGNMENT = /^[A-Za-z_]\w*=/
 
-const SEPARATOR = /[;&|()\n]/
+const SEPARATOR = /[;&|\n]/
 
 const MAX_NESTING = 3
 
@@ -191,6 +191,7 @@ const simpleCommands = (script: string): string[][] => {
   let words: string[] = []
   let word: string | null = null
   let quote: string | null = null
+  const enclosing: { closer: string; quote: string | null }[] = []
   const endWord = () => {
     if (word !== null) words.push(word)
     word = null
@@ -206,8 +207,12 @@ const simpleCommands = (script: string): string[][] => {
     if (quote === "'") {
       if (char === "'") quote = null
       else word = (word ?? '') + char
+    } else if (char === '`' && enclosing.at(-1)?.closer === '`') {
+      endCommand()
+      quote = enclosing.pop()?.quote ?? null
     } else if (char === '`' || (char === '$' && next === '(')) {
       endCommand()
+      enclosing.push({ closer: char === '`' ? '`' : ')', quote })
       quote = null
       if (char === '$') at += 1
     } else if (char === '\\' && next) {
@@ -222,6 +227,12 @@ const simpleCommands = (script: string): string[][] => {
     } else if (char === '#' && word === null) {
       const lineEnd = script.indexOf('\n', at)
       at = lineEnd === -1 ? script.length : lineEnd - 1
+    } else if (char === '(') {
+      endCommand()
+      enclosing.push({ closer: ')', quote: null })
+    } else if (char === ')') {
+      endCommand()
+      if (enclosing.at(-1)?.closer === ')') quote = enclosing.pop()?.quote ?? null
     } else if (SEPARATOR.test(char)) endCommand()
     else if (char === ' ' || char === '\t' || char === '\r') endWord()
     else word = (word ?? '') + char
@@ -253,6 +264,11 @@ const programAt = (words: readonly string[]) => {
   return at
 }
 
+const shellScript = (words: readonly string[]) => {
+  const flag = words.findIndex((word) => /^-[A-Za-z]*c[A-Za-z]*$/.test(word))
+  return flag === -1 ? undefined : words.slice(flag + 1).find((word) => !word.startsWith('-'))
+}
+
 const scriptDeletes = (script: string, nesting: number): boolean =>
   simpleCommands(script).some((words) => commandDeletes(words, nesting))
 
@@ -262,11 +278,9 @@ const commandDeletes = (words: readonly string[], nesting: number): boolean => {
   const rest = words.slice(at + 1)
   if (DELETERS.has(name)) return true
   if (name === 'find' && rest.includes('-delete')) return true
-  if (nesting < MAX_NESTING) {
-    if (name === 'eval') return scriptDeletes(rest.join(' '), nesting + 1)
-    const script = SHELLS.has(name) ? rest[rest.findIndex((word) => /^-\w*c$/.test(word)) + 1] : ''
-    if (script && scriptDeletes(script, nesting + 1)) return true
-  }
+  const script = name === 'eval' ? rest.join(' ') : SHELLS.has(name) ? shellScript(rest) : undefined
+  if (script !== undefined && (nesting >= MAX_NESTING || scriptDeletes(script, nesting + 1)))
+    return true
   const runs = rest.findIndex((word) => RUNS_THE_REST.has(word))
   if (runs === -1) return false
   return commandDeletes(rest.slice(rest[runs] === 'xargs' ? runs : runs + 1), nesting)

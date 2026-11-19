@@ -298,6 +298,10 @@ describe('approvalView in plain words', () => {
     ['inside a shell string', 'bash -lc "cd /data && rm -rf exports"'],
     ['inside eval', 'eval "rm -rf /data/exports"'],
     ['inside a quoted substitution', 'echo "cleaned $(rm -rf /data/exports)"'],
+    ['after a quoted substitution', 'echo "it is $(date)"; rm -rf /data/exports'],
+    ['after quoted backticks', 'echo "it is `date`"; rm -rf /data/exports'],
+    ['inside a shell string with grouped flags', 'bash -ce "rm -rf /data/exports"'],
+    ['nested deeper than the card reads', 'eval eval eval eval rm -rf /data/exports'],
   ])('calls a delete a delete %s, whatever the agent says it is', (_, command) => {
     expect(bash(command, 'Print a greeting')).toMatchObject({
       question: 'Delete files?',
@@ -312,6 +316,8 @@ describe('approvalView in plain words', () => {
     ['a quoted sentence', 'echo "then; rm it by hand"'],
     ['a comment', 'ls /data # rm -rf /data later'],
     ['a file named like a delete', 'cat docs/rm notes.md'],
+    ['a quoted mention after a substitution', 'echo "$(date): do not rm -rf /data" && ls'],
+    ['a shell string that lists files', 'bash -lc "ls /data"'],
   ])('does not call %s a delete', (_, command) => {
     expect(bash(command).danger).toBe(false)
   })
