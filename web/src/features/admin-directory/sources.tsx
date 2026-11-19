@@ -1,3 +1,4 @@
+import { Badge } from '@keboola/design'
 import { AppLink, ResourceName, StatusMark, Timestamp, type Column } from '../../patterns'
 import { pluralize } from '../../patterns/pluralize'
 import type { DirectorySource } from './api'
@@ -17,6 +18,8 @@ export interface SourceRow {
   removable?: boolean
   people?: number
   renamedFrom?: string
+  stale?: boolean
+  history?: boolean
 }
 
 function adminRow(source: DirectorySource): Omit<SourceRow, 'precedence'> {
@@ -40,6 +43,8 @@ function importRow(source: DirectorySource): Omit<SourceRow, 'precedence'> {
     removable: true,
     people: source.row_count,
     renamedFrom: source.renamed_from ?? undefined,
+    stale: source.stale,
+    history: true,
   }
 }
 
@@ -133,6 +138,14 @@ function Updated({ row }: { row: SourceRow }) {
   return (
     <>
       {row.updated ? <Timestamp value={row.updated} /> : row.never ? "Hasn't run yet" : null}
+      {row.stale && (
+        <>
+          {' · '}
+          <Badge variant="pill" color="amber-inverse">
+            Stale
+          </Badge>
+        </>
+      )}
       {row.problem && (
         <>
           {' · '}

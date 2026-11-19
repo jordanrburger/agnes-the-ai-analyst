@@ -1092,7 +1092,7 @@ flowchart LR
       end
     end
   end
-  e_apiDirectory -->|"org_sources, directory_source_rows, directory_admin_edits and…"| e_appState
+  e_apiDirectory -->|"org_sources, directory_source_rows, directory_imports, directory_admin_edits…"| e_appState
   e_apiDirectory -->|"The directory switch [in-process]"| e_apiConfig
   e_apiDirectory -->|"While the people switch is on, enriches a person with their Job Description…"| e_apiPeople
   e_apiPeople -->|"Where people sit, their managers and Units, and whether a Unit path exists; an…"| e_apiDirectory

@@ -12,6 +12,7 @@ const source = (patch: Partial<DirectorySource>): DirectorySource => ({
   unmatched_count: 0,
   kind: 'import',
   version: 1,
+  stale: false,
   ...patch,
 })
 
@@ -27,5 +28,18 @@ describe('directorySourceRows', () => {
     const renamed = rows.find((row) => row.key === 'import-admin')
     expect(renamed).toMatchObject({ removable: true, people: 4, renamedFrom: 'admin' })
     expect(rows.find((row) => row.key === 'admin')?.removable).toBeUndefined()
+  })
+
+  it('orders imports by rank and carries the stale flag and the history entry', () => {
+    const rows = directorySourceRows(
+      [
+        source({ source: 'lms', rank: 2, stale: true }),
+        source({ source: 'hr', rank: 1, imported_at: '2026-11-01T10:00:00Z' }),
+      ],
+      null,
+    )
+    const imports = rows.filter((row) => row.history)
+    expect(imports.map((row) => row.key)).toEqual(['hr', 'lms'])
+    expect(imports.map((row) => row.stale)).toEqual([false, true])
   })
 })

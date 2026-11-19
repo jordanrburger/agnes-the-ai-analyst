@@ -1,18 +1,19 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.api.directory import require_directory
 from app.auth.access import require_admin
 from app.cursor import decode_key_cursor, encode_key_cursor, raise_invalid_cursor
 from src.audit_helpers import log_safe
 from src.directory.derive import HIDDEN_FIELD
+from src.directory.import_parse import ImportParseError, validate_columns
 from src.people.corrections import is_email_address
-from src.repositories import directory_repo, users_repo
+from src.repositories import directory_imports_repo, directory_repo, users_repo
 from src.repositories.directory_pg import reserved_source_error
 from src.user_identity import normalize_email
 
@@ -26,9 +27,11 @@ _ROW_FIELDS = ("unit", "unit_path", "manager_email", "title", "name")
 
 
 class DirectoryRowIn(BaseModel):
-    """One person as a source has them. `unit_path` lists the units from the top of the company down to the person's own unit; `unit` alone names just that unit. A key you leave out of a row means the source says nothing about that field; a key sent as `null` or empty means the source says the field is empty."""
+    """One person as a source has them. `unit_path` lists the units from the top of the company down to the person's own unit; `unit` alone names just that unit. A key you leave out of a row means the source says nothing about that field; a key sent as `null` or empty means the source says the field is empty. Other keys, such as `department` or a header you map with `columns`, are kept and read by the same column mapping as a CSV file."""
 
-    email: str = Field(min_length=1, max_length=320)
+    model_config = ConfigDict(extra="allow")
+
+    email: str | None = Field(default=None, min_length=1, max_length=320)
     unit: str | None = Field(default=None, max_length=200)
     unit_path: list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]] | None = (
         Field(default=None, max_length=16)
@@ -43,13 +46,37 @@ class DirectoryRowIn(BaseModel):
 
 
 class DirectoryImport(BaseModel):
-    """Every person one source knows. It replaces what an earlier import from the same source stored."""
+    """Every person one source knows. In the default mode `replace` it replaces what an earlier import from the same source stored."""
 
-    generated_at: datetime = Field(description="When the source produced the rows.")
-    rows: list[DirectoryRowIn] = Field(max_length=_MAX_ROWS)
+    generated_at: datetime | None = Field(
+        default=None,
+        description="When the source produced the rows, read as UTC when it has no offset; the time of the request when left out.",
+    )
+    rows: list[DirectoryRowIn] | None = Field(
+        default=None, max_length=_MAX_ROWS, description="The rows. Send `rows` or `csv`, not both."
+    )
+    csv: str | None = Field(
+        default=None, description="The text of a CSV file with a header row, read on the server like `rows`."
+    )
+    columns: dict[str, str | None] | None = Field(
+        default=None,
+        description="Map from a CSV header to a field, or to `null` to leave the column out; the source's saved map when left out.",
+    )
+    unit_path_separator: str | None = Field(
+        default=None, max_length=8, description="Splits a `unit_path` cell of the CSV into levels; `/` when left out."
+    )
     dry_run: bool = Field(
         default=False,
-        description="Validate the import exactly as a real one would, write nothing and answer who would be added and removed.",
+        description="Plan the import exactly as a real one would, write nothing and answer who would be added and removed.",
+    )
+    mode: Literal["replace", "upsert", "delete"] = Field(
+        default="replace",
+        description="`replace`: the rows are everyone the source holds. `upsert`: add or update these people, keep the rest. `delete`: remove the people these rows name from this source only.",
+    )
+    accept: list[str] = Field(
+        default_factory=list,
+        max_length=8,
+        description="Guard codes to accept, for example `mass_removal`; a guard that trips and is not listed refuses the import.",
     )
 
 
@@ -70,9 +97,39 @@ class DirectorySource(BaseModel):
         default=None, description="Position in the source order, 1 first; only imported sources have one."
     )
     version: int = Field(default=0, description="How many times the source was imported.")
+    columns: dict[str, str | None] | None = Field(
+        default=None,
+        description="The saved map from a file header to a field (`null`: left out), used when an upload names none.",
+    )
+    stale_after_hours: int | None = Field(
+        default=None, description="Hours after the last import when the source counts as stale; `null` means never."
+    )
+    stale: bool = Field(
+        default=False, description="Whether the source was last imported longer ago than `stale_after_hours`."
+    )
+    mass_removal_threshold: int | None = Field(
+        default=None,
+        description="Percent of the source's people an import may remove before the `mass_removal` guard trips; `null` means 20.",
+    )
+
+
+class ImportGuard(BaseModel):
+    code: str
+    message: str
+    accept: str = Field(description="The value to pass in `accept` to import anyway.")
+    detail: dict[str, Any] = Field(default_factory=dict)
+
+
+class ImportNotice(BaseModel):
+    code: str
+    message: str
+    detail: dict[str, Any] = Field(default_factory=dict)
 
 
 class DirectoryImportResult(DirectorySource):
+    plan_id: str = Field(description="The import plan this import applied; see `GET /sources/{source}/imports/{id}`.")
+    no_change: bool = Field(default=False, description="True when the import changed nothing and wrote nothing.")
+    notices: list[ImportNotice] = Field(default_factory=list)
     unmatched_emails: list[str]
     added_count: int = Field(description="People the source did not hold before and holds now.")
     kept_count: int = Field(description="People the source held before and still holds.")
@@ -82,9 +139,22 @@ class DirectoryImportResult(DirectorySource):
     dry_run: Literal[False] = False
 
 
+class DirectoryJobImportResult(DirectorySource):
+    plan_id: str
+    no_change: bool = False
+    added_count: int
+    kept_count: int
+    removed_count: int
+
+
 class DirectoryImportDryRun(BaseModel):
     source: str
     dry_run: Literal[True] = True
+    plan_id: str = Field(
+        description="The plan this dry run made; apply it with `POST /sources/{source}/imports/{id}/apply`."
+    )
+    guards: list[ImportGuard] = Field(default_factory=list, description="Guards that would refuse the import.")
+    notices: list[ImportNotice] = Field(default_factory=list)
     would_add: int = Field(description="People the source does not hold today and the import names.")
     would_remove: int = Field(description="People the source holds today and the import leaves out.")
     would_keep: int = Field(description="People the source holds today and the import names again.")
@@ -97,13 +167,26 @@ class DirectoryImportDryRun(BaseModel):
 
 class DirectorySourceRemoved(BaseModel):
     source: str
+    plan_id: str = Field(
+        description="The removal plan, applied at once; revert it with `POST /sources/{source}/imports/{id}/revert`."
+    )
     removed_count: int
     removed_emails: list[str] = Field(description="Sorted, at most 200.")
     removed_truncated: bool
 
 
+class RemovedDirectorySource(BaseModel):
+    source: str
+    plan_id: str = Field(description="The import that removed the source; revert it to bring the source back.")
+    removed_at: datetime | None = None
+
+
 class DirectorySources(BaseModel):
     sources: list[DirectorySource]
+    removed: list[RemovedDirectorySource] = Field(
+        default_factory=list,
+        description="Sources that were removed and whose removal can still be reverted from their history.",
+    )
 
 
 def _clean(value: str | None) -> str | None:
@@ -185,177 +268,26 @@ class DirectoryDifferences(BaseModel):
     next_cursor: str | None = None
 
 
-class DirectorySourceRank(BaseModel):
-    rank: int = Field(ge=1, description="The new 1-based position among the imported sources.")
+class DirectorySourcePatch(BaseModel):
+    """Settings of one imported source. Only the fields present in the body are changed; a present `null` clears `columns`, `stale_after_hours` or `mass_removal_threshold`."""
 
-
-def _normalized_rows(rows: list[DirectoryRowIn]) -> list[dict]:
-    last_by_email: dict[str, DirectoryRowIn] = {}
-    for row in rows:
-        email = normalize_email(row.email)
-        if email:
-            last_by_email[email] = row
-    normalized: list[dict] = []
-    inconsistent: list[str] = []
-    for email, row in last_by_email.items():
-        path = [p for p in (row.unit_path or []) if p]
-        unit = _clean(row.unit) or (path[-1] if path else None)
-        if path and unit != path[-1]:
-            inconsistent.append(email)
-            continue
-        spoken = row.model_fields_set
-        normalized.append(
-            {
-                "present_fields": sorted({"unit" if f == "unit_path" else f for f in _ROW_FIELDS if f in spoken}),
-                "email": email,
-                "unit": unit,
-                "unit_path": path or None,
-                "manager_email": _clean(normalize_email(row.manager_email)),
-                "title": _clean(row.title),
-                "name": _clean(row.name),
-            }
-        )
-    if inconsistent:
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "error": "directory_rows_inconsistent",
-                "message": "For some rows `unit` is not the last level of `unit_path`; fix those rows and import again.",
-                "emails": sorted(inconsistent)[:50],
-            },
-        )
-    return normalized
+    rank: int | None = Field(default=None, ge=1, description="The new 1-based position among the imported sources.")
+    columns: dict[str, str | None] | None = Field(
+        default=None,
+        description="Map from a file header (any case) to `email`, `unit`, `unit_path`, `manager_email`, `title` or `name`, or `null` to leave the column out.",
+    )
+    stale_after_hours: int | None = Field(default=None, ge=1, le=2160)
+    mass_removal_threshold: int | None = Field(
+        default=None,
+        ge=1,
+        le=100,
+        description="Percent of the source's people an import may remove before it is refused.",
+    )
 
 
 def _capped(emails: list[str]) -> tuple[list[str], bool]:
     ordered = sorted(emails)
     return ordered[:_MAX_LISTED_EMAILS], len(ordered) > _MAX_LISTED_EMAILS
-
-
-@router.put("/sources/{source}", response_model=DirectoryImportResult | DirectoryImportDryRun)
-def replace_directory_source(
-    body: DirectoryImport,
-    source: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)] = Path(
-        description="Name of the directory the rows come from, such as `hr` or `workspace`."
-    ),
-    user: dict = Depends(require_admin),
-    _gate: None = Depends(require_directory),
-) -> DirectoryImportResult | DirectoryImportDryRun:
-    """Replace what `source` knows about people with `rows`: each person's unit, the path of units above it (whose last entry must be the unit itself, else `422 directory_rows_inconsistent` names the rows), their manager's email, their title and their name. Every row is stored, keyed by email, whether or not that person has an account yet; `unmatched_emails` lists the ones without an account today, so you can tell how much of the import is visible. The answer also says how many were added (`added_count`), kept (`kept_count`) and who left: `removed_count` and `removed_emails` (sorted, at most 200, `removed_truncated` when cut) name the people the source held before and the import no longer lists. An import that names nobody with an email is refused with `409 directory_import_empty`, because it would remove everyone the source holds; remove a source on purpose with `DELETE /api/admin/directory/sources/{source}`. With `dry_run: true` the import is validated exactly the same way and nothing is written; the answer is `would_add`, `would_remove`, `would_keep`, `unmatched_count` and the sorted emails (`would_add_emails`, `would_remove_emails`, at most 200 each, with `would_add_truncated` and `would_remove_truncated`). Each field of a person is decided on its own: an admin edit wins, then the first source in source order (`GET /api/admin/directory/sources`, reorder with `PATCH /api/admin/directory/sources/{source}`) that speaks for the field, then directory sync fills what is still empty. A source speaks for the fields whose key its rows carry, even when a row sends `null` for it (an empty value in a present column clears the field); a key left out of the rows says nothing, so a file with only `title` changes only titles. A new source goes last in the source order, and an import never removes or overwrites another source's data or an admin edit; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`). Which unit the Activity center groups people by is decided by the `instance.activity_leaderboard_teams` setting, not by whether an import exists. While the directory is switched off on the instance it answers `409 directory_disabled`."""
-    rows = _normalized_rows(body.rows)
-    reserved = reserved_source_error(source)
-    if reserved:
-        raise HTTPException(
-            status_code=422,
-            detail={"error": "directory_source_reserved", "message": reserved},
-        )
-    if not rows:
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "error": "directory_import_empty",
-                "message": (
-                    f"No row names a person with an email, so importing would remove everyone {source!r} holds. "
-                    f"To remove the source on purpose, use: agnes admin directory remove-source {source}"
-                ),
-            },
-        )
-    accounts = _account_emails()
-    unmatched = sorted(r["email"] for r in rows if r["email"] not in accounts)
-    if body.dry_run:
-        incoming = {r["email"] for r in rows}
-        held = set(directory_repo().source_emails(source))
-        added, added_truncated = _capped(list(incoming - held))
-        removed, removed_truncated = _capped(list(held - incoming))
-        result = DirectoryImportDryRun(
-            source=source,
-            would_add=len(incoming - held),
-            would_remove=len(held - incoming),
-            would_keep=len(incoming & held),
-            unmatched_count=len(unmatched),
-            would_add_emails=added,
-            would_add_truncated=added_truncated,
-            would_remove_emails=removed,
-            would_remove_truncated=removed_truncated,
-        )
-        log_safe(
-            user_id=user.get("id"),
-            action="directory.import_dry_run",
-            resource=RESOURCE,
-            params={
-                "source": source,
-                "would_add": result.would_add,
-                "would_remove": result.would_remove,
-                "would_keep": result.would_keep,
-                "unmatched_count": result.unmatched_count,
-            },
-        )
-        return result
-    header = directory_repo().replace_source(
-        source=source,
-        generated_at=body.generated_at,
-        rows=rows,
-        imported_by=user.get("id"),
-    )
-    removed_all = header.pop("removed_emails")
-    removed, removed_truncated = _capped(removed_all)
-    log_safe(
-        user_id=user.get("id"),
-        action="directory.import",
-        resource=RESOURCE,
-        params={
-            "source": source,
-            "row_count": header["row_count"],
-            "matched_count": header["matched_count"],
-            "unmatched_count": header["unmatched_count"],
-            "added_count": header["added_count"],
-            "kept_count": header["kept_count"],
-            "removed_count": len(removed_all),
-        },
-    )
-    return DirectoryImportResult(
-        **header,
-        unmatched_emails=unmatched,
-        removed_count=len(removed_all),
-        removed_emails=removed,
-        removed_truncated=removed_truncated,
-    )
-
-
-@router.delete("/sources/{source}", response_model=DirectorySourceRemoved)
-def remove_directory_source(
-    source: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)] = Path(
-        description="Name of the imported source to remove."
-    ),
-    user: dict = Depends(require_admin),
-    _gate: None = Depends(require_directory),
-) -> DirectorySourceRemoved:
-    """Remove an imported source and the people it holds, with the same effect as an import that no longer lists any of them: each person leaves the directory unless another source, directory sync or an admin edit still holds them, and the fields the other sources speak for stay. Admin edits are never removed. The remaining sources close up the source order. Answers `removed_count` and `removed_emails` (sorted, at most 200, `removed_truncated` when cut). `404 directory_source_not_found` for a source that does not exist or is not an import; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`). While the directory is switched off on the instance it answers `409 directory_disabled`."""
-    reserved = reserved_source_error(source)
-    if reserved:
-        raise HTTPException(
-            status_code=422,
-            detail={"error": "directory_source_reserved", "message": reserved},
-        )
-    removed = directory_repo().remove_source(source)
-    if removed is None:
-        raise HTTPException(
-            status_code=404,
-            detail={"error": "directory_source_not_found", "message": f"No imported source named {source!r}."},
-        )
-    emails, truncated = _capped(removed["removed_emails"])
-    log_safe(
-        user_id=user.get("id"),
-        action="directory.source_remove",
-        resource=RESOURCE,
-        params={"source": source, "removed_count": len(removed["removed_emails"])},
-    )
-    return DirectorySourceRemoved(
-        source=source,
-        removed_count=len(removed["removed_emails"]),
-        removed_emails=emails,
-        removed_truncated=truncated,
-    )
 
 
 @router.get("/sources", response_model=DirectorySources)
@@ -364,9 +296,23 @@ def list_directory_sources(
     _gate: None = Depends(require_directory),
 ) -> DirectorySources:
     """The sources the directory was imported from, one row each, imported sources first in source order (`rank` 1 wins a field first): when the source produced its rows, when they were imported, how many people it holds now and how many of them have an account today (counted at read time, so a person who signed in after the import counts as visible). `admin` counts the people with an admin edit. While the directory is switched off on the instance it answers `409 directory_disabled`."""
-    sources = [DirectorySource(**row) for row in directory_repo().sources_with_counts()]
+    sources = current_sources()
     log_safe(user_id=user.get("id"), action="directory.sources_read", resource=RESOURCE)
-    return DirectorySources(sources=sources)
+    removed = [RemovedDirectorySource(**r) for r in directory_imports_repo().removed_sources()]
+    return DirectorySources(sources=sources, removed=removed)
+
+
+def _stale(row: dict[str, Any]) -> bool:
+    hours = row.get("stale_after_hours")
+    imported_at = row.get("imported_at")
+    if not hours or row.get("kind") != "import" or not isinstance(imported_at, datetime):
+        return False
+    stamp = imported_at if imported_at.tzinfo else imported_at.replace(tzinfo=timezone.utc)
+    return datetime.now(timezone.utc) - stamp > timedelta(hours=hours)
+
+
+def current_sources() -> list[DirectorySource]:
+    return [DirectorySource(**{**row, "stale": _stale(row)}) for row in directory_repo().sources_with_counts()]
 
 
 def _person_not_found() -> HTTPException:
@@ -506,29 +452,59 @@ def list_directory_differences(
 
 @router.patch("/sources/{source}", response_model=DirectorySources)
 def rank_directory_source(
-    body: DirectorySourceRank,
+    body: DirectorySourcePatch,
     source: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)] = Path(
-        description="Name of the imported source to move."
+        description="Name of the imported source to change."
     ),
     user: dict = Depends(require_admin),
     _gate: None = Depends(require_directory),
 ) -> DirectorySources:
-    """Move an imported source to a position in the source order (1 is first): the source in front wins a field before the ones behind it. Per field, an admin edit wins; otherwise the first source in source order that speaks for the field (a column present in its rows, even when a cell is empty) wins; otherwise directory sync fills what is still empty. The other sources close up around it; a position past the last one means last. `404 directory_source_not_found` for a source that does not exist or is not an import; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`). Answers the sources in their new order. While the directory is switched off on the instance it answers `409 directory_disabled`."""
+    """Change one imported source. `rank` moves it to a position in the source order (1 is first): the source in front wins a field before the ones behind it, and the other sources close up around it; a position past the last one means last. Per field, an admin edit wins; otherwise the first source in source order that speaks for the field (a column present in its rows, even when a cell is empty) wins; otherwise directory sync fills what is still empty. `columns` saves the map from a file header to a field that uploads without their own map use. `stale_after_hours` (1 to 2160) sets when the source shows as stale in the list, and `mass_removal_threshold` (1 to 100) the percent of the source's people an import may remove before the `mass_removal` guard refuses it (20 when unset). Only the fields present in the body change; a present `null` clears `columns`, `stale_after_hours` or `mass_removal_threshold`. `404 directory_source_not_found` for a source that does not exist or is not an import; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`); `422 import_columns_invalid`, `422 directory_source_nothing_to_set`. A change of settings is audited as `directory.source_settings` with the changed fields, a move as `directory.source_rank`; a request that does both writes both rows. Answers the sources in their new order. While the directory is switched off on the instance it answers `409 directory_disabled`."""
     reserved = reserved_source_error(source)
     if reserved:
         raise HTTPException(
             status_code=422,
             detail={"error": "directory_source_reserved", "message": reserved},
         )
-    if not directory_repo().set_source_rank(source, body.rank):
-        raise HTTPException(
-            status_code=404,
-            detail={"error": "directory_source_not_found", "message": f"No imported source named {source!r}."},
+    spoken = body.model_fields_set & {"rank", "columns", "stale_after_hours", "mass_removal_threshold"}
+    if not spoken or (spoken == {"rank"} and body.rank is None):
+        raise _invalid(
+            "directory_source_nothing_to_set",
+            "Send at least one of rank, columns, stale_after_hours or mass_removal_threshold.",
         )
-    log_safe(
-        user_id=user.get("id"),
-        action="directory.source_rank",
-        resource=RESOURCE,
-        params={"source": source, "rank": body.rank},
+    settings: dict[str, Any] = {}
+    if "columns" in spoken:
+        try:
+            settings["columns"] = validate_columns(body.columns) if body.columns is not None else None
+        except ImportParseError as exc:
+            raise _invalid(exc.code, exc.message) from exc
+    for name in ("stale_after_hours", "mass_removal_threshold"):
+        if name in spoken:
+            settings[name] = getattr(body, name)
+    repo = directory_repo()
+    if settings and not repo.set_source_settings(source, settings):
+        raise _source_not_found(source)
+    if body.rank is not None and not repo.set_source_rank(source, body.rank):
+        raise _source_not_found(source)
+    if settings:
+        log_safe(
+            user_id=user.get("id"),
+            action="directory.source_settings",
+            resource=RESOURCE,
+            params={"source": source, "fields": sorted(settings)},
+        )
+    if body.rank is not None:
+        log_safe(
+            user_id=user.get("id"),
+            action="directory.source_rank",
+            resource=RESOURCE,
+            params={"source": source, "rank": body.rank},
+        )
+    return DirectorySources(sources=current_sources())
+
+
+def _source_not_found(source: str) -> HTTPException:
+    return HTTPException(
+        status_code=404,
+        detail={"error": "directory_source_not_found", "message": f"No imported source named {source!r}."},
     )
-    return DirectorySources(sources=[DirectorySource(**row) for row in directory_repo().sources_with_counts()])
