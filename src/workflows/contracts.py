@@ -155,6 +155,42 @@ _QUERY_RESULT = {
     "required": ["columns", "rows", "row_count", "truncated", "sources"],
 }
 
+_TOOL_RESULT = {
+    "type": "object",
+    "properties": {
+        "data": {},
+        "text": {"type": "string"},
+    },
+}
+
+TOOL_READ = "tool.read"
+TOOL_WRITE = "tool.write"
+GENERIC_TOOLS = frozenset({TOOL_READ, TOOL_WRITE})
+
+
+_RECIPIENTS_RESULT = {
+    "type": "object",
+    "properties": {
+        "recipients": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "key": {"type": "string"},
+                    "email": {"type": ["string", "null"]},
+                    "phone": {"type": ["string", "null"]},
+                    "name": {"type": ["string", "null"]},
+                },
+                "required": ["key"],
+            },
+        },
+        "count": {"type": "integer"},
+        "skipped": {"type": "array", "items": {"type": "object"}},
+        "sources": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["recipients", "count", "skipped", "sources"],
+}
+
 _SEARCH_RESULT = {
     "type": "object",
     "properties": {
@@ -330,7 +366,58 @@ _CONTRACTS: tuple[ActionContract, ...] = (
         inputs=(InputField("sql"),),
         output_schema=_QUERY_RESULT,
         source_label="agnes_table",
-        switch="workflow_data_reads",
+    ),
+    ActionContract(
+        name=TOOL_READ,
+        title="Connected tool: read with a tool the author picks",
+        provider="connection",
+        effect="read",
+        credential_source="owner_connection",
+        retry="safe",
+        destinations=(DestinationField("connection", ("connection",), allow_literal=False),),
+        inputs=(
+            InputField("connection", destination=True),
+            InputField("tool"),
+            InputField("arguments", required=False, schema="object"),
+        ),
+        output_schema=_TOOL_RESULT,
+        source_label="connection",
+    ),
+    ActionContract(
+        name=TOOL_WRITE,
+        title="Connected tool: change something with a tool the author picks",
+        provider="connection",
+        effect="write",
+        credential_source="owner_connection",
+        retry="once",
+        destinations=(DestinationField("connection", ("connection",), allow_literal=False),),
+        inputs=(
+            InputField("connection", destination=True),
+            InputField("tool"),
+            InputField("arguments", required=False, schema="object"),
+        ),
+        output_schema=_TOOL_RESULT,
+        audience_kind="connection",
+    ),
+    ActionContract(
+        name="agnes.recipients",
+        title="Agnes data: a list of people to contact",
+        provider="agnes",
+        effect="read",
+        credential_source="owner_service",
+        retry="safe",
+        destinations=(),
+        inputs=(
+            InputField("sql"),
+            InputField("key"),
+            InputField("email", required=False),
+            InputField("phone", required=False),
+            InputField("name", required=False),
+            InputField("max", schema="integer"),
+        ),
+        output_schema=_RECIPIENTS_RESULT,
+        source_label="agnes_table",
+        requires_person_approval=True,
     ),
     ActionContract(
         name="agnes.search_collection",
@@ -347,7 +434,6 @@ _CONTRACTS: tuple[ActionContract, ...] = (
         ),
         output_schema=_SEARCH_RESULT,
         source_label="collection",
-        switch="workflow_data_reads",
     ),
     ActionContract(
         name="web.fetch",
@@ -363,7 +449,6 @@ _CONTRACTS: tuple[ActionContract, ...] = (
         ),
         output_schema=_WEB_PAGES,
         source_label="web",
-        switch="workflow_web_reads",
         policy_revision=web_sources.POLICY_REVISION,
     ),
     ActionContract(
@@ -419,7 +504,7 @@ _PHONE_QUOTE = {
     "required": ["speaker", "text", "chunk_id", "label"],
 }
 
-PHONE_SWITCH = "workflow_phone_calls"
+PHONE_SWITCH = "voice_calls"
 PHONE_OUTCOMES = ("answered", "no_answer", "busy", "voicemail", "wrong_person", "declined", "failed", "unknown")
 
 _PHONE_RESULT = {
@@ -455,7 +540,6 @@ _APP_JOB_RESULT = {
     "required": ["job_run_id", "status"],
 }
 
-EMAIL_SWITCH = "workflow_email_send"
 EMAIL_SENDER_BINDING = "sender_person"
 
 _SWITCHED_CONTRACTS: tuple[ActionContract, ...] = (
@@ -484,7 +568,6 @@ _SWITCHED_CONTRACTS: tuple[ActionContract, ...] = (
         audience_kind="email",
         sender_binding=EMAIL_SENDER_BINDING,
         requires_person_approval=True,
-        switch=EMAIL_SWITCH,
     ),
     ActionContract(
         name="phone.call",
@@ -518,7 +601,6 @@ _SWITCHED_CONTRACTS: tuple[ActionContract, ...] = (
         inputs=(InputField("send", schema="object"),),
         output_schema=_EMAIL_REPLIES,
         source_label="email_reply",
-        switch=EMAIL_SWITCH,
         derived_sources=True,
     ),
     ActionContract(
@@ -543,20 +625,11 @@ def switch_on(contract: ActionContract) -> bool:
     return _available(contract.name)
 
 
-_GATED_BY_JIRA = frozenset({"jira.create_issue"})
-
-
 def _available(name: str) -> bool:
-    if name in _GATED_BY_JIRA:
-        from app.instance_config import get_workflow_jira_actions_enabled
-
-        return get_workflow_jira_actions_enabled()
     contract = REGISTRY.get(name)
     if contract is not None and contract.switch is not None:
         from app.switches import switch_value
 
-        if contract.switch == PHONE_SWITCH and not switch_value("voice_calls"):
-            return False
         return bool(switch_value(contract.switch))
     return True
 

@@ -19,29 +19,32 @@ memory_admin_app = typer.Typer(
     no_args_is_help=True,
 )
 
+_SECTION_REVIEW = "Review"
+_SECTION_REPORTS = "Reports"
+
 signals_app = typer.Typer(
     help="List memory signals recorded by session analysis (needs transcript access).", no_args_is_help=True
 )
-memory_admin_app.add_typer(signals_app, name="signals")
+memory_admin_app.add_typer(signals_app, name="signals", rich_help_panel=_SECTION_REVIEW)
 
 proposals_app = typer.Typer(help="Review memory proposals.", no_args_is_help=True)
-memory_admin_app.add_typer(proposals_app, name="proposals")
+memory_admin_app.add_typer(proposals_app, name="proposals", rich_help_panel=_SECTION_REVIEW)
 
 items_app = typer.Typer(help="Browse and retire memory items.", no_args_is_help=True)
-memory_admin_app.add_typer(items_app, name="items")
+memory_admin_app.add_typer(items_app, name="items", rich_help_panel=_SECTION_REVIEW)
 
 questions_app = typer.Typer(
     help="Answer or dismiss open knowledge questions.", no_args_is_help=True
 )
-memory_admin_app.add_typer(questions_app, name="questions")
+memory_admin_app.add_typer(questions_app, name="questions", rich_help_panel=_SECTION_REVIEW)
 
 gaps_app = typer.Typer(help="Route, merge and resolve source gaps found in conversations.", no_args_is_help=True)
-memory_admin_app.add_typer(gaps_app, name="gaps")
+memory_admin_app.add_typer(gaps_app, name="gaps", rich_help_panel=_SECTION_REVIEW)
 
 checks_app = typer.Typer(help="List and re-run memory checks.", no_args_is_help=True)
-memory_admin_app.add_typer(checks_app, name="checks")
+memory_admin_app.add_typer(checks_app, name="checks", rich_help_panel=_SECTION_REVIEW)
 
-memory_admin_app.add_typer(notes_app, name="notes")
+memory_admin_app.add_typer(notes_app, name="notes", rich_help_panel=_SECTION_REVIEW)
 
 
 def _plain_excerpt(value: object) -> str:
@@ -319,6 +322,21 @@ def proposals_cosign(
     if resp.status_code != 200:
         _fail(resp, "co-sign memory proposal")
     typer.echo(f"{proposal_id}: co-signed for {domain_id}")
+
+
+@proposals_app.command("ask-owners")
+def proposals_ask_owners(
+    proposal_id: str = typer.Argument(..., help="A waiting proposal you may decide as a curator"),
+    reason: str = typer.Option(..., "--reason", help="Why the Decision Owners should decide it (280 characters)"),
+):
+    """Ask the Decision Owners of a proposal's domains to decide it.
+
+    A Decision Owner of every one of its domains may then approve or reject it.
+    """
+    resp = api_post(f"/api/memory/proposals/{proposal_id}/decision-owners", json={"reason": reason})
+    if resp.status_code != 200:
+        _fail(resp, "ask the Decision Owners")
+    typer.echo(f"{proposal_id}: passed to the Decision Owners")
 
 
 @proposals_app.command("merge")
@@ -662,6 +680,16 @@ def questions_show(question_id: str, as_json: bool = typer.Option(False, "--json
         typer.echo(
             f"  domain: {_plain_excerpt(question['domain']['name'])}  owners: {_plain_excerpt(owners) or 'admins'}"
         )
+    typer.echo(f"  first asked: {question['first_seen_at'] or '-'}  last asked: {question['last_seen_at'] or '-'}")
+    askers = body.get("askers")
+    if askers:
+        for person in askers["named"]:
+            typer.echo(
+                f"  asked by {_plain_excerpt(person['name'])}  times={person['times']}  "
+                f"first={person['first_asked_at']}  last={person['last_asked_at']}"
+            )
+        if askers["others"]:
+            typer.echo(f"  and {askers['others']} more you cannot see")
     for row in body["conversations"]:
         typer.echo(
             f"  {_plain_excerpt(row['source'])}/{_plain_excerpt(row['thread_id'])}  v{row['prompt_version']}  "
@@ -682,6 +710,59 @@ def questions_answer(question_id: str, answer: str = typer.Option(..., "--answer
     if resp.status_code != 200:
         _fail(resp, "answer open knowledge question")
     _echo_question(resp.json())
+
+
+@questions_app.command("draft")
+def questions_draft(question_id: str, as_json: bool = typer.Option(False, "--json")):
+    """Ask Agnes to draft an answer to an open knowledge question.
+
+    Draft an answer with a suggested destination (memory, decision or metric) and why; nothing is stored. Makes
+    one model call. Needs deciding in place (memory_question_decide) on.
+    """
+    resp = api_post(f"/api/memory/open-questions/{question_id}/draft", json={})
+    if resp.status_code != 200:
+        _fail_not_found(resp, "draft an answer", open_question_not_found_hint())
+    body = resp.json()
+    if as_json:
+        _echo_json(body)
+        return
+    if body["answer"] is None:
+        typer.echo(f"no draft: {body['failure']}")
+        return
+    typer.echo(_plain_excerpt(body["answer"]))
+    typer.echo(f"suggested destination: {body['destination'] or 'none'}  {_plain_excerpt(body['reason'] or '')}")
+
+
+@questions_app.command("decide")
+def questions_decide(
+    question_id: str,
+    target: str = typer.Option(..., "--target", help="memory, decision or metric"),
+    text: str = typer.Option(..., "--text", help="The approved answer"),
+    title: Optional[str] = typer.Option(None, "--title", help="Decision title; defaults to the question"),
+    metric: Optional[str] = typer.Option(None, "--metric", help="Metric address, for --target metric"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Decide an open knowledge question in one step and tell the people who asked.
+
+    Send the approved answer to company memory (through review), record it as a company decision in your name
+    that closes the question, or propose it as a note on an existing metric. Needs deciding in place
+    (memory_question_decide) on.
+    """
+    payload: dict = {"target": target, "text": text}
+    if title:
+        payload["title"] = title
+    if metric:
+        payload["metric_address"] = metric
+    resp = api_post(f"/api/memory/open-questions/{question_id}/resolution", json=payload)
+    if resp.status_code != 200:
+        _fail_not_found(resp, "decide open knowledge question", open_question_not_found_hint())
+    body = resp.json()
+    if as_json:
+        _echo_json(body)
+        return
+    _echo_question(body["question"])
+    made = body["decision_id"] or body["proposal_id"]
+    typer.echo(f"  {body['target']}{f' {made}' if made else ''}  people told: {body['notified']}")
 
 
 @questions_app.command("dismiss")
@@ -855,7 +936,7 @@ def _percent(value) -> str:
     return "—" if value is None else f"{value * 100:.0f}%"
 
 
-@memory_admin_app.command("pipeline")
+@memory_admin_app.command("pipeline", rich_help_panel=_SECTION_REPORTS)
 def memory_pipeline(
     days: int = typer.Option(7, "--days", min=1, max=90),
     as_json: bool = typer.Option(False, "--json"),
@@ -942,7 +1023,49 @@ def _succeeded(body: dict, total: int, rate: float | None) -> str:
     return f"{round((rate or 0) * total)} of {total}"
 
 
-@memory_admin_app.command("impact")
+@memory_admin_app.command("improvements", rich_help_panel=_SECTION_REPORTS)
+def memory_improvements(
+    since: Optional[str] = typer.Option(None, "--since", help="Start, ISO date or time; default a week before --until"),
+    until: Optional[str] = typer.Option(None, "--until", help="End, exclusive, ISO date or time; default now"),
+    markdown: bool = typer.Option(False, "--markdown", help="Print the summary as Markdown for release notes"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Show the decisions made, items approved and questions closed in a period.
+
+    Show the company decisions, approved company-wide memory and semantic proposals, and the open questions
+    answered or decided in a period, a week by default. Needs deciding in place (memory_question_decide) on.
+
+    Server-only: decisions, proposals and open questions are corporate memory app-state on the server, never pulled
+    locally.
+    """
+    params = {key: value for key, value in (("since", since), ("until", until)) if value}
+    resp = api_get("/api/memory/improvements", params=params)
+    if resp.status_code != 200:
+        _fail(resp, "read what was improved")
+    body = resp.json()
+    if as_json:
+        _echo_json(body)
+        return
+    if markdown:
+        typer.echo(body["markdown"])
+        return
+    typer.echo(f"from {body['since']} to {body['until']}")
+    typer.echo(
+        f"decisions: {len(body['decisions'])}  items approved: {len(body['items'])}  "
+        f"questions closed: {len(body['questions']) + body['questions_not_listed']}"
+    )
+    for q in body["questions"]:
+        again = " (reopened since)" if q.get("reopened") else ""
+        typer.echo(f"  question  people={q['people']}  {q['status']}{again}  {_plain_excerpt(q['subject'])}")
+    for row in body["decisions"]:
+        retired = " (retired since)" if row.get("status") == "retired" else ""
+        typer.echo(f"  decision  {row['decision_id']}{retired}  {_plain_excerpt(row['title'])}")
+    for row in body["items"]:
+        typer.echo(f"  {row['target_kind']}  {_plain_excerpt(row['statement'] or row['subject'])}")
+    typer.echo("source: server")
+
+
+@memory_admin_app.command("impact", rich_help_panel=_SECTION_REPORTS)
 def memory_impact(
     days: int = typer.Option(14, "--days", min=1, max=90),
     as_json: bool = typer.Option(False, "--json"),
@@ -1004,3 +1127,136 @@ def memory_impact(
                 f" {_percent(row['unattributed_success_rate'])} succeeded"
                 + ("  [did worse with an item]" if row.get("worse_with_items") else "")
             )
+
+
+def _count(value) -> str:
+    return "—" if value is None else str(value)
+
+
+@memory_admin_app.command("use-report", rich_help_panel=_SECTION_REPORTS)
+def memory_use_report(
+    days: int = typer.Option(30, "--days", min=1, max=90),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Show whether approved memory items are loaded, searched for and cited.
+
+    Per active item: conversations it was loaded into, searched for and cited in, the context it cost, and
+    candidate misses, conversations where it may have applied but was neither loaded nor cited. Candidates are
+    not confirmed. Searched and cited are told apart only in chat.
+
+    Server-only: memory usage, conversation analysis and chat answers are app-state on the server, never pulled
+    locally, so there is nothing to scope.
+    """
+    resp = api_get("/api/memory/use-report", params={"days": days})
+    if resp.status_code != 200:
+        _fail_not_found(resp, "read the memory use report", "Turn on the memory_use_report switch.")
+    body = resp.json()
+    if as_json:
+        _echo_json(body)
+        return
+    totals = body["totals"]
+    for corpus in body["corpora"]:
+        separable = "" if corpus["kind_separable"] else "  (searched and cited not separable)"
+        typer.echo(
+            f"{corpus['source']} conversations: {corpus['conversations_with_facets']}  "
+            f"reached by an item: {corpus['conversations_reached']}{separable}"
+        )
+    typer.echo(
+        f"conversations loaded: {totals['conversations_loaded']}  retrieved: {totals['conversations_retrieved']}  "
+        f"searched: {_count(totals['conversations_searched'])}  cited: {_count(totals['conversations_cited'])}"
+    )
+    typer.echo(f"loaded but never cited: {_percent(totals['loaded_never_cited_share'])}")
+    typer.echo(
+        f"context loaded: {totals['context_tokens_loaded']} tokens  budget per conversation: {totals['budget_tokens']}"
+    )
+    typer.echo(f"candidate misses ({totals['candidate_misses_label']}): {_count(totals['candidate_misses'])}")
+    if not body["transcript_derived"]:
+        typer.echo("searched, cited and candidate counts need transcript access")
+    for item in body["items"]:
+        misses = item["candidate_misses"]
+        missed = (
+            "—"
+            if misses is None
+            else f"{misses['either']} (same topic {misses['same_topic']}, terms {misses['entity_terms']})"
+        )
+        typer.echo(
+            f"  {item['item_id']} {_plain_excerpt(item['title'])}: loaded {item['loaded']}  "
+            f"searched {_count(item['searched'])}  cited {_count(item['cited'])}  "
+            f"analyst retrieved {item['retrieved_unsplit']}  tokens {item['context_tokens']}  "
+            f"succeeded when loaded {_percent(item['success_rate_when_loaded'])}  candidate misses {missed}"
+        )
+    typer.echo("source: server")
+
+
+@memory_admin_app.command("use-judge", rich_help_panel=_SECTION_REPORTS)
+def memory_use_judge(
+    max_usd: float = typer.Option(..., "--max-usd", min=0.01, max=50, help="Stop before passing this spend"),
+    days: int = typer.Option(30, "--days", min=1, max=90),
+    confirm: bool = typer.Option(False, "--confirm", help="Start the paid run; without it this is a dry run"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Price or start a paid check of whether memory items applied and were used.
+
+    Without --confirm it is a dry run: it counts the model calls and their cost ceiling and calls nothing. With
+    --confirm it queues one run that stops before passing --max-usd; read it with use-judge-result.
+
+    Server-only: the run is a server job over memory usage, conversation analysis and chat answers, which are
+    app-state on the server and never pulled locally, so there is nothing to scope.
+    """
+    resp = api_post("/api/memory/use-report/judge", json={"days": days, "max_usd": max_usd, "confirm": confirm})
+    if resp.status_code not in (200, 202):
+        _fail_not_found(resp, "price the memory use judge", "Turn on the memory_use_judge switch.")
+    body = resp.json()
+    if as_json:
+        _echo_json(body)
+        return
+    estimate = body["estimate"]
+    typer.echo(
+        f"model: {estimate['model'] or 'unresolved'}  conversations: {estimate['conversations']}  "
+        f"calls: {estimate['calls']}  item pairs: {estimate['pairs']}"
+    )
+    typer.echo(
+        f"cost ceiling: ${estimate['estimated_usd_ceiling']:.2f}  cap: ${estimate['max_usd']:.2f}"
+        + ("" if estimate["fits_cap"] else "  (the run would stop at the cap)")
+    )
+    if not body["started"]:
+        typer.echo("dry run: nothing was called. Add --confirm to start the run.")
+    else:
+        typer.echo(f"started: job {body['job_id']}" + ("  (already queued today)" if body["deduped"] else ""))
+    typer.echo("source: server")
+
+
+@memory_admin_app.command("use-judge-result", rich_help_panel=_SECTION_REPORTS)
+def memory_use_judge_result(
+    job_id: str = typer.Argument(..., help="The job id use-judge printed"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Show the per-item counts of one memory use judge run.
+
+    Server-only: a judge run and its result are a server job's app-state, never pulled locally.
+    """
+    resp = api_get(f"/api/memory/use-report/judge/{job_id}")
+    if resp.status_code != 200:
+        _fail_not_found(resp, "read the memory use judge run", "Check the job id use-judge printed.")
+    body = resp.json()
+    if as_json:
+        _echo_json(body)
+        return
+    typer.echo(f"status: {body['status']}" + (f"  error: {body['error']}" if body.get("error") else ""))
+    result = body.get("result")
+    if not result:
+        typer.echo("source: server")
+        return
+    typer.echo(
+        f"model: {result['model'] or 'unresolved'}  calls: {result['calls_made']} of {result['calls_planned']}  "
+        f"failed: {result['calls_failed']}  spent: ${result['spent_usd']:.2f} of ${result['max_usd']:.2f}"
+        + (f"  priced by estimate: {result['calls_priced_by_estimate']}" if result.get("calls_priced_by_estimate") else "")
+        + (f"  stopped: {result['stopped']}" if result.get("stopped") else "")
+    )
+    for item in result["items"]:
+        typer.echo(
+            f"  {item['item_id']} {_plain_excerpt(item['title'])}: loaded and judged {item['judged_loaded']}, "
+            f"applied {item['applied_when_loaded']}, used {item['used_when_loaded']}; candidates judged "
+            f"{item['judged_candidates']}, confirmed misses {item['confirmed_misses']}; unanswered {item['unanswered']}"
+        )
+    typer.echo("source: server")

@@ -9,6 +9,7 @@ from app.agent_execution_policy import (
     is_empty,
     validate_profile,
 )
+from services.apps_runner.step_network import MAX_HOSTS as STEP_MAX_HOSTS
 
 NUMERIC_FIELDS = ("max_turns", "tool_timeout_s", "run_budget_usd")
 
@@ -21,7 +22,22 @@ def check_step_profile(raw: Any, policy: ExecutionPolicy) -> dict[str, Any]:
         raise ProfileValidationError(
             "unknown_profile_field", f"unknown step profile field {unknown[0]!r}; allowed: {', '.join(PROFILE_FIELDS)}"
         )
-    return validate_profile(raw, policy)
+    try:
+        checked = validate_profile(raw, policy)
+    except ProfileValidationError as exc:
+        if exc.code == "too_many_egress_hosts":
+            raise _too_many_hosts() from exc
+        raise
+    if len(checked.get("egress_allow") or []) > STEP_MAX_HOSTS:
+        raise _too_many_hosts()
+    return checked
+
+
+def _too_many_hosts() -> ProfileValidationError:
+    return ProfileValidationError(
+        "too_many_egress_hosts",
+        f"a workflow step lists at most {STEP_MAX_HOSTS} egress hosts, because its network cannot start with more",
+    )
 
 
 def widening(agent_profile: dict[str, Any] | None, step_profile: dict[str, Any]) -> list[str]:

@@ -101,3 +101,7 @@ def require_agent_editor(request: Request, user: dict = Depends(get_current_user
     if not _switch_on():
         return _editor_base(request, user)
     return person_agent_credential(request, user)
+
+
+def require_person_credential(request: Request, user: dict = Depends(get_current_user)) -> dict:
+    return person_agent_credential(request, user)

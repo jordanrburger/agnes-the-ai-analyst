@@ -582,6 +582,19 @@ def _corporate_memory_improve_schedule() -> "str | None":
     return _seconds_to_schedule(3600)
 
 
+def _session_sensitivity_schedule() -> "str | None":
+    try:
+        from app.instance_config import get_session_sensitivity_config
+        from src.repositories import use_pg
+
+        if not use_pg() or get_session_sensitivity_config() is None:
+            return None
+    except Exception:
+        logger.exception("scheduler: could not read session sensitivity config; no session-sensitivity-rate row")
+        return None
+    return _seconds_to_schedule(600)
+
+
 def _corporate_memory_check_schedule() -> "str | None":
     try:
         from app.instance_config import get_memory_config
@@ -622,6 +635,18 @@ def _artifacts_expiry_reminders_schedule() -> "str | None":
         logger.exception("scheduler: could not tell the app-state backend; no artifacts-expiry-reminders row")
         return None
     return "every 15m"
+
+
+def _capability_evidence_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no capability-evidence row")
+        return None
+    return "every 6h"
 
 
 def _computers_idle_sweep_schedule() -> "str | None":
@@ -838,6 +863,18 @@ def _sharepoint_crawl_watch_schedule() -> "str | None":
             return None
     except Exception:
         logger.exception("scheduler: could not tell the app-state backend; no sharepoint-crawl-watch row")
+        return None
+    return "every 1h"
+
+
+def _telemetry_identity_watch_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no telemetry-identity-watch row")
         return None
     return "every 1h"
 
@@ -1223,6 +1260,7 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     # unconditionally — harmless on a legacy-backend instance.
     "ducklake-maintenance": {"kind": "ducklake-maintenance", "idempotency_key": "ducklake-maintenance"},
     "jobs-prune": {"kind": "jobs-prune", "idempotency_key": "jobs-prune"},
+    "session-sensitivity-rate": {"kind": "session-sensitivity-rate", "idempotency_key": "session-sensitivity-rate"},
     # Jira organizations dimension. Daily rather than interval-driven: organization
     # names and detail fields change on a scale of weeks, and the refresh costs one
     # API request per organization. The handler no-ops when Jira is unconfigured, so
@@ -1308,6 +1346,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
         "kind": "artifacts-expiry-reminders",
         "idempotency_key": "artifacts-expiry-reminders",
     },
+    "capability-evidence": {
+        "kind": "capability-evidence",
+        "idempotency_key": "capability-evidence",
+    },
     "computers-idle-sweep": {
         "kind": "computers-idle-sweep",
         "idempotency_key": "computers-idle-sweep",
@@ -1392,6 +1434,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
         "kind": "sharepoint-crawl-watch",
         "idempotency_key": "sharepoint-crawl-watch",
     },
+    "telemetry-identity-watch": {
+        "kind": "telemetry-identity-watch",
+        "idempotency_key": "telemetry-identity-watch",
+    },
     "service-account-token-expiry": {
         "kind": "service-account-token-expiry",
         "idempotency_key": "service-account-token-expiry",
@@ -1407,6 +1453,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "agent-job-deliveries": {
         "kind": "agent-job-deliveries",
         "idempotency_key": "agent-job-deliveries",
+    },
+    "service-problem-posts": {
+        "kind": "service-problem-posts",
+        "idempotency_key": "service-problem-posts",
     },
     "agent-job-sweep": {
         "kind": "agent-job-sweep",
@@ -1901,6 +1951,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             )
         )
 
+    sensitivity_sched = _session_sensitivity_schedule()
+    if sensitivity_sched is not None:
+        jobs.append(
+            (
+                "session-sensitivity-rate",
+                sensitivity_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["session-sensitivity-rate"],
+            )
+        )
+
     improve_sched = _corporate_memory_improve_schedule()
     if improve_sched is not None:
         jobs.append(
@@ -2022,6 +2085,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["artifacts-expiry-reminders"],
+            )
+        )
+
+    capability_evidence_sched = _capability_evidence_schedule()
+    if capability_evidence_sched is not None:
+        jobs.append(
+            (
+                "capability-evidence",
+                capability_evidence_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["capability-evidence"],
             )
         )
 
@@ -2269,6 +2345,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             )
         )
 
+    identity_watch_sched = _telemetry_identity_watch_schedule()
+    if identity_watch_sched is not None:
+        jobs.append(
+            (
+                "telemetry-identity-watch",
+                identity_watch_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["telemetry-identity-watch"],
+            )
+        )
+
     token_expiry_sched = _service_account_token_expiry_schedule()
     if token_expiry_sched is not None:
         jobs.append(
@@ -2331,6 +2420,16 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["agent-job-deliveries"],
+            )
+        )
+        jobs.append(
+            (
+                "service-problem-posts",
+                deliveries_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["service-problem-posts"],
             )
         )
 

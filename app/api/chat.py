@@ -1298,7 +1298,8 @@ def _without_hidden_agents(user_id: str, rows: list[Any]) -> list[Any]:
 
 
 def _without_private_under_view_as(rows: list[Any], user: dict) -> list[Any]:
-    return [s for s in rows if not session_audience.hidden_under_view_as(s, user)]
+    hidden = session_audience.hidden_ids_under_view_as(rows, user)
+    return [s for s in rows if str(getattr(s, "id", "") or "") not in hidden]
 
 
 def _project_sessions(
@@ -1358,7 +1359,7 @@ def _checked_model_choice(model: str, *, agent_id: str | None, surface: str) -> 
             status_code=409,
             detail={
                 "kind": "model_choice_unavailable",
-                "hint": "A model can be chosen only for a web conversation with an agent, while model choice is on.",
+                "hint": "A model can be chosen only for a web conversation with an agent, from the models an admin listed.",
             },
         )
     if agent.get("model"):
@@ -3071,15 +3072,6 @@ async def delete_session_permanently(
 
 
 def _chat_config_for_delivery(request: Request):
-    """The chat config the delivery gate must be resolved against.
-
-    ``app.main`` always sets ``app.state.chat_config`` (chat-enabled or not), so
-    the state read is the normal path. The fallback re-reads the same overlay
-    file it loads from, which is also what ``app/api/kai.py`` reads when it
-    builds the workspace archive — so a harness that mounts this router without
-    app state still resolves the flag the way the delivering side will, instead
-    of silently reporting "nothing is delivered".
-    """
     cfg = getattr(request.app.state, "chat_config", None)
     if cfg is not None:
         return cfg
@@ -3108,12 +3100,6 @@ async def list_skills(
     present in both sources, the marketplace entry wins (it is the more
     user-specific grant). Either source failing to list degrades non-fatally —
     a warning is logged and the other source's skills still come back.
-
-    The marketplace source is offered only when something actually delivers it
-    (``chat.bootstrap_marketplace``; ``marketplace_delivery`` resolves the
-    mechanism per provider). With the flag off, those rows are omitted rather
-    than advertised — a menu entry the agent has never been given resolves to
-    "Unknown command" when the user picks it.
 
     Names are bare ``/<skill-name>`` tokens on every delivery path, never
     ``<plugin>:<skill>`` — verified against the sandboxed CLI's own command
@@ -5056,6 +5042,8 @@ async def _deliver_user_msg(
                                 "companion_access_revoked": "companion_access",
                                 "agent_access_revoked": "agent_access",
                                 "topic_closed": "topic_closed",
+                                "message_too_long": "message_too_long",
+                                "message_empty": "message_empty",
                             }.get(str(exc), "sender_limit"),
                         },
                     )
@@ -5240,10 +5228,12 @@ async def _admit_on_socket(
     raw_id = frame.get("client_msg_id")
     client_id = raw_id if isinstance(raw_id, str) and 0 < len(raw_id) <= 128 and raw_id.strip() else None
 
-    async def refuse(reason: str) -> None:
+    async def refuse(reason: str, message: str | None = None) -> None:
         answer: dict[str, Any] = {"type": "user_message_nack", "reason": reason}
         if client_id:
             answer["client_msg_id"] = client_id
+        if message:
+            answer["message"] = message
         await _send_answer_frame(ws, chat_id, answer)
 
     if type(frame.get("admission_protocol")) is not int or frame["admission_protocol"] != 1:
@@ -5397,7 +5387,8 @@ async def _admit_on_socket(
         raise
     except RuntimeError as exc:
         if str(exc) in SENDER_LIMIT_REASONS:
-            await refuse(str(exc))
+            refusal = content_refusal(text)
+            await refuse(str(exc), refusal["message"] if refusal is not None else None)
         elif not saved:
             await _answer_delivery_failed(ws, chat_id, client_msg_id=client_id)
         else:

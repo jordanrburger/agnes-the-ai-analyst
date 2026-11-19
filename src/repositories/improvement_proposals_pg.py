@@ -19,7 +19,7 @@ from src.models.improvement_proposals import ImprovementProposal, ImprovementPro
 from src.models.memory_checks import MemoryCheckEvaluation
 from src.models.memory_signals import MemorySignal
 from src.repositories.memory_signals_pg import ITEM_REPORT_SOURCE
-from src.repositories.session_taxonomy_pg import not_private_sql
+from src.repositories.session_taxonomy_pg import not_private_sql, session_content_visible_sql
 from src.session_analysis.record import SOURCES as CONVERSATION_SOURCES
 
 TARGET_KIND_MEMORY = "memory"
@@ -126,6 +126,17 @@ _IMPACT = sa.text(
     "AND p.created_at >= :since AND p.created_at < :until "
     f"AND {_ORGANISATION_SCOPE}"
 )
+_APPLIED_BETWEEN = sa.text(
+    "SELECT p.id, p.target_kind, p.action, p.subject, "
+    "CASE WHEN p.target_kind = 'semantic_model' THEN p.payload->>'new_text' "
+    "ELSE p.payload->>'statement' END AS statement, p.decided_at, "
+    "p.support_distinct_users FROM improvement_proposals p "
+    "WHERE p.status = 'applied' AND p.target_kind IN ('memory', 'semantic_model') AND p.action <> 'retire' "
+    "AND p.decided_at >= :since AND p.decided_at < :until "
+    "AND coalesce(p.payload->>'scope', 'all') = 'all' "
+    "AND coalesce(p.payload->>'admin_only', 'false') <> 'true' "
+    "ORDER BY p.support_distinct_users DESC, p.decided_at DESC, p.id LIMIT :limit"
+)
 _EVIDENCE_FIELDS = (
     "source",
     "thread_id",
@@ -159,6 +170,9 @@ CHECK_KINDS = (
     "decided_without",
     "not_checked",
 )
+
+
+PASSED_TO_OWNERS_KEY = "passed_to_owners"
 
 
 @dataclass(frozen=True)
@@ -859,7 +873,10 @@ class ImprovementProposalsPgRepository:
     def _evidence_rows(self, conn: Connection, proposal_id: str) -> list[dict]:
         rows = conn.execute(
             sa.select(self._evidence)
-            .where(self._evidence.c.proposal_id == proposal_id)
+            .where(
+                self._evidence.c.proposal_id == proposal_id,
+                sa.text(session_content_visible_sql(self._evidence.name)),
+            )
             .order_by(self._evidence.c.created_at, self._evidence.c.id)
         )
         return [dict(r._mapping) for r in rows]
@@ -908,7 +925,11 @@ class ImprovementProposalsPgRepository:
         evidence = self._evidence
         stmt = (
             sa.select(evidence)
-            .where(evidence.c.proposal_id.in_(wanted), evidence.c.proposal_id.in_(self._admitted(reader)))
+            .where(
+                evidence.c.proposal_id.in_(wanted),
+                evidence.c.proposal_id.in_(self._admitted(reader)),
+                sa.text(session_content_visible_sql(evidence.name)),
+            )
             .order_by(evidence.c.created_at.desc(), evidence.c.id)
             .limit(limit)
         )
@@ -1110,9 +1131,17 @@ class ImprovementProposalsPgRepository:
         reader: MemoryReader,
         query: str | None = None,
         facets: ProposalFacets | None = None,
+        passed_within: Sequence[str] | None = None,
     ):
         proposals = self._proposals
         stmt = stmt.where(proposals.c.target_kind == target_kind, reader.proposal_clause(proposals))
+        if passed_within is not None:
+            within = sa.cast(sa.literal(json.dumps(sorted(passed_within))), JSONB)
+            stmt = stmt.where(
+                proposals.c.payload.has_key(PASSED_TO_OWNERS_KEY),
+                sa.func.jsonb_array_length(self._domain_ids_array()) > 0,
+                self._domain_ids_array().contained_by(within),
+            )
         if query:
             stmt = stmt.where(self._matches(query))
         if action is not None:
@@ -1211,6 +1240,7 @@ class ImprovementProposalsPgRepository:
         reader: MemoryReader,
         query: str | None = None,
         facets: ProposalFacets | None = None,
+        passed_within: Sequence[str] | None = None,
     ) -> ProposalFacetCounts:
         proposals = self._proposals
         kept = facets or ProposalFacets()
@@ -1227,6 +1257,7 @@ class ImprovementProposalsPgRepository:
                 reader=reader,
                 query=query,
                 facets=kept.without(facet),
+                passed_within=passed_within,
             )
             return self._with_status(stmt, status)
 
@@ -1287,6 +1318,7 @@ class ImprovementProposalsPgRepository:
         reader: MemoryReader,
         query: str | None = None,
         facets: ProposalFacets | None = None,
+        passed_within: Sequence[str] | None = None,
     ) -> list[dict]:
         proposals = self._proposals
         stmt = self._scoped(
@@ -1300,6 +1332,7 @@ class ImprovementProposalsPgRepository:
             reader=reader,
             query=query,
             facets=facets,
+            passed_within=passed_within,
         )
         if after is not None:
             created, last_id = after
@@ -1325,6 +1358,7 @@ class ImprovementProposalsPgRepository:
         reader: MemoryReader,
         query: str | None = None,
         facets: ProposalFacets | None = None,
+        passed_within: Sequence[str] | None = None,
     ) -> dict[str, int]:
         proposals = self._proposals
         stmt = self._scoped(
@@ -1338,6 +1372,7 @@ class ImprovementProposalsPgRepository:
             reader=reader,
             query=query,
             facets=facets,
+            passed_within=passed_within,
         ).group_by(proposals.c.status)
         with self._engine.connect() as conn:
             return {status: int(count) for status, count in conn.execute(stmt)}
@@ -1847,8 +1882,61 @@ class ImprovementProposalsPgRepository:
             kept = int(conn.execute(_KEPT_BY_QUOTE_COUNT, params).scalar_one())
         return {"count": count, "proposals": rows, "kept_by_quote": kept}
 
+    def applied_between(
+        self, *, since: datetime, until: datetime, limit: int, reader: MemoryReader
+    ) -> list[dict[str, Any]]:
+        reader.require_organisation()
+        with self._engine.connect() as conn:
+            rows = conn.execute(_APPLIED_BETWEEN, {"since": since, "until": until, "limit": limit})
+            return [dict(r._mapping) for r in rows]
+
     def impact_counts(self, *, since: datetime, until: datetime, reader: MemoryReader) -> dict[str, int]:
         reader.require_organisation()
         with self._engine.connect() as conn:
             row = conn.execute(_IMPACT, {"since": since, "until": until, "group_scope": GROUP_SCOPE_SQL}).one()
         return {key: int(value or 0) for key, value in row._mapping.items()}
+
+    def capability_evidence(
+        self,
+        *,
+        since: datetime,
+        limit: int,
+        reader: MemoryReader,
+        holder_id: str | None = None,
+        receiver_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        from src.repositories.capability_evidence_pg import live_person_sql
+
+        p, e = self._proposals, self._evidence
+        conditions = [
+            p.c.target_kind == "memory",
+            p.c.status == "applied",
+            p.c.decided_at >= since,
+            p.c.decided_by.is_not(None),
+            e.c.confirmed_by_user.is_(True),
+            e.c.withdrawn_at.is_(None),
+            e.c.user_id.is_not(None),
+            e.c.user_id != p.c.decided_by,
+            sa.text(live_person_sql("improvement_proposals.decided_by")),
+            reader.proposal_clause(p),
+        ]
+        if holder_id is not None:
+            conditions.append(e.c.user_id == holder_id)
+        if receiver_id is not None:
+            conditions.append(p.c.decided_by == receiver_id)
+        stmt = (
+            sa.select(
+                p.c.id.label("ref"),
+                e.c.user_id.label("holder_id"),
+                p.c.decided_by.label("receiver_user_id"),
+                p.c.decided_at.label("occurred_at"),
+            )
+            .distinct()
+            .select_from(p.join(e, e.c.proposal_id == p.c.id))
+            .where(*conditions)
+            .order_by(p.c.decided_at.desc(), p.c.id)
+            .limit(max(1, int(limit)))
+        )
+        with self._engine.connect() as conn:
+            rows = conn.execute(stmt).mappings().all()
+        return [dict(r) for r in rows]

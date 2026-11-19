@@ -267,6 +267,8 @@ def _without_bounds(node: object, *, names: bool = False) -> object:
     for key, value in node.items():
         if key in bounds or (key in NON_TYPE_BEARING_TEXT_KEYWORDS and isinstance(value, str)):
             continue
+        if key == "additionalProperties" and value is False and node_type == "object":
+            continue
         if key in VERBATIM_VALUE_KEYWORDS:
             kept[key] = value
         else:
@@ -1246,7 +1248,7 @@ def check_markitdown_imports(added: dict[str, list[tuple[int, str]]], sources: d
 LATEST_MODELS_PATH = "connectors/llm/factory.py"
 LATEST_MODELS_NAME = "CURRENT_CLAUDE_MODELS"
 _MODEL_ID_PREFIXES = (*_ENV_READ_PREFIXES, "cli/")
-_MODEL_ID_EXEMPT = frozenset({"src/llm_pricing.py", "connectors/llm/routing.py"})
+_MODEL_ID_EXEMPT = frozenset({"src/llm_pricing.py", "src/llm_context_windows.py", "connectors/llm/routing.py"})
 _CLAUDE_MODEL_ID_RE = re.compile(r"claude-(?:opus|sonnet|haiku|fable|mythos|\d)[0-9a-z@._-]*")
 
 

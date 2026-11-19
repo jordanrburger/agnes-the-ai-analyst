@@ -1208,6 +1208,37 @@ describe('artifact viewer parity with the reader', () => {
     )
   })
 
+  it('comments on each new selection while Comments is open, and keeps a half-written comment on its passage', async () => {
+    const user = userEvent.setup()
+    mount('read')
+    const frame = await readingFrame()
+    await settled()
+    await user.click(screen.getByRole('button', { name: /^Comments/ }))
+    await screen.findByPlaceholderText('Comment on the whole page…')
+    fromFrame(frame, { type: 'pub-select', exact: 'EMEA grew', prefix: '', suffix: '' })
+    expect(await screen.findByText('On “EMEA grew”')).toBeInTheDocument()
+    fromFrame(frame, { type: 'pub-select', exact: 'APAC fell', prefix: '', suffix: '' })
+    expect(await screen.findByText('On “APAC fell”')).toBeInTheDocument()
+    await user.type(screen.getByPlaceholderText('Comment on this passage…'), 'Why?')
+    fromFrame(frame, {
+      type: 'pub-select',
+      exact: 'LATAM flat',
+      prefix: '',
+      suffix: '',
+      pending: true,
+    })
+    fromFrame(frame, { type: 'pub-select', exact: 'LATAM flat', prefix: '', suffix: '' })
+    await user.click(await screen.findByRole('button', { name: 'Move it there' }))
+    expect(await screen.findByText('On “LATAM flat”')).toBeInTheDocument()
+    expect(screen.getByPlaceholderText('Comment on this passage…')).toHaveValue('Why?')
+    fromFrame(frame, { type: 'pub-select', exact: 'EMEA grew', prefix: '', suffix: '' })
+    await screen.findByRole('button', { name: 'Move it there' })
+    fromFrame(frame, { type: 'pub-select', exact: 'LATAM flat', prefix: '', suffix: '' })
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Move it there' })).not.toBeInTheDocument(),
+    )
+  })
+
   it('takes a passage from a frame only for the page it shows', async () => {
     mount('read')
     const frame = await readingFrame()

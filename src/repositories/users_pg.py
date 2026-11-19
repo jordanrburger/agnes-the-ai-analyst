@@ -91,6 +91,46 @@ class UsersPgRepository:
             )
         return [dict(r) for r in rows]
 
+    def active_person_emails(self) -> List[str]:
+        """PG sibling of the DuckDB ``active_person_emails`` — distinct
+        normalized emails of the active accounts a person signs in as."""
+        from src.service_accounts import SERVICE_ACCOUNT_KIND, SYSTEM_IDENTITY_EMAILS, SYSTEM_IDENTITY_KIND
+
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT DISTINCT lower(btrim(email)) FROM users "
+                    "WHERE email IS NOT NULL AND btrim(email) <> '' "
+                    "AND deactivated_at IS NULL AND active IS NOT FALSE "
+                    "AND COALESCE(kind, 'human') NOT IN (:service, :system) "
+                    "AND lower(btrim(email)) <> ALL(:system_emails) "
+                    "ORDER BY 1"
+                ),
+                {
+                    "service": SERVICE_ACCOUNT_KIND,
+                    "system": SYSTEM_IDENTITY_KIND,
+                    "system_emails": list(SYSTEM_IDENTITY_EMAILS),
+                },
+            ).all()
+        return [r[0] for r in rows]
+
+    def list_by_emails_ci(self, emails: List[str]) -> List[Dict[str, Any]]:
+        """PG sibling of the DuckDB ``list_by_emails_ci`` — ``list_by_email_ci``
+        for many addresses in one query, oldest first."""
+        wanted = sorted({(e or "").strip().lower() for e in emails if e and e.strip()})
+        if not wanted:
+            return []
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text("SELECT * FROM users WHERE lower(email) = ANY(:emails) ORDER BY created_at NULLS LAST, id"),
+                    {"emails": wanted},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
     def list_case_variant_duplicates(self) -> List[Dict[str, Any]]:
         """PG sibling of the DuckDB ``list_case_variant_duplicates`` — every
         address held by more than one account, grouped, oldest row first
@@ -466,10 +506,14 @@ class UsersPgRepository:
             from src.repositories.artifact_access_ends_pg import ArtifactAccessEndsPgRepository
 
             ArtifactAccessEndsPgRepository(self._engine).delete_target_in(conn, "user", user_id)
+            from src.repositories.artifact_reader_drafts_pg import ArtifactReaderDraftsPgRepository
+
             conn.execute(
                 sa.text("DELETE FROM user_group_members WHERE user_id = :user_id"),
                 {"user_id": user_id},
             )
+            conn.execute(sa.text("SELECT 1 FROM users WHERE id = :user_id FOR UPDATE"), {"user_id": user_id})
+            ArtifactReaderDraftsPgRepository.delete_reader_in(conn, "u", user_id)
             conn.execute(
                 sa.text(
                     "DELETE FROM voice_call_transcript_chunks WHERE call_id IN "

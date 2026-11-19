@@ -274,7 +274,7 @@ class NotificationsInboxPgRepository:
             rows = (
                 conn.execute(
                     sa.text(
-                        "SELECT event_key, body, created_at FROM notifications "
+                        "SELECT id, event_key, body, created_at FROM notifications "
                         "WHERE user_id = :uid AND kind = :kind AND target_type = :tt AND target_id = :ti "
                         "AND resolved_at IS NULL ORDER BY created_at DESC, id DESC"
                     ),
@@ -589,3 +589,16 @@ class NotificationsInboxPgRepository:
                 {"days": int(days)},
             )
             return int(result.rowcount or 0)
+
+    def count_since(self, user_id: str, kind: str, since: datetime) -> int:
+        with self._engine.connect() as conn:
+            return int(
+                conn.execute(
+                    sa.text(
+                        "SELECT count(*) FROM notifications WHERE user_id = :uid AND kind = :kind "
+                        "AND created_at >= :since"
+                    ),
+                    {"uid": user_id, "kind": kind, "since": since},
+                ).scalar()
+                or 0
+            )

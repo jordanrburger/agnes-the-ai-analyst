@@ -954,7 +954,8 @@ describe('ArtifactsFiltersPage', () => {
       '12 opens',
     )
     expect(within(card('Rough notes')).getByText('Everyone')).toBeInTheDocument()
-    expect(within(card('Rough notes')).getByText('Draft')).toBeInTheDocument()
+    expect(within(card('Rough notes')).queryByText('Draft')).toBeNull()
+    expect(within(card('Quarterly review')).getByText('Final')).toBeInTheDocument()
     expect(within(card('Quarterly review')).queryByTitle(/opens in total/)).toBeNull()
     expect(within(card('Quarterly review')).getByText('Private')).toBeInTheDocument()
   })

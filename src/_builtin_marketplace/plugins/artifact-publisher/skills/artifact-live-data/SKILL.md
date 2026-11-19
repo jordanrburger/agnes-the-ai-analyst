@@ -166,8 +166,8 @@ Checked when you publish and again at every refresh:
 
 ### Let readers pick a date range (reader parameters)
 
-When the `artifact_reader_parameters` switch is on, a SQL query can declare
-typed `parameters` and use them as `$name` placeholders, so a reader picks
+A SQL query can declare typed `parameters` and use them as `$name`
+placeholders, so a reader picks
 the period instead of you precomputing every day. This is how a report with
 a custom From/To range (most Tableau dashboards) stays an artifact:
 
@@ -508,14 +508,23 @@ that answer pick:
 - `rows_path` — the dotted path to the LIST of rows (`issues` in Linear's
   `{"issues": [...], "hasNextPage": true, "cursor": "…"}`, `items` in
   GitHub's `{"total_count": …, "incomplete_results": false, "items":
-  [...]}`). Required; it must point at a list.
+  [...]}`). Required; it must point at a list, unless `key_column` is set.
+- `key_column` — only when the tool answers one entry per name instead of a
+  list, such as months in `{"series": {"total": {"2026-09": {...},
+  "2026-10": {...}}}}`. Set `rows_path` to that object (`series.total`) and
+  `key_column` to a new column name (`month`): each entry becomes one row,
+  the entry key lands in that `VARCHAR` column, first in the table, and
+  column paths are read inside the entry value. It must not repeat a
+  declared column name; `dedupe_on` may name it. A list at `rows_path` then
+  fails `fetch_not_tabular`.
 - `missing_rows_are_empty: true` — only when the tool leaves the list out
   (or sends null) on an empty answer, as GitHub search does with `items`;
   then no match is zero rows instead of `fetch_not_tabular`. With it on, a
   renamed list key also reads as zero rows, so leave it out for tools that
   always send the list.
 - `columns` — only what the page shows: `{name, path, type, required?}`
-  where `path` is a dotted path inside one row (`user.login`) and `type` is
+  where `path` is a dotted path inside one row (`user.login`; a key with an
+  inner space works too, `movements.Net New.accounts`) and `type` is
   `VARCHAR`, `BIGINT`, `DOUBLE`, `BOOLEAN`, `DATE`, `TIMESTAMP` or `JSON`.
   Mark `required: true` on the key you group or dedupe by: if the tool
   changes its answer and the field disappears, the fetch fails
@@ -685,7 +694,7 @@ document.addEventListener("DOMContentLoaded", () => {
 ### 5. Verify
 
 `artifact_data(id)` lists the `fetches` Agnes stored (name, source, tool,
-rows_path, columns, paging, max_pages, missing_rows_are_empty); the Data panel shows the same.
+rows_path, columns, paging, max_pages, missing_rows_are_empty, key_column); the Data panel shows the same.
 Then open the report yourself as a signed-in reader: you need your own
 connection to each source. Check the panels, the note under each, and
 `Agnes.freshness().refusals` in the console. If a fetch fails, its query's

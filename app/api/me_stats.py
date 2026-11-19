@@ -40,6 +40,7 @@ import duckdb
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 
+from app.api.session_sensitivity_models import CategoryScore, rating_out
 from app.auth.dependencies import _get_db, get_current_user
 from app.cursor import MAX_OFFSET
 from app.services import usage_stats
@@ -49,6 +50,7 @@ from src.repositories import (
     users_repo,
 )
 from src.session_telemetry.stored import owned_stored_keys
+from src.source_access.principal import is_view_as
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +77,11 @@ class SelfSessionRow(BaseModel):
     primary_model: str | None = None
     processed: bool
     download_url: str | None = None
+    sensitivity: str | None = None
+    restricted_by_you: bool = False
+    restrictable: bool = False
+    rated_at: str | None = None
+    scores: dict[str, CategoryScore] = {}
 
 
 class SelfSessionsResponse(BaseModel):
@@ -82,6 +89,7 @@ class SelfSessionsResponse(BaseModel):
     offset: int
     limit: int
     rows: list[SelfSessionRow]
+    sensitivity_enabled: bool = False
 
 
 class TokenDay(BaseModel):
@@ -429,12 +437,44 @@ def list_self_sessions(
         else:
             row["download_url"] = None
 
+    sensitivity_enabled = _attach_sensitivity(page, user_id, show_scores=not is_view_as(user))
     return {
         "total": total,
         "offset": offset,
         "limit": limit,
         "rows": page,
+        "sensitivity_enabled": sensitivity_enabled,
     }
+
+
+def _attach_sensitivity(rows: list[dict], user_id: str, *, show_scores: bool) -> bool:
+    from app.auth.session_sensitivity import held_back_threads
+    from app.instance_config import get_session_sensitivity_config
+    from src.repositories import RequiresPostgresBackend, session_classification_repo
+
+    if get_session_sensitivity_config() is None:
+        return False
+    thread_ids = [str(row["session_id"]) for row in rows if row.get("session_id")]
+    try:
+        held = held_back_threads("analyst", thread_ids)
+        repo = session_classification_repo()
+        decisions = repo.effective_decisions("analyst", list(held))
+        stored = repo.rows_for_threads("analyst", thread_ids)
+        analysed = repo.analysed_by_owner("analyst", thread_ids, user_id)
+    except RequiresPostgresBackend:
+        return False
+    for row in rows:
+        thread = str(row.get("session_id") or "")
+        data = stored.get(thread)
+        if thread in held:
+            row["sensitivity"] = decisions.get(thread, "pending")
+            row["restricted_by_you"] = bool(data and data.get("owner_restricted"))
+        row["restrictable"] = thread in analysed
+        if show_scores and data and data.get("user_id") == user_id and data.get("rated_at") is not None:
+            rating = rating_out(data)
+            row["rated_at"] = rating.rated_at
+            row["scores"] = rating.categories
+    return True
 
 
 @router.get("/summary", response_model=ActivitySummaryResponse)

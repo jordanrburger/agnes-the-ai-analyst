@@ -30,12 +30,13 @@ import time
 import uuid
 import zipfile
 from collections.abc import Iterable, Iterator
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import quote
 
+import anyio
 import duckdb
 from fastapi import (
     APIRouter,
@@ -676,6 +677,13 @@ def _require_valid_content_system_upload(extracted_root: Path) -> None:
         )
 
 
+def _inspect_uploaded_bundle(type_: str, scratch: Path, user: Any, request: Request) -> dict:
+    meta = _validate_and_extract_metadata(type_, scratch)
+    _refuse_content_system_from_agent(user, request, uploaded=scratch)
+    _require_valid_content_system_upload(scratch)
+    return meta
+
+
 def _require_stable_content_kind(previous_root: Path, incoming_root: Path) -> None:
     issue = content_system_check.kind_change_issue(previous_root, incoming_root)
     if issue:
@@ -929,6 +937,7 @@ def _submission_plugin_dir(
 # deployment this closes the race; the publish-gate model is already
 # defense-in-depth (LLM tier won't approve duplicate bytes anyway).
 _entity_write_locks: dict[str, asyncio.Lock] = {}
+_entity_write_lock_users: dict[str, int] = {}
 _entity_write_locks_guard = asyncio.Lock()
 
 
@@ -946,8 +955,17 @@ async def _hold_entity_write_lock(entity_id: str):
         if lock is None:
             lock = asyncio.Lock()
             _entity_write_locks[entity_id] = lock
-    async with lock:
-        yield
+        _entity_write_lock_users[entity_id] = _entity_write_lock_users.get(entity_id, 0) + 1
+    try:
+        async with lock:
+            yield
+    finally:
+        remaining = _entity_write_lock_users[entity_id] - 1
+        if remaining:
+            _entity_write_lock_users[entity_id] = remaining
+        else:
+            del _entity_write_lock_users[entity_id]
+            del _entity_write_locks[entity_id]
 
 
 def _find_reusable_approved_verdict(
@@ -1209,6 +1227,51 @@ async def _stream_to_temp(
     return tmp, total
 
 
+def _copy_upload_to_temp(
+    file: UploadFile, max_size: int, suffix: str = ".tmp"
+) -> tuple[tempfile._TemporaryFileWrapper, int]:
+    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
+    total = 0
+    try:
+        file.file.seek(0)
+        while True:
+            chunk = file.file.read(_CHUNK_SIZE)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_size:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"file_too_large (max {max_size // 1024 // 1024}MB)",
+                )
+            tmp.write(chunk)
+        tmp.flush()
+    except BaseException:
+        tmp.close()
+        Path(tmp.name).unlink(missing_ok=True)
+        raise
+    tmp.seek(0)
+    return tmp, total
+
+
+def _remove_trees(*paths: Path | None) -> None:
+    for path in paths:
+        if path is not None:
+            shutil.rmtree(path, ignore_errors=True)
+
+
+async def _remove_trees_off_loop(*paths: Path | None) -> None:
+    with anyio.CancelScope(shield=True):
+        await run_in_threadpool(_remove_trees, *paths)
+
+
+def _replace_tree(source: Path, target: Path) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if target.exists():
+        shutil.rmtree(target, ignore_errors=True)
+    shutil.copytree(source, target)
+
+
 # ---------------------------------------------------------------------------
 # ZIP validation + bake
 # ---------------------------------------------------------------------------
@@ -1278,7 +1341,7 @@ def _is_skill_file_upload(file: UploadFile) -> bool:
     return name.endswith(".skill")
 
 
-async def _intake_bundle_to_scratch(file: UploadFile, type_: str, scratch: Path) -> int:
+def _intake_bundle_to_scratch(file: UploadFile, type_: str, scratch: Path) -> int:
     """Stream the uploaded bundle into ``scratch`` and return bytes written.
 
     Accepts either:
@@ -1299,7 +1362,7 @@ async def _intake_bundle_to_scratch(file: UploadFile, type_: str, scratch: Path)
     if _is_skill_file_upload(file):
         if type_ != "skill":
             raise HTTPException(status_code=422, detail="skill_file_wrong_type")
-        tmp, size = await _stream_to_temp(file, MAX_SKILL_FILE_SIZE, suffix=".skill")
+        tmp, size = _copy_upload_to_temp(file, MAX_SKILL_FILE_SIZE, suffix=".skill")
         try:
             tmp.close()
             raw = Path(tmp.name).read_bytes()
@@ -1317,7 +1380,7 @@ async def _intake_bundle_to_scratch(file: UploadFile, type_: str, scratch: Path)
         return size
 
     # Default: a .zip bundle. Stream to temp, then extract into scratch.
-    tmp, size = await _stream_to_temp(file, MAX_ZIP_SIZE, suffix=".zip")
+    tmp, size = _copy_upload_to_temp(file, MAX_ZIP_SIZE, suffix=".zip")
     tmp.close()
     try:
         with zipfile.ZipFile(tmp.name, "r") as zf:
@@ -2499,7 +2562,7 @@ def _preview_field_issues(
 
 
 @router.post("/entities/preview", response_model=PreviewResponse)
-async def preview_entity(
+def preview_entity(
     file: UploadFile = File(...),
     type: str = Form(...),
     # The builder posts these alongside the bundle and always has — they were
@@ -2525,7 +2588,7 @@ async def preview_entity(
 
     scratch = Path(tempfile.mkdtemp(prefix="agnes_store_preview_"))
     try:
-        await _intake_bundle_to_scratch(file, type, scratch)
+        _intake_bundle_to_scratch(file, type, scratch)
         meta = _validate_and_extract_metadata(type, scratch)
         from src.store_guardrails.content_check import summarize_for_preview
 
@@ -2648,7 +2711,7 @@ def _run_publish_lint(entity_id: str) -> None:
 
 
 @router.post("/entities/dryrun", response_model=DryRunResponse)
-async def dryrun_entity(
+def dryrun_entity(
     file: UploadFile = File(...),
     type: str = Form(...),
     name: str | None = Form(None),
@@ -2670,10 +2733,6 @@ async def dryrun_entity(
     baked into a throwaway plugin tree, checked, and wiped in ``finally``
     exactly like :func:`preview_entity`.
 
-    Per-submitter dry-run quota + identical-bundle verdict caching are
-    deferred (tracked on #317) — the auth gate plus HTTP-level rate
-    limiting bound abuse until they land.
-
     ``lint_only=true`` returns ``inline`` + ``lint`` and SKIPS the LLM
     security review entirely (no ``verdict``, and ``would_publish`` is not
     meaningful). The advisory-lint panels use it so previewing findings never
@@ -2686,7 +2745,7 @@ async def dryrun_entity(
     plugin_root = Path(tempfile.mkdtemp(prefix="agnes_store_dryrun_baked_"))
     plugin_dir = plugin_root / "plugin"
     try:
-        await _intake_bundle_to_scratch(file, type, scratch)
+        _intake_bundle_to_scratch(file, type, scratch)
 
         meta = _validate_and_extract_metadata(type, scratch)
         published_name = _published_name(name, meta)
@@ -2730,10 +2789,7 @@ async def dryrun_entity(
         elif get_guardrails_enabled() and get_guardrails_llm_provider_ready():
             from src.store_guardrails import llm_review
 
-            # review_bundle makes a blocking Anthropic round-trip; run it
-            # off the event loop so a dry-run can't stall other requests.
-            verdict = await run_in_threadpool(
-                llm_review.review_bundle,
+            verdict = llm_review.review_bundle(
                 plugin_dir,
                 type_=type,
                 name=published_name,
@@ -2771,8 +2827,7 @@ async def dryrun_entity(
             if skill_md_path is not None:
                 skill_text = skill_md_path.read_text(encoding="utf-8", errors="replace")
                 lint_entity = {"name": published_name, "description": description, "type": type}
-                lint_report = await run_in_threadpool(
-                    _lint_skill_standalone,
+                lint_report = _lint_skill_standalone(
                     lint_entity,
                     skill_text,
                     plugin_dir=plugin_dir,
@@ -3185,13 +3240,7 @@ class CreateFromComponentsBody(BaseModel):
     dry_run: bool = False
 
 
-def _resolve_components(component_ids: list[str], user: dict, conn) -> list[dict]:
-    """Resolve + authorize the selected entity rows, in the caller's order.
-
-    An entity the caller cannot see is 404, never 403 — the same rule
-    ``_enforce_visibility`` follows on every other asset read, so a composite
-    cannot be used to probe for the existence of someone's private skill.
-    """
+def _check_component_count(component_ids: list[str]) -> None:
     if not component_ids:
         raise HTTPException(
             status_code=400,
@@ -3210,6 +3259,16 @@ def _resolve_components(component_ids: list[str], user: dict, conn) -> list[dict
                 "hint": f"A plugin can hold at most {MAX_COMPONENTS} items. Split it into two.",
             },
         )
+
+
+def _resolve_components(component_ids: list[str], user: dict, conn) -> list[dict]:
+    """Resolve + authorize the selected entity rows, in the caller's order.
+
+    An entity the caller cannot see is 404, never 403 — the same rule
+    ``_enforce_visibility`` follows on every other asset read, so a composite
+    cannot be used to probe for the existence of someone's private skill.
+    """
+    _check_component_count(component_ids)
     repo = store_entities_repo()
     seen: set = set()
     rows: list[dict] = []
@@ -3500,59 +3559,70 @@ async def create_entity_from_components(
     if not _NAME_RE.match(name):
         raise HTTPException(status_code=400, detail="invalid_name_format")
 
-    rows = _resolve_components(body.components, user, conn)
+    _check_component_count(body.components)
+    rows: list[dict] = []
 
-    scratch = Path(tempfile.mkdtemp(prefix="agnes_store_compose_"))
-    try:
-        _compose_components_scratch(
-            rows,
-            scratch=scratch,
-            name=name,
-            description=body.description,
-        )
-
-        if body.dry_run:
-            from src.store_guardrails.content_check import summarize_for_preview
-            from src.store_naming import humanize_name
-
-            meta = _validate_and_extract_metadata("plugin", scratch)
-            component_rows = summarize_for_preview(scratch, "plugin")
-            extracted_name = meta.get("name")
-            preview = PreviewResponse(
-                type="plugin",
-                name=extracted_name,
-                description=meta.get("description"),
-                title=humanize_name(extracted_name) if extracted_name else None,
-                field_issues=_preview_field_issues(
-                    user,
-                    type_="plugin",
-                    final_name=name,
-                    category=body.category,
-                ),
-                components=[
-                    PreviewComponent(
-                        type=row["type"],
-                        name=row.get("name") or None,
-                        file=row["file"],
-                        description=row.get("description") or None,
-                        ok=row["ok"],
-                        issues=row["issues"],
-                    )
-                    for row in component_rows
-                ],
+    def compose() -> PreviewResponse | io.BytesIO:
+        scratch = Path(tempfile.mkdtemp(prefix="agnes_store_compose_"))
+        try:
+            _compose_components_scratch(
+                rows,
+                scratch=scratch,
+                name=name,
+                description=body.description,
             )
-            return JSONResponse(status_code=200, content=preview.model_dump())
 
-        buf = io.BytesIO()
-        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-            for f in sorted(scratch.rglob("*")):
-                if f.is_file():
-                    zf.write(f, f.relative_to(scratch).as_posix())
-        buf.seek(0)
-    finally:
-        shutil.rmtree(scratch, ignore_errors=True)
+            if body.dry_run:
+                from src.store_guardrails.content_check import summarize_for_preview
+                from src.store_naming import humanize_name
 
-    upload = UploadFile(file=buf, filename=f"{name}.zip")
+                meta = _validate_and_extract_metadata("plugin", scratch)
+                component_rows = summarize_for_preview(scratch, "plugin")
+                extracted_name = meta.get("name")
+                return PreviewResponse(
+                    type="plugin",
+                    name=extracted_name,
+                    description=meta.get("description"),
+                    title=humanize_name(extracted_name) if extracted_name else None,
+                    field_issues=_preview_field_issues(
+                        user,
+                        type_="plugin",
+                        final_name=name,
+                        category=body.category,
+                    ),
+                    components=[
+                        PreviewComponent(
+                            type=row["type"],
+                            name=row.get("name") or None,
+                            file=row["file"],
+                            description=row.get("description") or None,
+                            ok=row["ok"],
+                            issues=row["issues"],
+                        )
+                        for row in component_rows
+                    ],
+                )
+
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+                for f in sorted(scratch.rglob("*")):
+                    if f.is_file():
+                        zf.write(f, f.relative_to(scratch).as_posix())
+            buf.seek(0)
+            return buf
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+
+    lockable = await run_in_threadpool(_resolve_components, body.components, user, conn)
+    async with AsyncExitStack() as held:
+        for component_id in sorted({str(row["id"]) for row in lockable}):
+            await held.enter_async_context(_hold_entity_write_lock(component_id))
+        rows = await run_in_threadpool(_resolve_components, body.components, user, conn)
+        composed = await run_in_threadpool(compose)
+    if isinstance(composed, PreviewResponse):
+        return JSONResponse(status_code=200, content=composed.model_dump())
+
+    upload = UploadFile(file=composed, filename=f"{name}.zip")
     return await create_entity(
         background_tasks,
         request,
@@ -3707,11 +3777,9 @@ async def create_entity(
     scratch = Path(tempfile.mkdtemp(prefix="agnes_store_"))
     uncommitted_entity_dir: Path | None = None
     try:
-        await _intake_bundle_to_scratch(file, type, scratch)
+        await run_in_threadpool(_intake_bundle_to_scratch, file, type, scratch)
 
-        meta = _validate_and_extract_metadata(type, scratch)
-        _refuse_content_system_from_agent(user, request, uploaded=scratch)
-        _require_valid_content_system_upload(scratch)
+        meta = await run_in_threadpool(_inspect_uploaded_bundle, type, scratch, user, request)
         final_name = _published_name(name, meta)
         if not final_name:
             raise HTTPException(status_code=400, detail="missing_name")
@@ -3757,7 +3825,8 @@ async def create_entity(
             raise HTTPException(status_code=409, detail="conflict_global_suffix")
         plugin_dir = _plugin_dir(entity_id)
         uncommitted_entity_dir = _entity_dir(entity_id)
-        file_size = _bake_plugin_tree(
+        file_size = await run_in_threadpool(
+            _bake_plugin_tree,
             type_=type,
             extracted_root=scratch,
             plugin_dir=plugin_dir,
@@ -3765,16 +3834,10 @@ async def create_entity(
             suffixed=suffixed,
             description=final_description,
         )
-        version = compute_entity_version(plugin_dir)
+        version = await run_in_threadpool(compute_entity_version, plugin_dir)
 
-        # v37: also seed versions/v1/plugin/ so the restore endpoint
-        # can copy v1 bytes forward later. Same content as the live
-        # plugin/ dir; cheap copy.
         v1_plugin = _entity_dir(entity_id) / "versions" / "v1" / "plugin"
-        v1_plugin.parent.mkdir(parents=True, exist_ok=True)
-        if v1_plugin.exists():
-            shutil.rmtree(v1_plugin, ignore_errors=True)
-        shutil.copytree(plugin_dir, v1_plugin)
+        await run_in_threadpool(_replace_tree, plugin_dir, v1_plugin)
 
         # ---- Guardrail pipeline ------------------------------------------
         #
@@ -3783,12 +3846,14 @@ async def create_entity(
         # hard-rejected — no entity row, no submission row, no bundle on
         # disk. Quarantine + admin rescan apply ONLY to the async LLM
         # path (see runner.run_llm_review). See docs/STORE_GUARDRAILS.md.
-        inline = run_inline_checks(
+        inline = await run_in_threadpool(
+            run_inline_checks,
             plugin_dir,
             type_=type,
             description=final_description,
         )
-        _reject_inline_or_continue(
+        await run_in_threadpool(
+            _reject_inline_or_continue,
             conn=conn,
             user=user,
             inline=inline,
@@ -3804,7 +3869,7 @@ async def create_entity(
         # persisted (as a submission row).
         from src.store_guardrails.bundle_meta import compute_bundle_meta
 
-        bundle_meta = compute_bundle_meta(plugin_dir)
+        bundle_meta = await run_in_threadpool(compute_bundle_meta, plugin_dir)
         subs_repo = store_submissions_repo()
 
         # Three-state matrix (fail-CLOSED on misconfig):
@@ -3831,6 +3896,11 @@ async def create_entity(
         photo_rel = await _save_photo(photo, entity_id) if photo else None
         doc_rels = await _save_docs(docs, entity_id)
 
+        conflicting = repo.get_by_owner_and_name(user["id"], final_name, exclude_archived=True)
+        if conflicting:
+            raise _owner_name_conflict(conflicting)
+        if _suffixed_already_taken(suffixed, exclude_archived=True):
+            raise HTTPException(status_code=409, detail="conflict_global_suffix")
         try:
             repo.create(
                 id=entity_id,
@@ -3847,12 +3917,12 @@ async def create_entity(
                 video_url=video_url,
                 doc_paths=doc_rels,
                 file_size=file_size,
-                visibility_status=initial_visibility,
+                visibility_status="hidden" if access == "private" else initial_visibility,
                 tagline=final_tagline,
                 publisher_kind=publisher_kind,
             )
         except (duckdb.ConstraintException, duckdb.TransactionException, sa_exc.IntegrityError):
-            shutil.rmtree(_entity_dir(entity_id), ignore_errors=True)
+            await _remove_trees_off_loop(_entity_dir(entity_id))
             conflicting = repo.get_by_owner_and_name(user["id"], final_name)
             if not conflicting:
                 raise
@@ -3922,20 +3992,11 @@ async def create_entity(
             except Exception:
                 row_persisted = True
             if not row_persisted:
-                shutil.rmtree(uncommitted_entity_dir, ignore_errors=True)
+                await _remove_trees_off_loop(uncommitted_entity_dir)
         raise
     finally:
-        shutil.rmtree(scratch, ignore_errors=True)
+        await _remove_trees_off_loop(scratch)
 
-    # Private = owner-only. Flip straight after creation; the review may still
-    # be in flight, but `set_visibility_if_pending` only promotes from
-    # 'pending', so 'hidden' sticks. This is the single implementation of the
-    # access choice — the JSON sibling routes its `access` through here.
-    if access == "private":
-        try:
-            store_entities_repo().set_visibility(entity_id, "hidden")
-        except Exception:
-            logger.exception("store: could not mark entity %s private", entity_id)
     if template_for_everyone:
         _share_template_by_access(entity_id, "everyone", user, conn, background_tasks)
     try:
@@ -4163,11 +4224,11 @@ async def _update_entity_locked(
             },
         )
 
-    _refuse_content_system_from_agent(user, request, entity_id=entity_id)
+    await run_in_threadpool(_refuse_content_system_from_agent, user, request, entity_id=entity_id)
     if (
         name is not None
         and name.strip() != entity["name"]
-        and content_system_check.carries_payload(_entity_dir(entity_id))
+        and await run_in_threadpool(content_system_check.carries_payload, _entity_dir(entity_id))
     ):
         raise HTTPException(
             status_code=409,
@@ -4231,13 +4292,15 @@ async def _update_entity_locked(
     if access == "everyone" and _current_access(entity) == "private":
         _require_stored_plugin_name_fits(entity)
         access_plugin_dir = _plugin_dir(entity_id)
-        access_inline = run_inline_checks(
+        access_inline = await run_in_threadpool(
+            run_inline_checks,
             access_plugin_dir,
             type_=entity["type"],
             description=entity.get("description"),
             new_bundle=False,
         )
-        _reject_inline_or_continue(
+        await run_in_threadpool(
+            _reject_inline_or_continue,
             conn=conn,
             user=user,
             inline=access_inline,
@@ -4343,12 +4406,10 @@ async def _update_entity_locked(
         new_version_dir = version_root  # exposed to outer scope
         backup_plugin: Path | None = None  # set if the swap starts
         try:
-            await _intake_bundle_to_scratch(file, entity["type"], scratch)
+            await run_in_threadpool(_intake_bundle_to_scratch, file, entity["type"], scratch)
 
-            _validate_and_extract_metadata(entity["type"], scratch)
-            _refuse_content_system_from_agent(user, request, uploaded=scratch)
-            _require_valid_content_system_upload(scratch)
-            _require_stable_content_kind(_entity_dir(entity_id) / "plugin", scratch)
+            await run_in_threadpool(_inspect_uploaded_bundle, entity["type"], scratch, user, request)
+            await run_in_threadpool(_require_stable_content_kind, _entity_dir(entity_id) / "plugin", scratch)
             # v49 phase-3: read the stored synthetic_name. Entity row was
             # loaded before any rename — `synthetic_name` is the OLD value
             # baked-tree code expects (rename, when present, is applied
@@ -4357,7 +4418,8 @@ async def _update_entity_locked(
             # Bake into the staging dir — _bake_plugin_tree creates the
             # target if missing and does its own rmtree on existing
             # children, so the staging path being fresh is fine.
-            _bake_plugin_tree(
+            await run_in_threadpool(
+                _bake_plugin_tree,
                 type_=entity["type"],
                 extracted_root=scratch,
                 plugin_dir=staging_plugin,
@@ -4365,9 +4427,10 @@ async def _update_entity_locked(
                 suffixed=suffixed,
                 description=description if description is not None else entity.get("description"),
             )
-            new_version = compute_entity_version(staging_plugin)
+            new_version = await run_in_threadpool(compute_entity_version, staging_plugin)
 
-            inline_after_update = run_inline_checks(
+            inline_after_update = await run_in_threadpool(
+                run_inline_checks,
                 staging_plugin,
                 type_=entity["type"],
                 description=description if description is not None else entity.get("description"),
@@ -4377,7 +4440,8 @@ async def _update_entity_locked(
             # the live ``plugin/`` tree was never touched) and raises 422
             # with code=validation_failed or code=security_blocked. The
             # outer `finally` still wipes `scratch` regardless.
-            _reject_inline_or_continue(
+            await run_in_threadpool(
+                _reject_inline_or_continue,
                 conn=conn,
                 user=user,
                 inline=inline_after_update,
@@ -4402,7 +4466,7 @@ async def _update_entity_locked(
             # serves an approved version"; with guardrails off every
             # accepted submission is implicitly approved.
         finally:
-            shutil.rmtree(scratch, ignore_errors=True)
+            await _remove_trees_off_loop(scratch)
             # Inline-fail cleanup is owned by _reject_inline_or_continue
             # (rmtrees the staged version dir before raising). The
             # backup_plugin orphan check below covers the historical
@@ -4472,7 +4536,8 @@ async def _update_entity_locked(
             # at the prior slug until promotion copies the renamed
             # version dir over live.
             try:
-                _rename_baked_tree(
+                await run_in_threadpool(
+                    _rename_baked_tree,
                     type_=entity["type"],
                     plugin_dir=new_version_dir / "plugin",
                     old_suffix=old_suffix,
@@ -4546,7 +4611,7 @@ async def _update_entity_locked(
 
         # Hash the NEW version dir, not live (which still holds the
         # prior approved bytes during a guardrails-on edit).
-        accepted_meta = compute_bundle_meta(new_version_dir / "plugin")
+        accepted_meta = await run_in_threadpool(compute_bundle_meta, new_version_dir / "plugin")
         sub_id = subs_repo.create(
             submitter_id=user["id"],
             submitter_email=user.get("email"),
@@ -4592,7 +4657,7 @@ async def _update_entity_locked(
             # attribution lookup is live — `MarketplaceItemLookup`
             # resolves flea entities by name at event time, so no
             # separate `update_flea_attribution` refresh is needed.
-            promote_to_version(entity_id, appended_n, repo)
+            await run_in_threadpool(promote_to_version, entity_id, appended_n, repo)
         # Else (enabled + not-ready): submission sits at pending_llm,
         # live continues serving the prior approved version. Admin
         # retries from /admin/store/submissions once credentials are
@@ -4628,7 +4693,8 @@ async def _update_entity_locked(
     # partially-applied request. See the comment at the old, removed call
     # site for why this ordering matters (Devin review follow-up on #2715).
     if access is not None:
-        _apply_access_tier_change(
+        await run_in_threadpool(
+            _apply_access_tier_change,
             entity=entity,
             access=access,
             latest_sub=latest_sub,
@@ -4716,7 +4782,7 @@ async def _restore_version_locked(
     if entity["owner_user_id"] != user["id"] and not is_user_admin(user["id"], conn):
         _enforce_visibility(entity, user, conn)
         raise HTTPException(status_code=403, detail="not_owner")
-    _refuse_content_system_from_agent(user, request, entity_id=entity_id)
+    await run_in_threadpool(_refuse_content_system_from_agent, user, request, entity_id=entity_id)
 
     # Block while pending — same gate as PUT. Gate on submission
     # status directly so v2+ deferred-promotion edits don't slip
@@ -4779,7 +4845,7 @@ async def _restore_version_locked(
                 "version_no": version_no,
             },
         )
-    _require_stable_content_kind(_entity_dir(entity_id) / "plugin", source_dir)
+    await run_in_threadpool(_require_stable_content_kind, _entity_dir(entity_id) / "plugin", source_dir)
     if entity["type"] == "plugin":
         try:
             manifest = json.loads((source_dir / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
@@ -4806,13 +4872,11 @@ async def _restore_version_locked(
     new_version_no = (max(history_ns) if history_ns else int(entity.get("version_no") or 1)) + 1
     target_root = _entity_dir(entity_id) / "versions" / f"v{new_version_no}"
     target_plugin = target_root / "plugin"
-    if target_plugin.exists():
-        shutil.rmtree(target_plugin, ignore_errors=True)
-    target_root.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(source_dir, target_plugin)
+    await run_in_threadpool(_replace_tree, source_dir, target_plugin)
 
-    new_version = compute_entity_version(target_plugin)
-    inline = run_inline_checks(
+    new_version = await run_in_threadpool(compute_entity_version, target_plugin)
+    inline = await run_in_threadpool(
+        run_inline_checks,
         target_plugin,
         type_=entity["type"],
         description=entity.get("description"),
@@ -4822,7 +4886,8 @@ async def _restore_version_locked(
     # entirely — live tree untouched, no entity/submission row to
     # create. The submitter sees the structured 422 and either fixes
     # the source version (rare) or restores a different version.
-    _reject_inline_or_continue(
+    await run_in_threadpool(
+        _reject_inline_or_continue,
         conn=conn,
         user=user,
         inline=inline,
@@ -4839,7 +4904,7 @@ async def _restore_version_locked(
     # swap + version_no/version/file_size bump) waits on LLM approval.
     from src.store_guardrails.bundle_meta import compute_bundle_meta
 
-    target_meta = compute_bundle_meta(target_plugin)
+    target_meta = await run_in_threadpool(compute_bundle_meta, target_plugin)
     # Same three-state hold-for-review matrix as create/edit.
     guardrails_enabled = get_guardrails_enabled()
     provider_ready = get_guardrails_llm_provider_ready()
@@ -4945,7 +5010,7 @@ async def _restore_version_locked(
         )
         # Forward-only promote (same gate as runner / override).
         if appended_n > int(entity.get("version_no") or 0):
-            promote_to_version(entity_id, appended_n, repo)
+            await run_in_threadpool(promote_to_version, entity_id, appended_n, repo)
         _invalidate_etag()
         return _entity_to_response(conn, repo.get(entity_id))  # type: ignore[arg-type]
 
@@ -4980,7 +5045,7 @@ async def _restore_version_locked(
         _schedule_llm_review(background_tasks, sub_id, target_plugin)
     elif not hold_for_review:
         # Guardrails explicitly disabled — inline-promote atomically.
-        promote_to_version(entity_id, appended_n, repo)
+        await run_in_threadpool(promote_to_version, entity_id, appended_n, repo)
     # Else (enabled + not-ready): defer promotion, await admin retry.
 
     _invalidate_etag()
@@ -5131,6 +5196,16 @@ async def set_entity_publisher(
     re-synced from the identity provider, so a derived value would silently
     reclassify already-published skills when an author changes groups.
     """
+    async with _hold_entity_write_lock(entity_id):
+        return _set_entity_publisher_locked(entity_id, payload, user, conn)
+
+
+def _set_entity_publisher_locked(
+    entity_id: str,
+    payload: PublisherUpdateRequest,
+    user: dict,
+    conn: duckdb.DuckDBPyConnection,
+) -> StoreEntityResponse:
     repo = store_entities_repo()
     entity = repo.get(entity_id)
     if not entity:
@@ -5393,7 +5468,7 @@ def add_for_author(entity_id: str) -> bool:
 # ---------------------------------------------------------------------------
 
 
-def _purge_entity(entity_id: str) -> dict[str, int]:
+async def _purge_entity(entity_id: str) -> dict[str, int]:
     """Remove a store entity and everything that points at it.
 
     The single hard-delete path. Two routes reach it — the owner/admin
@@ -5419,7 +5494,7 @@ def _purge_entity(entity_id: str) -> dict[str, int]:
     # The record cleanup is shared with the nightly sweep's whole-item path
     # (src/store_purge.py), so the two cannot drift apart again.
     removed = purge_entity_records(entity_id)
-    shutil.rmtree(_entity_dir(entity_id), ignore_errors=True)
+    await _remove_trees_off_loop(_entity_dir(entity_id))
     # v46: attribution lookup is live — the next UsageProcessor tick
     # rebuilds its in-memory cache without the deleted entity.
     _invalidate_etag()
@@ -5452,6 +5527,17 @@ async def delete_entity(
     deliberately-Private row is not that — see
     ``is_own_unflagged_private``.
     """
+    async with _hold_entity_write_lock(entity_id):
+        await _delete_entity_locked(entity_id=entity_id, hard=hard, user=user, conn=conn)
+
+
+async def _delete_entity_locked(
+    *,
+    entity_id: str,
+    hard: bool,
+    user: dict,
+    conn: duckdb.DuckDBPyConnection,
+) -> None:
     entity = store_entities_repo().get(entity_id)
     if not entity:
         raise HTTPException(status_code=404, detail="entity_not_found")
@@ -5522,7 +5608,7 @@ async def delete_entity(
         )
 
     if hard:
-        removed = _purge_entity(entity_id)
+        removed = await _purge_entity(entity_id)
         _audit(
             conn,
             user["id"],
@@ -5554,7 +5640,8 @@ async def delete_entity(
         old_suffix = suffixed_name(original_name, owner_username)
         new_suffix = suffixed_name(new_name, owner_username)
         try:
-            _rename_baked_tree(
+            await run_in_threadpool(
+                _rename_baked_tree,
                 type_=entity["type"],
                 plugin_dir=_plugin_dir(entity_id),
                 old_suffix=old_suffix,
@@ -5913,6 +6000,30 @@ async def export_bundle(
     Filters mirror the listing endpoint so a backup workflow can scope by
     type/owner if needed.
     """
+    async with _bundle_export_lock:
+        return await run_in_threadpool(
+            _export_bundle_sync,
+            type=type,
+            category=category,
+            search=search,
+            owner=owner,
+            user=user,
+            conn=conn,
+        )
+
+
+_bundle_export_lock = asyncio.Lock()
+
+
+def _export_bundle_sync(
+    *,
+    type: str | None,
+    category: str | None,
+    search: str | None,
+    owner: str | None,
+    user: dict,
+    conn: duckdb.DuckDBPyConnection,
+) -> Response:
     if type and type not in _VALID_TYPES:
         raise HTTPException(status_code=400, detail="invalid_type")
     # `owner=me` magic value resolves to the caller's user id — used by
@@ -6173,85 +6284,97 @@ async def import_bundle(
     if mode not in {"merge", "replace", "skip"}:
         raise HTTPException(status_code=400, detail="invalid_mode")
 
-    tmp, _ = await _stream_to_temp(file, MAX_ZIP_SIZE * 4, suffix=".zip")
-    tmp.close()
-    extract_root = Path(tempfile.mkdtemp(prefix="agnes_store_import_"))
-    try:
+    async with _bundle_import_lock:
+        extract_root = Path(tempfile.mkdtemp(prefix="agnes_store_import_"))
         try:
-            with zipfile.ZipFile(tmp.name, "r") as zf:
-                _safe_zip_extract(zf, extract_root)
-        except zipfile.BadZipFile:
-            raise HTTPException(status_code=422, detail="zip_invalid")
-        finally:
-            Path(tmp.name).unlink(missing_ok=True)
+            entries = await run_in_threadpool(_extract_import_bundle, file, extract_root)
 
-        manifest_path = extract_root / "manifest.json"
-        if not manifest_path.is_file():
-            raise HTTPException(status_code=422, detail="manifest_missing")
-        try:
-            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            raise HTTPException(status_code=422, detail="manifest_invalid")
-        if not isinstance(manifest, dict) or manifest.get("format") != BUNDLE_FORMAT_VERSION:
-            raise HTTPException(
-                status_code=422,
-                detail=f"manifest_unsupported_format (expected {BUNDLE_FORMAT_VERSION})",
+            imported = replaced = skipped = stubs = 0
+            errors: list[dict] = []
+            for entry in entries:
+                if not isinstance(entry, dict) or not entry.get("entity_id"):
+                    errors.append({"entry": entry, "error": "entry_missing_id"})
+                    continue
+                try:
+                    async with _hold_entity_write_lock(str(entry["entity_id"])):
+                        outcome, sc = await run_in_threadpool(
+                            _import_one_entry,
+                            conn,
+                            entry,
+                            extract_root,
+                            mode=mode,
+                            actor_user_id=user["id"],
+                        )
+                except HTTPException:
+                    raise
+                except Exception as exc:
+                    errors.append({"entity_id": entry.get("entity_id"), "error": str(exc)})
+                    continue
+                stubs += sc
+                if outcome == "imported":
+                    imported += 1
+                elif outcome == "replaced":
+                    replaced += 1
+                elif outcome == "skipped":
+                    skipped += 1
+
+            await run_in_threadpool(
+                _audit,
+                conn,
+                user["id"],
+                "store.bundle.import",
+                "bundle",
+                {
+                    "mode": mode,
+                    "imported": imported,
+                    "replaced": replaced,
+                    "skipped": skipped,
+                    "stub_users_created": stubs,
+                    "errors": len(errors),
+                },
             )
-        entries = manifest.get("entries") or []
-        if not isinstance(entries, list):
-            raise HTTPException(status_code=422, detail="manifest_entries_invalid")
+            _invalidate_etag()
+            return ImportBundleResponse(
+                imported=imported,
+                replaced=replaced,
+                skipped=skipped,
+                stub_users_created=stubs,
+                errors=errors,
+            )
+        finally:
+            await _remove_trees_off_loop(extract_root)
 
-        imported = replaced = skipped = stubs = 0
-        errors: list[dict] = []
-        for entry in entries:
-            if not isinstance(entry, dict) or not entry.get("entity_id"):
-                errors.append({"entry": entry, "error": "entry_missing_id"})
-                continue
-            try:
-                outcome, sc = _import_one_entry(
-                    conn,
-                    entry,
-                    extract_root,
-                    mode=mode,
-                    actor_user_id=user["id"],
-                )
-            except HTTPException:
-                raise
-            except Exception as exc:
-                errors.append({"entity_id": entry.get("entity_id"), "error": str(exc)})
-                continue
-            stubs += sc
-            if outcome == "imported":
-                imported += 1
-            elif outcome == "replaced":
-                replaced += 1
-            elif outcome == "skipped":
-                skipped += 1
 
-        _audit(
-            conn,
-            user["id"],
-            "store.bundle.import",
-            "bundle",
-            {
-                "mode": mode,
-                "imported": imported,
-                "replaced": replaced,
-                "skipped": skipped,
-                "stub_users_created": stubs,
-                "errors": len(errors),
-            },
-        )
-        _invalidate_etag()
-        return ImportBundleResponse(
-            imported=imported,
-            replaced=replaced,
-            skipped=skipped,
-            stub_users_created=stubs,
-            errors=errors,
-        )
+_bundle_import_lock = asyncio.Lock()
+
+
+def _extract_import_bundle(file: UploadFile, extract_root: Path) -> list:
+    tmp, _ = _copy_upload_to_temp(file, MAX_ZIP_SIZE * 4, suffix=".zip")
+    tmp.close()
+    try:
+        with zipfile.ZipFile(tmp.name, "r") as zf:
+            _safe_zip_extract(zf, extract_root)
+    except zipfile.BadZipFile:
+        raise HTTPException(status_code=422, detail="zip_invalid")
     finally:
-        shutil.rmtree(extract_root, ignore_errors=True)
+        Path(tmp.name).unlink(missing_ok=True)
+
+    manifest_path = extract_root / "manifest.json"
+    if not manifest_path.is_file():
+        raise HTTPException(status_code=422, detail="manifest_missing")
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise HTTPException(status_code=422, detail="manifest_invalid")
+    if not isinstance(manifest, dict) or manifest.get("format") != BUNDLE_FORMAT_VERSION:
+        raise HTTPException(
+            status_code=422,
+            detail=f"manifest_unsupported_format (expected {BUNDLE_FORMAT_VERSION})",
+        )
+    entries = manifest.get("entries") or []
+    if not isinstance(entries, list):
+        raise HTTPException(status_code=422, detail="manifest_entries_invalid")
+    return entries
 
 
 # ---------------------------------------------------------------------------

@@ -1,0 +1,28 @@
+template:
+  title: Inactive SaaS accounts review
+  department: IT
+  summary: Every month, reads the SaaS account list already in Agnes, has an agent pick the accounts nobody used for 60 days and opens one Jira issue for IT to review them.
+definition:
+  workflow: saas-account-review
+  goal: "IT reviews every month the SaaS accounts nobody used for 60 days, so licences are not paid for nothing"
+  trigger: {schedule: "cron 0 9 1 * *"}
+  bindings:
+    analyst: {agent: your-it-analyst}
+    it_lead: {person: it-lead@example.com}
+    tracker: {jira_project: "your-site-id/IT/Task"}
+    jira: {connection: "your-jira-connection"}
+  budget: {usd: 1}
+  do:
+    - accounts:
+        call: agnes.query
+        input: {sql: "SELECT tool, account_email, last_login_date, monthly_cost FROM your_saas_accounts_table WHERE last_login_date < CURRENT_DATE - 60 ORDER BY monthly_cost DESC LIMIT 200"}
+    - review:
+        agent: $bindings.analyst
+        task: "List the inactive accounts by tool with the monthly cost, and the total that could be saved. Mark accounts that look like shared or service accounts."
+        input: {accounts: $accounts.output.rows}
+        output_schema: {summary: string, total: string}
+        budget: {usd: 0.5, tokens: 50000, minutes: 5}
+    - ticket:
+        call: jira.create_issue
+        input: {project: $bindings.tracker, summary: "Review inactive SaaS accounts ($review.output.total a month)", description: $review.output.summary}
+        approval: person($bindings.it_lead)

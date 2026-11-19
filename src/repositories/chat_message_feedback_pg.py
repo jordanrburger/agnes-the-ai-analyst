@@ -287,3 +287,41 @@ class ChatMessageFeedbackPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(sa.text(query), params).mappings().all()
         return [(r["session_id"], r["latest"]) for r in rows]
+
+    def capability_evidence(
+        self, *, since: datetime, limit: int, agent_id: str | None = None, receiver_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        from src.repositories.capability_evidence_pg import live_person_sql
+
+        clauses = [
+            "f.verdict = 'up'",
+            "f.source = 'user'",
+            "f.created_at >= :since",
+            "ag.deleted_at IS NULL",
+            "f.user_id <> ag.owner_user_id",
+            live_person_sql("f.user_id"),
+        ]
+        params: dict[str, Any] = {"since": since, "limit": max(1, int(limit))}
+        if agent_id is not None:
+            clauses.append("cs.agent_id = :agent")
+            params["agent"] = agent_id
+        if receiver_id is not None:
+            clauses.append("f.user_id = :receiver")
+            params["receiver"] = receiver_id
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT f.session_id AS ref, cs.agent_id AS holder_id, f.user_id AS receiver_user_id, "
+                        "min(f.created_at) AS occurred_at, f.session_id AS thread_id "
+                        "FROM chat_message_feedback f JOIN chat_sessions cs ON cs.id = f.session_id "
+                        "JOIN agents ag ON ag.id = cs.agent_id "
+                        f"WHERE {' AND '.join(clauses)} GROUP BY f.session_id, cs.agent_id, f.user_id "
+                        "ORDER BY occurred_at DESC, f.session_id LIMIT :limit"
+                    ),
+                    params,
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]

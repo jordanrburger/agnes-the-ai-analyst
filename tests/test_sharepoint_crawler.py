@@ -17,6 +17,7 @@ wrappers exist to provide.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import copy
 import json
 import logging
@@ -937,7 +938,13 @@ class TestIngestorRejectedRaisesInsteadOfStranding:
 
         ingestor = crawler._Ingestor.__new__(crawler._Ingestor)
         ingestor._sources_repo = type(
-            "R", (), {"resolve": staticmethod(lambda *a, **kw: None), "get": staticmethod(lambda *a: None)}
+            "R",
+            (),
+            {
+                "resolve": staticmethod(lambda *a, **kw: None),
+                "get": staticmethod(lambda *a: None),
+                "document_write_lock": staticmethod(lambda *a, **kw: contextlib.nullcontext(None)),
+            },
         )()
 
         with pytest.raises(RuntimeError, match="ingest_error: NUL byte"):
@@ -975,6 +982,9 @@ class TestIngestorRejectedRaisesInsteadOfStranding:
         synced: list[tuple[str, str | None]] = []
 
         class _Sources:
+            def document_write_lock(self, *a, **kw):
+                return contextlib.nullcontext(None)
+
             def resolve(self, *a, **kw):
                 return None
 
@@ -11041,6 +11051,9 @@ class TestIngestorDatabaseBound:
         def __init__(self) -> None:
             self.seen: list[int | None] = []
 
+        def document_write_lock(self, *a, **kw):
+            return contextlib.nullcontext(None)
+
         def resolve(self, collection_id, stable_id):
             from src import db_pg
 
@@ -11102,18 +11115,29 @@ class TestIngestorDatabaseBound:
 
         assert seen == [9000]
 
-    def test_a_database_wait_past_the_bound_is_retried_every_run_and_never_doomed(self, crawl_env, monkeypatch):
+    @pytest.mark.parametrize("rejected_by_ingest_file", [False, True])
+    def test_a_database_wait_past_the_bound_is_retried_every_run_and_never_doomed(
+        self, crawl_env, monkeypatch, rejected_by_ingest_file
+    ):
         import sqlalchemy as sa
+
+        from connectors.sharepoint import failure_class
 
         class _Cancelled(Exception):
             sqlstate = "57014"
 
         outcome = {"fail": True}
 
+        def cancelled() -> Exception:
+            if rejected_by_ingest_file:
+                reason = "ingest_error: (psycopg.errors.QueryCanceled) canceling statement due to statement timeout"
+                return failure_class.IngestRejected("Book.md", {"reason": reason, "database_bound": True})
+            return sa.exc.OperationalError("UPDATE corpus_files", {}, _Cancelled("canceling statement"))
+
         class _BlockedIngestor(FakeIngestor):
             def ingest(self, **kwargs):
                 if outcome["fail"]:
-                    raise sa.exc.OperationalError("UPDATE corpus_files", {}, _Cancelled("canceling statement"))
+                    raise cancelled()
                 return super().ingest(**kwargs)
 
         def handler(request: httpx.Request) -> httpx.Response:

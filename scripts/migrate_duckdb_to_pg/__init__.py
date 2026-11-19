@@ -97,6 +97,8 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "agent_notify_outbox": ["key"],
     "agent_thread_post_receipts": ["producer_key"],
     "user_memory_settings": ["user_id"],
+    "session_classification_chunks": ["source", "thread_id", "idx"],
+    "session_sensitivity_state": ["key"],
     "chat_channel_members": ["channel_id", "user_id"],
     "chat_channel_scope_items": ["channel_id", "resource_type", "resource_id"],
     "chat_channel_read_marks": ["thread_id", "user_id"],
@@ -135,6 +137,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "artifact_access_ends": ["artifact_id", "target_kind", "target_id"],
     "artifact_agent_content_grants": ["artifact_id", "agent_id"],
     "artifact_sheet_drafts": ["artifact_id"],
+    "artifact_reader_drafts": ["artifact_id", "version_number", "page_key", "reader_kind", "reader_id"],
     "artifact_sheet_draft_changes": ["artifact_id", "revision"],
     "artifact_page_versions": ["page_id", "number"],
     "artifact_spaces": ["artifact_id"],
@@ -211,6 +214,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "telegram_links": ["user_id"],
     "pending_codes": ["code"],
     "session_processor_state": ["processor_name", "session_file"],
+    "session_classification": ["source", "thread_id"],
     "session_extraction_state": ["session_file"],
     "usage_session_summary": ["session_file"],
     "usage_tool_daily": ["day", "tool_name", "source"],
@@ -266,6 +270,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "node_match_keys": ["type", "key_kind", "key_value", "natural_key"],
     "node_match_key_sources": ["type", "natural_key", "corpus_file_id"],
     "graph_keep_apart": ["apart_id", "side", "natural_key"],
+    "claim_values": ["claim_id", "key", "ord"],
     # external SSO login (0079) — PG-only with no DuckDB source; the
     # identity table's PK IS the bound user (one external identity per
     # user), and sso_config keeps its default "id" PK.
@@ -295,6 +300,8 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "google_group_sync_state": ["user_id"],
     "org_sources": ["source"],
     "user_org_attributes": ["email"],
+    "directory_sync_rows": ["source", "email"],
+    "job_descriptions": ["user_id"],
     "source_user_credentials": ["connection_key", "user_id"],
     "source_oauth_flows": ["nonce"],
     "group_sync_state": ["user_id", "source"],
