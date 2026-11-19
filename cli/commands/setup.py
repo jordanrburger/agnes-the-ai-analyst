@@ -88,7 +88,7 @@ def bootstrap(
         typer.echo(f"Admin user created: {admin_email}")
         try:
             save_token(token, admin_email)
-        except OSError as e:
+        except (OSError, ValueError) as e:
             typer.echo(f"Could not save the token locally: {e}", err=True)
             server = canonical_server_url(str(resp.request.url).removesuffix("/auth/bootstrap"))
             typer.echo(
