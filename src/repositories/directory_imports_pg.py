@@ -56,7 +56,7 @@ def _source_meta(conn: sa.Connection, source: str) -> dict[str, Any] | None:
         conn.execute(
             sa.text(
                 """SELECT generated_at, imported_by, rank, version, columns, stale_after_hours, mass_removal_threshold
-                   FROM org_sources WHERE source = :source AND kind = 'import'"""
+                   FROM org_sources WHERE source = :source AND kind = 'import' AND removed_at IS NULL"""
             ),
             {"source": source},
         )
@@ -390,7 +390,8 @@ class DirectoryImportsPgRepository:
                         """SELECT DISTINCT ON (i.source) i.source, i.id AS plan_id, i.applied_at AS removed_at
                            FROM directory_imports i
                            WHERE i.status = 'applied' AND i.summary ->> 'remove_source' = 'true'
-                             AND NOT EXISTS (SELECT 1 FROM org_sources o WHERE o.source = i.source AND o.kind = 'import')
+                             AND NOT EXISTS (SELECT 1 FROM org_sources o WHERE o.source = i.source AND o.kind = 'import'
+                                             AND o.removed_at IS NULL)
                            ORDER BY i.source, i.applied_at DESC"""
                     )
                 )
@@ -609,7 +610,6 @@ class DirectoryImportsPgRepository:
                     imported_by=applied_by,
                     replace=row["mode"] == "replace",
                     removals=payload["removals"],
-                    keep_removed=not row["reverts"],
                 )
                 result_header = {
                     "version": written["version"],

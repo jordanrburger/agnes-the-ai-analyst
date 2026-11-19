@@ -50,7 +50,8 @@ class DirectoryHrPgRepository:
             found = (
                 conn.execute(
                     sa.text(
-                        f"SELECT {SOURCE_COLUMNS} FROM org_sources WHERE source = :s AND kind IN ({_RANKED_KINDS_SQL})"
+                        f"SELECT {SOURCE_COLUMNS} FROM org_sources "
+                        f"WHERE source = :s AND kind IN ({_RANKED_KINDS_SQL}) AND removed_at IS NULL"
                     ),
                     {"s": source},
                 )
@@ -63,7 +64,10 @@ class DirectoryHrPgRepository:
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
-                    sa.text(f"SELECT {SOURCE_COLUMNS} FROM org_sources WHERE kind = ANY(:k) ORDER BY rank, source"),
+                    sa.text(
+                        f"SELECT {SOURCE_COLUMNS} FROM org_sources "
+                        "WHERE kind = ANY(:k) AND removed_at IS NULL ORDER BY rank, source"
+                    ),
                     {"k": list(kinds)},
                 )
                 .mappings()

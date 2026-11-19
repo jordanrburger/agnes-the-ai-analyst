@@ -10372,7 +10372,7 @@ def register_foundation_tools(
 
     @tool(read_only=False, destructive=True)
     async def admin_directory_source_remove(source: str) -> dict:
-        """Remove an imported directory source and the people it holds (admin only). It is recorded as an import plan that applies at once, so ``admin_directory_import_revert`` with the returned ``plan_id`` brings the source back. People leave the directory unless another source, directory sync or an admin edit still holds them. Gated and audited like ``DELETE /api/admin/directory/sources/{source}``, so do it only when the admin you work for says so.
+        """Remove an imported directory source and the people it holds (admin only). It is recorded as an import plan that applies at once, so ``admin_directory_import_revert`` with the returned ``plan_id`` brings the source back. People depart with the grace period and show in the departed list unless another source, directory sync or an admin edit still holds them. Gated and audited like ``DELETE /api/admin/directory/sources/{source}``, so do it only when the admin you work for says so.
 
         Args:
             source: The imported source's name, as ``admin_directory_sources`` lists it.

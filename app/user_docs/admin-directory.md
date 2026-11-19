@@ -208,9 +208,12 @@ whole organization as of its export, not a list of changes. A file that holds
 only part of the organization would remove everyone it leaves out, which is
 what the guards are for. Remove a source on purpose with `agnes admin directory
 remove-source <source>`; that is also a plan, applied at once, that you can
-revert. Removing a source deletes its rows at once: a person no other source,
-directory sync or admin edit holds leaves the directory right away, without the
-grace period and without an entry in the departed list. A file the command cannot read as rows, or an import with no source
+revert. Removing a source takes it out of the sources at once, and the people
+it held go the way a person a source stops listing goes: a person no other
+source, directory sync or admin edit holds departs with the grace period and
+shows in the departed list, and a person another source still holds stays
+active. Adding the source again, or reverting its removal, within the grace
+period brings them back. A file the command cannot read as rows, or an import with no source
 name, is refused before anything is sent.
 
 Importing the same file again gives a plan that says **no change**: applying
@@ -670,7 +673,9 @@ depart them, and Review shows a notice instead.
 
 A person an import or a SCIM source stops listing is not dropped at once: the
 row stays until the grace period ends and the person shows in the departed
-list. Reverting an import, or removing a whole source, deletes at once.
+list. Reverting an import, or removing a whole source, works the same way, so a
+revert of a wrong import leaves the people it added in the departed list until
+the grace period ends, unless you revert the revert first.
 
 With a [main source](#main-source) the highest source in the order that holds
 the person and is not a provider decides, and a provider never departs anyone;
@@ -887,7 +892,7 @@ The REST calls behind the commands, documented in the
 | `POST /api/admin/directory/sources/{source}/imports/{id}/revert` | admins | Plan the undo of an applied import |
 | `PUT /api/admin/directory/sources/{source}` | admins | Plan and apply in one call; the body is `{"generated_at": "...", "rows": [...]}`, plus `"dry_run": true` to plan only and `"accept"`; a guard that trips answers `409 import_guard_not_accepted` |
 | `PUT /api/directory/sources/{source}` | a service account token with `directory-import:{source}` | The same, for a job; counts only |
-| `DELETE /api/admin/directory/sources/{source}` | admins | Remove an imported source and the people it holds, as a plan applied at once that can be reverted; its rows go at once, without the grace period |
+| `DELETE /api/admin/directory/sources/{source}` | admins | Remove an imported source and the people it holds, as a plan applied at once that can be reverted; its people depart with the grace period and show in the departed list |
 | `GET /api/admin/directory/sources` | admins | The sources in source order, the main source first and the providers last, and their counts |
 | `POST /api/admin/directory/sources` | admins | Add a SCIM source: `name`, `kind` (`scim`) and an optional `rank` |
 | `GET /api/admin/directory/sources/{source}` | admins | One SCIM source: place in the source order, endpoint, users pushed, last push and unmatched records |

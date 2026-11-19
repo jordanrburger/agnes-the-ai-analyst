@@ -344,7 +344,8 @@ def _ranked_imports(conn: sa.Connection) -> list[str]:
         r[0]
         for r in conn.execute(
             sa.text(
-                f"SELECT source FROM org_sources WHERE kind IN ({_RANKED_KINDS_SQL}) ORDER BY rank NULLS LAST, source"
+                f"SELECT source FROM org_sources WHERE kind IN ({_RANKED_KINDS_SQL}) AND removed_at IS NULL "
+                "ORDER BY rank NULLS LAST, source"
             )
         ).all()
     ]
@@ -378,23 +379,30 @@ def _rederive_everyone(conn: sa.Connection, *, log_changes: bool = True) -> None
 
 def drop_source(conn: sa.Connection, source: str) -> dict[str, Any] | None:
     was_main = conn.execute(
-        sa.text("SELECT main FROM org_sources WHERE source = :source AND kind = 'import'"), {"source": source}
+        sa.text("SELECT main FROM org_sources WHERE source = :source AND kind = 'import' AND removed_at IS NULL"),
+        {"source": source},
     ).scalar()
     if was_main is None:
         return None
     removed = conn.execute(
-        sa.text("DELETE FROM directory_source_rows WHERE source = :source RETURNING email, person_id, removed_at"),
+        sa.text(
+            "UPDATE directory_source_rows SET removed_at = now() WHERE source = :source AND removed_at IS NULL "
+            "RETURNING email, person_id"
+        ),
         {"source": source},
     ).all()
     people = {r[1] for r in removed}
-    conn.execute(sa.text("DELETE FROM org_sources WHERE source = :source"), {"source": source})
+    conn.execute(
+        sa.text("UPDATE org_sources SET removed_at = now(), main = false, rank = NULL WHERE source = :source"),
+        {"source": source},
+    )
     _renumber_imports(conn, _ranked_imports(conn))
     if was_main:
         _rederive_everyone(conn, log_changes=False)
     else:
         recompute_departure(conn, people)
         derive(conn, people, locked=True)
-    return {"removed_emails": sorted(r[0] for r in removed if r[2] is None), "was_main": bool(was_main)}
+    return {"removed_emails": sorted(r[0] for r in removed), "was_main": bool(was_main)}
 
 
 def write_source_rows(
@@ -406,8 +414,15 @@ def write_source_rows(
     imported_by: str | None,
     replace: bool,
     removals: Iterable[str] = (),
-    keep_removed: bool = True,
 ) -> dict[str, Any]:
+    conn.execute(
+        sa.text(
+            """UPDATE org_sources SET removed_at = NULL, rank = NULL, version = 0, columns = NULL,
+                 stale_after_hours = NULL, mass_removal_threshold = NULL, held_empty = '{}'::text[]
+               WHERE source = :source AND removed_at IS NOT NULL"""
+        ),
+        {"source": source},
+    )
     conn.execute(
         sa.text(
             """INSERT INTO org_sources
@@ -436,9 +451,7 @@ def write_source_rows(
     removal_emails = sorted({e for e in removals if e in held})
     people = _people_for_emails(conn, incoming_emails)
     kept_people = sorted({people[e] for e in incoming_emails})
-    removal = (
-        "UPDATE directory_source_rows SET removed_at = now()" if keep_removed else "DELETE FROM directory_source_rows"
-    )
+    removal = "UPDATE directory_source_rows SET removed_at = now()"
     if replace:
         conn.execute(
             sa.text(
@@ -556,7 +569,9 @@ class DirectoryPgRepository:
 
     def main_source(self) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
-            found = conn.execute(sa.text("SELECT source, kind FROM org_sources WHERE main")).first()
+            found = conn.execute(
+                sa.text("SELECT source, kind FROM org_sources WHERE main AND removed_at IS NULL")
+            ).first()
         return {"source": found[0], "kind": found[1]} if found else None
 
     def main_source_plan(self, target: str | None) -> dict[str, Any]:
@@ -594,7 +609,12 @@ class DirectoryPgRepository:
     def list_sources(self) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = (
-                conn.execute(sa.text(f"SELECT {_SOURCE_COLUMNS} FROM org_sources ORDER BY {_SOURCE_ORDER_SQL}"))
+                conn.execute(
+                    sa.text(
+                        f"SELECT {_SOURCE_COLUMNS} FROM org_sources WHERE removed_at IS NULL "
+                        f"ORDER BY {_SOURCE_ORDER_SQL}"
+                    )
+                )
                 .mappings()
                 .all()
             )
@@ -605,7 +625,12 @@ class DirectoryPgRepository:
             conn.execution_options(isolation_level="REPEATABLE READ")
             with conn.begin():
                 sources = (
-                    conn.execute(sa.text(f"SELECT {_SOURCE_COLUMNS} FROM org_sources ORDER BY {_SOURCE_ORDER_SQL}"))
+                    conn.execute(
+                        sa.text(
+                            f"SELECT {_SOURCE_COLUMNS} FROM org_sources WHERE removed_at IS NULL "
+                            f"ORDER BY {_SOURCE_ORDER_SQL}"
+                        )
+                    )
                     .mappings()
                     .all()
                 )
@@ -636,7 +661,9 @@ class DirectoryPgRepository:
 
     def has_any_source(self) -> bool:
         with self._engine.connect() as conn:
-            return conn.execute(sa.text("SELECT 1 FROM org_sources LIMIT 1")).first() is not None
+            return (
+                conn.execute(sa.text("SELECT 1 FROM org_sources WHERE removed_at IS NULL LIMIT 1")).first() is not None
+            )
 
     def attributes_by_email(self, emails: list[str] | None = None) -> dict[str, dict[str, Any]]:
         with self._engine.connect() as conn:
@@ -1061,7 +1088,8 @@ class DirectoryPgRepository:
         with self._engine.begin() as conn:
             _lock_all(conn)
             exists = conn.execute(
-                sa.text("SELECT 1 FROM org_sources WHERE source = :source AND kind = 'import'"), {"source": source}
+                sa.text("SELECT 1 FROM org_sources WHERE source = :source AND kind = 'import' AND removed_at IS NULL"),
+                {"source": source},
             ).first()
             if exists is None:
                 return False
@@ -1130,7 +1158,10 @@ class DirectoryPgRepository:
             if source in SYNC_SOURCES:
                 _ensure_sync_source(conn, source)
             if (
-                conn.execute(sa.text("SELECT 1 FROM org_sources WHERE source = :source"), {"source": source}).first()
+                conn.execute(
+                    sa.text("SELECT 1 FROM org_sources WHERE source = :source AND removed_at IS NULL"),
+                    {"source": source},
+                ).first()
                 is None
             ):
                 return False

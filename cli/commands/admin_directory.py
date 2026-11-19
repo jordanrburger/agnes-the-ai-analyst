@@ -401,9 +401,9 @@ def remove_source(
 ) -> None:
     """Remove an imported source and the people it holds.
 
-    Its rows go at once, unlike an import that stops listing someone: a person no other source, directory sync
-    or admin edit holds leaves the directory right away, with no grace period and no Departed entry. Admin edits
-    stay. It is recorded as an import, so `plan revert` brings the source back.
+    The source disappears at once and its people depart the way a person an import stops listing does: a person
+    no other source, directory sync or admin edit holds departs with the grace period and shows in the Departed
+    list. Admin edits stay. It is recorded as an import, so `plan revert` brings the source back.
     """
     if not yes and not typer.confirm(f"Remove the source {source!r} and every person it holds?"):
         typer.echo("Nothing removed.")

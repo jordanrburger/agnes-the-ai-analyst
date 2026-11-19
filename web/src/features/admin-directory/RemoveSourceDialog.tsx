@@ -26,7 +26,7 @@ export function scimRemovalBody(source: string, people: number): string {
 function removalBody(source: string, people: number, scim?: boolean): string {
   if (scim) return scimRemovalBody(source, people)
   if (people > 0)
-    return `${pluralize(people, 'person', 'people')} leave the directory, unless directory sync still reports them. Admin edits stay. The removal is kept in the source’s history; find it under Removed sources to revert it.`
+    return `${pluralize(people, 'person', 'people')} depart with the grace period and show in the Departed list, unless another source or directory sync still holds them. Admin edits stay. The removal is kept in the source’s history; find it under Removed sources to revert it.`
   return `${source} holds nobody, so nobody leaves. The source is removed from the list.`
 }
 

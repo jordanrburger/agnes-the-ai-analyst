@@ -5386,8 +5386,8 @@ is the job route: only a service account token with the scope `directory-import:
 with the shorthand's body and guards, channel `job`, and a counts-only answer.
 `DELETE /sources/{source}` removes an imported source and the people it holds as a removal plan applied at once (`plan_id`, `removed_count`,
 `removed_emails`; revertable; `404 directory_source_not_found`, `422 directory_source_reserved`), audited as
-`directory.source_remove` with `was_main`. Its rows are deleted at once, so a person nobody else holds leaves without the grace
-period and without a Departed entry. Every row is kept, keyed by the normalized email,
+`directory.source_remove` with `was_main`. Its rows are marked removed, so a person nobody else holds departs with the grace
+period and shows in the Departed list; the source itself is hidden at once and its rows are swept after the grace period. Every row is kept, keyed by the normalized email,
 whether or not that person has an account yet; `unmatched_emails` lists the ones without an account
 today so the admin can tell how much of the import is visible. A person appears once, with each field
 decided on its own: an admin edit wins, then the first source in source order that has a value for the field,

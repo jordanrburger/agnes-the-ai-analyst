@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS directory_downgrade_stash (
 UPGRADE = (
     "ALTER TABLE org_sources ADD COLUMN main boolean NOT NULL DEFAULT false",
     "ALTER TABLE org_sources ADD COLUMN held_empty text[] NOT NULL DEFAULT '{}'::text[]",
+    "ALTER TABLE org_sources ADD COLUMN removed_at timestamptz",
     "CREATE UNIQUE INDEX uq_org_sources_main ON org_sources (main) WHERE main",
     "ALTER TABLE org_sources ADD CONSTRAINT ck_org_sources_main_kind CHECK (NOT main OR kind IN ('import','scim'))",
     f"ALTER TABLE org_sources ADD CONSTRAINT ck_org_sources_held_empty CHECK (held_empty <@ {HELD_FIELDS})",
@@ -104,6 +105,8 @@ DOWNGRADE = (
     "DROP INDEX IF EXISTS ix_directory_source_rows_removed",
     "ALTER TABLE directory_source_rows DROP COLUMN IF EXISTS removed_at",
     "UPDATE org_sources SET rank = NULL WHERE kind = 'sync'",
+    "DELETE FROM org_sources WHERE removed_at IS NOT NULL",
+    "ALTER TABLE org_sources DROP COLUMN IF EXISTS removed_at",
     "ALTER TABLE org_sources DROP CONSTRAINT IF EXISTS ck_org_sources_held_empty",
     "ALTER TABLE org_sources DROP CONSTRAINT IF EXISTS ck_org_sources_main_kind",
     "DROP INDEX IF EXISTS uq_org_sources_main",
