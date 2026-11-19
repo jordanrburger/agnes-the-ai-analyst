@@ -632,10 +632,24 @@ def test_deleting_the_artifact_resolves_the_open_request_notice(env):
 
 
 def test_sharing_the_artifact_with_the_requester_resolves_the_notice_without_a_decision(env):
+    from src.repositories import artifact_access_requests_repo
+
     row, _ = svc.create_request(env["sid"], _user("req1"), "")
     _share_user(env, "req1@test.com", "read")
     notice = _owner_notice(row["id"])
     assert notice["resolved_at"] is not None and notice["resolution"] == "They already had access"
+    closed = artifact_access_requests_repo().get(row["id"])
+    assert closed["status"] == "resolved" and closed["decided_by"] is None
+
+
+def test_opening_the_artifact_to_everyone_closes_the_pending_request(env):
+    from src.repositories import artifact_access_requests_repo
+
+    row, _ = svc.create_request(env["sid"], _user("req1"), "")
+    r = env["c"].patch(f"/api/artifacts/{env['pid']}", json={"instance_audience": "everyone"}, headers=env["owner_h"])
+    assert r.status_code == 200, r.text
+    assert artifact_access_requests_repo().get(row["id"])["status"] == "resolved"
+    assert _owner_notice(row["id"])["resolution"] == "They already had access"
 
 
 def test_deactivating_the_requester_resolves_the_notice_as_no_longer_needed(env):

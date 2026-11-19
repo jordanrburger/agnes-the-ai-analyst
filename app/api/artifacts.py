@@ -1505,7 +1505,15 @@ def update_artifact_settings(
         resource=pub["id"],
         params={**fields, **({"end_changes": end_changes} if end_changes else {})},
     )
+    if "instance_audience" in fields:
+        _reconcile_access_requests(pub["id"])
     return updated
+
+
+def _reconcile_access_requests(artifact_id: str) -> None:
+    from src.artifacts.access_requests import reconcile_open_notices
+
+    reconcile_open_notices(artifact_id=artifact_id)
 
 
 @router.put("/{artifact_id}/visibility", response_model=ArtifactOut, response_model_exclude_unset=True)
@@ -1539,6 +1547,7 @@ def set_visibility(
             **({"end_changes": end_changes} if end_changes else {}),
         },
     )
+    _reconcile_access_requests(pub["id"])
     return updated
 
 

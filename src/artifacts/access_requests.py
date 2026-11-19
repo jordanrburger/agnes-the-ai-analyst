@@ -241,6 +241,9 @@ def reconcile_open_notices(*, artifact_id: str | None = None, requester_user_id:
                     closed += 1
                     continue
                 reason = _stranded_reason(artifacts.get(row["artifact_id"]), users.get_by_id(row["requester_user_id"]))
+                if reason == ALREADY_HAD_ACCESS:
+                    with artifacts.engine.begin() as conn:
+                        _repo().transition(conn, row["id"], to="resolved", decided_by=None)
                 if reason is not None:
                     resolve_notifications(_notice_key(row["id"]), reason)
                     closed += 1
