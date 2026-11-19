@@ -15,6 +15,10 @@ from src.repositories.agent_schedules_pg import delete_on, schedules_lock_key, u
 _RESTORABLE_AGENT_FIELDS = ("system_prompt", "tone")
 
 
+def _restored_terms(item: dict[str, Any]) -> tuple[str, ...]:
+    return ("schedule", "prompt", "enabled", *(("timezone",) if "timezone" in item else ()))
+
+
 class AgentSettingsVersionsPgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
@@ -155,8 +159,9 @@ class AgentSettingsVersionsPgRepository:
                     conn.execute(
                         sa.text(
                             "INSERT INTO agent_schedules "
-                            "(id, agent_id, name, schedule, prompt, enabled, last_run_at, created_at, updated_at) "
-                            "VALUES (:id, :a, :n, :schedule, :prompt, :enabled, :now, :now, :now) "
+                            "(id, agent_id, name, schedule, prompt, enabled, timezone, last_run_at, created_at, "
+                            "updated_at) "
+                            "VALUES (:id, :a, :n, :schedule, :prompt, :enabled, :timezone, :now, :now, :now) "
                             "ON CONFLICT DO NOTHING"
                         ),
                         {
@@ -166,20 +171,24 @@ class AgentSettingsVersionsPgRepository:
                             "schedule": before["schedule"],
                             "prompt": before["prompt"],
                             "enabled": bool(before["enabled"]),
+                            "timezone": before.get("timezone"),
                             "now": now,
                         },
                     )
                 return
-            if row is None or any(row[key] != written[key] for key in ("schedule", "prompt", "enabled")):
+            terms = _restored_terms(written)
+            if row is None or any(row[key] != written[key] for key in terms):
                 return
             if before is None:
                 delete_on(conn, row["id"])
             else:
+                fields = {key: before[key] for key in terms if key in before}
+                moved = any(fields.get(key, row[key]) != row[key] for key in ("schedule", "timezone"))
                 update_on(
                     conn,
                     row["id"],
-                    {"schedule": before["schedule"], "prompt": before["prompt"], "enabled": bool(before["enabled"])},
-                    reanchor_at=now if before["schedule"] != row["schedule"] else None,
+                    {**fields, "enabled": bool(before["enabled"])},
+                    reanchor_at=now if moved else None,
                 )
 
     def restore_version_if_unchanged(self, agent_id: str, saved_id: str, kept: dict[str, Any] | None) -> None:
