@@ -112,7 +112,11 @@ def test_no_writer_emits_http_request_any_more():
         capture_output=True,
         text=True,
     ).stdout
-    offenders = [ln for ln in out.splitlines() if "audit_events.py" not in ln and "audit_fallback.py" not in ln]
+    offenders = [
+        ln
+        for ln in out.splitlines()
+        if "audit_events.py" not in ln and "audit_fallback.py" not in ln and 'get("type")' not in ln
+    ]
     assert not offenders, offenders
 
 

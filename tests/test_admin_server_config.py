@@ -2293,4 +2293,4 @@ def test_the_protected_key_refusal_leaves_connector_credentials_alone():
         "path": "/",
         "headers": [(b"authorization", f"Bearer {token}".encode())],
     }
-    _refuse_protected_for_chat(Request(scope), {"auth": {"allowed_domain": {}}})
+    assert _refuse_protected_for_chat(Request(scope), {"auth": {"allowed_domain": {}}}) is None
