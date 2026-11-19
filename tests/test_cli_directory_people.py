@@ -220,3 +220,11 @@ def test_unit_shows_the_lead_and_the_unit_home_sections(monkeypatch):
     assert "lead: Ann" in out and "agent Ledger · Bob" in out and "Forecasts · Bob" in out
     assert "3 questions to 1 person in 7 days, median answer 10 min" in out
     assert "gap: Ledger has no backup" in out and "owns: 1 you may open, 2 you may not" in out
+
+
+def test_a_unit_answered_without_the_people_section_lists_its_members(monkeypatch):
+    unit = {"unit": "Eng", "unit_path": ["Eng"], "sub_units": [], "member_count": 1, "members": [_CARD]}
+    result = _run(monkeypatch, "api_get", Reply(200, unit), ["unit", "Eng"])
+    assert result.exit_code == 0, result.output
+    assert "1 directly in it" in result.output
+    assert "Ann" in result.output

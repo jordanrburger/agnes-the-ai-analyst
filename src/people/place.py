@@ -166,6 +166,11 @@ def projected_unit(agent: dict[str, Any], parent_agent_id: str | None, unit_path
     return effective_unit(agent_id, places, dict.fromkeys(places, owner_path), led)[0] or []
 
 
+def inherited_unit(agent_id: str, places: dict[str, dict[str, Any]]) -> list[str] | None:
+    path, source = effective_unit(agent_id, places, {})
+    return list(path) if source == "parent" and path else None
+
+
 def accountability_for(agents: list[dict[str, Any]], caller_id: str, *, admin: bool) -> dict[str, dict[str, Any]]:
     from src.people.agent_units import led_names, unit_records
 
