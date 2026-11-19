@@ -170,3 +170,14 @@ def test_break_glass_routes_are_fixed_deny(shared_app, monkeypatch):
     ]:
         rc = classify(shared_app, method, path)
         assert (rc.kind, rc.reason) == ("fixed_deny", "break_glass")
+
+
+def test_credential_returning_user_routes_are_fixed_deny_while_a_plain_create_is_not():
+    assert FIXED_DENY_ROUTES["POST /api/users/{user_id}/reset-password"] == "durable_credential"
+    assert FIXED_DENY_ROUTES["POST /api/users/{user_id}/set-password"] == "durable_credential"
+    create = BODY_CLASSIFIERS["POST /api/users"]
+    assert create({"email": "a@example.com", "name": "A"}) == "accounts"
+    assert create({"email": "a@example.com", "name": "A", "send_invite": False}) == "accounts"
+    assert create({"email": "a@example.com", "name": "A", "send_invite": True}) == "fixed:durable_credential"
+    assert create({"email": "a@example.com", "name": "A", "send_invite": "yes"}) == "fixed:durable_credential"
+    assert create(None) == "fixed:durable_credential"

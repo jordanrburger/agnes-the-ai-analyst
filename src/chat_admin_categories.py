@@ -26,7 +26,14 @@ def _configure_body_category(body: Any) -> str:
     return "instance_config"
 
 
+def _create_user_body_category(body: Any) -> str:
+    if not isinstance(body, dict) or body.get("send_invite") not in (None, False):
+        return "fixed:durable_credential"
+    return "accounts"
+
+
 BODY_CLASSIFIERS: dict[str, Callable[[Any], str]] = {
+    "POST /api/users": _create_user_body_category,
     "POST /api/jobs": _jobs_body_category,
     "POST /api/admin/server-config": _server_config_body_category,
     "POST /api/admin/configure": _configure_body_category,
@@ -36,6 +43,8 @@ FIXED_DENY_ROUTES: dict[str, str] = {
     "POST /api/admin/super-admins": "break_glass",
     "DELETE /api/admin/super-admins/{user_id}": "break_glass",
     "POST /api/admin/graph/records/reconcile": "break_glass",
+    "POST /api/users/{user_id}/reset-password": "durable_credential",
+    "POST /api/users/{user_id}/set-password": "durable_credential",
 }
 
 ADMIN_ON_REFUSAL: dict[str, str] = {"POST /api/data-apps": "data_apps"}
@@ -406,14 +415,11 @@ ROUTE_CATEGORIES: dict[str, str] = {
     "POST /api/store/import-bundle": "instance_config",
     "POST /api/sync/cancel": "tables",
     "POST /api/sync/trigger": "tables",
-    "POST /api/users": "accounts",
     "DELETE /api/users/{user_id}": "deletes_and_purges",
     "PATCH /api/users/{user_id}": "accounts",
     "POST /api/users/{user_id}/activate": "accounts",
     "POST /api/users/{user_id}/deactivate": "accounts",
     "POST /api/users/{user_id}/identity-relink": "accounts",
-    "POST /api/users/{user_id}/reset-password": "accounts",
-    "POST /api/users/{user_id}/set-password": "accounts",
     "POST /api/v1/agents/run-due": "jobs_routine",
     "POST /api/v2/metadata-cache/refresh": "tables",
     "DELETE /auth/admin/tokens/{token_id}": "deletes_and_purges",

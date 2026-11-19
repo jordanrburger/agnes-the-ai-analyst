@@ -31,3 +31,21 @@ def test_mask_credential_fields_hides_credential_keys_and_counts_them():
     masked, hidden = mask_credential_fields({"name": "x", "api_key": "s", "nested": [{"password": "p", "keep": 1}]})
     assert masked == {"name": "x", "api_key": "(hidden)", "nested": [{"password": "(hidden)", "keep": 1}]}
     assert hidden == 2
+
+
+def test_mask_credential_fields_hides_camel_case_pairs_and_url_credentials():
+    masked, hidden = mask_credential_fields(
+        {
+            "accessToken": "a",
+            "clientSecret": "b",
+            "apiKey": "c",
+            "headers": [{"name": "X-Auth-Token", "value": "d"}, {"name": "Accept", "value": "ok"}],
+            "endpoint": "https://user:pw@example.com/x?token=abc&page=2",
+            "keep": "plain",
+        }
+    )
+    assert masked["accessToken"] == masked["clientSecret"] == masked["apiKey"] == "(hidden)"
+    assert masked["headers"] == [{"name": "X-Auth-Token", "value": "(hidden)"}, {"name": "Accept", "value": "ok"}]
+    assert masked["endpoint"] == "https://(hidden)@example.com/x?token=(hidden)&page=2"
+    assert masked["keep"] == "plain"
+    assert hidden == 6

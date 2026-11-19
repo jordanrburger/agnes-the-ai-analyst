@@ -105,7 +105,10 @@ def service_world(pg_engine_at_head, monkeypatch):
     def person_says(text):
         with pg_engine_at_head.begin() as conn:
             conn.execute(
-                sa.text("INSERT INTO chat_messages (id, session_id, role, content) VALUES (:id, :s, 'user', :c)"),
+                sa.text(
+                    "INSERT INTO chat_messages (id, session_id, role, content, sender_email) "
+                    "VALUES (:id, :s, 'user', :c, 'admin@example.com')"
+                ),
                 {"id": f"m{abs(hash(text))}", "s": SESSION, "c": text},
             )
 
@@ -201,9 +204,9 @@ def test_three_declines_pause_new_asks(service_world):
     assert refused.value.code == "admin_change_declined_repeatedly"
 
 
-def test_a_body_that_is_not_json_is_not_held(service_world):
+def test_an_oversized_body_is_not_held(service_world):
     args = service_world.hold_args()
-    args["held"] = HeldRequest("POST", "/x", "", "text/plain", b"abc", {})
+    args["held"] = HeldRequest("POST", "/x", "", "application/json", b"{" + b" " * 70000 + b"}", {})
     with pytest.raises(HoldRefused) as refused:
         hold(**args)
     assert refused.value.code == "admin_change_body_not_holdable"
@@ -278,3 +281,101 @@ def test_digest_changes_with_any_byte():
     b = _held({"a": 2})
     assert request_digest(a) != request_digest(b)
     assert timedelta(minutes=1) < admin_changes.STALE_APPROVED
+
+
+@pytest.mark.parametrize("content_type", ["", "application/vnd.api+json", "application/json; charset=utf-8"])
+def test_json_without_an_application_json_type_is_still_value_checked(service_world, content_type):
+    service_world.record_value("email", "dana@outside.example")
+    body = json.dumps({"owner_email": "dana@outside.example"}).encode()
+    held = HeldRequest("POST", "/x", "", content_type, body, {})
+    decision = evaluate(**service_world.args("knowledge", held=held))
+    assert decision.policy == "ask" and decision.ask_reason["outside_values"]
+
+
+@pytest.mark.parametrize(
+    "content_type,body", [("application/json", b"{broken"), ("text/plain", b"abc"), ("", b"not json")]
+)
+def test_a_body_that_cannot_be_parsed_asks(service_world, content_type, body):
+    held = HeldRequest("POST", "/x", "", content_type, body, {})
+    decision = evaluate(**service_world.args("knowledge", held=held))
+    assert decision.policy == "ask" and decision.ask_reason["body_unparsed"] is True
+
+
+def test_every_authority_graph_route_widens_unless_a_rule_proves_otherwise():
+    held = _held({"name": "x"})
+    for route in (
+        "PUT /api/admin/group-sources/okta/config",
+        "PUT /api/admin/group-sources/google/config",
+        "PUT /api/admin/group-sources/entra/config",
+        "PATCH /api/admin/sharepoint/connections/{connection_id}/acl-site-group-map",
+        "PUT /api/admin/mcp-sources/{source_id}/member-access",
+        "POST /api/admin/data-packages/{pkg_id}/tables",
+        "POST /api/admin/data-packages/{pkg_id}/tools",
+    ):
+        assert widens_own_reach(route, held, USER) is True
+
+
+def test_a_tool_grant_to_the_persons_own_group_widens(service_world, monkeypatch):
+    monkeypatch.setattr(admin_changes, "_person_group_ids", lambda user_id: {"g-mine"})
+    route = "POST /api/admin/mcp-tools/{tool_id}/grants"
+    assert widens_own_reach(route, _held({"group_id": "g-mine"}), USER) is True
+    assert widens_own_reach(route, _held({"group_id": "g-other"}), USER) is False
+
+
+def test_transferring_ownership_to_oneself_widens(service_world, monkeypatch):
+    monkeypatch.setattr(admin_changes, "_person_email", lambda user_id: "admin@example.com")
+    route = "POST /api/admin/agents/{agent_id}/transfer-ownership"
+    assert widens_own_reach(route, _held({"new_owner_user_id": USER}), USER) is True
+    assert widens_own_reach(route, _held({"new_owner": "Admin@Example.com"}), USER) is True
+    assert widens_own_reach(route, _held({"new_owner_user_id": "someone-else"}), USER) is False
+
+
+def test_an_identical_request_after_expiry_creates_a_new_pending_row(service_world, monkeypatch):
+    monkeypatch.setattr(admin_changes, "_approval_timeout", lambda: -1)
+    first = hold(**service_world.hold_args())
+    monkeypatch.setattr(admin_changes, "_approval_timeout", lambda: 300)
+    second = hold(**service_world.hold_args())
+    assert second["id"] != first["id"]
+    assert service_world.changes.get(first["id"])["state"] == "expired"
+    assert any(a["action"] == "chat.admin_change.expire" for a in service_world.audits)
+
+
+def test_expired_pending_rows_do_not_count_against_the_limits(service_world, monkeypatch):
+    monkeypatch.setattr(admin_changes, "_approval_timeout", lambda: -1)
+    for n in range(3):
+        hold(**service_world.hold_args(body={"n": n}))
+    monkeypatch.setattr(admin_changes, "_approval_timeout", lambda: 300)
+    assert hold(**service_world.hold_args(body={"n": 99}))["state"] == "pending"
+
+
+def test_concurrent_holds_cannot_exceed_the_pending_limit(service_world):
+    from concurrent.futures import ThreadPoolExecutor
+
+    def attempt(n):
+        try:
+            hold(**service_world.hold_args(body={"n": n}))
+            return "held"
+        except HoldRefused as error:
+            return error.code
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        outcomes = list(pool.map(attempt, range(8)))
+    assert outcomes.count("held") == 3
+    assert set(outcomes) == {"held", "admin_change_rate_limited"}
+    assert service_world.changes.count_pending(chat_session_id=SESSION) == 3
+
+
+def test_an_allow_row_keeps_no_body_in_its_preview(service_world):
+    row = trace_allow(
+        change_id="c2",
+        session_id=SESSION,
+        user_id=USER,
+        category="knowledge",
+        initiator="tool",
+        tool_name="t",
+        route_template="POST /api/admin/memory-domains",
+        held=_held({"name": "x", "note": "kept out"}),
+        status=201,
+        failed=False,
+    )
+    assert row["preview"]["body"] is None and "kept out" not in json.dumps(row["preview"])

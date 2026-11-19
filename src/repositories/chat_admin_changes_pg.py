@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import json
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -16,6 +17,18 @@ _LISTED = tuple(c for c in _TABLE.c if c.name not in ("request_encrypted", "resu
 _STALE_APPROVED = timedelta(minutes=5)
 _RESULT_RETENTION = timedelta(hours=1)
 _TERMINAL = ("executed", "failed", "declined", "expired")
+
+
+@dataclass(frozen=True)
+class HoldLimits:
+    per_session: int
+    per_person: int
+    per_session_since: int
+    since: datetime
+
+
+class HoldLimitExceeded(Exception):
+    pass
 
 
 def _seal(payload: dict[str, Any] | bytes | None) -> bytes | None:
@@ -85,6 +98,8 @@ class ChatAdminChangesPgRepository:
         preview: dict[str, Any] | None,
         expires_at: datetime,
         now: datetime,
+        limits: HoldLimits | None = None,
+        expired_out: list[dict[str, Any]] | None = None,
     ) -> tuple[dict[str, Any], bool]:
         stmt = (
             pg_insert(_TABLE)
@@ -116,6 +131,47 @@ class ChatAdminChangesPgRepository:
             .returning(*_TABLE.c)
         )
         with self._engine.begin() as conn:
+            if limits is not None:
+                conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"chat_admin_hold:{user_id}"})
+                due = conn.execute(
+                    sa.update(_TABLE)
+                    .where(_TABLE.c.user_id == user_id, _TABLE.c.state == "pending", _TABLE.c.expires_at <= now)
+                    .values(state="expired", state_reason="timeout", finished_at=now, request_encrypted=None)
+                    .returning(*_LISTED)
+                ).mappings()
+                if expired_out is not None:
+                    expired_out.extend(dict(r) for r in due)
+                identical = (
+                    conn.execute(
+                        sa.select(*_TABLE.c).where(
+                            _TABLE.c.chat_session_id == chat_session_id,
+                            _TABLE.c.request_digest == request_digest,
+                            _TABLE.c.state == "pending",
+                        )
+                    )
+                    .mappings()
+                    .first()
+                )
+                if identical is not None:
+                    return dict(identical), False
+                pending = sa.select(sa.func.count()).select_from(_TABLE).where(_TABLE.c.state == "pending")
+                in_session = conn.execute(pending.where(_TABLE.c.chat_session_id == chat_session_id)).scalar_one()
+                for_person = conn.execute(pending.where(_TABLE.c.user_id == user_id)).scalar_one()
+                asked = conn.execute(
+                    sa.select(sa.func.count())
+                    .select_from(_TABLE)
+                    .where(
+                        _TABLE.c.chat_session_id == chat_session_id,
+                        _TABLE.c.policy == "ask",
+                        _TABLE.c.created_at >= limits.since,
+                    )
+                ).scalar_one()
+                if (
+                    in_session >= limits.per_session
+                    or for_person >= limits.per_person
+                    or asked >= limits.per_session_since
+                ):
+                    raise HoldLimitExceeded()
             row = conn.execute(stmt).mappings().first()
             if row is not None:
                 return dict(row), True
@@ -149,6 +205,8 @@ class ChatAdminChangesPgRepository:
                 preview=preview,
                 expires_at=expires_at,
                 now=now,
+                limits=limits,
+                expired_out=expired_out,
             )
         return dict(existing), False
 
@@ -431,9 +489,13 @@ class ChatAdminChangesPgRepository:
             sa.update(_TABLE)
             .where(
                 _TABLE.c.finished_at < now - _RESULT_RETENTION,
-                sa.or_(_TABLE.c.result_encrypted.is_not(None), _TABLE.c.request_encrypted.is_not(None)),
+                sa.or_(
+                    _TABLE.c.result_encrypted.is_not(None),
+                    _TABLE.c.request_encrypted.is_not(None),
+                    _TABLE.c.preview.is_not(None),
+                ),
             )
-            .values(result_encrypted=None, request_encrypted=None)
+            .values(result_encrypted=None, request_encrypted=None, preview=None)
         )
         with self._engine.begin() as conn:
             return conn.execute(stmt).rowcount

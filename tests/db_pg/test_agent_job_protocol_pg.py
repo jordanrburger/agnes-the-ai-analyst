@@ -232,9 +232,16 @@ def test_background_admission_receipt_survives_terminal_job_and_refuses_changed_
             "run_background",
             0.17,
         )
+    from src.repositories.chat_outside_content_pg import ChatOutsideContentPgRepository
+
+    outside = ChatOutsideContentPgRepository(env.engine)
+    monkeypatch.setattr("src.repositories.chat_outside_content_repo", lambda: outside)
     posted = repo.append_bound_result(first["id"])
     replay = repo.append_bound_result(first["id"])
     assert (posted["created"], replay["created"], posted["message_id"] == replay["message_id"]) == (True, False, True)
+    assert [(m["source_kind"], m["source_label"]) for m in outside.uncleared(root)] == [
+        ("background_run", "run_background")
+    ]
     with env.engine.connect() as conn:
         row = (
             conn.execute(

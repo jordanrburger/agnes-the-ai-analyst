@@ -355,7 +355,7 @@ def classify_result(tool: str, arguments: dict, result_text: str) -> list[Source
         source_id = connector_source_id(name) if origin is None else None
         if source_id is None:
             return [Source(False, "connector" if origin == "connector" else "unknown", tool)]
-        if source_id.lower() in trust.mail_connectors:
+        if source_id in trust.mail_connectors:
             return _mail_sources(source_id, result_text, trust.trusted_email_domains)
-        return [Source(source_id.lower() in trust.trusted_connectors, "connector", source_id)]
+        return [Source(source_id in trust.trusted_connectors, "connector", source_id)]
     return [Source(False, "unknown", tool)]

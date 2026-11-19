@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 from urllib.parse import parse_qsl
 
 from src.chat_admin_policy import CATEGORY_DESCRIPTIONS
-from src.secret_masking import HIDDEN_FIELD_VALUE, mask_credential_fields
+from src.secret_masking import HIDDEN_FIELD_VALUE, is_credential_key, mask_credential_fields, mask_url_credentials
 
 logger = logging.getLogger(__name__)
 
@@ -33,11 +34,37 @@ CATEGORY_LABELS: dict[str, str] = {
     "other_admin": "other admin changes",
 }
 
-SECRET_CATEGORY_KEYS = frozenset({"value", "key", "secret", "credentials", "private_key", "client_secret", "pat"})
+SECRET_CATEGORY_KEYS = frozenset(
+    {
+        "value",
+        "key",
+        "secret",
+        "credentials",
+        "private_key",
+        "client_secret",
+        "pat",
+        "token",
+        "password",
+        "passphrase",
+        "api_key",
+        "apikey",
+        "bearer",
+        "authorization",
+    }
+)
+SECRET_ROUTE_WORDS = ("key", "token", "secret", "password", "credential", "passphrase")
+SECRET_ROUTES = frozenset(
+    {
+        "PUT /api/admin/kai/e2b-key",
+        "PUT /api/admin/ops-export/token",
+    }
+)
+_PLACEHOLDER_RE = re.compile(r"\{[^}]*\}")
 
 POLICY_LINE = "Your administrator asks for confirmation for this kind of change."
 OWN_REACH_LINE = "This change would widen what this chat itself can reach."
 CHECK_FAILED_LINE = "Agnes could not check this change against the conversation, so it asks first."
+BODY_UNPARSED_LINE = "Agnes could not read the body of this request, so it asks first."
 AUTHORITY_LINE = "This needs your admin rights."
 NOTHING_CHANGES_LINE = "Nothing changes until you run it."
 
@@ -145,7 +172,7 @@ def _hide_keys(node: Any, keys: frozenset[str]) -> tuple[Any, int]:
         out: dict[Any, Any] = {}
         hidden = 0
         for key, child in node.items():
-            if isinstance(key, str) and key.lower() in keys and not isinstance(child, (dict, list)):
+            if isinstance(key, str) and key.lower().replace("-", "_") in keys and not isinstance(child, (dict, list)):
                 out[key] = HIDDEN_FIELD_VALUE
                 hidden += 1
                 continue
@@ -159,14 +186,21 @@ def _hide_keys(node: Any, keys: frozenset[str]) -> tuple[Any, int]:
     return node, 0
 
 
-def _body_preview(held: Any, category: str) -> tuple[str | None, bool, int, int]:
+def _is_secret_route(route_template: str, category: str) -> bool:
+    if category == "secrets_and_sign_in" or route_template in SECRET_ROUTES:
+        return True
+    words = re.split(r"[^a-z0-9]+", _PLACEHOLDER_RE.sub("", route_template).lower())
+    return any(word in SECRET_ROUTE_WORDS for word in words)
+
+
+def _body_preview(held: Any, category: str, route_template: str) -> tuple[str | None, bool, int, int]:
     if not held.body:
         return None, False, 0, 0
     parsed = _json_body(held)
     if parsed is None:
         return None, False, 0, 0
     masked, hidden = mask_credential_fields(parsed)
-    if category == "secrets_and_sign_in":
+    if _is_secret_route(route_template, category):
         masked, extra = _hide_keys(masked, SECRET_CATEGORY_KEYS)
         hidden += extra
     text = json.dumps(masked, indent=2, ensure_ascii=False, sort_keys=True)
@@ -180,8 +214,10 @@ def _body_preview(held: Any, category: str) -> tuple[str | None, bool, int, int]
 def _query_preview(raw_query: str) -> list[list[str]]:
     pairs: list[list[str]] = []
     for name, value in parse_qsl(raw_query or "", keep_blank_values=True)[:MAX_QUERY_PAIRS]:
-        _, hidden = mask_credential_fields({name: value})
-        pairs.append([_clip(name, 80), HIDDEN_FIELD_VALUE if hidden else _clip(value)])
+        if is_credential_key(name):
+            pairs.append([_clip(name, 80), HIDDEN_FIELD_VALUE])
+            continue
+        pairs.append([_clip(name, 80), _clip(mask_url_credentials(value)[0])])
     return pairs
 
 
@@ -206,6 +242,8 @@ def ask_reason_lines(ask_reason: dict | None) -> list[str]:
         lines.append(POLICY_LINE)
     if ask_reason.get("check_failed"):
         lines.append(CHECK_FAILED_LINE)
+    if ask_reason.get("body_unparsed"):
+        lines.append(BODY_UNPARSED_LINE)
     taint = ask_reason.get("taint") or []
     if taint:
         sources = ", ".join(
@@ -234,8 +272,11 @@ def build_preview(
     expires_at: datetime | None,
     identical_ran_at: datetime | None,
     admin_authority: str | None = None,
+    keep_body: bool = True,
 ) -> dict[str, Any]:
-    body, body_truncated, body_fields, hidden_fields = _body_preview(held, category)
+    body, body_truncated, body_fields, hidden_fields = (
+        _body_preview(held, category, route_template) if keep_body else (None, False, 0, 0)
+    )
     authority = AUTHORITY_LINE
     if admin_authority:
         authority = f"This needs your admin rights ({admin_authority} comes from your admin role)."

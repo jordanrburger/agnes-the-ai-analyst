@@ -79,6 +79,8 @@ _REASONS: dict[str, str] = {
     "certification_request_resolved": "You asked for or voted on this certification request",
     "data_request_resolved": "You reported that this data was missing",
     "admin_queue": "You are an admin on this instance",
+    "admin_change_request": "Your chat asked to make an admin change",
+    "admin_changes_made": "Your chat made admin changes",
     "sharepoint_crawl_overdue": "You are an admin on this instance",
     "service_account_token_expiry": "You are an admin on this instance",
     "service_problem": "You are an admin on this instance",

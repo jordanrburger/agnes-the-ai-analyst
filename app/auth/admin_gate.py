@@ -163,7 +163,7 @@ def is_own_web_chat(session_id: str, user_id: str) -> bool:
     return agent_is_passthrough(agent) and str(agent.get("owner_user_id")) == user_id
 
 
-def chat_admin_writes_on() -> bool:
+def _chat_admin_writes_configured() -> bool:
     from app.switches import switch_value
     from src.repositories import use_pg
 
@@ -174,7 +174,13 @@ def chat_admin_writes_on() -> bool:
         return False
     if not switch_value(CHAT_ADMIN_READS_SWITCH) or not switch_value("chat_broker_admin_reads"):
         return False
-    if not use_pg():
+    return bool(use_pg())
+
+
+def chat_admin_writes_on() -> bool:
+    from app.switches import switch_value
+
+    if not _chat_admin_writes_configured():
         return False
     try:
         if switch_value("data_apps_allow_same_origin"):
@@ -194,7 +200,7 @@ def _session_is_live(session_id: str) -> bool:
 
 
 def chat_admin_writes_session_eligible(session_id: str, user_id: str) -> bool:
-    if not session_id or not user_id or not chat_admin_writes_on():
+    if not session_id or not user_id or not _chat_admin_writes_configured():
         return False
     from src.request_memo import memoized
 
