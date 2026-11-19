@@ -5051,7 +5051,7 @@ def register_foundation_tools(
             _raise_for_status_with_detail(usage)
         return {**listed.json(), "usage": usage.json()}
 
-    @tool(read_only=False, destructive=True, open_world=True)
+    @tool(read_only=False, destructive=True, open_world=True, content_origin="web")
     @_with_paid_fetch_guidance
     async def wallet_paid_fetch(
         url: str,
@@ -5936,7 +5936,7 @@ def register_foundation_tools(
         status, data = await _wallet_call("GET", "/api/v1/colleagues", params={"q": name})
         return _exchange_result(status, data)
 
-    @tool(read_only=True)
+    @tool(read_only=True, content_origin="exchange")
     async def agent_exchanges_list(limit: int = 20) -> dict:
         """Where the questions you asked colleagues' agents stand right now, newest first: whom you asked, what and why, `status` (`queued`: their agent has not started; `running`: it is working on the answer; `retrying`: it could not start and tries again at `next_try_at`; `waiting_for_approval`: an answer waits for that person's OK since `waiting_since`; `stalled`; `expired`; `answered` with the `reply` and `answered_by`; `declined`), `status_text` saying the same in one sentence, and a link to the Agent Channel thread. Use it whenever your owner asks how a question stands or why nobody answered, and tell them what it says. From an agent's run it lists the questions this agent asked and the questions other people's agents asked your owner that you answer (`direction: answered`, with your proposed `draft` and `awaiting_your_answer` once you proposed one; send it with `agent_exchange_reply` when your owner says so); with a person's own sign-in (an MCP client, the CLI) the questions in both directions. Free and read-only.
 
@@ -5950,7 +5950,7 @@ def register_foundation_tools(
         )
         return _exchange_result(status, data)
 
-    @tool(read_only=True)
+    @tool(read_only=True, content_origin="exchange")
     async def agent_exchange_get(exchange_id: str) -> dict:
         """Read one question between agents: the question, the reason, where it stands now (`status`, `status_text`, as in `agent_exchanges_list`) and the reply once it was sent. From an agent's run only a question this agent asked. With a person's own sign-in, when their agent proposed a reply that waits for their ok, it also returns the proposed `draft` and what the agent checked. Free and read-only.
 
@@ -5962,7 +5962,7 @@ def register_foundation_tools(
         status, data = await _wallet_call("GET", f"/api/v1/agent-exchanges/{_path_segment(exchange_id)}")
         return _exchange_result(status, data)
 
-    @tool(read_only=False, idempotent=False)
+    @tool(read_only=False, idempotent=False, content_origin="exchange")
     async def agent_exchange_answer(exchange_id: str, text: str) -> dict:
         """Decide, as the person who owns the answering agent, on a reply it proposed to another person's agent: `ok` sends exactly the proposed draft to the Agent Channel thread, `no` declines, anything else is guidance for a new draft. Only the owner can decide, with their own sign-in; an agent can never approve its own reply. Read the draft with `agent_exchange_get` first.
 
@@ -5977,7 +5977,7 @@ def register_foundation_tools(
         )
         return _exchange_result(status, data)
 
-    @tool(read_only=False, idempotent=False)
+    @tool(read_only=False, idempotent=False, content_origin="exchange")
     async def agent_exchange_reply(exchange_id: str, text: str = "", decline: bool = False) -> dict:
         """Answer another person's agent for your owner, in your live chat with your owner, once your owner has told you in this chat what to answer: `text` goes to the other side word for word and must be one of: the exact words your owner wrote here, your proposed draft or one of your options when your owner says ok or send it, or a new wording you showed your owner here and they then confirmed. Never reword your owner's answer on your own; when they ask you to rephrase, show the new text and send it after they agree. Anything else is refused (`reply_not_verbatim`). `decline=true` tells the other side your owner will not share it. Find the question with `agent_exchanges_list` (`direction: answered`, `draft` is your proposal). Never send on your own initiative or with text your owner has not seen; when unsure what your owner wants sent, show the text and ask first. Afterwards tell your owner in one line that it was sent.
 
@@ -6000,7 +6000,7 @@ def register_foundation_tools(
             )
         return result
 
-    @tool(read_only=False, idempotent=False)
+    @tool(read_only=False, idempotent=False, content_origin="exchange")
     async def agent_exchange_withdraw(exchange_id: str) -> dict:
         """Withdraw a question you asked another person's agent that still waits for an answer, when your owner tells you to drop it, stop chasing it or that they no longer need it ("nech to být", "přestaň to řešit"). Withdraw every open question about that matter: find them with `agent_exchanges_list` (your questions with `status` queued, running, retrying, waiting_for_approval or stalled). The question closes, the notes on how it stands stop, the other side's answering task and approval card close, and the thread gets a line saying it was withdrawn. Never withdraw on your own initiative. Afterwards tell your owner in one line. `409 exchange_already_closed` once it was answered, declined or withdrawn.
 
@@ -6318,7 +6318,7 @@ def register_foundation_tools(
         reason = detail.get("code") if isinstance(detail, dict) else detail or data.get("error")
         return {"status": "denied", "reason": reason or f"http_{status}"}
 
-    @tool(read_only=False, idempotent=False, open_world=True)
+    @tool(read_only=False, idempotent=False, open_world=True, content_origin="web")
     async def computer_fill_login(computer_id: str, site: str = "", login_id: str = "") -> dict:
         """Sign in on the page open in your computer's browser with a login your owner saved for that site, without ever seeing the password. First open the site's sign-in page with the `browser_*` tools, then call this with your computer's id (as your session notice gives it) and the site (`example.com`), or a `login_id` when several logins are saved for the site. A filler in the browser types the saved values into the page's sign-in fields; the answer names the site and the kinds of field filled, never a value, and the password does not show in the browser tools' output. Then click the page's own sign-in button yourself. `origin_mismatch` means the browser is not on that site: navigate there first. `form_posts_elsewhere` or `site_not_allowed` mean the page may not receive the login: do not work around it. `login_not_found` means your owner saved no login for that site: ask them to save one, or to sign in themselves on the computer's screen. `login_ambiguous` lists the usernames: pass `login_id`. It may ask your owner for approval first.
 
@@ -6344,7 +6344,7 @@ def register_foundation_tools(
             }
         return {"status": "denied", "reason": detail or data.get("error") or f"http_{status}"}
 
-    @tool(read_only=False, idempotent=True)
+    @tool(read_only=False, idempotent=True, content_origin="web")
     async def computer_request_person(computer_id: str, reason: str) -> dict:
         """Ask your owner to take over the computer you work on, when a step needs their own hands: a sign-in, a code sent to their phone, a captcha, a payment page. They get a notification on the Inbox and their phone with your reason, take control of the screen, and hand it back when done. After calling this, end your turn and wait: their Hand back sends you a message to carry on. Do not use it to ask a question; ask in the conversation instead.
 
@@ -6427,7 +6427,7 @@ def register_foundation_tools(
         status, data = await _wallet_call("GET", path, params=params)
         return data if status == 200 else chat_runner.wallet_error(status, data)
 
-    @tool(read_only=True, open_world=True)
+    @tool(read_only=True, open_world=True, content_origin="web")
     @_adapter_description("apify_search_actors")
     async def apify_search_actors(
         keywords: str | None = None, limit: int | None = None, offset: int | None = None, access_id: str = ""
@@ -6436,12 +6436,12 @@ def register_foundation_tools(
             "apify_search_actors", {"keywords": keywords, "limit": limit, "offset": offset}, access_id
         )
 
-    @tool(read_only=True, open_world=True)
+    @tool(read_only=True, open_world=True, content_origin="web")
     @_adapter_description("apify_fetch_actor_details")
     async def apify_fetch_actor_details(actor: str, access_id: str = "") -> dict:
         return await _access_tool_call("apify_fetch_actor_details", {"actor": actor}, access_id)
 
-    @tool(read_only=False, open_world=True)
+    @tool(read_only=False, open_world=True, content_origin="web")
     @_adapter_description("apify_call_actor")
     async def apify_call_actor(
         actor: str,
@@ -6456,12 +6456,12 @@ def register_foundation_tools(
             access_id,
         )
 
-    @tool(read_only=True, open_world=True)
+    @tool(read_only=True, open_world=True, content_origin="web")
     @_adapter_description("apify_get_actor_run")
     async def apify_get_actor_run(runId: str, waitSecs: int | None = None, access_id: str = "") -> dict:
         return await _access_tool_call("apify_get_actor_run", {"runId": runId, "waitSecs": waitSecs}, access_id)
 
-    @tool(read_only=True, open_world=True)
+    @tool(read_only=True, open_world=True, content_origin="web")
     @_adapter_description("apify_get_dataset_items")
     async def apify_get_dataset_items(
         datasetId: str,
@@ -12620,7 +12620,7 @@ def register_foundation_tools(
                 "note": note,
             }
 
-    @tool(read_only=False, open_world=True)
+    @tool(read_only=False, open_world=True, content_origin="exchange")
     async def agent_ask(prompt: str, slug: str = "", timeout_s: int = 120) -> dict:
         """One-shot synchronous request/response over one of your agents.
 
