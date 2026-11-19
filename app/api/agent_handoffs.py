@@ -116,6 +116,7 @@ class ChainStep(BaseModel):
     handoff_id: str
     from_agent: str
     to_agent: str
+    to_agent_id: str | None = None
     goal: str
     status: str
     created_at: str | None = None
