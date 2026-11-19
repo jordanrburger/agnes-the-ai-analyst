@@ -143,18 +143,26 @@ def test_a_rerun_takes_over_the_finished_branch_and_runs_the_failed_step_once(sv
     assert _refusal(rerun["id"]).code == "not_failed"
 
 
-@pytest.mark.parametrize(("outcome", "sent_again"), [("accepted", []), ("not_sent", ["tell"])])
-def test_a_rerun_takes_over_a_send_settled_as_sent_after_the_run_failed(svc, outcome, sent_again):
+@pytest.mark.parametrize(
+    ("outcome", "answer", "taken"),
+    [
+        ("accepted", {"output": {"ts": "1.2"}, "provider_ref": "slack-1"}, {"ts": "1.2", "ref": "slack-1"}),
+        ("accepted", {}, {}),
+        ("not_sent", {}, None),
+    ],
+)
+def test_a_rerun_takes_over_a_send_settled_as_sent_after_the_run_failed(svc, outcome, answer, taken):
     from src.repositories import workflow_engine_repo
     from src.workflows import reconcile
 
     _, activation = _save(svc, FORKED)
     source = _root(activation)
     first = Scripted(
-        sends={"tell": [SendResult("unknown", output={"ts": "1.2"}, provider_ref="slack-1", error="timeout")]},
+        sends={"tell": [SendResult("unknown", error="timeout", **answer)]},
         steps={"draft": [StepFailed("model down")]},
     )
     assert _drive(source, first).state == "failed"
+    assert [name for kind, name, _ in first.calls if kind == "send"] == ["tell"]
     assert _refusal(source).code == "source_in_flight"
     (unknown,) = workflow_engine_repo().invocations_for_root(source)
     reconcile.reconcile_invocation(
@@ -164,12 +172,11 @@ def test_a_rerun_takes_over_a_send_settled_as_sent_after_the_run_failed(svc, out
     rerun = _rerun(source)
     second = Scripted(outputs={"draft": {"ok": True}, "publish": {"ok": True}})
     assert _drive(rerun["id"], second).state == "succeeded"
-    assert [name for name, _ in second.delivered] == sent_again
-    assert ({step["step_path"] for step in rerun["takes_over"]} == {"tell"}) is (outcome == "accepted")
-    if outcome == "accepted":
+    assert [name for kind, name, _ in second.calls if kind == "send"] == ([] if taken is not None else ["tell"])
+    assert [step["step_path"] for step in rerun["takes_over"]] == (["tell"] if taken is not None else [])
+    if taken is not None:
         tell = _steps(rerun["id"])["tell"]
-        assert (tell["state"], tell["output"]) == ("succeeded", {"ts": "1.2", "ref": "slack-1"})
-        assert tell["decision"]["taken_over"] is True
+        assert (tell["state"], tell["output"], tell["decision"]["taken_over"]) == ("succeeded", taken, True)
 
 
 def test_the_replies_to_an_email_a_rerun_took_over_stay_readable(svc):

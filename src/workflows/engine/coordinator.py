@@ -139,9 +139,8 @@ def rerun_source_steps(
             continue
         receipt = accepted.get(step["id"])
         closed_by_the_run = step["state"] == "failed" and bool((step["decision"] or {}).get("cancelled"))
-        output = _settled_output(step, receipt) if closed_by_the_run and receipt is not None else None
-        if output:
-            step = step | {"state": "succeeded", "output": output}
+        if closed_by_the_run and receipt is not None:
+            step = step | {"state": "succeeded", "output": _settled_output(step, receipt)}
         result.append(step)
     return result
 
