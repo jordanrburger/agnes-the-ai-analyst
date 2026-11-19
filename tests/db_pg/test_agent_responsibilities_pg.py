@@ -186,3 +186,32 @@ def test_capability_proposals_count_automatic_proposals_and_show_their_descripti
     )
     assert described.status_code == 201, described.text
     assert any("Policy questions" in line for line in described.json()["changes"][0]["added"])
+
+
+def test_web_undo_of_a_responsibility_edit_works_without_chat_setup(people_world):
+    world = people_world
+    card = f"/api/v1/agents/{world.agent_id}"
+    added = world.client.put(card, json={"responsibilities": ["Answers refund questions"]}, headers=_auth(world.owner))
+    assert added.status_code == 200, added.text
+    world.flags["agent_chat_setup"] = False
+
+    undone = world.client.post(f"{PATH}/{added.json()['responsibilities_change_id']}/undo", headers=_auth(world.owner))
+    assert undone.status_code == 200, undone.text
+    assert _agent_rows(world, "refund") == []
+
+
+def test_a_capability_named_like_another_ones_line_is_still_shown_as_added(people_world):
+    world = people_world
+    first = _chat(
+        world,
+        _live_turn(world),
+        "post",
+        PATH,
+        json={"patch": {"capabilities": [{"name": "Billing", "description": "invoices"}]}},
+    )
+    assert first.status_code == 201, first.text
+    second = _chat(
+        world, _scheduled(world), "post", PATH, json={"patch": {"capabilities": [{"name": "Billing: invoices"}]}}
+    )
+    assert second.status_code == 201, second.text
+    assert second.json()["changes"][0]["added"] == ["Billing: invoices"]

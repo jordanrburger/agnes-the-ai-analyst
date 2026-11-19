@@ -43,6 +43,7 @@ from app.auth.agent_surface_parity import (
 from app.auth.dependencies import _get_db, get_current_user, require_human_credential, require_session_token
 from app.chat.tool_runtime import RUN_REVIEWS, RUNTIMES
 from src.agent_chat_setup.check_before import CHECK_BEFORE, check_before_of, with_check_before
+from src.agent_chat_setup.switch import enabled as chat_setup_enabled
 from src.agent_chat_setup.switch import require_enabled
 from src.audit_helpers import log_safe
 from src.people import capabilities as caps
@@ -75,6 +76,12 @@ router = APIRouter(
     prefix="/api/v1/agent-settings-changes",
     tags=["agents"],
     dependencies=[Depends(require_agent_profiles_enabled), Depends(require_enabled)],
+)
+
+undo_router = APIRouter(
+    prefix="/api/v1/agent-settings-changes",
+    tags=["agents"],
+    dependencies=[Depends(require_agent_profiles_enabled)],
 )
 
 PROPOSAL_TTL = timedelta(hours=24)
@@ -707,14 +714,18 @@ def _change_rows(
         elif field == "responsibilities":
             row["before"], row["after"] = _numbered(old), _numbered(new)
         elif field == "capabilities":
-            was = {_capability_line(i): None for i in old or []}
-            now = {_capability_line(i): None for i in new or []}
-            row["added"] = [line for line in now if line not in was]
-            row["removed"] = [line for line in was if line not in now]
+            was = {_capability_identity(i): i for i in old or []}
+            now = {_capability_identity(i): i for i in new or []}
+            row["added"] = [_capability_line(i) for key, i in now.items() if key not in was]
+            row["removed"] = [_capability_line(i) for key, i in was.items() if key not in now]
         else:
             row["before"], row["after"] = old, new
         rows.append(row)
     return rows
+
+
+def _capability_identity(item: dict[str, Any]) -> tuple[str, str]:
+    return str(item["name"]).lower(), str(item.get("description") or "").strip()
 
 
 def _capability_line(item: dict[str, Any]) -> str:
@@ -1447,7 +1458,7 @@ def get_settings_change(change_id: str, user: dict = Depends(require_person_cred
     return change_view(_owned_change(change_id, str(user["id"])))
 
 
-@router.post(
+@undo_router.post(
     "/{change_id}/undo",
     response_model=AgentSettingsChangeOut,
     dependencies=[Depends(require_human_credential_to_raise)],
@@ -1459,7 +1470,11 @@ def undo_settings_change(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
     """Undo an applied settings change from the owner's browser, or with `agent_surface_parity` on from their own full-surface personal token (`agnes agent settings-change undo`): the changed fields return to their values before it. `409 changed_since` when one of them was changed again afterwards, `409 change_not_applied` for a change that is pending, declined or already undone, `409 change_not_undoable` for a copy, a template or a delete. With `settings_follow_approval_level` on, a change of the agent's schedules is undone only from the browser (`403 schedule_needs_browser`)."""
-    _schedules_in_browser(_owned_change(change_id, str(user["id"])), request, user)
+    owned = _owned_change(change_id, str(user["id"]))
+    shown = {key for key in owned["patch"].get("values", {}) if not key.startswith("_")}
+    if not chat_setup_enabled() and shown != {"responsibilities"}:
+        require_enabled()
+    _schedules_in_browser(owned, request, user)
 
     def reach(restore: dict[str, Any], current: dict[str, Any]) -> None:
         _require_session_if_critical(request, user, is_critical(restore, current))
