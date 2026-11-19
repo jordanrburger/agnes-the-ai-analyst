@@ -1,4 +1,4 @@
-import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouter, useSearch } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import type { ApiClient } from '../../api/client'
@@ -124,9 +124,13 @@ export function SpaceHome({
     placeholderData: keepPreviousData,
   })
   const pages = index.data?.pages ?? []
+  const queryClient = useQueryClient()
   const thumbFor = useThumbs(
-    pages.flatMap((page) => page.groups.flatMap((group) => group.items)),
+    api,
+    pages.map((page) => page.groups.flatMap((group) => group.items)),
     first.index_layout === 'cards' ? GRID_CARD_WIDTH : SMALL_CARD_WIDTH,
+    true,
+    () => void queryClient.invalidateQueries({ queryKey: ['artifact-detail', id, 'space-home'] }),
   )
   const groups = mergeIndex(pages, shareId, trail, thumbFor)
   const latest = pages.at(-1) ?? first

@@ -1559,9 +1559,11 @@ export function ArtifactsFiltersPage({
     : rows
   const drawn = ordered.slice(0, shownCount)
   const thumbFor = useThumbs(
-    drawn,
+    client,
+    list.data?.pages.map((page) => page.data) ?? [],
     GRID_CARD_WIDTH,
     shownLayout === 'grid' && instanceSettings?.static_previews === true,
+    () => void queryClient.invalidateQueries({ queryKey: KEYS.list(query) }),
   )
   const lookable = viewer ? drawn.filter((row) => !row.app && !row.is_space && canPreview(row)) : []
   lookableIds.current = new Set(lookable.map((row) => row.id))

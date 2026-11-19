@@ -20,9 +20,21 @@ describe('thumbnail bundles', () => {
       id: `a${String(i).padStart(3, '0')}`,
       thumb: i === 5 ? null : thumb(`s${i}`),
     }))
-    const chunks = bundleChunks([...items].reverse(), 480)
+    const chunks = bundleChunks([[...items].reverse()], 480)
     expect(chunks.map((chunk) => chunk.ids.length)).toEqual([50, 50, 19])
     expect(chunks[0]?.ids).toEqual([...(chunks[0]?.ids ?? [])].sort())
     expect(chunks.flatMap((chunk) => chunk.ids)).not.toContain('a005')
+  })
+
+  it('keeps the bundle of an earlier page the same when a later page loads', () => {
+    const page = (from: number) =>
+      Array.from({ length: 50 }, (_, i) => ({
+        id: `p${from + i}`,
+        thumb: (from + i) % 3 === 0 ? null : thumb(`s${from + i}`),
+      }))
+    const first = bundleChunks([page(0)], 480)
+    const both = bundleChunks([page(0), page(50)], 480)
+    expect(both[0]).toEqual(first[0])
+    expect(both).toHaveLength(2)
   })
 })
