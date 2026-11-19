@@ -1,5 +1,5 @@
 import { Button } from '@keboola/design'
-import type { ReactNode } from 'react'
+import { Fragment, type ReactNode } from 'react'
 import { AppLink, StateView } from '../../patterns'
 import { AnswerMarkdown } from '../chat/AnswerMarkdown'
 import { ApprovalDecisionView } from '../chat/ApprovalDecisionView'
@@ -44,17 +44,20 @@ export function AskAnswerCard({ thread, brand, earlier, components, extra }: Ask
   )
 }
 
-export function AskThreadView(props: Omit<AskAnswerCardProps, 'earlier'>) {
+export function AskThreadView({
+  after,
+  ...props
+}: Omit<AskAnswerCardProps, 'earlier'> & { after?: (answer: AskAnswer) => ReactNode }) {
   return (
     <div className="ask-thread">
       {props.thread.history.map((earlier, i) => (
-        <AskAnswerCard
-          key={earlier.turnId ?? `${i}:${earlier.question}`}
-          {...props}
-          earlier={earlier}
-        />
+        <Fragment key={earlier.turnId ?? `${i}:${earlier.question}`}>
+          <AskAnswerCard {...props} earlier={earlier} />
+          {after?.(earlier)}
+        </Fragment>
       ))}
       <AskAnswerCard {...props} />
+      {props.thread.answer && after?.(props.thread.answer)}
     </div>
   )
 }

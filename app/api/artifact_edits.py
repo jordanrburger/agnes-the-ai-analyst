@@ -143,6 +143,8 @@ class WorkingCopyEditResult(BaseModel):
     working_copy_revision: int
     base_version: int
     head_version: int | None = None
+    head_pinned: bool
+    readers_see_version: int | None = None
     replayed: bool
     receipt: dict[str, Any]
 
@@ -172,6 +174,8 @@ class WorkingCopyRead(BaseModel):
     kind: Literal["html", "composed"]
     base_version: int
     head_version: int | None = None
+    head_pinned: bool
+    readers_see_version: int | None = None
     stale: bool
     revision: int
     created_at: datetime | None = None
@@ -184,6 +188,7 @@ class WorkingCopyPublishRequest(BaseModel):
     expected_revision: int = Field(ge=1)
     overwrite: bool = False
     note: str | None = Field(default=None, max_length=2000)
+    working_copy_id: str | None = Field(default=None, max_length=64)
 
 
 class WorkingCopyPublishResult(BaseModel):
@@ -335,8 +340,10 @@ def create_edit(
 
     `to` is `version` (default, the behaviour above) or `working_copy`: the edit then lands in the caller's private
     working copy of this artifact, started from the newest version on the first edit, and nothing is published;
-    readers keep seeing the version they see now. The answer is `{artifact_id, target: "working_copy",
-    working_copy_revision, base_version, head_version, replayed, receipt}` with no `published_version`.
+    readers keep seeing the version they see now. It needs manage access (`403 insufficient_level` otherwise) and
+    does not wait for a publish in flight. The answer is `{artifact_id, target: "working_copy",
+    working_copy_revision, base_version, head_version, head_pinned, readers_see_version, replayed, receipt}` with no
+    `published_version`; the receipt's `summary` is one plain sentence ready to quote.
     `base_version` must be the version the working copy started from (`409 base_not_head` otherwise); `take` and
     `from_version` do not apply. Publish the copy with `POST .../working-copy/publish`. Needs the working-copy
     switch (`404 artifact_agnes_panel_disabled` while it is off).
@@ -564,7 +571,9 @@ def get_working_copy(ctx: Any = Depends(_require_working_copy_manager), svc: Any
 
     A working copy is the private page that edits with `to: "working_copy"` build up; readers never see it. The
     answer carries `revision` (the number to send as `expected_revision`), `base_version` (the version it started
-    from), `head_version` (the newest version now), `stale` (true when they differ), `kind` (`html` or
+    from), `head_version` (the newest version now),
+    `head_pinned` (true when readers see a pinned version, not the newest), `readers_see_version` (the version
+    readers see now), `stale` (true when `base_version` and `head_version` differ), `kind` (`html` or
     `composed`), `updated_at` and `revisions`, newest first, each with `revision`, `created_at`,
     `chat_session_id`, `turn_id`, `restored_from`, `text_changes` and the receipt `summary`. Someone without
     manage access, and a caller with no working copy, get `404`. Answers `404 artifact_agnes_panel_disabled` while
@@ -641,7 +650,10 @@ def publish_working_copy(
     When a newer version was published after the copy started the answer is `409 working_copy_stale` with
     `head_version` and `base_version`, unless `overwrite` is true, which publishes the copy on top of the newer
     version and replaces its content. The new version keeps the artifact's design system and the summary an
-    author wrote. A retry of a publish that already succeeded returns the same result with `replayed: true`.
+    author wrote. Without a `note` the version's note is a plain summary such as `Edited with Agnes: 7% \u2192 8%`.
+    Send `working_copy_id` (the `id` of `GET .../working-copy`) to make a retry safe: a retry of a publish that
+    already succeeded for that copy returns the same result with `replayed: true`; without it, or with the id of
+    another copy, a retry finds no working copy (`404 working_copy_not_found`).
     """
     from src.artifacts.html_working_copies import HtmlWorkingCopies
 
@@ -653,6 +665,7 @@ def publish_working_copy(
             expected_revision=body.expected_revision,
             overwrite=body.overwrite,
             note=body.note,
+            working_copy_id=body.working_copy_id,
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc

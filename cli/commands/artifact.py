@@ -792,7 +792,7 @@ def edit(
         replayed = " (replayed)" if result["replayed"] else ""
         typer.echo(
             f"Working copy revision {result['working_copy_revision']}{replayed} from version "
-            f"{result['base_version']}; readers still see version {result['head_version']}."
+            f"{result['base_version']}; readers still see version {result['readers_see_version']}."
         )
         typer.echo(f"markup unchanged: {'yes' if result['receipt'].get('markup_unchanged') else 'no'}")
         if result["receipt"].get("summary"):
@@ -908,21 +908,32 @@ def outline(
 @artifact_app.command("part", rich_help_panel=_SECTION_FIND)
 def part_read(
     artifact_id: str = _ARTIFACT_REF,
-    version: int = typer.Option(..., "--version", min=1, help="The composed version to read"),
+    version: int | None = typer.Option(None, "--version", min=1, help="The composed version to read"),
     part: str = typer.Option(..., "--part", help="design | behaviour | content | data | manifest"),
     name: str | None = typer.Option(None, "--name", help="The dataset name, with --part data"),
     offset: int = typer.Option(0, "--offset", min=0, help="Start at this character"),
     limit: int = typer.Option(100_000, "--limit", min=1, max=200_000, help="Characters to print"),
+    working_copy: bool = typer.Option(
+        False, "--working-copy", help="Read the part from your own composed working copy instead of a version"
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Print one part of a composed artifact version.
 
     Content prints as tagged HTML, behaviour as script, design, data and manifest as JSON. Every reader of the
-    artifact can read its datasets. Server-only: it reads the artifact's stored version.
+    artifact can read its datasets. Server-only: it reads the artifact's stored version, or with --working-copy
+    your private working copy at its current revision (--version is then ignored).
     """
+    if version is None and not working_copy:
+        raise typer.BadParameter("--version is required unless --working-copy is given")
     resp = api_get(
-        f"/api/artifacts/{quote(artifact_id, safe='')}/versions/{version}/parts/{quote(part, safe='')}",
-        params={"offset": offset, "limit": limit, **({"name": name} if name is not None else {})},
+        f"/api/artifacts/{quote(artifact_id, safe='')}/versions/{version or 1}/parts/{quote(part, safe='')}",
+        params={
+            "offset": offset,
+            "limit": limit,
+            **({"name": name} if name is not None else {}),
+            **({"working_copy": "true"} if working_copy else {}),
+        },
     )
     if resp.status_code >= 400:
         _fail(resp, ref=artifact_id)
@@ -989,7 +1000,7 @@ def working_copy_show(artifact_id: str = _ARTIFACT_REF, as_json: bool = typer.Op
     stale = " (a newer version exists)" if body["stale"] else ""
     typer.echo(
         f"revision {body['revision']}, started from version {body['base_version']}, "
-        f"newest version {body['head_version']}{stale}"
+        f"newest version {body['head_version']}{stale}, readers see version {body['readers_see_version']}"
     )
     for item in body["revisions"]:
         restored = f" (restored from {item['restored_from']})" if item.get("restored_from") else ""
@@ -1007,16 +1018,25 @@ def working_copy_publish(
         False, "--overwrite", help="Publish even though a newer version exists, replacing its content"
     ),
     note: str | None = typer.Option(None, "--note"),
+    working_copy_id: str | None = typer.Option(
+        None, "--working-copy-id", help="The id from working-copy show --json; makes a retry after success safe"
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Publish your working copy as the artifact's new version and discard the copy.
 
     Refused with working_copy_stale when a newer version was published after the copy started, unless
-    --overwrite is given.
+    --overwrite is given. With --working-copy-id, a retry of a publish that already succeeded reports the same
+    version instead of finding no working copy.
     """
     resp = api_post(
         _wc_path(artifact_id, "/publish"),
-        json={"expected_revision": expected_revision, "overwrite": overwrite, **({"note": note} if note else {})},
+        json={
+            "expected_revision": expected_revision,
+            "overwrite": overwrite,
+            **({"note": note} if note else {}),
+            **({"working_copy_id": working_copy_id} if working_copy_id else {}),
+        },
     )
     if resp.status_code >= 400:
         _fail(resp, ref=artifact_id)

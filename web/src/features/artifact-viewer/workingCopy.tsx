@@ -1,11 +1,11 @@
-import { Button } from '@keboola/design'
+import { Button, ButtonInline } from '@keboola/design'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import { humanError } from '../../api/errorMessages'
 import { ApiError } from '../../api/errors'
 import type { components } from '../../api/schema'
-import { ConfirmAction, StatusMark, type OverflowMenuItem } from '../../patterns'
+import { ConfirmAction, DialogShell, StatusMark } from '../../patterns'
 import { pluralize } from '../../patterns/pluralize'
 import { toast } from '../../patterns/toast'
 import type { AskAnswer } from '../ask-dock/useAskThread'
@@ -38,11 +38,11 @@ export function workingCopyApi(api: ApiClient, id: string) {
       }
     },
     discard: () => call<void>(api.DELETE('/api/artifacts/{artifact_id}/working-copy', path)),
-    publish: (expected: number, overwrite: boolean) =>
+    publish: (copyId: string, expected: number, overwrite: boolean) =>
       call<PublishResult>(
         api.POST('/api/artifacts/{artifact_id}/working-copy/publish', {
           ...path,
-          body: { expected_revision: expected, overwrite },
+          body: { expected_revision: expected, overwrite, working_copy_id: copyId },
         }),
       ),
     restore: (revision: number, expected: number) =>
@@ -68,32 +68,53 @@ export type WorkingCopyApi = ReturnType<typeof workingCopyApi>
 
 export function useWorkingCopy(api: ApiClient, id: string, enabled: boolean) {
   const client = useMemo(() => workingCopyApi(api, id), [api, id])
-  const query = useQuery({ queryKey: workingCopyKey(id), queryFn: client.get, enabled })
+  const query = useQuery({
+    queryKey: workingCopyKey(id),
+    queryFn: client.get,
+    enabled,
+    refetchOnWindowFocus: true,
+    refetchInterval: (q) => (q.state.data ? WATCH_MS : false),
+  })
   return { client, query, copy: enabled ? (query.data ?? null) : null }
 }
 
-export const nextVersion = (copy: WorkingCopy) => (copy.head_version ?? copy.base_version) + 1
+const WATCH_MS = 45_000
+
+export const headOf = (copy: WorkingCopy) => copy.head_version ?? copy.base_version
+export const readersSee = (copy: WorkingCopy) => copy.readers_see_version ?? headOf(copy)
+export const nextVersion = (copy: WorkingCopy) => headOf(copy) + 1
+export const movedOn = (copy: WorkingCopy) => copy.stale || headOf(copy) > copy.base_version
+
+export interface Publisher {
+  who: string
+  when: string
+}
 
 export interface WorkingCopyToolsProps {
   copy: WorkingCopy | null
   client: WorkingCopyApi
   brand: string
+  publisher?: (version: number) => Publisher | null
   onPublished: (version: number) => void
   onDiscarded: () => void
   onStale: () => void
+  onSeeChanges?: (from: number, to: number) => void
 }
 
 export function useWorkingCopyTools({
   copy,
   client,
   brand,
+  publisher,
   onPublished,
   onDiscarded,
   onStale,
+  onSeeChanges,
 }: WorkingCopyToolsProps) {
   const [confirm, setConfirm] = useState<'discard' | 'stale' | null>(null)
   const publish = useMutation({
-    mutationFn: (overwrite: boolean) => client.publish(copy?.revision ?? 0, overwrite),
+    mutationFn: (overwrite: boolean) =>
+      client.publish(copy?.id ?? '', copy?.revision ?? 0, overwrite),
     onSuccess: (result) => {
       setConfirm(null)
       toast.success(`Published as v${result.published_version}`)
@@ -115,70 +136,123 @@ export function useWorkingCopyTools({
     },
     onError: (error) => toast.error(humanError(error)),
   })
-  if (!copy) return { node: null, menu: [] }
-  const head = copy.head_version ?? copy.base_version
+  if (!copy) return { node: null, compact: () => null, dialogs: null }
+  const head = headOf(copy)
   const changes = copy.turns.length || copy.revisions.length
   const publishLabel = `Publish v${nextVersion(copy)}`
+  const startPublish = () => {
+    if (movedOn(copy)) setConfirm('stale')
+    else publish.mutate(false)
+  }
+  const publishButton = (
+    <Button type="button" size="small" isLoading={publish.isPending} onClick={startPublish}>
+      {publishLabel}
+    </Button>
+  )
+  const discardButton = (
+    <Button type="button" variant="invisible" size="small" onClick={() => setConfirm('discard')}>
+      Discard
+    </Button>
+  )
   const node = (
     <>
       <StatusMark tone="unpublished" />
-      <Button type="button" variant="invisible" size="small" onClick={() => setConfirm('discard')}>
-        Discard
-      </Button>
-      <Button
-        type="button"
-        size="small"
-        isLoading={publish.isPending}
-        onClick={() => publish.mutate(false)}
-      >
-        {publishLabel}
-      </Button>
+      {discardButton}
+      {publishButton}
+    </>
+  )
+  const compact = (second?: ReactNode) => (
+    <div className="copy-bar" role="group" aria-label="Unpublished changes">
+      <StatusMark tone="unpublished" />
+      <span className="copy-bar__actions">
+        {second ?? discardButton}
+        {publishButton}
+      </span>
+    </div>
+  )
+  const by = publisher?.(head) ?? null
+  const dialogs = (
+    <>
       <ConfirmAction
         open={confirm === 'discard'}
         title="Discard your unpublished changes?"
-        body={`${pluralize(changes, 'change', 'changes')} ${brand} made since v${copy.base_version} will be lost. Readers keep seeing v${head}.`}
+        body={`${pluralize(changes, 'change', 'changes')} ${brand} made since v${copy.base_version} will be lost. Readers keep seeing v${readersSee(copy)}.`}
         confirmLabel="Discard"
         busyLabel="Discarding…"
         busy={discard.isPending}
         onCancel={() => setConfirm(null)}
         onConfirm={() => discard.mutate()}
       />
-      <ConfirmAction
+      <DialogShell
         open={confirm === 'stale'}
         title={`v${head} was published while you were editing`}
-        body={`Publishing anyway replaces what v${head} shows with your copy. You can discard your copy instead and start again from v${head}.`}
-        confirmLabel="Publish anyway"
-        busyLabel="Publishing…"
-        busy={publish.isPending}
-        onCancel={() => setConfirm(null)}
-        onConfirm={() => publish.mutate(true)}
+        body={`${by ? `${by.who} published v${head}${by.when ? ` ${by.when}` : ''}. ` : ''}Your changes start from v${copy.base_version}. Publishing anyway makes them v${nextVersion(copy)}, and what changed in v${head} won’t show any more.`}
+        onDismiss={() => setConfirm(null)}
+        actions={
+          <>
+            <Button type="button" variant="invisible" onClick={() => setConfirm(null)}>
+              Cancel
+            </Button>
+            {onSeeChanges && (
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => {
+                  setConfirm(null)
+                  onSeeChanges(copy.base_version, head)
+                }}
+              >
+                See what changed
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="danger"
+              disabled={publish.isPending}
+              onClick={() => publish.mutate(true)}
+            >
+              {publish.isPending ? 'Publishing…' : 'Publish anyway'}
+            </Button>
+          </>
+        }
       >
-        <Button
-          type="button"
-          variant="secondary"
-          size="small"
-          onClick={() => setConfirm('discard')}
-        >
-          Discard instead
-        </Button>
-      </ConfirmAction>
+        <p className="tw:m-0 tw:text-sm">
+          <ButtonInline onClick={() => setConfirm('discard')}>Discard your changes</ButtonInline>
+          {` to start again from v${head}.`}
+        </p>
+      </DialogShell>
     </>
   )
-  const menu: OverflowMenuItem[] = [
-    { label: publishLabel, onSelect: () => publish.mutate(false), disabled: publish.isPending },
-    { label: 'Discard unpublished changes', onSelect: () => setConfirm('discard') },
-  ]
-  return { node, menu }
+  return { node, compact, dialogs }
 }
 
 export function WorkingCopyTools(props: WorkingCopyToolsProps & { copy: WorkingCopy }) {
-  return useWorkingCopyTools(props).node
+  const tools = useWorkingCopyTools(props)
+  return (
+    <>
+      {tools.node}
+      {tools.dialogs}
+    </>
+  )
 }
 
 export function undoneBy(copy: WorkingCopy, turn: WorkingCopyTurn): boolean {
   return copy.revisions.some(
     (r) => r.restored_from === turn.before_revision && r.revision > turn.after_revision,
   )
+}
+
+export function effectiveRevision(copy: WorkingCopy): number {
+  let at = copy.revision
+  for (let step = 0; step <= copy.revisions.length; step++) {
+    const row = copy.revisions.find((r) => r.revision === at)
+    const from = row?.restored_from
+    if (from == null) return at
+    const undoes = copy.turns.some((t) => t.before_revision === from && t.after_revision < at)
+    if (!undoes) return at
+    at = from
+  }
+  return at
 }
 
 export function AnswerEdits({
@@ -194,26 +268,24 @@ export function AnswerEdits({
   brand: string
   onRestored: () => void
 }) {
-  const [kept, setKept] = useState(false)
   const turn = copy?.turns.find((t) => t.turn_id === answer.turnId)
   const restore = useMutation({
-    mutationFn: (t: WorkingCopyTurn) => client.restore(t.before_revision, t.after_revision),
+    mutationFn: (v: { turn: WorkingCopyTurn; expected: number }) =>
+      client.restore(v.turn.before_revision, v.expected),
     meta: { success: { inPlace: true } },
     onSuccess: onRestored,
     onError: (error) => toast.error(humanError(error)),
   })
-  if (!copy || !turn || kept) return null
+  if (!copy || !turn) return null
   if (undoneBy(copy, turn)) return <p className="ask-answer__note">Undone</p>
   const reason = !turn.clean
     ? `${brand} changed the page in more than one step here, so it can’t be undone on its own.`
-    : copy.revision !== turn.after_revision
+    : effectiveRevision(copy) !== turn.after_revision
       ? 'A later answer changed the page too. Undo that one first.'
       : undefined
   return (
     <div className="ask-answer__edits" role="group" aria-label="This change">
-      <Button type="button" variant="secondary" size="small" onClick={() => setKept(true)}>
-        Keep
-      </Button>
+      <span className="ask-answer__note">Changed in your copy</span>
       <Button
         type="button"
         variant="invisible"
@@ -221,7 +293,7 @@ export function AnswerEdits({
         isLoading={restore.isPending}
         disabled={reason !== undefined}
         disabledReason={reason}
-        onClick={() => restore.mutate(turn)}
+        onClick={() => restore.mutate({ turn, expected: copy.revision })}
       >
         Undo
       </Button>

@@ -61,6 +61,7 @@ __all__ = [
     "ARTIFACT_CHAT_KIND",
     "ARTIFACT_PROFILES",
     "EDITING_RULES",
+    "READER_RULES",
     "ArtifactChatBinding",
     "ArtifactChatResolution",
     "is_artifact_bound",
@@ -151,6 +152,7 @@ class ArtifactChatResolution:
     #: compared per turn exactly as a companion's is.
     pin_fingerprint: str
     can_edit: bool = False
+    panel: bool = False
 
 
 def is_artifact_profile(profile: Any) -> bool:
@@ -192,16 +194,20 @@ def validate_artifact_chat(user: Any, binding: ArtifactChatBinding) -> ArtifactC
         agent_prompt=_pin_prompt(agent),
         pin_fingerprint=pin_fingerprint(agent),
         can_edit=_may_edit_working_copy(user, pub),
+        panel=_panel_open(pub),
     )
+
+
+def _panel_open(pub: dict[str, Any]) -> bool:
+    from src.artifacts import html_working_copies
+
+    return html_working_copies.enabled() and pub.get("status") != "trashed"
 
 
 def _may_edit_working_copy(user: Any, pub: dict[str, Any]) -> bool:
     from app.artifacts.access import at_least, effective_level
-    from src.artifacts import html_working_copies
 
-    if not html_working_copies.enabled() or pub.get("status") == "trashed":
-        return False
-    return at_least(effective_level(user, pub), "manage")
+    return _panel_open(pub) and at_least(effective_level(user, pub), "manage")
 
 
 def _creation_context(raw: dict[str, Any]):
@@ -279,13 +285,17 @@ def _session_context(resolution: ArtifactChatResolution) -> str:
 
 EDITING_RULES = """## Editing this artifact
 
-You may change this artifact for the person you are talking with. Every change goes to their private working copy; readers keep seeing the published version until the person presses Publish in the viewer.
+You may change this artifact for the person you are talking with. Your changes stay private to them until they press the Publish button in the viewer; readers keep seeing the published page until then.
 
 - Edit only with `artifact_edit`, always with `to: "working_copy"`, and only with precise operations (`replace_text`, or the block and data operations of a composed page). Never rewrite the whole page.
-- Before editing, read the current working copy with `artifact_outline(artifact_id=..., working_copy=true)`, not the published version.
-- Never publish: do not call `artifact_update`, and do not call `artifact_edit` without `to: "working_copy"`. Tell the person to press Publish in the viewer when they want readers to see the change.
-- After an edit, say what changed in one plain sentence that quotes the receipt summary, and claim nothing beyond the receipt.
+- Before editing, read the current text with `artifact_outline(artifact_id=..., working_copy=true)`.
+- Never publish: do not call `artifact_update`, and do not call `artifact_edit` without `to: "working_copy"`. When the person wants readers to see the change, tell them to press Publish.
+- After an edit, answer with the receipt's `summary` sentence, quoted as it is, and add nothing the receipt does not say. Never say "revision", "markup" or "working copy" to the person; say "your changes" and "Publish".
 - When a request needs a full rewrite or a new design, say so and suggest continuing in the full chat instead of forcing it into small edits."""
+
+READER_RULES = """## Change requests
+
+You cannot change this artifact for the person you are talking with, because they cannot edit it. When they ask for a change, say so in one plain sentence and offer a next step: they can leave a comment on the text in the Comments tab so the owner sees the request."""
 
 
 def render_artifact_chat_claude_md(profile: ChatProfile, resolution: ArtifactChatResolution) -> str:
@@ -299,6 +309,8 @@ def render_artifact_chat_claude_md(profile: ChatProfile, resolution: ArtifactCha
     parts.append(_fixed_rules().rstrip())
     if resolution.can_edit:
         parts.append(EDITING_RULES)
+    elif resolution.panel:
+        parts.append(READER_RULES)
     parts.append(_session_context(resolution).rstrip())
     return "\n\n".join(parts) + "\n"
 

@@ -14,6 +14,8 @@ const copy: WorkingCopy = {
   kind: 'html',
   base_version: 4,
   head_version: 4,
+  head_pinned: false,
+  readers_see_version: 4,
   stale: false,
   revision: 2,
   revisions: [],
@@ -61,9 +63,41 @@ const wrap = (ui: ReactNode) =>
 
 const client = () => workingCopyApi(createApiClient('csrf', 'http://localhost'), 'a1')
 
-it('undoes one answer by restoring the revision before it', async () => {
+const t1 = {
+  chat_session_id: 'c1',
+  turn_id: 't1',
+  before_revision: 0,
+  after_revision: 1,
+  clean: true,
+}
+const t2 = {
+  chat_session_id: 'c1',
+  turn_id: 't2',
+  before_revision: 1,
+  after_revision: 2,
+  clean: true,
+}
+const rev = (revision: number, restored_from: number | null = null) => ({
+  revision,
+  restored_from,
+  html_sha256: `h${revision}`,
+})
+
+it.each([
+  { name: 'the only answer', copy, expected: { revision: 1, expected_revision: 2 } },
+  {
+    name: 'an earlier answer once the newer one is undone',
+    copy: {
+      ...copy,
+      revision: 3,
+      revisions: [rev(1), rev(2), rev(3, 1)],
+      turns: [t1, t2],
+    },
+    expected: { revision: 0, expected_revision: 3 },
+  },
+])('undoes $name by restoring the revision before it', async ({ copy, expected }) => {
   const calls = serve({
-    '/api/artifacts/a1/working-copy/restore': () => json({ working_copy_revision: 3 }),
+    '/api/artifacts/a1/working-copy/restore': () => json({ working_copy_revision: 4 }),
   })
   const onRestored = vi.fn()
   wrap(
@@ -77,9 +111,7 @@ it('undoes one answer by restoring the revision before it', async () => {
   )
   fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
   await waitFor(() => expect(onRestored).toHaveBeenCalled())
-  expect(calls).toEqual([
-    { path: '/api/artifacts/a1/working-copy/restore', body: { revision: 1, expected_revision: 2 } },
-  ])
+  expect(calls).toEqual([{ path: '/api/artifacts/a1/working-copy/restore', body: expected }])
 })
 
 it('publishes over a newer version only when asked to', async () => {

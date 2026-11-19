@@ -51454,7 +51454,9 @@ export interface components {
         WorkingCopyEditResult: {
             artifact_id: string;
             base_version: number;
+            head_pinned: boolean;
             head_version?: number | null;
+            readers_see_version?: number | null;
             receipt: {
                 [key: string]: unknown;
             };
@@ -51510,6 +51512,7 @@ export interface components {
             expected_revision: number;
             note?: string | null;
             overwrite: boolean;
+            working_copy_id?: string | null;
         };
         WorkingCopyPublishResult: {
             artifact_id: string;
@@ -51538,9 +51541,11 @@ export interface components {
             artifact_id: string;
             base_version: number;
             created_at?: string | null;
+            head_pinned: boolean;
             head_version?: number | null;
             id: string;
             kind: "html" | "composed";
+            readers_see_version?: number | null;
             revision: number;
             revisions: components["schemas"]["WorkingCopyRevision"][];
             stale: boolean;

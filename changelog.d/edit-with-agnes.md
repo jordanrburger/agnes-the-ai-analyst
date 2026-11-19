@@ -20,4 +20,9 @@
   `artifact_working_copy_restore`, plus a `to` argument on `artifact_edit` and
   `working_copy` on `artifact_outline`. All of it answers
   `artifact_agnes_panel_disabled` while the switch is off. Publishing a working
-  copy again after it succeeded returns the earlier result instead of `404`.
+  copy again after it succeeded returns the earlier result instead of `404` when
+  the retry sends the copy's `working_copy_id`. Edits into a working copy need
+  manage access and refuse a locked look straight away. The working-copy
+  answers say which version readers see (`head_pinned`, `readers_see_version`),
+  the edit receipt summary is one plain sentence, and a published copy gets a
+  plain version note such as `Edited with Agnes: 7% to 8%`.

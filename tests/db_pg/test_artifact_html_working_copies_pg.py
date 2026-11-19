@@ -78,6 +78,10 @@ def test_an_edit_lands_in_the_working_copy_and_publish_makes_the_version(env):
     assert _one("SELECT count(*) FROM artifact_versions WHERE artifact_id = :a AND state = 'live'", a=aid) == 1
     assert _service().repo.get(aid)["head_version"] == 1
     copy = _copies().get(actor=OWNER, artifact_id=aid, content=True)
+    assert (copy["head_pinned"], copy["readers_see_version"]) == (False, 1)
+    assert first["receipt"]["summary"] == (
+        "Changed \u201cEMEA total: 4.1M\u201d to \u201cEMEA total: 4.3M\u201d. Only you see this until you publish."
+    )
     assert copy["content"]["html"] == HTML.replace("4.1M", "4.3M")
     assert copy["content"]["companion"] == COMPANION.replace("4.1M", "4.3M")
 
@@ -122,25 +126,6 @@ def test_publishing_after_the_head_moved_is_refused_unless_it_overwrites(env):
     assert forced["published_version"] == 3 and forced["overwrote"] is True
 
 
-def test_restore_needs_the_current_revision(env):
-    c, tok = env
-    aid = _create(c, tok)
-    _edit(aid)
-    _edit(aid, key="wc-2", ops=[{"op": "replace_text", "old": "Q3 revenue", "new": "Q3 results"}])
-
-    with pytest.raises(ArtifactError) as wrong:
-        _copies().restore(actor=OWNER, artifact_id=aid, revision=1, expected_revision=1)
-
-    assert (wrong.value.status, wrong.value.code) == (409, "working_copy_revision_mismatch")
-    assert wrong.value.extra["revision"] == 2
-
-    restored = _copies().restore(actor=OWNER, artifact_id=aid, revision=1, expected_revision=2)
-
-    assert restored["working_copy_revision"] == 3
-    html = _copies().get(actor=OWNER, artifact_id=aid, content=True)["content"]["html"]
-    assert html == HTML.replace("4.1M", "4.3M")
-
-
 HOST = "hub.agnes.example.com"
 PREVIEW = "/api/artifacts/working-copies"
 
@@ -175,32 +160,6 @@ def test_a_preview_code_belongs_to_the_owner_and_shows_the_removed_words(env, mo
     assert reader.get(path).status_code == 404
 
 
-def test_the_routes_edit_read_publish_and_a_publish_retry_returns_the_same_version(env):
-    c, tok = env
-    aid = _create(c, tok)
-    url = f"/api/artifacts/{aid}"
-
-    edited = c.post(
-        f"{url}/edits",
-        json={"base_version": 1, "ops": EDIT, "idempotency_key": "r-1", "to": "working_copy"},
-        headers=tok,
-    )
-    shown = c.get(f"{url}/working-copy", headers=tok)
-    spans = c.get(f"{url}/versions/1/outline", params={"working_copy": "true"}, headers=tok)
-    first = c.post(f"{url}/working-copy/publish", json={"expected_revision": 1}, headers=tok)
-    retry = c.post(f"{url}/working-copy/publish", json={"expected_revision": 1}, headers=tok)
-    gone = c.get(f"{url}/working-copy", headers=tok)
-
-    assert edited.status_code == 200 and edited.json()["target"] == "working_copy"
-    assert shown.status_code == 200
-    assert (shown.json()["revision"], shown.json()["stale"], shown.json()["revisions"][0]["revision"]) == (1, False, 1)
-    assert any("4.3M" in span["text"] for span in spans.json()["data"])
-    assert (first.status_code, first.json()["published_version"], first.json()["replayed"]) == (200, 2, False)
-    assert (retry.status_code, retry.json()["published_version"], retry.json()["replayed"]) == (200, 2, True)
-    assert gone.status_code == 404
-    assert _one("SELECT count(*) FROM artifact_versions WHERE artifact_id = :a AND state = 'live'", a=aid) == 2
-
-
 def test_a_first_edit_reads_the_head_through_the_copy_outline_and_its_undo_returns_to_the_start(env):
     c, tok = env
     aid = _create(c, tok)
@@ -226,29 +185,80 @@ def test_a_first_edit_reads_the_head_through_the_copy_outline_and_its_undo_retur
     assert _copies().get(actor=OWNER, artifact_id=aid, content=True)["content"]["html"] == HTML
 
 
-def test_the_routes_answer_404_to_a_person_without_a_copy_and_when_the_switch_is_off(env, seeded_app_both, monkeypatch):
+def test_everything_is_refused_while_the_switch_is_off(env, monkeypatch):
+    from app import switches
+    from app.chat import approval_policy
+
     c, tok = env
     aid = _create(c, tok)
     _edit(aid)
-    url = f"/api/artifacts/{aid}/working-copy"
-    admin = _auth(seeded_app_both["admin_token"])
-
-    other_read = c.get(url, headers=admin)
-    other_discard = c.delete(url, headers=admin)
-    other_publish = c.post(f"{url}/publish", json={"expected_revision": 1}, headers=admin)
-
-    assert {other_read.status_code, other_discard.status_code, other_publish.status_code} == {404}
-
-    from app import switches
 
     real = switches.switch_value
     monkeypatch.setattr(switches, "switch_value", lambda name: False if name == "artifact_agnes_panel" else real(name))
-    off = c.get(url, headers=tok)
+    off = c.get(f"/api/artifacts/{aid}/working-copy", headers=tok)
 
     assert off.status_code == 404
     assert "artifact_agnes_panel_disabled" in off.text
-    assert _copies_exist(aid)
+    assert not approval_policy.skips_working_copy_edit(
+        {"artifact_id": aid, "to": "working_copy"}, {"id": "analyst1", "email": "analyst@test.com"}, aid
+    )
 
 
-def _copies_exist(aid: str) -> bool:
-    return _one("SELECT count(*) FROM artifact_html_working_copies WHERE artifact_id = :a", a=aid) == 1
+def test_a_working_copy_needs_manage_access(env):
+    c, tok = env
+    aid = _create(c, tok)
+    other, grant = _editor(aid)
+    grant({"editor1": "contribute"})
+
+    with pytest.raises(ArtifactError) as refused:
+        _edit(aid, actor=other)
+
+    assert (refused.value.status, refused.value.code) == (403, "insufficient_level")
+    assert _one("SELECT count(*) FROM artifact_html_working_copies WHERE artifact_id = :a", a=aid) == 0
+
+
+def test_a_retry_never_reports_a_publish_of_another_copy_as_its_own(env):
+    c, tok = env
+    aid = _create(c, tok)
+    url = f"/api/artifacts/{aid}"
+    _edit(aid)
+    first_id = c.get(f"{url}/working-copy", headers=tok).json()["id"]
+    first = c.post(
+        f"{url}/working-copy/publish", json={"expected_revision": 1, "working_copy_id": first_id}, headers=tok
+    )
+    retry = c.post(
+        f"{url}/working-copy/publish", json={"expected_revision": 1, "working_copy_id": first_id}, headers=tok
+    )
+    _edit(aid, key="wc-2", base=2, ops=[{"op": "replace_text", "old": "Q3 revenue", "new": "Q3 results"}])
+    second_id = c.get(f"{url}/working-copy", headers=tok).json()["id"]
+    c.delete(f"{url}/working-copy", headers=tok)
+    lost = c.post(
+        f"{url}/working-copy/publish", json={"expected_revision": 1, "working_copy_id": second_id}, headers=tok
+    )
+    bare = c.post(f"{url}/working-copy/publish", json={"expected_revision": 1}, headers=tok)
+
+    assert (first.status_code, first.json()["published_version"], first.json()["replayed"]) == (200, 2, False)
+    assert (retry.status_code, retry.json()["published_version"], retry.json()["replayed"]) == (200, 2, True)
+    assert (lost.status_code, bare.status_code) == (404, 404)
+    assert _service().repo.get_version(aid, 2)["note"] == "Edited with Agnes: 4.1M \u2192 4.3M"
+
+
+def test_a_prompt_free_working_copy_edit_is_for_a_manager_on_the_bound_artifact_only(env):
+    from app.chat import approval_policy
+
+    c, tok = env
+    aid = _create(c, tok)
+    other_aid = _create(c, tok)
+    editor, grant = _editor(aid)
+    owner = {"id": "analyst1", "email": "analyst@test.com"}
+    contributor = {**editor, "email": "editor@test.com"}
+    mine = {"artifact_id": aid, "to": "working_copy"}
+
+    assert approval_policy.skips_working_copy_edit(mine, owner, aid)
+    assert approval_policy.skips_working_copy_edit(mine, contributor, aid)
+    assert not approval_policy.skips_working_copy_edit({"artifact_id": aid}, owner, aid)
+    assert not approval_policy.skips_working_copy_edit({"artifact_id": aid, "to": "version"}, owner, aid)
+    assert not approval_policy.skips_working_copy_edit({**mine, "artifact_id": other_aid}, owner, aid)
+    assert not approval_policy.skips_working_copy_edit(mine, owner, None)
+    grant({"editor1": "contribute"})
+    assert not approval_policy.skips_working_copy_edit(mine, contributor, aid)

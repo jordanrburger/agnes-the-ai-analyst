@@ -85,6 +85,11 @@ def _count(number: int, word: str) -> str:
     return f"{number} {word}" if number == 1 else f"{number} {word}s"
 
 
+def _quote(text: str, limit: int = 70) -> str:
+    flat = " ".join(text.split())
+    return flat if len(flat) <= limit else flat[: limit - 1].rstrip() + "\u2026"
+
+
 class HtmlWorkingCopies:
     def __init__(self, artifacts: Any):
         self.artifacts = artifacts
@@ -100,8 +105,16 @@ class HtmlWorkingCopies:
         return str(user_id)
 
     def _artifact(self, actor: Any, artifact_id: str) -> dict:
+        from app.artifacts.access import at_least
+
         require_enabled()
-        return self.editor._target(actor, artifact_id)
+        artifact = self.editor._target(actor, artifact_id)
+        if not at_least(self.artifacts._level(actor, artifact), "manage"):
+            raise InsufficientLevel(
+                "A working copy needs manage access to the artifact",
+                hint="ask the owner for manage access, or edit with to version, which publishes a new version",
+            )
+        return artifact
 
     def _writable(self, actor: Any, artifact_id: str) -> dict:
         artifact = self._artifact(actor, artifact_id)
@@ -121,13 +134,22 @@ class HtmlWorkingCopies:
         live, _ = self.editor._newest(artifact_id)
         return live
 
+    def _readers(self, artifact_id: str, head: int | None) -> tuple[bool, int | None]:
+        parent = self.artifacts.repo.get(artifact_id) or {}
+        pinned = parent.get("head_mode") == "pinned"
+        shown = parent.get("head_version") if pinned and parent.get("head_version") is not None else head
+        return pinned, shown
+
     def _view(self, copy: dict, head: int | None) -> dict:
+        pinned, shown = self._readers(copy["artifact_id"], head)
         return {
             "id": copy["id"],
             "artifact_id": copy["artifact_id"],
             "kind": copy["kind"],
             "base_version": copy["base_version"],
             "head_version": head,
+            "head_pinned": pinned,
+            "readers_see_version": shown,
             "stale": head is not None and head != copy["base_version"],
             "revision": copy["revision"],
             "created_at": copy["created_at"],
@@ -196,26 +218,51 @@ class HtmlWorkingCopies:
 
     def _answer(self, copy: dict, revision: dict, *, replayed: bool) -> dict:
         head = self._head(copy["artifact_id"])
+        pinned, shown = self._readers(copy["artifact_id"], head)
         return {
             "artifact_id": copy["artifact_id"],
             "target": "working_copy",
             "working_copy_revision": int(revision["revision"]),
             "base_version": copy["base_version"],
             "head_version": head,
+            "head_pinned": pinned,
+            "readers_see_version": shown,
             "replayed": replayed,
             "receipt": dict(revision["receipt"]),
         }
 
     @staticmethod
-    def _receipt(kind: str, revision: int, base: int, head: int, details: dict[str, Any], text_changes: int) -> dict:
+    def _sentence(pairs: list[tuple[str, str]], text_changes: int, details: dict[str, Any]) -> str:
+        if len(pairs) == 1:
+            old, new = (_quote(text) for text in pairs[0])
+            return f"Changed \u201c{old}\u201d to \u201c{new}\u201d. Only you see this until you publish."
+        if text_changes > 1:
+            return f"Made {text_changes} changes. Only you see them until you publish."
+        if text_changes == 1 or details.get("data_changed"):
+            return "Made 1 change. Only you see this until you publish."
+        return "Made a change. Only you see this until you publish."
+
+    def _receipt(
+        self,
+        kind: str,
+        revision: int,
+        base: int,
+        shown: int | None,
+        pinned: bool,
+        details: dict[str, Any],
+        text_changes: int,
+        pairs: list[tuple[str, str]],
+    ) -> dict:
         receipt: dict[str, Any] = {
             "working_copy_revision": revision,
             "from_version": base,
             "base_version": base,
+            "head_pinned": pinned,
+            "readers_see_version": shown,
             "parts": details.get("parts") or {},
             "markup_unchanged": bool(details.get("markup_unchanged")),
             "text_changes": text_changes,
-            "notice": f"{editing.NOTICE} Readers still see v{head}; publish the working copy to make this a new version.",
+            "notice": f"{editing.NOTICE} Readers still see v{shown}; publish the working copy to make this a new version.",
         }
         facts = [_count(text_changes, "text change")]
         if kind == "composed":
@@ -231,10 +278,10 @@ class HtmlWorkingCopies:
             companion = (receipt["parts"].get("companion") or {}).get("state")
             if companion == "patched":
                 facts.append("Markdown companion patched")
-        receipt["summary"] = (
-            f"Working copy revision {revision} from v{base}: {', '.join(facts)}; the look was not checked; "
-            f"readers still see v{head}."
+        receipt["technical_summary"] = (
+            f"Working copy revision {revision} from v{base}: {', '.join(facts)}; the look was not checked."
         )
+        receipt["summary"] = HtmlWorkingCopies._sentence(pairs, text_changes, details)
         return receipt
 
     def apply(
@@ -250,7 +297,6 @@ class HtmlWorkingCopies:
         turn_id: str | None = None,
     ) -> dict:
         from src import request_memo
-        from src.workflows.lifecycle import refuse_generic_publish
 
         artifact = self._writable(actor, artifact_id)
         owner = self._owner(actor)
@@ -267,17 +313,9 @@ class HtmlWorkingCopies:
                         hint="use a fresh idempotency_key for a new edit",
                     )
                 return self._answer(existing, replay, replayed=True)
-        refuse_generic_publish(artifact_id)
-        live, newest = self.editor._newest(artifact_id)
+        live, _ = self.editor._newest(artifact_id)
         if live is None:
             raise NotFound("The artifact has no published version")
-        if newest is not None and newest > live:
-            raise ArtifactError(
-                "publish_in_progress",
-                409,
-                "Another version of this artifact is being published",
-                hint="retry in a moment with the same idempotency_key",
-            )
         if existing is not None:
             base = int(existing["base_version"])
             if base_version != base:
@@ -310,7 +348,7 @@ class HtmlWorkingCopies:
             seed = {**state, "ops": [], "receipt": {}}
         if kind == "composed":
             from src.artifacts.composed_edit import ComposedEdit
-            from src.artifacts.composed_publish import Loaded
+            from src.artifacts.composed_publish import ComposedArtifacts, Loaded
 
             source = Loaded(
                 parts=_parts_of(state["parts"]),
@@ -321,9 +359,11 @@ class HtmlWorkingCopies:
             built, details, text_changes = ComposedEdit(self.editor).plan(
                 artifact_id, artifact["title"], source, ops, None, base, base
             )
+            ComposedArtifacts(self.artifacts).precheck_look(artifact_id, built.look)
             html = built.html
             companion: str | None = built.markdown
             parts: dict[str, Any] | None = _parts_json(built.parts)
+            pairs: list[tuple[str, str]] = []
         else:
             editing._refuse_composed_only(ops, None)
             planned = text_edit.plan(state["html"], state["companion"], editing._replacements(ops))
@@ -331,6 +371,7 @@ class HtmlWorkingCopies:
             companion = planned.companion
             parts = None
             text_changes = planned.text_changes
+            pairs = list(planned.replacements)
             details = {
                 "parts": {
                     "html": {"before_sha256": state["html_sha256"], "after_sha256": _sha(html)},
@@ -343,7 +384,8 @@ class HtmlWorkingCopies:
                 "markup_unchanged": planned.markup_unchanged,
             }
         request_memo.clear()
-        receipt = self._receipt(kind, expected + 1, base, int(live), details, text_changes)
+        pinned, shown = self._readers(artifact_id, int(live))
+        receipt = self._receipt(kind, expected + 1, base, shown, pinned, details, text_changes, pairs)
         try:
             copy = repo.append(
                 artifact_id,
@@ -420,16 +462,19 @@ class HtmlWorkingCopies:
         expected_revision: int,
         overwrite: bool = False,
         note: str | None = None,
+        working_copy_id: str | None = None,
     ) -> dict:
         artifact = self._writable(actor, artifact_id)
         owner = self._owner(actor)
         repo = _repo()
         copy = repo.get(artifact_id, owner)
         if copy is None:
-            earlier = self._earlier_publish(artifact_id, owner, expected_revision)
+            earlier = self._earlier_publish(artifact_id, owner, working_copy_id, expected_revision)
             if earlier is None:
                 raise WorkingCopyNotFound("You have no working copy of this artifact")
             return earlier
+        if working_copy_id is not None and working_copy_id != copy["id"]:
+            raise WorkingCopyNotFound("That working copy no longer exists")
         if int(copy["revision"]) != expected_revision:
             raise RevisionMismatch(expected_revision, int(copy["revision"]))
         head = self._head(artifact_id)
@@ -442,7 +487,7 @@ class HtmlWorkingCopies:
             )
         current = repo.revision(copy["id"], expected_revision)
         token = f"hwc:{copy['id']}:{expected_revision}"
-        text = note if note is not None else f"Published working copy revision {expected_revision}"
+        text = note if note is not None else self._note(repo, copy, current)
         guard = self._publish_guard(
             actor, owner, artifact_id, expected_revision, current["html_sha256"] if copy["kind"] == "html" else None
         )
@@ -498,23 +543,39 @@ class HtmlWorkingCopies:
             "replayed": False,
         }
 
-    def _earlier_publish(self, artifact_id: str, owner: str, revision: int) -> dict | None:
-        for row in self.artifacts.repo.list_versions(artifact_id):
-            token = str(row.get("publish_token") or "")
-            if (
-                token.startswith("hwc:")
-                and token.endswith(f":{revision}")
-                and str(row.get("author_user_id") or "") == owner
-            ):
-                return {
-                    "artifact_id": artifact_id,
-                    "published_version": int(row["number"]),
-                    "from_revision": revision,
-                    "overwrote": False,
-                    "working_copy_discarded": True,
-                    "replayed": True,
-                }
-        return None
+    def _earlier_publish(self, artifact_id: str, owner: str, working_copy_id: str | None, revision: int) -> dict | None:
+        if working_copy_id is None:
+            return None
+        row = self.artifacts.repo.find_version_by_publish_token(f"hwc:{working_copy_id}:{revision}")
+        if (
+            row is None
+            or row.get("state") != "live"
+            or row.get("artifact_id") != artifact_id
+            or str(row.get("author_user_id") or "") != owner
+        ):
+            return None
+        return {
+            "artifact_id": artifact_id,
+            "published_version": int(row["number"]),
+            "from_revision": revision,
+            "overwrote": False,
+            "working_copy_discarded": True,
+            "replayed": True,
+        }
+
+    @staticmethod
+    def _note(repo: Any, copy: dict, current: dict) -> str:
+        from src.artifacts.visual_diff import removed_words
+
+        start = repo.revision(copy["id"], 0)
+        if start is None:
+            return "Edited with Agnes"
+        changes = [change for items in removed_words(current["html"], start["html"]).values() for change in items]
+        if len(changes) == 1 and changes[0]["old"] and changes[0]["new"]:
+            return f"Edited with Agnes: {_quote(changes[0]['old'], 40)} \u2192 {_quote(changes[0]['new'], 40)}"
+        if changes:
+            return f"Edited with Agnes: {_count(len(changes), 'change')}"
+        return "Edited with Agnes"
 
     def _loaded(self, copy: dict, row: dict) -> Any:
         import json

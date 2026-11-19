@@ -11,6 +11,7 @@ import {
   AskAgnesButton,
   copyText,
   ConfirmAction,
+  Note,
   StateView,
   useNarrow,
   type ViewerPageProps,
@@ -45,6 +46,7 @@ import {
   Marks,
   ShareButton,
   VersionChip,
+  versionWhen,
   at,
   readerHides,
   viewerGuestsEnabled,
@@ -99,8 +101,21 @@ import { useRailHold } from '../agents-list/useRailHold'
 import { offerItems } from './offer'
 import type { NoteItem } from '../../patterns'
 import { ReadingNow, cursorItems, usePresence } from './presence'
-import { AGNES_PANEL, useAgnesPanel, type AgnesPassage } from './agnesPanel'
-import { AnswerEdits, useWorkingCopy, useWorkingCopyTools } from './workingCopy'
+import {
+  AGNES_PANEL,
+  lastTurnId,
+  useAgnesOutcomes,
+  useAgnesPanel,
+  type AgnesPassage,
+} from './agnesPanel'
+import {
+  AnswerEdits,
+  headOf,
+  readersSee,
+  useWorkingCopy,
+  useWorkingCopyTools,
+  type Publisher,
+} from './workingCopy'
 
 const RAIL_HOLD_QUERY = '(max-width: 1599px)'
 
@@ -634,19 +649,49 @@ export function useArtifactViewer(
   const [agnesPassage, setAgnesPassage] = useState<AgnesPassage | null>(null)
   const clearAgnesPassage = useCallback(() => setAgnesPassage(null), [])
   const agnesOn = bootstrap.switches?.artifact_agnes_panel === true && !!viewer?.ask_url && !trashed
+  const agnesEdits =
+    agnesOn && manage && viewer?.edit?.state === 'edit' && viewer.edit.route === 'agnes'
   const wc = useWorkingCopy(api, id, agnesOn && manage)
+  const agnesOutcomes = useAgnesOutcomes(id)
+  const agnesThread = useRef<Parameters<typeof lastTurnId>[0] | null>(null)
+  const noteOutcome = (text: string) => {
+    if (agnesThread.current) agnesOutcomes.record(lastTurnId(agnesThread.current), text)
+  }
+  const publisher = (version: number): Publisher | null => {
+    const row = versionRows?.find((v) => v.number === version)
+    if (!row) return null
+    const me = bootstrap.user.id != null && String(row.author_user_id) === String(bootstrap.user.id)
+    const ago = versionWhen(row)
+    const when = !ago || /ago|now|yesterday/.test(ago) ? ago : `on ${ago}`
+    return { who: me ? 'You' : row.author_name || 'Someone', when }
+  }
   const wcTools = useWorkingCopyTools({
     copy: trashed ? null : wc.copy,
     client: wc.client,
     brand,
+    publisher,
     onPublished: (version) => {
+      noteOutcome(`Published as v${version}`)
       setPicked(null)
       setShownHead(version)
       void refresh()
     },
-    onDiscarded: () => void refresh(),
+    onDiscarded: () => {
+      noteOutcome('Changes discarded')
+      setPicked(null)
+      setComparing(null)
+      void refresh().then(() => setShownHead(null))
+    },
     onStale: () => void wc.query.refetch(),
+    onSeeChanges: (from, to) => setComparing({ from, to }),
   })
+  const copyHead = wc.copy ? headOf(wc.copy) : null
+  useEffect(() => {
+    if (copyHead !== null && head !== null && copyHead > head)
+      void queryClient.invalidateQueries({ queryKey: ['artifact-viewer', id] })
+  }, [copyHead, head, id, queryClient])
+  const copyOnScreen =
+    !!wc.copy && !trashed && picked === null && !comparing && !(askedPage && askedPage !== 'home')
   const [diffShown, setDiffShown] = useState(true)
   const agnes = useAgnesPanel(api, {
     id,
@@ -656,6 +701,17 @@ export function useArtifactViewer(
     ideas: data?.chat_suggested_questions ?? [],
     version: showing,
     canEdit: manage,
+    editing: agnesEdits,
+    copyBase: copyOnScreen && wc.copy ? wc.copy.base_version : null,
+    copyRow:
+      narrow && wc.copy && !trashed
+        ? wcTools.compact(
+            <Button type="button" variant="invisible" size="small" onClick={() => setPanel(null)}>
+              See page
+            </Button>,
+          )
+        : undefined,
+    outcomes: agnesOutcomes.outcomes,
     passage: agnesPassage,
     onClearPassage: clearAgnesPassage,
     answerExtra: (answer) => (
@@ -677,6 +733,7 @@ export function useArtifactViewer(
       })
     },
   })
+  agnesThread.current = agnes.thread
   const agnesOnRef = useRef(agnes.on)
   const copyShownRef = useRef(false)
   agnesOnRef.current = agnes.on
@@ -1341,6 +1398,38 @@ export function useArtifactViewer(
   }
   const copyShown = !!wc.copy && !onPage && picked === null && !comparing && !trashed
   copyShownRef.current = copyShown
+  const copyNotice = (a: { data_mode?: string | null }) => {
+    const copy = wc.copy
+    if (!copy || trashed || onPage) return null
+    if (!copyShown)
+      return picked !== null ? (
+        <Note tone="neutral" action={{ label: 'Back to your changes', onClick: () => pick(null) }}>
+          Your unpublished changes are still saved.
+        </Note>
+      ) : null
+    const newer = headOf(copy)
+    const by = newer > copy.base_version ? (publisher(newer)?.who ?? 'Someone') : null
+    return (
+      <Note
+        tone="neutral"
+        action={{
+          label: diffShown ? 'Hide changes' : 'Show changes',
+          onClick: () => setDiffShown((v) => !v),
+        }}
+      >
+        {`Your unpublished changes. Readers see v${readersSee(copy)}.`}
+        {(a.data_mode ?? 'none') !== 'none' ? ' Live data charts don’t show here.' : ''}
+        {by && (
+          <>
+            {` ${by} published v${newer} since you started. Publishing will replace it. `}
+            <ButtonInline color="link" onClick={() => setPicked(newer)}>
+              {`See v${newer}`}
+            </ButtonInline>
+          </>
+        )}
+      </Note>
+    )
+  }
   const allPanels: ViewerPanel[] = [
     {
       value: 'comments',
@@ -1492,7 +1581,11 @@ export function useArtifactViewer(
       titleMenu: true,
       secondaryAction: <ReadingNow presence={presence} />,
       assistant: agnes.on ? (
-        <AskAgnesButton look="pill" label={`Ask ${brand}`} onClick={openAgnes} />
+        <AskAgnesButton
+          look="pill"
+          label={agnesEdits && !onPage ? `Edit with ${brand}` : `Ask ${brand}`}
+          onClick={openAgnes}
+        />
       ) : a.viewer?.ask_url && !trashed ? (
         <AskAgnesButton
           look="pill"
@@ -1507,7 +1600,7 @@ export function useArtifactViewer(
       tools: trashed ? undefined : (
         <>
           {wcTools.node}
-          {a.viewer?.edit && (
+          {a.viewer?.edit && !(agnesEdits && !onPage) && (
             <EditTool
               edit={a.viewer.edit}
               artifactId={id}
@@ -1583,17 +1676,15 @@ export function useArtifactViewer(
           a.viewer?.may_start_chat && !a.viewer.ask_url && !onPage && !trashed && a.share_id
             ? `/chat?artifact=${encodeURIComponent(a.share_id)}`
             : null,
-        workingCopy: wcTools.menu,
-        edit: a.viewer?.edit
-          ? a.viewer.edit.state === 'edit' && a.viewer.edit.route === 'agnes' && agnes.on
-            ? { label: editLabel(a.viewer.edit, brand), onSelect: openAgnes }
-            : editHref(a.viewer.edit, id)
+        edit:
+          a.viewer?.edit && !(agnesEdits && !onPage)
+            ? editHref(a.viewer.edit, id)
               ? { label: editLabel(a.viewer.edit, brand), href: editHref(a.viewer.edit, id)! }
               : {
                   label: editLabel(a.viewer.edit, brand),
                   onSelect: a.viewer.edit.state === 'final' ? reopenToEdit : startEdit,
                 }
-          : undefined,
+            : undefined,
         settings: () => setSettings(at(a.viewer?.level, 'manage') ? 'pd-sheet' : 'pd-details'),
         offer:
           bootstrap.user.id && a.owner_user_id === bootstrap.user.id
@@ -1619,78 +1710,69 @@ export function useArtifactViewer(
     }),
     banners: (a) =>
       comparing ? null : (
-        <NoticeSlot
-          items={[
-            ...offerItems(a.ownership_transfer, at(a.viewer?.level, 'owner'), offerDecision),
-            ...bannerItems({
-              draftBar:
-                !at(a.viewer?.level, 'manage') &&
-                a.status === 'draft' &&
-                a.viewer?.status_bars?.draft_mode === 'full'
-                  ? `Draft · by ${a.viewer.owner_name || 'its author'}`
-                  : null,
-              trashed: trashed,
-              showing: onPage ? head : showing,
-              head: head,
-              showingNote: onPage ? undefined : showingRow?.note,
-              onBackToCurrent: () => pick(null),
-              published:
-                onPage || published === null
+        <>
+          {copyNotice(a)}
+          <NoticeSlot
+            items={[
+              ...offerItems(a.ownership_transfer, at(a.viewer?.level, 'owner'), offerDecision),
+              ...bannerItems({
+                draftBar:
+                  !at(a.viewer?.level, 'manage') &&
+                  a.status === 'draft' &&
+                  a.viewer?.status_bars?.draft_mode === 'full'
+                    ? `Draft · by ${a.viewer.owner_name || 'its author'}`
+                    : null,
+                trashed: trashed,
+                showing: onPage ? head : showing,
+                head: head,
+                showingNote: onPage ? undefined : showingRow?.note,
+                onBackToCurrent: () => pick(null),
+                published:
+                  onPage || published === null || copyShown
+                    ? null
+                    : { version: published, onShow: () => pick(null) },
+                onCompareOlder: (n) => head !== null && setComparing({ from: n, to: head }),
+                changes: changesShut || onPage ? null : changes,
+                highlight: highlight,
+                onHighlight: setHighlight,
+                onDismissChanges: () => setChangesShut(true),
+                onOpenComments: () => setPanel('comments'),
+                onCompare: (from, to) => setComparing({ from, to }),
+                requests: requests.data ?? [],
+                onDecide: (rid, decision) => decide.mutate({ id: rid, decision }),
+                draftSavedAt:
+                  !trashed && !onPage && a.viewer?.edit?.state === 'edit'
+                    ? a.viewer.edit.draft_saved_at
+                    : null,
+                pageDraft:
+                  !trashed && viewedPage && isChanged(viewedPage.id)
+                    ? { title: viewedPage.title || 'this page', onContinue: startEdit }
+                    : null,
+                onDiscardDraft: () => setDialog({ kind: 'confirm', action: 'discard' }),
+                checks: redesigned ? (spaceContext.data?.reach?.checks ?? []) : [],
+                validUntil: spaceContext.isPending
                   ? null
-                  : { version: published, onShow: () => pick(null) },
-              onCompareOlder: (n) => head !== null && setComparing({ from: n, to: head }),
-              changes: changesShut || onPage ? null : changes,
-              highlight: highlight,
-              onHighlight: setHighlight,
-              onDismissChanges: () => setChangesShut(true),
-              onOpenComments: () => setPanel('comments'),
-              onCompare: (from, to) => setComparing({ from, to }),
-              requests: requests.data ?? [],
-              onDecide: (rid, decision) => decide.mutate({ id: rid, decision }),
-              draftSavedAt:
-                !trashed && !onPage && a.viewer?.edit?.state === 'edit'
-                  ? a.viewer.edit.draft_saved_at
-                  : null,
-              pageDraft:
-                !trashed && viewedPage && isChanged(viewedPage.id)
-                  ? { title: viewedPage.title || 'this page', onContinue: startEdit }
-                  : null,
-              onDiscardDraft: () => setDialog({ kind: 'confirm', action: 'discard' }),
-              checks: redesigned ? (spaceContext.data?.reach?.checks ?? []) : [],
-              validUntil: spaceContext.isPending
-                ? null
-                : validityNote(a, redesigned, a.viewer?.status_bars?.expiry_warning_days),
-              onReviewData: at(a.viewer?.level, 'manage')
-                ? () => setSettings('pd-data')
-                : undefined,
-              onReviewValidity: at(a.viewer?.level, 'manage')
-                ? () => setSettings('lifecycle')
-                : undefined,
-            }),
-            ...(copyShown
-              ? [
-                  {
-                    id: 'agnes-working-copy',
-                    tone: 'neutral' as const,
-                    title: `You’re seeing your unpublished changes. Readers still see v${head}.`,
-                    detail:
-                      (a.data_mode ?? 'none') !== 'none'
-                        ? 'Live data charts don’t show in this preview.'
-                        : undefined,
-                    action: {
-                      label: diffShown ? 'Hide changes' : 'Show changes',
-                      onClick: () => setDiffShown((v) => !v),
-                    },
-                  },
-                ]
-              : []),
-            ...liveItems(live.state, liveActions),
-            ...stopItems,
-            ...cursorItems(presence),
-          ]}
-        />
+                  : validityNote(a, redesigned, a.viewer?.status_bars?.expiry_warning_days),
+                onReviewData: at(a.viewer?.level, 'manage')
+                  ? () => setSettings('pd-data')
+                  : undefined,
+                onReviewValidity: at(a.viewer?.level, 'manage')
+                  ? () => setSettings('lifecycle')
+                  : undefined,
+              }),
+              ...liveItems(live.state, liveActions),
+              ...stopItems,
+              ...cursorItems(presence),
+            ]}
+          />
+        </>
       ),
-    status: () => (restartItems.length ? <NoticeSlot items={restartItems} /> : null),
+    status: () =>
+      restartItems.length ? (
+        <NoticeSlot items={restartItems} />
+      ) : narrow && wc.copy && !trashed && panel === null ? (
+        wcTools.compact()
+      ) : null,
     canvas: (a) =>
       opensFullPage ? (
         <StateView size="page" state="loading" message="Opening full page…" />
@@ -1825,6 +1907,7 @@ export function useArtifactViewer(
 
   const overlays = data ? (
     <>
+      {wcTools.dialogs}
       <EmbedPlayerDialog player={player} />
       {navConfirm && (
         <ConfirmAction

@@ -109,15 +109,39 @@
     return state.pill && state.pill.contains(el);
   }
 
+  function glue(nodes) {
+    var current = nodes[0];
+    for (var i = 1; i < nodes.length; i++) {
+      var next = nodes[i];
+      if (current && next && current.nodeType === 3 && next.nodeType === 3 && current.nextSibling === next) {
+        current.data += next.data;
+        next.parentNode.removeChild(next);
+      } else {
+        current = next;
+      }
+    }
+  }
+
   function unmark() {
-    var stale = document.querySelectorAll("del[data-agnes-chrome]");
-    for (var s = 0; s < stale.length; s++) stale[s].parentNode.removeChild(stale[s]);
-    var words = document.querySelectorAll("span[data-agnes-chrome]");
+    var stale = document.querySelectorAll("del.agnes-diff-del[data-agnes-chrome]");
+    for (var s = 0; s < stale.length; s++) {
+      var strike = stale[s];
+      var around = [strike.previousSibling, strike.nextSibling];
+      strike.parentNode.removeChild(strike);
+      glue(around);
+    }
+    var words = document.querySelectorAll("span.agnes-diff-word[data-agnes-chrome]");
     for (var w = 0; w < words.length; w++) {
-      var parent = words[w].parentNode;
-      while (words[w].firstChild) parent.insertBefore(words[w].firstChild, words[w]);
-      parent.removeChild(words[w]);
-      parent.normalize();
+      var word = words[w];
+      var parent = word.parentNode;
+      var sequence = [word.previousSibling];
+      while (word.firstChild) {
+        sequence.push(word.firstChild);
+        parent.insertBefore(word.firstChild, word);
+      }
+      sequence.push(word.nextSibling);
+      parent.removeChild(word);
+      glue(sequence);
     }
   }
 

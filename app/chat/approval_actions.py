@@ -2016,7 +2016,12 @@ def _working_copy_publish(ctx: _Ctx) -> None:
     ctx.fact("Version note", _str(ctx.get("note")))
     if ctx.get("overwrite") is True:
         ctx.warn("A newer version was published meanwhile; this replaces what it shows with your copy.")
-    ctx.note("Readers see the new version right away, and the working copy is deleted.")
+    if ctx.artifact and ctx.artifact.get("head_mode") == "pinned":
+        ctx.note(
+            "Readers keep seeing the pinned version until it is changed; your copy is saved as a new version and deleted."
+        )
+    else:
+        ctx.note("Readers see the new version right away, and the working copy is deleted.")
 
 
 def _working_copy_discard(ctx: _Ctx) -> None:

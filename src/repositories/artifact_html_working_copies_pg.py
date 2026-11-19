@@ -8,6 +8,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
 REVISION_CAP = 30
+REVISION_HARD_CAP = 200
 
 _COPY = "id, artifact_id, owner_user_id, base_version, revision, kind, created_at, updated_at"
 _SUMMARY = (
@@ -138,14 +139,45 @@ class ArtifactHtmlWorkingCopiesPgRepository:
                 ),
                 {"revision": number, "id": copy["id"]},
             )
+            self._prune(conn, copy["id"], number)
+            return {**copy, "revision": number}
+
+    @staticmethod
+    def _prune(conn: Connection, working_copy_id: str, newest: int) -> None:
+        rows = (
+            conn.execute(
+                sa.text(
+                    "SELECT revision, chat_session_id, turn_id FROM artifact_working_copy_revisions "
+                    "WHERE working_copy_id = :copy"
+                ),
+                {"copy": working_copy_id},
+            )
+            .mappings()
+            .all()
+        )
+        numbers = sorted(int(row["revision"]) for row in rows)
+        keep = {0} | {number for number in numbers if number > newest - REVISION_CAP}
+        turns: dict[tuple[str, str], list[int]] = {}
+        for row in rows:
+            if row["chat_session_id"] and row["turn_id"]:
+                turns.setdefault((row["chat_session_id"], row["turn_id"]), []).append(int(row["revision"]))
+        for members in turns.values():
+            keep.update(members)
+            keep.add(min(members) - 1)
+        kept = sorted(number for number in numbers if number in keep)
+        overflow = len(kept) - REVISION_HARD_CAP
+        if overflow > 0:
+            dropped = [number for number in kept if number != 0][:overflow]
+            keep.difference_update(dropped)
+        doomed = [number for number in numbers if number not in keep]
+        if doomed:
             conn.execute(
                 sa.text(
                     "DELETE FROM artifact_working_copy_revisions "
-                    "WHERE working_copy_id = :copy AND revision > 0 AND revision <= :floor"
+                    "WHERE working_copy_id = :copy AND revision = ANY(:doomed)"
                 ),
-                {"copy": copy["id"], "floor": number - REVISION_CAP},
+                {"copy": working_copy_id, "doomed": doomed},
             )
-            return {**copy, "revision": number}
 
     @staticmethod
     def _locked(conn: Connection, artifact_id: str, owner_user_id: str) -> dict[str, Any]:

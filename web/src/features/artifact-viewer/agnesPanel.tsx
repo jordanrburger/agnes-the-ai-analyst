@@ -1,5 +1,5 @@
 import { ContextChip } from '@keboola/design'
-import { useCallback, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import { StateView, type ViewerPanel } from '../../patterns'
 import { AskThreadView, OpenInChat } from '../ask-dock/AskAnswerCard'
@@ -29,6 +29,10 @@ export interface AgnesPanelOptions {
   ideas: readonly string[]
   version: number | null
   canEdit: boolean
+  editing: boolean
+  copyBase: number | null
+  copyRow?: ReactNode
+  outcomes?: Readonly<Record<string, string>>
   passage: AgnesPassage | null
   onClearPassage: () => void
   answerExtra?: (answer: AskAnswer, thread: AskThread) => ReactNode
@@ -58,6 +62,10 @@ export function useAgnesPanel(
     ideas,
     version,
     canEdit,
+    editing,
+    copyBase,
+    copyRow,
+    outcomes,
     passage,
     onClearPassage,
     answerExtra,
@@ -87,13 +95,29 @@ export function useAgnesPanel(
   }
   const chips = (
     <div className="ask-panel__chips">
-      <ContextChip label={version !== null ? `This page · v${version}` : 'This page'} />
+      <ContextChip
+        label={
+          copyBase !== null
+            ? `Your changes (from v${copyBase})`
+            : version !== null
+              ? `This page · v${version}`
+              : 'This page'
+        }
+      />
       {passage && (
         <ContextChip label="Selected" excerpt={passage.exact} onRemove={onClearPassage} />
       )}
     </div>
   )
   const talking = thread.answer !== null || thread.history.length > 0
+  const outcome = (answer: AskAnswer) => {
+    const text = answer.turnId ? outcomes?.[answer.turnId] : undefined
+    return text ? (
+      <p className="ask-thread__mark" role="note">
+        {text}
+      </p>
+    ) : null
+  }
   return {
     on,
     thread,
@@ -102,23 +126,48 @@ export function useAgnesPanel(
       value: AGNES_PANEL,
       label: brand,
       body: talking ? (
-        <AskThreadView
-          thread={thread}
-          brand={brand}
-          extra={canEdit && answerExtra ? (answer) => answerExtra(answer, thread) : undefined}
-        />
+        <>
+          <AskThreadView
+            thread={thread}
+            brand={brand}
+            extra={canEdit && answerExtra ? (answer) => answerExtra(answer, thread) : undefined}
+            after={outcomes ? outcome : undefined}
+          />
+          <ThreadEnd
+            follow={`${thread.history.length}:${thread.answer?.text.length ?? 0}:${thread.answer?.status ?? ''}`}
+          />
+        </>
       ) : thread.resuming ? (
         <StateView state="loading" size="inline" message="Loading your conversation" />
       ) : (
-        <p className="ask-panel__intro">{`Ask ${brand} about this page.`}</p>
+        <p className="ask-panel__intro">
+          {editing
+            ? 'Ask a question or describe a change. Changes stay private until you publish.'
+            : `Ask ${brand} about this page.`}
+        </p>
       ),
       footer: (
         <AskComposer
           thread={thread}
-          label={talking ? 'Ask a follow-up' : 'Ask about this page'}
+          label={
+            talking
+              ? 'Ask a follow-up'
+              : editing
+                ? 'Ask or describe a change'
+                : 'Ask about this page'
+          }
           ideas={ideas}
           focusKey={focusKey}
-          above={chips}
+          above={
+            copyRow ? (
+              <>
+                {copyRow}
+                {chips}
+              </>
+            ) : (
+              chips
+            )
+          }
           footer={
             thread.chatId ? (
               <div className="ask-panel__foot">
@@ -131,4 +180,48 @@ export function useAgnesPanel(
       ),
     },
   }
+}
+
+const OUTCOMES_KEY = (id: string) => `artifact-viewer:agnes-outcomes:${id}`
+
+function storedOutcomes(id: string): Record<string, string> {
+  try {
+    const raw = window.localStorage.getItem(OUTCOMES_KEY(id))
+    const parsed: unknown = raw ? JSON.parse(raw) : null
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, string>) : {}
+  } catch {
+    return {}
+  }
+}
+
+function ThreadEnd({ follow }: { follow: string }) {
+  const end = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    end.current?.scrollIntoView({ block: 'end' })
+  }, [follow])
+  return <div ref={end} aria-hidden />
+}
+
+export function lastTurnId(thread: AskThread): string | null {
+  return thread.answer?.turnId ?? thread.history.at(-1)?.turnId ?? null
+}
+
+export function useAgnesOutcomes(id: string) {
+  const [outcomes, setOutcomes] = useState(() => storedOutcomes(id))
+  const record = useCallback(
+    (turnId: string | null, text: string) => {
+      if (!turnId) return
+      setOutcomes((prev) => {
+        const next = { ...prev, [turnId]: text }
+        try {
+          window.localStorage.setItem(OUTCOMES_KEY(id), JSON.stringify(next))
+        } catch {
+          return next
+        }
+        return next
+      })
+    },
+    [id],
+  )
+  return { outcomes, record }
 }
