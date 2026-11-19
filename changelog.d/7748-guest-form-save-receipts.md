@@ -9,3 +9,8 @@
   longer available is refused instead of landing on the latest version. Opening
   the confirmation window no longer counts as sending. See
   /documentation/artifact-guests.
+
+### Added
+- **Server config: `artifacts.limits.response_receipt_retention_days`.** How
+  many days the receipt of a saved form answer is kept (default 90). Within
+  it a resent answer is saved once and its fields count as sent.

@@ -1120,10 +1120,14 @@ def test_a_guest_watch_token_names_the_guest_session_and_ends_with_it(client, do
 @pytest.fixture
 def drafts(doc, pg_engine_at_head, monkeypatch):
     from src.repositories.artifact_reader_drafts_pg import ArtifactReaderDraftsPgRepository
+    from src.repositories.artifact_response_receipts_pg import ArtifactResponseReceiptsPgRepository
 
     repo = ArtifactReaderDraftsPgRepository(pg_engine_at_head)
+    receipts = ArtifactResponseReceiptsPgRepository(pg_engine_at_head)
     monkeypatch.setattr("src.repositories.artifact_reader_drafts_repo", lambda: repo)
+    monkeypatch.setattr("src.repositories.artifact_response_receipts_repo", lambda: receipts)
     doc["drafts"] = repo
+    doc["receipts"] = receipts
     return doc
 
 
@@ -1540,12 +1544,7 @@ def test_a_duckdb_instance_never_looks_up_a_version_to_resume(monkeypatch):
 
 
 @pytest.fixture
-def receipts(drafts, pg_engine_at_head, monkeypatch):
-    from src.repositories.artifact_response_receipts_pg import ArtifactResponseReceiptsPgRepository
-
-    repo = ArtifactResponseReceiptsPgRepository(pg_engine_at_head)
-    monkeypatch.setattr("src.repositories.artifact_response_receipts_repo", lambda: repo)
-    drafts["receipts"] = repo
+def receipts(drafts):
     return drafts
 
 
@@ -1799,6 +1798,23 @@ def test_a_receipt_answers_only_its_own_reader_and_unknown_or_foreign_refs_look_
     assert claimed.status_code == 409 and claimed.json()["error"] == "reader_mismatch"
 
 
+def test_sending_answers_does_not_spend_the_receipt_lookup_budget(client, receipts, monkeypatch):
+    used: dict[str, int] = {}
+
+    def two_receipt_lookups(_limit, scope, *_ids):
+        used[scope] = used.get(scope, 0) + 1
+        return scope != "artifact-response-receipts" or used[scope] <= 2
+
+    share = str(receipts["doc"]["share_id"])
+    _drafts_guest(client, receipts, "ada@example.org", level="contribute")
+    monkeypatch.setattr("app.api.artifacts_reader._under_limit", two_receipt_lookups)
+    for ref, body in ((REF_A, "one"), (REF_B, "two"), ("c" * 32, "three")):
+        assert _answer(client, share, ref=ref, body=body).status_code == 201
+    assert client.get(f"/p/{share}/receipts/{REF_A}").status_code == 200
+    assert client.get(f"/p/{share}/receipts/{REF_B}").status_code == 200
+    assert client.get(f"/p/{share}/receipts/{REF_A}").status_code == 429
+
+
 def test_an_answer_with_a_ref_needs_the_reader_the_window_was_opened_for(client, receipts):
     share = str(receipts["doc"]["share_id"])
     ada = _drafts_guest(client, receipts, "ada@example.org", level="contribute")
@@ -1974,9 +1990,6 @@ def test_receipts_refuse_like_the_drafts_routes_and_an_answer_without_a_ref_is_u
     assert off.status_code == 409 and off.json()["error"] == "form_responses_disabled"
     assert _answer(client, share, ref=REF_A).json()["error"] == "form_responses_disabled"
     receipts["svc"].update_settings(actor=receipts["owner"], artifact_id=artifact_id, form_responses=True)
-    receipts["on"] = False
-    assert client.get(f"/p/{share}/receipts/{REF_A}").status_code in (401, 403, 404)
-    receipts["on"] = True
 
     def duckdb():
         raise RequiresPostgresBackend("artifact_response_receipts")
@@ -1986,6 +1999,10 @@ def test_receipts_refuse_like_the_drafts_routes_and_an_answer_without_a_ref_is_u
     assert _answer(client, share, ref=REF_A).status_code == 501
     assert _answer(client, share).status_code == 201
     assert _counts(receipts)["receipts"] == []
+    receipts["on"] = False
+    assert client.get(f"/p/{share}/receipts/{REF_A}").status_code in (401, 403, 404)
+    assert _answer(client, share, ref=REF_A).status_code in (401, 403, 404)
+    receipts["on"] = True
 
 
 def test_a_guest_reader_cannot_send_an_answer_with_a_ref_either(client, receipts):
@@ -1996,7 +2013,7 @@ def test_a_guest_reader_cannot_send_an_answer_with_a_ref_either(client, receipts
     assert _counts(receipts)["threads"] == []
 
 
-def test_old_receipts_are_removed_after_ninety_days(client, receipts):
+def test_old_receipts_are_removed_after_the_configured_days(client, receipts, monkeypatch):
     from src.artifacts import response_receipts
 
     share = str(receipts["doc"]["share_id"])
@@ -2010,3 +2027,9 @@ def test_old_receipts_are_removed_after_ninety_days(client, receipts):
         )
     assert response_receipts.prune() == {"response_receipts_pruned": 1}
     assert [row["ref"] for row in _counts(receipts)["receipts"]] == [REF_B]
+    with receipts["engine"].begin() as conn:
+        conn.execute(sa.text("UPDATE artifact_response_receipts SET created_at = now() - interval '31 days'"))
+    assert response_receipts.prune() == {"response_receipts_pruned": 0}
+    monkeypatch.setattr("app.instance_config.artifacts_limits", lambda: {"response_receipt_retention_days": 30})
+    assert response_receipts.prune() == {"response_receipts_pruned": 1}
+    assert _counts(receipts)["receipts"] == []

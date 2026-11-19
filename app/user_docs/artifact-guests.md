@@ -115,7 +115,10 @@ from one device or tab and comes back on another sees the same, because the
 check is made on {{ brand }}. Pressing **Save** twice, or a retry after a
 lost connection, saves the answer once. When the version the guest is
 answering is no longer available, the confirmation window says so and saves
-nothing; the answers stay kept on the page. **Sign out** removes the kept
+nothing; the answers stay kept on the page. The same happens when the guest
+is no longer signed in there: the window asks them to sign in again and
+sends nothing. A form with so many or such long fields that the answer does
+not fit the confirmation window is refused before any window opens. **Sign out** removes the kept
 answers from the device, also in the guest's other open tabs, and asks first
 when some of them were not sent yet.
 

@@ -744,6 +744,7 @@ data*.
 | `max_concurrent_asset_uploads` | 8 |
 | `asset_delete_grace_days` | 7 |
 | `draft_retention_days` (unsent form answers) | 30 |
+| `response_receipt_retention_days` (form answer receipts) | 90 |
 | `max_sections_per_revision` (section editing) | 2000 |
 | `max_media_conversions_per_call` (inline media conversion) | 200 |
 | `max_concurrent_media_conversions` | 2 |

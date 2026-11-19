@@ -80,7 +80,7 @@
   function request(answer, reader) {
     var body = { title: answer.title, body: answer.body, version: answer.version };
     var headers = { "content-type": "application/json", "accept": "application/json" };
-    if (answer.ref && reader) {
+    if (answer.ref) {
       body.ref = answer.ref;
       body.page = answer.page;
       if (answer.fields) { body.fields = answer.fields; }
@@ -92,7 +92,8 @@
   var REFUSALS = {
     version_unavailable: "This version of the document no longer takes answers. Your answers are still kept on the page.",
     ref_conflict: "This answer was already sent with different content. Send it again from the page.",
-    reader_mismatch: "You signed in as someone else since the page was opened. Reload the page and send again."
+    reader_mismatch: "You signed in as someone else since the page was opened. Reload the page and send again.",
+    sign_in_required: "You are no longer signed in here. Sign in again on the page and send from there."
   };
 
   window.AgnesRespondCore = { decodePayload: decodePayload, renderPreview: renderPreview, request: request };
@@ -132,6 +133,10 @@
   }
   renderPreview(byId("rs-preview"), answer);
   byId("rs-preview").hidden = false;
+  if (answer.ref && !reader) {
+    show("rs-status", REFUSALS.sign_in_required);
+    return;
+  }
 
   var send = byId("rs-send");
   send.hidden = false;

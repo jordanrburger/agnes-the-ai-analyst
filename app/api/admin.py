@@ -2708,6 +2708,7 @@ _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
         "max_concurrent_asset_uploads",
         "asset_delete_grace_days",
         "draft_retention_days",
+        "response_receipt_retention_days",
         "max_sections_per_revision",
         "max_media_conversions_per_call",
         "max_concurrent_media_conversions",
@@ -2768,6 +2769,7 @@ _ARTIFACTS_WORKING_COPY_LIMIT_RANGES: dict[str, tuple[int, int]] = {
     "max_concurrent_asset_uploads": (1, 64),
     "asset_delete_grace_days": (1, 365),
     "draft_retention_days": (1, 365),
+    "response_receipt_retention_days": (1, 3650),
     "max_sections_per_revision": (1, 20000),
     "max_media_conversions_per_call": (1, 200),
     "max_concurrent_media_conversions": (1, 16),
@@ -5213,6 +5215,7 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "artifacts.limits.max_links_per_revision (the page link cap of one revision) and "
         "artifacts.limits.max_asset_bytes, max_asset_bytes_per_artifact, max_assets_per_artifact, max_concurrent_asset_uploads and asset_delete_grace_days (artifact asset uploads and cleanup) and "
         "artifacts.limits.draft_retention_days (how long a reader's unsent form answers are kept) and "
+        "artifacts.limits.response_receipt_retention_days (how long a saved form answer's receipt is kept) and "
         "artifacts.limits.max_comment_image_bytes (the largest image attached to a comment) and "
         "artifacts.limits.max_sections_per_revision (the section cap of one Markdown revision) and "
         "artifacts.limits.max_media_conversions_per_call and max_concurrent_media_conversions (inline media conversion) and "
@@ -5304,6 +5307,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("limits", "max_concurrent_asset_uploads"),
         ("limits", "asset_delete_grace_days"),
         ("limits", "draft_retention_days"),
+        ("limits", "response_receipt_retention_days"),
         ("limits", "max_sections_per_revision"),
         ("limits", "max_media_conversions_per_call"),
         ("limits", "max_concurrent_media_conversions"),
@@ -8739,6 +8743,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "hint": (
                         "Days a reader's unsent form answers are kept on the server after their last change "
                         "(1 to 365). Read per call."
+                    ),
+                },
+                "response_receipt_retention_days": {
+                    "kind": "int",
+                    "default": 90,
+                    "hint": (
+                        "Days the receipt of a saved form answer is kept (1 to 3650). Within it a resent answer "
+                        "is recognised and not saved twice, and its fields count as sent. Read per call."
                     ),
                 },
                 "max_sections_per_revision": {

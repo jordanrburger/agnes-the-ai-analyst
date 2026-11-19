@@ -16,7 +16,6 @@ from src.artifacts.errors import ArtifactError, NotFound
 HEX32 = re.compile(r"[0-9a-f]{32}")
 FIELDS = reader_drafts.FIELDS
 RATE_LIMIT = "120/minute"
-RETENTION_DAYS = 90
 
 
 @dataclass(frozen=True)
@@ -176,5 +175,12 @@ def sent(artifact_id: str, version: int, page: str, reader: reader_drafts.Reader
     return dict(_repo().sent(artifact_id, version, page, reader.kind, reader.id))
 
 
-def prune(days: int = RETENTION_DAYS) -> dict[str, int]:
-    return {"response_receipts_pruned": int(_repo().prune_older_than(int(days)))}
+def retention_days() -> int:
+    from app.instance_config import artifacts_limits
+
+    return max(1, int(artifacts_limits()["response_receipt_retention_days"]))
+
+
+def prune(days: int | None = None) -> dict[str, int]:
+    kept = days if days is not None else retention_days()
+    return {"response_receipts_pruned": int(_repo().prune_older_than(int(kept)))}

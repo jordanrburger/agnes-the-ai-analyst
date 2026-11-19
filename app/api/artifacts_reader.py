@@ -5036,7 +5036,7 @@ def _form_response_with_receipt(
 ) -> Response:
     from src.artifacts import response_receipts
 
-    owner = _draft_owner(ctx, claimed, limit=response_receipts.RATE_LIMIT, scope="artifact-response-receipts")
+    owner = _draft_owner(ctx, claimed, limited=False)
 
     def create(record: Callable[[Any, str], None]) -> dict:
         return _service().create_comment(
@@ -5071,7 +5071,9 @@ def _form_response_with_receipt(
     return response
 
 
-def _draft_owner(ctx: ReaderContext, claimed: str | None, *, limit: str = "", scope: str = "") -> Any:
+def _draft_owner(
+    ctx: ReaderContext, claimed: str | None, *, limit: str = "", scope: str = "", limited: bool = True
+) -> Any:
     from src.artifacts import reader_drafts
     from src.artifacts.errors import QuotaExceeded
     from src.artifacts.guests import guests_enabled
@@ -5093,7 +5095,7 @@ def _draft_owner(ctx: ReaderContext, claimed: str | None, *, limit: str = "", sc
     owner = reader_drafts.Reader(kind=kind, id=reader_id)
     if claimed != owner.key:
         raise ArtifactError("reader_mismatch", 409, "this page was opened by another reader; reload it")
-    if not _under_limit(
+    if limited and not _under_limit(
         limit or reader_drafts.RATE_LIMIT, scope or "artifact-reader-drafts", owner.key, ctx.artifact_id
     ):
         raise QuotaExceeded("too many requests to keep answers; try again in a minute")

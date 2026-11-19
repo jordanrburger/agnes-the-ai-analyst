@@ -108,6 +108,21 @@
     return newest(out, limit);
   }
 
+  function sentOf(raw) {
+    if (!raw || typeof raw !== "object" || typeof raw.at !== "number" || !isFinite(raw.at)) { return null; }
+    var map = {};
+    var source = raw.map && typeof raw.map === "object" ? raw.map : {};
+    Object.keys(source).forEach(function (key) {
+      if (key.length <= KEY_CHARS && typeof source[key] === "string" && REF.test(source[key])) { map[key] = source[key]; }
+    });
+    return { at: raw.at, map: map };
+  }
+
+  function sentNow(record, key, value) {
+    var map = record.sent ? record.sent.map : null;
+    return !!map && Object.prototype.hasOwnProperty.call(map, key) && map[key] === value;
+  }
+
   function counters(raw) {
     var out = {};
     if (!raw || typeof raw !== "object") { return out; }
@@ -132,7 +147,8 @@
     var done = refs(parsed && parsed.done, DONE);
     var pending = refs(parsed && parsed.pending, PENDING);
     Object.keys(done).forEach(function (ref) { delete pending[ref]; });
-    return { fields: fields, acked: counters(parsed && parsed.acked), pending: pending, done: done };
+    return { fields: fields, acked: counters(parsed && parsed.acked), pending: pending, done: done,
+      sent: sentOf(parsed && parsed.sent) };
   }
 
   function newer(a, b) {
@@ -189,8 +205,19 @@
         (fields[key] === a ? mine.acked[key] : theirs.acked[key]) || 0;
       if (confirmed) { acked[key] = confirmed; }
     });
+    var sent = theirs.sent && (!mine.sent || theirs.sent.at > mine.sent.at) ? theirs.sent : mine.sent;
     return prune({ fields: fields, acked: acked, pending: highest(mine.pending, theirs.pending),
-      done: highest(mine.done, theirs.done) });
+      done: highest(mine.done, theirs.done), sent: sent });
+  }
+
+  function stored(record) {
+    if (!record.sent) { return record; }
+    var map = {};
+    Object.keys(record.sent.map).forEach(function (key) {
+      if (Object.prototype.hasOwnProperty.call(record.fields, key)) { map[key] = record.sent.map[key]; }
+    });
+    return { fields: record.fields, acked: record.acked, pending: record.pending, done: record.done,
+      sent: { at: record.sent.at, map: map } };
   }
 
   function oldestTombstone(record) {
@@ -205,7 +232,7 @@
     return { v: entry.v, rev: entry.rev, at: entry.at, deleted: entry.deleted };
   }
 
-  function store(storageKey, reader, onChange) {
+  function store(storageKey, reader, onChange, onSettled) {
     var born = Date.now();
     var record = prune(parse(read()));
     var sizes = {};
@@ -216,7 +243,7 @@
     var dirty = false;
     var blocked = !storage();
     var overflow = false;
-    var sent = null;
+    var rejected = {};
     var hashes = {};
 
     function read() {
@@ -240,10 +267,10 @@
     function drop() {
       if (timer) { window.clearTimeout(timer); timer = 0; }
       gone = true;
-      record = { fields: {}, acked: {}, pending: {}, done: {} };
-      sent = null;
+      record = { fields: {}, acked: {}, pending: {}, done: {}, sent: null };
       sizes = {};
       failed = {};
+      rejected = {};
       quota = false;
       blocked = false;
       dirty = false;
@@ -266,11 +293,11 @@
       if (!place) { blocked = true; changed(); return; }
       if (signedOut()) { drop(); return; }
       var merged = merge(record, parse(read()));
-      var text = JSON.stringify(merged);
+      var text = JSON.stringify(stored(merged));
       var oldest = oldestTombstone(merged);
       while (byteLength(text) > RECORD_BYTES && oldest !== null) {
         forget(merged, oldest);
-        text = JSON.stringify(merged);
+        text = JSON.stringify(stored(merged));
         oldest = oldestTombstone(merged);
       }
       record = merged;
@@ -318,7 +345,7 @@
       var entry = record.fields[key];
       record.fields[key] = { v: value, rev: (entry ? entry.rev : 0) + 1, at: Math.max(Date.now(), entry ? entry.at + 1 : 0), deleted: deleted };
       delete sizes[key];
-      delete failed[key];
+      unfail(key);
       schedule();
     }
 
@@ -330,12 +357,24 @@
     }
 
     function isSent(key) {
-      return !!sent && Object.prototype.hasOwnProperty.call(sent, key) && !!sent[key] && hashOf(key) === sent[key];
+      return sentNow(record, key, hashOf(key));
     }
 
-    function refuse(key, reason) {
+    function refuse(key, reason, value) {
       failed[key] = reason;
+      rejected[key] = value === undefined ? null : value;
       return reason;
+    }
+
+    function unfail(key) {
+      delete failed[key];
+      delete rejected[key];
+    }
+
+    function rejectedHash(key) {
+      var value = rejected[key];
+      if (value === null || value === undefined) { return ""; }
+      return typeof value === "string" ? hash(value) : value.h;
     }
 
     window.addEventListener("storage", function (event) {
@@ -345,10 +384,13 @@
         return;
       }
       if (event.key !== storageKey) { return; }
+      var waiting = Object.keys(record.pending);
       record = merge(record, parse(event.newValue));
       sizes = {};
       if (ahead(parse(read()))) { schedule(); }
+      var elsewhere = waiting.some(function (ref) { return !!record.done[ref]; });
       changed();
+      if (elsewhere && typeof onSettled === "function") { onSettled(); }
     });
 
     return {
@@ -361,26 +403,27 @@
         if (typeof key !== "string" || !key || typeof value !== "string") { return "refused"; }
         if (key.length > KEY_CHARS) { return refuse(key.slice(0, KEY_CHARS), "refused"); }
         var entry = record.fields[key];
-        if (entry && !entry.deleted && entry.v === value) { delete failed[key]; return "kept"; }
+        if (entry && !entry.deleted && entry.v === value) { unfail(key); return "kept"; }
         var bytes = byteLength(value);
-        if (bytes > VALUE_BYTES) { return refuse(key, "full"); }
+        if (bytes > VALUE_BYTES) { return refuse(key, "full", value); }
         var now = live();
         var current = entry && !entry.deleted ? size(key) : 0;
-        if ((!entry || entry.deleted) && now.count >= FIELDS) { return refuse(key, "full"); }
-        if (now.bytes - current + byteLength(key) + bytes > TOTAL_BYTES) { return refuse(key, "full"); }
+        if ((!entry || entry.deleted) && now.count >= FIELDS) { return refuse(key, "full", value); }
+        if (now.bytes - current + byteLength(key) + bytes > TOTAL_BYTES) { return refuse(key, "full", value); }
         put(key, value, false);
         return "kept";
       },
       clear: function (key) {
         var entry = record.fields[key];
-        delete failed[key];
+        unfail(key);
         if (gone || !entry || entry.deleted) { return false; }
         put(key, "", true);
         prune(record);
         return true;
       },
-      skip: function (key) {
-        if (!gone && typeof key === "string" && key) { refuse(key.slice(0, KEY_CHARS), "full"); }
+      skip: function (key, digest) {
+        if (gone || typeof key !== "string" || !key) { return; }
+        refuse(key.slice(0, KEY_CHARS), "full", typeof digest === "string" && REF.test(digest) ? { h: digest } : null);
       },
       list: function () {
         var out = {};
@@ -479,15 +522,27 @@
       pending: function () {
         return Object.keys(record.pending).map(function (ref) { return { ref: ref, at: record.pending[ref] }; });
       },
-      known: function (map, settled) {
-        if (gone || !map || typeof map !== "object") { return; }
-        sent = {};
-        Object.keys(map).forEach(function (key) {
-          if (typeof map[key] === "string" && REF.test(map[key])) { sent[key] = map[key]; }
-        });
+      known: function (map, issued, settled) {
+        if (gone || !map || typeof map !== "object" || typeof issued !== "number") { return false; }
+        if (record.sent && record.sent.at >= issued) { return false; }
+        record.sent = sentOf({ at: issued, map: map });
         if (settled) {
-          Object.keys(failed).forEach(function (key) { if (Object.prototype.hasOwnProperty.call(sent, key)) { delete failed[key]; } });
+          Object.keys(failed).forEach(function (key) {
+            var digest = rejectedHash(key);
+            if (digest && sentNow(record, key, digest)) { unfail(key); }
+          });
         }
+        dirty = true;
+        schedule();
+        return true;
+      },
+      dropPending: function () {
+        var refs = Object.keys(record.pending);
+        if (gone || !refs.length) { return; }
+        refs.forEach(function (ref) { record.done[ref] = Date.now(); });
+        prune(record);
+        dirty = true;
+        schedule();
       },
       allSent: function () {
         var live = Object.keys(record.fields).filter(function (key) {
@@ -527,7 +582,7 @@
   function unsentIn(record) {
     return Object.keys(record.fields).some(function (key) {
       var entry = record.fields[key];
-      return !entry.deleted && entry.v !== "";
+      return !entry.deleted && entry.v !== "" && !sentNow(record, key, hash(entry.v));
     });
   }
 

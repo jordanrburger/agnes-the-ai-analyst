@@ -4138,7 +4138,8 @@ Anonymous readers keep nothing. The store is `guest-drafts.js`
   revisions only for fields that exist, and the refs of answers sent from
   the page: `pending` (at most 5, waiting for the server to confirm them)
   and `done` (the last 20 confirmed, so another tab does not bring one
-  back). Writes are debounced 300 ms
+  back), and `sent`, the last sent hashes the server answered (`{at, map}`,
+  only for fields the record holds; a newer `at` wins in a merge). Writes are debounced 300 ms
   and flushed on `pagehide`. Each write re-reads the stored record and
   merges it per field (later `at`, then higher `rev`, wins, the same order
   the server uses; tombstones
@@ -4173,10 +4174,14 @@ Anonymous readers keep nothing. The store is `guest-drafts.js`
   keys, at most 200), where the hash is the first 32 hex characters of the
   SHA-256 of the field's UTF-8 value; a direct `respond()` call carries no
   fields. The ref, the version the page was rendered for, the page and the
-  fields travel in the respond window's fragment (without the fields when
-  the window address would pass its 60,000-character limit) and the respond
+  fields travel in the respond window's fragment; when the window address
+  would pass its 60,000-character limit, `respond()` rejects with `too_large`
+  and opens nothing, so no answer is saved without its hashes. The respond
   window sends them with `POST /p/{share_id}/responses` and the reader in
-  `X-Agnes-Draft-Reader`, which the window was rendered for. The thread and
+  `X-Agnes-Draft-Reader`, which the window was rendered for; a window that
+  was rendered with no reader (the sign-in ended, or the guest switches went
+  off) shows that the reader must sign in again and sends nothing, rather
+  than an answer without its ref. The thread and
   its receipt in `artifact_response_receipts` (Postgres only, one row per
   artifact, reader and ref: version, page, thread, the field hashes and a
   SHA-256 fingerprint of the body, title, version, page and fields) are
@@ -4189,20 +4194,33 @@ Anonymous readers keep nothing. The store is `guest-drafts.js`
   ref_conflict`. Only then must the version (and page) be live, not
   necessarily the latest, else `409 version_unavailable` and nothing is
   created. A request without a ref behaves as before. A ref is a lookup key
-  and never authorization; a receipt answers for 90 days, after which a
-  replayed ref creates a new answer. The helper posts `respond-opened
-  {ref}`; the chrome keeps the ref as pending and asks `GET
-  /p/{share_id}/receipts/{ref}` every 2 seconds while the tab is visible,
-  for at most 10 minutes per ref, then only when the tab gets focus or
-  becomes visible again. A receipt makes the chrome read the sent hashes
+  and never authorization; a receipt answers for
+  `artifacts.limits.response_receipt_retention_days` (default 90), after
+  which a replayed ref creates a new answer. The helper posts `respond-opened
+  {ref}`; the chrome keeps the ref as pending and, while the tab is visible,
+  asks `GET /p/{share_id}/receipts/{ref}` for each pending ref younger than
+  10 minutes, one round every 2 seconds times the number of those refs (one
+  lookup per 2 seconds whatever the count); older refs are asked once each
+  time the tab gets focus or becomes visible again, and so are all of them
+  when the page loads. A network failure is retried on the next round; only
+  a refused sign-in (`401`, `403`, `409 reader_mismatch`) or `501` stops the
+  checks. A receipt makes the chrome read the sent hashes
   again, drop the ref and post `response-saved {ref}` to the document, whose
-  helper fires `agnes:response-saved`. A field is sent when the hash of its
+  helper fires `agnes:response-saved`; another tab that sees the ref settled
+  through `storage` reads the sent hashes from the server too, and a read
+  that was sent before the latest one never replaces it. A field is sent when the hash of its
   current value equals the hash the reader's latest receipt holds for that
   key on that version and page; the server derives it, so a closed tab or
   another device sees the same. An edit after Save makes that field unsent
   again; changing it back to exactly what was sent counts as sent. The bar
-  says "Answers not confirmed as sent yet" while a ref is pending and
-  "Answers sent" once every non-empty kept field is sent.
+  says "Answers sent" once every non-empty kept field is sent, whatever refs
+  are still pending, and then drops those refs; it says "Answers not
+  confirmed as sent yet" only while a ref is pending and not everything is
+  sent. A receipt clears a field the browser could not keep only when it
+  holds the hash of that rejected value, so an edit too large to keep made
+  after the window opened still warns. Sign-out asks first only when a
+  stored page of the reader holds a non-empty field whose value is not in
+  that page's stored `sent` hashes.
 - *On the server.* The chrome also keeps the answers for the reader's account
   in `artifact_reader_drafts` (Postgres only), one row per artifact, version,
   page and reader (`g` + guest id or `u` + user id), `fields` holding the same
@@ -4304,8 +4322,8 @@ Anonymous readers keep nothing. The store is `guest-drafts.js`
   "version", "page", "created_at"}` with `Cache-Control: no-store` only to
   the reader who sent it; an unknown ref and another reader's ref get the
   same `404`, a ref of another shape `422 invalid_ref`. It has its own
-  budget of 120 requests a minute per reader and artifact, which a `POST`
-  with a ref also spends; creating answers stays under the hourly comment
+  budget of 120 requests a minute per reader and artifact; a `POST` with a
+  ref does not spend it, and creating answers stays under the hourly comment
   limit. A replayed answer is audited as `artifact.form_response.replay`.
 - *Retention.* A row goes when the guest is revoked (in the same
   transaction), when the user is deactivated or deleted, when the artifact is
@@ -4313,8 +4331,9 @@ Anonymous readers keep nothing. The store is `guest-drafts.js`
   `artifacts.limits.draft_retention_days` (default 30) after its last change,
   in the daily `artifacts-reserved-expire` job, which skips this step on a
   DuckDB-backed instance. A receipt goes with its reader's drafts (guest
-  revocation, user deactivation or deletion), with the artifact, and 90
-  days after it was written in the same job.
+  revocation, user deactivation or deletion), with the artifact, and
+  `artifacts.limits.response_receipt_retention_days` (default 90, read on
+  every run) after it was written, in the same job.
 
 Limits: copies stay in a browser after the guest's access ends until that
 guest signs out there or the server answers that browser `access_ended`; only the same
@@ -9420,6 +9439,7 @@ the table below except the form response cap, are set in
 | asset uploads at once per process (`max_concurrent_asset_uploads`) | 8 |
 | days an unused asset is kept (`asset_delete_grace_days`) | 7 |
 | days a reader's unsent form answers are kept on the server (`draft_retention_days`) | 30 |
+| days the receipt of a saved form answer is kept (`response_receipt_retention_days`) | 90 |
 | sections outlined per Markdown revision (`max_sections_per_revision`) | 2000 |
 | inline media replaced by one conversion (`max_media_conversions_per_call`) | 200 |
 | inline media conversions at once per process (`max_concurrent_media_conversions`) | 2 |

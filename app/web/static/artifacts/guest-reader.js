@@ -46,7 +46,7 @@
   var draftLoad = root.getAttribute("data-draft-load") || "";
   var draftStatus = document.getElementById("gr-draft");
   var drafts = draftApi && draftReader && frame && /^[0-9a-f]{32}$/.test(draftLoad) ?
-    draftApi.store(draftApi.PREFIX + share + ":" + draftVersion + ":" + draftPage + ":" + draftReader, draftReader, showDraft) : null;
+    draftApi.store(draftApi.PREFIX + share + ":" + draftVersion + ":" + draftPage + ":" + draftReader, draftReader, showDraft, refreshSent) : null;
   var draftPort = null;
   var draftDoc = "";
   var draftState = "";
@@ -64,6 +64,8 @@
   var receiptTimer = 0;
   var receiptsChecking = false;
   var receiptsOff = false;
+  var receiptsAll = false;
+  var sentClock = 0;
 
   function draftRowUrl(version) {
     return draftsUrl + "/" + encodeURIComponent(version) + "?page=" + encodeURIComponent(draftPage);
@@ -90,10 +92,11 @@
     var state = drafts.gone() ? "" : drafts.status();
     if (state === "pending") { state = draftBase; }
     draftBase = state;
-    if (state === "kept" && drafts.pending().length) {
-      state = "unconfirmed";
-    } else if (state === "kept" && drafts.allSent()) {
+    if (state === "kept" && drafts.allSent()) {
+      drafts.dropPending();
       state = "sent";
+    } else if (state === "kept" && drafts.pending().length) {
+      state = "unconfirmed";
     }
     var text = DRAFT_WORDS[state] || "";
     if (state === "kept" && synced && !Object.keys(drafts.unacked()).length) { text = DRAFT_WORDS.account; }
@@ -142,7 +145,7 @@
     } else if (data.type === "draft-clear" && typeof data.key === "string") {
       drafts.clear(data.key);
     } else if (data.type === "draft-skip" && typeof data.key === "string") {
-      drafts.skip(data.key);
+      drafts.skip(data.key, data.h);
     } else if (data.type === "respond-opened") {
       if (!drafts.pend(data.ref)) { return; }
       watchReceipts(0);
@@ -229,7 +232,11 @@
     }
     return window.fetch(url, init).then(function (response) {
       return refusal(response).then(function (refused) {
-        if (refused) { throw new Error("refused"); }
+        if (refused) {
+          var stop = new Error("refused");
+          stop.refused = true;
+          throw stop;
+        }
         if (!response.ok) {
           var failure = new Error("failed");
           failure.status = response.status;
@@ -248,30 +255,52 @@
     return !document.visibilityState || document.visibilityState === "visible";
   }
 
-  function watchReceipts(wait) {
+  function stamp() {
+    sentClock = Math.max(Date.now(), sentClock + 1);
+    return sentClock;
+  }
+
+  function watchReceipts(wait, all) {
+    if (all) { receiptsAll = true; }
     if (receiptTimer || receiptsOff || !rowUrl || !drafts || drafts.gone()) { return; }
     receiptTimer = window.setTimeout(checkReceipts, wait);
   }
 
-  function nextReceiptCheck() {
+  function freshRefs() {
     var now = Date.now();
-    var fresh = drafts.pending().some(function (item) { return now - item.at < RECEIPT_WATCH_MS; });
-    if (fresh && visible()) { watchReceipts(RECEIPT_MS); }
+    return drafts.pending().filter(function (item) { return now - item.at < RECEIPT_WATCH_MS; });
+  }
+
+  function nextReceiptCheck() {
+    if (receiptsAll) {
+      watchReceipts(0);
+      return;
+    }
+    var fresh = freshRefs().length;
+    if (fresh && visible()) { watchReceipts(RECEIPT_MS * fresh); }
   }
 
   function lookUp(ref) {
     return serverCall("GET", receiptUrl(ref)).then(function () { return ref; }, function (failure) {
-      var status = failure && failure.status;
-      if (status === 404) { return null; }
-      if (!status || stopsSync(failure)) { receiptsOff = true; }
+      if ((failure && failure.refused) || (failure && failure.status === 501)) { receiptsOff = true; }
       return null;
     });
   }
 
+  function refreshSent() {
+    if (!rowUrl || leaving || !drafts || drafts.gone()) { return; }
+    var issued = stamp();
+    serverCall("GET", rowUrl).then(function (body) {
+      if (drafts.gone() || leaving || !body || typeof body !== "object") { return; }
+      if (drafts.known(body.sent || {}, issued, true)) { showDraft(); }
+    }, function () {});
+  }
+
   function confirmReceipts(found) {
+    var issued = stamp();
     return serverCall("GET", rowUrl).then(function (body) {
       if (drafts.gone() || leaving || !body || typeof body !== "object") { return; }
-      drafts.known(body.sent || {}, true);
+      drafts.known(body.sent || {}, issued, true);
       found.forEach(function (ref) {
         drafts.settle(ref);
         toDocument({ type: "response-saved", ref: ref });
@@ -283,7 +312,9 @@
   function checkReceipts() {
     receiptTimer = 0;
     if (receiptsChecking || receiptsOff || leaving || drafts.gone()) { return; }
-    var refs = drafts.pending().map(function (item) { return item.ref; });
+    var all = receiptsAll;
+    receiptsAll = false;
+    var refs = (all ? drafts.pending() : freshRefs()).map(function (item) { return item.ref; });
     if (!refs.length) { return; }
     receiptsChecking = true;
     Promise.all(refs.map(lookUp)).then(function (results) {
@@ -307,11 +338,12 @@
   function loadServer() {
     window.setTimeout(serverReady, LOAD_WAIT_MS);
     var since = drafts.since();
+    var issued = stamp();
     serverCall("GET", rowUrl).then(function (body) {
       if (body && body.fields && typeof body.fields === "object" && !drafts.gone()) {
         serverLoaded = true;
         var shown = drafts.load(body.fields, since);
-        drafts.known(body.sent || {}, false);
+        drafts.known(body.sent || {}, issued, false);
         synced = !drafts.gone();
         if (restoredEarly) { lateRestore(shown); }
       }
@@ -325,9 +357,12 @@
   function recheck(event) {
     if (!event || !event.persisted || serverState === "off" || drafts.gone()) { return; }
     var since = drafts.since();
+    var issued = stamp();
     serverCall("GET", rowUrl).then(function (body) {
       if (body && body.fields && typeof body.fields === "object" && !drafts.gone()) {
         lateRestore(drafts.load(body.fields, since));
+        drafts.known(body.sent || {}, issued, false);
+        showDraft();
       }
     }, function () {});
   }
@@ -426,11 +461,11 @@
       loadServer();
       loadElsewhere();
       if (typeof window.setInterval === "function") { window.setInterval(sync, SYNC_MS); }
-      window.addEventListener("focus", function () { watchReceipts(0); });
+      window.addEventListener("focus", function () { watchReceipts(0, true); });
       if (typeof document.addEventListener === "function") {
-        document.addEventListener("visibilitychange", function () { if (visible()) { watchReceipts(0); } });
+        document.addEventListener("visibilitychange", function () { if (visible()) { watchReceipts(0, true); } });
       }
-      if (drafts.pending().length) { watchReceipts(0); }
+      if (drafts.pending().length) { watchReceipts(0, true); }
     }
     showDraft();
   }

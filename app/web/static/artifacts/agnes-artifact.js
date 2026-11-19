@@ -873,7 +873,6 @@
         }
         var ref = drafts.port && isFinite(shownVersion) ? randomHex() : "";
         var url = respondUrl(input, ref, ref ? fieldHashes(drafts.submitFields) : null);
-        if (url.length > MAX_RESPOND_URL && ref) { url = respondUrl(input, ref, null); }
         if (url.length > MAX_RESPOND_URL) { throw helperError("too_large", "the answer is too long to send"); }
         var activation = typeof navigator !== "undefined" && navigator.userActivation;
         var gesture = !!(activation && activation.isActive);
@@ -1004,7 +1003,10 @@
     if (value !== null && typeof value !== "string") { return; }
     if (Object.prototype.hasOwnProperty.call(drafts.latest, key) && drafts.latest[key] === value) { return; }
     drafts.latest[key] = value;
-    if (value !== null && draftBytes(value) > DRAFT_MAX_VALUE) { draftPost({ type: "draft-skip", key: key }); return; }
+    if (value !== null && draftBytes(value) > DRAFT_MAX_VALUE) {
+      draftPost({ type: "draft-skip", key: key, h: sha256Hex(value).slice(0, 32) });
+      return;
+    }
     if (value === null) { draftPost({ type: "draft-clear", key: key }); } else { draftPost({ type: "draft-set", key: key, value: value }); }
   }
 
