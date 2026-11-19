@@ -313,6 +313,7 @@ class AgentQuestionsPgRepository:
 
     def set_backup(self, agent_id: str, user_id: str | None, *, added_by_user_id: str, now: datetime) -> None:
         with self._engine.begin() as conn:
+            conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"agent_backup:{agent_id}"})
             clear_backup_on(conn, agent_id, keep_user_id=user_id)
             if user_id:
                 conn.execute(

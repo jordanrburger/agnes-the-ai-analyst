@@ -304,6 +304,11 @@ export function LifecycleSection({
   )
 }
 
+const OPENS_IN: { value: string; label: string }[] = [
+  { value: 'viewer', label: 'Agnes' },
+  { value: 'full_page', label: 'Full page' },
+]
+
 const PRESENTATION: { value: Presentation; label: string }[] = [
   { value: 'off', label: 'Off' },
   { value: 'available', label: 'Available from the menu' },
@@ -342,6 +347,14 @@ export function ReadersSection({ api, id, a, ctx }: SaveProps & { ctx: SettingsC
   return (
     <SidePanelSection title="Reader view" description="What people see when they open it.">
       <SettingGroup>
+        <SelectRow
+          label="Opens in"
+          description="Full page shows it without the Agnes sidebar, for apps and mockups that need the whole window. People can still comment, share and go back to Artifacts. Applies the next time someone opens it."
+          layout="stacked"
+          value={a.open_as === 'full_page' ? 'full_page' : 'viewer'}
+          items={OPENS_IN}
+          save={(next) => apply({ open_as: next })}
+        />
         <SelectRow
           label="Presentation"
           description={presentationHelp}

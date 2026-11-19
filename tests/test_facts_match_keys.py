@@ -12,6 +12,7 @@ from src.facts.match_keys import (
     identity_from_models,
     match_keys,
 )
+from src.repositories.graph_resolution_pg import _merge_components
 
 IDENTITY = identity_from_mapping(
     {"product": {"sku": True}, "supplier": {"former_name": "alias"}, "person": {"name": "person_name"}}
@@ -46,6 +47,22 @@ def test_identifier_and_qualifier_and_stated_alias_keys():
         "supplier:ashgrove-leatherworks-partners"
     )
     assert not _values("customer:acme-ltd", {"customer_id": "c-1"}, kind=IDENT)
+
+
+def test_products_with_different_skus_never_share_a_node():
+    assert not _values("product:sku-strs-5562332", {"sku": "STRS-5562332"}) & _values(
+        "product:sku-tcrs-8060040", {"sku": "TCRS-8060040"}
+    )
+    first = _values("product:tarnside-rain-shell-rs-100", {"sku": "RS-100"})
+    second = _values("product:tarnside-rain-shell-rs-200", {"sku": "RS-200"})
+    assert first & second & _values("product:tarnside-rain-shell")
+    held = {
+        "a": {"sku": frozenset({"rs-100"})},
+        "b": {"sku": frozenset({"rs-200"})},
+        "a2": {"sku": frozenset({"rs-100"})},
+    }
+    components = _merge_components(["bare", "a", "b", "a2"], set(), {}, True, held)
+    assert sorted(map(sorted, components)) == [["a", "a2"], ["b"], ["bare"]]
 
 
 def test_person_names_reorder_and_index_initials():
@@ -129,7 +146,7 @@ def test_suggestions_pick_the_role_that_closes_splits():
     )
 
     assert [(s["type"], s["attr"], s["role"], s["joins"]) for s in found] == [
-        ("person", "name", "person_name", 6),
+        ("person", "name", "person_name", 5),
         ("product", "sku", "identifier", 6),
         ("project", "project_code", "identifier", 5),
         ("supplier", "former_name", "alias", 5),

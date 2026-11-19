@@ -28,7 +28,11 @@ def _fail(resp) -> None:
 
 @admin_directory_sync_app.command("status")
 def status(as_json: bool = typer.Option(False, "--json", help="Machine-readable output")) -> None:
-    """Show per identity provider whether sync can read, its last read and counts."""
+    """Show per identity provider whether sync can read, its last read and counts.
+
+    Sync state lives only on the server, so there is no local copy to choose; the output ends with
+    `source: server`.
+    """
     resp = api_get(BASE)
     if resp.status_code != 200:
         _fail(resp)
@@ -54,6 +58,7 @@ def status(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
             typer.echo(f"  Last error: {provider['last_error']}")
         if provider["hint"] and (provider["missing_scope"] or provider["last_error"]):
             typer.echo(f"  {provider['hint']}")
+    typer.echo("source: server")
 
 
 @admin_directory_sync_app.command("run")

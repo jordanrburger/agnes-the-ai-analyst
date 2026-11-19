@@ -261,6 +261,7 @@ _DELETE_200_WITH_BODY_ALLOWLIST = frozenset(
         # say. response_model=SubscriptionTeardownResult.
         "/api/admin/sharepoint/connections/{connection_id}/subscriptions",
         "/api/admin/directory/sources/{source}",
+        "/api/sharepoint/connections/{connection_id}/sites",
         "/api/admin/directory/people/{person}/edits/{field}",
         # Library membership remove returns the row's authoritative,
         # post-removal `access` block (spec §5.2: "never the request's own

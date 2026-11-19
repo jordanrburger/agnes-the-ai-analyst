@@ -151,6 +151,17 @@ def test_foreign_mcp_table_is_left_unless_forced(codex_env):
     assert tomllib.loads((home / ".codex/config.toml").read_text())["mcp_servers"]["agnes"]["args"] == ["mcp"]
 
 
+def test_mcp_table_registered_as_the_cli_module_script_is_repaired(codex_env, tmp_path):
+    home, _state, _clone = codex_env
+    script = tmp_path / "venv" / "lib" / "site-packages" / "cli" / "main.py"
+    script.parent.mkdir(parents=True)
+    script.write_text("")
+    (home / ".codex/config.toml").write_text(f'[mcp_servers.agnes]\ncommand = "{script}"\nargs = ["mcp"]\n')
+    _converge()
+    entry = tomllib.loads((home / ".codex/config.toml").read_text())["mcp_servers"]["agnes"]
+    assert entry["command"] == str(tmp_path / "bin" / "agnes")
+
+
 def test_remove_global_reverts_exactly(codex_env):
     home, state, _clone = codex_env
     (home / ".codex/config.toml").write_text('# keep\n[mcp_servers.other]\ncommand = "/x"\n')

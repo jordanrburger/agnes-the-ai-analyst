@@ -66,7 +66,6 @@ from app.services.library_sharing import (
 from app.services.user_shares import shares_owned_by
 from connectors.sharepoint import site_group_map
 from src.audit_helpers import log_safe
-from src.corporate_memory.curation import curator_tools_on
 from src.grant_access_levels import EDIT as EDIT_LEVEL
 from src.grant_access_levels import of as level_of
 from src.grant_access_levels import parse as parse_access_level
@@ -1873,7 +1872,7 @@ def _finish_create_grant(
         except Exception:
             logger.exception("access: grant %s created but its template share request could not be closed", grant_id)
         release_store_review(rt.value, payload.resource_id, background_tasks)
-    if rt == ResourceType.MEMORY_DOMAIN_CURATION and curator_tools_on():
+    if rt == ResourceType.MEMORY_DOMAIN_CURATION:
         return {**fresh, "reaches_nobody": _tell_new_curators(payload.resource_id, fresh["group_id"])}
     return fresh
 

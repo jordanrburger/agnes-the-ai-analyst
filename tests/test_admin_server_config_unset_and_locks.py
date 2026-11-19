@@ -73,6 +73,17 @@ def test_retired_key_can_still_be_cleared_with_null(seeded_app):
         "copilot_fast_conversation",
         "copilot_conversation_prewarm",
         "copilot_conversation_background_runs",
+        "workflow_data_reads",
+        "workflow_email_send",
+        "workflow_jira_actions",
+        "workflow_rework_loops",
+        "workflow_shared_agents",
+        "workflow_web_reads",
+        "workflow_phone_calls",
+        "memory_decision_effects",
+        "improvement_review_counts",
+        "improvement_five_tabs",
+        "memory_curator_tools",
     ],
 )
 def test_a_retired_feature_switch_left_in_the_overlay_is_ignored_hidden_and_clearable(seeded_app, key):
@@ -83,6 +94,7 @@ def test_a_retired_feature_switch_left_in_the_overlay_is_ignored_hidden_and_clea
     exported = seeded_app["client"].get("/api/admin/server-config/overlay", headers=_auth(seeded_app)).json()
     assert key not in exported["sections"].get("features", {}) and f"features.{key}" in exported["retired_keys"]
     assert exported["hidden_retired_keys"] == [f"features.{key}"]
+    assert _post(seeded_app, {"features": {"news_enabled": True}}).status_code == 200
     refused = _post(seeded_app, {"features": {key: True}})
     assert refused.status_code == 422 and refused.json()["detail"]["error"] == "retired_key"
     assert _post(seeded_app, {"features": {key: None}}).status_code == 200

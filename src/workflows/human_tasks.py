@@ -166,15 +166,17 @@ class HumanStepExecutor:
 
 
 def notify_assignee(ctx: StepContext, task: Mapping[str, Any]) -> None:
+    from src.workflows.approvals import notice_context
     from src.workflows.notify import deliver
 
     label = " (test run)" if ctx.mode == "test" else ""
+    context = notice_context(getattr(ctx, "artifact_id", None), task["step_name"])
     if not deliver(
         task["assignee_user_id"],
         {
             "kind": TASK_KIND,
             "title": f"A workflow step waits for your answer{label}",
-            "body": f"Step {task['step_name']}",
+            "body": context or f"Step {humanise_step(str(task['step_name']))}",
             "url": f"/workflow-tasks/{task['id']}",
             "event_key": f"workflow-task:{task['id']}:open",
             "target_type": TASK_TARGET,
