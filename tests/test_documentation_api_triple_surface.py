@@ -70,6 +70,27 @@ _COHORT: dict[str, tuple[str, str]] = {
         "admin_directory_correction_decide",
     ),
     "/api/admin/directory/orphans": ("admin directory orphans", "admin_directory_orphans"),
+    "/api/admin/directory/people/{person}": ("admin directory person set", "admin_directory_person_set"),
+    "/api/admin/directory/people/{person}/edits/{field}": (
+        "admin directory person release",
+        "admin_directory_person_release",
+    ),
+    "/api/admin/directory/differences": ("admin directory differences", "admin_directory_differences"),
+    "/api/admin/directory/sources": ("admin directory sources", "admin_directory_sources"),
+    "/api/admin/directory/sources/{source}": ("admin directory remove-source", "admin_directory_source_remove"),
+    "/api/admin/directory/sources/{source}/imports": ("admin directory import", "admin_directory_import_plan"),
+    "/api/admin/directory/sources/{source}/imports/{import_id}": (
+        "admin directory plan show",
+        "admin_directory_import_get",
+    ),
+    "/api/admin/directory/sources/{source}/imports/{import_id}/apply": (
+        "admin directory plan apply",
+        "admin_directory_import_apply",
+    ),
+    "/api/admin/directory/sources/{source}/imports/{import_id}/revert": (
+        "admin directory plan revert",
+        "admin_directory_import_revert",
+    ),
     "/api/me/memory/notes": ("memory notes add", "remember"),
     "/api/me/conversations/search": ("memory search-conversations", "past_conversations_search"),
     "/api/me/knowledge-repository/search": ("knowledge-repo search", "knowledge_repository_search"),
@@ -1662,6 +1683,11 @@ _COLLAB_SESSIONS_REASON = (
     "guard-rail question, is the lender's approval, which an agent must never give for its person"
 )
 _EXEMPT: dict[str, str] = {
+    "/api/directory/sources/{source}": (
+        "Directory import job route — CLI-reachable via `agnes directory import`, deliberately never "
+        "MCP-exposed: it answers only to a service account token scoped `directory-import:<source>`, which an "
+        "agent run never holds; the admin tools are `admin_directory_import_plan` and `admin_directory_import_apply`"
+    ),
     "/api/admin/artifact-guests/challenge-key/rotate": (
         "write-only vault action that replaces the guest sign-in key server-side and never returns it, "
         "deliberately never MCP-exposed per the 'admin credential-provisioning writes' standing exemption in "
@@ -2898,18 +2924,6 @@ _EXEMPT: dict[str, str] = {
         "it reconfigures which directory this instance trusts to assign group "
         "memberships and the credential it authenticates with (the 'admin "
         "credential-provisioning writes' standing exemption in CONTRIBUTING.md)"
-    ),
-    "/api/admin/directory/sources/{source}": (
-        "Directory import (2026-10-21) — CLI-reachable via `agnes admin directory import` (with `--dry-run`) "
-        "and `agnes admin directory remove-source`, deliberately never MCP-exposed: it replaces or removes the "
-        "unit, manager and title of every person a source knows in one call from a bulk personnel file, a "
-        "human admin action rather than an agent tool; the admin directory's MCP tools are the sync status "
-        "and run and the correction queue"
-    ),
-    "/api/admin/directory/sources": (
-        "Directory import state (2026-10-21) — CLI-reachable via `agnes admin directory sources`; it only "
-        "reports import counts an agent has no use for, the agent-facing reads are `directory_person` and "
-        "`directory_unit`"
     ),
     "/api/admin/group-sources/entra": (
         "Entra group source (TEAG-398) — CLI-reachable via `agnes admin group-source entra status`, "

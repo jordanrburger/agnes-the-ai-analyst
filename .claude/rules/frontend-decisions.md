@@ -9,9 +9,10 @@ before asking how a page should look, behave or be built: a question answered
 here is not asked again, and the answer here wins over what a neighbouring page
 does.
 
-The log is append-only. A new answer is added in the PR that needed it, as the
-next `D<n>`. A reversed answer gets a new entry that names the one it
-supersedes; the old entry stays.
+A new answer is added in the PR that needed it, as the next `D<n>`; numbers
+are never reused. A reversed or finished answer is rewritten or deleted in
+the PR that changes it, and git keeps the history. An entry that changes only
+part of an older one adds a `**Superseded in part by D<n>:**` line to it.
 
 Entry format:
 
@@ -22,21 +23,6 @@ Entry format:
 **Why:** <one sentence>
 **Source:** <PR or issue link>
 ```
-
-### D1: Does a new page get a Jinja version?
-
-**Answer:** No. A new page is React only, with `"legacy": false` in its route
-record and no `/_legacy` twin.
-**Why:** A twin exists only to compare a migrated page with the page it
-replaced; a new page replaced nothing.
-**Source:** `docs/frontend-spa.md`, keboola/agnes-the-ai-analyst#3132
-
-### D2: How does page CSS reach a React page?
-
-**Answer:** Through the `stylesheets` list in the page's route record, the same
-files the Jinja twin loads. No second copy of the CSS in `web/`.
-**Why:** One stylesheet serving both heads keeps the parity gate meaningful.
-**Source:** `.claude/rules/frontend-mirrors.md`
 
 ### D3: Can a page lay itself out by hand?
 
@@ -68,23 +54,6 @@ queue eject the second PR with `merge_conflict`; GitHub does not honor merge
 drivers server-side.
 **Source:** `web/tsr.config.json`, `.github/workflows/ci.yml` (Web job)
 
-### D5: Is each migrated page flipped in its own PR?
-
-**Answer:** No. Pages are built and merged staged (React head at its path,
-`spa: false`), then flipped together in one batch PR once their gates pass.
-**Why:** Flips touch the shared route registry; one batch is one conflict
-instead of one per page.
-**Source:** `docs/superpowers/specs/2026-10-09-spa-rewrite-acceleration-design.md`
-
-### D6: Which pages stay Jinja for good?
-
-**Answer:** None. Every page is ported, including `/login*`, `/auth/logout`,
-`/privacy`, `/slack/bind` and `/_debug/error-surfaces`. A page with an open
-blocker (sign-in, logout) is resolved first and ported last.
-**Why:** The migration ends with no Jinja page left, not with a list of
-exceptions.
-**Source:** keboola/agnes-the-ai-analyst#3132 (Q1)
-
 ### D7: Can an SPA route be public (signed out)?
 
 **Answer:** Yes, through a `public: true` route option; the shell then serves
@@ -113,15 +82,6 @@ No migration to Markdown.
 **Why:** The allowlist was built so news can embed video (YouTube, Vimeo,
 Loom) and richer layout than Markdown gives.
 **Source:** keboola/agnes-the-ai-analyst#3132 (Q4), `src/sanitize_news.py`
-
-### D10: Does a migration drop a control the Jinja page has?
-
-**Answer:** No. Everything the Jinja page shows is ported (on `/me/profile`:
-the table-policy readout and the browser notification toggle). When an
-archetype such as `DetailPage` cannot hold a section, the page gets a
-page-specific section or the archetype grows.
-**Why:** Dropping a user-visible control is a product change, not a migration.
-**Source:** keboola/agnes-the-ai-analyst#3132 (Q5)
 
 ### D11: Do LLM builders share one pattern?
 
@@ -157,31 +117,14 @@ A new editor dependency only if those cannot do the job.
 **Why:** The design system already ships the editors.
 **Source:** keboola/agnes-the-ai-analyst#3132 (Q9)
 
-### D15: How is `/how-it-works` migrated?
-
-**Answer:** As a bespoke page with the same look it has today, no pattern
-(listed in `web/src/patterns/bespoke.json`), and among the last pages, since it
-may be folded into the documentation pages instead.
-**Why:** Building a pattern for a page that may disappear is wasted work.
-**Source:** keboola/agnes-the-ai-analyst#3132 (Q10), keboola/agnes-the-ai-analyst#3853
-
-### D16: What happens to a Jinja PR in flight when its page is migrated?
-
-**Answer:** The page is migrated anyway, and the in-flight PR is asked (a
-comment on it) to move its template edits to the React head. `/apps` and
-`/apps/detail/{slug}` (staged today) go into the next flip batch without
-waiting for draft #3463, which follows.
-**Why:** A long-lived draft cannot hold a page's migration hostage.
-**Source:** keboola/agnes-the-ai-analyst#3132 (Q11), keboola/agnes-the-ai-analyst#3463
-
 ### D17: Can a page add its own stylesheet?
 
-**Answer:** No. A new or migrated React page adds no page stylesheet to its
+**Answer:** No. A page adds no page stylesheet to its
 route record; its look comes from the patterns and `@keboola/design`. The one
 exception is `css/filter_toolbar.css`, the shared filter toolbar's stylesheet,
 which `web/src/design-system-baseline.test.ts` allows as a pattern stylesheet.
 The page entries that exist are frozen in `web/design-system-baseline.json` and
-only shrink. Supersedes D2.
+only shrink.
 **Why:** Page CSS is how pages drift apart; one fix in `patterns.css` reaches
 every page.
 **Source:** `web/src/design-system-baseline.test.ts`, `.claude/rules/frontend-patterns.md`
@@ -191,8 +134,8 @@ every page.
 **Answer:** The white sheet. App-chrome pages get it by default (`sheet`
 defaults to `true` for `chrome: "app"`; admin chrome has its own white
 container). `"sheet": false` opts a page out and needs a reason in its PR.
-**Why:** The Jinja pages all sit on a white sheet, and a page left on the grey
-reads as a different product.
+**Why:** Pages sit on a white sheet, and a page left on the grey reads as a
+different product.
 **Source:** `app/web/spa.py` (`sheet`), keboola/agnes-the-ai-analyst#4017
 
 ### D19: What does a page show while it loads?
@@ -272,22 +215,6 @@ sibling pages stay `SectionTabs`.
 **Why:** a tab held only in component state is lost on reload and cannot be
 linked; one pattern keeps every in-page tab strip alike.
 **Source:** `web/src/patterns/UrlTabs.tsx`, keboola/agnes-the-ai-analyst#3131 (in-page tabs), #3853
-
-### D27: Is a finished page staged first and flipped in a later batch?
-
-**Answer:** No, not by default. A page whose React head is finished lands
-flipped (`spa: true`) in the PR that builds it, with its Jinja twin at
-`/_legacy<path>` as the mirror rule requires. Staging (`spa: false`, flipped
-later) is kept for risky pages only: sign-in and sign-out, chat and the
-builders. Several pages may share one PR. A pull request is not brought up to
-date with `main` unless it conflicts; the merge queue tests it against `main`.
-Templates are still deleted in a later batch. This supersedes D5.
-**Why:** staging made every page pass the merge queue two or three times
-(pattern, staged head, flip), each pass with a fresh Devin review and a
-full-suite run, so a finished page took one to two days to land. The shared
-registry conflict D5 avoided is gone since the per-page `web/pages/*.json`
-files (#3944).
-**Source:** keboola/agnes-the-ai-analyst#3132 (2026-10-13)
 
 ### D28: How does a page show a date or time?
 
@@ -402,7 +329,7 @@ A question is always answerable: Answer starts a new chat with the agent that qu
 
 ### D46: How is sharing shown?
 
-**Answer:** One vocabulary (Private, Groups, Everyone, Public link), one field name (Sharing), one component (`AccessCell`, sizes `cell`/`inline`/`panel`/`header`). The words, tooltips and level mapping live in `web/src/patterns/sharing.ts`, mirrored server-side in `app/web/vocabulary.py`. "Shared with you" is provenance, not a state: show the item's real sharing state and say "shared with you" in the owner line. "Access" keeps meaning Library's grant tier. Jinja pages use the matching macro until they move to React; `sharing-vocabulary-guard.test.ts` keeps retired strings out of features and routes, with a baseline that only shrinks.
+**Answer:** One vocabulary (Private, Groups, Everyone, Public link), one field name (Sharing), one component (`AccessCell`, sizes `cell`/`inline`/`panel`/`header`). The words, tooltips and level mapping live in `web/src/patterns/sharing.ts`, mirrored server-side in `app/web/vocabulary.py`. "Shared with you" is provenance, not a state: show the item's real sharing state and say "shared with you" in the owner line. "Access" keeps meaning Library's grant tier. `sharing-vocabulary-guard.test.ts` keeps retired strings out of features and routes, with a baseline that only shrinks.
 **Why:** Library said "Specific groups", Artifacts said "Selected people", and the same record read "Only you" in one place and "Private" in another.
 **Source:** sharing vocabulary PR (Library + Artifacts)
 
@@ -432,7 +359,7 @@ A question is always answerable: Answer starts a new chat with the agent that qu
 
 ### D51: How is the web app served once every page is React?
 
-**Answer:** One FastAPI catch-all `GET` serves the same SPA shell for every path no server route claims; the client router resolves the page. Server routes stay for `/api`, `/static`, OAuth and magic-link callbacks, form `POST`s, downloads, `/artifacts/handoff`, the Artifacts reader host (D65) and any page still on Jinja until it is ported. The shell is served by the Agnes image itself, never a CDN or a separate static host.
+**Answer:** One FastAPI catch-all `GET` serves the same SPA shell for every path no server route claims; the client router resolves the page. Server routes stay for `/api`, `/static`, OAuth and magic-link callbacks, form `POST`s, downloads, `/artifacts/handoff` and the Artifacts reader host (D65). The shell is served by the Agnes image itself, never a CDN or a separate static host.
 **Why:** One handler per page keeps a per-route server router alive for every new page, and the same image must serve the app on a customer's own infrastructure (CLAUDE.md rule 1).
 **Source:** TEAG-493, TEAG-494, keboola/agnes-the-ai-analyst#3132
 
@@ -460,18 +387,6 @@ A question is always answerable: Answer starts a new chat with the agent that qu
 **Why:** A per-route bootstrap is stale the moment the client navigates to a different route without asking the server.
 **Source:** TEAG-493, TEAG-498
 
-### D56: How does the switch to client-side navigation reach instances?
-
-**Answer:** Behind the rollout switch `spa_client_navigation` (default off; on by default since 2026-11-04, an explicit `false` turns it off per instance). On: the React rail and navigation across sections without a document reload. Off: today's per-route shell. The per-route server checks stay as a second line until the switch is retired; retiring it deletes them, the per-route handlers and the Jinja chrome together (TEAG-499).
-**Why:** CLAUDE.md rule 19, and a navigation change touches every page at once, so it needs an off switch while it proves itself.
-**Source:** TEAG-493, TEAG-498
-
-### D57: When is a flipped page's Jinja twin deleted?
-
-**Answer:** Now, for every flipped page, following *Deleting a Jinja twin* in `docs/frontend-spa.md`. The hold "no template deletion while agnes#4061 is open" is lifted; that restyle now applies to the Jinja pages that remain.
-**Why:** Each twin is a second head every change has to keep in step and every gate has to compare, and the switch to one SPA (D51) cannot happen while `/_legacy` routes exist.
-**Source:** TEAG-493, TEAG-496 (frontend lead call, 2026-10-21)
-
 ### D58: Which linter and formatter check `web/`?
 
 **Answer:** oxfmt (formatting, replacing Prettier with the same settings) and oxlint (generic correctness rules) run directly over every file in `web/` (`pnpm --dir web precheck` fixes, `precheck:check` verifies in `check` and CI). ESLint stays, next to it, for what oxlint cannot express: the Agnes rules in `web/eslint.config.js` (design-system native elements, page CSS, toasts, `agnes/*`) and `react-hooks`; `eslint-plugin-oxlint` switches off in ESLint every rule oxlint already runs, so no rule runs twice. The React Compiler rules (`react/set-state-in-effect`, `refs`, `purity`, `immutability`) the stylistic vitest rules and `unicorn/no-useless-spread` (its autofix drops the copy a loop that deletes from a Map relies on) are off until a page-by-page cleanup turns them on. Rendered-page scoring (`@keboola/validate-ui`) is a separate later step.
@@ -492,9 +407,9 @@ A question is always answerable: Answer starts a new chat with the agent that qu
 
 ### D61: Which colour does a Badge get, and when is a label a status instead?
 
-**Answer:** A `Badge` names a kind or a category and always uses a soft colour (the `-inverse` colours: gray, blue, green, amber, orange, purple, cyan, teal). Solid fills are not used; the design system has no soft red, so a warning-class kind ("Breaking", "Removed", "Urgent") is `orange-inverse`. Anything that says what state a record is in is a `StatusMark` (D32): the tone picks the shape and colour, and a domain may pass its own word (`label`: "Invalid", "Certified", "Account gone") as long as one of the existing tones fits. `PageHeader`'s `status` renders a `StatusMark` from a required `tone`; a colour never decides a status, so a feature maps its states with its own `{ tone, label }` resolver and an unknown state falls back to a grey word, never Ready. A connection's sign-in passes `{ signIn: state }` and renders the amber sign-in pill. "Expired" is a grey stopped word unless the expiry breaks something now (a marketplace token that fails the nightly sync). Pages still served from Jinja use `ds.status_mark(tone, label)` with the same tones and words. A count or a metric is not a status: "3 errors" is a failed mark with the count as its word, a rate is plain text. A setup checklist's "Do this next" is guidance, not a status.
+**Answer:** A `Badge` names a kind or a category and always uses a soft colour (the `-inverse` colours: gray, blue, green, amber, orange, purple, cyan, teal). Solid fills are not used; the design system has no soft red, so a warning-class kind ("Breaking", "Removed", "Urgent") is `orange-inverse`. Anything that says what state a record is in is a `StatusMark` (D32): the tone picks the shape and colour, and a domain may pass its own word (`label`: "Invalid", "Certified", "Account gone") as long as one of the existing tones fits. `PageHeader`'s `status` renders a `StatusMark` from a required `tone`; a colour never decides a status, so a feature maps its states with its own `{ tone, label }` resolver and an unknown state falls back to a grey word, never Ready. A connection's sign-in passes `{ signIn: state }` and renders the amber sign-in pill. "Expired" is a grey stopped word unless the expiry breaks something now (a marketplace token that fails the nightly sync). A count or a metric is not a status: "3 errors" is a failed mark with the count as its word, a rate is plain text. A setup checklist's "Do this next" is guidance, not a status.
 **Why:** The 2026-10-21 audit found 79 badges drawing a status in four colour vocabularies and 16 kinds in solid fills; next to StatusMark they read as two systems and the solid fills were the loudest thing on most screens.
-**Source:** `web/src/patterns/badge-colour-guard.test.ts` (no solid colour on a `Badge`, baseline only shrinks), `web/src/patterns/status-glyph-guard.test.ts`, `web/src/patterns/statusWords.ts` (`sentenceWord`), `app/web/templates/_components.html` (`ds.status_mark`)
+**Source:** `web/src/patterns/badge-colour-guard.test.ts` (no solid colour on a `Badge`, baseline only shrinks), `web/src/patterns/status-glyph-guard.test.ts`, `web/src/patterns/statusWords.ts` (`sentenceWord`)
 
 ### D62: How many notices does a page show, and what is a notice?
 
@@ -504,12 +419,12 @@ A question is always answerable: Answer starts a new chat with the agent that qu
 
 ### D63: What does a page show when there is nothing in it?
 
-**Answer:** It depends on how much of the screen is empty. A whole page or a whole list with nothing in it yet uses `StateView size="page"`: the design system's full `EmptyState` with a title that says what is missing in plain words ("No conversations yet", "Nothing needs you right now"), one sentence on what will appear here and how it gets here, an optional icon, and the page's primary action, which `IndexPage` attaches by itself. A search or filter with no matches stays the compact strip with "Clear search and filters", because the page is not empty, the query is. A list/detail pane with nothing selected is page-sized too, with a short title ("Pick an agent") and, when the list has keys, a `KeyHints` row of only the keys it supports; a section, card, dialog or table row with nothing in it stays compact. Jinja pages use `state.panel(…, page=True)`, which draws the same layout. An empty page never repeats the reason in two places, never hand-builds its layout with inline styles, and never ends in a bare link where a button belongs. "All clear" states (an empty inbox) are good news and say so calmly; they carry no action.
+**Answer:** It depends on how much of the screen is empty. A whole page or a whole list with nothing in it yet uses `StateView size="page"`: the design system's full `EmptyState` with a title that says what is missing in plain words ("No conversations yet", "Nothing needs you right now"), one sentence on what will appear here and how it gets here, an optional icon, and the page's primary action, which `IndexPage` attaches by itself. A search or filter with no matches stays the compact strip with "Clear search and filters", because the page is not empty, the query is. A list/detail pane with nothing selected is page-sized too, with a short title ("Pick an agent") and, when the list has keys, a `KeyHints` row of only the keys it supports; a section, card, dialog or table row with nothing in it stays compact. An empty page never repeats the reason in two places, never hand-builds its layout with inline styles, and never ends in a bare link where a button belongs. "All clear" states (an empty inbox) are good news and say so calmly; they carry no action.
 **Why:** Every empty state rendered as the same one-line grey strip, whether it was a whole page (Inbox: a 450px column with two thirds of the screen blank) or one row; Inbox, Chats and Apps each hand-built their own layout around it.
 **Why (2026-10-21 revision):** Inbox showed two looks in one pane: "Needs you" empty was page-sized, nothing selected was a hand-built lighter icon with smaller text and its own key chips.
-**Source:** `web/src/patterns/StateView.tsx` (`size`, `title`, `icon`, `hint`, `KeyHints`), `web/src/patterns/indexSingle.tsx`, `app/web/templates/macros/_state.html` (`page`), `web/src/patterns/README.md` (Empty states), Inbox, Agents, Chats, Apps
+**Source:** `web/src/patterns/StateView.tsx` (`size`, `title`, `icon`, `hint`, `KeyHints`), `web/src/patterns/indexSingle.tsx`, `web/src/patterns/README.md` (Empty states), Inbox, Agents, Chats, Apps
 
-### D64: How is `/how-it-works` migrated? (supersedes D15)
+### D64: Where did `/how-it-works` go?
 
 **Answer:** It is not ported. Its connect and CLI setup moved to the **Set up your tools** section of React `/home` (hash tabs `#connect` and `#cli`, per-tool connector guides, the login token, the install script, the macOS app), its prose lives in `app/user_docs`, and `/how-it-works` answers 302 to `/home` (the browser keeps the fragment; a known `?tool=` carries over). The onboarding step it ticked on arrival is `POST /api/me/journey/use-anywhere`, called from `/home`. The Help menu's "How {brand} works" opens the getting-started guide.
 **Why:** `/home` already owned the connect and install flow, so a bespoke port would have kept a second copy of it.
@@ -521,10 +436,10 @@ A question is always answerable: Answer starts a new chat with the agent that qu
 **Why:** The reader host never sees the app's session (its own `pub_session` cookie is minted by the handoff), has no rail and no theme cookie, and puts a strict per-document CSP on an origin shared with author content; the SPA shell, the bootstrap and the client router assume the app's session, rail and theme. The rewrite's acceptance is that no page is served by a Jinja template, which the reader host already meets.
 **Source:** TEAG-493, TEAG-499 (product owner call, 2026-11-02), `app/artifacts/pages.py`, keboola/agnes-the-ai-analyst#3132
 
-### D66: What is the end state of the SPA rewrite? (supersedes D27, D56, D57)
+### D66: How is the SPA served and guarded?
 
-**Answer:** Every page is React, served by one catch-all (`spa_catch_all` in `app/web/spa.py`). It matches the path against the route records in `web/pages/` and serves the SPA document, `spa_document.html` for the app and admin chrome and `spa_document_bare.html` for the bare chrome (sign-in and other public pages). A path a server route would claim gets the same handler registered ahead of it, never a page handler of its own; a route that renders the shell itself (`_serves_its_own_shell`, today `/admin/chat`) keeps its own handler. On the server, the catch-all keeps only what D52 and D54 leave there: whether the route is `public` (served signed out), sending a signed-out caller on any other route to `/login?next=…`, whether it is `session_only` (a token is refused), the admin `requires` gate of an admin route (`_requires_refusal`, a 403 for a caller who does not meet it, checked before the document is served), the server `REDIRECTS`, and the title and chrome of the route. The sign-in redirect and the admin gate are the catch-all's own checks, not a second line left over from D56, so simplifying the catch-all keeps them. The API is the authority on everything else: guards, other access checks and missing-entity 404s are the endpoints' own gates, mirrored by the client (D52). The sign-in and other public pages stay on the bare chrome as a separate document, so moving into or out of them is a full page load; this is accepted. The Artifacts reader host stays server-rendered (D65). Per-page metrics are server-side page labels: the catch-all writes the matched route's path into the request scope (`PAGE_TEMPLATE_SCOPE_KEY`, read by `path_template_of` in `app/observability/metrics.py`), so a document load is counted under `/admin/users`, not `/{full_path:path}`. There is no `spa_client_navigation` switch and no switch-off path: client navigation is how the app works. The Jinja chrome is gone: the `base*.html` layouts, the Jinja rail and admin navigation, the `macros/` library and the scripts only they loaded. The SPA document's own partials and the static it loads (`design-tokens.css` and the `--ds-*` tokens React reads, `rail.css`, `app.js`, `tour.js`, `modal.js`, `global_search.js`, `goo_tabs.js`) stay. D27's staging and flip batches, D56's switch and second line of server checks, and D57's twin deletion are finished; those entries stay as history.
-**Why:** With the switch on everywhere and soaked, the per-route handlers, the D56 checks and the Jinja chrome were a second head that every change had to keep in step and nothing rendered any more.
+**Answer:** Every page is React, served by one catch-all (`spa_catch_all` in `app/web/spa.py`). It matches the path against the route records in `web/pages/` and serves the SPA document, `spa_document.html` for the app and admin chrome and `spa_document_bare.html` for the bare chrome (sign-in and other public pages). A path a server route would claim gets the same handler registered ahead of it, never a page handler of its own; a route that renders the shell itself (`_serves_its_own_shell`, today `/admin/chat`) keeps its own handler. On the server, the catch-all keeps only what D52 and D54 leave there: whether the route is `public` (served signed out), sending a signed-out caller on any other route to `/login?next=…`, whether it is `session_only` (a token is refused), the admin `requires` gate of an admin route (`_requires_refusal`, a 403 for a caller who does not meet it, checked before the document is served), the server `REDIRECTS`, and the title and chrome of the route. The sign-in redirect and the admin gate are the catch-all's own checks, not a leftover second line, so simplifying the catch-all keeps them. The API is the authority on everything else: guards, other access checks and missing-entity 404s are the endpoints' own gates, mirrored by the client (D52). The sign-in and other public pages stay on the bare chrome as a separate document, so moving into or out of them is a full page load; this is accepted. The Artifacts reader host stays server-rendered (D65). Per-page metrics are server-side page labels: the catch-all writes the matched route's path into the request scope (`PAGE_TEMPLATE_SCOPE_KEY`, read by `path_template_of` in `app/observability/metrics.py`), so a document load is counted under `/admin/users`, not `/{full_path:path}`. There is no `spa_client_navigation` switch and no switch-off path: client navigation is how the app works. The Jinja chrome is gone: the `base*.html` layouts, the Jinja rail and admin navigation, the `macros/` library and the scripts only they loaded. The SPA document's own partials and the static it loads (`design-tokens.css` and the `--ds-*` tokens React reads, `rail.css`, `app.js`, `tour.js`, `modal.js`, `global_search.js`, `goo_tabs.js`) stay.
+**Why:** With the switch on everywhere and soaked, the per-route handlers, their server checks and the Jinja chrome were a second head that every change had to keep in step and nothing rendered any more.
 **Source:** TEAG-493, TEAG-499 (Phase 2: T5 retires the switch, T6 deletes the Jinja chrome), keboola/agnes-the-ai-analyst#3132
 
 ### D67: How does a mutation say that it worked?

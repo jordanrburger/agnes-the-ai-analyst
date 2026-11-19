@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
+from pathlib import Path
+from urllib.parse import quote
 
 import typer
 
 from cli.client import api_get, api_post, api_put
+from cli.commands.admin_directory import read_import_file
 from cli.lib.user_input import read_user_file, read_user_text_or_stdin
 
 directory_app = typer.Typer(help="Who sits where in the company and who reports to whom.")
@@ -450,3 +454,67 @@ def capabilities(
     if body.get("has_more"):
         typer.echo(f"({len(items)} of {body['total']}; more: add --cursor {body['next_cursor']})")
     _source()
+
+
+@directory_app.command("import")
+def import_rows(
+    file: Path = typer.Argument(..., exists=True, dir_okay=False, readable=True, help="A .json or .csv file"),
+    source: str = typer.Option(..., "--source", help="The source the token may refresh, e.g. hr"),
+    generated_at: str | None = typer.Option(
+        None,
+        "--generated-at",
+        help="When the directory produced the file (ISO 8601). Default: the file's own value, else now",
+    ),
+    mode: str = typer.Option("replace", "--mode", help="replace, upsert or delete"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Plan the import and report it; nothing is written"),
+    accept: list[str] | None = typer.Option(None, "--accept", help="Accept a guard by code, repeatable"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """Refresh one directory source from a job, with a token limited to it.
+
+    A scheduled job runs this with a service account token carrying the scope `directory-import:<source>`
+    (an admin mints it on a service account). FILE is the same JSON or CSV as `agnes admin directory import`,
+    read on the server. Guards refuse an empty file, one that removes many people, an older snapshot and rows
+    with a bad email, and nothing changes; accept one with --accept CODE. Output has counts only, never emails.
+    """
+    payload, meta = read_import_file(file)
+    body = {
+        **payload,
+        "mode": mode,
+        "dry_run": dry_run,
+        "accept": list(accept or []),
+        "generated_at": generated_at or meta.get("generated_at") or datetime.now(UTC).isoformat(),
+    }
+    resp = api_put(f"/api/directory/sources/{quote(source, safe='')}", json=body, timeout=300.0)
+    if resp.status_code != 200:
+        try:
+            detail = resp.json().get("detail")
+        except ValueError:
+            detail = None
+        if isinstance(detail, dict) and detail.get("guards"):
+            if as_json:
+                typer.echo(json.dumps(detail, indent=2))
+            else:
+                for guard in detail["guards"]:
+                    typer.echo(f"{guard['code']}: {guard['message']} Accept with --accept {guard['accept']}.", err=True)
+                typer.echo("Nothing was changed.", err=True)
+            raise typer.Exit(1)
+        message = detail.get("message") if isinstance(detail, dict) else (detail or resp.text)
+        typer.echo(f"Error ({resp.status_code}): {message}", err=True)
+        raise typer.Exit(1)
+    result = resp.json()
+    if as_json:
+        typer.echo(json.dumps(result, indent=2))
+        return
+    if result.get("dry_run"):
+        typer.echo(
+            f"{result['source']} (dry run, nothing written): would add {result['would_add']}, "
+            f"remove {result['would_remove']}, keep {result['would_keep']}"
+        )
+        for guard in result["guards"]:
+            typer.echo(f"  would be refused by {guard['code']}: {guard['message']}")
+        return
+    typer.echo(
+        f"{result['source']}: {result['row_count']} people stored, {result['added_count']} added, "
+        f"{result['removed_count']} removed, {result['kept_count']} kept (version {result['version']})"
+    )

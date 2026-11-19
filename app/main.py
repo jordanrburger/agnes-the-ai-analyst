@@ -825,6 +825,8 @@ from app.api.admin_data_app_files_secrets import router as admin_data_app_files_
 from app.api.admin_data_apps import router as admin_data_apps_router
 from app.api.admin_datasource_secrets import router as admin_datasource_secrets_router
 from app.api.admin_directory import router as admin_directory_router
+from app.api.admin_directory_imports import job_router as directory_import_job_router
+from app.api.admin_directory_imports import router as admin_directory_imports_router
 from app.api.admin_directory_sync import router as admin_directory_sync_router
 from app.api.admin_people import router as admin_people_router
 from app.api.admin_doctor import router as admin_doctor_router
@@ -1196,7 +1198,7 @@ from app.auth.rate_limit import (
     limiter as _auth_rate_limiter,
 )
 from app.auth.router import router as auth_router
-from app.instance_config import get_new_version_notice_enabled, get_slack_transport
+from app.instance_config import get_slack_transport
 from app.marketplace_server.git_router import router as marketplace_git_router
 from app.marketplace_server.router import router as marketplace_server_router
 from app.web.server_routes import router as web_router
@@ -3500,8 +3502,7 @@ def create_app() -> FastAPI:
             response.headers["X-Agnes-Latest-Version"] = APP_VERSION
             response.headers["X-Agnes-Min-Version"] = MIN_COMPAT_CLI_VERSION
             response.headers["X-Agnes-Accepts"] = server_capabilities()
-            if get_new_version_notice_enabled():
-                response.headers["X-Agnes-New-Version-Notice"] = "on"
+            response.headers["X-Agnes-New-Version-Notice"] = "on"
         # Server-rendered HTML must not be heuristically cached by the browser.
         # The setup hero (/home, /setup, /install) bakes render-time values
         # into the markup — RBAC-filtered plugin grants, the live connector
@@ -4256,6 +4257,8 @@ def create_app() -> FastAPI:
     app.include_router(admin_sso_router)
     app.include_router(admin_group_sources_router)
     app.include_router(admin_directory_router)
+    app.include_router(admin_directory_imports_router)
+    app.include_router(directory_import_job_router)
     app.include_router(admin_directory_sync_router)
     app.include_router(admin_people_router)
     app.include_router(directory_router)
