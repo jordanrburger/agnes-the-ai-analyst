@@ -1,0 +1,329 @@
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, Field, StringConstraints, field_validator
+
+
+PersonStatus = Literal["active", "deactivated", "not_reported"]
+STATUS_DESCRIPTION = "`active`; `deactivated` (the person has an account and it is deactivated: shown as No longer active, with no Responsibilities or Capabilities); `not_reported` (their directory sync provider stopped reporting them and no import or admin edit supplies them: Not reported by ‹provider› since ‹date›). Nobody is hidden or deleted for either."
+NOT_REPORTED_BY_DESCRIPTION = "With `status: not_reported`, the display name of the identity provider that stopped reporting them (Okta, Microsoft Entra ID or Google Workspace)."
+NOT_REPORTED_SINCE_DESCRIPTION = "With `status: not_reported`, when the provider stopped reporting them."
+
+
+class PersonRefOut(BaseModel):
+    email: str
+    user_id: str | None = None
+    name: str | None = None
+
+
+class AgentRefOut(BaseModel):
+    id: str
+    name: str
+
+
+class EscalationStepOut(BaseModel):
+    role: Literal["owner", "backup", "manager"]
+    person: PersonRefOut
+
+
+class Responsibility(BaseModel):
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+    note: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] | None = None
+    cadence: Annotated[str, StringConstraints(strip_whitespace=True, max_length=40)] | None = None
+
+    @field_validator("note", "cadence")
+    @classmethod
+    def _empty_is_none(cls, value: str | None) -> str | None:
+        return value or None
+
+
+class AlsoOwnsItem(BaseModel):
+    kind: Literal["metric", "decision_domain", "curated_domain"]
+    id: str
+    name: str
+    href: str | None = None
+
+
+class AgentAccountability(BaseModel):
+    owner: PersonRefOut
+    backup: PersonRefOut | None = None
+    parent: AgentRefOut | None = None
+    unit_path: list[str] | None = None
+    unit_source: Literal["agent", "parent", "owner", "agent_led"] | None = None
+    escalation: list[EscalationStepOut] = Field(default_factory=list)
+    children: list[AgentRefOut] = Field(default_factory=list)
+    trust: str | None = None
+    leads_unit: AgentLedUnitRef | None = Field(default=None, description="The Agent-led Unit this agent leads.")
+
+
+class PeopleAgentFacts(BaseModel):
+    description: str | None = None
+    role: str | None = None
+    status: Literal["draft", "ready"]
+    trust: str | None = None
+    needs: Literal["you", "owner"] | None = None
+
+
+class PeopleSearchRow(BaseModel):
+    kind: Literal["person", "agent"]
+    key: str = Field(description="A person's normalized email, or an agent's id.")
+    name: str | None = None
+    email: str | None = None
+    user_id: str | None = None
+    in_directory: bool
+    status: PersonStatus | None = Field(default=None, description=STATUS_DESCRIPTION + " Null on an agent row.")
+    not_reported_by: str | None = Field(default=None, description=NOT_REPORTED_BY_DESCRIPTION)
+    not_reported_since: datetime | None = Field(default=None, description=NOT_REPORTED_SINCE_DESCRIPTION)
+    title: str | None = None
+    unit: str | None = None
+    unit_path: list[str] | None = None
+    manager: PersonRefOut | None = None
+    accountable: PersonRefOut | None = None
+    under: AgentRefOut | None = None
+    responsibilities: list[Responsibility] = Field(default_factory=list)
+    matched_responsibility: int | None = Field(
+        default=None, description="The index of the Responsibility the query matched, when one did."
+    )
+    agent_count: int = 0
+    agent: PeopleAgentFacts | None = None
+    capabilities: list[CapabilityOut] = Field(
+        default_factory=list,
+        description="Their confirmed, declared and stale Capabilities you may see, confirmed first, at most five.",
+    )
+    matched_capability: int | None = Field(
+        default=None, description="The index into capabilities of the one the query matched, when one did."
+    )
+
+
+class PeopleViewCounts(BaseModel):
+    everyone: int
+    my_unit: int | None = None
+    leads: int
+    agents: int
+
+
+class PeopleSearchResponse(BaseModel):
+    data: list[PeopleSearchRow]
+    has_more: bool
+    next_cursor: str | None = None
+    total: int
+    directory_empty: bool = Field(description="No directory source has been imported yet.")
+    view_unavailable: Literal["not_in_directory"] | None = None
+    view_counts: PeopleViewCounts | None = Field(
+        default=None,
+        description="How many match the search in each view: people for `everyone`, `my_unit` (null when the directory does not know you) and `leads`, agents you may run or own for `agents`.",
+    )
+
+
+class UnitNode(BaseModel):
+    name: str
+    unit_path: list[str]
+    member_count: int = Field(description="Everyone in this unit or below it.")
+    agent_count: int = Field(
+        description="Ready agents you may run whose unit is this one or one below it; an admin with admin rights active counts all."
+    )
+    children: list[UnitNode] = Field(default_factory=list)
+    kind: Literal["people", "agent_led"] = Field(
+        default="people", description="An Agent-led Unit's members are the agents under its lead agent."
+    )
+    unit_id: str | None = Field(default=None, description="The Agent-led Unit's id; null for a people unit.")
+    lead: AgentRefOut | None = Field(
+        default=None,
+        description="An Agent-led Unit's lead agent; null on a unit of people, which has no lead, and on an Agent-led Unit whose lead is an agent you may not see.",
+    )
+    accountable: PersonRefOut | None = Field(
+        default=None,
+        description="The person who answers for an Agent-led Unit: its lead agent's owner; null on a unit of people.",
+    )
+
+
+class UnitTree(BaseModel):
+    units: list[UnitNode]
+
+
+class ReportingLinesAgent(BaseModel):
+    status: Literal["draft", "ready"]
+    needs: Literal["you", "owner"] | None = None
+    accountable: PersonRefOut | None = Field(default=None, description="The person who answers for the agent.")
+    leads_unit: AgentLedUnitRef | None = Field(default=None, description="The Agent-led Unit this agent leads.")
+
+
+class ReportingLinesNode(BaseModel):
+    id: str = Field(
+        description="`person:<email>` or `agent:<id>`; stable across calls, and accepted as `root` or `focus`."
+    )
+    kind: Literal["person", "agent"]
+    name: str | None = Field(
+        default=None,
+        description="The person's name: their account's, else the directory's; null when neither has one, so show the email. An agent's name.",
+    )
+    email: str | None = None
+    user_id: str | None = None
+    status: PersonStatus | None = Field(default=None, description=STATUS_DESCRIPTION + " Null on an agent node.")
+    not_reported_by: str | None = Field(default=None, description=NOT_REPORTED_BY_DESCRIPTION)
+    not_reported_since: datetime | None = Field(default=None, description=NOT_REPORTED_SINCE_DESCRIPTION)
+    title: str | None = Field(default=None, description="A person's title; an agent's role.")
+    unit: str | None = None
+    unit_path: list[str] | None = None
+    parent_id: str | None = Field(
+        default=None, description="Whom this node reports to (a person) or sits under (an agent); null at the top."
+    )
+    root_reason: Literal["no_manager", "manager_not_listed", "manager_cycle", "accountable_not_listed"] | None = Field(
+        default=None,
+        description="Why a node is at the top: no manager, a manager the directory does not list, a manager loop (a person who is their own manager included), or an agent whose accountable person is not in the directory. Null below the top.",
+    )
+    level: int = Field(description="How far below the top of the company it sits; 0 at the top.")
+    children_count: int = Field(description="Its direct reports, and agents under it when agents are included.")
+    descendants_count: int = Field(description="Everyone below it, at any depth.")
+    children_included: bool = Field(description="Whether all of its direct reports are in this answer.")
+    reports_count: int | None = Field(
+        default=None,
+        description="On a person node, how many people report to them directly; agents are not reports. Null on an agent node.",
+    )
+    agent_count: int | None = Field(
+        default=None,
+        description="On a person node with `include_agents=true`, how many ready agents they are accountable for that you may see, at any depth and under any agent, counted like the agents on their card (all of their own agents on your own node). Null without `include_agents` and on an agent node.",
+    )
+    agent: ReportingLinesAgent | None = None
+
+
+class ReportingLines(BaseModel):
+    nodes: list[ReportingLinesNode] = Field(
+        description="The nodes of this answer, each after its parent, siblings in name order."
+    )
+    root_ids: list[str] = Field(
+        description="The topmost nodes of this answer: from the top, a page of the top of the company, largest branch first, then by name, plus the top of the `focus` chain."
+    )
+    roots_total: int = Field(
+        description="How many nodes sit at the top of the whole tree; page through them with `roots_offset`."
+    )
+    focus_id: str | None = None
+    total: int = Field(description="Everyone in the whole tree, agents included when asked for.")
+    outside_directory_count: int = Field(
+        description="People you may see who have an account but no row in the directory; they are not in the tree."
+    )
+    directory_empty: bool = Field(description="The directory has no rows, so the tree has no nodes.")
+    viewer_outside_directory: bool = Field(
+        default=False,
+        description="You are not in the tree; a `focus` on yourself is then dropped and the answer starts at the top.",
+    )
+
+
+class PersonAgent(BaseModel):
+    id: str
+    name: str
+    description: str | None = None
+    role: str | None = None
+    status: Literal["draft", "ready"]
+    trust: str | None = None
+    under: str | None = Field(default=None, description="The id of the agent this one sits under.")
+    unit_path: list[str] | None = None
+    shared_group_count: int = 0
+    mine: bool = False
+    needs: Literal["you", "owner"] | None = None
+
+
+class JobDescriptionIn(BaseModel):
+    text: str = Field(default="", max_length=20000, description="Markdown.")
+    responsibilities: list[Responsibility] = Field(default_factory=list, max_length=20)
+    help_counts_hidden: bool = False
+
+
+class JobDescriptionOut(BaseModel):
+    user_id: str
+    text: str = ""
+    responsibilities: list[Responsibility] = Field(default_factory=list)
+    help_counts_hidden: bool = False
+    updated_at: datetime | None = None
+
+
+class AgentLedUnitRef(BaseModel):
+    id: str
+    name: str
+    unit_path: list[str] = Field(description="The units from the top of the company down to this one.")
+    agent_count: int = Field(description="Ready agents under the lead agent, at any depth.")
+
+
+CapabilityState = Literal["proposed", "declared", "confirmed", "stale", "retired", "dismissed"]
+
+
+class CapabilityTopic(BaseModel):
+    id: str
+    name: str | None = None
+
+
+class CapabilityHolder(BaseModel):
+    kind: Literal["person", "agent"]
+    person: PersonRefOut | None = None
+    agent: AgentRefOut | None = None
+    accountable: PersonRefOut = Field(description="The person themself, or the agent's owner.")
+
+
+class CapabilityOut(BaseModel):
+    id: str
+    name: str = Field(min_length=1, max_length=80)
+    description: str | None = Field(default=None, max_length=500)
+    state: CapabilityState
+    holder: CapabilityHolder
+    topic: CapabilityTopic | None = Field(
+        default=None, description="The Conversation Topic it was proposed from; only its holder sees it."
+    )
+    confirmations: int = Field(
+        default=0, description="Distinct people who confirmed work behind it in the last 180 days."
+    )
+    kinds: list[str] = Field(
+        default_factory=list, description="The evidence kinds behind the confirmations; only its holder sees them."
+    )
+    last_evidence_at: datetime | None = None
+    holder_agreed_at: datetime | None = Field(
+        default=None,
+        description="When the holder declared or accepted it. This is the holder's own word, not a confirmation; `confirmations` counts the people who received the work.",
+    )
+    mine: bool = Field(default=False, description="You hold it, or you own the agent that does.")
+
+
+class CapabilityIn(BaseModel):
+    name: str
+    description: str | None = None
+    topic_id: str | None = None
+    agent_id: str | None = Field(default=None, description="Declare it for one of your agents instead of yourself.")
+
+
+class CapabilityUpdate(BaseModel):
+    name: str | None = None
+    description: str | None = None
+    topic_id: str | None = None
+    accept: bool = Field(default=False, description="Accept a proposed Capability as your own.")
+
+
+class CapabilityList(BaseModel):
+    data: list[CapabilityOut]
+    has_more: bool
+    next_cursor: str | None = None
+    total: int
+
+
+class CapabilityEvidenceAsk(BaseModel):
+    evidence_key: str
+    kind: str
+    holder: CapabilityHolder
+    occurred_at: datetime
+    summary: str = Field(description="What happened, built from the kind and the holder, never from its content.")
+    href: str | None = Field(default=None, description="The work itself, when you may open it.")
+    state: Literal["open", "confirmed", "declined"]
+    choices: list[CapabilityOut] = Field(
+        default_factory=list, description="The holder's declared, confirmed and stale Capabilities."
+    )
+    suggested_capability_id: str | None = None
+
+
+class CapabilityEvidenceDecision(BaseModel):
+    capability_id: str | None = None
+
+
+UnitNode.model_rebuild()
+AgentAccountability.model_rebuild()
+PeopleSearchRow.model_rebuild()
+ReportingLinesAgent.model_rebuild()

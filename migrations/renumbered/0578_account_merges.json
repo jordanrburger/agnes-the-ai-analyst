@@ -15,7 +15,8 @@
     "0590_agent_contact_backup_only",
     "0591_users_lower_email_index",
     "0592_capability_evidence_asks",
-    "0593_directory_names"
+    "0593_directory_names",
+    "0594_certified_query_inputs"
   ],
-  "stamp": "0594_account_merges"
+  "stamp": "0595_account_merges"
 }

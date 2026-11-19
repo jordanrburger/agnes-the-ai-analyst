@@ -600,3 +600,44 @@ def test_own_setup_keeps_the_check_line_and_a_routine_delete_follows_the_level(s
     deleting = _chat(world, _live_turn(world), "delete", "/api/v1/own-schedules/Morning")
     assert deleting.status_code == 202 and deleting.json()["status"] == "pending"
     assert [row["name"] for row in agent_schedules_repo().list_for_agent(world.agent_id)] == ["Morning"]
+
+
+@pytest.mark.parametrize("follow_level", [True, False])
+def test_a_schedule_the_agent_does_not_change_keeps_its_own_time_zone(settings_world, follow_level):
+    from datetime import UTC, datetime
+
+    from src.agent_tasks.when import schedule_to_utc, zone_of
+    from src.repositories import agent_schedules_repo
+
+    world = settings_world
+    _at_level(world, "everything")
+    world.flags["settings_follow_approval_level"] = follow_level
+    repo = agent_schedules_repo()
+    repo.create(id="s-night", agent_id=world.agent_id, name="Nightly", schedule="daily 03:00", prompt="Sweep.")
+    repo.create(
+        id="s-stand",
+        agent_id=world.agent_id,
+        name="Standup",
+        schedule="daily 09:00",
+        prompt="Standup.",
+        timezone="America/New_York",
+    )
+    held = {row["name"]: (row["schedule"], row["timezone"]) for row in repo.list_for_agent(world.agent_id)}
+    patch = {
+        "timezone": "Europe/Prague",
+        "schedules": [
+            {"name": "Nightly", "schedule_local": "daily 03:00", "prompt": "Sweep."},
+            {"name": "Standup", "schedule_local": "daily 09:00", "prompt": "Standup, shorter."},
+            {"name": "Morning", "schedule_local": "daily 08:00", "prompt": "Brief me."},
+        ],
+    }
+    change = _chat(world, _live_turn(world), "post", PATH, json={"patch": patch}).json()
+    if change["status"] == "pending":
+        change = world.client.post(f"{PATH}/{change['id']}/confirm", headers=_auth(world.owner)).json()
+    assert change["status"] == "applied", change
+    stored = {row["name"]: (row["schedule"], row["timezone"]) for row in repo.list_for_agent(world.agent_id)}
+    morning = schedule_to_utc("daily 08:00", zone_of("Europe/Prague"), datetime.now(UTC))
+    assert stored == {**held, "Morning": (morning, None)}
+    undone = world.client.post(f"{PATH}/{change['id']}/undo", headers=_auth(world.owner))
+    assert undone.status_code == 200, undone.text
+    assert {row["name"]: (row["schedule"], row["timezone"]) for row in repo.list_for_agent(world.agent_id)} == held

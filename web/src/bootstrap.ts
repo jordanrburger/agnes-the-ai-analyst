@@ -113,6 +113,7 @@ export const PageErrorSchema = z.object({
       z.object({ kind: z.literal('view_as_self') }),
       z.object({ kind: z.literal('view_as'), target_email: z.string() }),
       z.object({ kind: z.literal('admin_elevation_paused') }),
+      z.object({ kind: z.literal('artifact_unavailable'), share: z.string() }),
     ])
     .nullable(),
   request_id: z.string().nullable(),

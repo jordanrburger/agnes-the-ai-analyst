@@ -1,0 +1,120 @@
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from cli.commands.directory import directory_app
+from tests._cli import CliRunner
+
+
+class Reply:
+    def __init__(self, status: int, body: dict):
+        self.status_code = status
+        self._body = body
+        self.text = json.dumps(body)
+
+    def json(self):
+        return self._body
+
+
+def _run(monkeypatch, name: str, reply: Reply, args: list[str]):
+    monkeypatch.setattr(f"cli.commands.directory.{name}", lambda *a, **k: reply)
+    return CliRunner().invoke(directory_app, args)
+
+
+_CARD = {"email": "ann@example.com", "name": "Ann", "in_directory": True, "unit_path": ["Eng"]}
+_UNIT = {
+    "unit": "Eng",
+    "unit_path": ["Eng"],
+    "sub_units": [],
+    "member_count": 1,
+    "direct_member_count": 0,
+    "direct_members": [],
+}
+_ROWS = {"data": [], "has_more": False, "total": 0}
+
+
+@pytest.mark.parametrize(
+    ("name", "body", "args"),
+    [
+        ("api_get", _CARD, ["person"]),
+        ("api_get", _UNIT, ["unit", "Eng"]),
+        ("api_get", {"units": []}, ["units"]),
+        ("api_get", _ROWS, ["search"]),
+        ("api_get", _ROWS, ["capabilities"]),
+    ],
+)
+def test_reads_end_with_the_server_label(monkeypatch, name, body, args):
+    result = _run(monkeypatch, name, Reply(200, body), args)
+    assert result.exit_code == 0, result.output
+    assert result.output.rstrip().endswith("source: server")
+
+
+def test_json_output_has_no_label(monkeypatch):
+    result = _run(monkeypatch, "api_get", Reply(200, _UNIT), ["unit", "Eng", "--json"])
+    assert "source: server" not in result.output
+
+
+def test_a_refusal_prints_the_servers_message(monkeypatch):
+    error = {
+        "error": "correction_name_from_account",
+        "message": "The name of ann@example.com comes from their account.",
+    }
+    result = _run(
+        monkeypatch,
+        "api_post",
+        Reply(409, {"detail": error}),
+        ["correction", "ann@example.com", "--field", "name", "--proposed", "Ann"],
+    )
+    assert result.exit_code == 1
+    assert error["message"] in result.output
+    assert error["error"] in result.output
+    assert "Error (4" not in result.output
+
+
+def test_a_read_refusal_prints_the_servers_message(monkeypatch):
+    detail = {
+        "error": "directory_unit_ambiguous",
+        "message": "Several units have that name: A / X; B / X.",
+        "paths": [],
+    }
+    result = _run(monkeypatch, "api_get", Reply(409, {"detail": detail}), ["unit", "X"])
+    assert result.exit_code == 1
+    assert detail["message"] in result.output
+
+
+def test_a_person_who_is_not_active_carries_a_label_in_every_view_and_json_keeps_the_field(monkeypatch):
+    gone = {**_CARD, "status": "deactivated"}
+    quiet = {
+        **_CARD,
+        "email": "bob@example.com",
+        "name": "Bob",
+        "status": "not_reported",
+        "not_reported_by": "Okta",
+        "not_reported_since": "2026-11-02T08:00:00Z",
+    }
+    card = _run(monkeypatch, "api_get", Reply(200, gone), ["person"])
+    assert "No longer active" in card.output
+    rows = {"data": [gone, quiet], "has_more": False, "total": 2}
+    found = _run(monkeypatch, "api_get", Reply(200, rows), ["search"])
+    assert "Okta" in found.output
+    assert "2026-11-02" in found.output
+    unit = {**_UNIT, "direct_member_count": 1, "direct_members": [quiet]}
+    assert (
+        "Not reported by Okta since 2026-11-02"
+        in _run(monkeypatch, "api_get", Reply(200, unit), ["unit", "Eng"]).output
+    )
+    node = {"id": "person:ann@example.com", "kind": "person", **gone, "level": 0}
+    lines = {"nodes": [node], "total": 1, "roots_total": 1, "focus_id": None}
+    assert "No longer active" in _run(monkeypatch, "api_get", Reply(200, lines), ["reporting-lines"]).output
+    raw = json.loads(_run(monkeypatch, "api_get", Reply(200, quiet), ["person", "--json"]).output)
+    assert raw["status"] == "not_reported" and raw["not_reported_by"] == "Okta"
+
+
+def test_a_unit_answered_without_the_people_section_lists_its_members(monkeypatch):
+    unit = {"unit": "Eng", "unit_path": ["Eng"], "sub_units": [], "member_count": 1, "members": [_CARD]}
+    result = _run(monkeypatch, "api_get", Reply(200, unit), ["unit", "Eng"])
+    assert result.exit_code == 0, result.output
+    assert "1 directly in it" in result.output
+    assert "Ann" in result.output
