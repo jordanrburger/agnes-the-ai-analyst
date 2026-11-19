@@ -217,14 +217,20 @@ def _names_unknown_dialect(schema: Any) -> bool:
         return True
 
 
-def _verdict(arguments: dict[str, Any], schema: Any, ignored_paths: Collection[tuple[Any, ...]] = ()) -> Verdict:
-    from src.schema_evaluation import evaluate
+def _evaluated(arguments: dict[str, Any], schema: Any, ignored: list[list[Any]]) -> Verdict:
+    from src.schema_evaluation import evaluate, submit
 
+    if ignored:
+        return submit(evaluate, arguments, schema, ignored).result()
+    return submit(evaluate, arguments, schema).result()
+
+
+def _verdict(arguments: dict[str, Any], schema: Any, ignored_paths: Collection[tuple[Any, ...]] = ()) -> Verdict:
     ignored = sorted(list(path) for path in ignored_paths)
     try:
         pair = json.dumps([schema, arguments, ignored], sort_keys=True, separators=(",", ":"))
     except (TypeError, ValueError, RecursionError):
-        return evaluate(arguments, schema, ignored_paths=ignored) if ignored else evaluate(arguments, schema)
+        return _evaluated(arguments, schema, ignored)
     key = hashlib.sha256(pair.encode("utf-8")).hexdigest()
     with _verdicts_lock:
         key_lock = _verdicts_in_flight.setdefault(key, threading.Lock())
@@ -233,7 +239,7 @@ def _verdict(arguments: dict[str, Any], schema: Any, ignored_paths: Collection[t
             with _verdicts_lock:
                 verdict = _verdicts.get(key)
             if verdict is None:
-                verdict = evaluate(arguments, schema, ignored_paths=ignored) if ignored else evaluate(arguments, schema)
+                verdict = _evaluated(arguments, schema, ignored)
                 with _verdicts_lock:
                     _verdicts[key] = verdict
             return verdict

@@ -8,4 +8,7 @@
   schemas Agnes did not write. A schema that cannot be checked within that
   bound refuses the fetch with `fetch_tool_schema_unevaluable`; when the
   checker itself cannot run, the fetch is refused with
-  `fetch_schema_check_unavailable` (`503` at publish, so try again).
+  `fetch_schema_check_unavailable` (`503` at publish, so try again). These
+  checks share the evaluator's pool with the other schema checks, so many
+  different schemas at once wait their turn rather than each starting a
+  child, and a full pool refuses the same way.

@@ -1945,7 +1945,11 @@ always the object form of `queries.json` (`{"schema": 1, "fetches": [...],
   input schema. The upstream wrote that schema, so it is evaluated in a
   child process held to a CPU and memory bound (`src/schema_evaluation.py`),
   never in the API process; a verdict is remembered for ten minutes per
-  schema and arguments. Each run re-admits each fetch before its pages; each serve
+  schema and arguments. A check that is not remembered waits its turn on the
+  evaluator's shared pool (two at a time, sixteen running or waiting across
+  every caller), so many different schemas never start a child each; when
+  the pool is full the fetch is refused with `fetch_schema_check_unavailable`,
+  which is not remembered. Each run re-admits each fetch before its pages; each serve
   re-checks the switch, the allowlist, the tool and source rows, the
   reader's grants and their sign-in (see the revocation contract).
 - **SQL reads only the fetches.** A query over fetches may name only this
@@ -2158,7 +2162,7 @@ result expires: at most two refresh intervals.
 | `fetch_tool_mutating` | 422 | the tool is not recorded read-only |
 | `fetch_tool_schema_unavailable` | 422 | no usable stored input schema |
 | `fetch_tool_schema_unevaluable` | 422 | the input schema cannot be checked within its bound: it ran past its CPU or memory allowance, or refers outside itself |
-| `fetch_schema_check_unavailable` | 503 at publish | the schema evaluator could not run; try again |
+| `fetch_schema_check_unavailable` | 503 at publish | the schema evaluator could not run or is full; try again |
 | `fetch_arguments_invalid` | 422 | the resolved arguments do not match the input schema |
 | `invalid_queries` | 422 | a malformed fetch or query over fetches (findings name the entry) |
 
