@@ -1219,7 +1219,12 @@ started it, the deployment id, the deployed sha, the data identity and, for a
 bound app, the service account id. For an app bound to a service account, a
 `failed`, `timed_out` or `lost` last finished run of a job is a service problem
 (source `job:<slug>`, one problem per job) in every admin's inbox; the job's next
-good run, removing the job, unbinding the app or deleting it closes it. An
+good run, removing the job, unbinding the app or deleting it closes it. It is
+announced once, when the run ends. If that report fails, each `data-app-jobs-due`
+tick retries it for an hour: for a run no workflow started, of an app outside the
+trash that has not changed since the run ended (`data_apps.updated_at`), while
+the problem has no open notification and none announced since the run ended. So
+the retry announces only what the report at the run's end would have announced. An
 unbound app's jobs report nothing to admins. The service-account detail
 (`GET /api/admin/service-accounts/{id}`) lists the apps bound to the account
 with each job's last run. Egress goes through the data-apps egress proxy

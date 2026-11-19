@@ -422,6 +422,40 @@ def test_a_bound_app_job_runs_as_its_account_and_tells_admins_when_it_fails(env)
     ]
 
 
+def test_a_failure_whose_first_report_failed_is_announced_once_by_a_later_sweep(env, monkeypatch):
+    from app.services import service_problems
+
+    client, owner, admin, runner = env["client"], env["owner"], env["admin"], env["runner"]
+    _deploy(env, JOBS)
+    account = client.post("/api/admin/service-accounts", json={"name": "Sync HR", "slug": "sync-hr"}, headers=admin)
+    identity = {"data_identity": f"service_account:{account.json()['id']}"}
+    assert client.patch("/api/data-apps/sync", json=identity, headers=admin).status_code == 200
+    posts: list[dict] = []
+    monkeypatch.setattr("app.services.sync_notifier._alert_webhook_url", lambda: "https://hooks.example/outages")
+    monkeypatch.setattr("services.telegram_bot.sender.post_webhook", lambda url, body: posts.append(body))
+    real_report = service_problems.report_problems
+    failures = [RuntimeError("the inbox did not answer")]
+
+    def report_once_failing(*args, **kwargs):
+        if failures:
+            raise failures.pop()
+        return real_report(*args, **kwargs)
+
+    def job_alerts() -> list[tuple[str, str | None]]:
+        items = client.get("/api/notifications", headers=admin).json()["items"]
+        return [(i["title"], i["resolved_at"]) for i in items if i["kind"] == service_problems.KIND]
+
+    run = client.post("/api/data-apps/sync/jobs/sync/runs", headers=owner).json()
+    monkeypatch.setattr(service_problems, "report_problems", report_once_failing)
+    runner.exit(run["id"], 3, "ValueError: the source said 401\n")
+    _sweep()
+    assert (_run(env, run["id"])["status"], job_alerts(), posts) == ("failed", [], [])
+
+    for _ in range(2):
+        _sweep()
+        assert (job_alerts(), len(posts)) == ([("App Org sync jobs: Job sync failed", None)], 1)
+
+
 def test_a_job_token_reaches_only_its_app_and_the_job_rights_of_its_account(env):
     import jwt as pyjwt
 
