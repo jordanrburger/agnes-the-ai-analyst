@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import time
 from typing import Any
 
@@ -75,7 +76,7 @@ def _take_now(key: str, config: dict[str, int]) -> float | None:
             key,
             capacity=config["burst"],
             refill_s=float(config["refill_seconds"]),
-            ttl_s=config["idle_ttl_seconds"],
+            ttl_s=max(config["idle_ttl_seconds"], math.ceil(config["burst"] * config["refill_seconds"])),
         )
     except CoordinationUnavailable:
         logger.warning("artifact-link throttle: coordination backend unavailable, refusing the lookup")
