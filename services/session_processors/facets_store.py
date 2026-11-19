@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from services.session_pipeline.contract import TICK_DEADLINE, ProcessorResult
+from services.session_pipeline.contract import TICK_DEADLINE, ProcessorResult, SessionNotSettled
 from services.session_pipeline.runner import _DEFAULT_TIME_BUDGET_SECONDS, run_processor
 from services.session_processors.facets import FacetsProcessor, record_from_turns
 from src.repositories import (
@@ -153,6 +153,10 @@ def run_store_sessions(
             token = TICK_DEADLINE.set(deadline)
             try:
                 result, fingerprint, unchanged = _analyse_store(processor, session, store, fingerprint)
+            except SessionNotSettled:
+                attempts -= 1
+                stats["skipped"] += 1
+                continue
             except Exception as exc:
                 logger.exception("facets: store session %s failed, leaving it for the next tick", session["id"])
                 stats["errors"] += 1

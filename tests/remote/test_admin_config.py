@@ -375,6 +375,7 @@ SWEEP: dict[str, SweptFlag] = {
         surface_needs_on=("artifacts",),
     ),
     "artifact_mcp_live_data": SweptFlag(("features", "artifact_mcp_live_data")),
+    "certified_query_mcp_inputs": SweptFlag(("features", "certified_query_mcp_inputs")),
     "artifact_reader_parameters": SweptFlag(("features", "artifact_reader_parameters")),
     "artifact_static_previews": SweptFlag(("features", "artifact_static_previews")),
     "artifact_viewer": SweptFlag(("features", "artifact_viewer")),
@@ -690,6 +691,7 @@ SWEEP: dict[str, SweptFlag] = {
             ),
         ),
     ),
+    "session_sensitivity": SweptFlag(("session_analysis", "sensitivity", "enabled")),
     "session_analysis_snapshots": SweptFlag(
         ("session_analysis", "snapshots", "enabled"),
         (

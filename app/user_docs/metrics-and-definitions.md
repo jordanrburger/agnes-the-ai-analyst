@@ -70,7 +70,7 @@ A **certified query** is a ready-made, parameterised SELECT that answers one bus
 A certified query shows one of three states:
 
 - **certified**: the newest certification was made for the query as it is today, run as its current owner.
-- **stale**: it was certified, but the SQL, the parameters or the owner has changed since. Treat its results as unverified until the owner certifies it again.
+- **stale**: it was certified, but the SQL, the parameters, the inputs or the owner has changed since. Treat its results as unverified until the owner certifies it again.
 - **uncertified**: nobody has certified it.
 
 A query that an artifact uses is also re-run every day as its owner and compared with the expected result. `agnes certified-query show <slug>` prints the outcome as the daily check: `healthy`, `missing` (not checked yet) or `lapsed` (the result no longer matches, the run failed, the last check is older than 26 hours, or the certification was revoked or went stale). The owner gets a notification when the check starts failing and when it passes again. An admin can run the check right away with `agnes certified-query check <slug>`. The query's page in the web app shows the outcome and time of the last check and the **Next scheduled sweep**; for a query that no artifact uses it says the query is not checked automatically. The sweep runs once a day at the time an admin sets as `certified_queries.check_time` in [Instance settings](/admin/server-config) (HH:MM, UTC, default 02:30). Moving the time later can leave a check overdue, and so the query lapsed, until the sweep next runs.
@@ -80,6 +80,22 @@ You only see queries whose every table you can read. List them with `agnes certi
 A certified query's title must contain at least one visible character. Leading and trailing whitespace is removed when you create or edit the title.
 
 Placeholders are written `$name` and are declared with a type (`string`, `int`, `float`, `bool` or `date`) and optional allowed values or a range. A placeholder can stand only for a value: in a comparison, an IN list, a BETWEEN bound or a function argument, never for a table, column or sort order. Certifying runs the query as its owner, never as the admin who certifies, so the reference result is what the owner is allowed to see. The check compares column names and order, treats NULL as equal only to NULL, compares numeric columns as exact decimals within an optional tolerance, and compares rows in order only when the query ends in an ORDER BY. A tolerance on a result of several rows therefore needs an ORDER BY. A certification vouches for the query's result on the reference run, not for the quality of the underlying data.
+
+#### Inputs from MCP tools
+
+When an admin has turned on `certified_query_mcp_inputs`, a certified query can also read data from a connected MCP source, such as monthly customer counts from a CRM tool. You declare each tool call as an **input** next to the SQL: the source, the tool, its arguments and the typed columns its rows become, written the same way as a fetch in an Artifact's live data. The SQL then reads the input by its name, like a table, and can join it with registered tables:
+
+```json
+[{"name": "crm_mrr", "source": "Keboola_CRM", "tool": "crm_get_mrr",
+  "arguments": {"view": "series", "date_from": "$date_from", "date_to": "$date_to"},
+  "rows_path": "series.total",
+  "columns": [{"name": "month", "path": "month", "type": "VARCHAR"},
+              {"name": "new_accounts", "path": "movements.net_new.accounts", "type": "BIGINT"}]}]
+```
+
+An argument that is exactly `"$name"` takes the value of that declared parameter; a parameter used only there still counts as used. Save the list in a file and pass it with `agnes certified-query create --inputs-file inputs.json` or `agnes certified-query update <slug> --inputs-file inputs.json` (an empty list `[]` removes the inputs). `agnes certified-query show` prints them, and agents see them in `certified_query_get`.
+
+An input is accepted only for a read-only tool of a source where each person signs in with their own account, and only when you yourself may call that tool and have signed in to the source; the arguments must match what the tool accepts. An input may not have the name of a registered table. Inputs are part of the query's definition, so changing them makes a certification stale. Queries with inputs cannot be certified yet.
 
 #### In the web app
 

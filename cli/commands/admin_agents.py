@@ -45,7 +45,8 @@ def transfer(
     Maps to `POST /api/admin/agents/{agent_id}/transfer-ownership`. The agent
     keeps its setup, schedules and shares, and its memories and run history
     move with it; its webhooks and live agent tokens are removed and the new
-    owner is told in their Inbox.
+    owner is told in their Inbox. The agents that sat under it stay with
+    their owner and are detached from it.
     """
     new_owner = _resolve_user_id(to)
     resp = api_post(
@@ -63,3 +64,6 @@ def transfer(
     )
     if body.get("revoked_tokens"):
         typer.echo(f"Revoked {body['revoked_tokens']} agent token(s) the previous owner made.")
+    detached = len(body.get("detached_agents") or [])
+    if detached:
+        typer.echo(f"Detached {detached} agents that sat under it")

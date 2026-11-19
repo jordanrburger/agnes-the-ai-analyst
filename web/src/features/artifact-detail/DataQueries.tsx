@@ -42,7 +42,10 @@ function DataFetches({ fetches }: { fetches: DataFetch[] }) {
         ),
         detail: (
           <ul className="tw:m-0 tw:pl-4 tw:text-xs">
-            <li>Rows from {item.rows_path}</li>
+            <li>
+              Rows from {item.rows_path}
+              {item.key_column ? `, one per key into ${item.key_column}` : ''}
+            </li>
             {item.columns.map((column) => (
               <li key={String(column.name)}>{columnText(column)}</li>
             ))}
