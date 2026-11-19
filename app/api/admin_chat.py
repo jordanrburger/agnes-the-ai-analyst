@@ -159,6 +159,7 @@ class ChatReadinessResponse(BaseModel):
     provider: str
     llm_provider: str
     follows_main: bool = False
+    gateway_provider: str | None = None
     runs_without_claude: bool = False
     secrets: dict[str, ChatSecretState]
     missing: list[str]

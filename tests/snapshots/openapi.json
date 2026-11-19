@@ -36330,6 +36330,17 @@
             "title": "Follows Main",
             "type": "boolean"
           },
+          "gateway_provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gateway Provider"
+          },
           "llm_provider": {
             "title": "Llm Provider",
             "type": "string"

@@ -1215,8 +1215,8 @@ chat:
   `anthropic_base_url` (`chat_llm_gateway_provider_invalid`), including a save
   that removes or renames the provider while chat points at it. The gateway's
   identity for the new-subprocessor check is the host of `anthropic_base_url`.
-  `chat.llm.provider` is read at boot, so moving chat to the gateway applies
-  after a restart; `chat.llm.gateway.provider` is read on every call.
+  `chat.llm.provider` and `chat.llm.gateway.provider` are read on every call,
+  so moving chat to the gateway applies from chat's next call.
 - **What is refused.** On save: `chat.llm.provider: gateway` while the switch
   is off (`chat_llm_gateway_disabled`), a key in `chat.llm.gateway`
   (`chat_llm_gateway_key_in_config`), any other key or a malformed address

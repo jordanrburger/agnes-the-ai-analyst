@@ -893,8 +893,8 @@ instead (**Other compatible service**) and turn on **Also speaks the Anthropic
 format** with its Anthropic address, the part before `/v1/messages`. Its card
 then offers **Send chat's Claude calls here**, which sets chat to the gateway
 and uses that provider's own key, so there is no second address or key to keep.
-The action needs **Chat through your LLM gateway** on; chat moves after
-{{ brand }} restarts. While chat uses the provider, you can't remove it or
+The action needs **Chat through your LLM gateway** on; chat moves from its
+next message. While chat uses the provider, you can't remove it or
 clear its Anthropic address until you send chat's Claude calls elsewhere.
 
 Each chat's agent works in its own chat sandbox. A sandbox the chat is not

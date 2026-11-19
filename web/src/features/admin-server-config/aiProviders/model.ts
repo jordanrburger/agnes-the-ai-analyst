@@ -361,7 +361,7 @@ export function usedByChat(row: ProviderRow): boolean {
 export function chatGatewayText(name: string, rows: ProviderRow[] | null): string {
   const current = rows?.find((r) => r.role === 'chat')
   if (current?.kind === 'gateway')
-    return `Chat’s Claude calls will go to ${name} in the Anthropic format, with ${name}’s own key. The gateway address and key you set for chat are no longer used. This applies right away.`
+    return `Chat’s Claude calls will go to ${name} in the Anthropic format, with ${name}’s own key. The gateway address and key you set for chat are no longer used. This applies from chat’s next message.`
   const left = current ? ` Chat stops using ${current.kind_label}.` : ''
-  return `Chat’s Claude calls will go to ${name} in the Anthropic format, with ${name}’s own key. Agnes’s own AI calls and the other providers stay as they are.${left} This applies after Agnes restarts.`
+  return `Chat’s Claude calls will go to ${name} in the Anthropic format, with ${name}’s own key. Agnes’s own AI calls and the other providers stay as they are.${left} This applies from chat’s next message.`
 }
