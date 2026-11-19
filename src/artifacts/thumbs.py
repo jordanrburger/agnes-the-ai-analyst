@@ -102,6 +102,23 @@ def encode(data: bytes, widths: Iterable[int]) -> tuple[dict[int, bytes], str]:
     return copies, placeholder
 
 
+_DIGEST_FIELDS = {"author": "cover_sha256", "extracted": "head_cover_sha256"}
+
+
+def source_digest(row: Mapping[str, Any]) -> str | None:
+    field = _DIGEST_FIELDS.get(covers.cover_source_of(row))
+    value = row.get(field) if field else None
+    return str(value) if value else None
+
+
+def index_cover_row(artifact: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        **artifact,
+        "head_cover_key": artifact.get("index_head_cover_key"),
+        "head_cover_sha256": artifact.get("index_head_cover_sha256"),
+    }
+
+
 def _identity(svc: Any, artifact_id: str) -> tuple[str, str, Any] | None:
     artifact = svc.repo.get(artifact_id)
     if artifact is None or artifact.get("import_state"):
@@ -136,9 +153,11 @@ def _refresh(artifact_id: str) -> None:
     if source not in STORED_SOURCES:
         repo.replace(artifact_id, [], still_current)
         return
+    digest = source_digest(row)
+    if digest is None:
+        raise ValueError(f"the {source} cover of {artifact_id} has no digest")
     data, _content_type = svc.cover_bytes(row)
-    expected = {"author": row.get("cover_sha256"), "extracted": row.get("head_cover_sha256")}.get(source)
-    if expected and hashlib.sha256(data).hexdigest() != expected:
+    if hashlib.sha256(data).hexdigest() != digest:
         raise ValueError(f"the stored {source} cover of {artifact_id} could not be read")
     copies, placeholder = encode(data, sizes())
     rows = [
@@ -147,6 +166,7 @@ def _refresh(artifact_id: str) -> None:
             "sha256": hashlib.sha256(webp).hexdigest(),
             "version_number": row.get("head_version"),
             "source": source,
+            "cover_sha256": digest,
             "placeholder": placeholder,
             "webp": webp,
         }
@@ -164,10 +184,13 @@ def delete(artifact_id: str) -> None:
 
 
 def _current(summary: Mapping[str, Any], row: Mapping[str, Any]) -> bool:
-    source = covers.cover_source_of(row)
-    if summary.get("source") != source:
-        return False
-    return source != "extracted" or summary.get("version_number") == row.get("head_version")
+    digest = source_digest(row)
+    return (
+        digest is not None
+        and summary.get("source") == covers.cover_source_of(row)
+        and summary.get("cover_sha256") == digest
+        and summary.get("version_number") == row.get("head_version")
+    )
 
 
 def thumb_fields(user: Any, rows: list[dict], levels: Mapping[str, Any] | None = None) -> None:
@@ -211,7 +234,7 @@ def bundle_hashes(user: Any, ids: list[str], width: int) -> dict[str, str]:
     for artifact_id in ids:
         artifact = live.get(artifact_id)
         item = stored.get(artifact_id)
-        if artifact is None or item is None:
+        if artifact is None or item is None or not _current(item, index_cover_row(artifact)):
             continue
         if not viewer_may_see(user, artifact, item["source"], level=levels.get(artifact_id)):
             continue
@@ -251,7 +274,7 @@ def run_fill_job(payload: dict) -> dict:
         if now - failed_at > FAILED_RETRY_SECONDS:
             _failed.pop(key, None)
     limit = int(payload.get("limit") or FILL_PER_RUN)
-    ids = _repo().needing_refresh(max(1, min(limit, 200)), exclude=list(_failed))
+    ids = _repo().needing_refresh(max(1, min(limit, 200)), sizes(), exclude=list(_failed))
     for artifact_id in ids:
         refresh(artifact_id)
     return {"refreshed": len(ids), "failed": sum(1 for artifact_id in ids if artifact_id in _failed)}

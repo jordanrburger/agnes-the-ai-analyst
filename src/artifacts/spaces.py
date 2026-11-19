@@ -359,7 +359,7 @@ class Spaces:
         levels = effective_levels(user, metadata, repo=self.artifacts)
         config = artifacts_config()
         thumb_rows = [
-            {**member, "head_cover_key": member.get("index_head_cover_key")}
+            thumbs.index_cover_row(member)
             for member_id, member in metadata.items()
             if member.get("status") != "trashed" and levels.get(member_id) is not None
         ]

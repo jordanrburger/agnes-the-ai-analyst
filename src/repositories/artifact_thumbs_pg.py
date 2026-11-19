@@ -24,9 +24,9 @@ class ArtifactThumbsPgRepository:
                 conn.execute(
                     sa.text(
                         "INSERT INTO artifact_thumbs "
-                        "(artifact_id, width, sha256, version_number, source, placeholder, webp, updated_at) "
+                        "(artifact_id, width, sha256, version_number, source, cover_sha256, placeholder, webp, updated_at) "
                         "SELECT CAST(:a AS varchar), CAST(:w AS integer), CAST(:s AS varchar), CAST(:v AS integer), "
-                        "CAST(:src AS varchar), CAST(:p AS varchar), CAST(:webp AS bytea), now() "
+                        "CAST(:src AS varchar), CAST(:d AS varchar), CAST(:p AS varchar), CAST(:webp AS bytea), now() "
                         "WHERE EXISTS (SELECT 1 FROM artifacts WHERE id = CAST(:a AS varchar))"
                     ),
                     [
@@ -36,6 +36,7 @@ class ArtifactThumbsPgRepository:
                             "s": row["sha256"],
                             "v": row.get("version_number"),
                             "src": row["source"],
+                            "d": row["cover_sha256"],
                             "p": row["placeholder"],
                             "webp": row["webp"],
                         }
@@ -56,7 +57,7 @@ class ArtifactThumbsPgRepository:
             rows = (
                 conn.execute(
                     sa.text(
-                        "SELECT artifact_id, width, sha256, version_number, source, placeholder "
+                        "SELECT artifact_id, width, sha256, version_number, source, cover_sha256, placeholder "
                         "FROM artifact_thumbs WHERE artifact_id = ANY(:ids) ORDER BY artifact_id, width DESC"
                     ),
                     {"ids": ids},
@@ -77,7 +78,7 @@ class ArtifactThumbsPgRepository:
             rows = (
                 conn.execute(
                     sa.text(
-                        "SELECT artifact_id, sha256, source FROM artifact_thumbs "
+                        "SELECT artifact_id, sha256, version_number, source, cover_sha256 FROM artifact_thumbs "
                         "WHERE artifact_id = ANY(:ids) AND width = :w"
                     ),
                     {"ids": ids, "w": int(width)},
@@ -105,7 +106,7 @@ class ArtifactThumbsPgRepository:
             row = (
                 conn.execute(
                     sa.text(
-                        "SELECT artifact_id, width, sha256, version_number, source, webp "
+                        "SELECT artifact_id, width, sha256, version_number, source, cover_sha256, webp "
                         "FROM artifact_thumbs WHERE artifact_id = :a AND width = :w"
                     ),
                     {"a": artifact_id, "w": int(width)},
@@ -117,20 +118,33 @@ class ArtifactThumbsPgRepository:
             return None
         return {**dict(row), "webp": bytes(row["webp"])}
 
-    def needing_refresh(self, limit: int, exclude: Iterable[str] = ()) -> list[str]:
+    def needing_refresh(self, limit: int, widths: Iterable[int], exclude: Iterable[str] = ()) -> list[str]:
         with self.engine.connect() as conn:
             return list(
                 conn.execute(
                     sa.text(
-                        "SELECT a.id FROM artifacts a "
+                        "WITH cur AS ("
+                        "SELECT a.id, a.updated_at, a.head_version, "
+                        "CASE WHEN a.cover_key IS NOT NULL THEN 'author' "
+                        "WHEN v.cover_key IS NOT NULL THEN 'extracted' END AS source, "
+                        "CASE WHEN a.cover_key IS NOT NULL THEN a.cover_sha256 "
+                        "WHEN v.cover_key IS NOT NULL THEN v.cover_sha256 END AS digest "
+                        "FROM artifacts a "
                         "LEFT JOIN artifact_versions v ON v.artifact_id = a.id AND v.number = a.head_version "
-                        "WHERE a.import_state IS NULL AND NOT (a.id = ANY(:ex)) "
-                        "AND (a.cover_key IS NOT NULL OR v.cover_key IS NOT NULL) "
-                        "AND NOT EXISTS (SELECT 1 FROM artifact_thumbs t WHERE t.artifact_id = a.id "
-                        "AND t.source = CASE WHEN a.cover_key IS NOT NULL THEN 'author' ELSE 'extracted' END "
-                        "AND (a.cover_key IS NOT NULL OR t.version_number = a.head_version)) "
-                        "ORDER BY a.updated_at DESC NULLS LAST, a.id LIMIT :n"
+                        "WHERE a.import_state IS NULL AND NOT (a.id = ANY(:ex))) "
+                        "SELECT c.id FROM cur c WHERE "
+                        "(c.source IS NOT NULL AND EXISTS (SELECT 1 FROM unnest(CAST(:w AS integer[])) AS w(width) "
+                        "WHERE NOT EXISTS (SELECT 1 FROM artifact_thumbs t WHERE t.artifact_id = c.id "
+                        "AND t.width = w.width AND t.source = c.source "
+                        "AND t.cover_sha256 IS NOT DISTINCT FROM c.digest "
+                        "AND t.version_number IS NOT DISTINCT FROM c.head_version))) "
+                        "OR EXISTS (SELECT 1 FROM artifact_thumbs t WHERE t.artifact_id = c.id AND ("
+                        "c.source IS NULL OR t.source <> c.source "
+                        "OR t.cover_sha256 IS DISTINCT FROM c.digest "
+                        "OR t.version_number IS DISTINCT FROM c.head_version "
+                        "OR NOT (t.width = ANY(CAST(:w AS integer[]))))) "
+                        "ORDER BY c.updated_at DESC NULLS LAST, c.id LIMIT :n"
                     ),
-                    {"n": int(limit), "ex": sorted(set(exclude))},
+                    {"n": int(limit), "w": sorted({int(w) for w in widths}), "ex": sorted(set(exclude))},
                 ).scalars()
             )

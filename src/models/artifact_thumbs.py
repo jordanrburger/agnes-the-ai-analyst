@@ -20,6 +20,7 @@ class ArtifactThumb(Base):
     sha256: Mapped[str] = mapped_column(String, nullable=False)
     version_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
     source: Mapped[str] = mapped_column(String, nullable=False)
+    cover_sha256: Mapped[str] = mapped_column(String, nullable=False)
     placeholder: Mapped[str] = mapped_column(String, nullable=False)
     webp: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
