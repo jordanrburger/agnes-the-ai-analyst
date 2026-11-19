@@ -676,7 +676,7 @@ def test_decline_reason_reaches_the_owner_once_and_clears_when_seen(tmp_path, mo
     assert declined.json()["note"] == "Finance data stays with finance"
     assert [channel for channel, _ in sent] == ["email", "chat"]
     assert "declined sharing “Reasoned Agent” with c6-group" in sent[0][1]
-    assert "Reason: Finance data stays with finance" in sent[0][1]
+    assert "Admin:\nFinance data stays with finance" in sent[0][1]
 
     state = client.get(f"/api/sharing/agent/{agent_id}", headers=_auth(env["owner_token"])).json()
     assert [(d["group_id"], d["note"]) for d in state["declined"]] == [

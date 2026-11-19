@@ -26,7 +26,7 @@ def _plan(**content) -> EffectPlan:
         "reply_to": ["ann@example.invalid", REPLY],
         "reply_address": REPLY,
         "mailbox": MAILBOX,
-        "footer": "Sent by Agnes on behalf of Ann. Replies are also received by Agnes.",
+        "footer": "Sent by a workflow in Agnes on behalf of Ann. Replies go to Ann and to Agnes.",
         "from_display": "Ann via Agnes",
         "from_address": "noreply@agnes.invalid",
         "message_id": MESSAGE_ID,
