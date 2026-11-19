@@ -21,6 +21,7 @@ import {
 } from './model'
 import { LeadsUnitDialog } from './LeadsUnitDialog'
 import { NONE, PlacePicker, type PlaceOption } from './PlacePicker'
+import { QuickFilterRows } from './QuickFilter'
 import {
   placeApi,
   placeKeys,
@@ -236,14 +237,23 @@ export function PlaceSection({ agentId, accountability, canEdit }: PlaceSectionP
       <FactList facts={facts} label="Where the agent sits" />
       {shown.children.length > 0 && (
         <SidePanelSection title="Agents under it">
-          {shown.children.map((child) => (
-            <ListRow
-              key={child.id}
-              href={agentHref(child.id)}
-              mark={<AgentAvatar seed={child.id} size={24} />}
-              title={child.name}
-            />
-          ))}
+          <QuickFilterRows
+            rows={shown.children}
+            noun={{ one: 'agent', other: 'agents' }}
+            searchText={(child) => child.name}
+            nothingFound="No agent under it matches your search."
+          >
+            {(visible) =>
+              visible.map((child) => (
+                <ListRow
+                  key={child.id}
+                  href={agentHref(child.id)}
+                  mark={<AgentAvatar seed={child.id} size={24} />}
+                  title={child.name}
+                />
+              ))
+            }
+          </QuickFilterRows>
         </SidePanelSection>
       )}
       {canEdit && (

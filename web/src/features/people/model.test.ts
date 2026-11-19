@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { shortDate } from '../../patterns/moment'
 import { responsibilityTextError } from './JobDescriptionDialog'
 import {
   buildOrgTree,
@@ -265,16 +266,26 @@ describe('Responsibility rows', () => {
 })
 
 describe('personStatusLabel', () => {
+  const now = new Date(2026, 10, 19, 12, 0)
+  const notReported = (since: Date) => ({
+    status: 'not_reported' as const,
+    not_reported_by: 'Okta',
+    not_reported_since: since.toISOString(),
+  })
+
   it('says No longer active, names the provider and date, and is silent for an active person', () => {
     expect(personStatusLabel({ status: 'deactivated' })).toBe('No longer active')
-    expect(
-      personStatusLabel({
-        status: 'not_reported',
-        not_reported_by: 'Okta',
-        not_reported_since: '2026-11-02T08:00:00Z',
-      }),
-    ).toBe('Not reported by Okta since 2 Nov 2026')
+    expect(personStatusLabel(notReported(new Date(2026, 10, 18, 0, 30)), now)).toBe(
+      'Not reported by Okta since yesterday',
+    )
     expect(personStatusLabel({ status: 'active' })).toBeNull()
     expect(personStatusLabel({})).toBeNull()
+  })
+
+  it('writes an older date in the viewer’s locale and local day, like every list date', () => {
+    const since = new Date(2026, 10, 2, 0, 30)
+    expect(personStatusLabel(notReported(since), now)).toBe(
+      `Not reported by Okta since ${shortDate(since, now)}`,
+    )
   })
 })

@@ -17,6 +17,7 @@ export const sourcesKey = [...ADMIN_DIRECTORY_KEY, 'sources'] as const
 export const correctionsKey = [...ADMIN_DIRECTORY_KEY, 'corrections'] as const
 export const orphansKey = [...ADMIN_DIRECTORY_KEY, 'orphans'] as const
 export const CORRECTIONS_PAGE = 100
+export const CORRECTIONS_SEARCH_BOUND = 2000
 
 export function nextCorrectionsCursor(page: CorrectionList): string | undefined {
   return page.has_more ? (page.next_cursor ?? undefined) : undefined
