@@ -552,7 +552,6 @@ export {
   ChatFootPanel,
   ChatFootToggle,
   ChatDock,
-  ChatFileCards,
   ChatFootToggles,
   ChatInlineNotice,
   ChatProcess,
@@ -564,12 +563,18 @@ export {
   ChatThreadHeader,
   chatColumn,
   type ChatDataColumn,
-  type ChatFileCardItem,
   type ChatStarterChip,
   type ChatSourceGroup,
   type ChatSourceItem,
   type ChatThreadAgent,
 } from './ChatThread'
+export {
+  ChatCaption,
+  ChatKeyNumber,
+  ChatThingList,
+  type ChatThingItem,
+  type ChatThingTone,
+} from './ChatBlocks'
 export { PageSheet, sheetLines, type PageSheetProps } from './PageSheet'
 export { SpaceStack, type SpaceStackCover, type SpaceStackProps } from './SpaceStack'
 export { SpaceFolderCard, type SpaceFolderCardProps } from './SpaceFolderCard'

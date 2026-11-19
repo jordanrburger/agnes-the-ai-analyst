@@ -18,5 +18,6 @@ describe('activityMoment', () => {
       'Checking which data is available…',
     )
     expect(activityLabel({ kind: 'tool_input', tool: 'Bash' })).toBe('Thinking…')
+    expect(activityLabel({ kind: 'tool_input', tool: 'mcp__agnes__server_info' })).toBe('Thinking…')
   })
 })

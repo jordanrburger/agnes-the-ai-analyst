@@ -1,3 +1,4 @@
+import { answerBrokeCopy } from './errorCopy'
 import type { ChatMessage, ChatNotice, TranscriptState } from './model'
 
 interface TurnStatus {
@@ -6,7 +7,7 @@ interface TurnStatus {
 }
 
 const COPY: Readonly<Record<string, (brand: string) => string>> = {
-  error: (brand) => `${brand} didn't finish this answer. You can ask again.`,
+  error: answerBrokeCopy,
   budget: () => 'This answer stopped because the usage limit was reached.',
 }
 

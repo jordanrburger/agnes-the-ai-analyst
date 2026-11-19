@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { answerBrokeCopy, chatErrorCopy } from './errorCopy'
 import { failedTurnNotice } from './failedTurn'
 import { emptyTranscript, type TranscriptState } from './model'
 
@@ -44,7 +45,7 @@ describe('failed turn notice', () => {
     const again = () => undefined
     expect(
       failedTurnNotice(answered('t1'), { outcome: 'error', turn_id: 't1' }, again, 'Acme AI')?.text,
-    ).toContain("Acme AI didn't finish")
+    ).toBe(answerBrokeCopy('Acme AI'))
     const budget = failedTurnNotice(
       answered('t1'),
       { outcome: 'budget', turn_id: 't1' },
@@ -53,6 +54,12 @@ describe('failed turn notice', () => {
     )
     expect(budget?.tone).toBe('warn')
     expect(budget?.action).toBeUndefined()
+  })
+  it('says the same thing after a reload as it did live', () => {
+    const live = chatErrorCopy('Agnes', 'boom', 'engine_error')
+    expect(
+      failedTurnNotice(answered('t1'), { outcome: 'error', turn_id: 't1' }, null, 'Agnes')?.text,
+    ).toBe(live)
   })
   it('does not blame the agent when the person declined an approval', () => {
     const declined: TranscriptState = {

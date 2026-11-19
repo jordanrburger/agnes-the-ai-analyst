@@ -2,6 +2,7 @@ import type { ToolPart } from './model'
 import { documentsOf, type FoundDocument } from './foundDocuments'
 import { plainToolName, readableName, stepLabels } from './stepLabels'
 import type { JsonValue } from '../../api/chatFrames'
+import { textTableOf } from './textTables'
 import { resultView, unwrapped, type ResultRow } from './toolText'
 
 export interface AnswerTable {
@@ -50,12 +51,18 @@ export const singleValueOf = (table: AnswerTable): number | null => {
 export const answerTableOf = (part: ToolPart): AnswerTable | null => {
   if (part.state !== 'output-available' || !isDataLookup(part)) return null
   const view = resultView(part.result)
-  if (view.kind !== 'table' || view.rows.length === 0) return null
-  if (schemaShaped(view.columns)) return null
+  const shape =
+    view.kind === 'table'
+      ? { columns: view.columns, rows: view.rows }
+      : view.kind === 'console' || view.kind === 'markdown'
+        ? textTableOf(view.text)
+        : null
+  if (!shape || shape.rows.length === 0) return null
+  if (schemaShaped(shape.columns)) return null
   return {
     key: part.tool_use_id,
-    columns: view.columns,
-    rows: view.rows,
+    columns: shape.columns,
+    rows: shape.rows,
     truncated: wasTruncated(part.result),
   }
 }

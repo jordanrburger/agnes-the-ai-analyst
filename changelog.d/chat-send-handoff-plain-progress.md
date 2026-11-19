@@ -29,3 +29,25 @@
 - **Approvals say what will happen.** A tool without its own preview asks in words ("Let Agnes update CRM
   opportunity?") instead of naming the tool, and a command says what it does ("This looks up data. Nothing
   is changed."); one that deletes files or data is marked as dangerous.
+- **Everything an answer makes starts with the same caption row.** Tables, key numbers, found documents and
+  files share one header: an icon, a name, a line of context and quiet actions on the right. Numbers and
+  tables sit in a white frame; documents and files sit in a tinted list. A key number has Pin to Home and
+  Copy as icons in its caption. Files show what they are ("PowerPoint · 27 KB") with a Download button on
+  the row and Save to Library on hover.
+- **Tables printed by a lookup show in the answer.** When a data lookup prints its result as a text table,
+  the table appears in the answer with Copy and CSV, like other lookups. A table the model writes itself gets
+  Copy and CSV too when it holds numbers.
+- **A failed answer reads the same way everywhere.** One notice where the answer stopped says what happened
+  and has one button (Ask again, Connect, Try again), live and after a reload. A stopped answer is one quiet
+  "Stopped" line, and the chat limit shows once, next to the message box.
+- **Fewer buttons under an answer.** Save as artifact, Pin to Home, Make it an agent and Run details move into
+  a ⋯ menu; Copy, the votes, Ask again and the time stay in the row.
+- **The progress line reads the same way in every state.** Steps that didn't work show in amber with the
+  ask-again hint inside the opened group, and stay neutral when the answer itself failed. Waiting on your
+  approval shows a hand and "Waiting for your OK below". Readiness checks no longer show as steps, repeated
+  identical steps collapse into one with a count, a lookup of a missing table reads "Looked for a table that
+  isn't here", and "Thinking…" shows right away while a tool is being prepared.
+- **Approval cards lead with what will happen.** The title says it in words ("Delete the scratch folder?",
+  "Run the Nightly load job?", "Post a message to #sales-pipeline?"), the button says the action (Delete, Run,
+  Post) and commands, ids and message bodies sit under Show command or Show message. Quick question cards say
+  "Question 1 of 2" and show their keyboard hints on hover or focus.

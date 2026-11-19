@@ -549,6 +549,32 @@ SCENARIOS: dict[str, list[dict]] = {
         _text("```"),
         {"type": "finish"},
     ],
+    "querytext": [
+        _text("Pulling revenue by region.\n\n"),
+        _tool_call(
+            "call_querytext",
+            "Bash",
+            {"command": 'agnes query "SELECT region, revenue FROM orders GROUP BY 1"'},
+        ),
+        _tool_output(
+            "call_querytext",
+            "\n".join(
+                [
+                    "┌─────────┬─────────┐",
+                    "│ region  │ revenue │",
+                    "│ varchar │ int64   │",
+                    "├─────────┼─────────┤",
+                    "│ CZ      │ 1204500 │",
+                    "│ DE      │ 998200  │",
+                    "│ US      │ 542100  │",
+                    "│ FR      │ 301700  │",
+                    "└─────────┴─────────┘",
+                ]
+            ),
+        ),
+        _text("\n\nCZ leads with 1.2M, ahead of DE."),
+        {"type": "finish"},
+    ],
     # `agnes query` DEFAULTS to `--format table`, a rich box-drawing table, and
     # `agnes catalog`/`describe` print the same way — so this, not JSON, is the
     # shape most real tool results arrive in. Kept as a scenario because the

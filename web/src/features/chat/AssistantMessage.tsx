@@ -265,7 +265,7 @@ export const AssistantMessage = ({
         <div className="tw:flex tw:flex-col tw:gap-3">
           {steps.length > 0 && !message.id.startsWith('local-') && (
             <ChatProcess>
-              <StepRun parts={steps} live={live} recovered={recovered} />
+              <StepRun parts={steps} live={live} recovered={recovered} failed={failed} />
             </ChatProcess>
           )}
           {segments.map((segment, index) => {

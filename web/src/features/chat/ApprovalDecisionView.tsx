@@ -5,9 +5,14 @@ import {
 } from '@keboola/design'
 import { Hand } from '@keboola/design/icons'
 import { ChatCardEyebrow, CodeBlock, FactList } from '../../patterns'
-import { ApprovalPreviewBody } from './ApprovalPreviewBody'
+import {
+  ApprovalPreviewDetails,
+  ApprovalPreviewSummary,
+  previewHasDetails,
+  previewHasSummary,
+} from './ApprovalPreviewBody'
 import { AnswerMarkdown } from './AnswerMarkdown'
-import { APPROVAL_RECORD, approvalView } from './approvalView'
+import { APPROVAL_RECORD, approvalView, type ApprovalView } from './approvalView'
 import { DetailsToggle } from './DetailsToggle'
 import type { ApprovalCard, ApprovalChoice, ApprovalDecision } from './model'
 import { QuickApprovalFrame } from './QuickApprovalFrame'
@@ -32,24 +37,59 @@ const PENDING: Readonly<Record<ApprovalChoice, ToolCallApprovalAction>> = {
   deny: 'reject',
 }
 
+const MUTED = 'tw:m-0 tw:text-sm tw:text-muted-foreground'
+
 const notices = (
   warnings: readonly string[],
   refusal: string | undefined,
-  meaning?: { text: string; caution: boolean },
 ): ToolCallApprovalNoticeItem[] => [
   ...(refusal
     ? [{ tone: 'destructive', content: refusal } satisfies ToolCallApprovalNoticeItem]
     : []),
-  ...(meaning
-    ? [
-        {
-          tone: meaning.caution ? 'warning' : 'info',
-          content: meaning.text,
-        } satisfies ToolCallApprovalNoticeItem,
-      ]
-    : []),
   ...warnings.map((content): ToolCallApprovalNoticeItem => ({ tone: 'warning', content })),
 ]
+
+const shownCode = (view: ApprovalView) => view.danger && Boolean(view.code)
+
+const hasDetails = (view: ApprovalView) =>
+  Boolean(view.message) ||
+  view.facts.length > 0 ||
+  (Boolean(view.code) && !shownCode(view)) ||
+  (view.preview !== null && previewHasDetails(view.preview))
+
+const hasSummary = (view: ApprovalView) => view.preview !== null && previewHasSummary(view.preview)
+
+const hasBody = (view: ApprovalView) =>
+  Boolean(view.consequence) ||
+  Boolean(view.plan) ||
+  hasSummary(view) ||
+  shownCode(view) ||
+  hasDetails(view)
+
+const ApprovalBody = ({ view }: { view: ApprovalView }) => {
+  const summary = hasSummary(view)
+  const details = hasDetails(view)
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-2">
+      {view.consequence && <p className={MUTED}>{view.consequence}</p>}
+      {view.plan && <AnswerMarkdown text={view.plan} streaming={false} />}
+      {summary && view.preview && <ApprovalPreviewSummary preview={view.preview} />}
+      {shownCode(view) && <CodeBlock label="Command" code={view.code} wrap />}
+      {details && (
+        <DetailsToggle label={view.detailsLabel}>
+          {view.message && (
+            <p className="tw:m-0 tw:whitespace-pre-wrap tw:break-words tw:rounded-md tw:bg-muted tw:p-3 tw:text-sm">
+              {view.message}
+            </p>
+          )}
+          {view.preview && <ApprovalPreviewDetails preview={view.preview} />}
+          {view.facts.length > 0 && <FactList label="Details" facts={view.facts} />}
+          {view.code && !shownCode(view) && <CodeBlock label="Command" code={view.code} wrap />}
+        </DetailsToggle>
+      )}
+    </div>
+  )
+}
 
 export const ApprovalDecisionView = ({
   card,
@@ -92,7 +132,7 @@ export const ApprovalDecisionView = ({
         <ChatCardEyebrow icon={<Hand aria-hidden />}>{`${brand} needs your OK`}</ChatCardEyebrow>
       }
       title={view.question}
-      notices={notices(view.warnings, view.refusal, view.meaning)}
+      notices={notices(view.warnings, view.refusal)}
       approveLabel={view.allowLabel}
       rejectLabel={view.denyLabel}
       approveVariant={view.danger ? 'danger' : 'primary'}
@@ -105,15 +145,7 @@ export const ApprovalDecisionView = ({
       onApprove={() => onDecide('allow')}
       onReject={() => onDecide('deny')}
     >
-      {view.plan && <AnswerMarkdown text={view.plan} streaming={false} />}
-      {view.preview && <ApprovalPreviewBody preview={view.preview} />}
-      {view.facts.length > 0 && <FactList label="Arguments" facts={view.facts} />}
-      {view.code && <CodeBlock label="Command" code={view.code} wrap />}
-      {view.details && (
-        <DetailsToggle label="Details">
-          <CodeBlock label="Command" code={view.details} wrap />
-        </DetailsToggle>
-      )}
+      {hasBody(view) ? <ApprovalBody view={view} /> : null}
     </ToolCallApproval>
   )
   return quick ? (

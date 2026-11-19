@@ -3,6 +3,7 @@ import { Markdown } from '../../patterns/markdown'
 import { useLookNext } from '../../patterns'
 import { DIAGRAM_LANGUAGES } from '../../patterns/diagramLanguages'
 import { useMemo } from 'react'
+import { AnswerGridTable } from './AnswerGridTable'
 import { SealedBlock, type BlockComponents } from './SealedBlock'
 import { useStreamSealing } from './streamSealing'
 import { stripTrailerFences } from './trailerFences'
@@ -22,6 +23,10 @@ export const AnswerMarkdown = ({
   components?: BlockComponents
 }) => {
   const next = useLookNext()
+  const blocks = useMemo<BlockComponents>(
+    () => (next ? { table: AnswerGridTable, ...components } : components),
+    [components, next],
+  )
   const caretMoment = next && streaming ? 'writing' : undefined
   const sealing = useStreamSealing()
   const { sealed, tail } = useMemo(() => {
@@ -39,7 +44,7 @@ export const AnswerMarkdown = ({
           key={index}
           source={block}
           caret={!shownTail && index === sealed.length - 1 ? caretMoment : undefined}
-          components={components}
+          components={blocks}
         />
       ))}
       {shownTail && (
@@ -49,7 +54,7 @@ export const AnswerMarkdown = ({
           allowSvgFences
           diagramDownload
           caret={caretMoment}
-          components={components}
+          components={blocks}
         >
           {shownTail}
         </Markdown.Block>

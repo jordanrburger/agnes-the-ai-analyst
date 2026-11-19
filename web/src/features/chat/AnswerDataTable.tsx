@@ -1,7 +1,7 @@
 import { Button, Tooltip } from '@keboola/design'
-import { Copy, Download } from '@keboola/design/icons'
+import { Copy, Download, Table2 } from '@keboola/design/icons'
 import { memo, useMemo, useState } from 'react'
-import { ChatDataTable } from '../../patterns'
+import { ChatCaption, ChatDataTable } from '../../patterns'
 import { copyText } from '../../patterns/useCopy'
 import { tableCsv, tableTsv, type AnswerTable } from './answerTables'
 import { readableName } from './stepLabels'
@@ -9,7 +9,7 @@ import { cellText, TABLE_MAX_ROWS } from './toolText'
 
 export const ANSWER_TABLE_ROWS = 8
 
-const download = (name: string, text: string) => {
+export const downloadText = (name: string, text: string) => {
   const url = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }))
   const link = document.createElement('a')
   link.href = url
@@ -59,38 +59,39 @@ export const AnswerDataTable = memo(function AnswerDataTable({
       rows={rows}
       scroll={open && total > ANSWER_TABLE_ROWS}
       caption={
-        <>
-          <span className="chat-data__title">{title}</span>
-          <span>{countLabel(shown, total, table.truncated)}</span>
-        </>
-      }
-      actions={
-        <>
-          <Tooltip tooltip="Copy table">
-            <Button
-              variant="invisible"
-              size="icon-xs"
-              aria-label="Copy table"
-              onClick={() =>
-                void copyText(tableTsv(table), {
-                  copied: 'Table copied. It pastes as columns in Sheets and Excel.',
-                })
-              }
-            >
-              <Copy aria-hidden />
-            </Button>
-          </Tooltip>
-          <Tooltip tooltip="Download CSV">
-            <Button
-              variant="invisible"
-              size="icon-xs"
-              aria-label="Download CSV"
-              onClick={() => download(`${name || 'agnes-table'}.csv`, tableCsv(table))}
-            >
-              <Download aria-hidden />
-            </Button>
-          </Tooltip>
-        </>
+        <ChatCaption
+          icon={<Table2 />}
+          title={title}
+          meta={countLabel(shown, total, table.truncated)}
+          actions={
+            <>
+              <Tooltip tooltip="Copy table">
+                <Button
+                  variant="invisible"
+                  size="icon-xs"
+                  aria-label="Copy table"
+                  onClick={() =>
+                    void copyText(tableTsv(table), {
+                      copied: 'Table copied. It pastes as columns in Sheets and Excel.',
+                    })
+                  }
+                >
+                  <Copy aria-hidden />
+                </Button>
+              </Tooltip>
+              <Tooltip tooltip="Download CSV">
+                <Button
+                  variant="invisible"
+                  size="icon-xs"
+                  aria-label="Download CSV"
+                  onClick={() => downloadText(`${name || 'agnes-table'}.csv`, tableCsv(table))}
+                >
+                  <Download aria-hidden />
+                </Button>
+              </Tooltip>
+            </>
+          }
+        />
       }
       footer={
         total > ANSWER_TABLE_ROWS ? (
