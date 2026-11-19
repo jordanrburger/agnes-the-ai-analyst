@@ -1205,24 +1205,26 @@ into these limits: build the index rather than raising the limits. Check with
 
 The statement migration 0369 logs builds the index on every partition in one
 go and blocks telemetry inserts while it runs, so run it only in a maintenance
-window. To build it while telemetry keeps arriving, follow PostgreSQL's
-procedure for indexing a partitioned table without locking it
-(https://www.postgresql.org/docs/current/ddl-partitioning.html#DDL-PARTITIONING-DECLARATIVE-MAINTENANCE):
-create the parent with `begin; set local lock_timeout = '2s'; create index if
-not exists ix_telemetry_batches_session_refs on only telemetry_batches using gin
-(session_refs) where session_refs is not null; commit;` (its pending lock
-request holds up new inserts for at most two seconds; roll back and retry on a
-timeout), then, outside any transaction, for each day
-partition build the same partial index with `create index concurrently` and
-attach it with `alter index ix_telemetry_batches_session_refs attach partition`.
-The partitions still missing an attached index are listed by `select
-c.inhrelid::regclass from pg_inherits c where c.inhparent =
+window. To build it while telemetry keeps arriving, build the per-partition
+indexes online, following PostgreSQL's partition maintenance procedure
+(https://www.postgresql.org/docs/current/ddl-partitioning.html#DDL-PARTITIONING-DECLARATIVE-MAINTENANCE).
+First create the parent with `begin; set local lock_timeout = '2s'; create index
+if not exists ix_telemetry_batches_session_refs on only telemetry_batches using
+gin (session_refs) where session_refs is not null; commit;`, committing at once:
+it briefly blocks inserts, and the timeout limits how long it waits for its lock
+(roll back and retry on a timeout). Then, outside any transaction, for each day
+partition run `create index concurrently <partition>_session_refs_idx on
+<partition> using gin (session_refs) where session_refs is not null` and `alter
+index ix_telemetry_batches_session_refs attach partition
+<partition>_session_refs_idx`. The partitions still missing an attached index
+are listed by `select c.inhrelid::regclass from pg_inherits c where c.inhparent =
 'telemetry_batches'::regclass and not exists (select 1 from pg_inherits i join
 pg_index x on x.indexrelid = i.inhrelid where i.inhparent =
 'ix_telemetry_batches_session_refs'::regclass and x.indrelid = c.inhrelid)`;
-re-run it after each step, since retention drops old days. Before dropping a
-leftover per-partition index, check its `indisvalid`: a valid one is attached,
-not rebuilt. The work is done when the parent's `indisvalid` is true. If it
+re-run it after each step, since retention drops old days. If a partition
+already has a `<partition>_session_refs_idx` from an interrupted run, check its
+`indisvalid`: attach a valid one; drop an invalid one with `drop index
+concurrently <partition>_session_refs_idx` and build it again. The work is done when the parent's `indisvalid` is true. If it
 cannot be made valid, rebuild it in a maintenance window in one transaction:
 `begin; drop index ix_telemetry_batches_session_refs;` followed by the
 statement migration 0369 logged, then `commit;` (a failure rolls both back). The same steps
