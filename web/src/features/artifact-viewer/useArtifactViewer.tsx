@@ -1584,7 +1584,7 @@ export function useArtifactViewer(
         <AskAgnesButton
           look="pill"
           label={agnesEdits && !onPage ? `Edit with ${brand}` : `Ask ${brand}`}
-          onClick={openAgnes}
+          onClick={() => (panel === AGNES_PANEL ? setPanel(null) : openAgnes())}
         />
       ) : a.viewer?.ask_url && !trashed ? (
         <AskAgnesButton
@@ -1902,7 +1902,7 @@ export function useArtifactViewer(
           }
         />
       ),
-    panels: () => allPanels,
+    panels: () => allPanels.filter((p) => (p.value === AGNES_PANEL) === (panel === AGNES_PANEL)),
   }
 
   const overlays = data ? (
