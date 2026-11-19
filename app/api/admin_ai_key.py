@@ -78,9 +78,9 @@ def remove_ai_key(admin: dict = Depends(require_super_admin)) -> None:
 
 
 def _chat_gateway_provider(name: str) -> bool:
-    from app.chat.llm_gateway import configured_provider, gateway_enabled
+    from app.chat.llm_gateway import configured_provider
 
-    return bool(name) and configured_provider() == name and gateway_enabled()
+    return bool(name) and configured_provider() == name
 
 
 def _routing_provider(name: str) -> str:
