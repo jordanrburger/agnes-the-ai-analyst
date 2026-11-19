@@ -612,7 +612,7 @@ reference index; it does not claim to include links written inside Pages.
 
 ### Spaces in the Artifacts list
 
-Spaces sit in the [Artifacts](/artifacts) list next to everything else. A
+Spaces appear first in the default [Artifacts](/artifacts) list. A
 space's cover shows a small stack of the first artifacts in it, and its row
 says how many of its artifacts you can open. An artifact's row names the
 spaces it sits in.
@@ -626,8 +626,7 @@ several artifacts are selected, a space that holds only some of them shows a
 dash; click it to put all of them in, again to take them all out. Each row
 says what saving will do, the button names the change, and the confirmation
 offers **Undo**. **New space** at the bottom names a new space; it is made
-when you save. Adding or removing never changes who can open an artifact. If
-you can't edit any space, the action isn't shown.
+when you save. Adding or removing never changes who can open an artifact.
 
 ### Publishing a space homepage
 

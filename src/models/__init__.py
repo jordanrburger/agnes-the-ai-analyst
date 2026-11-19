@@ -311,6 +311,7 @@ from src.models.session_classification import (
     SessionSensitivityState,
 )
 from src.models.session_classification_chunk import SessionClassificationChunk
+from src.models.session_sensitivity_answer import SessionSensitivityAnswer
 from src.models.session_failure_issues import SessionFailureIssue, SessionFailureIssueConversation
 from src.models.session_analysis_snapshots import SessionAnalysisSnapshot
 from src.models.session_saved_views import SessionSavedView
@@ -742,6 +743,7 @@ __all__ = [
     "SessionFacet",
     "SessionClassification",
     "SessionClassificationChunk",
+    "SessionSensitivityAnswer",
     "SessionClassificationHistory",
     "SessionSensitivityState",
     "SessionFailureIssue",

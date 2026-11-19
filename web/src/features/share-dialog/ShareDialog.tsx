@@ -638,7 +638,7 @@ export function ShareDialog({
               <div className="tw:flex tw:flex-col">
                 {typeof lead === 'function' ? lead(leadControls) : lead}
                 {lines.length > 0 && (
-                  <div className="tw:flex tw:flex-col tw:gap-2" style={{ marginBottom: 16 }}>
+                  <div className="tw:flex tw:flex-col tw:gap-2 tw:mb-4">
                     {lines.map((l) => (
                       <Alert key={l.text} variant={l.warn ? 'warning' : 'info'}>
                         {l.text}

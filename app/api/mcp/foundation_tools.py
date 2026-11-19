@@ -61,6 +61,7 @@ from src.mcp_tooling import (
     resolve_share_group_ids,
 )
 from src.models.issue_reports import ISSUE_STATUS_ACTIVE
+from src.source_anchors import with_untracked_dependents
 
 logger = logging.getLogger(__name__)
 
@@ -2101,9 +2102,6 @@ INTERACTIVE_SESSION_ONLY_TOOL_NAMES: frozenset[str] = frozenset(
 _RESERVED_TOOL_NAMES: frozenset[str] = frozenset(FOUNDATION_TOOL_NAMES) | RETIRED_TOOL_NAMES
 
 
-ISSUE_CONNECTOR_TOOL_NAMES: frozenset[str] = frozenset({"issue_connector_list", "issue_connector_get"})
-
-
 CANT_ANSWER_TOOL_NAMES: frozenset[str] = frozenset(
     {
         "report_cant_answer",
@@ -2369,7 +2367,6 @@ _FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ..
     ),
     (SHARED_KNOWLEDGE_TOOL_NAMES | OWNER_SHARE_TOOL_NAMES, "features", "knowledge_repository_sharing", "", False),
     (frozenset({"admin_telemetry_identity_claims"}), "features", "telemetry_identity_hints", "", False),
-    (ISSUE_CONNECTOR_TOOL_NAMES, "features", "issue_connectors", "", False),
     (
         frozenset(DATA_APP_TOOL_NAMES)
         | {
@@ -2996,14 +2993,6 @@ def feature_hidden_tool_names() -> frozenset[str]:
         responder_queues_on = False
     if not responder_queues_on:
         hidden |= RESPONDER_QUEUE_TOOL_NAMES
-    try:
-        from src.issue_answer_hold import answer_first_on
-
-        answer_first_switch_on = answer_first_on()
-    except Exception:  # noqa: BLE001
-        answer_first_switch_on = False
-    if not answer_first_switch_on:
-        hidden.add("issue_escalate")
     try:
         from app.api.admin_session_taxonomy_health import hierarchy_enabled
 
@@ -7589,7 +7578,7 @@ def register_foundation_tools(
         except SubjectNotFound:
             raise ValueError(_GRAPH_NOT_FOUND_HINT.format(subject_id=subject_id)) from None
         return compact_graph_result(
-            result,
+            with_untracked_dependents(result),
             "graph_neighbors",
             next_step=(
                 "Lower `limit`/`fanout`, pass `edge_types` to narrow the traversal, or call "
@@ -7703,7 +7692,7 @@ def register_foundation_tools(
         except GraphQueryTimeout as exc:
             raise ValueError(str(exc)) from None
         return compact_graph_result(
-            result,
+            with_untracked_dependents(result),
             "graph_edges",
             next_step=(
                 "Lower `limit`, narrow with `src_type`/`dst_type`/`src_id`/`dst_id`, or call "
@@ -11817,7 +11806,6 @@ def register_foundation_tools(
         last feed read).
 
         Mirrors ``GET /api/admin/issue-connectors`` and ``agnes admin issue connector list``.
-        Hidden while the ``issue_connectors`` switch is off.
         """
         async with _self_call_client() as c:
             r = await c.get(f"{base_url}/api/admin/issue-connectors", headers=headers_fn(), timeout=30)
@@ -11832,7 +11820,6 @@ def register_foundation_tools(
             connector_id: The connector's id (``icn_...``).
 
         Mirrors ``GET /api/admin/issue-connectors/{connector_id}`` and ``agnes admin issue connector show``.
-        Hidden while the ``issue_connectors`` switch is off.
         """
         async with _self_call_client() as c:
             r = await c.get(

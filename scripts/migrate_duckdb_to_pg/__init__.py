@@ -98,6 +98,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "agent_thread_post_receipts": ["producer_key"],
     "user_memory_settings": ["user_id"],
     "session_classification_chunks": ["source", "thread_id", "idx"],
+    "session_sensitivity_answers": ["sha256", "model", "questions"],
     "session_sensitivity_state": ["key"],
     "chat_channel_members": ["channel_id", "user_id"],
     "chat_channel_scope_items": ["channel_id", "resource_type", "resource_id"],

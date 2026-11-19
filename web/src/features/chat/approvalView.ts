@@ -26,6 +26,7 @@ export interface ApprovalView {
   preview: ApprovalPreview | null
   facts: ApprovalFact[]
   code: string
+  cut: boolean
   message?: string
   detailsLabel: string
 }
@@ -160,6 +161,16 @@ const removeTitle = (command: string) => {
 const agnesDeleteTitle = (command: string) => {
   const match = AGNES_DELETE.exec(command)
   return match ? `Delete the ${titleCase(match[3] ?? '')} ${match[1]?.toLowerCase()}?` : null
+}
+
+export const cutNotice = (bash: boolean) =>
+  `Only the beginning of this ${bash ? 'command' : 'call'} is shown, because it is too long to show in full. Allowing it runs all of it.`
+
+const cutMeaning = (shown: string): CommandMeaning => {
+  const dangerous = DANGEROUS.find(([pattern]) => pattern.test(shown))
+  return dangerous
+    ? { title: dangerous[1], consequence: CANT_UNDO, danger: true }
+    : { title: null, danger: false }
 }
 
 export interface CommandMeaning {
@@ -300,12 +311,13 @@ const detailsLabel = (
       : 'Show details'
 
 export const approvalView = (card: ApprovalCard, brand: string): ApprovalView => {
-  const args = commandArgs(card.command)
+  const cut = !card.plan && card.commandCut === true
+  const args = cut ? undefined : commandArgs(card.command)
   const preview = card.plan ? null : describePreview(card.preview, brand, args)
   const bash = !card.plan && plainToolName(card.tool) === 'Bash'
   const command = bash ? (typeof args?.command === 'string' ? args.command : card.command) : ''
   const description = typeof args?.description === 'string' ? args.description : ''
-  const meaning = bash ? commandMeaning(command, description) : null
+  const meaning = bash ? (cut ? cutMeaning(command) : commandMeaning(command, description)) : null
   const bare = card.tool ? bareTool(card.tool) : ''
   const local = !card.plan && !preview && !bash
   const ownMessage =
@@ -324,13 +336,14 @@ export const approvalView = (card: ApprovalCard, brand: string): ApprovalView =>
       : local && !buttons.danger && isDestructiveTool(card.tool)
         ? 'tool'
         : null
-  const facts = card.plan
-    ? []
-    : bash
-      ? argFacts(card.command, ['command', 'description'])
-      : preview
-        ? []
-        : argFacts(card.command, ownMessage ? [ownMessage.key] : [])
+  const facts =
+    card.plan || cut
+      ? []
+      : bash
+        ? argFacts(card.command, ['command', 'description'])
+        : preview
+          ? []
+          : argFacts(card.command, ownMessage ? [ownMessage.key] : [])
   const code = card.plan
     ? ''
     : bash
@@ -345,12 +358,13 @@ export const approvalView = (card: ApprovalCard, brand: string): ApprovalView =>
     ...(verbButtons ? { allowLabel: verbButtons[0], denyLabel: verbButtons[1] } : {}),
     ...(destructive ? DESTRUCTIVE_BUTTONS[destructive] : {}),
     danger: buttons.danger || destructive !== null,
-    warnings: preview?.warnings ?? [],
+    warnings: [...(cut ? [cutNotice(bash)] : []), ...(preview?.warnings ?? [])],
     refusal: preview?.refusal,
     plan: card.plan,
     preview,
     facts,
     code: ownMessage ? '' : code,
+    cut,
     message,
     detailsLabel: detailsLabel(message, bash, preview?.kind),
   }

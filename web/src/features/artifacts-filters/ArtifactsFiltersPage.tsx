@@ -61,6 +61,7 @@ import {
   isNoDefaultChannel,
   type FiltersApi,
 } from './api'
+import { takePreparedArtifactsFirstPage } from './firstPage'
 import {
   ArtifactCard,
   toggleCheck,
@@ -165,6 +166,7 @@ import {
   PLACE_DESCRIPTIONS,
   SYSTEMS_SHORT_DESCRIPTION,
   PLACE_TITLES,
+  ROW_LIMIT,
   SORT_LABELS,
   clearFilters,
   joinValues,
@@ -173,6 +175,8 @@ import {
   isFiltered,
   isSentToMe,
   listQuery,
+  pagedListQuery,
+  ARTIFACT_LIST_PAGE_SIZE,
   originFacetQuery,
   spaceFacetQuery,
   ownerIdsToNames,
@@ -195,7 +199,7 @@ const COMPACT_TABLE_MAX = 1100
 const DOCK_MIN = 1100
 const DRAWER_WIDTH = 400
 const AUTO_PAGES = 4
-const RENDER_STEP = 50
+const RENDER_STEP = ARTIFACT_LIST_PAGE_SIZE
 const EXAMPLES_NOTES: Partial<Record<Place, string>> = {
   mine: 'You have not published any artifacts yet.',
 }
@@ -317,6 +321,7 @@ export interface ArtifactsFiltersPageProps {
   client: ApiClient
   search: FiltersSearch
   currentUserId: string | null
+  defaultEntry?: boolean
   isAdmin: boolean
   instanceName: string
   instanceSettings?: ArtifactSettings
@@ -349,6 +354,7 @@ export function ArtifactsFiltersPage({
   client,
   search: routedSearch,
   currentUserId: me,
+  defaultEntry = false,
   isAdmin,
   instanceName,
   instanceSettings,
@@ -487,7 +493,12 @@ export function ArtifactsFiltersPage({
     return () => document.removeEventListener('keydown', onKey)
   }, [])
 
-  const allPlace = useFacets(api, { view: 'all', include_trashed: false })
+  const [checked, setChecked] = useState<ReadonlySet<string>>(new Set())
+  const allPlace = useFacets(
+    api,
+    { view: 'all', include_trashed: false },
+    menu.open || selectedTags.length > 0 || display.group === 'tags' || checked.size > 0,
+  )
 
   const originOn = instanceSettings?.confluence_import_enabled === true
   const isLibrary = place === 'systems'
@@ -497,9 +508,18 @@ export function ArtifactsFiltersPage({
     origin: originOn ? search.origin : undefined,
     space: spacesOn ? search.space : undefined,
   }
-  const query = listQuery(effective)
-  const originCounts = useFacets(api, originFacetQuery(query), originOn)
-  const spaceCounts = useFacets(api, spaceFacetQuery(query), spacesOn)
+  const spacesFirst = !search.sort && !search.q && display.group === 'none'
+  const query = pagedListQuery(effective, spacesOn && spacesFirst)
+  const originCounts = useFacets(
+    api,
+    originFacetQuery(query),
+    originOn && (menu.open || Boolean(search.origin)),
+  )
+  const spaceCounts = useFacets(
+    api,
+    spaceFacetQuery(query),
+    spacesOn && (menu.open || Boolean(search.space)),
+  )
   const spaceTitles = useRef(new Map<string, string>())
   const docked = (width === null || width >= DOCK_MIN) && isLibrary && Boolean(search.sel)
   const legacySel = !isLibrary ? search.sel : undefined
@@ -510,7 +530,11 @@ export function ArtifactsFiltersPage({
   }, [legacySel, legacyBack])
   const list = useInfiniteQuery({
     queryKey: KEYS.list(query),
-    queryFn: ({ pageParam }) => api.list({ ...query, offset: pageParam }),
+    queryFn: async ({ pageParam }) =>
+      (defaultEntry &&
+        pageParam === 0 &&
+        (await takePreparedArtifactsFirstPage(queryClient, api, query))) ||
+      api.list({ ...query, offset: pageParam }),
     initialPageParam: 0,
     getNextPageParam: (last, pages) => {
       const count = pages.reduce((n, page) => n + page.data.length, 0)
@@ -681,6 +705,41 @@ export function ArtifactsFiltersPage({
   const pageRows = sharedPlace ? loaded.filter(isSentToMe) : loaded
   const baseRows = mergeRows(pageRows, appRows, sortOf(search), search.q)
   const truncated = list.hasNextPage
+  const filterWindowQuery = { ...query, limit: ROW_LIMIT, sort: sortOf(search) }
+  const needsFilterWindow =
+    menu.open &&
+    !isLibrary &&
+    !isRecent &&
+    (query.limit ?? ROW_LIMIT) < ROW_LIMIT &&
+    (list.isPending || list.isPlaceholderData || (truncated && loaded.length < ROW_LIMIT))
+  const filterWindow = useQuery({
+    queryKey: [...KEYS.list(filterWindowQuery), 'filter-options'],
+    queryFn: () => api.list(filterWindowQuery),
+    enabled: needsFilterWindow,
+    staleTime: 30_000,
+  })
+  const optionRows = filterWindow.data?.data
+  const filterRows = optionRows
+    ? Array.from(
+        new Map<string, ArtifactRowData>([
+          ...(sharedPlace ? optionRows.filter(isSentToMe) : optionRows).map(
+            (row) => [row.id, row] as const,
+          ),
+          ...baseRows.map((row) => [row.id, row] as const),
+        ]).values(),
+      )
+    : baseRows
+  const filterQueries = [
+    allPlace,
+    ...(needsFilterWindow ? [filterWindow] : []),
+    ...(originOn ? [originCounts] : []),
+    ...(spacesOn ? [spaceCounts] : []),
+  ]
+  const filterOptionsLoading = filterQueries.some((result) => !result.data && result.isFetching)
+  const failedFilterQueries = filterQueries.filter((result) => result.isError && !result.data)
+  const retryFilterOptions = failedFilterQueries.length
+    ? () => failedFilterQueries.forEach((result) => void result.refetch())
+    : undefined
   const appsOff = !appsMerged || apps.data?.enabled === false
   const itemNoun = 'artifact'
   const kinds = lookNext || appsMerged
@@ -715,16 +774,20 @@ export function ArtifactsFiltersPage({
       f.key === 'origin'
         ? {
             ...f,
-            counts: Object.fromEntries(
-              (originCounts.data?.origins ?? []).map((o) => [o.origin, o.count]),
-            ),
+            options: originCounts.data?.origins?.map((o) => o.origin),
+            counts: originCounts.data
+              ? Object.fromEntries(
+                  (originCounts.data.origins ?? []).map((o) => [o.origin, o.count]),
+                )
+              : undefined,
           }
         : f.key === 'space'
           ? {
               ...f,
-              counts: Object.fromEntries(
-                (spaceCounts.data?.spaces ?? []).map((s) => [s.space, s.count]),
-              ),
+              options: spaceCounts.data?.spaces?.map((s) => s.space),
+              counts: spaceCounts.data
+                ? Object.fromEntries((spaceCounts.data.spaces ?? []).map((s) => [s.space, s.count]))
+                : undefined,
               display: (id: string) =>
                 spaceLabel(
                   id,
@@ -828,7 +891,8 @@ export function ArtifactsFiltersPage({
   const nothingAtAll = settled && !failed && baseRows.length === 0 && !filtered && place === 'all'
   const examplesPlace = place === 'all' || place === 'mine'
   const showExamples = examplesPlace && !filtered && !activeView && settled && !failed
-  const guide = useArtifactsGuide(api, !isLibrary)
+  const [guideRequested, setGuideRequested] = useState(false)
+  const guide = useArtifactsGuide(api, !isLibrary && guideRequested)
   useReturnScroll(settled && (!appsMerged || !apps.isPending), !isLibrary)
 
   const serverNarrowed =
@@ -944,8 +1008,17 @@ export function ArtifactsFiltersPage({
   const [newArtifactOpen, setNewArtifactOpen] = useState(false)
   const [newSpaceOpen, setNewSpaceOpen] = useState(false)
   const [spacing, setSpacing] = useState<ArtifactRowData[] | null>(null)
-  const spaceList = useSpaces(client, spacesOn)
-  const canAddToSpace = spacesOn && (!spaceList.isSuccess || canEditSomeSpace(spaceList.data))
+  const spaceList = useSpaces(client, false)
+  const allSpacesLoaded =
+    place === 'all' &&
+    query.sort === 'spaces_first' &&
+    !filtered &&
+    list.isSuccess &&
+    !list.isPlaceholderData &&
+    (!truncated || loaded.some((row) => !row.is_space))
+  const knownSpaces =
+    spaceList.data ?? (allSpacesLoaded ? loaded.filter((row) => row.is_space) : undefined)
+  const canAddToSpace = spacesOn && (!knownSpaces || canEditSomeSpace(knownSpaces))
   const [newSheetOpen, setNewSheetOpen] = useState(false)
   const [bulkRef, bulkHeight] = useElementHeight()
   const [newArtifactPreset, setNewArtifactPreset] = useState<
@@ -1108,8 +1181,7 @@ export function ArtifactsFiltersPage({
     else void copyTitledLink(href, row.title, { copied: 'Link copied' })
   }
 
-  const [checked, setChecked] = useState<ReadonlySet<string>>(new Set())
-  const scopeKey = JSON.stringify([listQuery(effective), selectionOf(search), search.status, place])
+  const scopeKey = JSON.stringify([query, selectionOf(search), search.status, place])
   useEffect(() => {
     setChecked(new Set())
   }, [scopeKey])
@@ -1481,7 +1553,6 @@ export function ArtifactsFiltersPage({
       />
     </>
   ) : null
-  const spacesFirst = !search.sort && !search.q && display.group === 'none'
   const ordered = spacesFirst
     ? [...rows.filter((row) => row.is_space), ...rows.filter((row) => !row.is_space)]
     : rows
@@ -1568,6 +1639,7 @@ export function ArtifactsFiltersPage({
           narrow={narrow}
           apps={apps.data?.enabled === true}
           guide={guide}
+          onGuideNeeded={() => setGuideRequested(true)}
           note={place === 'all' ? undefined : EXAMPLES_NOTES[place]}
           origin={instanceSettings?.origin}
         />
@@ -1800,11 +1872,13 @@ export function ArtifactsFiltersPage({
     <FacetFilter
       label="Filter artifacts"
       facets={facets}
-      rows={baseRows}
+      rows={filterRows}
       selection={selection}
       onChange={setSelection}
       menu={menu}
       counts
+      loading={filterOptionsLoading}
+      onOptionsRetry={retryFilterOptions}
       trigger={trigger}
     />
   )
@@ -2368,6 +2442,7 @@ export function ArtifactsFiltersPage({
                     narrow={narrow}
                     apps={apps.data?.enabled === true}
                     guide={guide}
+                    onGuideNeeded={() => setGuideRequested(true)}
                     origin={instanceSettings?.origin}
                   />
                 )
@@ -2375,9 +2450,8 @@ export function ArtifactsFiltersPage({
               subtitle={
                 headerSearch && !activeView?.description && !spaceTitle ? undefined : (
                   <span
-                    className="tw:line-clamp-2"
+                    className="tw:line-clamp-2 tw:wrap-anywhere"
                     title={activeView?.description}
-                    style={{ overflowWrap: 'anywhere' }}
                   >
                     {spaceTitle ? 'Artifacts in this space you can open.' : placeLede}
                   </span>

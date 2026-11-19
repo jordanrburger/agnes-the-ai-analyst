@@ -96,10 +96,7 @@ export function DataQueries({ mode, queries, fetches = [] }: DataQueriesProps) {
             </span>
           ),
           detail: query.sql ? (
-            <pre
-              className="tw:m-0 tw:overflow-x-auto tw:text-xs"
-              style={{ whiteSpace: 'pre-wrap' }}
-            >
+            <pre className="tw:m-0 tw:overflow-x-auto tw:text-xs tw:whitespace-pre-wrap">
               {query.sql}
             </pre>
           ) : undefined,

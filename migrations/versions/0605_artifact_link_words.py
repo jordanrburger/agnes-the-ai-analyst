@@ -8,8 +8,8 @@ from alembic import op
 
 from src.artifacts.link_words import SEPARATOR, WORD_COUNT, WORD_LIST
 
-revision: str = "0604_artifact_link_words"
-down_revision: str | Sequence[str] | None = "0603_users_admin_reset_token"
+revision: str = "0605_artifact_link_words"
+down_revision: str | Sequence[str] | None = "0604_session_sensitivity_answers"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

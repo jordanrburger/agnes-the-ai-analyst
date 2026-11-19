@@ -2827,7 +2827,7 @@ licence and attribution in `LICENSE.md` beside them, shipped in the image and
 the wheel, never downloaded). They are the artifact's key for a public link,
 about 40 bits, so they carry nothing from the title.
 
-- **Schema** (migration `0604_artifact_link_words`): `artifact_link_words`
+- **Schema** (migration `0605_artifact_link_words`): `artifact_link_words`
   (`words` primary key, `artifact_id`, `issued_at`, `retired_at`) reserves every
   issued sequence for good and has no foreign key, so a purge leaves it;
   `artifacts.link_words` (nullable, unique) names the active one. The migration

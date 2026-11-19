@@ -535,6 +535,7 @@ auth:
 #       quiet_minutes: 30
 #       min_tail_chars: 500
 #     error_after_attempts: 24
+#     concurrency: 8
 #     builtin:
 #       questions_version: 1
 #       categories:

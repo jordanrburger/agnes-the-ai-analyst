@@ -151,7 +151,8 @@ _PUB_COLS_P = ", ".join(f"p.{c.strip()}" for c in _PUB_COLS_BASE.split(",")) + f
 #: Sort keys of :meth:`ArtifactsPgRepository.list_view`. ``opens`` sorts on
 #: the VISIBLE count, so an artifact whose readership the caller may not see
 #: sorts last rather than leaking its rank.
-_LIST_SORT_KEYS = ("updated", "created", "title", "opens", "relevance")
+_LIST_SORT_KEYS = ("updated", "created", "title", "opens", "relevance", "spaces_first")
+_IS_SPACE = "EXISTS (SELECT 1 FROM artifact_spaces sp WHERE sp.artifact_id = p.id)"
 
 
 def _list_sort(sort: str) -> str:
@@ -162,6 +163,7 @@ def _list_sort(sort: str) -> str:
         "title": "lower(p.title) ASC",
         "opens": f"opens_total DESC NULLS LAST, {updated} DESC",
         "relevance": f"search_rank DESC, {updated} DESC",
+        "spaces_first": f"{_IS_SPACE} DESC, {updated} DESC",
     }[sort]
 
 
@@ -1880,8 +1882,7 @@ class ArtifactsPgRepository:
             )
             params["space"] = space
         if is_space is not None:
-            exists = "EXISTS (SELECT 1 FROM artifact_spaces sp WHERE sp.artifact_id = p.id)"
-            where += f" AND {exists}" if is_space else f" AND NOT {exists}"
+            where += f" AND {_IS_SPACE}" if is_space else f" AND NOT {_IS_SPACE}"
         if artifact_ids is not None:
             where += " AND p.id = ANY(:artifact_ids)"
             params["artifact_ids"] = list(artifact_ids)

@@ -129,7 +129,7 @@ transcript or the audit log, can only take participants who hold that right.
 
 ## Issue Connectors
 
-With **Issue Connectors** (`issue_connectors`) on, create a connector with
+Create a connector with
 `agnes admin issue connector create --name <name>` and give the token it
 prints to whoever runs the connector.
 Name the email domains whose posters should be recognised as users with
@@ -142,7 +142,7 @@ Add `--opens-threads` to have the connector open a thread for each report
 filed in Agnes.
 Add `--shares-people` to tell the connector the names and email addresses of
 the people in the team that holds each report.
-With triage and **Automated answers** (`issue_answer_first`) on,
+With triage on,
 `agnes admin issue connector update <name> --answers-first` has that connector
 answer each report before it reaches its responder, and
 `--answer-timeout <minutes>` sets how long a report waits for it.

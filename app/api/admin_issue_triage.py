@@ -48,7 +48,7 @@ class ResponderBody(BaseModel):
     group_id: str | None = Field(default=None, description="The group, for a `group` responder.")
     sensitive: bool = Field(
         default=False,
-        description="Its reports skip the answer-first hold and go straight to it (`issue_answer_first`).",
+        description="Its reports skip the answer-first hold and go straight to it.",
     )
 
 
