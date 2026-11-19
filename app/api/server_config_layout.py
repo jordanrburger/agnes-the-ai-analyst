@@ -1927,6 +1927,23 @@ FIELDS: dict[str, _Field] = {
         "another operation holds, after which the background job runs again a minute later, and how long each "
         "delete statement of the final step may run (twice this value), after which the job uses up one of its attempts.",
     },
+    "session_telemetry.claims_statement_timeout_s": {
+        "label": "Identity claims query limit (seconds)",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "Limit (1-25 s, 10 by default) for each database query of an identity claims read (agnes admin "
+        "telemetry claims); it also bounds the wait for a free database connection slot. Past it the read answers "
+        "503 identity_claims_timeout.",
+    },
+    "session_telemetry.claims_read_timeout_s": {
+        "label": "Identity claims read limit (seconds)",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "Limit (1-25 s, 20 by default) shared by all database queries of one identity claims read; each "
+        "query gets at most what is left of it. Kept below the 30 s the CLI and the MCP tool wait.",
+    },
     "session_analysis.corpora": {
         "label": "Conversations to analyse",
         "area": "knowledge",
@@ -2921,7 +2938,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "When a graph answer about relationships includes a table or a metric, it also says that data apps and "
         "pipelines outside Agnes are not recorded, so whether any of them depends on it is unknown. Without this, "
-        "agents can read their absence as \"nothing depends on it\".",
+        'agents can read their absence as "nothing depends on it".',
         "control": "toggle",
     },
     "graph.record_organisations": {
@@ -8525,6 +8542,10 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (("instance.activity_leaderboard_teams",), {"key": "instance.activity_leaderboard", "values": [True]}),
     (("features.activity_skills",), {"key": "instance.activity_leaderboard", "values": [True]}),
     (("session_telemetry.quiet_after_hours",), {"key": "features.quiet_telemetry", "values": [True]}),
+    (
+        ("session_telemetry.claims_statement_timeout_s", "session_telemetry.claims_read_timeout_s"),
+        {"key": "features.telemetry_identity_hints", "values": [True]},
+    ),
     (("session_analysis.",), {"key": "session_analysis.enabled", "values": [True]}),
     (("disk_guard.",), {"key": "features.disk_guard", "values": [True]}),
     (

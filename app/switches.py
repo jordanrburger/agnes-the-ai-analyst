@@ -6735,8 +6735,8 @@ SWITCHES: tuple[Switch, ...] = (
             "Identity hints: a client identity seen through a shared telemetry token keeps the latest "
             "`user.email` and `agnes.user` its sessions sent when neither matched an active account, and "
             "`agnes admin telemetry identities`, its API and MCP tool show them as a hint for `assign`; the hint "
-            "never attributes a session. `agnes admin telemetry claims <identity-id>` reads the identity's "
-            "latest stored telemetry batches. Off: no hint is stored or shown, and "
+            "never attributes a session. `agnes admin telemetry claims <identity-id>` reads the latest stored "
+            "telemetry batches found through the identity's latest 100 sessions. Off: no hint is stored or shown, and "
             "`GET /api/admin/telemetry/identities/{identity_id}/claims` answers 404. Postgres only. Read on "
             "every request."
         ),

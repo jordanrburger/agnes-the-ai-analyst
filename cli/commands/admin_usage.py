@@ -1252,6 +1252,13 @@ def _identity_error(resp, context: str) -> None:
                 err=True,
             )
             raise typer.Exit(1)
+    if resp.status_code == 503 and _error_code(resp) == "identity_claims_timeout":
+        typer.echo(
+            "[err] reading this identity's stored telemetry timed out or was cancelled on the server; retry later "
+            "(limits: session_telemetry.claims_statement_timeout_s, session_telemetry.claims_read_timeout_s)",
+            err=True,
+        )
+        raise typer.Exit(1)
     if resp.status_code == 422:
         if _error_code(resp) == "user_not_assignable":
             typer.echo("[err] that account cannot own telemetry sessions — assign a human account", err=True)
@@ -1622,9 +1629,9 @@ def claims(
         typer.echo(json.dumps(data, indent=2, default=str))
         return
     if not data["batches"]:
-        state = "past retention" if data["past_retention"] else "none stored for it"
+        state = "past retention" if data["past_retention"] else "none found through its latest sessions"
         typer.echo(
-            f"no stored batches: this identity was last seen {data['last_seen_at']} and batches are kept "
+            f"no matching batches: this identity was last seen {data['last_seen_at']} and batches are kept "
             f"{data['retention_days']} days ({state})"
         )
         typer.echo("source: server")
