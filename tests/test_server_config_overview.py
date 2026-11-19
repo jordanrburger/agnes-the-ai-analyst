@@ -1150,7 +1150,6 @@ def test_chat_models_offer_what_a_save_accepts(engine, providers, switches, expe
 def test_a_refused_chat_start_is_read_back_from_the_audit_trail(seeded_app, monkeypatch):
     from app.chat.llm_main import record_claude_gate, start_refused_without_claude
 
-    monkeypatch.setattr("app.chat.llm_main.switch_on", lambda: True)
     assert start_refused_without_claude() is False
     record_claude_gate(refused=True)
     assert start_refused_without_claude() is True
@@ -1167,18 +1166,23 @@ def test_a_refused_chat_start_is_read_back_from_the_audit_trail(seeded_app, monk
         (None, "", False),
     ],
 )
-def test_an_agent_cannot_be_pinned_to_claude_while_chat_has_no_claude_provider(monkeypatch, model, key, refused):
+def test_an_agent_cannot_be_pinned_to_claude_while_chat_has_no_claude_provider(
+    e2e_env, monkeypatch, model, key, refused
+):
+    import yaml
+
+    from app import instance_config
     from app.api.server_config_ai_providers import claude_model_refusal
 
     config = {
         "ai": {"providers": {"router": _ROUTER}},
         "chat": {"enabled": True, "provider": "docker", "harness": "copilot"},
     }
+    (e2e_env["data_dir"] / "state" / "instance.yaml").write_text(yaml.dump(config))
+    instance_config._instance_config = None
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     if key:
         monkeypatch.setenv("ANTHROPIC_API_KEY", key)
-    monkeypatch.setattr("app.instance_config.load_instance_config", lambda **_: config)
-    monkeypatch.setattr("app.chat.llm_main.switch_on", lambda: True)
     reason = claude_model_refusal(model)
     assert (reason is not None) is refused
     if refused:
