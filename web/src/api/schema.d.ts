@@ -1807,6 +1807,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/data-requests/{request_id}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["start_data_request_api_admin_data_requests__request_id__start_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/data-sources/overview": {
         parameters: {
             query?: never;
@@ -16591,6 +16607,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/memory/open-questions/{question_id}/draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["draft_memory_open_question_answer_api_memory_open_questions__question_id__draft_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/memory/open-questions/{question_id}/resolution": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["resolve_memory_open_question_api_memory_open_questions__question_id__resolution_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/memory/open-questions/{question_id}/split": {
         parameters: {
             query?: never;
@@ -16984,6 +17032,54 @@ export interface paths {
         };
         get?: never;
         put: operations["set_memory_source_gap_domain_api_memory_source_gaps__gap_id__domain_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/memory/use-report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["memory_use_report_api_memory_use_report_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/memory/use-report/judge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["start_memory_use_judge_api_memory_use_report_judge_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/memory/use-report/judge/{job_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_memory_use_judge_run_api_memory_use_report_judge__job_id__get"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -19594,6 +19690,38 @@ export interface paths {
         put?: never;
         post: operations["stop_chain_api_v1_agent_handoff_chains__chain_id__stop_post"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent-handoff-permissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_handoff_permissions_api_v1_agent_handoff_permissions_get"];
+        put?: never;
+        post: operations["allow_handoff_pair_api_v1_agent_handoff_permissions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent-handoff-permissions/{from_agent_id}/{to_agent_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["revoke_handoff_pair_api_v1_agent_handoff_permissions__from_agent_id___to_agent_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -27418,6 +27546,7 @@ export interface components {
         };
         AgentHandoffPermission: {
             from_agent: string;
+            other_owner?: string | null;
             state: string;
             to_agent: string;
         };
@@ -30485,6 +30614,7 @@ export interface components {
             detail: string;
             missing: "data" | "definition";
             question: string;
+            source_hint?: components["schemas"]["SourceHint"] | null;
             table_ids?: string[];
             what: string;
         };
@@ -30506,7 +30636,7 @@ export interface components {
             missing: "data" | "definition";
             question: string;
             resolved_at?: string | null;
-            state: "open" | "added" | "duplicate" | "declined" | "resolved";
+            state: "open" | "in_progress" | "added" | "duplicate" | "declined" | "resolved";
             table_ids: string[];
             what: string;
         };
@@ -33896,20 +34026,25 @@ export interface components {
             added_table_ids?: string[];
             created_at: string;
             id: string;
+            in_progress_at?: string | null;
+            in_progress_by?: string | null;
             merged_into?: string | null;
             people: number;
             reports: number;
             resolution_note?: string | null;
             resolved_at?: string | null;
             resolved_by?: string | null;
-            state: "open" | "added" | "duplicate" | "declined";
+            state: "open" | "in_progress" | "added" | "duplicate" | "declined";
             updated_at: string;
             what: string;
         };
         DataRequestDetail: {
             added_table_ids?: string[];
+            can_mark_in_progress: boolean;
             created_at: string;
             id: string;
+            in_progress_at?: string | null;
+            in_progress_by?: string | null;
             merged_into?: string | null;
             people: number;
             reports: number;
@@ -33917,7 +34052,8 @@ export interface components {
             resolution_note?: string | null;
             resolved_at?: string | null;
             resolved_by?: string | null;
-            state: "open" | "added" | "duplicate" | "declined";
+            source_hints?: components["schemas"]["SourceHint"][];
+            state: "open" | "in_progress" | "added" | "duplicate" | "declined";
             updated_at: string;
             what: string;
         };
@@ -33933,6 +34069,7 @@ export interface components {
             id: string;
             question: string;
             reporter?: string | null;
+            source_hint?: components["schemas"]["SourceHint"] | null;
             surface: string;
             table_ids: string[];
             user_id: string;
@@ -36368,6 +36505,7 @@ export interface components {
             conflicted: number;
             counted: number;
             group?: string | null;
+            mixed_units?: boolean | null;
             no_value: number;
             no_via?: number | null;
             provisional?: number | null;
@@ -36398,6 +36536,7 @@ export interface components {
             rows: components["schemas"]["GraphAggregateRow"][];
             rows_truncated: boolean;
             scope_note: string;
+            units?: components["schemas"]["GraphAggregateUnit"][] | null;
             unparsed: number;
             value?: number | string | null;
         };
@@ -36436,6 +36575,12 @@ export interface components {
             id: string;
             provisional?: boolean | null;
             src?: string | null;
+            unit?: string | null;
+            value?: number | string | null;
+        };
+        GraphAggregateUnit: {
+            counted: number;
+            unit?: string | null;
             value?: number | string | null;
         };
         GraphAggregateVia: {
@@ -36640,6 +36785,11 @@ export interface components {
             context: string;
             goal: string;
         };
+        HandoffCandidateOut: {
+            id: string;
+            name: string;
+            owner?: string | null;
+        };
         HandoffListOut: {
             data: components["schemas"]["HandoffView"][];
         };
@@ -36650,6 +36800,32 @@ export interface components {
             session_id: string;
             status: "handed_off" | "needs_permission";
             waiting: boolean;
+        };
+        HandoffPairOut: {
+            allowed_at?: string | null;
+            from_agent: string;
+            from_agent_id: string;
+            to_agent: string;
+            to_agent_id: string;
+            to_agent_owner?: string | null;
+        };
+        HandoffPermissionAllowOut: {
+            allowed_at?: string | null;
+            from_agent: string;
+            from_agent_id: string;
+            started: string[];
+            to_agent: string;
+            to_agent_id: string;
+            to_agent_owner?: string | null;
+        };
+        HandoffPermissionBody: {
+            from_agent: string;
+            to_agent: string;
+        };
+        HandoffPermissionListOut: {
+            candidates: components["schemas"]["HandoffCandidateOut"][];
+            data: components["schemas"]["HandoffPairOut"][];
+            waiting: components["schemas"]["HandoffWaitingOut"][];
         };
         HandoffView: {
             created_at?: string | null;
@@ -36663,6 +36839,17 @@ export interface components {
             status: "queued" | "working" | "retrying" | "done" | "failed" | "waiting_for_permission" | "denied";
             status_text: string;
             to_agent: string;
+        };
+        HandoffWaitingOut: {
+            created_at?: string | null;
+            from_agent: string;
+            from_agent_id: string;
+            goal: string;
+            handoff_id: string;
+            origin: "chat" | "channel" | "unattended";
+            to_agent: string;
+            to_agent_id: string;
+            to_agent_owner?: string | null;
         };
         HarnessConnectionOut: {
             id: string;
@@ -39684,7 +39871,9 @@ export interface components {
             curator_tools?: boolean | null;
             data_requests?: boolean | null;
             five_tabs?: boolean | null;
+            metric_notes?: boolean | null;
             metric_owner: boolean;
+            question_decide?: boolean | null;
             questions?: boolean | null;
             review_status?: boolean | null;
             skill_proposals?: boolean | null;
@@ -40882,6 +41071,17 @@ export interface components {
         OpenQuestionAnswerIn: {
             answer: string;
         };
+        OpenQuestionAskerOut: {
+            first_asked_at: string;
+            last_asked_at: string;
+            name: string;
+            times: number;
+            user_id: string;
+        };
+        OpenQuestionAskersOut: {
+            named: components["schemas"]["OpenQuestionAskerOut"][];
+            others: number;
+        };
         OpenQuestionConversationOut: {
             conversation_end: string | null;
             prompt_version: number;
@@ -40891,6 +41091,7 @@ export interface components {
             topic_name: string | null;
         };
         OpenQuestionDetailOut: {
+            askers?: components["schemas"]["OpenQuestionAskersOut"] | null;
             conversations: components["schemas"]["OpenQuestionConversationOut"][];
             paraphrase_group: components["schemas"]["OpenQuestionGroupOut"];
             question: components["schemas"]["OpenQuestionOut"];
@@ -40909,6 +41110,12 @@ export interface components {
             domain_id: string;
             name: string;
             owners: components["schemas"]["OpenQuestionOwnerOut"][];
+        };
+        OpenQuestionDraftOut: {
+            answer: string | null;
+            destination: ("memory" | "decision" | "metric") | null;
+            failure?: ("no_model" | "model_failed" | "nothing_drafted") | null;
+            reason: string | null;
         };
         OpenQuestionGapOut: {
             gap_id: string;
@@ -40962,6 +41169,19 @@ export interface components {
         OpenQuestionOwnerOut: {
             name: string;
             user_id: string;
+        };
+        OpenQuestionResolutionIn: {
+            metric_address?: string | null;
+            target: "memory" | "decision" | "metric";
+            text: string;
+            title?: string | null;
+        };
+        OpenQuestionResolutionOut: {
+            decision_id: string | null;
+            notified: number;
+            proposal_id: string | null;
+            question: components["schemas"]["OpenQuestionOut"];
+            target: "memory" | "decision" | "metric";
         };
         OpenQuestionSampleOut: {
             conversation_end: string | null;
@@ -46665,6 +46885,12 @@ export interface components {
             gap_id: string;
             title: string;
         };
+        SourceHint: {
+            location: string;
+            quote: string;
+            report: string;
+            system: string;
+        };
         SourceLastRun: {
             created_at?: string | null;
             deferred: components["schemas"]["RejectionRow"][];
@@ -48916,6 +49142,90 @@ export interface components {
             description: string;
             prompt: string;
             title: string;
+        };
+        UseJudgeBody: {
+            confirm: boolean;
+            days: number;
+            max_usd: number;
+        };
+        UseJudgeEstimateOut: {
+            calls: number;
+            conversations: number;
+            days: number;
+            estimated_usd_ceiling: number;
+            fits_cap: boolean;
+            max_usd: number;
+            model: string;
+            pairs: number;
+        };
+        UseJudgeRunOut: {
+            created_at: string | null;
+            days: number | null;
+            error: string | null;
+            finished_at: string | null;
+            job_id: string;
+            max_usd: number | null;
+            result: {
+                [key: string]: unknown;
+            } | null;
+            started_at: string | null;
+            status: string;
+        };
+        UseJudgeStartedOut: {
+            deduped: boolean;
+            estimate: components["schemas"]["UseJudgeEstimateOut"];
+            job_id: string | null;
+            started: boolean;
+        };
+        UseReportCandidatesOut: {
+            either: number;
+            entity_terms: number;
+            same_topic: number;
+        };
+        UseReportCorpusOut: {
+            conversations_reached: number;
+            conversations_with_facets: number;
+            kind_separable: boolean;
+            source: string;
+        };
+        UseReportItemOut: {
+            candidate_misses: components["schemas"]["UseReportCandidatesOut"] | null;
+            cited: number | null;
+            cited_without_load: number | null;
+            context_tokens: number;
+            item_id: string;
+            loaded: number;
+            loaded_and_cited: number | null;
+            loaded_not_cited: number | null;
+            retrieved: number;
+            retrieved_unsplit: number;
+            revision: number;
+            searched: number | null;
+            success_rate_when_cited: number | null;
+            success_rate_when_loaded: number | null;
+            title: string;
+            token_estimate: number;
+        };
+        UseReportOut: {
+            corpora: components["schemas"]["UseReportCorpusOut"][];
+            days: number;
+            generated_at: string;
+            items: components["schemas"]["UseReportItemOut"][];
+            totals: components["schemas"]["UseReportTotalsOut"];
+            transcript_derived: boolean;
+        };
+        UseReportTotalsOut: {
+            budget_tokens: number;
+            candidate_misses: number | null;
+            candidate_misses_label: string;
+            context_tokens_loaded: number;
+            conversations_cited: number | null;
+            conversations_loaded: number;
+            conversations_retrieved: number;
+            conversations_retrieved_unsplit: number;
+            conversations_searched: number | null;
+            items_active: number;
+            loaded_never_cited_share: number | null;
         };
         UserActivityResponse: {
             pagination: components["schemas"]["PageInfo"];
@@ -55618,6 +55928,49 @@ export interface operations {
                 "application/json": components["schemas"]["DataRequestResolutionBody"];
             };
         };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataRequestDetail"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_data_request_api_admin_data_requests__request_id__start_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             200: {
                 headers: {
@@ -105998,6 +106351,96 @@ export interface operations {
             };
         };
     };
+    draft_memory_open_question_answer_api_memory_open_questions__question_id__draft_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenQuestionDraftOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resolve_memory_open_question_api_memory_open_questions__question_id__resolution_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpenQuestionResolutionIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenQuestionResolutionOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     split_memory_open_question_api_memory_open_questions__question_id__split_put: {
         parameters: {
             query?: never;
@@ -107223,6 +107666,143 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SourceGapOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    memory_use_report_api_memory_use_report_get: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UseReportOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_memory_use_judge_api_memory_use_report_judge_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UseJudgeBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UseJudgeStartedOut"];
+                };
+            };
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_memory_use_judge_run_api_memory_use_report_judge__job_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UseJudgeRunOut"];
                 };
             };
             401: {
@@ -115088,6 +115668,136 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ChainOut"];
                 };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_handoff_permissions_api_v1_agent_handoff_permissions_get: {
+        parameters: {
+            query?: {
+                agent_id?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HandoffPermissionListOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    allow_handoff_pair_api_v1_agent_handoff_permissions_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HandoffPermissionBody"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HandoffPermissionAllowOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_handoff_pair_api_v1_agent_handoff_permissions__from_agent_id___to_agent_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                from_agent_id: string;
+                to_agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             401: {
                 headers: {
@@ -127824,6 +128534,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentSettingsChangeOut"];
+                };
+            };
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -128010,6 +128728,14 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OwnSettingsOut"];
+                };
+            };
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentSettingsChangeOut"];
                 };
             };
             401: {

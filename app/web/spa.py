@@ -304,6 +304,12 @@ def _collaborative_sessions_available() -> bool:
     return get_agent_profiles_enabled() and channels_enabled() and collaborative_sessions_enabled()
 
 
+def _agent_handoffs_available() -> bool:
+    from src.agent_handoffs.settings import enabled
+
+    return get_agent_profiles_enabled() and enabled()
+
+
 def _agent_handoff_chains_available() -> bool:
     from src.agent_handoffs.settings import chains_enabled
 
@@ -353,6 +359,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "sharepoint": _sharepoint_available,
     "chat_channels": _chat_channels_available,
     "collaborative_sessions": _collaborative_sessions_available,
+    "agent_handoffs": _agent_handoffs_available,
     "agent_handoff_chains": _agent_handoff_chains_available,
     "agent_workflows_authoring": workflow_authoring_available,
     "telemetry_health": _telemetry_health_enabled,
@@ -2263,6 +2270,11 @@ def _memory_review_roles(user: dict[str, Any]) -> dict[str, Any]:
         roles["data_requests"] = True
     if _corporate_memory_available() and switch_value("memory_curator_routing"):
         roles["curator_routing"] = True
+    if _corporate_memory_available() and switch_value("memory_question_decide"):
+        from src.semantic.effective import annotations_enabled
+
+        roles["question_decide"] = True
+        roles["metric_notes"] = bool(annotations_enabled())
     if curator_tools_on():
         curated = curated_domain_ids(user)
         roles = {**roles, "curator_tools": True, "curated_domain_ids": sorted(curated or [])}

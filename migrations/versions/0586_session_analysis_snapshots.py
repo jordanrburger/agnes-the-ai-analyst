@@ -1,7 +1,7 @@
 """session analysis snapshots
 
-Revision ID: 0584_session_analysis_snapshots
-Revises: 0583_tool_admin_read_only
+Revision ID: 0586_session_analysis_snapshots
+Revises: 0585_claim_values
 Create Date: 2026-11-18
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0584_session_analysis_snapshots"
-down_revision: str | Sequence[str] | None = "0583_tool_admin_read_only"
+revision: str = "0586_session_analysis_snapshots"
+down_revision: str | Sequence[str] | None = "0585_claim_values"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

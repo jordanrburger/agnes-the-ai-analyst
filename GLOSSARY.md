@@ -59,6 +59,10 @@ _Avoid_: Contradiction, conflict (unqualified)
 A count, sum, average, median, minimum or maximum computed only over what the caller can read, with the number of facts it left out and why. Exact over that caller's view, not the company's true number. Shown as `graph_aggregate` and `agnes graph aggregate`.
 _Avoid_: Aggregate query, total (unqualified), true number
 
+**Typed Value**:
+The value of an Attribute that the ontology declares a number, integer, date or datetime, read once when the Claim is stored and kept beside the value as written. A number keeps its currency symbol or code as its unit, and a list Attribute keeps each item of a JSON array. Values the graph can't read stay unparsed and are never guessed at. Exact Answers never add values with different units.
+_Avoid_: Parsed attribute, coerced value, normalized value
+
 **Second Hop**:
 In an Exact Answer, one more relationship type followed from one end of the first relationship, such as projects for a client and then that client's industry. The node it reaches is the far end. A subject with no second hop the caller can read is counted as `no_via`, which doesn't mean it has none.
 _Avoid_: Join, path, multi-hop (an Exact Answer follows at most one)
@@ -953,11 +957,11 @@ The card the web chat shows under an answer the agent could not give: one senten
 _Avoid_: Can't-Answer Report (that is the filed report), refusal card
 
 **Data Request**:
-A request, gathered from Can't-Answer Reports, for data that is not in Agnes at all. There is one open request per missing thing, and reporting it again adds the reporter to it without telling them that anyone else asked. An admin resolves it as added, a duplicate of another request or declined, and the people who reported it are told when it is added or declined.
+A request, gathered from Can't-Answer Reports, for data that is not in Agnes at all. There is one open request per missing thing, and reporting it again adds the reporter to it without telling them that anyone else asked. A report may carry a **source hint**: where the person said the data lives (a system, a schema or table, a report or dashboard that already uses it) together with their own words saying so. An admin may mark an open request **in progress**, which its reporters see on their own reports, and resolves it as added, a duplicate of another request or declined; the people who reported it are told when it is added or declined.
 _Avoid_: Source Gap (the data is there), data ticket
 
 **Open Knowledge Question**:
-Something people needed the organisation to have decided or written down, and it had not, gathered from every conversation that ran into it, whatever its wording. Its wordings are the different ways people asked it: they are grouped when their conversations share a Conversation Topic and their words overlap, or when an admin merges them, and an admin can split a wording out. An admin answers the question, and the answer goes to review as an improvement proposal like any taught fact, dismisses it, or requests a decision; whichever happens closes every wording. An answered or dismissed question comes back when a conversation the decision did not consider asks it again, so answered is a state, not an end.
+Something people needed the organisation to have decided or written down, and it had not, gathered from every conversation that ran into it, whatever its wording. Its wordings are the different ways people asked it: they are grouped when their conversations share a Conversation Topic and their words overlap, or when an admin merges them, and an admin can split a wording out. An admin answers the question, and the answer goes to review as an improvement proposal like any taught fact, dismisses it, or requests a decision; whichever happens closes every wording. Where deciding in place is on, an admin can also decide it in one step: an answer drafted with Agnes and edited is approved as a Company Decision in their name, as an answer that goes to review, or as a proposed note on an existing metric. The people who asked it are then told it was answered, in their own wording, once the result reaches them: at once for a Company Decision or a metric note, and when the proposal is applied for an answer that went to review. An answered or dismissed question comes back when a conversation the decision did not consider asks it again, so answered is a state, not an end.
 _Avoid_: Knowledge gap (reads as a gap in a written-down source), open question (alone), missing knowledge, variant (for a wording)
 
 **Memory Check**:
@@ -967,6 +971,18 @@ _Avoid_: Test, eval (alone), validation, data probe (a different instrument that
 **Memory Reach Comparison**:
 The success rate of conversations a Memory Item reached (delivered to them, returned by a search or cited) beside conversations in the same Conversation Topics that none reached. It is observational, not a measure of effect: who an item reaches isn't random, and reaching a conversation doesn't mean it was used. A Memory Check is what tests whether an item changes the answer.
 _Avoid_: Impact (for this comparison), lift, effect
+
+**Memory Use Report**:
+For each approved Memory Item, how many conversations it was loaded into, how many found it through a search, how many answers cited it, the context it cost, and its Candidate Misses. A citation can only be told apart from a search in web chat. It counts what is recorded; an answer that followed an item without citing it reads as not used.
+_Avoid_: Usage report (alone), memory analytics, Memory Reach Comparison (the success-rate comparison)
+
+**Candidate Miss**:
+A conversation where an approved Memory Item may have applied but was neither loaded into it nor cited: the conversation is in a Conversation Topic where the item was cited elsewhere, or its summary names what the item is about, and the item could have reached its person. It is unconfirmed until someone, or a model, judges it.
+_Avoid_: Miss (alone), missed memory, false negative
+
+**Memory Use Judge**:
+A paid run, started by a super admin with a spending cap, in which a model reads each conversation's summary and final answer and decides, for every approved Memory Item that was loaded but not cited or is a Candidate Miss, whether it applied and whether the answer used it. It confirms or rejects what the Memory Use Report can only count, keeps counts per item and changes nothing in memory.
+_Avoid_: Memory audit, usage eval, judge (alone)
 
 **Memory Re-check**:
 A memory item's own memory checks run again, on a schedule or when asked, against what agents receive today, to show the item is still true and still changes the answer. Only the item as delivered is tested, never a version without it. A check that stops passing opens an improvement proposal to update the item; a re-check never changes the item by itself, and one that errored is no verdict at all. An item addressed to one group is not re-checked, because the check runner cannot act as the group.
@@ -1261,6 +1277,10 @@ _Avoid_: anonymous session, orphan session
 **Required Telemetry**:
 An instance setting naming the groups whose members' coding-agent sessions must reach the instance. For a member, `agnes onboard` turns session telemetry on and `agnes update` turns it back on when it was switched off.
 _Avoid_: mandatory telemetry, forced telemetry, telemetry enforcement
+
+**Telemetry Mode**:
+How a person's machine decides which Claude Code sessions it sends: `always` sends every session except from folders turned off with `agnes telemetry off`, `opt-in` sends only from folders turned on with `agnes telemetry on`, and `required` sends every session whatever a folder says, because the person is a Required Telemetry member. A person chooses `always` or `opt-in` only while the server offers the choice; Codex is set up only in `always`.
+_Avoid_: telemetry switch (that is the `AGNES_TELEMETRY` value a folder carries), per-folder telemetry, consent mode
 
 **Quiet Telemetry**:
 A person who holds a telemetry token and had a Claude Code or Codex session uploaded within the quiet window, but from whom no telemetry arrived in it. Shown to admins as "Telemetry gone quiet" and to the person in `agnes telemetry status`.
@@ -1883,8 +1903,12 @@ Work one agent hands to another agent of the same owner to do in the background,
 _Avoid_: Delegation (a synchronous sub-request answered within the same reply), Agent Exchange (between two people's agents)
 
 **Handoff Chain**:
-The agents one piece of handed-off work passed through, in order, shown as one line such as "Pipeline Watch → Deal Desk → Finance Desk". Each agent in it is one the person may use; the person allows each pair of agents once, a handoff back to an agent already in the chain is refused, and Stop stops every agent in it. Exists only where agent chains are turned on.
+The agents one piece of handed-off work passed through, in order, shown as one line such as "Pipeline Watch → Deal Desk → Finance Desk". An agent in it hands on only to agents of its own owner, except that the person's own agent may also hand to an agent shared with them, and the person may use each one; the person allows each pair of agents once, a handoff back to an agent already in the chain is refused, and Stop stops every agent in it. Exists only where agent chains are turned on.
 _Avoid_: Delegation chain, agent pipeline, workflow (a Workflow is a different thing)
+
+**Handoff Permission**:
+One person's standing yes for one agent to hand work to one other agent, in that direction only, such as "Pipeline Watch may hand off to Deal Desk". The receiving agent has the same owner as the handing one or, when the handing agent is the person's own, is an agent shared with them. An unattended run hands off only where a Handoff Permission exists, and otherwise waits for the person to allow it. The person sees, allows ahead of time and takes back each one under "Hands off to" on the agent's page. It belongs to that person alone and is dropped when either agent gets a new owner.
+_Avoid_: Handoff grant, trust (a grant is a group's access to a resource), allowlist
 
 **Thread Footprint**:
 The data a Channel Thread's answers may have been built from; a member reads the thread only while they can read all of it. In this version it is the whole Channel Scope.
