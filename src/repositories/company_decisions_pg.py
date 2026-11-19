@@ -161,7 +161,7 @@ class CompanyDecisionsPgRepository:
         stmt = (
             sa.select(t)
             .where(
-                t.c.status.in_([ACTIVE, SUPERSEDED]),
+                t.c.status.in_([ACTIVE, SUPERSEDED, RETIRED]),
                 t.c.confirmed_at >= since,
                 t.c.confirmed_at < until,
             )

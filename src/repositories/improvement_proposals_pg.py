@@ -127,9 +127,11 @@ _IMPACT = sa.text(
     f"AND {_ORGANISATION_SCOPE}"
 )
 _APPLIED_BETWEEN = sa.text(
-    "SELECT p.id, p.target_kind, p.action, p.subject, p.payload->>'statement' AS statement, p.decided_at, "
+    "SELECT p.id, p.target_kind, p.action, p.subject, "
+    "CASE WHEN p.target_kind = 'semantic_model' THEN p.payload->>'new_text' "
+    "ELSE p.payload->>'statement' END AS statement, p.decided_at, "
     "p.support_distinct_users FROM improvement_proposals p "
-    "WHERE p.status = 'applied' AND p.target_kind IN ('memory', 'semantic_model') "
+    "WHERE p.status = 'applied' AND p.target_kind IN ('memory', 'semantic_model') AND p.action <> 'retire' "
     "AND p.decided_at >= :since AND p.decided_at < :until "
     "AND coalesce(p.payload->>'scope', 'all') = 'all' "
     "AND coalesce(p.payload->>'admin_only', 'false') <> 'true' "

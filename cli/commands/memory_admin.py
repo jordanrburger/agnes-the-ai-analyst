@@ -1016,6 +1016,9 @@ def memory_improvements(
 
     Show the company decisions, approved company-wide memory and semantic proposals, and the open questions
     answered or decided in a period, a week by default. Needs deciding in place (memory_question_decide) on.
+
+    Server-only: decisions, proposals and open questions are corporate memory app-state on the server, never pulled
+    locally.
     """
     params = {key: value for key, value in (("since", since), ("until", until)) if value}
     resp = api_get("/api/memory/improvements", params=params)

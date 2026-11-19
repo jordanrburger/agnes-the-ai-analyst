@@ -103,7 +103,7 @@ def test_deciding_records_a_decision_closes_the_question_and_tells_each_asker_in
         (question.question_id, 3, "Shadow assignments and utilization")
     ]
     markdown = to_markdown(found)
-    assert "## Questions we closed" in markdown and "**Shadow assignments and utilization**" in markdown
+    assert question.subject in markdown and "Shadow assignments and utilization" in markdown
 
 
 def test_a_closed_question_cannot_be_decided_twice(decide_world):

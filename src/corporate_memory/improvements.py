@@ -90,7 +90,7 @@ def improvements(since: datetime, until: datetime) -> Improvements:
             ImprovedQuestion(
                 question_id=group.question_id,
                 subject=group.subject,
-                status=group.status,
+                status=group.closed_status or group.status,
                 people=group.distinct_users,
                 conversations=group.conversations,
                 closed_at=group.decided_at,
