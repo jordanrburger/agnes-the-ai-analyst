@@ -72,6 +72,15 @@
   background: color-mix(in oklch, var(--ds-text-primary) 8%, transparent);
 }
 
+.page-sheet__heading {
+  display: block;
+  width: 58%;
+  height: clamp(5px, 2cqi, 9px);
+  margin-bottom: clamp(2px, 0.8cqi, 4px);
+  border-radius: 999px;
+  background: color-mix(in oklch, var(--ds-text-primary) 16%, transparent);
+}
+
 .page-sheet__line:first-child {
   background: color-mix(in oklch, var(--sheet-tone) 28%, transparent);
 }
@@ -118,6 +127,22 @@ a:hover .page-sheet--single {
   color: var(--ds-text-secondary);
   font-size: clamp(9px, 3.3cqi, 12px);
   line-height: 1.45;
+}
+
+.page-sheet__face > .page-sheet__summary:first-child {
+  -webkit-line-clamp: 7;
+  color: var(--ds-text-secondary);
+  font-size: clamp(10px, 3.7cqi, 13.5px);
+  line-height: 1.5;
+}
+
+.page-sheet__glyph {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  padding-bottom: 12%;
+  color: color-mix(in oklch, var(--sheet-tone) 70%, var(--ds-text-muted));
 }
 
 .page-sheet__sketch {

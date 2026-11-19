@@ -39,6 +39,85 @@ def resolve_value(definition: dict[str, Any], value: Any) -> Any:
     return value
 
 
+_BINDING_NAME = re.compile(r"^\$bindings\.([a-z][a-z0-9_]*)$")
+AGENT_TOOL = re.compile(r"^\$bindings\.([a-z][a-z0-9_]*)\.([A-Za-z0-9_.:-]{1,80})$")
+
+
+def agent_tool_key(step: str, binding: str, tool: str) -> str:
+    return f"{step}/{binding}.{tool}"
+
+
+def agent_tool_reads(definition: dict[str, Any]) -> list[tuple[str, str, str]]:
+    out: list[tuple[str, str, str]] = []
+    for step, body in iter_steps(definition.get("do") or []):
+        if not isinstance(body, dict) or "agent" not in body:
+            continue
+        for entry in body.get("tools") or []:
+            match = AGENT_TOOL.match(entry) if isinstance(entry, str) else None
+            if match is not None:
+                out.append((step, match.group(1), match.group(2)))
+    return out
+
+
+_LOOP_ITEM = re.compile(r"^\$([a-z][a-z0-9_]*)\.(email|phone)$")
+_RECIPIENTS_IN = re.compile(r"^\$([a-z][a-z0-9_]*)\.output\.recipients$")
+DATA_DESTINATION_PREFIX = "data:"
+RECIPIENTS_CONTRACT = "agnes.recipients"
+
+
+def enclosing_loops(definition: dict[str, Any], step: str) -> list[dict[str, Any]] | None:
+    return _loops_in_steps(definition.get("do") or [], step, [])
+
+
+def _loops_in_steps(steps: Any, step: str, loops: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
+    for item in steps if isinstance(steps, list) else []:
+        for name, body in item.items() if isinstance(item, dict) else ():
+            found = _loops_in_body(name, body, step, loops)
+            if found is not None:
+                return found
+    return None
+
+
+def _loops_in_body(name: str, body: Any, step: str, loops: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
+    if name == step:
+        return loops
+    if not isinstance(body, dict):
+        return None
+    nested: list[tuple[Any, list[dict[str, Any]]]] = [(body.get("do"), loops)]
+    for case in body.get("switch") or []:
+        if isinstance(case, dict):
+            nested += [(case.get("do"), loops), (case.get("default"), loops)]
+    loop = body.get("for")
+    if isinstance(loop, dict):
+        nested.append((loop.get("do"), [*loops, loop]))
+    block = body.get("rework")
+    if isinstance(block, dict):
+        nested.append((block.get("do"), loops))
+    for steps, scope in nested:
+        found = _loops_in_steps(steps, step, scope)
+        if found is not None:
+            return found
+    branches = body.get("fork")
+    for branch_name, branch in branches.items() if isinstance(branches, dict) else ():
+        found = _loops_in_body(branch_name, branch, step, loops)
+        if found is not None:
+            return found
+    return None
+
+
+def data_recipient_step(definition: dict[str, Any], value: Any, field: str, step: str) -> str | None:
+    match = _LOOP_ITEM.match(value) if isinstance(value, str) else None
+    if match is None or match.group(2) != field:
+        return None
+    loops = [each for each in enclosing_loops(definition, step) or [] if each.get("as", "item") == match.group(1)]
+    source_ref = loops[-1].get("in") if loops else None
+    source = _RECIPIENTS_IN.match(source_ref) if isinstance(source_ref, str) else None
+    if source is None:
+        return None
+    body = step_body(definition, source.group(1)) or {}
+    return source.group(1) if (body.get("call") or body.get("action")) == RECIPIENTS_CONTRACT else None
+
+
 def agent_steps(definition: dict[str, Any]) -> list[AgentStep]:
     out: list[AgentStep] = []
     for name, body in iter_steps(definition.get("do") or []):
@@ -79,12 +158,39 @@ def used_contracts(definition: dict[str, Any]) -> set[str]:
     return {n for n in names if contract_registry.get_contract(n) is not None}
 
 
+def tool_steps(definition: dict[str, Any]) -> list[tuple[str, str, str, str]]:
+    out: list[tuple[str, str, str, str]] = []
+    for step, contract_name, call_input in call_steps(definition):
+        if contract_name not in contract_registry.GENERIC_TOOLS:
+            continue
+        match = _BINDING_NAME.match(str(call_input.get("connection") or ""))
+        tool = call_input.get("tool")
+        if match is not None and isinstance(tool, str) and tool:
+            out.append((step, match.group(1), tool, contract_name))
+    return out
+
+
+def effective_contract(definition: dict[str, Any], step: str | None, contract: Any) -> Any:
+    from dataclasses import replace
+
+    if contract is None or contract.name not in contract_registry.GENERIC_TOOLS or step is None:
+        return contract
+    for name, binding, tool, contract_name in tool_steps(definition):
+        if name == step and contract_name == contract.name:
+            return replace(contract, provider=binding, mcp_tool=tool)
+    return contract
+
+
 def used_operations_by_provider(definition: dict[str, Any]) -> dict[str, set[str]]:
     out: dict[str, set[str]] = {}
     for name in used_contracts(definition):
         contract = contract_registry.get_contract(name)
-        if contract is not None and contract.credential_source == "owner_connection":
+        if contract is None or contract.name in contract_registry.GENERIC_TOOLS:
+            continue
+        if contract.credential_source == "owner_connection":
             out.setdefault(contract.provider.lower(), set()).add(name)
+    for _step, binding, _tool, contract_name in tool_steps(definition):
+        out.setdefault(binding.lower(), set()).add(contract_name)
     return out
 
 
@@ -102,8 +208,14 @@ def owner_connections(definition: dict[str, Any]) -> dict[str, str]:
     out: dict[str, str] = {}
     for name in used_contracts(definition):
         contract = contract_registry.get_contract(name)
-        if contract is not None and contract.credential_source == "owner_connection":
+        if contract is None or contract.name in contract_registry.GENERIC_TOOLS:
+            continue
+        if contract.credential_source == "owner_connection":
             out[contract.provider] = connection_ref(definition, contract.provider)
+    for _step, binding, _tool, _contract in tool_steps(definition):
+        out[binding] = connection_ref(definition, binding)
+    for _step, binding, _tool in agent_tool_reads(definition):
+        out[binding] = connection_ref(definition, binding)
     return out
 
 
@@ -134,6 +246,10 @@ def step_destinations(definition: dict[str, Any], step: str, contract_name: str)
     found: set[str] = set()
     for field_ in contract.destinations:
         for value in _values_at(call_input, field_.path) or []:
+            data_step = data_recipient_step(definition, value, field_.binding_kinds[0], step)
+            if data_step is not None:
+                found.add(f"{DATA_DESTINATION_PREFIX}{data_step}")
+                continue
             resolved = resolve_value(definition, value)
             if isinstance(resolved, str):
                 found.add(resolved.strip().lower() if field_.binding_kinds == ("email",) else resolved)

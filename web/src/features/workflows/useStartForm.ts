@@ -1,5 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
+import { ApiError } from '../../api/errors'
 import type { WorkflowsApi } from './api'
+import { workflowError } from './errors'
 import { ACTIVATION_VERSION_KEY, FORM_KEY } from './keys'
 import { isObj } from './present'
 import type { WorkflowShow } from './types'
@@ -37,4 +39,12 @@ export function useStartForm(
     checking: activeFetched.isLoading || form.isLoading,
     unknown: activeFetched.error,
   }
+}
+
+export function startCheckProblem(start: { formError: unknown; unknown: unknown }): string | null {
+  if (start.unknown)
+    return `Could not check how this workflow starts: ${workflowError(start.unknown)}`
+  if (start.formError && !(start.formError instanceof ApiError && start.formError.status === 404))
+    return `This workflow starts from its form, which cannot be opened now: ${workflowError(start.formError)}`
+  return null
 }

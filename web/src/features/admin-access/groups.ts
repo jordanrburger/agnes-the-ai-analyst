@@ -35,22 +35,26 @@ const MEMBER_SOURCE: Record<string, string> = {
   auto: 'Everyone is a member',
 }
 
-export function syncLabel(group: OverviewGroup): string | null {
+export type GroupOrigin = Partial<
+  Pick<OverviewGroup, 'is_google_managed' | 'created_by' | 'owner_id' | 'owner' | 'is_system'>
+>
+
+export function syncLabel(group: GroupOrigin): string | null {
   if (group.is_google_managed) return SYNC_LABEL['system:google-sync'] ?? null
   return SYNC_LABEL[group.created_by ?? ''] ?? null
 }
 
-export function ownedLabel(group: OverviewGroup): string | null {
+export function ownedLabel(group: GroupOrigin): string | null {
   return group.owner_id ? `${OWNED_TERM} by ${group.owner || 'an admin'}` : null
 }
 
-export function listOriginLabel(group: OverviewGroup): string | null {
+export function listOriginLabel(group: GroupOrigin): string | null {
   return (
     syncLabel(group) ?? (group.owner_id ? OWNED_TERM : null) ?? (group.is_system ? 'System' : null)
   )
 }
 
-export function originLabel(group: OverviewGroup): string | null {
+export function originLabel(group: GroupOrigin): string | null {
   return syncLabel(group) ?? ownedLabel(group) ?? (group.is_system ? 'System' : null)
 }
 

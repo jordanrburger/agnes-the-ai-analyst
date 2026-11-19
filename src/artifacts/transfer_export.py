@@ -105,7 +105,7 @@ _DECISION_COLUMNS = (
     "imported_original_id, imported_recorder_name"
 )
 _ARTIFACT_SQL = (
-    "SELECT id, title, status, presentation, comments_open, comments_visible, reader_menu, reader_menu_hidden, "
+    "SELECT id, title, status, presentation, open_as, comments_open, comments_visible, reader_menu, reader_menu_hidden, "
     "form_responses, live_cursors, head_mode, head_version, design_system_ref, content_system_ref, writing_style_ref, "
     "cover_key, cover_sha256, created_at, imported_from, origin, original_created_at, original_updated_at, "
     "last_edited_at, next_version FROM artifacts WHERE id = :id"
@@ -565,7 +565,9 @@ def _composed_parts(builder: _Builder, artifact_id: str, number: int, base: str)
     out: dict[str, FileRef] = {}
     for row in rows:
         label = f"data-{row['name']}" if row["role"] == "data" else row["role"]
-        out[label] = builder.put(f"{base}/parts/{label}", part_key(artifact_id, row["sha256"]), expect_sha=row["sha256"])
+        out[label] = builder.put(
+            f"{base}/parts/{label}", part_key(artifact_id, row["sha256"]), expect_sha=row["sha256"]
+        )
     return out
 
 
@@ -653,7 +655,9 @@ class _Projector:
         if self.rewrite and self.assets and item.extension == ".html":
             return self.builder.writer.add_stream(
                 item.path,
-                asset_refs.rewrite_stream(_chunks(self.builder.store, item.key, item.path), self._asset_resolver(item.path)),
+                asset_refs.rewrite_stream(
+                    _chunks(self.builder.store, item.key, item.path), self._asset_resolver(item.path)
+                ),
             )
         if not (self.rewrite and item.extension == ".md"):
             return self.builder.put(item.path, item.key)
@@ -682,11 +686,7 @@ class _Projector:
         result = page_links.rewrite_markdown(text, destination)
         for target in result.left:
             reason = (
-                "unsupported syntax"
-                if target in live
-                else "trashed or unpublished"
-                if target in known
-                else "unknown"
+                "unsupported syntax" if target in live else "trashed or unpublished" if target in known else "unknown"
             )
             self.unresolved.append((item.path, target, reason))
         return self.builder.writer.add_bytes(item.path, result.text.encode("utf-8"))
@@ -698,8 +698,12 @@ class _Projector:
 
         resolver = link if self.rewrite else None
         data = render_comments(pages=[(p.id, p.title, p.trashed) for p in pages], comments=comments, link=resolver)
-        self._report(COMMENTS_NAME, "comments", data, "lists the comments and replies by page and revision (generated).")
-        data = render_decisions(pages={p.id: p.title for p in pages}, decisions=decisions, comments=comments, link=resolver)
+        self._report(
+            COMMENTS_NAME, "comments", data, "lists the comments and replies by page and revision (generated)."
+        )
+        data = render_decisions(
+            pages={p.id: p.title for p in pages}, decisions=decisions, comments=comments, link=resolver
+        )
         self._report(DECISIONS_NAME, "decisions", data, "is the register of decisions (generated).")
 
     def _report(self, name: str, kind: Literal["comments", "decisions"], data: bytes | None, line: str) -> None:
@@ -832,7 +836,13 @@ def _build_manifest(
     for entry, row, trashed in page_slots:
         pages.append(entry)
     for entry, row, trashed in sorted(
-        page_slots, key=lambda s: (s[0].position, (s[1] or {}).get("html_sha256") or "", s[0].aliases[0] if s[0].aliases else s[0].id, s[0].id)
+        page_slots,
+        key=lambda s: (
+            s[0].position,
+            (s[1] or {}).get("html_sha256") or "",
+            s[0].aliases[0] if s[0].aliases else s[0].id,
+            s[0].id,
+        ),
     ):
         projector.plan(entry.id, entry.title, row, trashed=trashed, targets=[entry.id, *entry.aliases])
     written = projector.write()
@@ -1016,6 +1026,7 @@ def _build_manifest(
             *(["original_dates"] if has_dates else []),
             *(["origin"] if art.get("origin", "person") != "person" else []),
             *(["next_version"] if carried_next is not None else []),
+            *(["open_as"] if (art.get("open_as") or "viewer") != "viewer" else []),
         ],
         link_rewrite=link_rewrite,
         complete=scope == "history" and not res.omissions,
@@ -1026,6 +1037,7 @@ def _build_manifest(
             summary=(head_row or {}).get("summary"),
             keywords=(head_row or {}).get("keywords"),
             presentation=art["presentation"],
+            open_as=art.get("open_as") or "viewer",
             comments_open=art["comments_open"],
             comments_visible=art["comments_visible"],
             reader_menu=art["reader_menu"],

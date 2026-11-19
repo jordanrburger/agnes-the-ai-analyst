@@ -14,6 +14,7 @@ import { ApiError } from '../../api/errors'
 import {
   ConfirmAction,
   CopyValue,
+  Note,
   ResourceChip,
   ResourceGroup,
   ResultDialog,
@@ -27,6 +28,7 @@ import type { AdminGroup, CreatedToken, ServiceAccount, TokenKind } from '../adm
 import { JOB_RIGHT_WORDS, accountName, activeTokens, boundAppHref, scopeWords } from './sections'
 import {
   READ_DATA_SCOPE,
+  type SiteRegistrarConnection,
   type AccountChange,
   type AccountBoundApp,
   type MintRequest,
@@ -411,14 +413,110 @@ export function EditDialog({
   )
 }
 
-function kindItems(accountsV2: boolean) {
+export interface SiteRegistrarChoice {
+  connections: SiteRegistrarConnection[] | undefined
+  failed: boolean
+  retry: () => unknown
+}
+
+export function useSiteRegistrarChoice(
+  load: (service_account_id: string) => Promise<SiteRegistrarConnection[]>,
+  service_account_id: string | null,
+  enabled: boolean,
+): SiteRegistrarChoice | undefined {
+  const query = useQuery({
+    queryKey: ['service-accounts', 'site-registrar-connections', service_account_id],
+    queryFn: () => load(service_account_id as string),
+    enabled: enabled && service_account_id !== null,
+  })
+  if (!enabled) return undefined
+  return { connections: query.data, failed: query.isError, retry: query.refetch }
+}
+
+function kindItems(accountsV2: boolean, siteRegistration: boolean) {
   return [
     { value: 'general', label: accountsV2 ? 'General' : 'General (expires in 90 days)' },
     {
       value: 'telemetry',
       label: 'Session telemetry (never expires; can only send Claude Code and Codex sessions)',
     },
+    ...(siteRegistration
+      ? [
+          {
+            value: 'sharepoint_sites',
+            label: 'SharePoint site registration',
+          },
+        ]
+      : []),
   ]
+}
+
+function SiteConnectionField({
+  choice,
+  accountId,
+  value,
+  onChange,
+  missing,
+}: {
+  choice: SiteRegistrarChoice
+  accountId: string
+  value: string
+  onChange: (id: string) => void
+  missing: boolean
+}) {
+  if (choice.failed)
+    return (
+      <StateView
+        state="failed"
+        message="Couldn’t load the SharePoint connections."
+        action={
+          <Button variant="secondary" onClick={() => choice.retry()}>
+            Try again
+          </Button>
+        }
+      />
+    )
+  if (choice.connections === undefined)
+    return <StateView state="loading" message="Loading SharePoint connections" />
+  if (choice.connections.length === 0)
+    return (
+      <>
+        <Note
+          tone={missing ? 'warn' : 'neutral'}
+          heading={
+            missing
+              ? 'Name this account on a connection before minting'
+              : 'No SharePoint connection names this account yet'
+          }
+        >
+          Name it as a site registrar on the SharePoint connection, with the groups that read each
+          new site. The command replaces the connection’s current registrars and groups, so list any
+          it already has too.
+        </Note>
+        <CopyValue
+          label="Command"
+          value={`agnes admin sharepoint site registration <connection-id> --service-account ${accountId} --group <group-id>`}
+        />
+      </>
+    )
+  return (
+    <FormGroup state={missing ? 'error' : undefined}>
+      <Label htmlFor="mint-connection">SharePoint connection</Label>
+      <Select
+        id="mint-connection"
+        items={choice.connections.map((connection) => ({
+          value: connection.id,
+          label: connection.name,
+        }))}
+        value={value}
+        onValueChange={(next) => onChange(String(next))}
+      />
+      <FormGroup.Help>
+        The token adds, removes and lists this connection’s sites and can do nothing else.
+      </FormGroup.Help>
+      {missing && <FormGroup.Error>Pick the connection the token is for.</FormGroup.Error>}
+    </FormGroup>
+  )
 }
 
 export function telemetrySetup(origin: string, token: string): string {
@@ -449,6 +547,7 @@ export function MintTokenDialog({
   error,
   minted,
   accountsV2,
+  siteRegistration,
   onCancel,
   onSubmit,
 }: {
@@ -457,6 +556,7 @@ export function MintTokenDialog({
   error: string | null
   minted: { token: CreatedToken; kind: TokenKind } | null
   accountsV2: boolean
+  siteRegistration?: SiteRegistrarChoice
   onCancel: () => void
   onSubmit: (request: MintRequest) => void
 }) {
@@ -466,6 +566,7 @@ export function MintTokenDialog({
   const [kind, setKind] = useState<TokenKind>('general')
   const [days, setDays] = useState('')
   const [readOnly, setReadOnly] = useState(true)
+  const [connectionId, setConnectionId] = useState('')
   const [tried, setTried] = useState(false)
   useEffect(() => {
     if (accountId) {
@@ -473,6 +574,7 @@ export function MintTokenDialog({
       setKind('general')
       setDays('')
       setReadOnly(true)
+      setConnectionId('')
       setTried(false)
     }
   }, [accountId])
@@ -502,12 +604,19 @@ export function MintTokenDialog({
       </ResultDialog>
     )
   }
+  const forSites = kind === 'sharepoint_sites'
   const scoped = accountsV2 && kind === 'general'
-  const lifetime = scoped ? parseDays(days) : { days: null }
-  const nameMissing = tried && !name.trim()
+  const lifetime = scoped || forSites ? parseDays(days) : { days: null }
+  const nameMissing = tried && !forSites && !name.trim()
+  const connectionMissing = tried && forSites && !connectionId
   const submit = () => {
     setTried(true)
-    if (!name.trim() || 'problem' in lifetime) return
+    if ('problem' in lifetime) return
+    if (forSites) {
+      if (connectionId) onSubmit({ kind, connectionId, expiresInDays: lifetime.days })
+      return
+    }
+    if (!name.trim()) return
     onSubmit(
       kind === 'telemetry'
         ? { kind, name: name.trim() }
@@ -519,6 +628,24 @@ export function MintTokenDialog({
           },
     )
   }
+  const lifetimeField = (
+    <FormGroup state={'problem' in lifetime ? 'error' : undefined}>
+      <Label htmlFor="mint-days">Expires after</Label>
+      <FormGroup.TextInput
+        id="mint-days"
+        inputMode="numeric"
+        value={days}
+        rightSuffix="days"
+        autoComplete="off"
+        onValueChange={setDays}
+      />
+      <FormGroup.Help>
+        Empty means the service account token lifetime in Instance settings, 90 days by default. At
+        most 365 days.
+      </FormGroup.Help>
+      {'problem' in lifetime && <FormGroup.Error>{lifetime.problem}</FormGroup.Error>}
+    </FormGroup>
+  )
   return (
     <FormDialog
       open={account !== null}
@@ -531,21 +658,23 @@ export function MintTokenDialog({
       onCancel={onCancel}
       onSubmit={submit}
     >
-      <FormGroup state={nameMissing ? 'error' : undefined}>
-        <Label htmlFor="mint-name">Token name</Label>
-        <FormGroup.TextInput
-          id="mint-name"
-          value={name}
-          autoComplete="off"
-          onValueChange={setName}
-        />
-        {nameMissing && <FormGroup.Error>A token name is required.</FormGroup.Error>}
-      </FormGroup>
+      {!forSites && (
+        <FormGroup state={nameMissing ? 'error' : undefined}>
+          <Label htmlFor="mint-name">Token name</Label>
+          <FormGroup.TextInput
+            id="mint-name"
+            value={name}
+            autoComplete="off"
+            onValueChange={setName}
+          />
+          {nameMissing && <FormGroup.Error>A token name is required.</FormGroup.Error>}
+        </FormGroup>
+      )}
       <FormGroup>
         <Label htmlFor="mint-kind">Kind</Label>
         <Select
           id="mint-kind"
-          items={kindItems(accountsV2)}
+          items={kindItems(accountsV2, siteRegistration !== undefined)}
           value={kind}
           onValueChange={(value) => {
             const next = value as TokenKind
@@ -563,22 +692,19 @@ export function MintTokenDialog({
           >
             Only read data
           </Checkbox>
-          <FormGroup state={'problem' in lifetime ? 'error' : undefined}>
-            <Label htmlFor="mint-days">Expires after</Label>
-            <FormGroup.TextInput
-              id="mint-days"
-              inputMode="numeric"
-              value={days}
-              rightSuffix="days"
-              autoComplete="off"
-              onValueChange={setDays}
-            />
-            <FormGroup.Help>
-              Empty means the service account token lifetime in Instance settings, 90 days by
-              default. At most 365 days.
-            </FormGroup.Help>
-            {'problem' in lifetime && <FormGroup.Error>{lifetime.problem}</FormGroup.Error>}
-          </FormGroup>
+          {lifetimeField}
+        </>
+      )}
+      {forSites && siteRegistration && (
+        <>
+          <SiteConnectionField
+            choice={siteRegistration}
+            accountId={accountId ?? ''}
+            value={connectionId}
+            onChange={setConnectionId}
+            missing={connectionMissing}
+          />
+          {(siteRegistration.connections?.length ?? 0) > 0 && lifetimeField}
         </>
       )}
       <ErrorLine message={error} />

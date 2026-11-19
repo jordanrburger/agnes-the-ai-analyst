@@ -38,6 +38,10 @@ def fail(resp) -> None:
     raise typer.Exit(1)
 
 
+def _source() -> None:
+    typer.echo("source: server")
+
+
 def _who(ref: dict | None) -> str:
     ref = ref or {}
     return ref.get("name") or ref.get("email") or ref.get("user_id") or "?"
@@ -64,11 +68,13 @@ def _print(body: dict, *, with_id: bool) -> None:
     items = body.get("data") or []
     if not items:
         typer.echo("No Capabilities.")
+        _source()
         return
     for item in items:
         typer.echo(f"{item['id']}  {capability_line(item)}" if with_id else capability_line(item))
     if body.get("has_more"):
         typer.echo(f"({len(items)} of {body['total']}; more: add --cursor {body['next_cursor']})")
+    _source()
 
 
 @capabilities_app.command("list")
@@ -78,7 +84,11 @@ def list_capabilities(
     cursor: str | None = typer.Option(None, "--cursor", help="next_cursor of the previous page"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ) -> None:
-    """List your own Capabilities and your agents', proposals included, newest first."""
+    """List your own Capabilities and your agents', proposals included, newest first.
+
+    Capabilities live only on the server, so there is no local copy to choose; the output ends with
+    `source: server`.
+    """
     params: dict = {}
     if agent:
         params["agent_id"] = agent
@@ -203,7 +213,9 @@ def evidence(
 ) -> None:
     """Show a piece of work someone did for you that Agnes asks you about.
 
-    Lists the holder's Capabilities it may belong to, the suggested one marked with a star.
+    Lists the holder's Capabilities it may belong to, the suggested one marked with a star. The work and
+    its answers live only on the server, so there is no local copy to choose; the output ends with
+    `source: server`.
     """
     resp = api_get(_evidence_path(key))
     if resp.status_code != 200:
@@ -213,6 +225,7 @@ def evidence(
         typer.echo(json.dumps(body, indent=2))
         return
     _print_ask(body)
+    _source()
 
 
 @capabilities_app.command("confirm")

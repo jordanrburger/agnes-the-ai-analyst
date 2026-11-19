@@ -76,6 +76,7 @@ def run_sp_acl_walk(payload: dict) -> dict | Deferred:
 
     connection_id = str(payload["connection_id"])
     drive_id = str(payload["drive_id"])
+    first_listing = bool(payload.get("first_listing"))
     holder = walk_idempotency_key(connection_id, drive_id)
     backend = coordination()
     held = backend.lease_renew(WALK_SLOT, holder, ttl_s=WALK_SLOT_TTL_S) or backend.lease_acquire(
@@ -84,7 +85,9 @@ def run_sp_acl_walk(payload: dict) -> dict | Deferred:
     if not held:
         return Deferred(run_after=datetime.now(UTC) + WAIT_FOR_SLOT)
     try:
-        outcome = asyncio.run(_hold_slot_while(backend, holder, run_walk_slice(connection_id, drive_id)))
+        outcome = asyncio.run(
+            _hold_slot_while(backend, holder, run_walk_slice(connection_id, drive_id, first_listing=first_listing))
+        )
     except SlotLost:
         logger.warning("sharepoint walk of drive %s lost the walk slot mid-slice; resuming later", drive_id)
         return Deferred(run_after=datetime.now(UTC) + WAIT_FOR_SLOT)
@@ -99,6 +102,8 @@ def run_sp_acl_walk(payload: dict) -> dict | Deferred:
     backend.lease_release(WALK_SLOT, holder)
     publish_invalidation()
     enqueue_membership_refresh(connection_id)
+    if first_listing:
+        jobs.enqueue_content_delta(connection_id, drive_id)
     return {"status": "ok", **outcome.summary}
 
 

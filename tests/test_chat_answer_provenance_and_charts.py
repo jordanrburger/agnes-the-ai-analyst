@@ -294,6 +294,7 @@ def test_the_server_rendered_default_gives_true_chart_guidance_on_a_laptop():
     [
         pytest.param("Say where every number came from", id="say-where"),
         pytest.param("Numbers that come from a dashboard or an app", id="dashboard-figure"),
+        pytest.param("Dashboards and reports — an artifact, not an app", id="artifact-not-app"),
     ],
 )
 def test_raw_template_section_does_not_drift(heading):
