@@ -204,6 +204,7 @@ export interface ChatPageProps {
   admin: boolean
   userMemory: UserMemory | undefined
   mediaUpload: MediaUpload | undefined
+  messageMaxChars?: number
   pinToHome: boolean
   sendWhileAnswering?: boolean
   voice: Bootstrap['voice']
@@ -324,6 +325,7 @@ export const ChatPage = ({
   admin,
   userMemory,
   mediaUpload,
+  messageMaxChars,
   pinToHome,
   sendWhileAnswering = false,
   voice,
@@ -1435,6 +1437,7 @@ export const ChatPage = ({
       memoryNotes={userMemory?.notes ?? 0}
       slash={slash}
       mediaUpload={mediaUpload}
+      maxChars={messageMaxChars}
       canArtifacts={canArtifacts.data === true}
       canConnect={canConnect}
       dragActive={drop.isDragActive}

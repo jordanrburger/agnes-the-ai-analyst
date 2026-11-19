@@ -168,15 +168,6 @@ def _topic_findings_available() -> bool:
     return _corporate_memory_available() and bool(switch_value("session_analysis"))
 
 
-def _review_counts_enabled() -> bool:
-    from app.services.improvement_waiting import one_count_on
-
-    try:
-        return _corporate_memory_available() and one_count_on()
-    except Exception:
-        return False
-
-
 def _memory_reviewer_visible(user: dict[str, Any]) -> bool:
     from src.corporate_memory.curation import memory_reviewer_visible
 
@@ -191,11 +182,11 @@ def _reads_transcripts_as_admin(user: dict[str, Any]) -> bool:
 
 
 def _memory_question_reader_visible(user: dict[str, Any]) -> bool:
-    from src.corporate_memory.curation import curator_tools_on, explicit_curated_domain_ids
+    from src.corporate_memory.curation import explicit_curated_domain_ids
 
     if _reads_transcripts_as_admin(user):
         return True
-    return curator_tools_on() and bool(explicit_curated_domain_ids(user))
+    return bool(explicit_curated_domain_ids(user))
 
 
 def _memory_proposal_reviewer_visible(user: dict[str, Any]) -> bool:
@@ -2202,8 +2193,6 @@ def build_bootstrap(
         bootstrap["graph"] = True
     if _quiet_telemetry_enabled():
         bootstrap["quiet_telemetry"] = True
-    if _review_counts_enabled():
-        bootstrap["review_counts"] = True
     if _telemetry_health_enabled():
         bootstrap["telemetry_health"] = True
     if _issue_triage_enabled():
@@ -2250,7 +2239,6 @@ def _memory_review_roles(user: dict[str, Any]) -> dict[str, Any]:
     from app.switches import switch_value
     from src.corporate_memory.curation import (
         curated_domain_ids,
-        curator_tools_on,
         memory_reviewer_visible,
         metric_owner_scope,
     )
@@ -2259,9 +2247,8 @@ def _memory_review_roles(user: dict[str, Any]) -> dict[str, Any]:
         "curator": memory_reviewer_visible(user),
         "metric_owner": bool(metric_owner_scope(user)),
         "questions": _memory_question_reader_visible(user),
+        "curated_domain_ids": sorted(curated_domain_ids(user) or []),
     }
-    if switch_value("improvement_five_tabs"):
-        roles["five_tabs"] = True
     if switch_value("review_status_column"):
         roles["review_status"] = True
     if switch_value("memory_team_hint_scope"):
@@ -2270,9 +2257,11 @@ def _memory_review_roles(user: dict[str, Any]) -> dict[str, Any]:
         roles["data_requests"] = True
     if _corporate_memory_available() and switch_value("memory_curator_routing"):
         roles["curator_routing"] = True
-    if curator_tools_on():
-        curated = curated_domain_ids(user)
-        roles = {**roles, "curator_tools": True, "curated_domain_ids": sorted(curated or [])}
+    if _corporate_memory_available() and switch_value("memory_question_decide"):
+        from src.semantic.effective import annotations_enabled
+
+        roles["question_decide"] = True
+        roles["metric_notes"] = bool(annotations_enabled())
     if not _topic_findings_available():
         return roles
     roles["topic_findings"] = True

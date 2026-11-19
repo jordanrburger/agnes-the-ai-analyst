@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0585_claim_values"
+    "0585_claim_values",
+    "0586_session_analysis_snapshots"
   ],
-  "stamp": "0586_computer_held_profile"
+  "stamp": "0587_computer_held_profile"
 }

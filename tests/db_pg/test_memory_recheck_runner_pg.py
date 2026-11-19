@@ -139,9 +139,17 @@ def test_an_errored_recheck_opens_nothing_and_stays_due(world):
     assert _due() == [item_id]
 
 
-def test_a_group_item_is_never_rechecked(world):
+def _group_knowledge_off(monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: name != "memory_group_scoped_knowledge" and real(name))
+
+
+def test_a_group_item_is_never_rechecked_while_group_knowledge_is_off(world, monkeypatch):
     from src.repositories import memory_checks_repo
 
+    _group_knowledge_off(monkeypatch)
     item_id = _item(world, audience=f"group:{world.add_group('Finance', [], [])}")
     _request(item_id)
     executor = _executor()
@@ -366,6 +374,7 @@ def test_backfill_pages_past_items_it_cannot_check(world, monkeypatch):
     from src.corporate_memory import recheck_runner
 
     monkeypatch.setattr(recheck_runner, "MAX_BACKFILL_PAGE", 1)
+    _group_knowledge_off(monkeypatch)
     group_item = _item(world, audience=f"group:{world.add_group('Finance', [], [])}", checks=0, updated_days_ago=3)
     item_id = _item(world, "Bench is the bench flag.", checks=0)
     assert _backfill_run(monkeypatch, DraftingExtractor())["checks_backfilled"] == 1

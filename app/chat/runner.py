@@ -4316,6 +4316,9 @@ def _max_turns_from_env() -> int | None:
 
 _TERMINAL_TASK_STATUSES = frozenset({"completed", "failed", "stopped", "killed"})
 _PROMPT_TOO_LONG_MARKER = "prompt is too long"
+CONTEXT_EXHAUSTED_MESSAGE = (
+    "This conversation no longer fits in the model's context window. Start a new chat, or attach less."
+)
 
 
 def _str_or_none(value) -> str | None:
@@ -4326,12 +4329,23 @@ def _int_or_none(value) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
-def _context_exhausted(stop_reason: str | None, errors) -> bool:
+def _context_exhausted(stop_reason: str | None, errors, result=None, is_error=None) -> bool:
     if stop_reason == "model_context_window_exceeded":
+        return True
+    if is_error is True and isinstance(result, str) and _PROMPT_TOO_LONG_MARKER in result.lower():
         return True
     if isinstance(errors, list | tuple):
         return any(isinstance(e, str) and _PROMPT_TOO_LONG_MARKER in e.lower() for e in errors)
     return False
+
+
+def _result_context_exhausted(msg) -> bool:
+    return _context_exhausted(
+        _str_or_none(getattr(msg, "stop_reason", None)),
+        getattr(msg, "errors", None),
+        getattr(msg, "result", None),
+        getattr(msg, "is_error", None),
+    )
 
 
 class RunFacts:
@@ -4411,7 +4425,7 @@ class RunFacts:
             "num_turns": _int_or_none(getattr(msg, "num_turns", None)),
             "is_error": getattr(msg, "is_error", None) if isinstance(getattr(msg, "is_error", None), bool) else None,
             "api_error_status": _int_or_none(getattr(msg, "api_error_status", None)),
-            "context_exhausted": _context_exhausted(stop_reason, getattr(msg, "errors", None)),
+            "context_exhausted": _result_context_exhausted(msg),
         }
 
     def emit_end(self, *, crashed: bool = False, stream_broken: bool = False) -> None:
@@ -5435,6 +5449,10 @@ async def _consume_turn(
         if isinstance(msg, AssistantMessage):
             for block in msg.content:
                 if isinstance(block, TextBlock):
+                    if getattr(msg, "error", None) is not None and block.text.strip().lower().startswith(
+                        _PROMPT_TOO_LONG_MARKER
+                    ):
+                        continue
                     if not streamed_pieces:
                         _emit({"type": "token", "text": block.text})
                     collected_text.append(block.text)
@@ -5531,6 +5549,8 @@ async def _consume_turn(
             # boundaries into mid-word runs ("…znovu:Z MCP pull…" in the
             # persisted history). Deltas keep "" — they are sub-block
             # fragments of one segment.
+            if _result_context_exhausted(msg):
+                _emit({"type": "error", "kind": "context_exhausted", "message": CONTEXT_EXHAUSTED_MESSAGE})
             _settle_answer()
             answered = True
     if budget_hit and not stream_abandoned:

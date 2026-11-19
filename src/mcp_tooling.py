@@ -1376,6 +1376,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "admin_store_lint_findings": "List Store Lint Findings",
     "admin_session_taxonomy": "Read The Conversation Taxonomy",
     "admin_session_analysis_status": "Check Session Analysis Status",
+    "admin_session_analysis_history": "Read Session Analysis History And Snapshots",
     "agent_usage": "Get Agent Usage",
     "agent_tools": "List Your Agent Tools",
     "data_app_logs": "Get Data App Logs",

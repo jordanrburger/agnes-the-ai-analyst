@@ -45,14 +45,13 @@ from src.corporate_memory.checks import check_waits
 from src.corporate_memory.conflict_owner import RESOLVE_CONFLICT, is_conflict
 from src.corporate_memory.curation import (
     curated_domain_ids,
-    curator_tools_on,
     explicit_curated_domain_ids,
     metric_owner_domains,
     metric_owner_scope,
     sees_domains,
     sees_proposal,
 )
-from src.corporate_memory.decision_effects import decision_effects, decision_effects_on
+from src.corporate_memory.decision_effects import decision_effects
 from src.corporate_memory.delivery import delivery_enabled, mark_disputed
 from src.corporate_memory.evidence_links import ChatAccess, chat_thread_ids, chats_by_id, conversation_url
 from src.corporate_memory.knowledge_scope import TEAM_HINT_CHOICES_KEY, TEAM_HINT_GROUP_KEY, team_hint_scope_on
@@ -388,7 +387,7 @@ class MemoryProposalSummaryOut(BaseModel):
         default_factory=list,
         description="For a `resolve_conflict` proposal, the items involved: its target first, then the items it "
         "retires, each with its current title, or `null` for an item the reviewer may not see. Empty for any other "
-        "action, and while the `improvement_five_tabs` switch is off.",
+        "action.",
     )
     support_distinct_users: int
     evidence_count: int = 0
@@ -1245,8 +1244,6 @@ def _skill_applied(applied: Any) -> dict[str, Any] | None:
 
 
 def _cosigns(payload: Mapping[str, Any], names: Mapping[str, str | None]) -> list[dict[str, Any]]:
-    if not curator_tools_on():
-        return []
     entries = payload.get("cosigns") or {}
     named = {str(d) for d in payload.get("domain_ids") or []}
     current = statement_fingerprint(payload.get("statement"))
@@ -1272,8 +1269,6 @@ def _cosigner_ids(rows: Sequence[Mapping[str, Any]]) -> list[str]:
 
 
 def _effects(rows: Sequence[dict[str, Any]], reviewer: _Reviewer) -> dict[str, dict[str, Any]]:
-    if not decision_effects_on():
-        return {}
     return decision_effects(rows, sees=reviewer.sees, may_follow_move=reviewer.curated is None)
 
 
@@ -1682,7 +1677,7 @@ def _item(row: dict[str, Any], hidden: Collection[str], sharing: DomainSharing) 
 def _retirement(
     row: dict[str, Any], reviewer: _Reviewer, names: Mapping[str, str | None]
 ) -> MemoryRetirementOut | None:
-    if row.get("status") == "active" or not decision_effects_on():
+    if row.get("status") == "active":
         return None
     return MemoryRetirementOut(
         retired_by_name=names.get(row.get("retired_by") or ""),
@@ -1754,11 +1749,7 @@ def _conflict_ids(row: Mapping[str, Any]) -> list[str]:
     return list(dict.fromkeys(str(i) for i in named if i))
 
 
-def _conflict_titles(rows: Sequence[dict[str, Any]], reviewer: _Reviewer) -> dict[str, str] | None:
-    from app.switches import switch_value
-
-    if not switch_value("improvement_five_tabs"):
-        return None
+def _conflict_titles(rows: Sequence[dict[str, Any]], reviewer: _Reviewer) -> dict[str, str]:
     wanted = [i for r in rows for i in _conflict_ids(r)]
     items = memory_items_repo()
     titles = items.current_titles(wanted, reader=MemoryReader.organisation())
@@ -1830,10 +1821,6 @@ def _in_status(row_status: str, status: str | None) -> bool:
 
 
 def _requested_facets(action: list[str] | None, domain_id: list[str] | None, check: list[str] | None) -> ProposalFacets:
-    from app.services.improvement_waiting import one_count_on
-
-    if not one_count_on():
-        return ProposalFacets(actions=tuple(action or ())[-1:])
     return ProposalFacets(
         actions=tuple(action or ()), domain_ids=tuple(domain_id or ()), check_kinds=tuple(check or ())
     )
@@ -1870,9 +1857,7 @@ def _owner_page(
     marker = _decode_cursor(cursor)
     wanted = [r for r in in_status if _after(r, marker)]
     page = wanted[:limit]
-    from app.services.improvement_waiting import one_count_on
-
-    counted = in_status if one_count_on() else []
+    counted = in_status
     facets = ProposalFacetCounts(
         action=_tally([r["action"] for r in counted]),
         domain={"none": len(counted)} if counted else {},
@@ -1895,11 +1880,9 @@ def _proposal_page(
     repo = improvement_proposals_repo()
     rows = repo.list(status=status, limit=limit + 1, after=_decode_cursor(cursor), **scope)
     page = rows[:limit]
-    from app.services.improvement_waiting import one_count_on
-
     counts = repo.count_by_status(**scope)
     facet_scope = {key: value for key, value in scope.items() if key != "action"}
-    facets = repo.facet_counts(status=status, **facet_scope) if one_count_on() else ProposalFacetCounts({}, {}, {})
+    facets = repo.facet_counts(status=status, **facet_scope)
     return _ProposalPage(
         page,
         counts,
@@ -2205,15 +2188,13 @@ def cosign_memory_proposal(
     For a proposal that names several domains when no one curates all of them, so an admin decides it. A curator
     of one of those domains records that it looks right for that domain; the proposal lists it in `cosigns`
     (one per domain, a later co-sign for the same domain replaces the earlier one) and the admin still approves
-    or rejects. Needs curator review tools on (`404 not_found`). `403 not_a_curator` for a domain the caller
+    or rejects. `403 not_a_curator` for a domain the caller
     does not curate or the proposal does not name, `409 proposal_not_open` once it is decided, and
     `409 curator_decides` when the caller may decide it themselves, and `409 proposal_changed` when its statement or
     domains changed meanwhile; an admin decides instead of co-signing (`409 admin_decides`). A co-sign is tied to
     the statement it approved: once the statement is edited or merged, or the domain is dropped, it is no longer
     listed.
     """
-    if not curator_tools_on():
-        raise HTTPException(status_code=404, detail={"error": "not_found"})
     if reviewer.curated is None:
         raise HTTPException(status_code=409, detail={"error": "admin_decides"})
     row = _proposal_or_404(proposal_id)
@@ -2495,12 +2476,10 @@ def preview_memory_reach(
 ) -> MemoryReachPreviewOut:
     """Who an item with this scope and these domains would reach, as `shared_with` says it on proposals and items.
 
-    Admins, or a curator of every domain asked about (`403 not_a_curator` otherwise). Used by the Approve dialog before a decision while memory decision effects are on;
-    `404` while they are off. `reaches_almost_no_one` is true when the scope names a group that cannot read the
+    Admins, or a curator of every domain asked about (`403 not_a_curator` otherwise). Used by the Approve dialog before a decision.
+    `reaches_almost_no_one` is true when the scope names a group that cannot read the
     domains.
     """
-    if not decision_effects_on():
-        raise HTTPException(status_code=404, detail={"error": "memory_decision_effects_disabled"})
     if reviewer.curated is not None and not set(domain_id or []) <= reviewer.curated:
         raise _forbidden()
     shared = DomainSharing.load().describe(scope, domain_id or [])
