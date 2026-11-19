@@ -30537,6 +30537,7 @@ export interface components {
             agent_id?: string | null;
             mandate_id?: string | null;
             merchant_id?: string | null;
+            q?: string | null;
             since?: string | null;
             state?: ("reserved" | "signed" | "settled" | "released" | "refused")[] | null;
             until?: string | null;
@@ -67468,6 +67469,7 @@ export interface operations {
             query?: {
                 status?: string | null;
                 limit?: number;
+                q?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -79403,6 +79405,7 @@ export interface operations {
                 resource_id?: string | null;
                 limit?: number;
                 skip?: number;
+                q?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -83660,6 +83663,7 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
+                q?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -109185,6 +109189,7 @@ export interface operations {
             query?: {
                 status?: string | null;
                 limit?: number;
+                q?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -142662,6 +142667,7 @@ export interface operations {
                 adapter?: string | null;
                 limit?: number;
                 offset?: number;
+                q?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -143181,6 +143187,7 @@ export interface operations {
                 funding_user_id?: string | null;
                 limit?: number;
                 offset?: number;
+                q?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -143792,6 +143799,7 @@ export interface operations {
                 user_id?: string | null;
                 agent_id?: string | null;
                 mandate_id?: string | null;
+                q?: string | null;
                 cursor?: string | null;
                 limit?: number;
             };
@@ -143976,6 +143984,7 @@ export interface operations {
                 state?: ("reserved" | "signed" | "settled" | "released" | "refused")[];
                 since?: string | null;
                 until?: string | null;
+                q?: string | null;
                 sort?: "reserved_at" | "amount";
                 order?: "desc" | "asc";
                 cursor?: string | null;
@@ -144750,6 +144759,7 @@ export interface operations {
                 status?: string | null;
                 before?: string | null;
                 before_id?: string | null;
+                q?: string | null;
             };
             header?: {
                 authorization?: string | null;

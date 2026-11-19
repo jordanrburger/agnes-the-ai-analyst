@@ -821,7 +821,7 @@ def access_buy(
 def access_list(
     adapter: str | None = typer.Option(None, "--adapter", help="Only this Access Adapter"),
     search: str | None = typer.Option(
-        None, "--search", help="Only accesses whose service, buying agent or Funding User holds every word"
+        None, "--search", help="Only accesses whose service holds every word"
     ),
     limit: int = typer.Option(50, "--limit", min=1, max=200, help="Most accesses shown, newest first"),
     offset: int = typer.Option(0, "--offset", min=0, help="Accesses to skip (the next page)"),

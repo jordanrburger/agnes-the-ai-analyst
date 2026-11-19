@@ -28,19 +28,23 @@ _ACCESS_SELECT = (
     "SELECT a.*, COALESCE((SELECT array_agg(g.group_id ORDER BY g.group_id) FROM purchased_access_groups g"
     " WHERE g.access_id = a.id), ARRAY[]::text[]) AS group_ids FROM purchased_access a"
 )
-_ACCESS_SEARCH_FIELDS = (
+_SERVICE_SEARCH_FIELDS = (
+    "a.adapter",
     "(SELECT n.name FROM unnest(CAST(:service_keys AS text[]), CAST(:service_names AS text[])) AS n(key, name)"
     " WHERE n.key = a.adapter)",
+)
+_PEOPLE_SEARCH_FIELDS = (
     "(SELECT ag.name FROM agents ag WHERE ag.id = a.buying_agent_id)",
     "(SELECT string_agg(concat_ws(' ', u.name, u.email), ' ') FROM users u WHERE u.id = a.manager_user_id"
     " OR u.id IN (SELECT pc.payer_user_id FROM access_credentials pc WHERE pc.access_id = a.id))",
 )
 
 
-def _access_search(q: str | None) -> tuple[list[str], dict[str, Any]]:
+def _access_search(q: str | None, search_people: bool) -> tuple[list[str], dict[str, Any]]:
     from src.wallet.access_adapters import ADAPTERS
 
-    clauses, params = all_terms(_ACCESS_SEARCH_FIELDS, q)
+    fields = _SERVICE_SEARCH_FIELDS + (_PEOPLE_SEARCH_FIELDS if search_people else ())
+    clauses, params = all_terms(fields, q)
     if not clauses:
         return [], {}
     return clauses, {
@@ -807,10 +811,11 @@ class WalletAccessPgRepository:
         limit: int | None = None,
         offset: int = 0,
         q: str | None = None,
+        search_people: bool = False,
     ) -> list[dict[str, Any]]:
         clauses = ["TRUE"]
         params: dict[str, Any] = {"offset": offset}
-        terms, term_params = _access_search(q)
+        terms, term_params = _access_search(q, search_people)
         clauses += terms
         params |= term_params
         if adapter is not None:

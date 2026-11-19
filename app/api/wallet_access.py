@@ -235,7 +235,7 @@ async def list_access(
     q: str | None = Query(
         None,
         max_length=200,
-        description="Only accesses whose service, buying agent or Funding User holds every word, ignoring case and accents",
+        description="Only accesses whose service holds every word, ignoring case and accents",
     ),
     caller: WalletCaller = Depends(resolve_wallet_caller),
 ):

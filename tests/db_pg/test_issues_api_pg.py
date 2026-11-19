@@ -987,3 +987,45 @@ def test_a_chat_file_is_refused_outside_the_callers_own_conversation(state_backe
     assert forged.status_code == 400 and forged.json()["detail"]["error"] == "screenshot_not_image"
 
     assert c.get("/api/issues/mine", headers=_auth(seeded_app_both["analyst_token"])).json()["count"] == 0
+
+
+def test_search_narrows_mine_and_the_queue_never_widens_them(state_backend, seeded_app_both, monkeypatch):
+    if state_backend != "pg":
+        pytest.skip("PG-only feature")
+    from src.repositories import issue_reports_repo
+    from src.session_analysis.failure_issues import SOURCE_SURFACE
+
+    c = seeded_app_both["client"]
+    analyst, admin = _auth(seeded_app_both["analyst_token"]), _auth(seeded_app_both["admin_token"])
+    own = c.post("/api/issues", json={"title": "Přehled tabulek padá", "body": "graf"}, headers=analyst).json()
+    c.post("/api/issues", json={"title": "Unrelated", "body": "nothing"}, headers=analyst)
+
+    def report(title: str, surface: str) -> dict:
+        return issue_reports_repo().create(
+            title=title,
+            body=None,
+            kind="bug",
+            created_by="other-user",
+            created_by_email="other@example.com",
+            source_surface=surface,
+            page_url=None,
+            context=None,
+        )
+
+    theirs = report("Přehled jiný", "web")
+    withheld = report("Přehled skrytý", SOURCE_SURFACE)
+
+    def ids(path: str, headers: dict, q: str) -> set[str]:
+        r = c.get(path, headers=headers, params={"q": q, "status": "all"})
+        assert r.status_code == 200, r.text
+        return {row["id"] for row in r.json()["data"]}
+
+    assert ids("/api/issues/mine", analyst, "prehled TABULEK") == {own["id"]}
+    assert ids("/api/issues/mine", analyst, "graf") == {own["id"]}
+    assert ids("/api/issues/mine", analyst, f"#{own['number']}") == {own["id"]}
+    assert ids("/api/issues/mine", analyst, "jiny") == set()
+    assert ids("/api/issues/mine", analyst, f"#{theirs['number']}") == set()
+    assert ids("/api/admin/issues", admin, "přehled other@example") == {theirs["id"], withheld["id"]}
+    monkeypatch.setattr("app.api.issues._reads_session_analysis_issues", lambda _user: False)
+    assert ids("/api/admin/issues", admin, "prehled") == {own["id"], theirs["id"]}
+    assert c.get("/api/admin/issues", headers=analyst, params={"q": "prehled"}).status_code == 403

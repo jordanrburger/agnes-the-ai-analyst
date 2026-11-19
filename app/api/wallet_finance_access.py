@@ -102,6 +102,7 @@ def _finance_list(
         limit=limit + 1,
         offset=offset,
         q=q,
+        search_people=True,
     )
     page = rows[:limit]
     next_offset = offset + limit if len(rows) > limit else None

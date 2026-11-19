@@ -5946,7 +5946,7 @@ def register_foundation_tools(
             adapter: Only this Access Adapter, e.g. "apify".
             limit: Most accesses returned (1-200, default 50), newest first.
             offset: Accesses to skip; pass the previous page's next_offset.
-            q: Only accesses whose service, buying agent or Funding User holds every word, ignoring case and accents.
+            q: Only accesses whose service holds every word, ignoring case and accents.
 
         Mirrors ``GET /api/v1/wallet/access`` and ``agnes wallet access list``.
         """
