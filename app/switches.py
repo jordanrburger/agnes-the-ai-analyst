@@ -7055,6 +7055,27 @@ SWITCHES: tuple[Switch, ...] = (
             "check is never re-checked. Postgres only. Read on every re-check tick."
         ),
     ),
+    Switch(
+        name="okta_groups_upfront",
+        purpose="rollout",
+        issue=7804,
+        introduced="2026-11-19",
+        config_keys=("features", "okta_groups_upfront"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The Okta group source in group mode creates every group its prefix finds as soon as it lists them, "
+            "with no members yet, so access can be granted to a group before any of its members has signed in. "
+            "Members join it on their next group sync as before. It runs once per group listing, at most every "
+            "15 minutes per process, during the group sync of any signed-in person; it deletes nothing and leaves "
+            "existing groups as they are. Off: a group appears only when the first of its members is synced. "
+            "Read on every group listing."
+        ),
+    ),
 )
 
 _BY_NAME: dict[str, Switch] = {s.name: s for s in SWITCHES}
