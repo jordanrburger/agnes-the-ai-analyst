@@ -1,6 +1,14 @@
 import { Button, ButtonInline } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import type { ApiClient } from '../../api/client'
 import type { components } from '../../api/schema'
 import { ApiError, unwrap } from '../../api/errors'
@@ -23,7 +31,8 @@ import { LandingList } from '../../patterns/LandingPage'
 import { MetricTile, type MetricStatus } from '../../patterns/MetricTile'
 import { ProseBlock } from '../../patterns/ProseView'
 import { SectionFailed } from '../../patterns/SectionEmpty'
-import { RangeChart } from '../../patterns/RangeChart'
+import { rangeOf } from '../../patterns/RangeChart'
+import { TileFigure, periodName } from '../../patterns/TileFigure'
 import { SidePanel, SidePanelSection } from '../../patterns/SidePanel'
 import { toast } from '../../patterns/toast'
 import { changeOf, formatValue, planOf, tileLabel } from './tileView'
@@ -166,6 +175,55 @@ const readable = (name: string) =>
   /^[a-z0-9]+(_[a-z0-9]+)+$/.test(name)
     ? (name.charAt(0).toUpperCase() + name.slice(1)).replace(/_/g, ' ')
     : name
+
+const fineSeries = (series: { value: number }[] | null | undefined, unit: string | null) =>
+  unit === '%' && (series ?? []).some((point) => !Number.isInteger(point.value))
+
+function PanelChart({
+  series,
+  target,
+  unit,
+  alert,
+  label,
+}: {
+  series: { period: string; value: number }[]
+  target: number | null
+  unit: string | null
+  alert: boolean
+  label: string
+}) {
+  const values = series.map((point) => point.value)
+  const fine = fineSeries(series, unit)
+  const range = rangeOf(values)
+  return (
+    <figure
+      className="tw:m-0"
+      aria-label={`${label}: ${series
+        .map((point) => `${periodName(point.period)} ${formatValue(point.value, unit, fine)}`)
+        .join(', ')}`}
+    >
+      <TileFigure
+        wide
+        alert={alert}
+        data={{
+          shape: 'rate',
+          values,
+          periods: series.map((point) => point.period),
+          display: values.map((value) => formatValue(value, unit, fine)),
+          target,
+          caption: [
+            range
+              ? `Usual range ${formatValue(range.low, unit, fine)}–${formatValue(range.high, unit, fine)}`
+              : undefined,
+            target === null ? undefined : `Goal ${formatValue(target, unit, fine)}`,
+          ]
+            .filter(Boolean)
+            .join(' · '),
+        }}
+      />
+    </figure>
+  )
+}
 
 const MonitoringContext = createContext<MonitoringSurface | null>(null)
 export const useMonitoringHome = () => useContext(MonitoringContext)
@@ -442,7 +500,15 @@ export function MonitoringHome({
           monitoringSourceKey(entry.indicator.source) === monitoringSourceKey(source),
       )
   }
+  const returnTo = useRef<HTMLElement | null>(null)
+  const remember = () => {
+    const active = document.activeElement
+    if (returnTo.current?.isConnected) return
+    returnTo.current =
+      active instanceof HTMLElement && !active.closest('[role="dialog"]') ? active : null
+  }
   const openEntry = (entry: Entry, displayName?: string, status?: MetricStatus) => {
+    remember()
     setDraftFirst(false)
     setShownStatus(status)
     const open = (brief.data?.findings ?? []).filter(
@@ -554,6 +620,7 @@ export function MonitoringHome({
       })
     },
     openFinding: (findingId, draft = false) => {
+      remember()
       setDraftFirst(draft)
       setShownName(surface.describeFinding(findingId)?.name)
       setSelected(null)
@@ -569,7 +636,9 @@ export function MonitoringHome({
       const pin = pinId
         ? cache.getQueryData<HomePinList>(PINS_KEY)?.pins.find((row) => row.id === pinId)
         : undefined
-      const name = pin ? tileLabel(pin.query_name, pin.query_description) : indicator?.name
+      const name = pin
+        ? tileLabel(pin.query_name, pin.query_description)
+        : indicator?.name && readable(indicator.name)
       const step = brief.data?.data
         .flatMap((set) => set.evaluation?.result?.assessments ?? [])
         .find((row) => row.indicator_id === finding.indicator_id)?.next_step
@@ -764,6 +833,9 @@ export function MonitoringHome({
     setShownName(undefined)
     setShownStatus(undefined)
     onQuery({ finding: undefined, set: undefined })
+    const back = returnTo.current
+    returnTo.current = null
+    if (back) requestAnimationFrame(() => back.isConnected && back.focus({ preventScroll: true }))
   }
   const panelName =
     shownName ??
@@ -975,7 +1047,11 @@ export function MonitoringHome({
                   <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
                     <span className="tw:text-xl tw:font-semibold">
                       {typeof observation.value === 'number'
-                        ? formatValue(observation.value, observation.unit ?? null)
+                        ? formatValue(
+                            observation.value,
+                            observation.unit ?? null,
+                            fineSeries(observation.series, observation.unit ?? null),
+                          )
                         : 'Couldn’t read the value'}
                     </span>
                     {typeof observation.value === 'number' &&
@@ -997,11 +1073,11 @@ export function MonitoringHome({
                     )}
                   </span>
                   {observation.series && observation.series.length > 1 && (
-                    <RangeChart
-                      alert={assessment?.status === 'attention'}
+                    <PanelChart
                       series={observation.series}
-                      target={observation.target}
-                      format={(value) => formatValue(value, observation.unit ?? null)}
+                      target={observation.target ?? null}
+                      unit={observation.unit ?? null}
+                      alert={assessment?.status === 'attention'}
                       label={panelName}
                     />
                   )}

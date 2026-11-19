@@ -185,9 +185,8 @@
   content: '';
 }
 
-.week-timeline__dot:not(.week-timeline__dot--key):hover,
-.week-timeline__dot[data-picked] {
-  transform: scale(1.35);
+.week-timeline__dot:not(.week-timeline__dot--key):hover {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ds-text-primary) 12%, transparent);
 }
 
 .week-timeline__dot:focus-visible {
@@ -215,8 +214,9 @@
 }
 
 .week-timeline__dot[data-picked] {
-  outline: 2px solid var(--ds-text-primary);
-  outline-offset: 2px;
+  box-shadow:
+    0 0 0 3px var(--ds-surface),
+    0 0 0 4.5px color-mix(in srgb, var(--ds-text-primary) 40%, transparent);
 }
 
 @keyframes week-timeline-pulse {

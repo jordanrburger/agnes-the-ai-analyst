@@ -113,6 +113,32 @@ describe('tileView', () => {
     expect(view.state).toMatchObject({ vs: undefined })
   })
 
+  it('counts a small change in units, not as a large percentage', () => {
+    const view = tileView(
+      result({
+        columns: ['period', 'value'],
+        rows: [
+          ['2026-10', 3],
+          ['2026-11', 4],
+        ],
+      }),
+    )
+    expect(view.state).toMatchObject({ change: { short: '+1', text: '+1 vs previous period' } })
+  })
+
+  it('keeps a small money change in percent so the currency is not lost', () => {
+    const view = tileView(
+      result({
+        columns: ['period', 'value', 'unit'],
+        rows: [
+          ['2026-10', 12, 'USD'],
+          ['2026-11', 15, 'USD'],
+        ],
+      }),
+    )
+    expect(view.state).toMatchObject({ change: { short: '+25%' } })
+  })
+
   it('moves a percentage in points, not in percent of itself', () => {
     const series = tileView(
       result({

@@ -534,6 +534,7 @@ export interface SuggestedNumber {
   at: string
   change?: MetricChange
   stale: boolean
+  staleWhy?: 'running' | 'failed'
   agentId: string
   headline: string
   before?: string
@@ -599,19 +600,27 @@ const SETTLED = new Set(['succeeded'])
 const STILL_GOING = new Set(['running', 'queued'])
 const RUN_GRACE_MS = 3 * 60 * 60 * 1000
 
+export function staleReason(
+  schedule: ScheduleRow,
+  success: string,
+  now: Date = new Date(),
+): 'running' | 'failed' | null {
+  const run = schedule.last_run
+  if (!run || run.id === schedule.last_success?.id) return null
+  const at = run.finished_at ?? run.started_at
+  if (!at || Date.parse(at) <= Date.parse(success)) return null
+  if (SETTLED.has(run.status)) return null
+  if (STILL_GOING.has(run.status))
+    return now.getTime() - Date.parse(run.started_at ?? at) > RUN_GRACE_MS ? 'running' : null
+  return 'failed'
+}
+
 export function staleSince(
   schedule: ScheduleRow,
   success: string,
   now: Date = new Date(),
 ): boolean {
-  const run = schedule.last_run
-  if (!run || run.id === schedule.last_success?.id) return false
-  const at = run.finished_at ?? run.started_at
-  if (!at || Date.parse(at) <= Date.parse(success)) return false
-  if (SETTLED.has(run.status)) return false
-  if (STILL_GOING.has(run.status))
-    return now.getTime() - Date.parse(run.started_at ?? at) > RUN_GRACE_MS
-  return true
+  return staleReason(schedule, success, now) !== null
 }
 
 export const WORK_DONE =
@@ -649,6 +658,7 @@ export function suggestedNumbers(
         { headline: before, figure: keyFigure(before) },
       ),
       stale: staleSince(schedule, run.finished_at!, now),
+      staleWhy: staleReason(schedule, run.finished_at!, now) ?? undefined,
       agentId: schedule.agent_id,
       headline,
       before: before ?? undefined,

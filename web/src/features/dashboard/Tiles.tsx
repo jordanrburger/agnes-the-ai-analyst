@@ -1270,7 +1270,7 @@ export function Tiles({
           </>
         }
       >
-        {monitoring?.status}
+        {!(allFailed && !editing) && monitoring?.status}
         {monitoring && (filled > 12 || !!numberSearch) && (
           <DebouncedSearchInput
             q={numberSearch}
@@ -1372,7 +1372,9 @@ export function Tiles({
                     note={byAttention ? n.headline : undefined}
                     tagHint={
                       n.stale
-                        ? 'The latest run failed, so this is from the last report that finished'
+                        ? n.staleWhy === 'running'
+                          ? 'The latest run hasn’t finished yet, so this is from the last report that did'
+                          : 'The latest run failed, so this is from the last report that finished'
                         : 'From your agent’s latest report. Pin a number to keep it live.'
                     }
                   />

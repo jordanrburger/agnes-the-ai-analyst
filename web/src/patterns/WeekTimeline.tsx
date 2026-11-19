@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode } from 'react'
+import type { CSSProperties, KeyboardEvent, ReactNode } from 'react'
 import { formatNumber } from './numberFormat'
 import './WeekTimeline.css'
 
@@ -51,6 +51,26 @@ export function WeekTimeline({
   onPick: (key: string) => void
   footer?: ReactNode
 }) {
+  const order = lanes.flatMap((lane) => lane.dots.map((dot) => dot.key))
+  const first = order[0]
+  const step = (event: KeyboardEvent<HTMLButtonElement>, key: string) => {
+    const moves: Record<string, number> = {
+      ArrowRight: 1,
+      ArrowDown: 1,
+      ArrowLeft: -1,
+      ArrowUp: -1,
+    }
+    const move = moves[event.key]
+    if (!move) return
+    event.preventDefault()
+    const next = order[order.indexOf(key) + move]
+    if (!next) return
+    onPick(next)
+    event.currentTarget
+      .closest('.week-timeline')
+      ?.querySelector<HTMLButtonElement>(`[data-key="${CSS.escape(next)}"]`)
+      ?.focus()
+  }
   return (
     <figure className="week-timeline" aria-label={label}>
       <div className="week-timeline__head">
@@ -105,12 +125,17 @@ export function WeekTimeline({
                     type="button"
                     className="week-timeline__dot"
                     data-mark={dot.mark}
+                    data-key={dot.key}
                     data-picked={dot.key === picked ? '' : undefined}
+                    data-tip={dot.hint}
                     style={{ left: `${dot.share * 100}%` }}
                     aria-label={dot.label}
                     aria-pressed={dot.key === picked}
-                    title={dot.hint}
+                    tabIndex={
+                      dot.key === (picked && order.includes(picked) ? picked : first) ? 0 : -1
+                    }
                     onClick={() => onPick(dot.key)}
+                    onKeyDown={(event) => step(event, dot.key)}
                   />
                 ))}
               </div>

@@ -252,3 +252,7 @@
     transition: none;
   }
 }
+
+:root[data-theme='dark'] .tile-figure__bar:not([data-on]) {
+  background: color-mix(in srgb, var(--figure-ink) 45%, transparent);
+}

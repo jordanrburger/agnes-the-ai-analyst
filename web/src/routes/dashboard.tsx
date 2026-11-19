@@ -154,6 +154,7 @@ function DashboardRoute() {
               ...(Object.hasOwn(patch, 'cursor') ? { monitoring_cursor: patch.cursor } : {}),
             }),
             replace: true,
+            resetScroll: false,
           })
         }
       >

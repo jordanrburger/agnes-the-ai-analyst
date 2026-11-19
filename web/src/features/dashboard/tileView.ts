@@ -98,6 +98,8 @@ function percent(value: number, base: number): string {
 const points = (value: number, base: number) =>
   `${formatNumber(pointsSize(value, base).amount, { digits: 1, fixed: true })} pt`
 
+const SMALL_COUNT = 20
+
 export function changeOf(
   value: number,
   compare: {
@@ -142,6 +144,22 @@ export function changeOf(
       short: shortOf(points(value, base)),
       size: pointsSize(value, base),
     }
+  if (
+    base !== 0 &&
+    Number.isInteger(value) &&
+    Number.isInteger(base) &&
+    Math.abs(base) < SMALL_COUNT &&
+    !CURRENCIES.has(compare.unit?.toUpperCase() ?? '')
+  ) {
+    const figure = formatNumber(Math.abs(value - base))
+    return {
+      movement,
+      tone,
+      text: movement === 'flat' ? `No change ${against}` : `${sign}${figure} ${against}`,
+      short: shortOf(figure),
+      size: percentSize(value, base),
+    }
+  }
   if (base === 0) {
     const diff = value - base
     return {

@@ -71,7 +71,9 @@ export function ReportNumberPanel({
               <>
                 <Timestamp value={number.at} focusable={false} />
                 {number.stale &&
-                  ' · the latest run failed, so this is the last report that finished'}
+                  (number.staleWhy === 'running'
+                    ? ' · the latest run hasn’t finished yet, so this is the last report that did'
+                    : ' · the latest run failed, so this is the last report that finished')}
               </>
             }
           >

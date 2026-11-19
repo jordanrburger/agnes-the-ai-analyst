@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { ApiClient } from '../../api/client'
-import { unwrap } from '../../api/errors'
+import { ApiError, unwrap } from '../../api/errors'
 import { AppLink, ListRow, Timestamp } from '../../patterns'
 import { formatNumber } from '../../patterns/numberFormat'
 import { pluralize, pluralWord } from '../../patterns/pluralize'
@@ -629,6 +629,8 @@ function focusNext(id: string) {
   target?.parentElement?.querySelector<HTMLElement>('.list-row__main')?.focus()
 }
 
+const WEEK_FAILED = { failed: true } as const
+
 interface WeekWork {
   lines: DigestLine[]
   dots: WeekDot[]
@@ -640,7 +642,7 @@ function useWeekWork(
   now: Date,
   agents: AgentIndexRow[] | null | undefined,
   schedules: ScheduleRow[] | null | undefined,
-): WeekWork | null | undefined {
+): WeekWork | typeof WEEK_FAILED | null | undefined {
   const since = weekStart(now).toISOString()
   const query = useQuery({
     queryKey: [WEEK_RUNS_KEY, since],
@@ -654,7 +656,8 @@ function useWeekWork(
     refetchInterval: WEEK_REFRESH_MS,
   })
   if (query.isPending) return undefined
-  if (query.isError) return null
+  if (query.isError)
+    return query.error instanceof ApiError && query.error.status === 404 ? null : WEEK_FAILED
   const lines = buildDigest(query.data.data, agents, schedules, true).lines
   return {
     lines,
@@ -665,6 +668,7 @@ function useWeekWork(
 
 interface TriageState {
   now: Date
+  weekFailed: boolean
   doneShown: boolean
   week: WeekWork | null | undefined
   agents: AgentIndexRow[] | null | undefined
@@ -735,7 +739,9 @@ export function Triage({
   const [asking, setAsking] = useState<AgentDay | null>(null)
   const [picked, setPicked] = useState<InboxDay | null>(null)
   const resolve = useInboxResolve({ api, onFocusNext: focusNext })
-  const week = useWeekWork(api, now, agents, schedules)
+  const weekQuery = useWeekWork(api, now, agents, schedules)
+  const week = weekQuery && 'failed' in weekQuery ? null : weekQuery
+  const weekFailed = !!weekQuery && 'failed' in weekQuery
   const monitoring = useMonitoringHome()
   const tiers = triage({ needs, meetings, tasks, now, isAdmin })
   const named = (item: DayItem): DayItem => {
@@ -814,6 +820,7 @@ export function Triage({
   }
   const state: TriageState = {
     now,
+    weekFailed,
     doneShown,
     week,
     agents,
@@ -996,7 +1003,8 @@ export function HomeStory() {
 }
 
 export function TriageWeek() {
-  const { week, agents, schedules, now } = useTriage()
+  const { week, weekFailed, agents, schedules, now } = useTriage()
+  if (weekFailed) return <p className="whats-next__quiet">This week’s runs didn’t load.</p>
   if (!week) return null
   return (
     <WeekOfWork
@@ -1073,7 +1081,12 @@ export function WhatsNext({
   const extra = asked.slice(NEEDS_SHOWN)
   useRememberShape('needs', pending ? undefined : Math.min(asked.length, NEEDS_SHOWN))
   const remembered = lastShape('needs')
-  const running = (week?.lines ?? []).filter((line) => line.bucket === 'running')
+  const askingAgents = new Set(
+    asked.flatMap((item) => (item.kind === 'agent' ? [item.agent.id] : [])),
+  )
+  const running = (week?.lines ?? []).filter(
+    (line) => line.bucket === 'running' && !askingAgents.has(line.run.agent_id),
+  )
   const upcoming = nextRuns(schedules, now)
   const agentOf = (id: string) => agents?.find((row) => row.id === id)
   const comingCount = coming.length + upcoming.length

@@ -109,7 +109,7 @@ export function WeekOfWork({
           share: weekShare(dot.at, start),
           mark: dot.mark,
           label: `${lane.name}, ${when(dot.at)}, ${MARK_WORD[dot.mark]}: ${dot.title}`,
-          hint: `${when(dot.at)} · ${dot.title}`,
+          hint: `${MARK_WORD[dot.mark]} · ${when(dot.at)} · ${dot.title}`,
         })),
       }))}
       footer={
