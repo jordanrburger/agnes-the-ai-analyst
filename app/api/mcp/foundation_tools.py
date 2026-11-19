@@ -193,7 +193,9 @@ def _auth_header_arg(header_name: str | None, header_value: str | None) -> dict[
 
 
 def _markdown_label(text: str) -> str:
-    return re.sub(r"([\\`*_{}\[\]()<>#+!|~])", r"\\\1", text)
+    from src.artifacts.share_markdown import markdown_label
+
+    return markdown_label(text)
 
 
 def _path_segment(value: object) -> str:
@@ -285,6 +287,12 @@ def _plain_error(detail: Any) -> str | None:
         return None
     words = code.replace("_", " ")
     return f"{words[:1].upper()}{words[1:]}. ({code})"
+
+
+def _with_share_markdown(row: Any) -> Any:
+    from src.artifacts.share_markdown import with_share_markdown
+
+    return with_share_markdown(row)
 
 
 def _raise_for_status_with_detail(r: httpx.Response) -> None:
@@ -15696,6 +15704,8 @@ def register_foundation_tools(
             raise ValueError(str(exc)) from exc
         if kind == "id":
             return token
+        if kind == "words":
+            return str((await _by_link_words(ref, token)).get("id") or token)
         try:
             async with _self_call_client() as c:
                 r = await c.get(
@@ -15713,7 +15723,21 @@ def register_foundation_tools(
             raise ValueError(f"no artifact you can read behind {ref}")
         return token
 
-    def _artifact_ref_as_given(ref: str) -> str:
+    async def _by_link_words(ref: str, words: str) -> dict:
+        from app.auth.public_url import shareable_origin
+        from src.artifacts.refs import link_origin
+
+        if link_origin(ref) != link_origin(shareable_origin() or ""):
+            raise ValueError(f"{ref} is a readable link of another Agnes instance")
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/artifacts/by-code/{_path_segment(words)}", headers=headers_fn(), timeout=30
+            )
+        _raise_for_status_with_detail(r)
+        body = r.json()
+        return body if isinstance(body, dict) else {}
+
+    async def _artifact_ref_as_given(ref: str) -> str:
         """An artifact id, share id or link -> the token it names, UNresolved.
 
         For ``artifact_read`` / ``artifact_query`` only: their routes take the
@@ -15724,9 +15748,12 @@ def register_foundation_tools(
         from src.artifacts.refs import ArtifactRefError, parse_artifact_ref
 
         try:
-            return parse_artifact_ref(ref)[1]
+            kind, token = parse_artifact_ref(ref)
         except ArtifactRefError as exc:
             raise ValueError(str(exc)) from exc
+        if kind == "words":
+            return str((await _by_link_words(ref, token)).get("share_id") or token)
+        return token
 
     @tool(read_only=False)
     async def artifact_create(
@@ -15868,7 +15895,10 @@ def register_foundation_tools(
 
         Returns the created artifact — ``{"id", "share_id", "status",
         "head_version", "url", "raw_url", "meta_url", "versions_url",
-        "review_url", ...}``. ``url`` is the stable link to hand out.
+        "review_url", "share_url", "share_markdown", ...}``. ``share_url`` is the
+        readable link to hand a person (``https://<agnes>/a/<four-words>``) and
+        ``share_markdown`` the same link titled, ``[Title](share_url)``; ``url``
+        is the reader link, the fallback when ``share_url`` is null.
         Mirrors ``POST /api/artifacts`` and ``agnes artifact create``.
         Postgres-backed instances only (A3 PG-first ratchet) — a
         DuckDB-backed instance answers ``501 requires_postgres_backend``.
@@ -15904,7 +15934,7 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             from src.artifacts.agent_access import fence_properties
 
-            return fence_properties(r.json())
+            return _with_share_markdown(fence_properties(r.json()))
 
     @tool(read_only=True)
     async def artifact_starter_get(kind: Literal["report"] = "report") -> dict:
@@ -16112,7 +16142,10 @@ def register_foundation_tools(
         Returns ``{"id", "share_id", "title", "status", "visibility",
         "head_version", "comments_open", "comments_visible", "form_responses",
         "cover_source", "cover_url", "reader_menu", "reader_menu_hidden", "url", "raw_url", "meta_url", "versions_url",
-        "review_url", "head_summary", "head_keywords", ...}``. ``status`` is the DOCUMENT's ``"draft"`` /
+        "review_url", "share_url", "share_markdown", "head_summary", "head_keywords", ...}``. ``share_url`` is the
+        readable link to give a person (``https://<agnes>/a/<four-words>``, ``null`` before the first published
+        version) and ``share_markdown`` the same link titled, ``[Title](share_url)``, for notes and messages.
+        ``status`` is the DOCUMENT's ``"draft"`` /
         ``"final"`` / ``"trashed"`` — read it before calling
         ``artifact_update``/``artifact_comment``, both of which 409 once
         it is ``"final"``. Mirrors
@@ -16124,7 +16157,7 @@ def register_foundation_tools(
         async with _self_call_client() as c:
             r = await c.get(f"{base_url}/api/artifacts/{_path_segment(artifact_id)}", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
-            return r.json()
+            return _with_share_markdown(r.json())
 
     @tool(read_only=True)
     async def artifact_list(
@@ -16205,7 +16238,7 @@ def register_foundation_tools(
                     import is off. Omit for all.
 
         Returns ``{"data": [{"id", "title", "status", "visibility",
-        "head_version", "url", "owner_name", "via_group_ids", "my_tags",
+        "head_version", "url", "share_url", "share_markdown", "owner_name", "via_group_ids", "my_tags",
         "head_summary", "head_keywords",
         "opens_total", "opens_unique", "open_comments",
         "head_topics", "access_label", "created_by_agent_name",
@@ -16259,7 +16292,10 @@ def register_foundation_tools(
         async with _self_call_client() as c:
             r = await c.get(f"{base_url}/api/artifacts", params=params, headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
-            return r.json()
+            listed = r.json()
+            if isinstance(listed, dict) and isinstance(listed.get("data"), list):
+                listed["data"] = [_with_share_markdown(row) for row in listed["data"]]
+            return listed
 
     @tool(read_only=True, title="Browse Artifact Facets")
     async def artifact_facets(
@@ -16789,7 +16825,8 @@ def register_foundation_tools(
         "group_ids", "pending_group_ids", "levels", "users"}``, plus
         ``undo`` (each group and person this call changed, with its level
         and end before and after) where the chat offers an Undo, and ``group_ends``
-        plus per-person ``ends_at``/``ended`` where an end is set. Mirrors
+        plus per-person ``ends_at``/``ended`` where an end is set, and ``share_url`` / ``share_markdown``
+        (the readable link, plain and titled) once the artifact has a published version. Mirrors
         ``PUT /api/sharing/artifact/{id}`` and ``agnes artifact share``.
         """
         from app.artifacts.access import normalize_level
@@ -16893,7 +16930,21 @@ def register_foundation_tools(
                 )
             _raise_for_status_with_detail(r)
             result = r.json()
-        return _with_share_undo(artifact_id, state, result, resolved_group, users, available, with_everyone=True)
+            try:
+                link = await c.get(
+                    f"{base_url}/api/artifacts/{_path_segment(artifact_id)}", headers=headers_fn(), timeout=30
+                )
+                row = link.json() if link.status_code == 200 else {}
+            except Exception:  # noqa: BLE001
+                logger.warning("artifact_share: could not read the readable link of %s", artifact_id, exc_info=True)
+                row = {}
+        shared = _with_share_undo(artifact_id, state, result, resolved_group, users, available, with_everyone=True)
+        if isinstance(shared, dict) and isinstance(row, dict) and row.get("share_url"):
+            shared["share_url"] = row["share_url"]
+            shared["share_markdown"] = _with_share_markdown({"title": row.get("title"), "share_url": row["share_url"]})[
+                "share_markdown"
+            ]
+        return shared
 
     # -----------------------------------------------------------------
     # Live data, readership and webhooks (wave 2, spec 2026-09-22) — see
@@ -16995,7 +17046,7 @@ def register_foundation_tools(
         """
         from src.artifacts.agent_access import UNTRUSTED_CONTENT_NOTICE, fence_untrusted
 
-        artifact_id = _artifact_ref_as_given(artifact_id)
+        artifact_id = await _artifact_ref_as_given(artifact_id)
         params: dict = {"representation": representation, "offset": offset, "limit": limit}
         if version is not None:
             params["version"] = version
@@ -17083,7 +17134,7 @@ def register_foundation_tools(
         """
         from src.artifacts.agent_access import UNTRUSTED_QUERY_NOTICE
 
-        artifact_id = _artifact_ref_as_given(artifact_id)
+        artifact_id = await _artifact_ref_as_given(artifact_id)
         data_url = f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/data/{_path_segment(name)}"
         async with _self_call_client() as c:
             if filters is None and time_range is None and not params:
@@ -18434,7 +18485,7 @@ def register_foundation_tools(
 
         body: dict[str, Any] = {"full_page": bool(full_page)}
         if artifact_id:
-            body["artifact_id"] = _artifact_ref_as_given(artifact_id)
+            body["artifact_id"] = await _artifact_ref_as_given(artifact_id)
         if version is not None:
             body["version"] = version
         if url:

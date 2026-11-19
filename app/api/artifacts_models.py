@@ -83,6 +83,10 @@ class ArtifactReaderUrls(_Out):
     meta_url: str | None = None
     versions_url: str | None = None
     review_url: str | None = None
+    share_url: str | None = Field(
+        default=None,
+        description="Readable link `<main host>/a/<four words>`; null before the first published version.",
+    )
 
 
 class ArtifactOut(ArtifactReaderUrls):
@@ -621,6 +625,9 @@ class ArtifactByShareResponse(_Out):
     status: str | None = None
     head_version: int | None = None
     url: str | None = None
+    share_url: str | None = Field(
+        default=None, description="Readable link on the main host; null before the first published version."
+    )
 
 
 # ---------------------------------------------------------------------------

@@ -5754,6 +5754,11 @@ _EXEMPT: dict[str, str] = {
         "single-artifact `artifact_*` MCP tool calls it to turn a reader link or share id into the "
         "artifact id (src/artifacts/refs.py) -- there is nothing for a human to run on it directly"
     ),
+    "/api/artifacts/by-code/{words}": (
+        "link resolution, not a feature of its own: src/artifacts/refs.py calls it to turn a readable link "
+        "(`https://<main host>/a/<words>`) into the artifact id for every `agnes artifact ...` command and "
+        "single-artifact `artifact_*` MCP tool -- there is nothing for a human to run on it directly"
+    ),
     # The chat/Library "Publish" actions reuse artifact_create's shape
     # once it exists (spec §15) but the file-selection step itself is a
     # web/CLI affordance, not a distinct agent-facing tool.

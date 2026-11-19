@@ -2822,6 +2822,77 @@ cards of existing artifacts and treats the cover keys as referenced.
   link gets no preview tags. A preview already copied by a chat or social
   network cannot be retracted by Agnes.
 
+## Readable links
+
+Every artifact with a published version has a readable link on the main host,
+`https://<main host>/a/<w1>-<w2>-<w3>-<w4>`, next to its reader link. The four
+words are drawn with `secrets.choice` from `src/artifacts/wordlist/words.txt`
+(EFF short wordlist 1, CC BY 4.0, with the words in `removed.txt` taken out;
+licence and attribution in `LICENSE.md` beside them, shipped in the image and
+the wheel, never downloaded). They are the artifact's key for a public link,
+about 40 bits, so they carry nothing from the title.
+
+- **Schema** (migration `0605_artifact_link_words`): `artifact_link_words`
+  (`words` primary key, `artifact_id`, `issued_at`, `retired_at`) reserves every
+  issued sequence for good and has no foreign key, so a purge leaves it;
+  `artifacts.link_words` (nullable, unique) names the active one. The migration
+  gives words to every artifact that already had a head version.
+- **When** (`ArtifactsPgRepository.recompute_head`): words are issued the first
+  time the artifact has a live head and kept after that; `share_url` is `null`
+  until then. Rotation (`rotate_share_id`) issues new words in the same
+  transaction and row lock as the new share id, `share_generation` and
+  `password_epoch`, retiring the old ones;
+  an artifact without a version gets none. Trash and restore keep the words, a
+  purge retires them, an ownership transfer keeps them and a ZIP import gets its
+  own when it brings a version.
+- **Input**: after URL decoding, ASCII lower-casing only; exactly four words of
+  `[a-z]+` joined by `-`, each in the list (`src/artifacts/link_words.py::normalize`).
+  Anything else, an unknown or retired sequence and a trashed artifact all get the
+  same 404 page. Nothing is repaired or suggested.
+- **`GET /a/{words}`** (main host only: the reader host rewrites every path to
+  `/_pub/...`, so it never reaches this route; `app/web/server_routes.py`,
+  `app/artifacts/readable_link.py`): a signed-in caller is redirected as
+  `/artifacts/open` redirects them (in-app viewer with `artifact_viewer` on and
+  read access, the reader link otherwise); an anonymous caller gets a 200 page
+  of preview tags with a `meta refresh` and a visible link to the reader link.
+  The tags name the artifact (title, summary, cover, `og:url` = the readable
+  link) only when `preview_tags` in `app/api/artifacts_reader.py` would show
+  them on the reader host (`_anonymous_may_read`); otherwise a generic card,
+  "<instance> · Artifact · Sign in to view", whose image is
+  `GET /artifacts/link-card.png`, drawn by `covers.render_card` without a
+  title, summary or owner. Every response is `no-store`, `no-referrer`,
+  `noindex` and carries a CSP of `default-src 'none'`; every value is
+  HTML-escaped and every redirect target is built from `shareable_origin()` and
+  `artifacts_origin()`, never from the request. Without `artifacts.host`, or
+  with the feature off, the route answers 404 and rows carry no `share_url`.
+- **`GET /api/artifacts/by-code/{words}`**: the same input rules for a signed-in
+  caller who may read the artifact, `404 artifact_not_found` otherwise; what the
+  CLI and MCP tools call for an `/a/` link of the connected instance
+  (`src/artifacts/refs.py`, kind `words`).
+- **Slowdown** (`app/artifacts/link_throttle.py`): a token bucket for the
+  signed-in account (`human_id`, so an agent or co-session credential counts
+  as the person behind it) and for the client address (`trusted_client_ip`);
+  both routes draw from the same buckets and a miss costs a token. An empty
+  bucket waits for the next token, with one waiting request per key and a cap
+  per process; the rest get `429` with `Retry-After: 2`. The limits are the
+  `artifacts.readable_link` group of instance.yaml, editable in
+  `/admin/server-config` and read on every lookup: `burst` (100),
+  `refill_seconds` (2), `max_wait_seconds` (2), `max_waiters` (200) and
+  `idle_ttl_seconds` (600, after which an unused bucket is forgotten; it would
+  be full again by then). The buckets live on the coordination backend's
+  `bucket_take` (process memory, or Redis where `coordination.backend` is
+  `redis`), which is the storage the auth limiter selects; slowapi has no
+  waiting token bucket. A backend that cannot answer refuses the lookup with
+  the same `429`, never lets it through. The limiter's `enabled` switch turns
+  the slowdown off.
+- **Where it is offered**: `share_url` on every artifact row and on `by-share`
+  / `by-code`; share messages (email, Slack, Telegram, Google Chat), watch
+  digests and webhooks, the reader menu's Copy link on the home page head, the
+  CLI (`create`, `show`, `list`, `share`, `rotate-link`) and the MCP tools
+  `artifact_create`, `artifact_get`, `artifact_list` and `artifact_share`, which
+  add `share_markdown` = `[Title](share_url)`. Links to Pages, versions,
+  comments, passages, the Space map and tracking links keep the reader link.
+
 ## Access analytics (readership)
 
 Shown as **Access analytics** on the artifact's detail page (the API
@@ -8455,6 +8526,12 @@ in `src/artifacts/viewer_authors.py`.
   Space paths, the workflow authority check, the watch relay) applies the end
   date of that target on the database clock. *Check:*
   `tests/db_pg/test_artifact_access_ends_pg.py`.
+- **ART-9 — Link words are issued once and never again.** Every four-word
+  sequence ever issued keeps its `artifact_link_words` row for good, through
+  rotation and purge; only the sequence `artifacts.link_words` points at
+  resolves. Rotation issues new words, retires the old ones and moves the share
+  id, `share_generation` and `password_epoch` in one transaction, so the old
+  readable link dies with the old reader link. *Check:* `tests/db_pg/test_artifact_link_words_pg.py`.
 
 ## Security model
 

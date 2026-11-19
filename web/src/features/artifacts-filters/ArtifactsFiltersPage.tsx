@@ -2,7 +2,7 @@ import { useRouter } from '@tanstack/react-router'
 import { AppLink } from '../../patterns/AppLink'
 import { Button, ButtonInline, DropdownMenu, TooltipProvider } from '@keboola/design'
 import { toast } from '../../patterns/toast'
-import { copyText } from '../../patterns/useCopy'
+import { copyText, copyTitledLink } from '../../patterns/useCopy'
 import { dialogOpener } from '../../patterns/DialogShell'
 import {
   keepPreviousData,
@@ -1168,15 +1168,17 @@ export function ArtifactsFiltersPage({
     },
     onError: fail,
   })
-  const copyLink = (row: ArtifactRowData) => {
+  const copyLink = (row: ArtifactRowData, addressOnly = false) => {
     let href: string
+    const link = row.share_url || row.url
     try {
-      href = row.url ? new URL(row.url, window.location.origin).toString() : ''
+      href = link ? new URL(link, window.location.origin).toString() : ''
     } catch {
       href = ''
     }
     if (!href) return toast.error('No link to copy')
-    void copyText(href, { copied: 'Link copied' })
+    if (addressOnly) void copyText(href, { copied: 'Address copied' })
+    else void copyTitledLink(href, row.title, { copied: 'Link copied' })
   }
 
   const scopeKey = JSON.stringify([query, selectionOf(search), search.status, place])

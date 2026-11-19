@@ -917,22 +917,21 @@ def _anonymous_may_read(artifact: dict) -> bool:
     )
 
 
-def _preview_snippet(ctx: ReaderContext) -> bytes:
+def preview_tags(artifact: dict, *, og_url: str | None = None) -> list[tuple[str, str]]:
     from app.instance_config import get_instance_name
 
-    artifact = ctx.artifact
     origin = _host_origin()
     if not origin or not _anonymous_may_read(artifact):
-        return b""
+        return []
     row = _service().cover_row(artifact)
     ext = covers.cover_extension(row)
     base = f"{origin}/p/{artifact['share_id']}"
     image = f"{base}/cover.{ext}?h={covers.cover_hash(row)}"
     summary = " ".join(str(row.get("head_summary") or "").split())[: covers.CARD_SUMMARY_CHARS]
-    tags = [
+    return [
         ("og:title", str(artifact.get("title") or "")),
         ("og:description", summary),
-        ("og:url", base),
+        ("og:url", og_url or base),
         ("og:image", image),
         ("og:image:width", str(covers.COVER_WIDTH)),
         ("og:image:height", str(covers.COVER_HEIGHT)),
@@ -942,6 +941,9 @@ def _preview_snippet(ctx: ReaderContext) -> bytes:
         ("twitter:card", "summary_large_image"),
         ("twitter:image", image),
     ]
+
+
+def meta_tags_html(tags: list[tuple[str, str]]) -> str:
     lines = []
     for name, value in tags:
         if not value:
@@ -956,7 +958,18 @@ def _preview_snippet(ctx: ReaderContext) -> bytes:
             + html_mod.escape(value, quote=True)
             + '">\n'
         )
-    return "".join(lines).encode("utf-8")
+    return "".join(lines)
+
+
+def _share_url(artifact: dict) -> str | None:
+    from app.instance_config import artifacts_config
+    from src.artifacts.service import share_url_for
+
+    return share_url_for(artifact, artifacts_config())
+
+
+def _preview_snippet(ctx: ReaderContext) -> bytes:
+    return meta_tags_html(preview_tags(ctx.artifact)).encode("utf-8")
 
 
 def _linked(stream: Iterator[bytes], artifact: dict | None, source_type: str | None) -> Iterator[bytes]:
@@ -2186,6 +2199,9 @@ def _menu_tail(
         space_parent=space_parent,
         space_home=space_home,
         copy_path=copy_path,
+        share_url=(
+            _share_url(pub) if page is None and copy_path == "/p/" + quote(str(pub["share_id"]), safe="") else None
+        ),
         open_comments=open_comments,
         xlsx=page is None and _serves_sheet(ctx, number if number is not None else pub.get("head_version")),
         page_id=str(page["id"]) if page is not None else None,
