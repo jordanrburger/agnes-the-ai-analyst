@@ -150,7 +150,7 @@ def _verified_notifications(notifications: List[Any], secret: str) -> List[Dict[
 @router.post("/sharepoint/{connection_id}")
 async def receive_sharepoint_webhook(connection_id: str, request: Request) -> Response:
     """Graph validation handshake + change-notification delivery — see the
-    module docstring for the full contract. ``200``/``202``/``413``, or ``503``
+    module docstring for the full contract. ``200``/``202``/``413``/``499``, or ``503``
     when a notification that passed the ``clientState`` check could not be
     recorded (Graph retries it); never a status that reveals whether
     ``connection_id`` names a real SharePoint connection or a configured secret."""
