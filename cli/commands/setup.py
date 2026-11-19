@@ -89,7 +89,7 @@ def bootstrap(
             save_token(token, admin_email)
         except OSError as e:
             typer.echo(f"Could not save the token locally: {e}", err=True)
-            server = f"{resp.request.url.scheme}://{resp.request.url.netloc.decode()}"
+            server = str(resp.request.url).removesuffix("/auth/bootstrap")
             typer.echo(
                 f"The admin exists on {server}. Fix the CLI config directory, then run "
                 "agnes auth login with the same server and profile as this command."
