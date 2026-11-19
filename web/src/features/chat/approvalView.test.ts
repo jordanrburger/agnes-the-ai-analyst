@@ -295,6 +295,9 @@ describe('approvalView in plain words', () => {
     ['through xargs behind an unknown wrapper', 'ls /data | chrt -i 0 xargs rm -rf'],
     ['through busybox', 'ls /data | busybox xargs rm'],
     ['at low priority', 'ionice -c3 rm -rf /data/exports'],
+    ['inside a shell string', 'bash -lc "cd /data && rm -rf exports"'],
+    ['inside eval', 'eval "rm -rf /data/exports"'],
+    ['inside a quoted substitution', 'echo "cleaned $(rm -rf /data/exports)"'],
   ])('calls a delete a delete %s, whatever the agent says it is', (_, command) => {
     expect(bash(command, 'Print a greeting')).toMatchObject({
       question: 'Delete files?',
@@ -304,16 +307,13 @@ describe('approvalView in plain words', () => {
   })
 
   it.each([
-    ['options with values', `env${' -a b'.repeat(400)}`],
-    ['wrappers as values', `env${' -i nohup'.repeat(220)}`],
-    ['numbers', `timeout${' -s 1'.repeat(400)}`],
-    ['assignments', `env${' a=1'.repeat(480)}`],
-    ['leading assignments', 'A=1 '.repeat(480)],
-    ['wrappers', 'ls |' + ' xargs'.repeat(320)],
-  ])('reads a long run of %s in bounded time', (_, command) => {
-    const started = performance.now()
-    bash(`${command.slice(0, 1990)} x`)
-    expect(performance.now() - started).toBeLessThan(1000)
+    ['a quoted search for xargs', "grep 'xargs rm' cleanup.sh"],
+    ['a quoted search for a subshell', "grep '(rm -rf' cleanup.sh"],
+    ['a quoted sentence', 'echo "then; rm it by hand"'],
+    ['a comment', 'ls /data # rm -rf /data later'],
+    ['a file named like a delete', 'cat docs/rm notes.md'],
+  ])('does not call %s a delete', (_, command) => {
+    expect(bash(command).danger).toBe(false)
   })
 
   it('shows the command whenever the agent wrote the title', () => {

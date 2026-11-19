@@ -145,26 +145,137 @@ const oneInvocation = (command: string) => {
 
 const WRITES = /\b(insert|update|delete|create|drop|alter|truncate|copy|attach|merge|replace)\b/i
 
-const WRAPPER =
-  'sudo|doas|env|command|nice|ionice|nohup|setsid|time|exec|eval|timeout|stdbuf|busybox|xargs'
+const DELETERS: ReadonlySet<string> = new Set(['rm', 'rmdir', 'shred', 'truncate'])
 
-const WRAPPER_ARGUMENT = `(?:\\s+(?!(?:${WRAPPER})\\b)[A-Za-z_/.~{][\\w./~{}-]*)?`
+const WRAPPERS: ReadonlySet<string> = new Set([
+  'sudo',
+  'doas',
+  'env',
+  'command',
+  'nice',
+  'ionice',
+  'nohup',
+  'setsid',
+  'time',
+  'exec',
+  'timeout',
+  'stdbuf',
+  'busybox',
+  'xargs',
+])
 
-const WRAPPERS = `(?:(?:${WRAPPER})(?:\\s+(?:-\\S+${WRAPPER_ARGUMENT}|\\d\\S*|[A-Za-z_]\\w*=\\S*))*\\s+)*`
+const SHELLS: ReadonlySet<string> = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh'])
 
-const COMMAND_START = `(?:^|[;&|(){!\`]|(?:^|[\\s;&|({\`])(?:(?:then|do|else|-exec|-execdir)\\s|(?=xargs\\s)))\\s*(?:\\w+=\\S*\\s+)*${WRAPPERS}(?:\\S*/)?`
+const LEADERS: ReadonlySet<string> = new Set([
+  'then',
+  'do',
+  'else',
+  'elif',
+  'if',
+  'while',
+  'until',
+  '!',
+  '{',
+])
 
-const DELETES_FILES = new RegExp(
-  `${COMMAND_START}(?:rm|rmdir|shred|truncate)(?:\\s|$)|\\s-delete\\b`,
-  'm',
-)
+const RUNS_THE_REST: ReadonlySet<string> = new Set(['-exec', '-execdir', '-ok', '-okdir', 'xargs'])
+
+const ASSIGNMENT = /^[A-Za-z_]\w*=/
+
+const SEPARATOR = /[;&|()\n]/
+
+const MAX_NESTING = 3
+
+const simpleCommands = (script: string): string[][] => {
+  const commands: string[][] = []
+  let words: string[] = []
+  let word: string | null = null
+  let quote: string | null = null
+  const endWord = () => {
+    if (word !== null) words.push(word)
+    word = null
+  }
+  const endCommand = () => {
+    endWord()
+    if (words.length > 0) commands.push(words)
+    words = []
+  }
+  for (let at = 0; at < script.length; at += 1) {
+    const char = script.charAt(at)
+    const next = script.charAt(at + 1)
+    if (quote === "'") {
+      if (char === "'") quote = null
+      else word = (word ?? '') + char
+    } else if (char === '`' || (char === '$' && next === '(')) {
+      endCommand()
+      quote = null
+      if (char === '$') at += 1
+    } else if (char === '\\' && next) {
+      if (next !== '\n') word = (word ?? '') + next
+      at += 1
+    } else if (quote === '"') {
+      if (char === '"') quote = null
+      else word = (word ?? '') + char
+    } else if (char === '"' || char === "'") {
+      quote = char
+      word = word ?? ''
+    } else if (char === '#' && word === null) {
+      const lineEnd = script.indexOf('\n', at)
+      at = lineEnd === -1 ? script.length : lineEnd - 1
+    } else if (SEPARATOR.test(char)) endCommand()
+    else if (char === ' ' || char === '\t' || char === '\r') endWord()
+    else word = (word ?? '') + char
+  }
+  endCommand()
+  return commands
+}
+
+const programName = (word: string | undefined) => (word ?? '').split('/').pop() ?? ''
+
+const programAt = (words: readonly string[]) => {
+  let at = 0
+  while (at < words.length && (LEADERS.has(words[at] ?? '') || ASSIGNMENT.test(words[at] ?? '')))
+    at += 1
+  let wrapped = false
+  let afterOption = false
+  for (; at < words.length; at += 1) {
+    const word = words[at] ?? ''
+    const name = programName(word)
+    if (WRAPPERS.has(name)) {
+      wrapped = true
+      afterOption = false
+    } else if (!wrapped) break
+    else if (word.startsWith('-')) afterOption = true
+    else if (/^\d/.test(word) || ASSIGNMENT.test(word)) afterOption = false
+    else if (afterOption && !DELETERS.has(name)) afterOption = false
+    else break
+  }
+  return at
+}
+
+const scriptDeletes = (script: string, nesting: number): boolean =>
+  simpleCommands(script).some((words) => commandDeletes(words, nesting))
+
+const commandDeletes = (words: readonly string[], nesting: number): boolean => {
+  const at = programAt(words)
+  const name = programName(words[at])
+  const rest = words.slice(at + 1)
+  if (DELETERS.has(name)) return true
+  if (name === 'find' && rest.includes('-delete')) return true
+  if (nesting < MAX_NESTING) {
+    if (name === 'eval') return scriptDeletes(rest.join(' '), nesting + 1)
+    const script = SHELLS.has(name) ? rest[rest.findIndex((word) => /^-\w*c$/.test(word)) + 1] : ''
+    if (script && scriptDeletes(script, nesting + 1)) return true
+  }
+  const runs = rest.findIndex((word) => RUNS_THE_REST.has(word))
+  if (runs === -1) return false
+  return commandDeletes(rest.slice(rest[runs] === 'xargs' ? runs : runs + 1), nesting)
+}
 
 const DELETES_DATA = /\b(drop|truncate)\s+table\b|\bdelete\s+from\b/i
 
-const QUOTING = /["'\\]/g
-
 const deleteTitle = (command: string) => {
-  if (DELETES_FILES.test(command.replace(QUOTING, ''))) return 'Delete files?'
+  if (scriptDeletes(command, 0)) return 'Delete files?'
   return DELETES_DATA.test(command) ? 'Delete data?' : null
 }
 
