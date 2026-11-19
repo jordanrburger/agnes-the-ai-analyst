@@ -3,6 +3,7 @@ import { createFileRoute, Link } from '@tanstack/react-router'
 import { useEffect, useMemo } from 'react'
 import { chatApi, type AdminChangeView } from '../../features/chat/api'
 import { IndexPage, StatusMark, Timestamp, type Column } from '../../patterns'
+import { useUrlSearchTerm } from '../../patterns/listState'
 import type { StatusTone } from '../../patterns/statusWords'
 
 const PAGE_SIZE = 50
@@ -23,6 +24,17 @@ const POLICY: Readonly<Record<string, string>> = {
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : '')
 
+const searchText = (row: AdminChangeView): string =>
+  [
+    text(row.preview?.category_label),
+    row.category,
+    text(row.preview?.summary),
+    POLICY[row.policy ?? ''],
+    STATE[row.state]?.label,
+  ]
+    .filter(Boolean)
+    .join(' ')
+
 const columns: Column<AdminChangeView>[] = [
   {
     id: 'when',
@@ -40,7 +52,7 @@ const columns: Column<AdminChangeView>[] = [
     header: 'State',
     cell: (row) => {
       const known = STATE[row.state]
-      return known ? <StatusMark {...known} /> : row.state
+      return known ? <StatusMark {...known} quiet /> : row.state
     },
   },
   { id: 'summary', header: 'Change', cell: (row) => text(row.preview?.summary) },
@@ -63,6 +75,7 @@ export const Route = createFileRoute('/me/admin-changes')({
 function MyAdminChangesRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => chatApi(api), [api])
+  const { term, setTerm } = useUrlSearchTerm()
   const query = useInfiniteQuery({
     queryKey: ['me-admin-changes'],
     queryFn: ({ pageParam }) => client.myAdminChanges(pageParam),
@@ -97,6 +110,13 @@ function MyAdminChangesRoute() {
               onLoad: () => void query.fetchNextPage(),
             }
           : undefined,
+      }}
+      search={{
+        label: 'Search admin changes',
+        placeholder: 'Search by category or change',
+        value: term,
+        onChange: setTerm,
+        searchText,
       }}
       body={{
         columns,

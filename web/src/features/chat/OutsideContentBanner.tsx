@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Note } from '../../patterns'
+import { formatTimestamp, Note } from '../../patterns'
 import type { OutsideContentState, OutsideSource } from './model'
 
 const KIND_PHRASES: Readonly<Record<string, string>> = {
@@ -12,13 +12,8 @@ const KIND_PHRASES: Readonly<Record<string, string>> = {
   cap: 'an earlier read',
 }
 
-const clock = (iso: string | undefined): string => {
-  if (!iso) return ''
-  const at = new Date(iso)
-  return Number.isNaN(at.getTime())
-    ? ''
-    : at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-}
+const clock = (iso: string | undefined): string =>
+  iso ? formatTimestamp(iso, { mode: 'absolute' }) : ''
 
 const describe = (source: OutsideSource): string => {
   const phrase = KIND_PHRASES[source.kind] ?? 'an outside source'

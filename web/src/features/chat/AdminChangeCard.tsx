@@ -1,7 +1,7 @@
 import { ToolCallApproval } from '@keboola/design'
 import { Hand } from '@keboola/design/icons'
 import { useState } from 'react'
-import { ChatCardEyebrow, CodeBlock, FactList } from '../../patterns'
+import { ChatCardEyebrow, CodeBlock, FactList, formatTimestamp } from '../../patterns'
 import { pluralize } from '../../patterns/pluralize'
 import { DetailsToggle } from './DetailsToggle'
 import type { AdminChangeDecisionCard, AdminChangeOutcome } from './model'
@@ -16,13 +16,8 @@ const STATUS: Readonly<Record<AdminChangeOutcome, Status>> = {
   expired: 'expired',
 }
 
-const clock = (iso: string | undefined): string | null => {
-  if (!iso) return null
-  const at = new Date(iso)
-  return Number.isNaN(at.getTime())
-    ? null
-    : at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-}
+const clock = (iso: string | undefined): string | null =>
+  iso ? formatTimestamp(iso, { mode: 'absolute' }) || null : null
 
 const outcomeLabel = (card: AdminChangeDecisionCard): string => {
   switch (card.decision) {
