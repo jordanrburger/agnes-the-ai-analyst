@@ -26,6 +26,7 @@ export interface ApprovalView {
   preview: ApprovalPreview | null
   facts: ApprovalFact[]
   code: string
+  codeOpen: boolean
   message?: string
   detailsLabel: string
 }
@@ -123,24 +124,50 @@ const titleCase = (slug: string) =>
 
 export const CANT_UNDO = "This can't be undone."
 
-const COMPOUND = /;|&&|\|\||\||>|`|\$\(/
+const COMMAND_CUT_AT = 2000
+
+const BARE = /[\w \t./:=@%+,~-]/
+
+const EXPANDS_IN_QUOTES = /[$`\\]/
+
+const oneInvocation = (command: string) => {
+  if (command.length >= COMMAND_CUT_AT) return false
+  let quote: string | null = null
+  for (const char of command.trim()) {
+    if (quote === null) {
+      if (char === '"' || char === "'") quote = char
+      else if (!BARE.test(char)) return false
+    } else if (char === quote) quote = null
+    else if (quote === '"' && EXPANDS_IN_QUOTES.test(char)) return false
+  }
+  return quote === null
+}
 
 const WRITES = /\b(insert|update|delete|create|drop|alter|truncate|copy|attach|merge|replace)\b/i
 
+const COMMAND_START =
+  '(?:^|[;&|({`]|(?:^|[\\s;&|({`])(?:then|do|else|-exec|-execdir|xargs(?:\\s+-\\S+)*)\\s)\\s*(?:sudo\\s+)?(?:\\S*/)?'
+
 const DANGEROUS: readonly (readonly [RegExp, string])[] = [
-  [/(^|[;&|]\s*)(sudo\s+)?(rm|rmdir|shred)\s|\s-delete\b|(^|[;&|]\s*)truncate\s/, 'Delete files?'],
+  [
+    new RegExp(`${COMMAND_START}(?:rm|rmdir|shred|truncate)\\s|\\s-delete\\b`, 'm'),
+    'Delete files?',
+  ],
   [/\b(drop|truncate)\s+table\b|\bdelete\s+from\b/i, 'Delete data?'],
 ]
 
+const SENDS =
+  /\s(?:-d|--data\S*|--json|-F|--form\S*|-T|--upload-file|--post-\S+|--body-\S+)(?=[\s=]|$)/
+
+const SENDS_BY_METHOD = /\s(?:-X|--request|--method)[\s=]*(?:post|put|patch|delete)(?=\s|$)/i
+
+const READS =
+  /^\s*(?:curl|wget)(?:\s+(?:-[sSLfIkq]+|--(?:silent|show-error|location|fail|head|insecure|compressed|quiet)))*\s+(['"]?)https?:\/\/[^\s'"]+\1\s*$/
+
 const PLAIN: readonly (readonly [RegExp, string])[] = [
-  [/^\s*agnes\s+(push|admin)\b/, 'Change settings or data on the server?'],
-  [
-    /^\s*curl\s.*\s(-X\s*(POST|PUT|PATCH|DELETE)|-d|--data\S*|-F|--form)\b/i,
-    'Send data to a website?',
-  ],
-  [/^\s*(curl|wget)\s/, 'Read from a website?'],
+  [/^\s*agnes\s+(push|admin)(\s|$)/, 'Change settings or data on the server?'],
   [/^\s*(\S*\/)?python[\d.]*\s/, 'Run a script?'],
-  [/^\s*git\s+push\b/, 'Publish code changes?'],
+  [/^\s*git\s+push(\s|$)/, 'Publish code changes?'],
 ]
 
 const REMOVE = /^\s*(?:sudo\s+)?rm\s+((?:-[\w-]+\s+)*)(['"]?)([^\s'";&|*?]+)\2\s*$/
@@ -162,30 +189,48 @@ const agnesDeleteTitle = (command: string) => {
   return match ? `Delete the ${titleCase(match[3] ?? '')} ${match[1]?.toLowerCase()}?` : null
 }
 
+const websiteTitle = (command: string) => {
+  if (!/^\s*(curl|wget)\s/.test(command)) return null
+  if (SENDS.test(command) || SENDS_BY_METHOD.test(command)) return 'Send data to a website?'
+  return READS.test(command) ? 'Read from a website?' : null
+}
+
 export interface CommandMeaning {
   title: string | null
   consequence?: string
   danger: boolean
+  open: boolean
 }
 
 export const commandMeaning = (command: string, description = ''): CommandMeaning => {
   const described = description.trim().replace(/[.:]+$/, '')
   const own = described ? `${capitalized(described)}?` : null
+  const one = oneInvocation(command)
   const dangerous = DANGEROUS.find(([pattern]) => pattern.test(command))
   if (dangerous) {
     return {
-      title: removeTitle(command) ?? dangerous[1],
+      title: (one ? removeTitle(command) : null) ?? dangerous[1],
       consequence: CANT_UNDO,
       danger: true,
+      open: true,
     }
   }
+  if (!one) return { title: own, danger: false, open: true }
   const deleting = agnesDeleteTitle(command)
-  if (deleting) return { title: deleting, danger: true }
-  if (/^\s*agnes\s+query\b/.test(command) && !COMPOUND.test(command) && !WRITES.test(command))
-    return { title: own ?? 'Look up data?', consequence: 'Nothing is changed.', danger: false }
-  if (own || COMPOUND.test(command)) return { title: own, danger: false }
+  if (deleting) return { title: deleting, danger: true, open: true }
+  if (/^\s*agnes\s+query\s/.test(command) && !WRITES.test(command)) {
+    return {
+      title: own ?? 'Look up data?',
+      consequence: 'Nothing is changed.',
+      danger: false,
+      open: own !== null,
+    }
+  }
+  if (own) return { title: own, danger: false, open: true }
+  const website = websiteTitle(command)
+  if (website) return { title: website, danger: false, open: false }
   const plain = PLAIN.find(([pattern]) => pattern.test(command))
-  return { title: plain?.[1] ?? null, danger: false }
+  return { title: plain?.[1] ?? null, danger: false, open: false }
 }
 
 const DESTRUCTIVE_BUTTONS = {
@@ -351,6 +396,7 @@ export const approvalView = (card: ApprovalCard, brand: string): ApprovalView =>
     preview,
     facts,
     code: ownMessage ? '' : code,
+    codeOpen: meaning?.open === true,
     message,
     detailsLabel: detailsLabel(message, bash, preview?.kind),
   }
