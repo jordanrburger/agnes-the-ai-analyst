@@ -595,10 +595,11 @@ class _Overlap:
 class SleepyModel:
     model = "test-model"
 
-    def __init__(self, overlap, clock=None, step=0.0):
+    def __init__(self, overlap, clock=None, step=0.0, fail_on=None):
         self.overlap = overlap
         self.clock = clock
         self.step = step
+        self.fail_on = fail_on
         self.asked = []
 
     def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None, **kwargs):
@@ -609,6 +610,8 @@ class SleepyModel:
             self.asked.append(prompt)
             if self.clock is not None:
                 self.clock[0] += self.step
+        if self.fail_on is not None and self.fail_on in prompt:
+            raise ValueError("answer misses a category")
         return {name: {"probability": 0.0} for name in ("mnpi", "personal", "pii_high")}
 
 
@@ -663,6 +666,20 @@ def test_a_huge_session_cut_by_the_budget_is_saved_partly_and_continued(job, mon
     assert len(model.asked) == 15
     assert _keys(job.row("huge")) == [f"k{index}" for index in range(20)]
     assert job.row("huge")["content_seen_at"] is not None
+
+
+def test_a_chunk_that_keeps_failing_is_an_error_once_it_adds_no_coverage(job, monkeypatch):
+    _builtin(monkeypatch, SleepyModel(_Overlap(), fail_on="refused"))
+    _append(job.engine, "stuck", ["a" * 60, "b" * 60, "refused" + "c" * 53, "d" * 60], ENDED)
+    first = job.run(seal_chars=100, concurrency=1)
+    row = job.row("stuck")
+    assert (first["partial"], row["status"], _keys(row)) == (1, "ok", ["k0", "k1"])
+
+    second = job.run(seal_chars=100, concurrency=1)
+    after = job.row("stuck")
+    assert (second["errors"], second["rated"]) == (1, 0)
+    assert (after["status"], after["attempts"], after["rated_at"]) == ("error", 1, row["rated_at"])
+    assert _keys(after) == ["k0", "k1"]
 
 
 def test_http_provider_sends_sessions_at_once(job, monkeypatch):

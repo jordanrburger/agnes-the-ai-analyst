@@ -79,7 +79,7 @@ def failed_plan(reason: str) -> RatingPlan:
 def one_call(call: Callable[[], Rating]) -> RatingPlan:
     def finish(results: list[Any]) -> Rating:
         answer = results[0] if results else None
-        return answer if isinstance(answer, Rating) else error_rating("run budget spent")
+        return answer if isinstance(answer, Rating) else error_rating("provider call did not finish")
 
     return RatingPlan(tasks=[call], finish=finish)
 

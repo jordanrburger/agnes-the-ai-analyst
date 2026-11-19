@@ -1546,8 +1546,11 @@ run. A built-in session cut off there, or one whose chunk call failed, is saved
 as a partial rating: it covers the events whose chunks, counted from the start
 of the session, were all answered, keeps those chunks' answers so the next run
 asks only the rest, and hides everything after it like any other partial
-coverage. It is a failure only when not even the first event is covered; a
-session never rated then keeps its answered chunks for the next run. The
+coverage. It is saved only when it covers more events than the stored checked
+part; otherwise the round is a failure, with backoff and the error mark, and a
+session never rated keeps its answered chunks for the next run. A partial
+answer of an HTTP provider that covers no more than the stored checked part is
+a failure too. The
 model's or the provider's rate limits bound how many calls at once help: above
 them calls wait or fail. The run's result counts partial ratings as `partial`.
 

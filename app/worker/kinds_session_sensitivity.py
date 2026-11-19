@@ -115,11 +115,14 @@ class _Job:
     events: list[SessionEvent]
     last_event_at: datetime
     running: bool
+    checked: int
     plan: RatingPlan
     results: list[Any] = field(init=False)
     pending: deque[int] = field(init=False)
     in_flight: int = 0
     started: int = 0
+    failed: bool = False
+    cut: bool = False
 
     def __post_init__(self) -> None:
         self.results = [None] * len(self.plan.tasks)
@@ -162,7 +165,7 @@ class _Run:
         decision = never_looser(
             row["decision"],
             decide(categories, self.config.actions),
-            running=_running(row["last_event_at"], self.config, now),
+            running=_running(row["last_event_at"], self.config, now) or row["content_seen_at"] is None,
         )
         if self.repo.redecide(
             row["source"],
@@ -253,7 +256,7 @@ class _Run:
             previous=previous,
             origin=content_origin(source, thread_id, row["user_id"]),
         )
-        return _Job(row=row, events=events, last_event_at=last_event_at, running=running, plan=plan)
+        return _Job(row=row, events=events, last_event_at=last_event_at, running=running, checked=matched, plan=plan)
 
     def save(self, job: _Job, rating: Rating) -> None:
         row, events, last_event_at = job.row, job.events, job.last_event_at
@@ -278,6 +281,9 @@ class _Run:
             self.error(row, "rating lacks a required category")
             return
         covered = keys.index(rating.covered_through_key) + 1
+        if covered < len(events) and covered <= job.checked:
+            self.error(row, _no_progress(job))
+            return
         previous_decision = row["decision"] if row["rated_at"] is not None else None
         decision = never_looser(
             previous_decision,
@@ -339,6 +345,7 @@ class _Run:
         self.futures.clear()
         self.active.clear()
         for job in list(self.open):
+            job.cut = bool(job.pending or job.in_flight)
             job.pending.clear()
             job.in_flight = 0
             if job.started:
@@ -382,6 +389,7 @@ class _Run:
             job.results[index] = future.result()
         except Exception as exc:
             logger.warning("session sensitivity: a call for %s failed: %s", job.row["thread_id"], type(exc).__name__)
+            job.failed = True
             job.pending.clear()
             if job in self.active:
                 self.active.remove(job)
@@ -395,6 +403,14 @@ class _Run:
         except Exception as exc:
             logger.warning("session sensitivity: rating %s failed: %s", job.row["thread_id"], type(exc).__name__)
             self.error(job.row, "rating failed")
+
+
+def _no_progress(job: _Job) -> str:
+    if job.failed:
+        return "a provider call failed"
+    if job.cut:
+        return "run budget spent"
+    return "rating covers no more than the stored one"
 
 
 def _result(skipped: str | None = None) -> dict[str, Any]:

@@ -547,6 +547,7 @@ class SessionClassificationPgRepository:
                     _TABLE.c.decision,
                     _TABLE.c.rated_at,
                     sa.func.greatest(_TABLE.c.last_event_at, received).label("last_event_at"),
+                    _TABLE.c.content_seen_at,
                 )
                 .where(*conditions)
                 .order_by(_TABLE.c.source, _TABLE.c.thread_id)
@@ -716,6 +717,7 @@ class SessionClassificationPgRepository:
                     _TABLE.c.decision,
                     _TABLE.c.rated_at,
                     _TABLE.c.last_event_at,
+                    _TABLE.c.content_seen_at,
                 )
                 .where(*conditions)
                 .order_by(_TABLE.c.source, _TABLE.c.thread_id)
