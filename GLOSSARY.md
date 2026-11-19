@@ -51,6 +51,14 @@ _Avoid_: Attrs, property, field
 An Attribute the Ontology marks with `identity`, so it can show that two names are one Entity: an identifier unique to one Entity of the type (a SKU, a project code), another name a Document states (a former name), or a person's name. Never an Attribute that points at another Entity, such as a customer id.
 _Avoid_: Key, unique field, match key
 
+**Allowed Values**:
+The fixed list of values an Attribute takes, set in the Ontology either on the Attribute (`enum`) or as a named Controlled Vocabulary it refers to (`vocab`). A Claim with another value is kept and counted as off-vocabulary, never dropped.
+_Avoid_: Enum (outside the ontology file), picklist, domain
+
+**Controlled Vocabulary**:
+A named list of Allowed Values in the Ontology's `controlled_vocabularies` block, shared by every Attribute that names it with `vocab`.
+_Avoid_: Code list, lookup table, taxonomy
+
 **Attribute Conflict**:
 Claims a caller may read, dated the same and most recent, that give different values for one Attribute. Seen per caller: a caller who can read only one side sees a single value.
 _Avoid_: Contradiction, conflict (unqualified)
@@ -727,7 +735,7 @@ One optional request header (Authorization or an X- name) an owner attaches to a
 _Avoid_: Custom header, API key (Agnes does not issue it), signing secret (a different thing)
 
 **Follow**:
-A person's own interest in an Artifact, created by interacting with it (creating, publishing, commenting, being mentioned or shared with, or opening it) or by hand. Only a Follow that came from opening expires. It decides which of the Artifact's events concern the person, and is private to them. Not a Watch, which is the delivery subscription that routes changes into a channel.
+A person's own interest in an Artifact, created by interacting with it (creating, publishing, commenting, being mentioned or shared with, or opening it) or by hand. Only a Follow that came from opening expires. It decides which of the Artifact's events concern the person, and is private to them. Not a Watch, which is the delivery subscription that routes changes into a channel. The app shows both under one bell labelled Follow: Every change, Comments only and Off set the person's Watch on that Artifact, and Daily digest is this Follow.
 _Avoid_: Subscribe, bookmark
 
 **App alert**:
@@ -735,7 +743,7 @@ A message to the owner of a hosted app, and only the owner, that a production de
 _Avoid_: App notification, deploy notification
 
 **Watch channel**:
-A person's saved place where changes to the Artifacts they watch go: their agent, which reads the change and tells them in Agnes, Telegram or Slack, or a URL of theirs that gets a signed POST. It lives on their watches page and is reused across Artifacts. One of them can be their default, which a Watch without a named channel uses; only "Make default" changes it, and their first channel gets it. Not an owner's artifact change webhook, which belongs to one Artifact.
+A person's saved place where changes to the Artifacts they watch go: their agent, which reads the change and tells them in Agnes, Telegram or Slack, or a URL of theirs that gets a signed POST. It lives on their What you follow page and is reused across Artifacts. One of them can be their default, which a Watch without a named channel uses; only "Make default" changes it, and their first channel gets it. Not an owner's artifact change webhook, which belongs to one Artifact.
 _Avoid_: Channel (on its own), delivery target
 
 **Personal agent**:
@@ -767,7 +775,7 @@ A person's private draft of a Markdown Artifact, or of one Markdown Artifact Pag
 _Avoid_: Draft (an Artifact's status is `draft`), editor session, scratch copy
 
 **Unsent answers**:
-What a reader typed into an Artifact's form and has not sent yet, kept for them in the browser and for their account until they send or discard it. Only that reader sees them; they belong to the version they were typed on. The routes and the table call them a draft. Not a Draft Artifact and not a Working copy.
+What a reader typed into an Artifact's form and has not sent yet, kept for them in the browser and for their account until they send or discard it. Only that reader sees them; they belong to the version they were typed on. A kept answer counts as sent once a saved form response holds exactly its current value, which the server records in a receipt; editing it afterwards makes it unsent again. The routes and the table call them a draft. Not a Draft Artifact and not a Working copy.
 _Avoid_: Form draft (in what a person reads), saved answer, pending response
 
 **Sheet**:
@@ -1722,7 +1730,7 @@ A capability that a person, admin or agent can use, or a change to what they can
 _Avoid_: Enhancement, improvement (for a change that is a Feature)
 
 **Billing label**:
-A key and value this instance attaches to the AI calls it sends to Google Vertex AI while an admin has turned Vertex billing labels on, which Google copies into its billing export so the cost of one shared Google project can be split per instance and per kind of work. Agnes sends the instance's name and the kind of work; an admin can add fixed labels of their own. Chat models reached through Vertex's OpenAI-compatible endpoint carry none. A billing label never names a person, a conversation or an agent.
+A key and value this instance attaches to the AI calls it sends to Google Vertex AI, which Google copies into its billing export so the cost of one shared Google project can be split per instance and per kind of work. Agnes sends the instance's name and the kind of work; an admin can add fixed labels of their own. Chat models reached through Vertex's OpenAI-compatible endpoint carry none. Agnes never takes a label from a person, a conversation or an agent; an admin keeps such names out of the instance's name and the fixed labels too.
 _Avoid_: Tag, cost tag, billing tag, metadata
 
 ## Metrics

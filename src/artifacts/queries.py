@@ -353,7 +353,6 @@ EMPTY = Manifest(queries=())
 
 MetricPinner = Callable[[Query], tuple[Query, str]]
 CertifiedPinner = Callable[[Query], tuple[Query, str]]
-ParametersGate = Callable[[], None]
 
 _AUTHOR_REFUSED_KEYS = ("pin", "pins", "approval_id", "definition_hash", "evidence", "compiled_sql", "verification")
 _METRIC_PARAM_KEYS = ("dimensions", "filters", "time_range", "grain")
@@ -383,7 +382,6 @@ def validate_manifest(
     trusted: bool = False,
     metric_pinner: MetricPinner | None = None,
     certified_pinner: CertifiedPinner | None = None,
-    parameters_gate: ParametersGate | None = None,
     fetch_gate: Any = None,
 ) -> Manifest:
     """Validate a query manifest, or raise :class:`InvalidQueries` (422).
@@ -421,12 +419,6 @@ def validate_manifest(
     for index, query in enumerate(manifest.queries):
         checked_sql = query.sql
         if query.parameters:
-            if not trusted:
-                if parameters_gate is None:
-                    findings.append({"index": index, "name": query.name, "error": "parameters are not supported here"})
-                    resolved.append(query)
-                    continue
-                parameters_gate()
             try:
                 checked_sql = reader_params.table_sql(query)
             except CertifiedQueryError as exc:

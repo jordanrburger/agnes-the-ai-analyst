@@ -52,7 +52,9 @@ _PUB_COLS_BASE = (
     "original_created_at, original_updated_at, last_edited_at, origin, imported_from, content_kind, created_at, updated_at"
 )
 
-_PUB_COLS = f"{_PUB_COLS_BASE}, {_ends.ended_columns('id')}"
+_PUB_COLS = (
+    f"{_PUB_COLS_BASE}, {_ends.ended_columns('id')}, {original_dates.CONTENT_EDITED_ROW_SQL} AS content_edited_at"
+)
 
 _REFERENCED_KEYS_SQL = (
     "SELECT cover_key AS k FROM artifact_versions WHERE cover_key IS NOT NULL "
@@ -152,7 +154,7 @@ _LIST_SORT_KEYS = ("updated", "created", "title", "opens", "relevance")
 
 
 def _list_sort(sort: str) -> str:
-    updated = original_dates.updated_sql()
+    updated = original_dates.content_updated_sql()
     return {
         "updated": f"{updated} DESC",
         "created": f"{original_dates.created_sql()} DESC",
@@ -1338,6 +1340,7 @@ class ArtifactsPgRepository:
                    hv.source_type AS head_source_type,
                    hv.cover_key AS head_cover_key,
                    hv.cover_sha256 AS head_cover_sha256,
+                   {original_dates.CONTENT_EDITED_SQL} AS content_edited_at,
                    {_VERIFIABLE_NUMBERS_SQL} AS verifiable_numbers,
                    ag.name AS created_by_agent_name,
                    {_ACCESS_LABEL} AS access_label,
@@ -1432,7 +1435,7 @@ class ArtifactsPgRepository:
              WHERE {where}
              ORDER BY COALESCE(ts_rank(si.tsv, {_search_tsquery("qraw")}), 0)
                       + CASE WHEN {_folded("p.title")} ILIKE :q ESCAPE '\\' THEN {_TITLE_MATCH_RANK} ELSE 0 END DESC,
-                      {original_dates.updated_sql()} DESC, p.id
+                      {original_dates.content_updated_sql()} DESC, p.id
              LIMIT :limit
         """
         params["limit"] = max(1, min(int(limit), 1000))
@@ -4222,7 +4225,7 @@ class ArtifactsPgRepository:
                 conn.execute(
                     sa.text(
                         f"SELECT {_PUB_COLS} FROM artifacts p WHERE ({where}) AND p.import_state IS NULL "
-                        f"ORDER BY {original_dates.updated_sql()} DESC, p.id LIMIT :limit"
+                        f"ORDER BY {original_dates.content_updated_sql(original_dates.CONTENT_EDITED_ROW_SQL)} DESC, p.id LIMIT :limit"
                     ),
                     {**params, "limit": max(1, min(int(limit), 1000))},
                 )

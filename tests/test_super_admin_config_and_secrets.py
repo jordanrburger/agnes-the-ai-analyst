@@ -172,7 +172,6 @@ def _url(path: str) -> str:
 
 SWITCH_GATED_PATHS = {
     "/api/admin/ai/providers/{name}/key": "llm_model_routing_enabled",
-    "/api/admin/ai/chat-gateway/key": "chat_llm_gateway_enabled",
 }
 
 

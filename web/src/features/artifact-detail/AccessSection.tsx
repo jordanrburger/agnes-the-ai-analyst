@@ -220,6 +220,7 @@ export function AccessSection({
             resourceId: artifact.id,
             title: artifact.title ?? '',
             editPeople: true,
+            linkUrl: artifact.url ?? null,
           }}
           extraDirty={extraDirty}
           findPeople={client.searchPeople}

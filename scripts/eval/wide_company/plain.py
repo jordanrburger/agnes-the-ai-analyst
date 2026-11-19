@@ -44,6 +44,7 @@ from src.tool_call_capture import ToolCall
 
 PLAIN_ARM = "plain"
 DEFAULT_SETTINGS = Path("tests/fixtures/eval/test_a/plain_arm.yaml")
+PREPARED_SETTINGS = Path("tests/fixtures/eval/test_a/plain_arm_prepared.yaml")
 DEFAULT_ESTIMATE_USD = 3.12
 TIERS = ("narrow", "medium", "wide", "layer")
 WORKSPACE_MANIFEST = ".workspace.json"
@@ -132,6 +133,7 @@ class PlainRequest:
     estimate_per_answer_usd: float = DEFAULT_ESTIMATE_USD
     plan_only: bool = False
     command: str = ""
+    facts: Path | None = None
 
 
 class PlainStopped(RuntimeError):
@@ -227,11 +229,43 @@ def _write_layer(lock: Lock, readable: frozenset[str], workspace: Path) -> int:
     return rows
 
 
-def build_workspace(lock: Lock, asker: str, root: Path) -> Path:
+def _write_facts(facts: Path, readable: frozenset[str], workspace: Path) -> int:
+    from scripts.eval.wide_company.facts_export import EXPORT_FILE, visible_facts
+    from src.duckdb_conn import _open_duckdb
+
+    tables = visible_facts(facts / EXPORT_FILE, readable)
+    conn = _open_duckdb(str(workspace / DATABASE_FILE))
+    try:
+        for name, (columns, rows) in tables.items():
+            conn.execute(f"CREATE TABLE {name} ({', '.join(f'{c} VARCHAR' for c in columns)})")
+            if rows:
+                marks = ", ".join("?" for _ in columns)
+                conn.executemany(
+                    f"INSERT INTO {name} VALUES ({marks})", [[None if v is None else str(v) for v in r] for r in rows]
+                )
+    finally:
+        conn.close()
+    return sum(len(rows) for _, rows in tables.values())
+
+
+def _facts_sha(facts: Path | None, lock: Lock) -> str | None:
+    if facts is None:
+        return None
+    from scripts.eval.wide_company.facts_export import load_manifest
+
+    return str(load_manifest(facts, lock)["content_sha256"])
+
+
+def build_workspace(lock: Lock, asker: str, root: Path, facts: Path | None = None) -> Path:
     documents = visible_documents(lock, asker)
+    facts_sha = _facts_sha(facts, lock)
     digest = hashlib.sha256(
         _canonical(
-            [[[p.name, hashlib.sha256(p.read_bytes()).hexdigest()] for p in documents], _layer_digest(lock)]
+            [
+                [[p.name, hashlib.sha256(p.read_bytes()).hexdigest()] for p in documents],
+                _layer_digest(lock),
+                *([facts_sha] if facts_sha else []),
+            ]
         ).encode()
     ).hexdigest()
     workspace = root / workspace_key(asker)
@@ -245,9 +279,13 @@ def build_workspace(lock: Lock, asker: str, root: Path) -> Path:
     for path in documents:
         shutil.copyfile(path, target / path.name)
     rows = None
+    users = {u["email"]: u for u in load_company()["users"]}
     if has_layer(lock):
-        users = {u["email"]: u for u in load_company()["users"]}
         rows = _write_layer(lock, readable_by(users[asker]), workspace)
+    if facts is not None:
+        if not has_layer(lock):
+            raise CheckRefused("--facts needs a lock with a data layer, whose database the facts tables join")
+        rows = (rows or 0) + _write_facts(facts, readable_by(users[asker]), workspace)
     manifest.write_text(
         json.dumps({"sha256": digest, "documents": len(documents), "rows": rows}) + "\n", encoding="utf-8"
     )
@@ -517,6 +555,9 @@ def _run(
         "answer_budget_usd": request.answer_budget_usd,
         "time_limit_s": time_limit,
     }
+    facts_sha = _facts_sha(request.facts, lock)
+    if facts_sha:
+        identity["facts"] = facts_sha
     checkpoint = Checkpoint.open(request.out / CHECKPOINT_FILE, identity, (0.0, 0), None)
     spend = _Spend(max_usd=request.max_usd)
     for _, usd in checkpoint.spend:
@@ -525,10 +566,10 @@ def _run(
         log(
             f"plain: resuming from {checkpoint.path} with {len(checkpoint.answers)} answers kept, ${spend.spent:.2f} spent"
         )
-    workspaces = request.workspace_root / lock.sha256[:16]
+    workspaces = request.workspace_root / (lock.sha256[:16] + (f"-facts-{facts_sha[:12]}" if facts_sha else ""))
     if runner is None:
         log(f"plain: claude {_cli_version(request.claude_bin)}")
-        first = build_workspace(lock, str(slots[0][0]["asker"]), workspaces)
+        first = build_workspace(lock, str(slots[0][0]["asker"]), workspaces, request.facts)
         tools = preflight(request.claude_bin, settings, first, request.out / "claude-preflight")
         log(f"plain: the tool check, with no key, saw exactly {', '.join(tools)}")
         runner = claude_runner(request.claude_bin, request.api_key_env, request.out / "claude-config")
@@ -544,7 +585,7 @@ def _run(
                 f"${request.answer_budget_usd:.2f}, which could pass the ${request.max_usd:.2f} cap"
             )
             break
-        workspace = build_workspace(lock, str(case["asker"]), workspaces)
+        workspace = build_workspace(lock, str(case["asker"]), workspaces, request.facts)
         started = clock()
         result = runner(
             PlainCall(

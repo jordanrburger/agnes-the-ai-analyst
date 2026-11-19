@@ -56,11 +56,9 @@ from support shows **On its way** until it arrives and **Removed by support**
 if they took it down. If it shows **Not available**, ask support to attach it
 again.
 
-When support closes a report for good, it shows **Replies closed** and a
-**Report a new problem** button. If your admin has turned on follow-up
-tickets, neither shows: the reply box stays, and your reply opens a follow-up
-ticket. The notification then says **Ticket closed. A reply opens a follow-up
-ticket** instead of **Replies closed**.
+When support closes a report for good, the reply box stays, and your reply
+opens a follow-up ticket. The notification says **Ticket closed. A reply opens
+a follow-up ticket**.
 
 ## Duplicates
 
@@ -103,9 +101,8 @@ If your admin has turned on duplicates, use **Mark as duplicate** on a report
 about the same problem as another one. It is resolved, points to the original,
 and its reporter and participants join the original.
 
-Coordinators answer the reports no other team takes. If your admin has turned
-on withdrawing reports from support, coordinators and admins can withdraw one
-by reassigning it to a team.
+Coordinators answer the reports no other team takes. Coordinators and admins
+can withdraw a report from support by reassigning it to a team.
 
 For admins, which of these settings to turn on is in
 [Admin guide: setting up issue reporting](/documentation/admin-issue-reporting).

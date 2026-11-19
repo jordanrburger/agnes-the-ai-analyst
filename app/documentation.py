@@ -500,15 +500,8 @@ def _gate_google_chat_notifications() -> bool:
     return enabled()
 
 
-def _gate_teams_bot() -> bool:
-    from services.teams_bot.config import teams_enabled
-
-    return teams_enabled()
-
-
 FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "monitored_indicators": _gate_monitored_indicators,
-    "teams_bot": _gate_teams_bot,
     "google_chat_notifications": _gate_google_chat_notifications,
     "graph_source_anchors": _gate_graph_source_anchors,
     "semantic_dataset_links": _gate_semantic_dataset_links,

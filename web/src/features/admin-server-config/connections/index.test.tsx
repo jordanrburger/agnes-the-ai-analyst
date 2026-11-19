@@ -382,7 +382,6 @@ describe('AreaConnections', () => {
           llm_provider: 'gateway',
           secrets: {
             anthropic_api_key: { set: false, required: false },
-            chat_llm_gateway_switch: { set: true, required: true },
             chat_gateway_base_url: { set: true, required: true },
             chat_gateway_api_key: { set: keySet, required: true },
           },

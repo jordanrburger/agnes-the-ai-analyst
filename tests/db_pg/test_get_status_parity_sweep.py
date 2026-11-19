@@ -131,7 +131,7 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "typed 501 on DuckDB, see app/api/admin_directory.py"
     ),
     "GET /api/admin/directory/differences": (
-        "directory_repo() is PG-only (0602_directory_source_rows, A3 ratchet); the gate dependency answers the "
+        "directory_repo() is PG-only (0603_directory_source_rows, A3 ratchet); the gate dependency answers the "
         "typed 501 on DuckDB, see app/api/admin_directory.py"
     ),
     "GET /api/directory/person": (

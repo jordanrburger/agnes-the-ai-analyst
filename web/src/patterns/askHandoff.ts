@@ -1,3 +1,4 @@
+import { navigateInApp } from '../clientLinks'
 import { toast } from './toast'
 export const ASK_HANDOFF_KEY = 'agnes.home.ask'
 export const ASK_EVENT = 'agnes:ask'
@@ -97,7 +98,8 @@ export function askInChat(
           ...(session ? { session } : {}),
         }),
       )
-      window.location.assign(session ? `/chat?session=${encodeURIComponent(session)}` : '/chat')
+      const href = session ? `/chat?session=${encodeURIComponent(session)}` : '/chat'
+      if (window.location.pathname === '/chat' || !navigateInApp(href)) window.location.assign(href)
     } catch {
       if (count > 0) clearFiles()
       window.location.assign(`/chat?q=${encodeURIComponent(text)}`)
@@ -158,11 +160,11 @@ const isChatAbout = (value: unknown): value is ChatAbout =>
 const isChatTool = (value: unknown): value is ChatTool =>
   typeof value === 'string' && CHAT_TOOLS.has(value)
 
-const takeRecord = (key: string): Record<string, unknown> | null => {
+const readRecord = (key: string, remove: boolean): Record<string, unknown> | null => {
   try {
     const raw = sessionStorage.getItem(key)
     if (raw === null) return null
-    sessionStorage.removeItem(key)
+    if (remove) sessionStorage.removeItem(key)
     const data: unknown = JSON.parse(raw)
     return isRecord(data) ? data : null
   } catch {
@@ -173,8 +175,9 @@ const takeRecord = (key: string): Record<string, unknown> | null => {
 const isFresh = (at: unknown, now: number) =>
   typeof at === 'number' && now - at <= HANDOFF_MAX_AGE_MS
 
-export const takeHomeAsk = (now = Date.now()): HomeAsk | null => {
-  const data = takeRecord(ASK_HANDOFF_KEY)
+const takeRecord = (key: string) => readRecord(key, true)
+
+const homeAsk = (data: Record<string, unknown> | null, now: number): HomeAsk | null => {
   if (!data || typeof data.text !== 'string' || !isFresh(data.at, now)) return null
   const text = data.text.trim()
   const files = typeof data.files === 'number' && Number.isInteger(data.files) ? data.files : 0
@@ -186,6 +189,12 @@ export const takeHomeAsk = (now = Date.now()): HomeAsk | null => {
     session: typeof data.session === 'string' && data.session ? data.session : null,
   }
 }
+
+export const takeHomeAsk = (now = Date.now()): HomeAsk | null =>
+  homeAsk(takeRecord(ASK_HANDOFF_KEY), now)
+
+export const peekHomeAsk = (now = Date.now()): HomeAsk | null =>
+  homeAsk(readRecord(ASK_HANDOFF_KEY, false), now)
 
 export const takeHomeTool = (now = Date.now()): HomeTool | null => {
   const data = takeRecord(CHAT_TOOL_KEY)
@@ -199,22 +208,27 @@ export const takeHomeFiles = (now = Date.now()): Promise<File[]> =>
       const open = indexedDB.open(HANDOFF_DB, 1)
       open.onupgradeneeded = () => open.result.createObjectStore('files')
       open.onerror = () => resolve([])
+      open.onblocked = () => resolve([])
       open.onsuccess = () => {
-        const db = open.result
-        const tx = db.transaction('files', 'readwrite')
-        const store = tx.objectStore('files')
-        const read = store.get('home')
-        read.onsuccess = () => {
-          const record: unknown = read.result
-          store.delete('home')
-          const files =
-            isRecord(record) && Array.isArray(record.files) && isFresh(record.at, now)
-              ? record.files.filter((file): file is File => file instanceof File)
-              : []
-          resolve(files)
+        try {
+          const db = open.result
+          const tx = db.transaction('files', 'readwrite')
+          const store = tx.objectStore('files')
+          const read = store.get('home')
+          read.onsuccess = () => {
+            const record: unknown = read.result
+            store.delete('home')
+            const files =
+              isRecord(record) && Array.isArray(record.files) && isFresh(record.at, now)
+                ? record.files.filter((file): file is File => file instanceof File)
+                : []
+            resolve(files)
+          }
+          read.onerror = () => resolve([])
+          tx.oncomplete = () => db.close()
+        } catch {
+          resolve([])
         }
-        read.onerror = () => resolve([])
-        tx.oncomplete = () => db.close()
       }
     } catch {
       resolve([])

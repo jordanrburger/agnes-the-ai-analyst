@@ -156,7 +156,7 @@ class TestAiProviderKeySmoke:
         ("flag", "path"),
         [
             ("llm_model_routing_enabled", "/api/admin/ai/providers/gw/key"),
-            ("chat_llm_gateway_enabled", "/api/admin/ai/chat-gateway/key"),
+            (None, "/api/admin/ai/chat-gateway/key"),
         ],
     )
     def test_round_trip_never_echoes_the_value(self, seeded_app_both, monkeypatch, flag, path):
@@ -168,9 +168,10 @@ class TestAiProviderKeySmoke:
         _reset_ephemeral_key_for_tests()
         try:
             c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
-            assert c.get(path, headers=h).status_code == 404
-            switch_on = {"sections": {"features": {flag: True}}}
-            assert c.post("/api/admin/server-config", json=switch_on, headers=h).status_code == 200
+            if flag is not None:
+                assert c.get(path, headers=h).status_code == 404
+                switch_on = {"sections": {"features": {flag: True}}}
+                assert c.post("/api/admin/server-config", json=switch_on, headers=h).status_code == 200
             assert c.put(path, json={"value": "sk-gw-sensitive-value"}, headers=h).status_code == 204
             r = c.get(path, headers=h)
             assert r.status_code == 200, r.text
@@ -298,7 +299,13 @@ class TestArtifactViewerStateSmoke:
         progress = c.get(f"{base}/data-progress", params={"version": 1}, headers=h)
         assert progress.status_code == 200 and progress.json() == {"state": "idle"}
         roster = c.get(f"{base}/presence", params={"version": 1}, headers=h)
-        assert roster.status_code == 200 and set(roster.json()) == {"enabled", "visibility", "count", "people", "head_version"}
+        assert roster.status_code == 200 and set(roster.json()) == {
+            "enabled",
+            "visibility",
+            "count",
+            "people",
+            "head_version",
+        }
         choice = c.put("/api/me/artifact-live-cursors", json={"visibility": "hidden"}, headers=h)
         assert choice.status_code == 200 and choice.json() == {"visibility": "hidden"}
 
@@ -415,15 +422,12 @@ class TestVoiceSecretsSmoke:
 
 
 class TestTeamsSecretsSmoke:
-    def test_round_trip_behind_the_switch(self, seeded_app_both, monkeypatch):
+    def test_round_trip(self, seeded_app_both, monkeypatch):
         from cryptography.fernet import Fernet
 
         from app.secrets_vault import _reset_ephemeral_key_for_tests
 
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
-        assert c.get("/api/admin/teams-secrets", headers=h).status_code == 404
-        switch_on = {"sections": {"teams": {"enabled": True}}}
-        assert c.post("/api/admin/server-config", json=switch_on, headers=h).status_code == 200
         monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
         _reset_ephemeral_key_for_tests()
         try:
@@ -501,12 +505,6 @@ class TestGoogleChatSmoke:
 class TestTeamsBindSmoke:
     def test_link_round_trip(self, seeded_app_both):
         c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
-        assert c.post("/api/teams/bind/preview", json={"code": "x"}, headers=h).status_code == 404
-        switch_on = {"sections": {"teams": {"enabled": True}}}
-        assert (
-            c.post("/api/admin/server-config", json=switch_on, headers=_admin_headers(seeded_app_both)).status_code
-            == 200
-        )
         if seeded_app_both["backend"] == "duckdb":
             for path in ("/api/teams/bind/preview", "/api/teams/bind"):
                 r = c.post(path, json={"code": "x"}, headers=h)
@@ -567,9 +565,6 @@ class TestTeamsMessagesSmoke:
 
         c, admin = seeded_app_both["client"], _admin_headers(seeded_app_both)
         path = "/api/teams/messages"
-        assert c.post(path, json=self._activity()).status_code == 404
-        on = {"sections": {"teams": {"enabled": True}}}
-        assert c.post("/api/admin/server-config", json=on, headers=admin).status_code == 200
         assert c.post(path, json=self._activity()).status_code == 503
         ids = {"sections": {"teams": {"app_id": self.APP_ID, "tenant_id": self.TENANT_ID}}}
         assert c.post("/api/admin/server-config", json=ids, headers=admin).status_code == 200
@@ -1282,7 +1277,10 @@ class TestMemoryLoopReadsSmoke:
 
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
         body = {"days": 30, "max_usd": 2}
-        assert c.post("/api/memory/use-report/judge", json=body, headers=_analyst_headers(seeded_app_both)).status_code == 403
+        assert (
+            c.post("/api/memory/use-report/judge", json=body, headers=_analyst_headers(seeded_app_both)).status_code
+            == 403
+        )
         assert c.post("/api/memory/use-report/judge", json=body, headers=h).status_code == 404
         assert c.get("/api/memory/use-report/judge/job_x", headers=h).status_code == 404
         real = switches.switch_value
@@ -4485,7 +4483,6 @@ class TestAdminDashboardSmoke:
         assert client.get("/api/admin/dashboard/overview", headers=headers).json()["server_resources"] is True
         assert client.get("/api/admin/dashboard/resources").status_code in (401, 403)
         invalidate_cache()
-
 
 
 # ---------------------------------------------------------------------------

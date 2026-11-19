@@ -143,6 +143,7 @@
     var detail = {};
     var slide = slideNumber(message.slide);
     if (slide) { detail.slide = slide; }
+    if (message.full === true) { detail.full = true; }
     attempt(function () { document.dispatchEvent(new CustomEvent("agnes:present", { detail: detail })); });
     answer(request);
   }
@@ -182,7 +183,11 @@
     else if (message.type === "pub-data-screen") { attempt(function () { document.dispatchEvent(new CustomEvent("agnes:data-screen")); }); }
     else if (message.type === "pub-present") { present(message); }
     else if (message.type === "pub-present-stop") { stop(); }
-    else if (message.type === "pub-nav-ready") { navigationReady = true; }
+    else if (message.type === "pub-present-screen") {
+      var full = message.full === true;
+      attempt(function () { document.dispatchEvent(new CustomEvent("agnes:present-screen", { detail: { full: full } })); });
+    }
+    else if (message.type === "pub-nav-ready") { navigationReady = true; announce(true); }
     else if (message.type === "pub-anchor") { reveal(message.anchor); }
     else if (message.type === "pub-top") { attempt(function () { window.scrollTo(0, 0); }); }
     else if (message.type === "pub-present-key" && KEYS.indexOf(message.key) !== -1) { press(message.key); }
@@ -274,9 +279,14 @@
   if (document.readyState === "complete") { window.setTimeout(designFallback, 0); }
   else { window.addEventListener("load", function () { window.setTimeout(designFallback, 0); }); }
 
-  post({
-    type: "pub-bridge",
-    data: !!(window.Agnes && typeof window.Agnes.refresh === "function"),
-    present: !!presenter()
-  });
+  function announce(ready) {
+    var message = {
+      type: "pub-bridge",
+      data: !!(window.Agnes && typeof window.Agnes.refresh === "function"),
+      present: !!presenter()
+    };
+    if (ready) { message.ready = true; }
+    post(message);
+  }
+  announce(false);
 })();

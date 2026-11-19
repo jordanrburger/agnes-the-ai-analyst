@@ -646,3 +646,25 @@ a.agent-steps__name:hover {
     grid-row: auto;
   }
 }
+
+.chat-decision-hints {
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+[data-quick-card]:hover .chat-decision-hints,
+[data-quick-card]:focus-within .chat-decision-hints {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .chat-decision-hints {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-decision-hints {
+    transition: none;
+  }
+}

@@ -55,7 +55,9 @@ def ontology_models(ontology_text: str) -> list[dict[str, Any]]:
     from scripts.ontology.import_ontology import translate_ontology
     from src.semantic.document_validation import validate_document
 
-    ontology = yaml.safe_load(ontology_text)
+    from src.facts.ontology_attrs import resolve_vocabulary_refs
+
+    ontology, _, _ = resolve_vocabulary_refs(yaml.safe_load(ontology_text))
     draft = {
         "name": ontology.get("name") or "ontology",
         "node_types": jsonb_order(ontology.get("node_types") or {}),
@@ -348,7 +350,8 @@ def _row(result: Any) -> dict[str, Any]:
 
 
 def run_paid(inputs: Inputs, results: list[Any], second: Any, args: argparse.Namespace) -> dict[str, Any]:
-    from connectors.sharepoint.facts_ontology import drop_off_ontology, ontology_vocabulary
+    from connectors.sharepoint.facts_ontology import ontology_vocabulary
+    from scripts.eval.company_build import CANONICAL_ID_PREFIX_KEY, ontology_gate
     from scripts.eval.company_build import write_build
 
     before = [_row(result) for result in results]
@@ -357,7 +360,9 @@ def run_paid(inputs: Inputs, results: list[Any], second: Any, args: argparse.Nam
     with ThreadPoolExecutor(max_workers=max(1, args.concurrency)) as pool:
         states = list(pool.map(lambda result: second.run(extractor, result, sender=checkpoints.send), results))
     vocabulary = ontology_vocabulary(inputs.models)
-    off_ontology = sum(drop_off_ontology(result, vocabulary) for result in results)
+    canonical_ids = bool(inputs.build.manifest.get(CANONICAL_ID_PREFIX_KEY, False))
+    gated = [ontology_gate(result, vocabulary, canonical_ids) for result in results]
+    off_ontology = sum(dropped for _, dropped in gated)
     after = [_row(result) for result in results]
     write_build(
         args.out / BUILD_DIR,
@@ -382,6 +387,7 @@ def run_paid(inputs: Inputs, results: list[Any], second: Any, args: argparse.Nam
         "documents_by_status": dict(sorted(by_status.items())),
         "units_unsent": sum(len(s.get("unsent") or ()) for s in states),
         "off_ontology_dropped": off_ontology,
+        **({"ids_canonicalised": sum(count for count, _ in gated)} if canonical_ids else {}),
         "usage": dict(usage),
         **totals,
         "score": compare(inputs.fixture, before, after),
@@ -881,13 +887,15 @@ def replay_setup(reader: Any, args: argparse.Namespace) -> ReplaySetup:
         else:
             models = reader.ontology_models()
         prompt, relationships = facts_prompt.DEFAULT_EXTRACTION_PROMPT, bool(args.table_relationships)
+        attribute_detail = False
         if args.dsn == "app":
             enabled = getattr(facts_prompt, "table_relationships_enabled", None)
             prompt, relationships = (
                 facts_prompt.resolve_extraction_prompt()[0],
                 relationships or bool(enabled and enabled()),
             )
-        ontology = render_ontology(models)
+            attribute_detail = facts_prompt.attribute_detail_enabled()
+        ontology = render_ontology(models, attribute_detail=attribute_detail)
         system = (
             build_system_prompt(prompt, ontology, table_relationships=True)
             if relationships

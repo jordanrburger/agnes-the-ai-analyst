@@ -404,17 +404,6 @@ FIELDS: dict[str, _Field] = {
         "above and the chat gateway key are not used.",
         "control": "text",
     },
-    "features.chat_llm_gateway_enabled": {
-        "label": "Chat through your LLM gateway",
-        "area": "chat",
-        "group": "Chat",
-        "tier": "advanced",
-        "help": "Lets chat send its model calls to an LLM gateway your organization runs, such as a LiteLLM proxy, "
-        "instead of the AI company: set chat.llm.provider to gateway and chat.llm.gateway.base_url, and store the "
-        "gateway's key with agnes admin ai-key set --chat-gateway. Whoever runs the server must allow the gateway's "
-        "address. Off by default.",
-        "control": "toggle",
-    },
     "chat.vertex_background_default": {
         "label": "Latest Haiku for chat background work on Vertex AI",
         "area": "chat",
@@ -626,8 +615,7 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Support",
         "tier": "advanced",
-        "help": "Pull is for an instance the support tracker cannot reach. It needs the switch to pull "
-        "changes from the support tracker.",
+        "help": "Pull is for an instance the support tracker cannot reach.",
         "control": "radio",
         "option_labels": {
             "push": ["The tracker sends them", "The support tracker calls this instance, with the push secret"],
@@ -1585,6 +1573,14 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How many days a reader's unsent form answers are kept on the server after their last change, "
         "1 to 365.",
+    },
+    "artifacts.limits.response_receipt_retention_days": {
+        "label": "Form answer receipt retention",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many days the receipt of a saved form answer is kept, 1 to 3,650. Within it a resent "
+        "answer is not saved twice and its fields count as sent.",
     },
     "artifacts.limits.max_sections_per_revision": {
         "label": "Sections per page revision",
@@ -3245,6 +3241,15 @@ FIELDS: dict[str, _Field] = {
         "unit": "parts",
         "help": "Most table parts asked again in one extraction pass.",
     },
+    "extraction.facts.attribute_detail_enabled": {
+        "label": "Attribute types and allowed values",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "help": "Shows the model each attribute's type, allowed values and description, "
+        "and counts values outside the allowed ones in the run report.",
+        "control": "toggle",
+    },
     "extraction.facts.coverage_manifest_enabled": {
         "label": "Coverage manifest",
         "area": "knowledge",
@@ -3303,6 +3308,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Keeps the extraction ledger as one row per document, so a checkpoint writes only the "
         "documents that changed. A connection stays on rows once it has moved.",
+        "control": "toggle",
+    },
+    "extraction.facts.canonical_id_prefix_enabled": {
+        "label": "Keep ids spelled differently",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "help": "Keeps a fact whose id spells its type with a hyphen, space or other case, "
+        "such as product-category for product_category, instead of dropping it.",
         "control": "toggle",
     },
     "extraction.facts.empty_reply_guard_enabled": {
@@ -3827,15 +3841,6 @@ FIELDS: dict[str, _Field] = {
         "where people are blocked. Needs product events turned on. Off by default.",
         "control": "toggle",
     },
-    "features.admin_queue_skips_linked_reports": {
-        "label": "Leave reports sent to the support tracker out of Needs you",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "A report that reached the support tracker is handled there, so it no longer waits in the "
-        "admins' Needs you or the Admin count. Clearing its tracker link brings it back. Off by default.",
-        "control": "toggle",
-    },
     "features.keboola_precision_notice": {
         "label": "Mark partitioned Keboola tables whose numbers lose precision",
         "area": "data",
@@ -3886,26 +3891,6 @@ FIELDS: dict[str, _Field] = {
         "to their group on My reports, and can reassign them. Off by default.",
         "control": "toggle",
     },
-    "features.issue_withdraw": {
-        "label": "Withdraw issue reports from the support tracker",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "With responder queues on, moving a report the support tracker holds to a group or the "
-        "coordinators withdraws it: support's ticket is closed as withdrawn and nothing more is sent to it. "
-        "Coordinators also see the tracker's reports. Needs a support intake that answers withdraw. Off by default.",
-        "control": "toggle",
-    },
-    "features.issue_relink": {
-        "label": "Send released issue reports back to the support tracker",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "With responder queues on, moving a report support declined, or one withdrawn here, back to the "
-        "support tracker sends it there again: support reopens its ticket, or opens a new one. Needs a support "
-        "intake that takes relinks. Off by default.",
-        "control": "toggle",
-    },
     "features.issue_participants": {
         "label": "Participants on issue reports",
         "area": "integrations",
@@ -3942,7 +3927,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "With responder queues and participants on, a responder or an admin marks a report a duplicate of "
         "another: it is resolved here, its reporter and participants join the original, and a duplicate the support "
-        "tracker holds is withdrawn from it (needs withdraw on). Off by default.",
+        "tracker holds is withdrawn from it. Off by default.",
         "control": "toggle",
     },
     "features.issue_connectors": {
@@ -3988,24 +3973,6 @@ FIELDS: dict[str, _Field] = {
         "group": "Support",
         "tier": "advanced",
         "help": "Between 0 and 1. A report triage is less sure of than this goes to the coordinators. Default 0.6.",
-    },
-    "features.support_pull_inbound": {
-        "label": "Pull changes from the support tracker",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "Lets support tracker changes be pulled, for an instance the support tracker cannot reach. "
-        "Off by default. Turn it on only once the support intake answers changes.",
-        "control": "toggle",
-    },
-    "features.issue_reply_follow_up": {
-        "label": "Open a follow-up ticket on a reply to a closed report",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "A reply on a report whose support ticket was closed opens a follow-up ticket instead "
-        "of being refused. Off by default. Turn it on only once the support intake answers rebind.",
-        "control": "toggle",
     },
     "features.maintainer_ops": {
         "label": "Maintainer operating numbers",
@@ -4362,16 +4329,6 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A marketplace plugin granted to Everyone is in every account's stack and reaches their agents "
         "without Agents use it in the Library. Off, an Optional grant to Everyone waits for each person to add it.",
-        "control": "toggle",
-    },
-    "features.slack_rich_replies": {
-        "label": "Rich replies in Slack",
-        "area": "integrations",
-        "group": "Slack",
-        "tier": "advanced",
-        "help": "Agnes answers in Slack as native cards with fields, a searchable data table, charts as images and "
-        "the suggested next steps as buttons, and updates the reply while the agent writes it. Chart images need "
-        "the files:write scope; without it charts stay Slack's own. Off, each reply is posted once as plain text.",
         "control": "toggle",
     },
     "features.synced_row_rules": {
@@ -5777,15 +5734,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Chat",
         "tier": "advanced",
         "help": "Models a person may choose for a Copilot conversation in the message box: Claude models and models "
-        "a named provider serves to chat. Empty offers no choice. Needs Model choice in chat.",
-    },
-    "features.copilot_model_choice": {
-        "label": "Model choice in chat",
-        "area": "server",
-        "group": "Chat",
-        "tier": "advanced",
-        "help": "Lets a person choose the model of a Copilot conversation from the models listed under Models "
-        "people can choose. An agent's pinned model still wins. Off by default.",
+        "a named provider serves to chat. Empty offers no choice.",
     },
     "chat.copilot.routing.max_changes": {
         "label": "Copilot tier changes per turn",
@@ -5801,8 +5750,8 @@ FIELDS: dict[str, _Field] = {
         "group": "Chat",
         "tier": "advanced",
         "control": "text",
-        "help": "Model for the light Copilot tier: a Claude model, or a model a named provider serves to chat while "
-        "Chat on models from other providers is on. The three tiers are all Claude models or all named providers' models: "
+        "help": "Model for the light Copilot tier: a Claude model, or a model a named provider serves to chat. "
+        "The three tiers are all Claude models or all named providers' models: "
         "OpenAI on its own, or OpenAI-compatible and Google Cloud (Vertex) together. Read on every provider "
         "attempt; an agent's pinned model wins.",
     },
@@ -5822,8 +5771,8 @@ FIELDS: dict[str, _Field] = {
         "group": "Chat",
         "tier": "advanced",
         "control": "text",
-        "help": "Model for the standard Copilot tier: a Claude model, or a model a named provider serves to chat while "
-        "Chat on models from other providers is on. The three tiers are all Claude models or all named providers' models: "
+        "help": "Model for the standard Copilot tier: a Claude model, or a model a named provider serves to chat. "
+        "The three tiers are all Claude models or all named providers' models: "
         "OpenAI on its own, or OpenAI-compatible and Google Cloud (Vertex) together. Read on every provider "
         "attempt; an agent's pinned model wins.",
     },
@@ -5843,8 +5792,8 @@ FIELDS: dict[str, _Field] = {
         "group": "Chat",
         "tier": "advanced",
         "control": "text",
-        "help": "Model for the heavy Copilot tier: a Claude model, or a model a named provider serves to chat while "
-        "Chat on models from other providers is on. The three tiers are all Claude models or all named providers' models: "
+        "help": "Model for the heavy Copilot tier: a Claude model, or a model a named provider serves to chat. "
+        "The three tiers are all Claude models or all named providers' models: "
         "OpenAI on its own, or OpenAI-compatible and Google Cloud (Vertex) together. Read on every provider "
         "attempt; an agent's pinned model wins.",
     },
@@ -6184,22 +6133,12 @@ FIELDS: dict[str, _Field] = {
         "help": "Send a specific model to a different region when the main region does "
         "not offer it, for example an older Claude model.",
     },
-    "features.vertex_request_labels": {
-        "label": "Vertex billing labels",
-        "area": "ai",
-        "group": "AI provider",
-        "tier": "advanced",
-        "help": "Tag Vertex AI calls with this instance's name and the kind of work, so Google's billing "
-        "export shows each instance's spend. Chat models on Vertex's OpenAI-compatible endpoint are not "
-        "tagged. Off: calls go out without labels.",
-        "control": "toggle",
-    },
     "ai.vertex.request_labels": {
         "label": "Extra billing labels",
         "area": "ai",
         "group": "AI provider",
         "tier": "advanced",
-        "help": "Your own fixed labels added to Vertex calls while Vertex billing labels is on, such as a "
+        "help": "Your own fixed labels added to the billing labels that Claude calls and Gemini generation calls on Vertex carry, such as a "
         "cost centre. Setting agnes_instance here replaces the instance's name.",
     },
     "ai.tiers": {
@@ -6460,15 +6399,6 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A report's live data may fetch rows from approved MCP tools as each reader, with their own "
         "sign-in, and query them with SQL.",
-        "control": "toggle",
-    },
-    "features.artifact_reader_parameters": {
-        "label": "Reader parameters for artifact queries",
-        "area": "integrations",
-        "group": "Artifacts",
-        "tier": "advanced",
-        "help": "Readers of an artifact pick their own values, such as a From/To date range, for the SQL entries "
-        "whose author declared parameters; each change re-runs the entry under the filtered-run budgets.",
         "control": "toggle",
     },
     "features.artifact_comment_emails": {
@@ -7011,14 +6941,6 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "The most times one person's iPhone app can register for push notifications in an hour.",
     },
-    "teams.enabled": {
-        "label": "Microsoft Teams bot",
-        "area": "integrations",
-        "group": "Microsoft Teams",
-        "tier": "advanced",
-        "help": "Shows the Microsoft Teams card, where you store the bot's app password and copy its messaging "
-        "endpoint. People chat with the bot in a 1:1 Teams chat once they have linked their Teams account.",
-    },
     "google_chat.enabled": {
         "label": "Google Chat notifications",
         "area": "integrations",
@@ -7292,16 +7214,6 @@ FIELDS: dict[str, _Field] = {
         "help": "Enables the selected Docker Copilot engine with automatic lightweight replies and independent "
         "background work. Requires Postgres, durable chat turns, durable agent jobs and run "
         "cancellation. Turning it off refuses new Copilot model calls while keeping Stop and history available.",
-    },
-    "features.copilot_model_providers": {
-        "label": "Chat on models from other providers",
-        "area": "server",
-        "group": "Chat",
-        "tier": "advanced",
-        "help": "Lets an agent on the Copilot engine run on a model from an OpenAI, OpenAI-compatible or Google "
-        "Cloud (Vertex) named provider: pin the model on the agent and list it under that provider. Needs Route AI calls by task, the "
-        "provider's key and, for a compatible service, an allowed address. The three Copilot tiers take such models too. Fast replies and background runs stay on Claude. Off by "
-        "default.",
     },
     "features.chat_durable_turns": {
         "label": "Recover answers after a restart",
@@ -8601,7 +8513,8 @@ class _OnlyWhen(TypedDict):
 _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (("ai.base_url", "ai.structured_output"), {"key": "ai.provider", "values": ["openai_compat"]}),
     (("ai.vertex.",), {"key": "ai.provider", "values": ["vertex"]}),
-    (("chat.copilot.choice.models",), {"key": "features.copilot_model_choice", "values": [True]}),
+    (("chat.copilot.choice.models",), {"key": "features.copilot_conversations", "values": [True]}),
+    (("chat.llm.gateway.",), {"key": "chat.llm.provider", "values": ["gateway"]}),
     (("voice.",), {"key": "voice.enabled", "values": [True]}),
     (
         ("push.apns.", "push.max_devices_per_user", "push.registrations_per_hour"),
@@ -8633,7 +8546,6 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     ),
     (("chat.pdf_conversion.",), {"key": "features.chat_pdf_conversion", "values": [True]}),
     (("ai.fallbacks", "ai.prices", "ai.providers"), {"key": "features.llm_model_routing_enabled", "values": [True]}),
-    (("chat.llm.",), {"key": "features.chat_llm_gateway_enabled", "values": [True]}),
     (("chat.tool_search_always_load",), {"key": "features.chat_tool_search", "values": [True]}),
     (
         ("agents.agent_run_cancel_lock_timeout_ms", "agents.agent_run_cancel_teardown_deadline_seconds"),

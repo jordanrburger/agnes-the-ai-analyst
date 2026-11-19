@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -89,6 +91,17 @@ const scenarios = {
   async null_title_and_version() {
     return core.decodePayload(enc({v: 1, title: null, body: 'b', version: null}));
   },
+  async refs() {
+    return [
+      core.decodePayload(enc({v: 1, body: 'b', version: 2, ref: 'a'.repeat(32), page: 'pg_1', fields: {k: 'c'.repeat(32)}})),
+      core.decodePayload(enc({v: 1, body: 'b', version: 2, ref: 'A'.repeat(32)})),
+      core.decodePayload(enc({v: 1, body: 'b', version: 2, ref: ''})),
+      core.decodePayload(enc({v: 1, body: 'b', version: null, ref: 'a'.repeat(32)})),
+      core.decodePayload(enc({v: 1, body: 'b', version: 2, ref: 'a'.repeat(32), page: '../x'})),
+      core.decodePayload(enc({v: 1, body: 'b', version: 2, ref: 'a'.repeat(32), fields: {k: 'short'}})),
+      core.decodePayload(enc({v: 1, body: 'b', version: 2, ref: 'a'.repeat(32), fields: null})),
+    ];
+  },
   async bad_inputs() {
     return [
       core.decodePayload(''),
@@ -118,6 +131,57 @@ scenarios[SCENARIO]().then(r => console.log(JSON.stringify(r)), e => { console.e
 """
 
 
+_RESPOND_PAGE_HARNESS = r"""
+const vm = require('node:vm');
+const SOURCE = __SOURCE__;
+const SCENARIO = __SCENARIO__;
+const REF = 'a'.repeat(32);
+const enc = o => Buffer.from(JSON.stringify(o), 'utf8').toString('base64url');
+const payloads = {
+  with_a_ref: {v: 1, title: null, body: 'answer', version: 2, ref: REF, page: '', fields: {'f:n:q#0': 'b'.repeat(32)}},
+  without_fields: {v: 1, title: null, body: 'answer', version: 2, ref: REF, page: ''},
+  no_ref: {v: 1, title: null, body: 'answer', version: 2},
+};
+const scenario = SCENARIO.split(':');
+const rootAttrs = {'data-share': 's1', 'data-max-bytes': '0', 'data-state': 'ready'};
+if (scenario[1] === 'reader') { rootAttrs['data-reader'] = 'g:me'; }
+const node = () => ({hidden: true, disabled: false, textContent: '', innerHTML: '', children: [], listeners: {},
+  appendChild(c) { this.children.push(c); }, addEventListener(t, fn) { this.listeners[t] = fn; },
+  getAttribute: k => (k in rootAttrs ? rootAttrs[k] : null)});
+const nodes = {};
+['rs-root', 'rs-cancel', 'rs-preview', 'rs-error', 'rs-lead', 'rs-send', 'rs-status', 'rs-done'].forEach(id => { nodes[id] = node(); });
+const document = {getElementById: id => (nodes[id] = nodes[id] || node()), createElement: () => node()};
+const window = {
+  atob: s => Buffer.from(s, 'base64').toString('binary'),
+  location: {hash: '#' + enc(payloads[scenario[0]]), pathname: '/p/s1/respond'},
+  history: {replaceState: () => {}},
+  setTimeout: () => 0, close: () => {},
+};
+window.window = window;
+const calls = [];
+const answers = (scenario[2] || '201').split(',');
+const fetch = (url, init) => {
+  calls.push({url, headers: init.headers, body: JSON.parse(init.body)});
+  const [code, error] = answers[Math.min(calls.length - 1, answers.length - 1)].split('/');
+  const status = Number(code);
+  return Promise.resolve({ok: status < 300, status, json: () => Promise.resolve(error ? {error, message: 'm'} : {id: 'pct_1'})});
+};
+vm.runInNewContext(SOURCE, {window, document, fetch, Blob, decodeURIComponent, JSON, String, parseInt, Object, Array, Number});
+const settle = async () => { for (let i = 0; i < 10; i++) { await new Promise(resolve => setImmediate(resolve)); } };
+(async () => {
+  const send = nodes['rs-send'];
+  const clicks = Number(scenario[3] || '1');
+  const states = [];
+  for (let i = 0; i < clicks && send.listeners.click; i++) {
+    send.listeners.click();
+    await settle();
+    states.push({enabled: !send.disabled, done: !nodes['rs-done'].hidden, status: !nodes['rs-status'].hidden});
+  }
+  console.log(JSON.stringify({calls, states, sendShown: !send.hidden, statusShown: !nodes['rs-status'].hidden}));
+})().catch(e => { console.error(e); process.exit(1); });
+"""
+
+
 def _run(harness: str, source: Path, scenario: str):
     node = shutil.which("node")
     if not node:
@@ -134,6 +198,10 @@ def _helper(scenario: str):
 
 def _respond(scenario: str):
     return _run(_RESPOND_HARNESS, STATIC / "respond.js", scenario)
+
+
+def _respond_page(scenario: str):
+    return _run(_RESPOND_PAGE_HARNESS, STATIC / "respond.js", scenario)
 
 
 def test_respond_opens_the_window_with_the_answer_in_the_fragment_only():
@@ -160,6 +228,53 @@ def test_window_treats_every_malformed_fragment_as_unreadable():
     assert _respond("bad_inputs") == [None] * 10
 
 
+def test_window_keeps_a_well_formed_ref_and_refuses_a_malformed_one():
+    kept, *refused = _respond("refs")
+    assert kept == {
+        "title": None,
+        "body": "b",
+        "version": 2,
+        "ref": "a" * 32,
+        "page": "pg_1",
+        "fields": {"k": "c" * 32},
+    }
+    assert refused == [None] * 6
+
+
+def test_the_window_sends_the_ref_fields_and_reader_it_was_rendered_for_and_a_retry_reuses_the_ref():
+    result = _respond_page("with_a_ref:reader:503,201:2")
+    first, retry = result["calls"]
+    assert first["body"] == {
+        "title": None,
+        "body": "answer",
+        "version": 2,
+        "ref": "a" * 32,
+        "page": "",
+        "fields": {"f:n:q#0": "b" * 32},
+    }
+    assert first["headers"]["x-agnes-draft-reader"] == "g:me"
+    assert retry == first
+    assert result["states"] == [
+        {"enabled": True, "done": False, "status": True},
+        {"enabled": False, "done": True, "status": False},
+    ]
+
+
+def test_the_window_refuses_a_ref_without_a_reader_and_omits_fields_it_was_not_given():
+    unbound = _respond_page("with_a_ref:none")
+    assert unbound["calls"] == [] and unbound["states"] == []
+    assert (unbound["sendShown"], unbound["statusShown"]) == (False, True)
+    omitted = _respond_page("without_fields:reader")["calls"][0]["body"]
+    assert omitted == {"title": None, "body": "answer", "version": 2, "ref": "a" * 32, "page": ""}
+    assert _respond_page("no_ref:reader")["calls"][0]["body"] == {"title": None, "body": "answer", "version": 2}
+
+
+@pytest.mark.parametrize("refusal", ["409/version_unavailable", "409/ref_conflict", "409/reader_mismatch"])
+def test_a_refused_answer_is_not_shown_as_saved_and_can_be_sent_again(refusal):
+    result = _respond_page(f"with_a_ref:reader:{refusal}")
+    assert result["states"] == [{"enabled": True, "done": False, "status": True}]
+
+
 def test_window_renders_html_in_the_body_only_through_the_shared_sanitizer():
     result = _respond("html_goes_through_the_sanitizer_only")
     assert result["html"] == "<p>RENDERED</p>"
@@ -184,6 +299,8 @@ const posted = [];
 const all = [];
 const timers = [];
 const observers = [];
+const opens = [];
+let seed = 0;
 class El {
   constructor(tag, props) {
     Object.assign(this, {nodeType: 1, tagName: tag.toUpperCase(), attrs: {}, children: [], parentElement: null, form: null,
@@ -254,8 +371,9 @@ const stranger = {postMessage: () => {}};
 const window = {
   setTimeout: (fn, ms) => { timers.push({fn, ms: ms || 0}); return timers.length; }, clearTimeout: () => {},
   setInterval: () => 0, clearInterval: () => {},
-  open: () => ({}),
+  open: url => { opens.push(url); return {}; },
   btoa: s => Buffer.from(s, 'binary').toString('base64'),
+  crypto: {getRandomValues: bytes => { seed += 1; bytes.fill(seed); return bytes; }},
   location: {protocol: 'https:', host: 'reader.example'},
   parent,
   addEventListener: (type, fn) => { (winListeners[type] = winListeners[type] || []).push(fn); },
@@ -263,7 +381,7 @@ const window = {
 window.window = window;
 window.document = document;
 class Event { constructor(type, options) { this.type = type; this.bubbles = !!(options && options.bubbles); } }
-class CustomEvent extends Event {}
+class CustomEvent extends Event { constructor(type, options) { super(type, options); this.detail = options && options.detail; } }
 class SubmitEvent extends Event { constructor(type, options) { super(type, options); this.submitter = options.submitter; } }
 const Element = {prototype: {hasAttribute(name) { return this.hasAttribute(name); }}};
 const HTMLFormElement = {prototype: {reportValidity() { return true; }}};
@@ -502,19 +620,50 @@ const scenarios = {
     runZero();
     return {early, city: city.value, echoed: posted.filter(m => m.type === 'draft-set').length};
   },
-  async only_a_bridged_submit_marks_its_form_fields_sent() {
+  async each_respond_carries_its_own_ref_and_a_bridged_submit_the_hashes_of_its_form() {
     const box = add('form');
     const inside = add('input', {type: 'text'}, {name: 'q'}, box);
-    add('input', {type: 'text'}, {name: 'z'});
+    const outside = add('input', {type: 'text'}, {name: 'z'});
     const button = add('button', {type: 'submit'}, {}, box);
     document.addEventListener('submit', () => { window.Agnes.respond({body: 'answer'}); });
+    const unbound = await window.Agnes.respond({body: 'before the chrome bound'});
     bind();
-    inside.value = 'typed'; user(inside);
-    window.Agnes.respond({body: 'direct'});
-    const direct = posted.filter(m => m.type === 'respond-opened').length;
+    inside.value = 'héllo ✓ 😀'; user(inside);
+    outside.value = 'not in the form'; user(outside);
+    const direct = await window.Agnes.respond({body: 'direct'});
     (winListeners.click || []).forEach(fn => fn({composedPath: () => [button], target: button, defaultPrevented: false}));
     runZero();
-    return {direct, opened: posted.filter(m => m.type === 'respond-opened').map(m => m.keys)};
+    const payloads = opens.map(url => JSON.parse(Buffer.from(url.split('#')[1], 'base64url').toString('utf8')));
+    let saved = null;
+    document.dispatchEvent = event => { saved = event.detail; return true; };
+    port.onmessage({data: {type: 'response-saved', ref: payloads[2].ref}});
+    port.onmessage({data: {type: 'response-saved', ref: 'not a ref'}});
+    return {unbound, direct, payloads, saved,
+      opened: posted.filter(m => m.type === 'respond-opened' && m.via === 'port').map(m => m.ref),
+      windowOpened: posted.filter(m => m.type === 'respond-opened' && m.via !== 'port').length};
+  },
+  async hashes_too_long_for_the_window_refuse_the_answer_and_open_nothing() {
+    const box = add('form');
+    for (let i = 0; i < 200; i++) {
+      const el = add('input', {type: 'text'}, {name: 'n' + String(i).padStart(3, '0') + 'x'.repeat(226)}, box);
+      el.value = 'v';
+    }
+    const button = add('button', {type: 'submit'}, {}, box);
+    let outcome = null;
+    document.addEventListener('submit', () => {
+      window.Agnes.respond({body: 'answer'}).then(r => { outcome = r; }, e => { outcome = {code: e.code}; });
+    });
+    bind();
+    (winListeners.click || []).forEach(fn => fn({composedPath: () => [button], target: button, defaultPrevented: false}));
+    runZero();
+    for (let i = 0; i < 5; i++) { await new Promise(resolve => setImmediate(resolve)); }
+    return {outcome, opens: opens.length, opened: posted.filter(m => m.type === 'respond-opened').length};
+  },
+  async an_oversized_field_is_skipped_with_the_hash_of_its_value() {
+    const notes = add('textarea', {id: 'notes'});
+    bind();
+    notes.value = 'x'.repeat(40000); user(notes);
+    return posted.filter(m => m.type === 'draft-skip').map(m => ({key: m.key, h: m.h}));
   },
 };
 scenarios[SCENARIO]().then(r => console.log(JSON.stringify(r)), e => { console.error(e); process.exit(1); });
@@ -551,6 +700,7 @@ const toFrame = [];
 const winListeners = {};
 const rootListeners = {};
 const timers = [];
+const delays = [];
 const assigned = [];
 let confirmAnswer = true;
 let seed = 0;
@@ -591,7 +741,7 @@ const document = {
 const window = {
   localStorage, crypto: {getRandomValues: bytes => { seed += 1; bytes.fill(seed); return bytes; }},
   location: {hash: '', href: 'https://reader.example/p/s1', origin: 'https://reader.example', assign: u => assigned.push(u)},
-  setTimeout: fn => { timers.push(fn); return timers.length; }, clearTimeout: () => {},
+  setTimeout: (fn, ms) => { timers.push(fn); delays.push(ms || 0); return timers.length; }, clearTimeout: () => {},
   confirm: message => { prompts.push(message); return confirmAnswer; },
   addEventListener: (t, fn) => { (winListeners[t] = winListeners[t] || []).push(fn); },
   removeEventListener: (t, fn) => { winListeners[t] = (winListeners[t] || []).filter(f => f !== fn); },
@@ -599,7 +749,10 @@ const window = {
 const intervals = [];
 const fetches = [];
 const server = {status: {}, error: {}, held: null, hold: false, put: {acked: {}}, row: {fields: {}},
-  list: {data: [], has_more: false, next_cursor: null}};
+  list: {data: [], has_more: false, next_cursor: null}, receipts: {}, receiptStatus: 404};
+if (SCENARIO === 'server_answers_sent_on_another_device_read_as_sent') {
+  server.row = {fields: {a: {v: 'one', rev: 1, at: 1, deleted: false}, b: {v: 'two', rev: 1, at: 1, deleted: false}}, sent: {}};
+}
 if (SCENARIO === 'server_a_get_answered_after_a_confirmed_put_changes_nothing') {
   store.set('agnes.draft.v1:s1:2::g:me', JSON.stringify({fields: {q: {v: 'new', rev: 2, at: 2, deleted: false}}, acked: {q: 1}, opened: {}}));
   server.hold = true;
@@ -614,7 +767,8 @@ if (SCENARIO === 'server_discarding_another_version_removes_it_here_and_on_the_s
   store.set('agnes.draft.v1:s1:1::g:me', JSON.stringify({fields: {q: {v: 'old version', rev: 1, at: 1, deleted: false}}}));
   server.list = {data: [{version: 1, page: '', fields: 1, updated_at: null}], has_more: false, next_cursor: null};
 }
-if (SCENARIO === 'server_a_late_get_keeps_what_was_typed_meanwhile') {
+if (['server_a_late_get_keeps_what_was_typed_meanwhile', 'server_a_late_first_read_does_not_undo_a_confirmed_answer']
+  .includes(SCENARIO)) {
   server.hold = true;
 }
 if (SCENARIO === 'server_a_late_server_copy_is_restored_into_untouched_fields') {
@@ -632,6 +786,12 @@ if (SCENARIO.startsWith('server_')) {
     const method = (init && init.method) || 'GET';
     fetches.push({url, method, keepalive: !!(init && init.keepalive), body: init && init.body ? JSON.parse(init.body) : null,
       reader: init && init.headers ? init.headers['x-agnes-draft-reader'] : undefined});
+    if (url.indexOf('/receipts/') !== -1) {
+      if (server.offline) { return Promise.reject(new TypeError('Failed to fetch')); }
+      const found = server.receipts[url.split('/receipts/')[1]];
+      const status = found ? 200 : server.receiptStatus;
+      return Promise.resolve({status, ok: status === 200, json: () => Promise.resolve(found || {error: 'not_found'})});
+    }
     const code = server.status[method] || 200;
     const ok = code >= 200 && code < 300;
     const body = () => (!ok ? server.error[method] || {} : method === 'PUT' ? server.put : method === 'DELETE' ? null :
@@ -657,6 +817,21 @@ const hello = extra => {
 };
 const runTimers = () => { while (timers.length) { timers.shift()(); } };
 const saved = key => JSON.parse(store.get(key || 'agnes.draft.v1:s1:2::g:me') || 'null');
+const REF1 = 'e'.repeat(32);
+const REF2 = 'f'.repeat(32);
+const receiptGets = () => fetches.filter(f => f.url.indexOf('/receipts/') !== -1);
+const rowReads = () => fetches.filter(f => f.method === 'GET' && f.url.indexOf('?') !== -1).length;
+const chip = () => ({state: view().state, warned: warned()});
+const receiptFor = (ref, sent) => {
+  server.receipts[ref] = {ref, version: 2, page: '', created_at: null};
+  server.row = {fields: {}, sent};
+};
+const savedRefs = () => portInbox.filter(m => m.type === 'response-saved').map(m => m.ref);
+const sendAnswer = async (n, ref) => {
+  n.postMessage({type: 'respond-opened', ref});
+  runTimers();
+  await settle();
+};
 const warned = () => (winListeners.beforeunload || []).length;
 const storageEvent = (key, newValue, skipLast) => (winListeners.storage || [])
   .slice(0, skipLast ? -1 : undefined).forEach(fn => fn({key, newValue}));
@@ -722,9 +897,9 @@ const scenarios = {
     fromFrame({type: 'guest-config'});
     const badDoc = hello({doc: 'not hex'});
     first.postMessage({type: 'draft-set', key: 'f:i:notes', value: 'one'});
-    first.postMessage({type: 'respond-opened', keys: ['f:i:notes']});
+    first.postMessage({type: 'respond-opened', ref: REF1});
     runTimers();
-    const afterFirst = {stored: saved().fields['f:i:notes'].v, warned: warned()};
+    const afterFirst = {stored: saved().fields['f:i:notes'].v, pending: Object.keys(saved().pending)};
     const reloaded = hello({doc: DOC2});
     first.postMessage({type: 'draft-set', key: 'f:i:notes', value: 'dead port'});
     reloaded.postMessage({type: 'draft-set', key: 'f:i:notes', value: 'two'});
@@ -739,15 +914,17 @@ const scenarios = {
     frameListeners.load();
     fromFrame({type: 'draft-set', key: 'f:i:notes', value: 'forged'});
     fromFrame({type: 'draft-clear', key: 'f:i:notes'});
-    fromFrame({type: 'respond-opened', keys: ['f:i:notes']});
+    fromFrame({type: 'respond-opened', ref: REF1});
     const key = 'agnes.draft.v1:s1:2::g:me';
     store.set(key, JSON.stringify({fields: {'f:i:notes': {v: 'from tab two', rev: 1, at: 1, deleted: false}}, opened: {}, acked: {}}));
     storageEvent(key, store.get(key));
     runTimers();
-    n.postMessage({type: 'respond-opened', keys: ['f:i:notes']});
+    n.postMessage({type: 'respond-opened', ref: REF2});
+    runTimers();
     return {windowDrafts: toFrame.slice(windowBefore).filter(m => m.type !== 'guest-config').length,
       portStates: portInbox.filter(m => m.type === 'draft-state').map(m => m.state),
-      stored: Object.fromEntries(Object.entries(saved().fields).map(([k, e]) => [k, e.v])), unsent: warned()};
+      stored: Object.fromEntries(Object.entries(saved().fields).map(([k, e]) => [k, e.v])), unsent: warned(),
+      pending: Object.keys(saved().pending)};
   },
   async load_before_ready_still_restores_and_saves() {
     frameListeners.load();
@@ -795,18 +972,23 @@ const scenarios = {
   async the_record_stays_bounded() {
     const key = 'agnes.draft.v1:s1:6::g:me';
     const opened = {};
+    const pending = {};
     const fields = {a: {v: '1', rev: 1, at: 1, deleted: false}};
     for (let i = 0; i < 2000; i++) { opened['gone' + i] = 3; }
+    for (let i = 0; i < 9; i++) { pending[String(i).repeat(32)] = 100 + i; }
+    pending['not a ref'] = 999;
     for (let i = 0; i < 500; i++) { fields['t' + i] = {v: '', rev: 2, at: i, deleted: true}; }
-    store.set(key, JSON.stringify({fields, opened, acked: opened}));
+    store.set(key, JSON.stringify({fields, opened, acked: opened, pending, done: opened}));
     const s = D.store(key, 'g:me');
-    s.markOpened(['a', 'missing']);
+    s.pend('a'.repeat(32));
+    s.pend('missing');
     s.set('b', 'v');
     s.flush();
     const record = JSON.parse(store.get(key));
     const tombs = Object.keys(record.fields).filter(k => record.fields[k].deleted);
-    return {opened: Object.keys(record.opened), acked: Object.keys(record.acked).length, tombs: tombs.length,
-      oldestKept: tombs.includes('t0'), size: store.get(key).length};
+    return {opened: record.opened === undefined, acked: Object.keys(record.acked).length, tombs: tombs.length,
+      oldestKept: tombs.includes('t0'), size: store.get(key).length, pending: Object.keys(record.pending).sort(),
+      done: Object.keys(record.done).length};
   },
   async two_tabs_keep_both_answers_and_tombstones() {
     const key = 'agnes.draft.v1:s1:5::g:me';
@@ -902,7 +1084,7 @@ const scenarios = {
     fromFrame({type: 'guest-open', path: '/p/s1/v/1'});
     const unkeptPrompt = prompts.slice(-1)[0] === D.PROMPTS.unkept;
     const state = view().state;
-    n.postMessage({type: 'respond-opened', keys: ['f:i:notes']});
+    n.postMessage({type: 'respond-opened', ref: REF1});
     runTimers();
     return {guarded, unkeptPrompt, stayed: assigned.length, state, afterSend: warned()};
   },
@@ -1175,6 +1357,278 @@ const scenarios = {
     const shown = tab.load({q: {v: 'private', rev: 1, at: 1, deleted: false}}, tab.since());
     return {shown, gone: tab.gone(), values: tab.values(), stored: store.has(key)};
   },
+  async server_a_saved_answer_is_confirmed_by_its_receipt_and_an_edit_unsends_only_that_field() {
+    await settle();
+    const n = hello();
+    n.postMessage({type: 'draft-set', key: 'a', value: 'one'});
+    n.postMessage({type: 'draft-set', key: 'b', value: 'two'});
+    runTimers();
+    await sendAnswer(n, REF1);
+    const waiting = {state: view().state, warned: warned(), pending: Object.keys(saved().pending), saved: savedRefs()};
+    server.receipts[REF1] = {ref: REF1, version: 2, page: '', created_at: null};
+    server.row = {fields: {}, sent: {a: D.hash('one'), b: D.hash('two')}};
+    runTimers();
+    await settle();
+    runTimers();
+    const confirmed = {state: view().state, warned: warned(), pending: Object.keys(saved().pending), saved: savedRefs(),
+      done: Object.keys(saved().done)};
+    n.postMessage({type: 'draft-set', key: 'a', value: 'one, edited'});
+    runTimers();
+    const edited = {state: view().state, warned: warned()};
+    n.postMessage({type: 'draft-set', key: 'a', value: 'one'});
+    runTimers();
+    const back = {state: view().state, warned: warned()};
+    return {waiting, confirmed, edited, back, readers: Array.from(new Set(receiptGets().map(f => f.reader))),
+      urls: Array.from(new Set(receiptGets().map(f => f.url)))};
+  },
+  async server_a_receipt_leaves_a_later_oversized_edit_unsent() {
+    await settle();
+    const n = hello();
+    n.postMessage({type: 'draft-set', key: 'a', value: 'one'});
+    runTimers();
+    await sendAnswer(n, REF1);
+    n.postMessage({type: 'draft-set', key: 'a', value: 'x'.repeat(32769)});
+    const before = chip();
+    receiptFor(REF1, {a: D.hash('one')});
+    runTimers(); await settle(); runTimers(); await settle();
+    return {before, after: chip(), kept: saved().fields.a.v, saved: savedRefs()};
+  },
+  async server_an_oversized_field_sent_with_the_form_is_confirmed_by_its_hash() {
+    await settle();
+    const n = hello();
+    const big = 'x'.repeat(40000);
+    n.postMessage({type: 'draft-set', key: 'a', value: 'one'});
+    n.postMessage({type: 'draft-skip', key: 'b', h: D.hash(big)});
+    runTimers();
+    await sendAnswer(n, REF1);
+    const before = chip();
+    receiptFor(REF1, {a: D.hash('one'), b: D.hash(big)});
+    runTimers(); await settle(); runTimers(); await settle();
+    return {before, after: chip()};
+  },
+  async server_a_network_failure_does_not_stop_receipt_checks() {
+    await settle();
+    const n = hello();
+    n.postMessage({type: 'draft-set', key: 'a', value: 'one'});
+    runTimers();
+    server.offline = true;
+    await sendAnswer(n, REF1);
+    const failed = receiptGets().length;
+    server.offline = false;
+    receiptFor(REF1, {a: D.hash('one')});
+    (winListeners.focus || []).forEach(fn => fn({}));
+    runTimers(); await settle(); runTimers(); await settle();
+    return {failed, after: chip(), saved: savedRefs()};
+  },
+  async server_a_ref_confirmed_in_another_tab_refreshes_what_was_sent() {
+    await settle();
+    const n = hello();
+    n.postMessage({type: 'draft-set', key: 'a', value: 'one'});
+    runTimers();
+    await sendAnswer(n, REF1);
+    const key = 'agnes.draft.v1:s1:2::g:me';
+    const other = JSON.parse(store.get(key));
+    other.pending = {};
+    other.done = {[REF1]: Date.now()};
+    delete other.sent;
+    store.set(key, JSON.stringify(other));
+    server.row = {fields: {}, sent: {a: D.hash('one')}};
+    const reads = rowReads();
+    storageEvent(key, store.get(key));
+    await settle(); runTimers(); await settle();
+    return {after: chip(), pending: Object.keys(saved().pending), refreshed: rowReads() - reads};
+  },
+  async server_a_late_first_read_does_not_undo_a_confirmed_answer() {
+    const late = server.held;
+    server.hold = false;
+    await settle();
+    const n = hello();
+    n.postMessage({type: 'draft-set', key: 'a', value: 'one'});
+    runTimers();
+    receiptFor(REF1, {a: D.hash('one')});
+    await sendAnswer(n, REF1);
+    runTimers(); await settle();
+    const confirmed = chip();
+    server.row = {fields: {}, sent: {}};
+    late();
+    await settle(); runTimers(); await settle();
+    return {before: confirmed, after: chip()};
+  },
+  async server_an_answer_saved_from_a_window_left_open_is_still_confirmed() {
+    await settle();
+    const n = hello();
+    n.postMessage({type: 'draft-set', key: 'a', value: 'one'});
+    runTimers();
+    receiptFor(REF1, {a: D.hash('one')});
+    await sendAnswer(n, REF1);
+    runTimers(); await settle();
+    n.postMessage({type: 'draft-set', key: 'a', value: 'two'});
+    runTimers();
+    await sendAnswer(n, REF2);
+    n.postMessage({type: 'draft-set', key: 'a', value: 'one'});
+    runTimers();
+    const back = {...chip(), pending: Object.keys(saved().pending)};
+    receiptFor(REF2, {a: D.hash('two')});
+    (winListeners.focus || []).forEach(fn => fn({}));
+    runTimers(); await settle(); runTimers(); await settle(); runTimers(); await settle();
+    return {back, after: chip(), pending: Object.keys(saved().pending), saved: savedRefs()};
+  },
+  async server_focus_reads_again_what_another_tab_sent() {
+    await settle();
+    const n = hello();
+    n.postMessage({type: 'draft-set', key: 'a', value: 'one'});
+    runTimers();
+    const before = chip();
+    server.row = {fields: {}, sent: {a: D.hash('one')}};
+    (winListeners.focus || []).forEach(fn => fn({}));
+    await settle(); runTimers(); await settle();
+    return {before, after: chip()};
+  },
+  async server_answers_all_sent_read_as_sent_whatever_other_windows_are_open() {
+    await settle();
+    const n = hello();
+    n.postMessage({type: 'draft-set', key: 'a', value: 'one'});
+    runTimers();
+    await sendAnswer(n, REF1);
+    await sendAnswer(n, REF2);
+    const waiting = chip();
+    receiptFor(REF2, {a: D.hash('one')});
+    runTimers(); await settle(); runTimers(); await settle();
+    return {waiting, after: chip(), pending: Object.keys(saved().pending), done: Object.keys(saved().done).sort(),
+      saved: savedRefs()};
+  },
+  async server_many_open_answers_are_looked_up_no_faster_than_one_every_two_seconds() {
+    await settle();
+    const n = hello();
+    n.postMessage({type: 'draft-set', key: 'a', value: 'one'});
+    runTimers();
+    for (const c of '12345') { n.postMessage({type: 'respond-opened', ref: c.repeat(32)}); }
+    const mark = delays.length;
+    const before = receiptGets().length;
+    runTimers(); await settle();
+    return {lookups: receiptGets().length - before, next: delays.slice(mark).filter(ms => ms >= 2000)};
+  },
+  async server_sign_out_asks_only_for_stored_answers_not_sent() {
+    await settle();
+    const n = hello();
+    n.postMessage({type: 'draft-set', key: 'a', value: 'one'});
+    runTimers();
+    receiptFor(REF1, {a: D.hash('one')});
+    await sendAnswer(n, REF1);
+    runTimers(); await settle(); runTimers();
+    const asked = prompts.length;
+    const sentProceeds = D.confirmSignOut('g:me', null);
+    const quiet = prompts.length === asked;
+    n.postMessage({type: 'draft-set', key: 'a', value: 'two'});
+    runTimers();
+    D.confirmSignOut('g:me', null);
+    return {here: chip(), sentProceeds, quiet, askedAfterEdit: prompts.length === asked + 1 &&
+      prompts[prompts.length - 1] === D.PROMPTS.signOut};
+  },
+  async server_answers_sent_on_another_device_read_as_sent() {
+    server.row.sent = {a: D.hash('one'), b: D.hash('two')};
+    hello();
+    await settle();
+    runTimers();
+    return {state: view().state, warned: warned(), hash: D.hash('héllo ✓ 😀')};
+  },
+  async server_a_late_receipt_after_sign_out_is_ignored() {
+    await settle();
+    const n = hello();
+    n.postMessage({type: 'draft-set', key: 'a', value: 'one'});
+    runTimers();
+    await sendAnswer(n, REF1);
+    const before = Object.keys(saved().pending);
+    server.receipts[REF1] = {ref: REF1, version: 2, page: '', created_at: null};
+    server.row = {fields: {}, sent: {a: D.hash('one')}};
+    const gets = receiptGets().length;
+    runTimers();
+    const form = {hasAttribute: a => a === 'data-guest-signout', getAttribute: () => 'g:me'};
+    rootListeners.submit.forEach(fn => fn({target: form, preventDefault: () => {}}));
+    await settle();
+    (winListeners.focus || []).forEach(fn => fn({}));
+    runTimers();
+    await settle();
+    return {before, keys: Array.from(store.keys()).sort(), saved: savedRefs(), inFlight: receiptGets().length - gets,
+      rowReads: fetches.filter(f => f.method === 'GET' && f.url.indexOf('?') !== -1).length};
+  },
+  async server_a_pending_ref_is_polled_for_ten_minutes_then_only_on_focus() {
+    await settle();
+    const realNow = Date.now;
+    let now = 1000000;
+    Date.now = () => now;
+    const n = hello();
+    n.postMessage({type: 'draft-set', key: 'a', value: 'one'});
+    runTimers();
+    await sendAnswer(n, REF1);
+    const first = receiptGets().length;
+    runTimers();
+    await settle();
+    const polled = receiptGets().length;
+    now += 11 * 60 * 1000;
+    runTimers();
+    await settle();
+    const lastPoll = receiptGets().length;
+    runTimers();
+    await settle();
+    const quiet = receiptGets().length;
+    (winListeners.focus || []).forEach(fn => fn({}));
+    runTimers();
+    await settle();
+    Date.now = realNow;
+    return {first, polled, lastPoll, quiet, onFocus: receiptGets().length, state: view().state};
+  },
+  async pending_refs_survive_a_reload_stay_bounded_and_a_confirmed_one_stays_confirmed_in_every_tab() {
+    const key = 'agnes.draft.v1:s1:30::g:me';
+    const realNow = Date.now;
+    let now = 1000;
+    Date.now = () => now;
+    const tabA = D.store(key, 'g:me');
+    const refs = [];
+    for (let i = 1; i <= 7; i++) { now += 1; refs.push(String(i).repeat(32)); tabA.pend(refs[refs.length - 1]); }
+    tabA.flush();
+    const tabB = D.store(key, 'g:me');
+    const reloaded = tabB.pending().map(item => item.ref).sort();
+    now += 1;
+    tabA.settle(refs[6]);
+    tabA.flush();
+    storageEvent(key, store.get(key));
+    tabB.set('q', 'typed');
+    tabB.flush();
+    Date.now = realNow;
+    return {reloaded, kept: refs.slice(2), afterSettle: tabB.pending().map(item => item.ref).sort(),
+      stored: Object.keys(saved(key).pending).sort(), again: tabA.pend(refs[6])};
+  },
+  async tabs_whose_reads_straddle_a_save_both_read_as_sent_after_their_next_read() {
+    const key = 'agnes.draft.v1:s1:32::g:me';
+    const tabA = D.store(key, 'g:me');
+    tabA.set('a', 'one');
+    tabA.flush();
+    const tabB = D.store(key, 'g:me');
+    const sent = {a: D.hash('one')};
+    tabA.known({}, 1, false);
+    tabB.known(sent, 1, false);
+    tabA.flush();
+    tabB.flush();
+    storageEvent(key, store.get(key));
+    const straddled = {a: tabA.unsent(), b: tabB.unsent()};
+    const reread = tabA.known(sent, 2, false);
+    const stale = tabA.known({}, 1, false);
+    tabA.set('b', 'two');
+    tabA.flush();
+    storageEvent(key, store.get(key));
+    tabA.clear('b');
+    tabB.clear('b');
+    return {straddled, reread, stale, after: {a: tabA.unsent(), b: tabB.unsent()}, stored: saved(key).sent};
+  },
+  async tabs_order_edits_by_time_before_revision_like_the_server() {
+    const key = 'agnes.draft.v1:s1:31::g:me';
+    store.set(key, JSON.stringify({fields: {q: {v: 'many revisions earlier', rev: 9, at: 1000, deleted: false}}}));
+    const tab = D.store(key, 'g:me');
+    store.set(key, JSON.stringify({fields: {q: {v: 'one revision later', rev: 1, at: 2000, deleted: false}}}));
+    storageEvent(key, store.get(key));
+    return {value: tab.values().q};
+  },
   async leaving_warns_only_while_text_is_unsent_and_sign_out_wipes_this_reader() {
     const n = hello();
     const idle = warned();
@@ -1188,7 +1642,7 @@ const scenarios = {
     const stayed = assigned.length;
     n.postMessage({type: 'respond-opened'});
     const unnamed = warned();
-    n.postMessage({type: 'respond-opened', keys: ['f:i:notes']});
+    n.postMessage({type: 'respond-opened', ref: REF1});
     const handed = warned();
     n.postMessage({type: 'draft-set', key: 'f:i:notes', value: 'typed more'});
     runTimers();
@@ -1312,10 +1766,27 @@ def test_a_select_whose_options_arrive_later_is_restored_once_they_do():
     assert result["echoed"] == 0
 
 
-def test_only_a_bridged_form_submit_marks_that_forms_fields_as_sent():
-    result = _draft_helper("only_a_bridged_submit_marks_its_form_fields_sent")
-    assert result["direct"] == 0
-    assert result["opened"] == [["f:n:q#0"]]
+def _sha(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()[:32]
+
+
+def test_hashes_too_long_for_the_window_refuse_the_answer_and_open_nothing():
+    result = _draft_helper("hashes_too_long_for_the_window_refuse_the_answer_and_open_nothing")
+    assert result == {"outcome": {"code": "too_large"}, "opens": 0, "opened": 0}
+
+
+def test_each_respond_call_makes_its_own_ref_and_a_bridged_submit_sends_the_hashes_of_its_form():
+    result = _draft_helper("each_respond_carries_its_own_ref_and_a_bridged_submit_the_hashes_of_its_form")
+    unbound, direct, submitted = result["payloads"]
+    assert result["unbound"] == {"opened": True} and "ref" not in unbound
+    refs = [direct["ref"], submitted["ref"]]
+    assert all(re.fullmatch(r"[0-9a-f]{32}", ref) for ref in refs) and refs[0] != refs[1]
+    assert result["direct"] == {"opened": True, "ref": refs[0]}
+    assert result["opened"] == refs and result["windowOpened"] == 0
+    assert "fields" not in direct
+    assert submitted["fields"] == {"f:n:q#0": _sha("héllo ✓ 😀")}
+    assert (submitted["version"], submitted["page"]) == (3, "")
+    assert result["saved"] == {"ref": refs[1]}
 
 
 def test_the_chrome_binds_a_load_only_to_its_own_token_and_document_over_a_port():
@@ -1334,7 +1805,7 @@ def test_repeated_hellos_of_one_document_keep_one_channel_and_a_reload_rebinds()
     result = _chrome("duplicate_hellos_of_one_document_keep_one_channel")
     assert result["repeated"] is None
     assert result["badDoc"] is None
-    assert result["afterFirst"] == {"stored": "one", "warned": 0}
+    assert result["afterFirst"] == {"stored": "one", "pending": ["e" * 32]}
     assert result["reloaded"] is True
     assert result["stored"] == "two"
     assert result["binds"] == ["1" * 32, "2" * 32]
@@ -1343,9 +1814,10 @@ def test_repeated_hellos_of_one_document_keep_one_channel_and_a_reload_rebinds()
 def test_a_replacement_document_after_binding_gets_no_state_and_cannot_write():
     result = _chrome("a_replacement_after_binding_gets_no_state_and_cannot_write")
     assert result["windowDrafts"] == 0
-    assert result["portStates"] == ["kept"]
+    assert result["portStates"] == ["kept", "unconfirmed"]
     assert result["stored"] == {"f:i:notes": "from tab two"}
-    assert result["unsent"] == 0
+    assert result["unsent"] == 1
+    assert result["pending"] == ["f" * 32]
 
 
 def test_a_load_event_before_the_ready_message_still_restores_and_saves():
@@ -1377,8 +1849,10 @@ def test_bytes_a_quota_error_and_a_refused_key_reach_the_status():
 
 def test_the_stored_record_prunes_metadata_and_tombstones():
     result = _chrome("the_record_stays_bounded")
-    assert result["opened"] == ["a"]
+    assert result["opened"] is True
     assert result["acked"] == 0
+    assert result["pending"] == [c * 32 for c in "5678a"]
+    assert result["done"] == 0
     assert result["tombs"] == 200
     assert result["oldestKept"] is False
     assert result["size"] < 20000
@@ -1418,7 +1892,7 @@ def test_leaving_right_after_typing_flushes_first_and_never_promises_unkept_answ
 
 def test_an_answer_refused_on_its_first_paste_still_guards_leaving():
     result = _chrome("an_oversized_first_answer_still_counts_as_unsent")
-    assert result == {"guarded": 1, "unkeptPrompt": True, "stayed": 0, "state": "full", "afterSend": 0}
+    assert result == {"guarded": 1, "unkeptPrompt": True, "stayed": 0, "state": "full", "afterSend": 1}
 
 
 def test_sign_out_asks_first_when_any_stored_page_of_the_reader_is_unsent():
@@ -1467,7 +1941,7 @@ def test_the_leave_warning_follows_unsent_text_and_sign_out_wipes_only_this_read
     assert result["keptPrompt"] is True
     assert result["stayed"] == 0
     assert result["unnamed"] == 1
-    assert result["handed"] == 0
+    assert result["handed"] == 1
     assert result["prevented"] is False
     assert result["keys"] == ["agnes.draft.v1:s1:2::g:other", "agnes.draft.signout.v1:g:me"]
 
@@ -1566,9 +2040,22 @@ def test_loading_the_server_copy_never_confirms_another_tabs_unsent_edit():
     assert result["stored"] == ["q"]
 
 
-def test_tabs_merge_keeps_a_confirmation_with_the_value_it_belongs_to():
-    result = _chrome("tabs_merge_keeps_the_confirmation_with_the_value_it_belongs_to")
-    assert result == {"value": "unsent elsewhere", "unacked": ["q"]}
+@pytest.mark.parametrize(
+    ("scenario", "expected"),
+    [
+        (
+            "tabs_merge_keeps_the_confirmation_with_the_value_it_belongs_to",
+            {"value": "unsent elsewhere", "unacked": ["q"]},
+        ),
+        (
+            "server_many_open_answers_are_looked_up_no_faster_than_one_every_two_seconds",
+            {"lookups": 5, "next": [10000]},
+        ),
+    ],
+    ids=["tabs_merge_keeps_a_confirmation_with_its_value", "many_open_answers_are_looked_up_one_every_two_seconds"],
+)
+def test_a_chrome_scenario_ends_as_expected(scenario, expected):
+    assert _chrome(scenario) == expected
 
 
 def test_an_answer_confirms_only_the_exact_value_that_was_sent():
@@ -1654,3 +2141,126 @@ def test_seven_late_restores_in_a_row_all_land_in_an_untouched_field():
 def test_a_late_restore_clears_an_untouched_field_the_server_removed():
     result = _draft_helper("a_late_restore_clears_an_untouched_field_the_server_removed")
     assert result == {"restored": "old", "notes": ""}
+
+
+def test_a_saved_answer_reads_as_sent_only_once_its_receipt_arrives_and_an_edit_unsends_that_field():
+    result = _chrome("server_a_saved_answer_is_confirmed_by_its_receipt_and_an_edit_unsends_only_that_field")
+    assert result["waiting"] == {"state": "unconfirmed", "warned": 1, "pending": ["e" * 32], "saved": []}
+    assert result["confirmed"] == {
+        "state": "sent",
+        "warned": 0,
+        "pending": [],
+        "saved": ["e" * 32],
+        "done": ["e" * 32],
+    }
+    assert result["edited"] == {"state": "kept", "warned": 1}
+    assert result["back"] == {"state": "sent", "warned": 0}
+    assert result["readers"] == ["g:me"]
+    assert result["urls"] == ["/p/s1/receipts/" + "e" * 32]
+
+
+def test_answers_sent_on_another_device_read_as_sent_and_hash_like_the_server():
+    result = _chrome("server_answers_sent_on_another_device_read_as_sent")
+    assert result == {"state": "sent", "warned": 0, "hash": _sha("héllo ✓ 😀")}
+
+
+def test_a_receipt_answered_after_sign_out_changes_nothing_and_no_ref_is_kept():
+    result = _chrome("server_a_late_receipt_after_sign_out_is_ignored")
+    assert result["before"] == ["e" * 32]
+    assert result["keys"] == ["agnes.draft.signout.v1:g:me", "agnes.draft.v1:s1:2::g:other"]
+    assert result["saved"] == []
+    assert result["inFlight"] == 1
+    assert result["rowReads"] == 1
+
+
+def test_a_pending_answer_is_checked_for_ten_minutes_then_only_when_the_tab_gets_focus():
+    result = _chrome("server_a_pending_ref_is_polled_for_ten_minutes_then_only_on_focus")
+    assert (result["first"], result["polled"], result["lastPoll"], result["quiet"]) == (1, 2, 2, 2)
+    assert result["onFocus"] == 3
+    assert result["state"] == "unconfirmed"
+
+
+def test_a_receipt_does_not_clear_the_warning_of_a_later_edit_that_could_not_be_kept():
+    result = _chrome("server_a_receipt_leaves_a_later_oversized_edit_unsent")
+    assert result["before"] == {"state": "full", "warned": 1}
+    assert result["after"] == {"state": "full", "warned": 1}
+    assert result["kept"] == "one" and result["saved"] == ["e" * 32]
+
+
+def test_an_oversized_field_sent_with_the_form_reads_as_sent_once_its_hash_is_in_the_receipt():
+    assert _draft_helper("an_oversized_field_is_skipped_with_the_hash_of_its_value") == [
+        {"key": "f:i:notes", "h": _sha("x" * 40000)}
+    ]
+    result = _chrome("server_an_oversized_field_sent_with_the_form_is_confirmed_by_its_hash")
+    assert result["before"] == {"state": "full", "warned": 1}
+    assert result["after"] == {"state": "sent", "warned": 0}
+
+
+def test_receipt_checks_go_on_after_a_network_failure():
+    result = _chrome("server_a_network_failure_does_not_stop_receipt_checks")
+    assert result["failed"] == 1
+    assert result["after"] == {"state": "sent", "warned": 0}
+    assert result["saved"] == ["e" * 32]
+
+
+def test_a_ref_confirmed_in_another_tab_reads_what_was_sent_from_the_server():
+    result = _chrome("server_a_ref_confirmed_in_another_tab_refreshes_what_was_sent")
+    assert result == {"after": {"state": "sent", "warned": 0}, "pending": [], "refreshed": 1}
+
+
+@pytest.mark.parametrize(
+    ("scenario", "before"),
+    [
+        ("server_a_late_first_read_does_not_undo_a_confirmed_answer", {"state": "sent", "warned": 0}),
+        ("server_focus_reads_again_what_another_tab_sent", {"state": "kept", "warned": 1}),
+    ],
+    ids=["a_late_first_read_does_not_undo_a_confirmed_answer", "focus_reads_again_what_another_tab_sent"],
+)
+def test_the_tab_reads_what_was_sent_in_the_order_it_asked(scenario, before):
+    result = _chrome(scenario)
+    assert result["before"] == before
+    assert result["after"] == {"state": "sent", "warned": 0}
+
+
+def test_answers_all_sent_read_as_sent_while_another_window_is_still_open():
+    result = _chrome("server_answers_all_sent_read_as_sent_whatever_other_windows_are_open")
+    assert result["waiting"] == {"state": "unconfirmed", "warned": 1}
+    assert result["after"] == {"state": "sent", "warned": 0}
+    assert result["pending"] == ["e" * 32]
+    assert result["done"] == ["f" * 32]
+    assert result["saved"] == ["f" * 32]
+
+
+def test_an_answer_saved_from_a_window_left_open_is_confirmed_even_after_the_field_went_back():
+    result = _chrome("server_an_answer_saved_from_a_window_left_open_is_still_confirmed")
+    assert result["back"] == {"state": "sent", "warned": 0, "pending": ["f" * 32]}
+    assert result["after"] == {"state": "kept", "warned": 1}
+    assert result["pending"] == []
+    assert result["saved"] == ["e" * 32, "f" * 32]
+
+
+def test_tabs_whose_reads_straddle_a_save_both_read_as_sent_after_their_next_read():
+    result = _chrome("tabs_whose_reads_straddle_a_save_both_read_as_sent_after_their_next_read")
+    assert result["straddled"] == {"a": True, "b": False}
+    assert (result["reread"], result["stale"]) == (True, False)
+    assert result["after"] == {"a": False, "b": False}
+    assert result["stored"] == {"map": {"a": _sha("one")}}
+
+
+def test_sign_out_asks_only_for_stored_answers_that_were_not_sent():
+    result = _chrome("server_sign_out_asks_only_for_stored_answers_not_sent")
+    assert result["sentProceeds"] is True and result["quiet"] is True
+    assert result["askedAfterEdit"] is True
+    assert result["here"] == {"state": "kept", "warned": 1}
+
+
+def test_pending_answers_survive_a_reload_stay_bounded_and_stay_confirmed_in_every_tab():
+    result = _chrome("pending_refs_survive_a_reload_stay_bounded_and_a_confirmed_one_stays_confirmed_in_every_tab")
+    assert result["reloaded"] == result["kept"]
+    assert result["afterSettle"] == result["kept"][:-1]
+    assert result["stored"] == result["kept"][:-1]
+    assert result["again"] is False
+
+
+def test_tabs_order_edits_by_their_time_before_their_revision_like_the_server():
+    assert _chrome("tabs_order_edits_by_time_before_revision_like_the_server") == {"value": "one revision later"}

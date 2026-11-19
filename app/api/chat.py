@@ -1359,7 +1359,7 @@ def _checked_model_choice(model: str, *, agent_id: str | None, surface: str) -> 
             status_code=409,
             detail={
                 "kind": "model_choice_unavailable",
-                "hint": "A model can be chosen only for a web conversation with an agent, while model choice is on.",
+                "hint": "A model can be chosen only for a web conversation with an agent, from the models an admin listed.",
             },
         )
     if agent.get("model"):

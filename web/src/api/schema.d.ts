@@ -10652,7 +10652,7 @@ export interface paths {
         delete: operations["delete_watch_api_artifacts__artifact_id__watches__watch_id__delete"];
         options?: never;
         head?: never;
-        patch?: never;
+        patch: operations["update_watch_api_artifacts__artifact_id__watches__watch_id__patch"];
         trace?: never;
     };
     "/api/artifacts/{artifact_id}/webhooks": {
@@ -34018,6 +34018,7 @@ export interface components {
             verifier: string;
         };
         CreateUserRequest: {
+            confirm_outside_domain: boolean;
             email: string;
             name: string;
             send_invite: boolean;
@@ -39724,6 +39725,12 @@ export interface components {
             locked_at?: string | null;
             version?: number | null;
         };
+        MCPCatalogEndpointParam: {
+            help: string;
+            key: string;
+            label: string;
+            placeholder: string;
+        };
         MCPCatalogEntryResponse: {
             auth_type: string;
             category: string;
@@ -39733,6 +39740,7 @@ export interface components {
             description: string;
             docs_url: string;
             endpoint: string;
+            endpoint_params: components["schemas"]["MCPCatalogEndpointParam"][];
             has_icon: boolean;
             name: string;
             slug: string;
@@ -51023,6 +51031,9 @@ export interface components {
             agnes: boolean;
             slack: boolean;
             telegram: boolean;
+        };
+        WatchUpdate: {
+            events: ("version" | "comment" | "read" | "expiry")[];
         };
         WebJourneySampleIn: {
             duration_ms: number;
@@ -88205,6 +88216,54 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_watch_api_artifacts__artifact_id__watches__watch_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                watch_id: string;
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WatchUpdate"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactWatch"];
+                };
             };
             401: {
                 headers: {

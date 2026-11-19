@@ -246,6 +246,93 @@ def _remember_scenario(message: str) -> list[dict] | None:
 
 
 SCENARIOS: dict[str, list[dict]] = {
+    "findfiles": [
+        _text("I'll look through your documents. "),
+        _tool_call(
+            "call_docs",
+            "mcp__agnes__collections_search",
+            {"query": "technology due diligence statement of work"},
+        ),
+        _tool_output(
+            "call_docs",
+            _mcp_envelope(
+                {
+                    "results": [
+                        {
+                            "file_id": "f1",
+                            "filename": "Acme_Technology_Diligence_SOW_v6_signed.docx",
+                            "source_url": "https://example.com/files/acme-sow-v6",
+                            "text": "The scope covers technology due diligence of the target's IT organization, infrastructure and security posture.",
+                            "confidence": "high",
+                            "matched_on": "body",
+                        },
+                        {
+                            "file_id": "f1",
+                            "filename": "Acme_Technology_Diligence_SOW_v6_signed.docx",
+                            "source_url": "https://example.com/files/acme-sow-v6",
+                            "text": "Fees are fixed for the two-week engagement.",
+                            "confidence": "high",
+                            "matched_on": "body",
+                        },
+                        {
+                            "file_id": "f2",
+                            "filename": "Northwind_ITDD_Proposal_v3.docx",
+                            "source_url": "https://example.com/files/northwind-itdd-v3",
+                            "text": "A two-week IT due diligence with management interviews and a red-flag report.",
+                            "confidence": "high",
+                            "matched_on": "body",
+                        },
+                        {
+                            "file_id": "f3",
+                            "filename": "Globex_SOW_Sell-side_Tech_Assessment.pdf",
+                            "source_url": "https://example.com/files/globex-sow",
+                            "text": "Sell-side technology assessment, 65-slide deliverable in seven sections.",
+                            "confidence": "high",
+                            "matched_on": "body",
+                        },
+                        {
+                            "file_id": "f4",
+                            "filename": "Initech_Diligence_Kickoff.pptx",
+                            "source_url": "https://example.com/files/initech-kickoff",
+                            "text": "Diligence workplan, week 1 interviews, data room requests.",
+                            "confidence": "high",
+                            "matched_on": "body",
+                        },
+                        {
+                            "file_id": "f5",
+                            "filename": "Umbrella_ITDD_SOW_v2.docx",
+                            "source_url": "https://example.com/files/umbrella-sow-v2",
+                            "text": "Fees for the IT due diligence are fixed at the rate card below.",
+                            "confidence": "high",
+                            "matched_on": "body",
+                        },
+                        {
+                            "file_id": "f6",
+                            "filename": "Hooli_Tech_DD_SOW.docx",
+                            "source_url": "https://example.com/files/hooli-sow",
+                            "text": "Technology due diligence for a carve-out.",
+                            "confidence": "high",
+                            "matched_on": "body",
+                        },
+                        {
+                            "file_id": "f7",
+                            "filename": "Stark_DD_rates_2025.xlsx",
+                            "source_url": None,
+                            "text": "Diligence rate card by role.",
+                            "confidence": "low",
+                            "matched_on": "filename",
+                        },
+                    ],
+                    "retrieval": "hybrid",
+                }
+            ),
+        ),
+        _text(
+            "\n\nI found **6 statements of work and proposals** for technology due diligence. "
+            "The newest signed one is Acme v6."
+        ),
+        {"type": "finish"},
+    ],
     # The turn shape from #1504: text, a tool, more text, another tool, a
     # closing paragraph. Anything that renders this out of order is broken.
     "interleav": [
@@ -460,6 +547,43 @@ SCENARIOS: dict[str, list[dict]] = {
         ),
         _text("assumption: refunds not subtracted\n"),
         _text("```"),
+        {"type": "finish"},
+    ],
+    "canthelp": [
+        _text("I can't see payroll data, so I can't tell you what each person earns.\n\n"),
+        _text("```next_actions\n"),
+        _text("- Show headcount by team instead\n"),
+        _text("- Ask an admin to connect payroll\n"),
+        _text("```\n\n"),
+        _text("```sources\n"),
+        _text("cant_help: payroll isn't connected, so salaries aren't something I can look up\n"),
+        _text("```"),
+        {"type": "finish"},
+    ],
+    "querytext": [
+        _text("Pulling revenue by region.\n\n"),
+        _tool_call(
+            "call_querytext",
+            "Bash",
+            {"command": 'agnes query "SELECT region, revenue FROM orders GROUP BY 1"'},
+        ),
+        _tool_output(
+            "call_querytext",
+            "\n".join(
+                [
+                    "┌─────────┬─────────┐",
+                    "│ region  │ revenue │",
+                    "│ varchar │ int64   │",
+                    "├─────────┼─────────┤",
+                    "│ CZ      │ 1204500 │",
+                    "│ DE      │ 998200  │",
+                    "│ US      │ 542100  │",
+                    "│ FR      │ 301700  │",
+                    "└─────────┴─────────┘",
+                ]
+            ),
+        ),
+        _text("\n\nCZ leads with 1.2M, ahead of DE."),
         {"type": "finish"},
     ],
     # `agnes query` DEFAULTS to `--format table`, a rich box-drawing table, and
@@ -753,6 +877,13 @@ SCENARIOS: dict[str, list[dict]] = {
         _text("## Conclusion\n\nAugust was the weakest month; September is recovering.\n"),
         {"type": "finish"},
     ],
+    "charts": [
+        _text("Revenue grew in every region:\n\n```flint\n{\"data\": {\"values\": [{\"month\": \"Jun\", \"region\": \"CZ\", \"revenue\": 80}, {\"month\": \"Jun\", \"region\": \"DE\", \"revenue\": 60}, {\"month\": \"Jun\", \"region\": \"US\", \"revenue\": 40}, {\"month\": \"Jul\", \"region\": \"CZ\", \"revenue\": 95}, {\"month\": \"Jul\", \"region\": \"DE\", \"revenue\": 70}, {\"month\": \"Jul\", \"region\": \"US\", \"revenue\": 38}, {\"month\": \"Aug\", \"region\": \"CZ\", \"revenue\": 88}, {\"month\": \"Aug\", \"region\": \"DE\", \"revenue\": 74}, {\"month\": \"Aug\", \"region\": \"US\", \"revenue\": 45}, {\"month\": \"Sep\", \"region\": \"CZ\", \"revenue\": 110}, {\"month\": \"Sep\", \"region\": \"DE\", \"revenue\": 81}, {\"month\": \"Sep\", \"region\": \"US\", \"revenue\": 52}]}, \"semantic_types\": {\"month\": \"Month\", \"region\": \"Category\", \"revenue\": \"Amount\"}, \"chart_spec\": {\"chartType\": \"Line Chart\", \"title\": \"Revenue by region\", \"encodings\": {\"x\": {\"field\": \"month\"}, \"y\": {\"field\": \"revenue\"}, \"color\": {\"field\": \"region\"}}}}\n```\n\n"),
+        _text("Renewals are a steady third of deals:\n\n```flint\n{\"data\": {\"values\": [{\"quarter\": \"Q1\", \"segment\": \"New\", \"deals\": 12}, {\"quarter\": \"Q1\", \"segment\": \"Renewal\", \"deals\": 7}, {\"quarter\": \"Q2\", \"segment\": \"New\", \"deals\": 15}, {\"quarter\": \"Q2\", \"segment\": \"Renewal\", \"deals\": 9}, {\"quarter\": \"Q3\", \"segment\": \"New\", \"deals\": 18}, {\"quarter\": \"Q3\", \"segment\": \"Renewal\", \"deals\": 11}]}, \"semantic_types\": {\"deals\": \"Count\"}, \"chart_spec\": {\"chartType\": \"Stacked Bar Chart\", \"title\": \"Deals won by quarter\", \"encodings\": {\"x\": {\"field\": \"quarter\"}, \"y\": {\"field\": \"deals\"}, \"color\": {\"field\": \"segment\"}}}}\n```\n\n"),
+        _text("Most data sits in Snowflake:\n\n```flint\n{\"data\": {\"values\": [{\"engine\": \"Snowflake\", \"share\": 62}, {\"engine\": \"BigQuery\", \"share\": 25}, {\"engine\": \"Postgres\", \"share\": 13}]}, \"semantic_types\": {\"share\": \"Percentage\"}, \"chart_spec\": {\"chartType\": \"Pie Chart\", \"title\": \"Storage by engine\", \"encodings\": {\"size\": {\"field\": \"share\"}, \"color\": {\"field\": \"engine\"}}}}\n```\n\n"),
+        _text("CZ leads and is still growing."),
+        {"type": "finish"},
+    ],
     "flintchart": [
         _text("Revenue per month held up until August:\n\n```flint\n"),
         _text('{"data": {"values": [{"month": "Jul", "revenue": 120}, {"month": "Aug", "revenue": 90}, '),
@@ -993,13 +1124,19 @@ SCENARIOS: dict[str, list[dict]] = {
         {"type": "finish"},
     ],
     "default": [
-        _text("You said something I have no script for, so here is the default turn. "),
+        _text("I don't have a scripted answer for that, so here is the default turn. "),
         _tool_call("call_d", "server_info", {}),
         _tool_output("call_d", _mcp_envelope({"authenticated": True, "health": {"status": "ok"}})),
+        _text("\n\nPick a scripted answer to see how it looks:\n\n"),
         _text(
-            "\n\nTry `interleaved`, `wall`, `table`, `fail`, `approval`, `askuser`, `error`, `markdown`, "
-            "`tabular`, `onenumber`, `nextactions`, `builder`, `propose`, `preview`, `deliverable`, `longanswer`, `manysteps`, "
-            "`remember`, `remember-replace`, `remember-observed`, `criticalcard`, `slackcard`, `describedbash`, `agnesdelete`, `connectedjob` or `pong`."
+            "```next_actions\n"
+            "- charts: show me revenue charts\n"
+            "- querytext: revenue by region\n"
+            "- findfiles: prior SOWs for technology diligence\n"
+            "- approval: clean up the scratch folder\n"
+            "- notconnected: what are my open Linear issues?\n"
+            "- askuser: build me a churn report\n"
+            "```\n"
         ),
         {"type": "finish"},
     ],

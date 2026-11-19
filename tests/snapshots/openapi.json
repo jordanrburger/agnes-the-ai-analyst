@@ -48285,6 +48285,7 @@
         "type": "object"
       },
       "CreateTelemetryTokenRequest": {
+        "additionalProperties": false,
         "properties": {
           "device": {
             "maxLength": 60,
@@ -48626,6 +48627,11 @@
       },
       "CreateUserRequest": {
         "properties": {
+          "confirm_outside_domain": {
+            "default": false,
+            "title": "Confirm Outside Domain",
+            "type": "boolean"
+          },
           "email": {
             "maxLength": 320,
             "minLength": 1,
@@ -86757,6 +86763,34 @@
         "title": "LookLock",
         "type": "object"
       },
+      "MCPCatalogEndpointParam": {
+        "properties": {
+          "help": {
+            "title": "Help",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "placeholder": {
+            "title": "Placeholder",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "placeholder",
+          "help"
+        ],
+        "title": "MCPCatalogEndpointParam",
+        "type": "object"
+      },
       "MCPCatalogEntryResponse": {
         "description": "One catalog entry (``src/mcp_catalog_data.json``) merged with live\nconnection state \u2014 the shape ``GET /mcp-catalog`` returns per entry.",
         "properties": {
@@ -86805,6 +86839,14 @@
           "endpoint": {
             "title": "Endpoint",
             "type": "string"
+          },
+          "endpoint_params": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/MCPCatalogEndpointParam"
+            },
+            "title": "Endpoint Params",
+            "type": "array"
           },
           "has_icon": {
             "title": "Has Icon",
@@ -162741,6 +162783,30 @@
         "title": "WatchSurfaces",
         "type": "object"
       },
+      "WatchUpdate": {
+        "properties": {
+          "events": {
+            "description": "Change kinds to deliver from now on \u2014 version, comment, read, expiry. Kinds the watch already has stay allowed; adding read or expiry needs you to manage the artifact (owner or Editor).",
+            "items": {
+              "enum": [
+                "version",
+                "comment",
+                "read",
+                "expiry"
+              ],
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Events",
+            "type": "array"
+          }
+        },
+        "required": [
+          "events"
+        ],
+        "title": "WatchUpdate",
+        "type": "object"
+      },
       "WebJourneySampleIn": {
         "additionalProperties": false,
         "properties": {
@@ -171122,7 +171188,7 @@
     },
     "/api/admin/ai/chat-gateway/key": {
       "delete": {
-        "description": "Remove the chat gateway's key. Chat on the gateway fails until a key is set again; it never falls back to\nanother key. Only while the chat_llm_gateway switch is on.",
+        "description": "Remove the chat gateway's key. Chat on the gateway fails until a key is set again; it never falls back to\nanother key.",
         "operationId": "remove_chat_gateway_key_api_admin_ai_chat_gateway_key_delete",
         "parameters": [
           {
@@ -171169,7 +171235,7 @@
         ]
       },
       "get": {
-        "description": "Whether chat's LLM gateway (`chat.llm.provider: gateway`) has its key saved, and whether the configuration\nuses the gateway. Only while the chat_llm_gateway switch is on.",
+        "description": "Whether chat's LLM gateway (`chat.llm.provider: gateway`) has its key saved, and whether the configuration\nuses the gateway.",
         "operationId": "chat_gateway_key_status_api_admin_ai_chat_gateway_key_get",
         "parameters": [
           {
@@ -171223,7 +171289,7 @@
         ]
       },
       "put": {
-        "description": "Store the key chat sends to its LLM gateway. Chat uses it on its next call, and no other AI provider ever\ndoes. Only while the chat_llm_gateway switch is on.",
+        "description": "Store the key chat sends to its LLM gateway. Chat uses it on its next call, and no other AI provider ever\ndoes.",
         "operationId": "set_chat_gateway_key_api_admin_ai_chat_gateway_key_put",
         "parameters": [
           {
@@ -227636,6 +227702,88 @@
         "tags": [
           "artifacts"
         ]
+      },
+      "patch": {
+        "description": "Change which kinds of change one of your watches delivers. The watch\nkeeps its id and anything already queued for its channel's next digest.\nKinds the watch already has stay allowed; a kind it gains passes the same\ncheck as a new watch (read and expiry only while you can manage the\nartifact).",
+        "operationId": "update_watch_api_artifacts__artifact_id__watches__watch_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "watch_id",
+            "required": true,
+            "schema": {
+              "title": "Watch Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WatchUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactWatch"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Watch",
+        "tags": [
+          "artifacts"
+        ]
       }
     },
     "/api/artifacts/{artifact_id}/webhooks": {
@@ -246486,7 +246634,7 @@
     },
     "/api/issues/{issue_id}/comments": {
       "post": {
-        "description": "Add a public comment \u2014 the reporter or a participant follows up, or an admin or responder replies.\n\n``author_kind`` is derived here and never taken from the caller: ``reporter`` when the author filed the\nreport, ``admin`` for an admin or a responder of the report, ``participant`` for someone who takes part\nin it. All three reach the support tracker; ``support`` is written only by the inbound push.\n\n``409 replies_closed`` once the support tracker has closed the report:\nneither the reporter nor an admin can reply on it any more.",
+        "description": "Add a public comment \u2014 the reporter or a participant follows up, or an admin or responder replies.\n\n``author_kind`` is derived here and never taken from the caller: ``reporter`` when the author filed the\nreport, ``admin`` for an admin or a responder of the report, ``participant`` for someone who takes part\nin it. All three reach the support tracker; ``support`` is written only by the inbound push.\n\n``409 replies_closed`` when the support tracker closed replies without naming a ticket.\nA reply on a closed ticket is stored and moves the report to a follow-up ticket.",
         "operationId": "add_comment_api_issues__issue_id__comments_post",
         "parameters": [
           {
@@ -246561,7 +246709,7 @@
     },
     "/api/issues/{issue_id}/comments/{comment_id}/uploads": {
       "post": {
-        "description": "Attach one file to a comment that already exists.\n\n**A raw-body POST with an explicit content type, NOT a\n``multipart/form-data`` form post, and that is what stands in for a CSRF\ntoken.** A cross-origin HTML form can only produce a *simple* request:\nits ``Content-Type`` is one of ``application/x-www-form-urlencoded``,\n``multipart/form-data`` or ``text/plain``, and it cannot send a raw\nbinary body at all. Requiring ``application/octet-stream`` therefore puts\nthis request outside what a form can forge \u2014 the browser preflights it,\nand a cross-origin preflight this app does not answer never reaches the\nhandler. It is the same reason ``put_screenshot`` needs no token, written\ndown here because it is the whole justification and none of it is visible\nin the code.\n\nThe content type is FIXED rather than \"the file's own type\" for one\nconcrete reason: ``text/plain`` IS form-encodable, so accepting the\nbrowser's declared type would hand a plain-text log upload the exact\nshape the paragraph above rules out. The file's real type travels as the\n``media_type`` query parameter, where it is data rather than a transport\ninstruction, and the filename travels the same way.\n\n**RBAC: whoever may comment on a report may attach to that comment** \u2014\n``_owned_or_admin``, the same gate ``add_comment`` applies, and NOT\n``put_screenshot``'s owner-only rule. That rule does not generalise: a\nscreenshot of the page the reporter saw is a claim about their session\nand an admin cannot make it on their behalf, while a file chosen from a\npicker carries no such claim. The admin comment gate widened on\n2026-09-22 (``_deliver_comment`` now refuses only ``support``), so an\nadmin's words already travel under their own name; a file is not a\ndifferent question from the words it accompanies.\n\n**The comment must be one the CALLER wrote**, which is narrower than the\ngate and follows from the same sentence: a comment's ``author_kind`` is\nwhat says whose its files are, so putting a file on somebody else's\ncomment would attribute it to them. Nothing legitimate does it \u2014 a client\nuploads onto the comment it has just been handed a 201 for \u2014 and the\nanswer is 404 rather than 403, like every other ownership refusal here.\n\n``409 replies_closed`` once the support tracker has closed the report,\nthe same refusal ``add_comment`` gives.",
+        "description": "Attach one file to a comment that already exists.\n\n**A raw-body POST with an explicit content type, NOT a\n``multipart/form-data`` form post, and that is what stands in for a CSRF\ntoken.** A cross-origin HTML form can only produce a *simple* request:\nits ``Content-Type`` is one of ``application/x-www-form-urlencoded``,\n``multipart/form-data`` or ``text/plain``, and it cannot send a raw\nbinary body at all. Requiring ``application/octet-stream`` therefore puts\nthis request outside what a form can forge \u2014 the browser preflights it,\nand a cross-origin preflight this app does not answer never reaches the\nhandler. It is the same reason ``put_screenshot`` needs no token, written\ndown here because it is the whole justification and none of it is visible\nin the code.\n\nThe content type is FIXED rather than \"the file's own type\" for one\nconcrete reason: ``text/plain`` IS form-encodable, so accepting the\nbrowser's declared type would hand a plain-text log upload the exact\nshape the paragraph above rules out. The file's real type travels as the\n``media_type`` query parameter, where it is data rather than a transport\ninstruction, and the filename travels the same way.\n\n**RBAC: whoever may comment on a report may attach to that comment** \u2014\n``_owned_or_admin``, the same gate ``add_comment`` applies, and NOT\n``put_screenshot``'s owner-only rule. That rule does not generalise: a\nscreenshot of the page the reporter saw is a claim about their session\nand an admin cannot make it on their behalf, while a file chosen from a\npicker carries no such claim. The admin comment gate widened on\n2026-09-22 (``_deliver_comment`` now refuses only ``support``), so an\nadmin's words already travel under their own name; a file is not a\ndifferent question from the words it accompanies.\n\n**The comment must be one the CALLER wrote**, which is narrower than the\ngate and follows from the same sentence: a comment's ``author_kind`` is\nwhat says whose its files are, so putting a file on somebody else's\ncomment would attribute it to them. Nothing legitimate does it \u2014 a client\nuploads onto the comment it has just been handed a 201 for \u2014 and the\nanswer is 404 rather than 403, like every other ownership refusal here.\n\n``409 replies_closed`` when the support tracker closed replies without naming a ticket,\nthe same refusal ``add_comment`` gives.",
         "operationId": "post_comment_upload_api_issues__issue_id__comments__comment_id__uploads_post",
         "parameters": [
           {
@@ -246658,7 +246806,7 @@
     },
     "/api/issues/{issue_id}/duplicate": {
       "post": {
-        "description": "Mark a report a duplicate of another, the original, with a reason, on the record.\n\nA member of the responder group that has the report, or an admin, who can also see the original. `version` is\nthe `triage.version` the caller read (`409 changed_meanwhile` when it moved since). In one transaction the\nduplicate is resolved here (its reporter reads \"Tracked in #N\", and replies on it answer `409 marked_duplicate`),\nand its reporter and participants join the original as participants up to its 20: whoever would pass the limit\n(`limit`) or cannot see the original (`no_access`) is left out, listed in `left_out` and in the original's\nparticipant history. A duplicate the support tracker holds on a ticket is withdrawn from it (`withdrawn_key`):\nthe ticket is closed as withdrawn with a reason naming the original, and the report moves to the coordinators.\nThe mark and its reason are in both reports' responder history. Refusals: `400 missing_reason`,\n`403 cannot_add_participants` (the caller may not add people to the original: only its reporter, its\nresponders and admins can), `404 issue_not_found` (either report), `409 same_report`,\n`409 original_is_duplicate` (mark it a duplicate of that report's original instead), `409 has_duplicates` (other\nreports are tracked in it: mark the original a duplicate of it instead), `409 original_resolved`,\n`409 withdraw_not_available` (the support tracker holds it on a ticket and withdraw is off, or the report is not\nwith the support tracker), `409 relink_pending`, `409 not_triaged`, `409 report_resolved`. Needs responder queues, participants and\nduplicates on (`404 not_found`).",
+        "description": "Mark a report a duplicate of another, the original, with a reason, on the record.\n\nA member of the responder group that has the report, or an admin, who can also see the original. `version` is\nthe `triage.version` the caller read (`409 changed_meanwhile` when it moved since). In one transaction the\nduplicate is resolved here (its reporter reads \"Tracked in #N\", and replies on it answer `409 marked_duplicate`),\nand its reporter and participants join the original as participants up to its 20: whoever would pass the limit\n(`limit`) or cannot see the original (`no_access`) is left out, listed in `left_out` and in the original's\nparticipant history. A duplicate the support tracker holds on a ticket is withdrawn from it (`withdrawn_key`):\nthe ticket is closed as withdrawn with a reason naming the original, and the report moves to the coordinators.\nThe mark and its reason are in both reports' responder history. Refusals: `400 missing_reason`,\n`403 cannot_add_participants` (the caller may not add people to the original: only its reporter, its\nresponders and admins can), `404 issue_not_found` (either report), `409 same_report`,\n`409 original_is_duplicate` (mark it a duplicate of that report's original instead), `409 has_duplicates` (other\nreports are tracked in it: mark the original a duplicate of it instead), `409 original_resolved`,\n`409 withdraw_not_available` (it is linked to a ticket but not with the support tracker), `409 relink_pending`,\n`409 not_triaged`, `409 report_resolved`. Needs responder queues, participants and duplicates on\n(`404 not_found`).",
         "operationId": "mark_duplicate_api_issues__issue_id__duplicate_post",
         "parameters": [
           {
@@ -247026,7 +247174,7 @@
     },
     "/api/issues/{issue_id}/reassign": {
       "post": {
-        "description": "Move a report to another responder of the rubric, with a reason, on the record.\n\nA member of the responder group that has the report, or an admin. `version` is the `triage.version` the caller\nread: a report reassigned, declined or triaged since then answers `409 changed_meanwhile`, so two people acting at\nonce cannot both win. Moving it to the support tracker sends it there through the usual send path. Moving a report\nthe support tracker holds on a ticket to a group or the coordinators withdraws it: the ticket's key is released\nhere at once (nothing more is sent to it or taken from it), the tracker is told to close the ticket as withdrawn,\nand the report's link is cleared when it answers. With withdraw off, such a move answers\n`409 withdraw_not_available`. Moving a report support declined, or one withdrawn here, to the support tracker\nis a relink when relink is on: the key's release is lifted at once, the tracker is asked to take the report\nagain (it reopens its ticket or opens a follow-up), and the report is linked to the key it answers;\n`relinked_key` names the released key. A withdraw still unanswered refuses it with `409 withdraw_pending`, and\na report being sent to support again cannot move until the tracker answers (`409 relink_pending`). Other\nrefusals: `400 missing_reason`, `400 unknown_responder`,\n`409 restricted_report` (a report this instance withholds from outside services cannot go to the support\ntracker), `409 tracker_unavailable` (no tracker configured, or a report filed before the cutover),\n`409 declined_by_support` (support declined it) and `409 withdrawn_from_support` (it was withdrawn from support),\nboth with relink off, `409 responder_cannot_see` (a report filed from a page that needs a right, moved to a team\nwhere nobody holds it),\n`409 not_triaged`, `409 report_resolved`, `409 same_responder`. Needs responder queues on (`404 not_found`).",
+        "description": "Move a report to another responder of the rubric, with a reason, on the record.\n\nA member of the responder group that has the report, or an admin. `version` is the `triage.version` the caller\nread: a report reassigned, declined or triaged since then answers `409 changed_meanwhile`, so two people acting at\nonce cannot both win. Moving it to the support tracker sends it there through the usual send path. Moving a report\nthe support tracker holds on a ticket to a group or the coordinators withdraws it: the ticket's key is released\nhere at once (nothing more is sent to it or taken from it), the tracker is told to close the ticket as withdrawn,\nand the report's link is cleared when it answers. A report linked to a ticket that is not with the support\ntracker answers `409 withdraw_not_available`. Moving a report support declined, or one withdrawn here, to the\nsupport tracker is a relink: the key's release is lifted at once, the tracker is asked to take the report\nagain (it reopens its ticket or opens a follow-up), and the report is linked to the key it answers;\n`relinked_key` names the released key. A withdraw still unanswered refuses it with `409 withdraw_pending`, and\na report being sent to support again cannot move until the tracker answers (`409 relink_pending`). Other\nrefusals: `400 missing_reason`, `400 unknown_responder`,\n`409 restricted_report` (a report this instance withholds from outside services cannot go to the support\ntracker), `409 tracker_unavailable` (no tracker configured, or a report filed before the cutover),\n`409 declined_by_support` (support declined it) and `409 withdrawn_from_support` (it was withdrawn from support),\nboth when the report is still with the support tracker, `409 responder_cannot_see` (a report filed from a page\nthat needs a right, moved to a team where nobody holds it),\n`409 not_triaged`, `409 report_resolved`, `409 same_responder`. Needs responder queues on (`404 not_found`).",
         "operationId": "reassign_issue_api_issues__issue_id__reassign_post",
         "parameters": [
           {
@@ -309495,7 +309643,7 @@
     },
     "/auth/llm/provision": {
       "post": {
-        "description": "Point chat and the main AI provider at a Vertex project, authenticated\nby the instance's `X-Bootstrap-Token`. Creates no account and no session.\nWrites only `chat.llm` and `ai` provider, Vertex project and region,\n`chat.enabled = true` when `chat_enabled` is sent and the overlay holds no\nadmin's `chat.enabled: false`, `chat.llm.model`, `ai.model` and\n`chat.vertex_background_model` only while unset, and,\nwhen `request_labels` is sent, `ai.vertex.request_labels` and\n`features.vertex_request_labels`, and, when `instance_slug` is sent,\n`instance.slug` and `features.vertex_request_labels`, through the\nserver-config save path. An\nidentical repeat changes nothing; only the keys whose effective value\ndiffers are saved.",
+        "description": "Point chat and the main AI provider at a Vertex project, authenticated\nby the instance's `X-Bootstrap-Token`. Creates no account and no session.\nWrites only `chat.llm` and `ai` provider, Vertex project and region,\n`chat.enabled = true` when `chat_enabled` is sent and the overlay holds no\nadmin's `chat.enabled: false`, `chat.llm.model`, `ai.model` and\n`chat.vertex_background_model` only while unset, and,\nwhen `request_labels` is sent, `ai.vertex.request_labels`, and, when\n`instance_slug` is sent, `instance.slug`, through the\nserver-config save path. An\nidentical repeat changes nothing; only the keys whose effective value\ndiffers are saved.",
         "operationId": "llm_provision_auth_llm_provision_post",
         "requestBody": {
           "content": {

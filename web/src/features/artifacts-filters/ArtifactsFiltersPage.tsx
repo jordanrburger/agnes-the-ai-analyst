@@ -12,7 +12,15 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import { ArrowUpRight, Bell, ChevronDown, EyeIcon, Trash2Icon } from '@keboola/design/icons'
+import {
+  ArrowUpRight,
+  Bell,
+  ChevronDown,
+  BellIcon,
+  Sparkles,
+  Trash2Icon,
+} from '@keboola/design/icons'
+import { askAgnes } from '../../patterns/askHandoff'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import { apiErrorCode, validationMessage } from '../../api/errorMessages'
@@ -379,6 +387,7 @@ export function ArtifactsFiltersPage({
   const selectedTags = tagsOf(search)
   const [baseDisplay, setBaseDisplay] = useDisplay(place)
   const [layout, setLayout] = useLayout()
+  const shownLayout = narrow ? 'list' : layout
   const savedViews = useSavedViews(me)
   const activeView = search.v ? savedViews.views.find((v) => v.id === search.v) : undefined
   const unknownView = Boolean(search.v) && !activeView
@@ -1028,12 +1037,15 @@ export function ArtifactsFiltersPage({
     onSuccess: (_d, row) => {
       setNeedsChannel(false)
       if (row.i_watch)
-        toast.success('Stopped watching', {
+        toast.success('Stopped following', {
           id: `unwatch-${row.id}`,
-          action: { label: 'Watch again', onClick: () => watch.mutate({ ...row, i_watch: false }) },
+          action: {
+            label: 'Follow again',
+            onClick: () => watch.mutate({ ...row, i_watch: false }),
+          },
         })
       else
-        toast.success('Watching', {
+        toast.success('Following', {
           id: `watch-${row.id}`,
           description: (
             <span>
@@ -1188,7 +1200,7 @@ export function ArtifactsFiltersPage({
       const what = {
         final: 'Marked as final',
         draft: 'Reopened as draft',
-        watch: 'Watching',
+        watch: 'Following',
         tag: `Labelled “${tag ?? ''}”`,
         trash: 'Moved to trash',
         restore: pluralWord(done.length, 'Restored as a draft', 'Restored as drafts'),
@@ -1287,7 +1299,12 @@ export function ArtifactsFiltersPage({
     searchMode: searchMode !== null,
     pageLinks: searchMode !== null && instanceSettings?.space_reader_enabled === true,
     show: (property) =>
-      shows(display, property, lookNext ? layout : 'list', instanceSettings?.web_editor === true),
+      shows(
+        display,
+        property,
+        lookNext ? shownLayout : 'list',
+        instanceSettings?.web_editor === true,
+      ),
     checked,
     onCheck: (row, on) =>
       setChecked((prev) => {
@@ -1358,9 +1375,9 @@ export function ArtifactsFiltersPage({
       }
     if (place === 'watching')
       return {
-        title: 'You’re not watching anything yet',
-        icon: <EyeIcon aria-hidden />,
-        message: 'Select the eye on an artifact to hear about its new versions and comments.',
+        title: 'You’re not following anything yet',
+        icon: <BellIcon aria-hidden />,
+        message: 'Select the bell on an artifact to hear about its new versions and comments.',
         action: seeAll,
       }
     if (place === 'shared')
@@ -1505,6 +1522,42 @@ export function ArtifactsFiltersPage({
       </div>
     ) : undefined
 
+  const searchElsewhere = () => {
+    const term = search.q?.trim()
+    if (!term) return undefined
+    const widest: Place = isAdmin ? 'instance' : 'all'
+    const scoped =
+      Boolean(search.space || activeView) ||
+      (place !== widest && place !== 'trash' && place !== 'systems' && place !== 'recent')
+    if (!scoped && !canChat) return undefined
+    return (
+      <>
+        {scoped && (
+          <Button
+            type="button"
+            variant="secondary"
+            size="small"
+            onClick={() =>
+              leaveDraft(() => {
+                setEditor(null)
+                leaveView()
+                onSearch({ ...placeSearch(widest), q: term })
+              })
+            }
+          >
+            {widest === 'instance' ? 'Search all on instance' : 'Search all artifacts'}
+          </Button>
+        )}
+        {canChat && (
+          <Button type="button" variant="invisible" size="small" onClick={() => askAgnes(term)}>
+            <Sparkles aria-hidden size={14} />
+            Ask Agnes
+          </Button>
+        )}
+      </>
+    )
+  }
+
   const body = () => {
     const ready = failed ? 'failed' : loading ? 'loading' : 'ready'
     if (ready === 'ready' && total === 0 && showExamples && !truncated)
@@ -1558,6 +1611,7 @@ export function ArtifactsFiltersPage({
                   : undefined
               }
               onClear={() => onSearch(clearFilters(search))}
+              more={searchElsewhere()}
             />
             {loadMore}
           </div>
@@ -1595,15 +1649,15 @@ export function ArtifactsFiltersPage({
         rowKey={(r) => r.id}
         state={ready}
         messages={messages}
-        view={narrow || layout === 'grid' ? 'cards' : 'table'}
-        cardsClassName={lookNext && layout === 'grid' ? 'artifact-cards' : undefined}
+        view={narrow || shownLayout === 'grid' ? 'cards' : 'table'}
+        cardsClassName={lookNext && shownLayout === 'grid' ? 'artifact-cards' : undefined}
         tableExtraClassName={lookNext ? 'data-table--fixed' : undefined}
         card={(row) => (
           <ArtifactCard
             row={row}
             ctx={ctx}
             preview={
-              layout !== 'grid' ? undefined : row.app ? (
+              shownLayout !== 'grid' ? undefined : row.app ? (
                 <AppPreview row={row} />
               ) : (
                 <ArtifactPreview
@@ -1755,8 +1809,8 @@ export function ArtifactsFiltersPage({
   const displayMenu = (compact: boolean) => (
     <ArtifactDisplayMenu
       prefs={display}
-      layout={layout}
-      onLayout={setLayout}
+      layout={shownLayout}
+      onLayout={narrow ? undefined : setLayout}
       search={search}
       compact={compact}
       kinds={appsMerged}
@@ -1782,8 +1836,8 @@ export function ArtifactsFiltersPage({
     <SearchBox
       key="artifacts"
       q={search.q}
-      label="Search artifacts"
-      placeholder={narrow ? 'Search' : 'Ask or search'}
+      label="Find artifacts"
+      placeholder="Find artifacts"
       inputRef={searchRef}
       onCommit={editor ? commitQuery : commitSearch}
     />
@@ -1801,7 +1855,7 @@ export function ArtifactsFiltersPage({
   ) : null
   const headerMenu: OverflowMenuItem[] = [
     ...(headerSearch
-      ? [{ label: 'My watches', onSelect: () => router?.history.push(WATCHES_PATH) }]
+      ? [{ label: 'What you follow', onSelect: () => router?.history.push(WATCHES_PATH) }]
       : []),
     ...(['systems', 'trash'] as const).map((target) => ({
       label: PLACE_TITLES[target],
@@ -1950,7 +2004,7 @@ export function ArtifactsFiltersPage({
                   disabledReason={bulkReason('watch')}
                   onClick={() => runBulk('watch')}
                 >
-                  Watch
+                  Follow
                 </Button>
                 {canAddToSpace && (
                   <Button
@@ -2080,7 +2134,7 @@ export function ArtifactsFiltersPage({
                 disabledReason={bulkReason('watch')}
                 onClick={() => runBulk('watch')}
               >
-                Watch
+                Follow
               </Button>
               {anyEditable && (
                 <Button
@@ -2129,9 +2183,9 @@ export function ArtifactsFiltersPage({
 
   const watchesButton = (
     <Button asChild variant="secondary">
-      <AppLink href={WATCHES_PATH} title="Opens your watches and notification channels">
+      <AppLink href={WATCHES_PATH} title="Opens what you follow and where notifications go">
         <Bell aria-hidden size={16} />
-        {narrow && !lookNext ? 'Watches' : 'My watches'}
+        What you follow
         <ArrowUpRight aria-hidden size={14} />
       </AppLink>
     </Button>
@@ -2344,9 +2398,7 @@ export function ArtifactsFiltersPage({
                   style={docked ? { flexWrap: 'wrap' } : undefined}
                 >
                   {viewTabs}
-                  {editor ? (
-                    <span className="fbar__grow" aria-hidden />
-                  ) : isLibrary ? (
+                  {isLibrary ? (
                     <>
                       <span className="fbar__grow" aria-hidden />
                       <FacetFilter
@@ -2476,8 +2528,18 @@ export function ArtifactsFiltersPage({
                   note={viewNote}
                   emptyHint="No filters yet. Use Filter to add some."
                   actions={viewActions}
-                  filter={filterButton('add')}
-                  tools={displayMenu(true)}
+                  filter={
+                    lookNext ? (
+                      appliedCount(selection) > 0 ? null : (
+                        <span className="tw:text-sm" style={{ color: T.textMuted }}>
+                          No filters yet. Use Filter to add some.
+                        </span>
+                      )
+                    ) : (
+                      filterButton('add')
+                    )
+                  }
+                  tools={lookNext ? null : displayMenu(true)}
                   narrow={narrow}
                   onCancel={() => {
                     setEditor(null)
@@ -2636,18 +2698,18 @@ export function ArtifactsFiltersPage({
                     })
                   return refresh()
                 })
-              toast.success('Watching', {
+              toast.success('Following', {
                 id: `watch-${watchTarget.id}`,
                 description: (
                   <span>
                     {isDefault
-                      ? 'Later watches go to the same place.'
-                      : 'It is not your default channel, so the next watch asks again. Set one on'}{' '}
+                      ? 'Later follows go to the same place.'
+                      : 'It is not your default channel, so the next follow asks again. Set one on'}{' '}
                     <AppLink
                       href={WATCHES_PATH}
                       style={{ color: 'inherit', textDecoration: 'underline' }}
                     >
-                      My watches
+                      What you follow
                     </AppLink>
                   </span>
                 ),

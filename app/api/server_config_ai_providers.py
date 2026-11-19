@@ -29,7 +29,6 @@ KIND_LABELS: dict[str, str] = {
 
 _KEYLESS_KINDS = frozenset({"vertex"})
 _ROUTING_LABEL = FIELDS["features.llm_model_routing_enabled"]["label"]
-_COPILOT_MODELS_LABEL = FIELDS["features.copilot_model_providers"]["label"]
 _RUNTIME_LABEL = FIELDS["features.inprocess_llm_runtime_enabled"]["label"]
 _CHAT_MODEL_SETTINGS: tuple[tuple[tuple[str, ...], str], ...] = (
     (("conversation",), "Model for chat"),
@@ -101,7 +100,6 @@ class ProviderSignals:
     chat_key: bool
     chat_keyless: bool
     engine: ChatEngine = "kai-agent"
-    copilot_switch: bool = False
     runtime: bool = False
     named_keys: Mapping[str, bool | None] = field(default_factory=dict)
     chat_follows_main: bool = False
@@ -111,7 +109,7 @@ class ProviderSignals:
 
     @property
     def copilot_models(self) -> bool:
-        return self.copilot_switch and self.routing
+        return self.routing
 
     @property
     def chat_copilot(self) -> bool:
@@ -164,7 +162,6 @@ def read_signals(
     claude: bool = True,
     claude_needed: bool = True,
 ) -> ProviderSignals:
-    from app.switches import switch_value
     from connectors.llm.providers import named_providers, provider_status
     from connectors.llm.routing import routing_enabled
     from connectors.llm.runtime import runtime_enabled
@@ -189,7 +186,6 @@ def read_signals(
         routing=routing,
         chat_on=chat_on,
         engine=chat_engine(chat),
-        copilot_switch=bool(switch_value("copilot_model_providers")),
         runtime=runtime_enabled(),
         main_key=main_key,
         chat_key=chat_key,
@@ -368,12 +364,7 @@ def _quoted(labels: list[str]) -> str:
 
 def _block_reason(block: str | None, signals: ProviderSignals) -> str | None:
     if block == "providers_off":
-        off = [
-            label
-            for on, label in ((signals.copilot_switch, _COPILOT_MODELS_LABEL), (signals.routing, _ROUTING_LABEL))
-            if not on
-        ]
-        return f"Turn on {_quoted(off)} under Advanced settings first."
+        return f"Turn on {_quoted([_ROUTING_LABEL])} under Advanced settings first."
     if block == "runtime_off":
         return f"Turn on {_quoted([_RUNTIME_LABEL])} under Advanced settings first."
     return None
