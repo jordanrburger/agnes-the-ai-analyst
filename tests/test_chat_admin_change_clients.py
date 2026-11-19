@@ -5,11 +5,14 @@ import itertools
 import json
 
 import httpx
+import pytest
+from typer.testing import CliRunner
 
 from app.api.mcp.foundation_tools import _AdminChangeWaitTransport
 from app.chat.admin_changes import HEADER
 from cli import admin_change_wait
-from cli.client import api_post
+from cli.client import AgnesTransportError, api_post
+from cli.main import app
 
 HELD = {"status": "admin_change_pending", "request_id": "r1", "expires_at": "2026-11-19T14:05:00Z"}
 
@@ -36,11 +39,21 @@ def test_the_cli_waits_and_returns_the_real_response(monkeypatch):
     assert api_post("/api/admin/memory-domains", json={}).status_code == 201
 
 
-def test_the_cli_names_the_wait_command_when_the_budget_runs_out(monkeypatch, capsys):
+def test_the_cli_refuses_to_report_a_still_pending_change_as_done(monkeypatch):
     _route_cli_to(monkeypatch, lambda request: _json(202, HELD))
     monkeypatch.setattr(admin_change_wait, "_clock", _fast_clock())
-    assert api_post("/api/admin/memory-domains", json={}).status_code == 202
-    assert "agnes chat admin-change wait r1" in capsys.readouterr().err
+    with pytest.raises(AgnesTransportError) as raised:
+        api_post("/api/admin/memory-domains", json={})
+    assert "agnes chat admin-change wait r1" in raised.value.user_message
+    assert raised.value.exit_code == 2
+
+
+def test_the_wait_command_prints_the_origin_when_it_times_out(monkeypatch):
+    _route_cli_to(monkeypatch, lambda request: _json(202, HELD))
+    monkeypatch.setattr(admin_change_wait, "_clock", _fast_clock())
+    result = CliRunner().invoke(app, ["chat", "admin-change", "wait", "r1"])
+    assert result.exit_code == 2
+    assert "agnes chat admin-change wait r1" in result.output and "source: server" in result.output
 
 
 def test_an_ordinary_accepted_response_is_not_waited_for(monkeypatch):
@@ -84,9 +97,42 @@ def test_the_tool_transport_waits_for_the_outcome():
     assert json.loads(response.content) == {"id": "d1"}
 
 
-def test_the_tool_transport_returns_the_last_pending_answer_when_time_runs_out(monkeypatch):
+def test_the_tool_transport_never_returns_a_success_when_time_runs_out(monkeypatch):
     ticks = itertools.count(0, 100)
     monkeypatch.setattr("app.api.mcp.foundation_tools._clock", lambda: float(next(ticks)))
     transport = _AdminChangeWaitTransport(httpx.MockTransport(_held_then(201, pending_polls=99)))
     response = asyncio.run(_post(transport))
-    assert response.status_code == 202
+    assert response.status_code == 409
+    detail = json.loads(response.content)["detail"]
+    assert detail["code"] == "admin_change_still_pending" and "admin_change_wait" in detail["message"]
+    assert "r1" in detail["message"]
+
+
+def _wait_tool_result(monkeypatch, reply: httpx.Response) -> dict:
+    from mcp.server.mcpserver import MCPServer
+
+    from app.api.mcp.foundation_tools import register_foundation_tools
+
+    monkeypatch.setattr(httpx, "AsyncHTTPTransport", lambda **kwargs: httpx.MockTransport(lambda request: reply))
+    mcp = MCPServer("test")
+    register_foundation_tools(mcp, base_url="http://agnes", headers_fn=dict)
+    result = asyncio.run(mcp.call_tool("admin_change_wait", {"request_id": "r1"}))
+    return json.loads(result.content[0].text)
+
+
+@pytest.mark.parametrize(
+    ("reply", "state"),
+    [
+        (_json(202, HELD), "pending"),
+        (_json(201, {"id": "d1"}, {HEADER: "r1"}), "executed"),
+        (_json(403, {"detail": {"code": "admin_admin_only"}}, {HEADER: "r1"}), "executed"),
+        (_json(410, {"detail": {"code": "admin_change_result_gone"}}, {HEADER: "r1"}), "executed"),
+        (_json(403, {"detail": {"code": "admin_change_declined"}}, {HEADER: "r1"}), "declined"),
+        (_json(410, {"detail": {"code": "admin_change_expired"}}, {HEADER: "r1"}), "expired"),
+        (_json(502, {"detail": {"code": "admin_change_failed"}}, {HEADER: "r1"}), "failed"),
+        (_json(404, {"detail": "Not Found"}), "error"),
+    ],
+)
+def test_the_wait_tool_classifies_by_the_change_not_the_status(monkeypatch, reply, state):
+    result = _wait_tool_result(monkeypatch, reply)
+    assert result["state"] == state and result["source"] == "server"

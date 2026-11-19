@@ -3,6 +3,7 @@ from __future__ import annotations
 import sys
 import time
 from datetime import datetime
+from urllib.parse import quote
 from typing import Any
 
 import httpx
@@ -61,11 +62,10 @@ def wait_for(
     )
     deadline = _clock() + budget_s
     while True:
-        resp = api_get(f"{ROUTE_PREFIX}{request_id}?wait={POLL_SECONDS}", timeout=POLL_TIMEOUT_S)
+        resp = api_get(f"{ROUTE_PREFIX}{quote(request_id, safe='')}?wait={POLL_SECONDS}", timeout=POLL_TIMEOUT_S)
         if pending_request_id(resp) is None:
             return resp
         if _clock() >= deadline:
-            print(keep_waiting_hint(request_id), file=sys.stderr)
             return None
 
 
