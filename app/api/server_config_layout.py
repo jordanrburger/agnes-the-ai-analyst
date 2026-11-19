@@ -4946,7 +4946,7 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
     },
     "features.connect_page": {
-        "label": "Connect your AI tool page",
+        "label": "Use Agnes in your AI tool page",
         "area": "integrations",
         "group": "MCP access",
         "tier": "advanced",
