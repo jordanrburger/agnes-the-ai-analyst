@@ -380,7 +380,7 @@ def identity_claims_view(
     limit: int = Query(20, ge=1, le=50),
     admin: dict = Depends(require_admin),
 ) -> dict:
-    """What a client identity's latest stored telemetry batches said, found through its latest 100 sessions and decoded for every session of the identity they carry: per batch, the `agnes.user`, `user.email`, `service.name` and `os.type` values its records carried and `no_email` when neither e-mail arrived. Batches are kept `retention_days`; `past_retention` is true when none is left and the identity was last seen before that. Answers 404 while the telemetry_identity_hints switch is off, and 503 `identity_claims_timeout` when the read runs past `session_telemetry.claims_statement_timeout_s` per statement or `session_telemetry.claims_read_timeout_s` in total."""
+    """What a client identity's latest stored telemetry batches said, found through its latest 100 sessions and decoded for every session of the identity they carry: per batch, the `agnes.user`, `user.email`, `service.name` and `os.type` values its records carried and `no_email` when neither e-mail arrived. Batches are kept `retention_days`; `past_retention` is true when none is left and the identity was last seen before that. Answers 404 while the telemetry_identity_hints switch is off, and 503 `identity_claims_timeout` when its identity and batch queries run past `session_telemetry.claims_statement_timeout_s` each or `session_telemetry.claims_read_timeout_s` together (decoding and the audit write are not covered)."""
     from src.audit_retention import TELEMETRY_BATCH_RETENTION_DAYS
 
     repo = client_sessions_repo()

@@ -1198,8 +1198,9 @@ The read relies on the GIN index `ix_telemetry_batches_session_refs`. Migration
 0369 skips building it when `telemetry_batches` already holds more than 1 GiB and
 logs the `CREATE INDEX` statement to run once off-peak. Without the index every
 day read is a sequential scan of that day's partition, which on a busy instance
-can run into these limits: build the index rather than raising the limits (check with `select indexrelid::regclass from pg_index
-where indrelid = 'telemetry_batches'::regclass`).
+can run into these limits: build the index rather than raising the limits (check with `select indexrelid::regclass, indisvalid from
+pg_index where indrelid = 'telemetry_batches'::regclass`; the index must be listed
+and valid).
 
 ---
 

@@ -4,7 +4,7 @@
   searched every stored telemetry batch of the last 7 days in one query that
   could run for minutes, so many reads in a row held database connections the
   telemetry receiver needed and it refused incoming sessions. It now searches
-  one day at a time, newest first, through the identity's latest 100 sessions
+  today first, then one earlier day at a time, through the identity's latest 100 sessions
   (was 500), and stops searching older days once it has enough (tens of
   milliseconds measured on a large instance with the telemetry batch index;
   migration 0369 skips that index on large instances, so build it off-peak

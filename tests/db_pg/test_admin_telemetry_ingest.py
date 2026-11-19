@@ -360,7 +360,7 @@ def test_claims_decode_the_identitys_latest_stored_batches(admin_client, hints_o
 
 
 _READS_BATCHES = re.compile(r"\bfrom\s+telemetry_batches\b", re.IGNORECASE)
-_BY_RECEIVED_ON = re.compile(r"\breceived_on\s*>?=\s*%\(day\)s", re.IGNORECASE)
+_BY_RECEIVED_ON = re.compile(r"\breceived_on\s*(>?=)\s*%\(day\)s", re.IGNORECASE)
 
 
 def test_claims_read_day_partitions_newest_first_and_stop_at_the_limit(admin_client, hints_on):
@@ -375,8 +375,10 @@ def test_claims_read_day_partitions_newest_first_and_stop_at_the_limit(admin_cli
 
     def record(conn, cursor, statement, parameters, context, executemany):
         if _READS_BATCHES.search(statement):
-            pruned = _BY_RECEIVED_ON.search(statement) and isinstance(parameters, dict)
-            days_read.append(parameters.get("day") if pruned else None)
+            pruned = _BY_RECEIVED_ON.search(statement)
+            days_read.append(
+                (pruned.group(1), parameters.get("day")) if pruned and isinstance(parameters, dict) else None
+            )
 
     engine = client_sessions_repo().engine
     sa.event.listen(engine, "before_cursor_execute", record)
@@ -385,7 +387,11 @@ def test_claims_read_day_partitions_newest_first_and_stop_at_the_limit(admin_cli
     finally:
         sa.event.remove(engine, "before_cursor_execute", record)
     assert [b["user_emails"] for b in two] == [["newest@personal.example"], ["older@personal.example"]]
-    assert days_read == [(now - timedelta(days=back)).date() for back in range(3)]
+    assert None not in days_read
+    operators, days = [op for op, _ in days_read], [day for _, day in days_read]
+    assert operators == [">="] + ["="] * (len(days) - 1)
+    assert days == [days[0] - timedelta(days=back) for back in range(len(days))]
+    assert days[-1] == (now - timedelta(days=2)).date()
 
 
 def test_a_claims_read_past_its_statement_limit_answers_503(admin_client, hints_on):
