@@ -126,6 +126,17 @@ _IMPACT = sa.text(
     "AND p.created_at >= :since AND p.created_at < :until "
     f"AND {_ORGANISATION_SCOPE}"
 )
+_APPLIED_BETWEEN = sa.text(
+    "SELECT p.id, p.target_kind, p.action, p.subject, "
+    "CASE WHEN p.target_kind = 'semantic_model' THEN p.payload->>'new_text' "
+    "ELSE p.payload->>'statement' END AS statement, p.decided_at, "
+    "p.support_distinct_users FROM improvement_proposals p "
+    "WHERE p.status = 'applied' AND p.target_kind IN ('memory', 'semantic_model') AND p.action <> 'retire' "
+    "AND p.decided_at >= :since AND p.decided_at < :until "
+    "AND coalesce(p.payload->>'scope', 'all') = 'all' "
+    "AND coalesce(p.payload->>'admin_only', 'false') <> 'true' "
+    "ORDER BY p.support_distinct_users DESC, p.decided_at DESC, p.id LIMIT :limit"
+)
 _EVIDENCE_FIELDS = (
     "source",
     "thread_id",
@@ -1853,6 +1864,14 @@ class ImprovementProposalsPgRepository:
             rows = [dict(r._mapping) for r in conn.execute(_UNBACKED_LIST, {**params, "limit": limit})]
             kept = int(conn.execute(_KEPT_BY_QUOTE_COUNT, params).scalar_one())
         return {"count": count, "proposals": rows, "kept_by_quote": kept}
+
+    def applied_between(
+        self, *, since: datetime, until: datetime, limit: int, reader: MemoryReader
+    ) -> list[dict[str, Any]]:
+        reader.require_organisation()
+        with self._engine.connect() as conn:
+            rows = conn.execute(_APPLIED_BETWEEN, {"since": since, "until": until, "limit": limit})
+            return [dict(r._mapping) for r in rows]
 
     def impact_counts(self, *, since: datetime, until: datetime, reader: MemoryReader) -> dict[str, int]:
         reader.require_organisation()

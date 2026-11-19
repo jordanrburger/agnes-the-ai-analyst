@@ -307,6 +307,7 @@ from src.models.session_classification import (
 )
 from src.models.session_classification_chunk import SessionClassificationChunk
 from src.models.session_failure_issues import SessionFailureIssue, SessionFailureIssueConversation
+from src.models.session_analysis_snapshots import SessionAnalysisSnapshot
 from src.models.session_saved_views import SessionSavedView
 from src.models.session_taxonomy import SessionTaxonomyEvent, SessionTaxonomyNode
 from src.models.session_topic_findings import SessionTopicFinding
@@ -738,6 +739,7 @@ __all__ = [
     "SessionFailureIssueConversation",
     "SessionFacetEmbedding",
     "SessionProcessorState",
+    "SessionAnalysisSnapshot",
     "SessionSavedView",
     "UiPreviewFeedback",
     "SessionTaxonomyEvent",

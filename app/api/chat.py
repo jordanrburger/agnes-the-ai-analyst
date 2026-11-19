@@ -5057,6 +5057,8 @@ async def _deliver_user_msg(
                                 "companion_access_revoked": "companion_access",
                                 "agent_access_revoked": "agent_access",
                                 "topic_closed": "topic_closed",
+                                "message_too_long": "message_too_long",
+                                "message_empty": "message_empty",
                             }.get(str(exc), "sender_limit"),
                         },
                     )
@@ -5241,10 +5243,12 @@ async def _admit_on_socket(
     raw_id = frame.get("client_msg_id")
     client_id = raw_id if isinstance(raw_id, str) and 0 < len(raw_id) <= 128 and raw_id.strip() else None
 
-    async def refuse(reason: str) -> None:
+    async def refuse(reason: str, message: str | None = None) -> None:
         answer: dict[str, Any] = {"type": "user_message_nack", "reason": reason}
         if client_id:
             answer["client_msg_id"] = client_id
+        if message:
+            answer["message"] = message
         await _send_answer_frame(ws, chat_id, answer)
 
     if type(frame.get("admission_protocol")) is not int or frame["admission_protocol"] != 1:
@@ -5398,7 +5402,8 @@ async def _admit_on_socket(
         raise
     except RuntimeError as exc:
         if str(exc) in SENDER_LIMIT_REASONS:
-            await refuse(str(exc))
+            refusal = content_refusal(text)
+            await refuse(str(exc), refusal["message"] if refusal is not None else None)
         elif not saved:
             await _answer_delivery_failed(ws, chat_id, client_msg_id=client_id)
         else:

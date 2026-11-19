@@ -35523,6 +35523,10 @@
             "title": "Merge Follow Ups",
             "type": "boolean"
           },
+          "message_max_chars": {
+            "title": "Message Max Chars",
+            "type": "integer"
+          },
           "pin_to_home": {
             "title": "Pin To Home",
             "type": "boolean"
@@ -35562,7 +35566,8 @@
           "stream_block_sealing",
           "merge_follow_ups",
           "quick_choices",
-          "approval_ask_again"
+          "approval_ask_again",
+          "message_max_chars"
         ],
         "title": "ChatPageData",
         "type": "object"
@@ -74358,6 +74363,227 @@
         "title": "ImportExamplesResponse",
         "type": "object"
       },
+      "ImprovedDecisionOut": {
+        "properties": {
+          "confirmed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmed At"
+          },
+          "decided_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By Name"
+          },
+          "decision_id": {
+            "title": "Decision Id",
+            "type": "string"
+          },
+          "domain_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Domain Name"
+          },
+          "statement": {
+            "title": "Statement",
+            "type": "string"
+          },
+          "status": {
+            "description": "The decision's status now: `active`, `superseded` or `retired`.",
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "decision_id",
+          "title",
+          "statement",
+          "domain_name",
+          "decided_by_name",
+          "confirmed_at",
+          "status"
+        ],
+        "title": "ImprovedDecisionOut",
+        "type": "object"
+      },
+      "ImprovedItemOut": {
+        "properties": {
+          "decided_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "proposal_id": {
+            "title": "Proposal Id",
+            "type": "string"
+          },
+          "statement": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Statement"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          },
+          "target_kind": {
+            "title": "Target Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "proposal_id",
+          "target_kind",
+          "subject",
+          "statement",
+          "decided_at"
+        ],
+        "title": "ImprovedItemOut",
+        "type": "object"
+      },
+      "ImprovedQuestionOut": {
+        "properties": {
+          "closed_at": {
+            "title": "Closed At",
+            "type": "string"
+          },
+          "conversations": {
+            "title": "Conversations",
+            "type": "integer"
+          },
+          "decision_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Title"
+          },
+          "people": {
+            "title": "People",
+            "type": "integer"
+          },
+          "question_id": {
+            "title": "Question Id",
+            "type": "string"
+          },
+          "reopened": {
+            "default": false,
+            "description": "True when the question was asked again after this closure.",
+            "title": "Reopened",
+            "type": "boolean"
+          },
+          "status": {
+            "description": "`answered` or `decided`.",
+            "title": "Status",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question_id",
+          "subject",
+          "status",
+          "people",
+          "conversations",
+          "closed_at",
+          "decision_title"
+        ],
+        "title": "ImprovedQuestionOut",
+        "type": "object"
+      },
+      "ImprovementsOut": {
+        "properties": {
+          "decisions": {
+            "items": {
+              "$ref": "#/components/schemas/ImprovedDecisionOut"
+            },
+            "title": "Decisions",
+            "type": "array"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ImprovedItemOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "markdown": {
+            "title": "Markdown",
+            "type": "string"
+          },
+          "questions": {
+            "items": {
+              "$ref": "#/components/schemas/ImprovedQuestionOut"
+            },
+            "title": "Questions",
+            "type": "array"
+          },
+          "questions_not_listed": {
+            "title": "Questions Not Listed",
+            "type": "integer"
+          },
+          "since": {
+            "title": "Since",
+            "type": "string"
+          },
+          "until": {
+            "title": "Until",
+            "type": "string"
+          }
+        },
+        "required": [
+          "since",
+          "until",
+          "decisions",
+          "items",
+          "questions",
+          "questions_not_listed",
+          "markdown"
+        ],
+        "title": "ImprovementsOut",
+        "type": "object"
+      },
       "InboxStatus": {
         "properties": {
           "failed": {
@@ -90492,7 +90718,7 @@
             "type": "array"
           },
           "conflict_items": {
-            "description": "For a `resolve_conflict` proposal, the items involved: its target first, then the items it retires, each with its current title, or `null` for an item the reviewer may not see. Empty for any other action, and while the `improvement_five_tabs` switch is off.",
+            "description": "For a `resolve_conflict` proposal, the items involved: its target first, then the items it retires, each with its current title, or `null` for an item the reviewer may not see. Empty for any other action.",
             "items": {
               "$ref": "#/components/schemas/ConflictItemOut"
             },
@@ -91005,7 +91231,7 @@
             "type": "array"
           },
           "conflict_items": {
-            "description": "For a `resolve_conflict` proposal, the items involved: its target first, then the items it retires, each with its current title, or `null` for an item the reviewer may not see. Empty for any other action, and while the `improvement_five_tabs` switch is off.",
+            "description": "For a `resolve_conflict` proposal, the items involved: its target first, then the items it retires, each with its current title, or `null` for an item the reviewer may not see. Empty for any other action.",
             "items": {
               "$ref": "#/components/schemas/ConflictItemOut"
             },
@@ -91750,17 +91976,6 @@
             ],
             "title": "Curator Routing"
           },
-          "curator_tools": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Curator Tools"
-          },
           "data_requests": {
             "anyOf": [
               {
@@ -91771,17 +91986,6 @@
               }
             ],
             "title": "Data Requests"
-          },
-          "five_tabs": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Five Tabs"
           },
           "metric_notes": {
             "anyOf": [
@@ -128543,6 +128747,44 @@
         "title": "ServingProcess",
         "type": "object"
       },
+      "SessionAnalysisAdoptionChange": {
+        "properties": {
+          "after": {
+            "$ref": "#/components/schemas/SessionAnalysisSnapshotCounts"
+          },
+          "before": {
+            "$ref": "#/components/schemas/SessionAnalysisSnapshotCounts"
+          },
+          "conversations_change": {
+            "title": "Conversations Change",
+            "type": "integer"
+          },
+          "people_change": {
+            "title": "People Change",
+            "type": "integer"
+          },
+          "success_rate_change": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Success Rate Change"
+          }
+        },
+        "required": [
+          "before",
+          "after",
+          "conversations_change",
+          "people_change",
+          "success_rate_change"
+        ],
+        "title": "SessionAnalysisAdoptionChange",
+        "type": "object"
+      },
       "SessionAnalysisAudit": {
         "properties": {
           "contradictions": {
@@ -128631,6 +128873,556 @@
           "href"
         ],
         "title": "SessionAnalysisConversation",
+        "type": "object"
+      },
+      "SessionAnalysisHistory": {
+        "properties": {
+          "launch": {
+            "$ref": "#/components/schemas/SessionAnalysisHistoryLaunch"
+          },
+          "min_rate_count": {
+            "title": "Min Rate Count",
+            "type": "integer"
+          },
+          "range": {
+            "enum": [
+              "4w",
+              "3m",
+              "launch",
+              "all"
+            ],
+            "title": "Range",
+            "type": "string"
+          },
+          "since": {
+            "format": "date-time",
+            "title": "Since",
+            "type": "string"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/SessionAnalysisHistoryTotals"
+          },
+          "until": {
+            "format": "date-time",
+            "title": "Until",
+            "type": "string"
+          },
+          "weeks": {
+            "items": {
+              "$ref": "#/components/schemas/SessionAnalysisHistoryWeek"
+            },
+            "title": "Weeks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "range",
+          "since",
+          "until",
+          "launch",
+          "min_rate_count",
+          "weeks",
+          "totals"
+        ],
+        "title": "SessionAnalysisHistory",
+        "type": "object"
+      },
+      "SessionAnalysisHistoryLaunch": {
+        "properties": {
+          "date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "admin_set",
+                  "first_conversation"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          }
+        },
+        "required": [
+          "date",
+          "source"
+        ],
+        "title": "SessionAnalysisHistoryLaunch",
+        "type": "object"
+      },
+      "SessionAnalysisHistoryTotals": {
+        "properties": {
+          "conversations": {
+            "title": "Conversations",
+            "type": "integer"
+          },
+          "people": {
+            "title": "People",
+            "type": "integer"
+          },
+          "small_sample": {
+            "title": "Small Sample",
+            "type": "boolean"
+          },
+          "succeeded": {
+            "title": "Succeeded",
+            "type": "integer"
+          },
+          "success_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Success Rate"
+          }
+        },
+        "required": [
+          "conversations",
+          "people",
+          "succeeded",
+          "success_rate",
+          "small_sample"
+        ],
+        "title": "SessionAnalysisHistoryTotals",
+        "type": "object"
+      },
+      "SessionAnalysisHistoryWeek": {
+        "properties": {
+          "conversations": {
+            "title": "Conversations",
+            "type": "integer"
+          },
+          "people": {
+            "title": "People",
+            "type": "integer"
+          },
+          "since": {
+            "format": "date-time",
+            "title": "Since",
+            "type": "string"
+          },
+          "small_sample": {
+            "description": "Fewer conversations than `min_rate_count`: read the rate as noise.",
+            "title": "Small Sample",
+            "type": "boolean"
+          },
+          "succeeded": {
+            "title": "Succeeded",
+            "type": "integer"
+          },
+          "success_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Success Rate"
+          },
+          "until": {
+            "format": "date-time",
+            "title": "Until",
+            "type": "string"
+          }
+        },
+        "required": [
+          "since",
+          "until",
+          "conversations",
+          "people",
+          "succeeded",
+          "success_rate",
+          "small_sample"
+        ],
+        "title": "SessionAnalysisHistoryWeek",
+        "type": "object"
+      },
+      "SessionAnalysisSnapshot": {
+        "properties": {
+          "as_of": {
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "backdated": {
+            "description": "Taken after `as_of`: its Themes are the ones that existed on `taken_at`, not on `as_of`.",
+            "title": "Backdated",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "payload": {
+            "$ref": "#/components/schemas/SessionAnalysisSnapshotPayload"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since"
+          },
+          "taken_at": {
+            "format": "date-time",
+            "title": "Taken At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "taken_at",
+          "as_of",
+          "since",
+          "backdated",
+          "payload"
+        ],
+        "title": "SessionAnalysisSnapshot",
+        "type": "object"
+      },
+      "SessionAnalysisSnapshotComparison": {
+        "properties": {
+          "adoption": {
+            "$ref": "#/components/schemas/SessionAnalysisAdoptionChange"
+          },
+          "after": {
+            "$ref": "#/components/schemas/SessionAnalysisSnapshotSummary"
+          },
+          "before": {
+            "$ref": "#/components/schemas/SessionAnalysisSnapshotSummary"
+          },
+          "themes": {
+            "items": {
+              "$ref": "#/components/schemas/SessionAnalysisThemeChange"
+            },
+            "title": "Themes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "before",
+          "after",
+          "adoption",
+          "themes"
+        ],
+        "title": "SessionAnalysisSnapshotComparison",
+        "type": "object"
+      },
+      "SessionAnalysisSnapshotCounts": {
+        "properties": {
+          "conversations": {
+            "title": "Conversations",
+            "type": "integer"
+          },
+          "people": {
+            "title": "People",
+            "type": "integer"
+          },
+          "small_sample": {
+            "title": "Small Sample",
+            "type": "boolean"
+          },
+          "succeeded": {
+            "title": "Succeeded",
+            "type": "integer"
+          },
+          "success_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Success Rate"
+          }
+        },
+        "required": [
+          "conversations",
+          "people",
+          "succeeded",
+          "success_rate",
+          "small_sample"
+        ],
+        "title": "SessionAnalysisSnapshotCounts",
+        "type": "object"
+      },
+      "SessionAnalysisSnapshotCreate": {
+        "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Count conversations up to the end of this day; empty is now. A past day back-dates it.",
+            "title": "As Of"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          }
+        },
+        "title": "SessionAnalysisSnapshotCreate",
+        "type": "object"
+      },
+      "SessionAnalysisSnapshotList": {
+        "properties": {
+          "next_offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pass as `offset` for the next page; null on the last page.",
+            "title": "Next Offset"
+          },
+          "snapshots": {
+            "items": {
+              "$ref": "#/components/schemas/SessionAnalysisSnapshotSummary"
+            },
+            "title": "Snapshots",
+            "type": "array"
+          }
+        },
+        "required": [
+          "snapshots",
+          "next_offset"
+        ],
+        "title": "SessionAnalysisSnapshotList",
+        "type": "object"
+      },
+      "SessionAnalysisSnapshotPayload": {
+        "properties": {
+          "adoption": {
+            "$ref": "#/components/schemas/SessionAnalysisSnapshotCounts"
+          },
+          "as_of": {
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "launch": {
+            "$ref": "#/components/schemas/SessionAnalysisHistoryLaunch"
+          },
+          "min_rate_count": {
+            "title": "Min Rate Count",
+            "type": "integer"
+          },
+          "recent": {
+            "$ref": "#/components/schemas/SessionAnalysisSnapshotCounts"
+          },
+          "recent_since": {
+            "format": "date-time",
+            "title": "Recent Since",
+            "type": "string"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since"
+          },
+          "themes": {
+            "items": {
+              "$ref": "#/components/schemas/SessionAnalysisSnapshotTheme"
+            },
+            "title": "Themes",
+            "type": "array"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "min_rate_count",
+          "launch",
+          "since",
+          "as_of",
+          "recent_since",
+          "adoption",
+          "recent",
+          "themes"
+        ],
+        "title": "SessionAnalysisSnapshotPayload",
+        "type": "object"
+      },
+      "SessionAnalysisSnapshotSummary": {
+        "properties": {
+          "as_of": {
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "backdated": {
+            "description": "Taken after `as_of`: its Themes are the ones that existed on `taken_at`, not on `as_of`.",
+            "title": "Backdated",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since"
+          },
+          "taken_at": {
+            "format": "date-time",
+            "title": "Taken At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "taken_at",
+          "as_of",
+          "since",
+          "backdated"
+        ],
+        "title": "SessionAnalysisSnapshotSummary",
+        "type": "object"
+      },
+      "SessionAnalysisSnapshotTheme": {
+        "properties": {
+          "conversations": {
+            "title": "Conversations",
+            "type": "integer"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "people": {
+            "title": "People",
+            "type": "integer"
+          },
+          "recent": {
+            "$ref": "#/components/schemas/SessionAnalysisSnapshotCounts"
+          },
+          "small_sample": {
+            "title": "Small Sample",
+            "type": "boolean"
+          },
+          "succeeded": {
+            "title": "Succeeded",
+            "type": "integer"
+          },
+          "success_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Success Rate"
+          },
+          "theme_id": {
+            "title": "Theme Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "conversations",
+          "people",
+          "succeeded",
+          "success_rate",
+          "small_sample",
+          "theme_id",
+          "name",
+          "recent"
+        ],
+        "title": "SessionAnalysisSnapshotTheme",
         "type": "object"
       },
       "SessionAnalysisStatus": {
@@ -128921,6 +129713,100 @@
           "by_source"
         ],
         "title": "SessionAnalysisSummary",
+        "type": "object"
+      },
+      "SessionAnalysisThemeChange": {
+        "properties": {
+          "after": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SessionAnalysisSnapshotCounts"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "before": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SessionAnalysisSnapshotCounts"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "conversations_change": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversations Change"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "people_change": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "People Change"
+          },
+          "status": {
+            "description": "new: only in the later snapshot. gone: only in the earlier one. Themes are matched by id, so a renamed Theme stays `both`.",
+            "enum": [
+              "new",
+              "both",
+              "gone"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "success_rate_change": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Success Rate Change"
+          },
+          "theme_id": {
+            "title": "Theme Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "theme_id",
+          "name",
+          "status",
+          "before",
+          "after",
+          "conversations_change",
+          "people_change",
+          "success_rate_change"
+        ],
+        "title": "SessionAnalysisThemeChange",
         "type": "object"
       },
       "SessionAnnotation": {
@@ -144751,7 +145637,7 @@
                 "type": "null"
               }
             ],
-            "description": "Weekly conversations and success rate over the last four weeks, oldest first; only with `trend`.",
+            "description": "Weekly conversations and success rate over `trend_range`, oldest first; only with `trend`.",
             "title": "Trend"
           },
           "updated_at": {
@@ -145145,6 +146031,12 @@
             "format": "date-time",
             "title": "Since",
             "type": "string"
+          },
+          "small_sample": {
+            "default": false,
+            "description": "Fewer conversations that week than `min_rate_count` on /history: read the rate as noise.",
+            "title": "Small Sample",
+            "type": "boolean"
           },
           "success_rate": {
             "anyOf": [
@@ -192600,6 +193492,80 @@
         ]
       }
     },
+    "/api/admin/session-analysis/history": {
+      "get": {
+        "description": "Success over time for the whole instance, in weekly buckets from the start of the range, oldest first.\n\nCounts analysed conversations by when they started, leaving out probe and test traffic and\nCorrect Refusals. A week with fewer than `min_rate_count` conversations is marked\n`small_sample`, so a two-conversation week does not read as a real swing.",
+        "operationId": "get_history_api_admin_session_analysis_history_get",
+        "parameters": [
+          {
+            "description": "4w: the last four weeks. 3m: the last 13 weeks. launch: since the launch date (`session_analysis.launch_date`, else the first analysed conversation). all: since the first analysed conversation.",
+            "in": "query",
+            "name": "range",
+            "required": false,
+            "schema": {
+              "default": "4w",
+              "description": "4w: the last four weeks. 3m: the last 13 weeks. launch: since the launch date (`session_analysis.launch_date`, else the first analysed conversation). all: since the first analysed conversation.",
+              "enum": [
+                "4w",
+                "3m",
+                "launch",
+                "all"
+              ],
+              "title": "Range",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionAnalysisHistory"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get History",
+        "tags": [
+          "admin-session-analysis"
+        ]
+      }
+    },
     "/api/admin/session-analysis/prompt-disclosure": {
       "get": {
         "description": "What actually produced these numbers: the live system prompt and the\nfour closed vocabularies the model chooses from (design TEAG-37).\n\nPurely static \u2014 it renders the current in-process constants\n(``src/session_analysis/prompt.py`` + ``record.py``), never reconstructs\na stored row. There is nothing to store: an instance runs exactly one\nprompt generation at a time, and this route always answers with it.\n\nResolves ``knowledge_signals`` the same way both scheduled drivers do\n(``get_memory_config() is not None``, see ``_estimate_token_shape``\nabove) \u2014 corporate memory being on selects the signals generation\n(``SIGNALS_PROMPT_VERSION``, the extended prompt), so a disclosure that\nalways answered with the base generation would show the wrong live\nprompt on every instance with memory enabled.",
@@ -193247,6 +194213,373 @@
         ]
       }
     },
+    "/api/admin/session-analysis/snapshots": {
+      "get": {
+        "description": "Saved snapshots, newest `as_of` first, a page at a time.",
+        "operationId": "list_snapshots_api_admin_session_analysis_snapshots_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionAnalysisSnapshotList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Snapshots",
+        "tags": [
+          "admin-session-analysis"
+        ]
+      },
+      "post": {
+        "description": "Save a dated snapshot of adoption and success by Conversation Theme.\n\nIt counts conversations since the launch date up to `as_of`, and over the four weeks\nbefore `as_of`. Themes are the ones that exist now, so a back-dated snapshot (an `as_of`\nbefore today) counts old conversations under today's Themes, and says so. Counts only:\nno people, conversations or summaries are stored.",
+        "operationId": "create_snapshot_api_admin_session_analysis_snapshots_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionAnalysisSnapshotCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionAnalysisSnapshot"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Snapshot",
+        "tags": [
+          "admin-session-analysis"
+        ]
+      }
+    },
+    "/api/admin/session-analysis/snapshots/compare": {
+      "get": {
+        "description": "Two snapshots side by side: adoption change, and each Theme as new, gone or in both.\n\nThemes are matched by id. A Theme renamed between the two stays one row under its later\nname; one merged into another or retired is `gone`, and one split off or discovered since\nis `new`. Themes are never matched by name.",
+        "operationId": "compare_snapshots_api_admin_session_analysis_snapshots_compare_get",
+        "parameters": [
+          {
+            "description": "The earlier snapshot's id.",
+            "in": "query",
+            "name": "before",
+            "required": true,
+            "schema": {
+              "description": "The earlier snapshot's id.",
+              "title": "Before",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The later snapshot's id.",
+            "in": "query",
+            "name": "after",
+            "required": true,
+            "schema": {
+              "description": "The later snapshot's id.",
+              "title": "After",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionAnalysisSnapshotComparison"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Compare Snapshots",
+        "tags": [
+          "admin-session-analysis"
+        ]
+      }
+    },
+    "/api/admin/session-analysis/snapshots/{snapshot_id}": {
+      "get": {
+        "description": "One snapshot with its counts.",
+        "operationId": "get_snapshot_api_admin_session_analysis_snapshots__snapshot_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "snapshot_id",
+            "required": true,
+            "schema": {
+              "title": "Snapshot Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionAnalysisSnapshot"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Snapshot",
+        "tags": [
+          "admin-session-analysis"
+        ]
+      }
+    },
+    "/api/admin/session-analysis/snapshots/{snapshot_id}/download": {
+      "get": {
+        "description": "One snapshot as a Markdown report or a CSV table, rendered from the same counts.",
+        "operationId": "export_snapshot_api_admin_session_analysis_snapshots__snapshot_id__download_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "snapshot_id",
+            "required": true,
+            "schema": {
+              "title": "Snapshot Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "markdown",
+              "enum": [
+                "markdown",
+                "csv"
+              ],
+              "title": "Format",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/csv": {},
+              "text/markdown": {},
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export Snapshot",
+        "tags": [
+          "admin-session-analysis"
+        ]
+      }
+    },
     "/api/admin/session-analysis/status": {
       "get": {
         "description": "What an operator needs to manage the feature, in one call.\n\nDeliberately separate from ``/summary``: that answers \"what are the\nconversations about\", this answers \"is this thing on, how often does it\nrun, and when did it last do anything\". The page draws them in different\nplaces and an operator checking on a run should not re-pay for the\naggregate.",
@@ -193468,15 +194801,33 @@
             }
           },
           {
-            "description": "Add each node's weekly success over the last four weeks. Needs the `session_analysis_hierarchy` switch.",
+            "description": "Add each node's weekly success over `trend_range`. Needs the `session_analysis_hierarchy` switch.",
             "in": "query",
             "name": "trend",
             "required": false,
             "schema": {
               "default": false,
-              "description": "Add each node's weekly success over the last four weeks. Needs the `session_analysis_hierarchy` switch.",
+              "description": "Add each node's weekly success over `trend_range`. Needs the `session_analysis_hierarchy` switch.",
               "title": "Trend",
               "type": "boolean"
+            }
+          },
+          {
+            "description": "With `trend`: 4w (the last four weeks), 3m (13 weeks), launch (since the launch date) or all (since the first analysed conversation).",
+            "in": "query",
+            "name": "trend_range",
+            "required": false,
+            "schema": {
+              "default": "4w",
+              "description": "With `trend`: 4w (the last four weeks), 3m (13 weeks), launch (since the launch date) or all (since the first analysed conversation).",
+              "enum": [
+                "4w",
+                "3m",
+                "launch",
+                "all"
+              ],
+              "title": "Trend Range",
+              "type": "string"
             }
           },
           {
@@ -252510,7 +253861,7 @@
     },
     "/api/memory/curated-questions": {
       "get": {
-        "description": "The open knowledge questions in the domains you curate, for reading: an admin who may read conversation\ntranscripts sees every question that has a domain, any other caller only the domains their curation grants name\n(curators already read their domains' conversation evidence). Same rows as `GET /api/memory/open-questions` without the conversations they came from (`samples` is\nempty) and without merge suggestions; answering, dismissing and every other change stay admin-only. A question\nwith no domain set by an admin is not listed (a suggested domain does not count unless question asks are on and\nit clears the confidence bar, `domain_confident`), and while curator routing is\non an entry that is not a question is left out. Needs curator review tools on (`404 not_found` otherwise) and a curation grant\n(`403 not_a_curator`).",
+        "description": "The open knowledge questions in the domains you curate, for reading: an admin who may read conversation\ntranscripts sees every question that has a domain, any other caller only the domains their curation grants name\n(curators already read their domains' conversation evidence). Same rows as `GET /api/memory/open-questions` without the conversations they came from (`samples` is\nempty) and without merge suggestions; answering, dismissing and every other change stay admin-only. A question\nwith no domain set by an admin is not listed (a suggested domain does not count unless question asks are on and\nit clears the confidence bar, `domain_confident`), and while curator routing is\non an entry that is not a question is left out. Needs a curation grant (`403 not_a_curator`).",
         "operationId": "list_curated_open_questions_api_memory_curated_questions_get",
         "parameters": [
           {
@@ -252790,6 +254141,100 @@
           }
         },
         "summary": "Memory Impact",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/improvements": {
+      "get": {
+        "description": "The Improvement Summary: what was improved in a period, for release notes. Admin only.\n\nCompany decisions confirmed in the period, company-wide memory items and semantic-layer proposals approved in\nit (most supported first), and open knowledge questions answered or decided in it with how many people asked\n(most first). A question whose wording names a person, pay, health, a client or another sensitive subject is\ncounted in `questions_not_listed` instead of listed. At most 100 of each. `markdown` is the same summary ready\nto paste. Admins with transcript access only, like the open questions it lists. The period is at most 92 days (`422 period_too_long`, `422 empty_period`). `404 not_found` while\ndeciding in place (`memory_question_decide`) is off.",
+        "operationId": "get_memory_improvements_api_memory_improvements_get",
+        "parameters": [
+          {
+            "description": "Start of the period; defaults to seven days before `until`.",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Start of the period; defaults to seven days before `until`.",
+              "title": "Since"
+            }
+          },
+          {
+            "description": "End of the period, exclusive; defaults to now.",
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "End of the period, exclusive; defaults to now.",
+              "title": "Until"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImprovementsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Memory Improvements",
         "tags": [
           "memory"
         ]
@@ -254476,7 +255921,7 @@
     },
     "/api/memory/proposals/{proposal_id}/cosign": {
       "put": {
-        "description": "Co-sign a memory proposal for one of its domains: \"Looks right for Sales\". Domain curators only.\n\nFor a proposal that names several domains when no one curates all of them, so an admin decides it. A curator\nof one of those domains records that it looks right for that domain; the proposal lists it in `cosigns`\n(one per domain, a later co-sign for the same domain replaces the earlier one) and the admin still approves\nor rejects. Needs curator review tools on (`404 not_found`). `403 not_a_curator` for a domain the caller\ndoes not curate or the proposal does not name, `409 proposal_not_open` once it is decided, and\n`409 curator_decides` when the caller may decide it themselves, and `409 proposal_changed` when its statement or\ndomains changed meanwhile; an admin decides instead of co-signing (`409 admin_decides`). A co-sign is tied to\nthe statement it approved: once the statement is edited or merged, or the domain is dropped, it is no longer\nlisted.",
+        "description": "Co-sign a memory proposal for one of its domains: \"Looks right for Sales\". Domain curators only.\n\nFor a proposal that names several domains when no one curates all of them, so an admin decides it. A curator\nof one of those domains records that it looks right for that domain; the proposal lists it in `cosigns`\n(one per domain, a later co-sign for the same domain replaces the earlier one) and the admin still approves\nor rejects. `403 not_a_curator` for a domain the caller\ndoes not curate or the proposal does not name, `409 proposal_not_open` once it is decided, and\n`409 curator_decides` when the caller may decide it themselves, and `409 proposal_changed` when its statement or\ndomains changed meanwhile; an admin decides instead of co-signing (`409 admin_decides`). A co-sign is tied to\nthe statement it approved: once the statement is edited or merged, or the domain is dropped, it is no longer\nlisted.",
         "operationId": "cosign_memory_proposal_api_memory_proposals__proposal_id__cosign_put",
         "parameters": [
           {
@@ -255252,7 +256697,7 @@
     },
     "/api/memory/reach": {
       "get": {
-        "description": "Who an item with this scope and these domains would reach, as `shared_with` says it on proposals and items.\n\nAdmins, or a curator of every domain asked about (`403 not_a_curator` otherwise). Used by the Approve dialog before a decision while memory decision effects are on;\n`404` while they are off. `reaches_almost_no_one` is true when the scope names a group that cannot read the\ndomains.",
+        "description": "Who an item with this scope and these domains would reach, as `shared_with` says it on proposals and items.\n\nAdmins, or a curator of every domain asked about (`403 not_a_curator` otherwise). Used by the Approve dialog before a decision.\n`reaches_almost_no_one` is true when the scope names a group that cannot read the\ndomains.",
         "operationId": "preview_memory_reach_api_memory_reach_get",
         "parameters": [
           {

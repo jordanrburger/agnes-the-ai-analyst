@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 import sqlalchemy as sa
@@ -67,6 +67,7 @@ def _signal(engine, subject, user, thread, hint="org-wide", minutes_ago=0):
 
 
 def test_deciding_records_a_decision_closes_the_question_and_tells_each_asker_in_their_words(decide_world):
+    from src.corporate_memory.improvements import improvements, to_markdown
     from src.corporate_memory.open_questions import list_open_questions
     from src.corporate_memory.question_decide import resolve
     from src.repositories import company_decisions_repo
@@ -94,6 +95,15 @@ def test_deciding_records_a_decision_closes_the_question_and_tells_each_asker_in
     titles = {user: payload["title"] for user, payload in sent}
     assert titles["u2"] == "Decided: Do shadow assignments get utilization credit?"
     assert all(payload["url"] == f"/decisions/{done.decision_id}" for _, payload in sent)
+
+    now = datetime.now(UTC)
+    found = improvements(now - timedelta(days=7), now + timedelta(minutes=1))
+    assert [row["id"] for row in found.decisions] == [done.decision_id]
+    assert [(q.question_id, q.people, q.decision_title) for q in found.questions] == [
+        (question.question_id, 3, "Shadow assignments and utilization")
+    ]
+    markdown = to_markdown(found)
+    assert question.subject in markdown and "Shadow assignments and utilization" in markdown
 
 
 def test_a_closed_question_cannot_be_decided_twice(decide_world):

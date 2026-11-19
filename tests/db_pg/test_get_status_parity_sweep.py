@@ -162,7 +162,7 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "feature that cannot work on this backend."
     ),
     "GET /api/admin/session-analysis/sensitivity": (
-        "session_classification_repo() is PG-only (0586_session_classification, A3 ratchet) -- DuckDB has no "
+        "session_classification_repo() is PG-only (0587_session_classification, A3 ratchet) -- DuckDB has no "
         "implementation to resolve; see src/repositories/session_classification_pg.py"
     ),
     "GET /api/admin/session-analysis/summary": (
@@ -182,6 +182,10 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "implementation to resolve; see src/repositories/session_facets_pg.py"
     ),
     "GET /api/admin/session-analysis/facets": (
+        "session_facets_repo() is PG-only (0122_session_facets, A3 ratchet) -- DuckDB has no "
+        "implementation to resolve; see src/repositories/session_facets_pg.py"
+    ),
+    "GET /api/admin/session-analysis/history": (
         "session_facets_repo() is PG-only (0122_session_facets, A3 ratchet) -- DuckDB has no "
         "implementation to resolve; see src/repositories/session_facets_pg.py"
     ),

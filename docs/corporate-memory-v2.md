@@ -1175,7 +1175,7 @@ Four keys under `corporate_memory_v2`, read on every call:
 - `check_parallel_attempts` (default `4`, `1` to `16`) — how many attempts of one
   proposal's evaluation run at the same time, each in its own chat session. `1`
   runs them one after another.
-- `check_early_stop` (default `false`, the `memory_check_early_stop` switch) — end an
+- `check_early_stop` (default `true`, the `memory_check_early_stop` switch) — end an
   evaluation as soon as the proposal can no longer be verified. After every
   attempt the runner takes the best lift the unfinished runs could still produce
   (every open run of the candidate arm passes, every open run of the baseline arm
@@ -1473,7 +1473,7 @@ strip (nav label "Improvement", under Library in the admin sidebar):
 | Loop health | `/admin/improvement/health` | admins | Whether each job of the loop runs, what memory costs, the signals arriving and how reviewers judged each kind; see *Loop health and Impact* below. |
 | Impact | `/admin/improvement/impact` | admins | Spec §10 criterion 7: proposals created and approved, the share verified, items delivered, and conversations an item reached beside ones none reached, per Conversation Theme, Category and Topic. |
 
-Unless the `improvement_five_tabs` switch is off (TEAG-956) the strip is five tabs:
+The strip is five tabs (TEAG-956):
 Review, Corporate memory, Open questions, Source gaps and Health & impact.
 Conflicts is Review filtered on the Resolve conflict action, with an Items
 involved column from the proposal's `conflict_items`; Health & impact is
@@ -1564,7 +1564,8 @@ audited as `memory.signals_browse`.
 Behind the rollout switch `memory_question_decide` (off by default, needs
 `corporate_memory_v2`; Postgres-only), an admin decides an open question from
 its panel and the people who asked are told. Code:
-`src/corporate_memory/question_decide.py`.
+`src/corporate_memory/question_decide.py` and
+`src/corporate_memory/improvements.py`.
 
 - **Who asked.** `askers(question, viewer_id)` names an asker only when every
   signal of theirs in the group reaches the viewer under
@@ -1612,13 +1613,20 @@ its panel and the people who asked are told. Code:
   key is decided (a decision recorded or linked in `decide_request`, or one
   confirmed later through `announce_answered`), leaving out the requester and
   voters that `request_notify.resolved` already told.
+- **Improvement Summary.** `improvements(since, until)` lists decisions confirmed
+  in the period (`company_decisions_pg.confirmed_between`), applied
+  `memory`/`semantic_model` proposals whose scope is `all` and not admin-only
+  (`improvement_proposals_pg.applied_between`), and groups answered or decided
+  in it; a group whose wording trips `question_screen.blocked_by` is counted in
+  `questions_not_listed`. `to_markdown` renders the release-notes text.
 
 Routes (admin only, person credential and transcript access, like the rest of
 open questions; `404 not_found` while off): `POST /api/memory/open-questions/{id}/draft`,
-`POST /api/memory/open-questions/{id}/resolution`;
+`POST /api/memory/open-questions/{id}/resolution`, `GET /api/memory/improvements`;
 `GET /api/memory/open-questions/{id}` adds `askers`. CLI: `agnes admin memory
-questions draft|decide`. Audit actions: `memory.open_question_draft`,
-`memory.open_question_resolved`.
+questions draft|decide`, `agnes admin memory improvements`. Audit actions:
+`memory.open_question_draft`, `memory.open_question_resolved`,
+`memory.improvements_read`.
 
 #### Offered in chat (`memory_question_offers`)
 

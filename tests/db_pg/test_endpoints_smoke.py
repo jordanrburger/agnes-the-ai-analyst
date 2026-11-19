@@ -1178,26 +1178,18 @@ class TestMemoryReviewSmoke:
         else:
             assert [r.status_code for r in responses] == [404] * 4, [r.text for r in responses]
 
-    def test_merge_is_off_until_switched_on(self, seeded_app_both):
-        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
-        if seeded_app_both["backend"] == "duckdb":
-            pytest.skip("the memory review API answers the typed 501 on DuckDB (test_lists)")
-        body = {"other_id": "prop_y", "statement": "s", "expected_statement": "s", "expected_other_statement": "s"}
-        r = c.post("/api/memory/proposals/prop_x/merge", json=body, headers=h)
-        assert r.status_code == 404, r.text
-        assert r.json()["detail"] == {"error": "proposal_merge_disabled"}
-
-    def test_reach_preview_answers_404_when_switched_off(self, seeded_app_both, monkeypatch):
+    def test_merge_answers_404_when_switched_off(self, seeded_app_both, monkeypatch):
         from app import switches
 
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
         if seeded_app_both["backend"] == "duckdb":
             pytest.skip("the memory review API answers the typed 501 on DuckDB (test_lists)")
         real = switches.switch_value
-        monkeypatch.setattr(switches, "switch_value", lambda name: name != "memory_decision_effects" and real(name))
-        r = c.get("/api/memory/reach", params={"scope": "all"}, headers=h)
+        monkeypatch.setattr(switches, "switch_value", lambda name: name != "memory_proposal_merge" and real(name))
+        body = {"other_id": "prop_y", "statement": "s", "expected_statement": "s", "expected_other_statement": "s"}
+        r = c.post("/api/memory/proposals/prop_x/merge", json=body, headers=h)
         assert r.status_code == 404, r.text
-        assert r.json()["detail"] == {"error": "memory_decision_effects_disabled"}
+        assert r.json()["detail"] == {"error": "proposal_merge_disabled"}
 
     def test_requires_a_curator(self, seeded_app_both):
         c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
@@ -1206,21 +1198,6 @@ class TestMemoryReviewSmoke:
         r = c.get("/api/memory/proposals", headers=h)
         assert r.status_code == 403, r.text
         assert r.json()["detail"] == {"error": "not_a_curator"}
-
-    def test_curator_tools_answer_404_when_switched_off(self, seeded_app_both, monkeypatch):
-        from app import switches
-
-        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
-        if seeded_app_both["backend"] == "duckdb":
-            pytest.skip("the memory review API answers the typed 501 on DuckDB (test_lists)")
-        real = switches.switch_value
-        monkeypatch.setattr(switches, "switch_value", lambda name: name != "memory_curator_tools" and real(name))
-        responses = [
-            c.get("/api/memory/curated-questions", headers=h),
-            c.put("/api/memory/proposals/prop_x/cosign", json={"domain_id": "md_x"}, headers=h),
-        ]
-        assert [r.status_code for r in responses] == [404, 404], [r.text for r in responses]
-        assert {r.json()["detail"]["error"] for r in responses} == {"not_found"}
 
 
 class TestMemoryLoopReadsSmoke:
@@ -1300,12 +1277,15 @@ class TestMemoryQuestionDecideSmoke:
         responses = [
             c.post(f"{base}/q_x/draft", json={}, headers=h),
             c.post(f"{base}/q_x/resolution", json={"target": "decision", "text": "Yes."}, headers=h),
+            c.get("/api/memory/improvements", headers=h),
         ]
         if seeded_app_both["backend"] == "duckdb":
-            assert [r.status_code for r in responses] == [501] * 2, [r.text for r in responses]
+            assert [r.status_code for r in responses] == [501] * 3, [r.text for r in responses]
             return
-        assert [r.status_code for r in responses] == [404, 404], [r.text for r in responses]
-        assert [r.json()["detail"]["error"] for r in responses] == ["question_not_found"] * 2
+        assert [r.status_code for r in responses] == [404, 404, 200], [r.text for r in responses]
+        assert [r.json()["detail"]["error"] for r in responses[:2]] == ["question_not_found"] * 2
+        assert responses[2].json()["questions"] == []
+        assert c.get("/api/memory/improvements", headers=_analyst_headers(seeded_app_both)).status_code == 403
         assert c.post(f"{base}/q_x/draft", json={}, headers=_analyst_headers(seeded_app_both)).status_code == 403
 
 
@@ -6404,6 +6384,51 @@ class TestSessionAnalysisSmoke:
         assert body["total"] == 0
         assert body["by_category"] == []
         assert "enabled" in body
+
+    def test_history_serves_on_pg_and_fails_clean_on_duckdb(self, seeded_app_both):
+        env = seeded_app_both
+        r = env["client"].get("/api/admin/session-analysis/history?range=all", headers=self._headers(env))
+        if env["backend"] == "duckdb":
+            assert r.status_code == 501, r.text
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["range"] == "all"
+        assert len(body["weeks"]) == 4
+        assert body["totals"]["conversations"] == 0
+        assert body["launch"]["source"] is None
+
+    def test_snapshots_round_trip_on_pg_and_fail_clean_on_duckdb(self, seeded_app_both, monkeypatch):
+        from app import switches
+
+        real = switches.switch_value
+        monkeypatch.setattr(
+            switches, "switch_value", lambda name: True if name == "session_analysis_snapshots" else real(name)
+        )
+        env = seeded_app_both
+        c, h = env["client"], self._headers(env)
+        r = c.post("/api/admin/session-analysis/snapshots", json={"label": "At launch"}, headers=h)
+        if env["backend"] == "duckdb":
+            assert r.status_code == 501, r.text
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert r.status_code == 201, r.text
+        snap = r.json()
+        assert snap["label"] == "At launch" and snap["backdated"] is False
+        assert snap["payload"]["adoption"]["conversations"] == 0
+        listed = c.get("/api/admin/session-analysis/snapshots", headers=h).json()
+        assert snap["id"] in {row["id"] for row in listed["snapshots"]} and listed["next_offset"] is None
+        assert c.get(f"/api/admin/session-analysis/snapshots/{snap['id']}", headers=h).status_code == 200
+        compared = c.get(
+            f"/api/admin/session-analysis/snapshots/compare?before={snap['id']}&after={snap['id']}", headers=h
+        )
+        assert compared.status_code == 200, compared.text
+        assert compared.json()["adoption"]["conversations_change"] == 0
+        csv = c.get(f"/api/admin/session-analysis/snapshots/{snap['id']}/download?format=csv", headers=h)
+        assert csv.status_code == 200 and csv.text.startswith("theme_id,theme,")
+        md = c.get(f"/api/admin/session-analysis/snapshots/{snap['id']}/download", headers=h)
+        assert md.status_code == 200 and md.text.startswith("# At launch")
 
     def test_facets_serves_on_pg_and_fails_clean_on_duckdb(self, seeded_app_both):
         env = seeded_app_both

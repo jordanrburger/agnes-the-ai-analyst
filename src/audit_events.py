@@ -364,6 +364,16 @@ CATALOG: dict[str, AuditEvent] = {
         "An admin opened one Conversation Taxonomy node with its member conversations "
         "(cross-user conversation summaries and verdicts).",
     ),
+    "session_analysis.snapshot.create": AuditEvent(
+        "session_analysis.snapshot.create",
+        "mutation",
+        "An admin saved a dated session analysis snapshot of adoption and success by Conversation Theme.",
+    ),
+    "session_analysis.snapshot.export": AuditEvent(
+        "session_analysis.snapshot.export",
+        "read",
+        "An admin exported a session analysis snapshot as Markdown or CSV (counts only).",
+    ),
     "session_topics_refit": AuditEvent(
         "session_topics_refit",
         "mutation",
@@ -3342,6 +3352,11 @@ CATALOG: dict[str, AuditEvent] = {
         "An admin decided an open knowledge question in one step, as a memory signal for review, a company "
         "decision that closed it, or a note proposed on a metric; params name the destination and how many "
         "askers were told.",
+    ),
+    "memory.improvements_read": AuditEvent(
+        "memory.improvements_read",
+        "read",
+        "An admin read what was improved in a period: decisions made, items approved and questions closed.",
     ),
     "memory.question_offer_requested": AuditEvent(
         "memory.question_offer_requested",

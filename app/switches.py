@@ -1205,29 +1205,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="memory_decision_effects",
-        purpose="rollout",
-        issue=5708,
-        introduced="2026-10-27",
-        default_on_since="2026-11-04",
-        config_keys=("features", "memory_decision_effects"),
-        env_var="",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Memory decisions state their effect and leave a record: the Approve dialog previews who the "
-            "knowledge will reach (GET /api/memory/reach) and names the items an approval retires, an edited "
-            "statement is approved as 'Approve without checks', retire proposals show their reason, decided "
-            "proposals link to the item they produced, a semantic finding moved to memory reads 'Moved to "
-            "memory', and a retired item says who retired it, through which proposal and why. Off: proposals "
-            "and items carry no effects or retirement record in the API and the review pages look as before. "
-            "Who retired an item is recorded either way."
-        ),
-    ),
-    Switch(
         name="knowledge_search_relevance_floor",
         purpose="rollout",
         issue=5272,
@@ -2141,6 +2118,29 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="session_analysis_snapshots",
+        purpose="rollout",
+        issue=4330,
+        introduced="2026-11-18",
+        config_keys=("session_analysis", "snapshots", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Saved session analysis snapshots on /admin/session-analysis: an admin takes a dated "
+            "snapshot of adoption (conversations and people) and success by Conversation Theme, "
+            "since launch and over the last four weeks, optionally back-dated, then lists, compares "
+            "and exports them as Markdown or CSV (`/api/admin/session-analysis/snapshots`, `agnes "
+            "admin session-analysis snapshots`). Snapshots hold counts only. Off: those routes answer "
+            "404 and the page hides the snapshots. The success history since launch "
+            "(`/history`) and the trend ranges are not gated. Needs `session_analysis` on. "
+            "Postgres-only. Read on every request."
+        ),
+    ),
+    Switch(
         name="session_analysis_failure_issues",
         purpose="rollout",
         introduced="2026-10-14",
@@ -2299,10 +2299,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=6527,
         introduced="2026-11-04",
+        default_on_since="2026-11-18",
         config_keys=("features", "memory_group_scoped_knowledge"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -2387,10 +2388,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=3839,
         introduced="2026-11-04",
+        default_on_since="2026-11-18",
         config_keys=("features", "memory_defined_term_guard"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -2407,10 +2409,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=5924,
         introduced="2026-10-29",
+        default_on_since="2026-11-18",
         config_keys=("corporate_memory_v2", "check_early_stop"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -2495,10 +2498,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=3258,
         introduced="2026-10-21",
+        default_on_since="2026-11-18",
         config_keys=("corporate_memory_v2", "proposal_merge"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -2608,7 +2612,8 @@ SWITCHES: tuple[Switch, ...] = (
             "their name that closes the question, or a definition note on an existing metric for semantic review. "
             "The people who asked are notified with their own wording: at once for a decision or a metric note, "
             "when the proposal is applied for a memory answer (never if it is rejected), and when a decision "
-            "request closes the question. Needs `corporate_memory_v2` on. Postgres-only. Draft makes one LLM "
+            "request closes the question. The Improvement Summary lists the questions closed, decisions made and "
+            "company-wide knowledge approved in a period, as Markdown for release notes. Needs `corporate_memory_v2` on. Postgres-only. Draft makes one LLM "
             "call, priced per person, 20 an hour at most; nothing else does. Off: the panel and notifications "
             "behave as before."
         ),
@@ -5810,53 +5815,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="improvement_review_counts",
-        purpose="rollout",
-        issue=5717,
-        introduced="2026-10-27",
-        default_on_since="2026-11-04",
-        config_keys=("features", "improvement_review_counts"),
-        env_var="",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Review lists and waiting counts on the Improvement area cover every proposal: the Review page "
-            "sends its Target, Action, Check and Domain filters to `GET /api/memory/proposals`, which filters "
-            "and counts every matching proposal (with a No domain option and semantic-layer edits filtered as "
-            "Edit), and one waiting count (memory proposals plus semantic-layer edits) is shown on the Review "
-            "tab, the admin Overview, the Proposals to review Inbox item and the Improvement badge, whose label names "
-            "each part. Inbox items for the Improvement queues and metric owners are titled by name with the "
-            "count on the second line, and the Proposals to review item (formerly Memory review) opens a short list of what waits instead of "
-            "the whole page. Off: filters narrow only the loaded page and each surface counts as before. "
-            "Postgres only. Live, read on every request."
-        ),
-    ),
-    Switch(
-        name="improvement_five_tabs",
-        purpose="rollout",
-        issue=5714,
-        introduced="2026-10-27",
-        default_on_since="2026-11-04",
-        config_keys=("features", "improvement_five_tabs"),
-        env_var="",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Improvement shows five tabs: Review, Corporate memory, Open questions, Source gaps and Health & impact. "
-            "Conflicts becomes a view of Review (filtered on the Resolve conflict action, with the items involved "
-            "named on each conflict row), and Loop health and Impact become one Health & impact page with an "
-            '"Is it running" and an "Is it helping" section under one 7, 14 or 30 day window (14 by default). '
-            "`/admin/improvement/conflicts` and `/admin/improvement/impact` redirect there. Off: the seven tabs, "
-            "as before. Read on every page load."
-        ),
-    ),
-    Switch(
         name="admin_server_resources",
         purpose="rollout",
         issue=5778,
@@ -6071,30 +6029,6 @@ SWITCHES: tuple[Switch, ...] = (
             "data tools over the `agnes` CLI. Off: every tool definition is sent on every call, as before. "
             "Read by the chat manager at each session spawn and by the foundation MCP server on every tool "
             "listing; a running session keeps the mode it started with."
-        ),
-    ),
-    Switch(
-        name="memory_curator_tools",
-        purpose="rollout",
-        issue=5709,
-        introduced="2026-10-27",
-        default_on_since="2026-11-04",
-        config_keys=("features", "memory_curator_tools"),
-        env_var="",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Domain curators review like admins: each curator gets one rolling Inbox item per domain they "
-            'curate ("Finance memory review", how many proposals are ready to decide and how many wait), '
-            "re-announced only when the ready count grows; curators and metric owners get Improvement in the "
-            "main navigation with that count; a group given a curation grant is told about the role in its "
-            "Inbox, and the Access page warns when the curated domain reaches nobody; curators see the open "
-            "questions in their domains read-only; and a curator of one domain a proposal names can co-sign "
-            'it ("Looks right for Sales") while an admin keeps the decision. Off: none of these, as before. '
-            "Live, read on every call."
         ),
     ),
     Switch(

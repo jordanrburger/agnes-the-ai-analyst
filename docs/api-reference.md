@@ -2530,8 +2530,49 @@ progress waits five minutes and tries again. Both need a super admin like the ra
 CLI: `agnes admin sensitivity-backfill --from --to [--yes]` (shows the estimate, then asks). MCP:
 `admin_session_sensitivity_backfill_estimate` (the estimate only).
 
+`GET taxonomy?trend=true&trend_range=4w|3m|launch|all` adds each node's
+`trend`: weekly `conversations` and `success_rate`, oldest first, in
+seven-day buckets from the start of the range (the last one ends now and can
+be shorter), each with `small_sample` (fewer than 10 conversations). `4w` (default) is four weeks, `3m` thirteen, `launch` runs
+from the launch date and `all` from the first analysed conversation.
+
+`GET /api/admin/session-analysis/history?range=4w|3m|launch|all` is the same
+history for the whole instance: `weeks` (each with `since`, `until`,
+`conversations`, `people`, `succeeded`, `success_rate`, `small_sample`),
+`totals`, `min_rate_count` and `launch` `{date, source}`, where `source` is
+`admin_set` (`session_analysis.launch_date`) or `first_conversation`.
+Conversations count by when they started; probe and test traffic and Correct
+Refusals are left out. Not gated by a switch. CLI: `agnes admin
+session-analysis history --range`. MCP: `admin_session_analysis_history`.
+
+Snapshots need the `session_analysis_snapshots` switch; while it is off,
+every snapshot route answers `404 session_analysis_snapshots_disabled`.
+`POST /api/admin/session-analysis/snapshots` `{label?, as_of?}` saves a
+snapshot (`201`): adoption (`conversations`, `people`, `succeeded`,
+`success_rate`, `small_sample`) since the launch date up to the end of
+`as_of` (default now) and over the four weeks before it, and the same per
+Conversation Theme. Counts only: no user ids, conversations or summaries.
+An `as_of` before today makes it `backdated`: it counts old conversations
+under the Themes that exist when it is taken. A future `as_of`, or one before
+the launch date, answers `422` with a validation error on `as_of`. Taking one needs an admin as
+well as Transcript access; it is audited as `session_analysis.snapshot.create`.
+`GET snapshots?limit=&offset=` lists them newest `as_of` first, a page at a
+time (`next_offset` is null on the last page), `GET snapshots/{id}`
+returns one with its `payload`, and `GET
+snapshots/compare?before=&after=` returns the adoption change and each Theme
+as `new`, `gone` or in `both`, matched by id (a renamed Theme stays `both`). `GET
+snapshots/{id}/download?format=markdown|csv` returns the snapshot as a file,
+audited as `session_analysis.snapshot.export`. CLI: `agnes admin
+session-analysis snapshots list|take|show|compare|export`. MCP:
+`admin_session_analysis_history` reads them; taking one is CLI and REST only.
+
 - /api/admin/session-analysis/summary
 - /api/admin/session-analysis/facets
+- /api/admin/session-analysis/history
+- /api/admin/session-analysis/snapshots
+- /api/admin/session-analysis/snapshots/compare
+- /api/admin/session-analysis/snapshots/{snapshot_id}
+- /api/admin/session-analysis/snapshots/{snapshot_id}/download
 - /api/admin/session-analysis/status
 - /api/admin/session-analysis/sensitivity
 - /api/admin/session-analysis/sensitivity/{source}/{thread_id}/override
@@ -10885,7 +10926,7 @@ route answers `200` for any signed-in caller, `401` otherwise, and is exempt
 from audit as UI support.
 
 `GET /api/page-data/settings` — `{memory, watches, personal_agent, personal_agent_href, inbox}`: which of the caller's settings areas the settings pages show.
-`GET /api/page-data/memory-review` — `{curator, metric_owner, topic_findings?, curator_tools?, curated_domain_ids?, five_tabs?, review_status?}`: the caller's memory review roles for the Improvement pages.
+`GET /api/page-data/memory-review` — `{curator, metric_owner, curated_domain_ids, topic_findings?, review_status?}`: the caller's memory review roles for the Improvement pages.
 `GET /api/page-data/artifacts` — the instance's Artifact settings (`web_editor`, `editor_assistant`, `edit_prompt`, `static_previews`, `public_links`, `default_visibility`, `host`, `origin`, `apps`, `metric_governance`).
 `GET /api/page-data/chat` — `{artifacts, web_journey_metrics, user_memory, media_upload, pin_to_home, voice}`: what the chat composer offers the caller.
 `GET /api/page-data/personal-agent` — `{agent_conversations, standing_instructions}`.
@@ -11393,9 +11434,8 @@ answered meanwhile.
 - /api/memory/domains
 - /api/memory/curated-questions
   The open knowledge questions in the domains the caller curates, read-only
-  (no conversation samples, no merge suggestions); `404 not_found` while
-  `memory_curator_tools` is off, `403 not_a_curator` without a curation
-  grant. An admin with transcript access sees every question with a domain.
+  (no conversation samples, no merge suggestions); `403 not_a_curator`
+  without a curation grant. An admin with transcript access sees every question with a domain.
 - /api/memory/domains/{slug}
   The domain's metadata and the active memory items in it that reach the
   caller (an admin sees every active item), each
@@ -11403,6 +11443,7 @@ answered meanwhile.
   deprecated name of `scope`, kept for one release; `disputed` is true while an
   open proposal contradicts the item). Empty while `corporate_memory_v2` is off.
 - /api/memory/impact
+- /api/memory/improvements
 - /api/memory/items
 - /api/memory/items/{item_id}
 - /api/memory/items/{item_id}/retire
@@ -11440,8 +11481,7 @@ answered meanwhile.
 - /api/memory/proposals/{proposal_id}/cosign
   `PUT {domain_id}`: a curator of one domain of a proposal that no one
   curator may decide records that it looks right for that domain; it shows in
-  the proposal's `cosigns`, and an admin still decides. `404 not_found` while
-  `memory_curator_tools` is off; `409 curator_decides`, `409 admin_decides`,
+  the proposal's `cosigns`, and an admin still decides. `409 curator_decides`, `409 admin_decides`,
   `409 proposal_not_open`, `403 not_a_curator`.
 - /api/memory/proposals/{proposal_id}/evaluations
 - /api/memory/proposals/{proposal_id}/merge
@@ -11590,6 +11630,17 @@ the decision is recorded or linked on the request or confirmed later, leaving
 out the requester and voters, who already hear from the request. `409
 question_decided` for a closed group or one being decided at that moment.
 Audited as `memory.open_question_resolved`.
+`GET /api/memory/improvements` (`since`, `until`, ISO date or time; default
+the seven days before now, at most 92 days, `422 empty_period` or `422
+period_too_long`) returns `{since, until, decisions, items, questions,
+questions_not_listed, markdown}`: company decisions confirmed in the period,
+company-wide memory items and semantic-layer proposals approved in it, and
+groups answered or decided in it with how many people asked, at most 100 of
+each. A decision carries its `status` now and a group `reopened` when it was
+asked again after that closure; both stay listed. A group whose wording trips the open question sensitivity screen is
+counted in `questions_not_listed`, not listed. `markdown` is the same summary
+ready for release notes. Admins with transcript access only; audited as
+`memory.improvements_read`.
 `POST /api/memory/open-questions/merge` (`{"question_ids"}`, 2-200 ids) puts
 the groups of those questions into one stored group and returns it (`422
 nothing_to_merge` when the ids name fewer than two groups); a closed group
@@ -11909,8 +11960,7 @@ item answers `409 target_not_active` on a second retire (which still closes a re
 `404 item_not_found`. Every one of these routes is
 Postgres-only: the typed `501` on the DuckDB app-state backend.
 
-While the `memory_decision_effects` switch is on, decisions state their effect
-and leave a record. Every memory proposal (list and detail) carries `effects`:
+Decisions state their effect and leave a record. Every memory proposal (list and detail) carries `effects`:
 `{retires: [{id, title, active}], reason, result: {item_id, revision}, moved_to_memory, moved_to}`
 (`retires` names the items an approval retires, with `id` and `title` null for an
 item in a domain the reader cannot see; `reason` is a retire proposal's reason;
@@ -11924,8 +11974,7 @@ repeated `domain_id`; admins, or a curator of every domain asked about) answers
 `{shared_with, reaches_almost_no_one}` for a scope and domains before they are
 approved, the same `shared_with` proposals and items carry;
 `reaches_almost_no_one` is true when the scope's group cannot read the domains.
-It answers `404` while the switch is off, when `effects` and `retirement` are
-`null`. The retire `note` is kept on the item either way.
+The retire `note` is kept on the item.
 
 Source gaps found in conversations are kept apart from it as
 `target_kind=source_gap`: the improvement agent writes every proposal it draws

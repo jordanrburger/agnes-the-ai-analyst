@@ -12,7 +12,7 @@ from app.auth.dependencies import require_person_credential
 from app.auth.super_admin import can_read_transcripts, require_transcript_access
 from app.services.admin_queue_notify import refreshes_admin_queue
 from src.audit_helpers import log_safe
-from src.corporate_memory.curation import curated_domain_ids, curator_tools_on, explicit_curated_domain_ids
+from src.corporate_memory.curation import curated_domain_ids, explicit_curated_domain_ids
 from src.corporate_memory.curator_routing import routing_on
 from src.corporate_memory.open_questions import (
     OpenQuestion,
@@ -196,7 +196,7 @@ def _domains(questions: list[OpenQuestion]) -> dict[str, OpenQuestionDomainOut]:
             continue
         routing = owners_for(domain_id)
         owner_ids = routing.user_ids if routing.source == SOURCE_DECISION_DOMAIN else []
-        curator_ids = curators_of(domain_id) if curator_tools_on() else []
+        curator_ids = curators_of(domain_id)
         info = users_repo().get_info_by_ids([*owner_ids, *curator_ids])
         domains[domain_id] = OpenQuestionDomainOut(
             domain_id=domain_id,
@@ -639,11 +639,8 @@ def list_curated_open_questions(
     empty) and without merge suggestions; answering, dismissing and every other change stay admin-only. A question
     with no domain set by an admin is not listed (a suggested domain does not count unless question asks are on and
     it clears the confidence bar, `domain_confident`), and while curator routing is
-    on an entry that is not a question is left out. Needs curator review tools on (`404 not_found` otherwise) and a curation grant
-    (`403 not_a_curator`).
+    on an entry that is not a question is left out. Needs a curation grant (`403 not_a_curator`).
     """
-    if not curator_tools_on():
-        raise HTTPException(status_code=404, detail={"error": "not_found"})
     curated = curated_domain_ids(user) if can_read_transcripts(user["id"]) else explicit_curated_domain_ids(user)
     if curated is not None and not curated:
         raise HTTPException(status_code=403, detail={"error": "not_a_curator"})
@@ -783,3 +780,120 @@ def resolve_memory_open_question(
         notified=resolution.notified,
     )
 
+
+improvements_router = APIRouter(
+    prefix="/api/memory/improvements", tags=["memory"], dependencies=[Depends(require_transcript_access)]
+)
+
+
+class ImprovedDecisionOut(BaseModel):
+    decision_id: str
+    title: str
+    statement: str
+    domain_name: str | None
+    decided_by_name: str | None
+    confirmed_at: str | None
+    status: str = Field(..., description="The decision's status now: `active`, `superseded` or `retired`.")
+
+
+class ImprovedItemOut(BaseModel):
+    proposal_id: str
+    target_kind: str
+    subject: str
+    statement: str | None
+    decided_at: str | None
+
+
+class ImprovedQuestionOut(BaseModel):
+    question_id: str
+    subject: str
+    status: str = Field(..., description="`answered` or `decided`.")
+    people: int
+    conversations: int
+    closed_at: str
+    decision_title: str | None
+    reopened: bool = Field(False, description="True when the question was asked again after this closure.")
+
+
+class ImprovementsOut(BaseModel):
+    since: str
+    until: str
+    decisions: list[ImprovedDecisionOut]
+    items: list[ImprovedItemOut]
+    questions: list[ImprovedQuestionOut]
+    questions_not_listed: int
+    markdown: str
+
+
+@improvements_router.get("", response_model=ImprovementsOut)
+def get_memory_improvements(
+    since: datetime | None = Query(None, description="Start of the period; defaults to seven days before `until`."),
+    until: datetime | None = Query(None, description="End of the period, exclusive; defaults to now."),
+    user: dict = Depends(require_admin),
+    _person: dict = Depends(require_person_credential),
+) -> ImprovementsOut:
+    """The Improvement Summary: what was improved in a period, for release notes. Admin only.
+
+    Company decisions confirmed in the period, company-wide memory items and semantic-layer proposals approved in
+    it (most supported first), and open knowledge questions answered or decided in it with how many people asked
+    (most first). A question whose wording names a person, pay, health, a client or another sensitive subject is
+    counted in `questions_not_listed` instead of listed. At most 100 of each. `markdown` is the same summary ready
+    to paste. Admins with transcript access only, like the open questions it lists. The period is at most 92 days (`422 period_too_long`, `422 empty_period`). `404 not_found` while
+    deciding in place (`memory_question_decide`) is off.
+    """
+    from src.corporate_memory.improvements import PeriodError, improvements, period, to_markdown
+
+    _require_decide()
+    try:
+        start, end = period(since, until)
+    except PeriodError as exc:
+        raise HTTPException(status_code=422, detail={"error": exc.code}) from exc
+    found = improvements(start, end)
+    log_safe(
+        user_id=user["id"],
+        action="memory.improvements_read",
+        resource="memory_improvements",
+        params={"decisions": len(found.decisions), "items": len(found.items), "questions": len(found.questions)},
+        result="success",
+    )
+    return ImprovementsOut(
+        since=start.isoformat(),
+        until=end.isoformat(),
+        decisions=[
+            ImprovedDecisionOut(
+                decision_id=row["id"],
+                title=row["title"],
+                statement=row["statement"],
+                domain_name=row.get("domain_name"),
+                decided_by_name=row.get("decided_by_name"),
+                confirmed_at=_iso(row.get("confirmed_at")),
+                status=row["status"],
+            )
+            for row in found.decisions
+        ],
+        items=[
+            ImprovedItemOut(
+                proposal_id=row["id"],
+                target_kind=row["target_kind"],
+                subject=row["subject"],
+                statement=row.get("statement"),
+                decided_at=_iso(row.get("decided_at")),
+            )
+            for row in found.items
+        ],
+        questions=[
+            ImprovedQuestionOut(
+                question_id=q.question_id,
+                subject=q.subject,
+                status=q.status,
+                people=q.people,
+                conversations=q.conversations,
+                closed_at=q.closed_at.isoformat(),
+                decision_title=q.decision_title,
+                reopened=q.reopened,
+            )
+            for q in found.questions
+        ],
+        questions_not_listed=found.questions_not_listed,
+        markdown=to_markdown(found),
+    )

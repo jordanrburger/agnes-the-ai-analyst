@@ -706,6 +706,67 @@ class SessionFacetsPgRepository:
                 ],
             }
 
+    def _history_terms(self, since: datetime | None, until: datetime) -> list[Any]:
+        table = SessionFacet.__table__
+        terms = [
+            table.c.conversation_start.isnot(None),
+            table.c.conversation_start < until,
+            table.c.is_probe.is_(False),
+            table.c.correct_refusal.isnot(True),
+            _not_private(),
+        ]
+        if since is not None:
+            terms.append(table.c.conversation_start >= since)
+        return terms
+
+    def first_conversation_start(self) -> datetime | None:
+        table = SessionFacet.__table__
+        stmt = sa.select(sa.func.min(table.c.conversation_start)).where(
+            table.c.conversation_start.isnot(None),
+            table.c.is_probe.is_(False),
+            table.c.correct_refusal.isnot(True),
+            _not_private(),
+        )
+        with self._engine.connect() as conn:
+            return conn.execute(stmt).scalar()
+
+    def adoption(self, *, since: datetime | None, until: datetime) -> dict[str, int]:
+        table = SessionFacet.__table__
+        stmt = sa.select(
+            sa.func.count().label("conversations"),
+            sa.func.count(sa.distinct(table.c.user_id)).label("people"),
+            sa.func.count().filter(table.c.task_succeeded.is_(True)).label("succeeded"),
+        ).where(*self._history_terms(since, until))
+        with self._engine.connect() as conn:
+            row = conn.execute(stmt).one()
+        return {"conversations": int(row.conversations), "people": int(row.people), "succeeded": int(row.succeeded)}
+
+    def weekly_history(self, *, since: datetime, until: datetime) -> dict[int, dict[str, int]]:
+        table = SessionFacet.__table__
+        bucket = sa.cast(
+            sa.func.floor(sa.extract("epoch", table.c.conversation_start - sa.literal(since)) / 604800),
+            sa.Integer,
+        ).label("bucket")
+        stmt = (
+            sa.select(
+                bucket,
+                sa.func.count().label("conversations"),
+                sa.func.count(sa.distinct(table.c.user_id)).label("people"),
+                sa.func.count().filter(table.c.task_succeeded.is_(True)).label("succeeded"),
+            )
+            .where(*self._history_terms(since, until))
+            .group_by(bucket)
+        )
+        with self._engine.connect() as conn:
+            return {
+                int(r.bucket): {
+                    "conversations": int(r.conversations),
+                    "people": int(r.people),
+                    "succeeded": int(r.succeeded),
+                }
+                for r in conn.execute(stmt)
+            }
+
     def daily_trend(
         self,
         since: datetime,
