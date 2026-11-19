@@ -212,6 +212,15 @@ def test_a_rate_limit_is_waited_out_with_the_advised_delay(world):
     assert 1.0 <= world.sleeps[0] < 2.0
 
 
+def test_a_blank_account_reference_is_refused_not_ignored(world):
+    world.sweep("entra")
+    holder = world.scalar("SELECT id FROM directory_people LIMIT 1")
+    blank = world.client.post(
+        f"/api/admin/directory/people/{holder}/link", json={"user_id": "   "}, headers=_auth(world.token)
+    )
+    assert blank.status_code == 404 and blank.json()["detail"]["error"] == "directory_user_not_found"
+
+
 def test_a_provider_that_outlasts_the_budget_reports_a_timeout(world):
     world.mock.scenario("rate_limit", vendor="entra", params={"count": 1, "retry_after": 30})
     done = world.sweep("entra", budget_seconds=1.0)

@@ -1130,7 +1130,7 @@ class DirectoryPgRepository:
             with self._engine.begin() as conn:
                 _lock_all(conn)
                 for outcome in (
-                    self._link_account(conn, person_id, user_id) if user_id else "linked",
+                    self._link_account(conn, person_id, user_id) if user_id is not None else "linked",
                     self._link_unmatched(conn, person_id, unmatched_id) if unmatched_id else "linked",
                 ):
                     if outcome != "linked":
@@ -1237,8 +1237,10 @@ class DirectoryPgRepository:
             remaining = (
                 conn.execute(
                     sa.text(
-                        "SELECT source, external_id, profile FROM directory_unmatched "
-                        "WHERE person_id = :p AND source = :s ORDER BY id"
+                        "SELECT u.source, u.external_id, u.profile FROM directory_unmatched u "
+                        "WHERE u.person_id = :p AND u.source = :s AND NOT EXISTS "
+                        "(SELECT 1 FROM directory_sync_rows r WHERE r.source = u.source AND r.person_id = :p) "
+                        "ORDER BY u.id"
                     ),
                     {"p": person_id, "s": held["source"]},
                 )
