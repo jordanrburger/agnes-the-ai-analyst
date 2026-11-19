@@ -100,6 +100,26 @@ async def _take(key: str, deadline: float, config: dict[str, int]) -> bool:
         _waiting.discard(key)
 
 
+def admit_now(user: Any, client_ip: str | None = None) -> bool:
+    from app.artifacts.access import human_id
+    from app.auth.rate_limit import limiter
+
+    if user is None:
+        return False
+    if not limiter.enabled:
+        return True
+    config = limits()
+    keys = [f"artifact-link:user:{human_id(user)}"]
+    if client_ip:
+        keys.append(f"artifact-link:ip:{client_ip}")
+    for key in keys:
+        wait = _take_now(key, config)
+        if wait is None or wait > 0:
+            logger.info("artifact-link throttle: refused a lookup")
+            return False
+    return True
+
+
 async def admit(request: Request, user: Any) -> bool:
     from app.auth.rate_limit import limiter
 
@@ -114,4 +134,4 @@ async def admit(request: Request, user: Any) -> bool:
     return True
 
 
-__all__ = ["DEFAULTS", "RETRY_AFTER_S", "admit", "limits"]
+__all__ = ["DEFAULTS", "RETRY_AFTER_S", "admit", "admit_now", "limits"]

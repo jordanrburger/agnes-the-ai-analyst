@@ -289,7 +289,7 @@ def _resolve_artifact(ref: Any, user: Any) -> tuple[dict | None, str | None]:
         from src.artifacts.refs import ArtifactRefError
 
         try:
-            token = access.ref_token(ref)
+            token = access.ref_token(ref, user)
         except ArtifactRefError:
             return None, None
         artifact = access.resolve_agent_artifact(token)

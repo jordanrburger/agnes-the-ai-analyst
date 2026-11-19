@@ -143,3 +143,27 @@ def test_an_unreachable_backend_refuses_the_lookup(throttle, monkeypatch):
 
     monkeypatch.setattr(backend, "bucket_take", down)
     assert asyncio.run(module.admit(_request("192.0.2.10"), None)) is False
+
+
+def test_a_chat_source_is_not_resolved_once_the_bucket_is_empty(throttle, monkeypatch):
+    from app.artifacts import access
+    from app.chat.artifact_sources import _ref_token
+
+    module, _clock, _backend = throttle
+    _limits(monkeypatch, module, burst=1)
+    access._resolved_words.clear()
+    looked_up: list[str] = []
+
+    class _Repo:
+        def get_by_link_words(self, words):
+            looked_up.append(words)
+            return None
+
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _Repo())
+    monkeypatch.setattr("app.auth.public_url.shareable_origin", lambda: "https://agnes.example.com")
+    user = {"id": "u7"}
+    ref = "https://agnes.example.com/a/acorn-acorn-acorn-acorn"
+
+    assert _ref_token(ref, user) is None
+    assert _ref_token(ref, user) is None
+    assert looked_up == ["acorn-acorn-acorn-acorn"]

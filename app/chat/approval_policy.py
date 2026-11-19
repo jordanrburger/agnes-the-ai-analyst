@@ -37,7 +37,7 @@ def _updates_own_private_artifact(arguments: dict, user: dict) -> bool:
     if not isinstance(ref, str) or not ref.strip():
         return False
     try:
-        token = access.ref_token(ref)
+        token = access.ref_token(ref, user)
     except ArtifactRefError:
         return False
     artifact = access.resolve_agent_artifact(token)
