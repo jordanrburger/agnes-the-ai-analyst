@@ -1153,7 +1153,7 @@ settlement do not read the switch, and a step whose call is in flight still obse
 ## Email in a person's name
 
 Part of `agent_workflows`. `email.send` needs the instance's mail relay, and `email.find_replies` the reply mailbox
-below; readiness is red while either is missing.
+below; readiness is red while either is missing. A workflow that only sends needs no reply mailbox.
 
 - Transport (`src/workflows/mail_send.py`): the instance's SMTP relay (`SMTP_HOST` and friends, the operator
   configuration that already serves sign-in links). It is a separate sender from `send_smtp_email`, which is
@@ -1184,16 +1184,22 @@ below; readiness is red while either is missing.
   connection; a seeded test run never reads live mail. Only a send of the same run can be read: a later
   scheduled run cannot read an earlier run's send, so wait inside the run (a person step) before reading.
 - Reply routing (`src/workflows/reply_mailbox.py`): `Reply-To` lists the sender and a per-email reply address from
-  `workflows.email_reply_address_template`. The template is mandatory for `email.send`: unset, without `{token}`
-  or forming an address the mailbox search cannot use (anything outside letters, digits and `._%+-@`) makes the
-  send refuse and readiness red; there is no sender-only fallback. The token is 20 base32 characters, an HMAC of
-  the server signing secret over the root run and the invocation key, so planning again, a restart or another
-  worker gives the same token and a new invocation a new one. It is part of the approved payload, so the approval
-  covers both Reply-To addresses. Rotating the signing secret changes the token a later plan would derive:
-  replies to emails sent before the rotation stay readable (the address is stored with the send record), but an
-  approval that was still pending at the rotation has to be approved again. The email carries a footer saying
-  replies are also received by Agnes; the sender consent covers the reply domain, and the digest the sender
-  confirms includes it, so a consent given for one domain cannot be submitted for another.
+  `workflows.email_reply_address_template`. A template that is set but has no `{token}` or forms an address the
+  mailbox search cannot use (anything outside letters, digits and `._%+-@`) makes the send refuse and readiness
+  red. An unset template is red only for a workflow that reads replies with `email.find_replies`; a workflow that
+  only sends gets an OK readiness item (`replies_not_received`) and its emails go out with `Reply-To` listing the
+  sender alone, an empty reply address and mailbox in the payload and the send record, and no footer line about
+  replies, so a reply reaches the sender and Agnes never receives it. The executor reads the pinned definition to
+  decide, so a workflow that reads replies still refuses to send without a template. The token is 20 base32
+  characters, an HMAC of the server signing secret over the root run and the invocation key, so planning again,
+  a restart or another worker gives the same token and a new invocation a new one. It is part of the approved
+  payload, so the approval covers both Reply-To addresses. Rotating the signing secret changes the token a later
+  plan would derive: replies to emails sent before the rotation stay readable (the address is stored with the
+  send record), but an approval that was still pending at the rotation has to be approved again. An email with a
+  reply address carries a footer saying replies are also received by Agnes; the sender consent covers the reply
+  domain (empty when there is no reply address), and the digest the sender confirms includes it, so a consent
+  given for one domain cannot be submitted for another, and setting the template later asks the sender to agree
+  again.
 - Durable send record: before the relay is contacted, the executor writes `{message_id, reply_address, mailbox,
   recipients, send_started_at}` into the step run's decision (`send_record`); if that write fails nothing is
   sent. The mailbox identity comes from the approved payload, `send_started_at` is taken immediately before the
