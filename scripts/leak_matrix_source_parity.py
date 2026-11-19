@@ -1,16 +1,4 @@
 #!/usr/bin/env python3
-"""Write a leak_matrix config for the graph's source-parity check on one instance.
-
-For each Source Record kind the graph holds (table, metric, artifact, skill,
-memory, organisation), pick subjects evidenced only by their own source, some
-the persona can open and some it can't, and declare them as `fact_subjects`.
-Run `scripts/leak_matrix.py --config OUT --redact` with the same persona token
-afterwards. See docs/leak-matrix.md, "Source parity for anchored claims".
-
-Every request is a read. The config holds subject ids and source ids, so keep
-it out of the repository; this script prints only counts per kind.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -48,10 +36,12 @@ def _own_source(client: Any, token: str, subject: dict, kind: str, list_table: O
     return source
 
 
-def _evidenced_only_by(client: Any, token: str, subject_id: str, source: dict) -> bool:
+def _evidenced_only_by(client: Any, token: str, subject_id: str, source: dict, *, absent_is_fine: bool = False) -> bool:
     status, body = client.call(
         "POST", "/api/graph/neighbors", token, {"subject_id": subject_id, "depth": 1, "include_claims": 3}
     )
+    if status == 404 and absent_is_fine:
+        return True
     if status != 200 or not isinstance(body, dict):
         return False
     truncated = body.get("truncated") or {}
@@ -81,9 +71,14 @@ def pick_subjects(
     report: dict[str, dict[str, Any]] = {}
     for kind in KINDS:
         status, body = client.call("POST", "/api/graph/search", discovery_token, {"type": kind, "limit": SEARCH_LIMIT})
-        subjects = (body.get("subjects") or []) if status == 200 and isinstance(body, dict) else []
-        row: dict[str, Any] = {"subjects": len(subjects), "checked": 0, "single_source": 0, "open": 0, "closed": 0}
+        row: dict[str, Any] = {"subjects": 0, "checked": 0, "single_source": 0, "open": 0, "closed": 0}
         report[kind] = row
+        if status != 200 or not isinstance(body, dict):
+            row["discovery_failed"] = True
+            row["not_testable"] = f"discovery search failed (HTTP {status})"
+            continue
+        subjects = body.get("subjects") or []
+        row["subjects"] = len(subjects)
         if kind == "organisation" and subjects and not list_table:
             row["not_testable"] = "pass --organisation-list-table"
             continue
@@ -93,6 +88,9 @@ def pick_subjects(
             row["checked"] += 1
             source = _own_source(client, discovery_token, subject, kind, list_table)
             if source is None or not _evidenced_only_by(client, discovery_token, str(subject["id"]), source):
+                continue
+            if not _evidenced_only_by(client, persona.token or "", str(subject["id"]), source, absent_is_fine=True):
+                row["other_evidence_for_persona"] = row.get("other_evidence_for_persona", 0) + 1
                 continue
             row["single_source"] += 1
             readable = _source_readable(client, persona, source)
@@ -125,6 +123,8 @@ def pick_subjects(
 def build_config(client: Any, base_url: str, persona: Persona, token_ref: str, picked: list[dict]) -> dict:
     _, catalog = client.call("GET", "/api/v2/catalog", persona.token)
     _, collections = client.call("GET", "/api/collections", persona.token)
+    _, type_map = client.call("GET", "/api/graph/type-map", persona.token)
+    graph_total = type_map.get("total") if isinstance(type_map, dict) else None
     return {
         "base_url": base_url,
         "personas": [
@@ -133,6 +133,7 @@ def build_config(client: Any, base_url: str, persona: Persona, token_ref: str, p
                 "token": token_ref,
                 "expect_tables": _table_ids(catalog),
                 "expect_collections": _collection_ids(collections),
+                "expect_graph_subjects": graph_total if isinstance(graph_total, int) else 0,
             }
         ],
         "fact_subjects": picked,
@@ -181,7 +182,7 @@ def main() -> int:
             f"{row['single_source']:3d}  open {row['open']}  closed {row['closed']}  {verdict}"
         )
     print(f"{len(picked)} subject(s) written to the config")
-    return 0
+    return 1 if any(row.get("discovery_failed") for row in report.values()) else 0
 
 
 if __name__ == "__main__":

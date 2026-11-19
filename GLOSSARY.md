@@ -91,6 +91,10 @@ _Avoid_: Anchor, source document, record (unqualified)
 How Claims get into the graph from Source Records with no LLM call: a sweep compares each object with what the graph holds, writes what changed and removes what is gone. It records that an artifact uses a table or a metric, that a metric is computed from a table, and, where it is turned on, that a skill or an organisational memory item mentions a table, a metric or an Organisation from the Entity List.
 _Avoid_: Record sync, graph import
 
+**Untracked Dependent**:
+A kind of thing that can depend on a table or a metric but that the Record Route does not record yet: data apps, and pipelines that run outside Agnes. Where it is turned on, a graph answer that holds a table or a metric lists these kinds as unknown, so nobody reads their absence as "nothing depends on it". A kind stops being one once the Record Route records it.
+_Avoid_: Missing dependent, unsupported source, blind spot
+
 **Entity List**:
 A table an admin names whose rows are the Organisations the Knowledge Graph knows: one Organisation per row, kept apart by the row's id, so two with the same name stay two. Only each row's id and name are read, and the id is never shown. A mention links to a row only when its name matches exactly one row once legal forms are dropped; a name matching several rows links to none and waits for review. Everyone who may read the table sees all its Organisations, and nobody does while it carries an access policy.
 _Avoid_: Customer list, master list, entity table

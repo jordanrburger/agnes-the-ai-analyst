@@ -170,13 +170,20 @@ class Finding:
 
 class Redactor:
     _EXCERPT = re.compile(r"(status \d+): .*$", re.DOTALL)
-    _VALUE = re.compile(r"\{.*\}|'[^']*'|\"[^\"]*\"", re.DOTALL)
+    _VALUE = re.compile(r"\{.*\}|'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"|`[^`]*`", re.DOTALL)
+    _DECLARED = ("name", "edge_type", "via_edge_type", "via_far_id", "facet")
 
-    def __init__(self, fact_subjects: list) -> None:
+    def __init__(self, fact_subjects: list, extra: tuple = ()) -> None:
         self.labels = {
             str(entry["id"]).strip(): str(entry.get("label") or f"subject#{index}")
             for index, entry in enumerate(fact_subjects, 1)
         }
+        secrets = {str(value) for value in extra if value}
+        for entry in fact_subjects:
+            secrets.update(str(entry[key]) for key in self._DECLARED if entry.get(key))
+            source = entry.get("source") if isinstance(entry.get("source"), dict) else {}
+            secrets.update(str(source[key]) for key in ("id", "name") if source.get(key))
+        self.secrets = sorted(secrets, key=len, reverse=True)
 
     def resource(self, value: str) -> str:
         if not value:
@@ -186,11 +193,14 @@ class Redactor:
         return self.labels[value]
 
     def detail(self, text: str) -> str:
-        return self._VALUE.sub("<redacted>", self._EXCERPT.sub(r"\1", text))
+        text = self._EXCERPT.sub(r"\1", text)
+        for raw, label in self.labels.items():
+            text = text.replace(raw, label)
+        for secret in self.secrets:
+            text = text.replace(secret, "<redacted>")
+        return self._VALUE.sub("<redacted>", text)
 
     def text(self, value: str) -> str:
-        for raw, label in self.labels.items():
-            value = value.replace(raw, label)
         return self.detail(value)
 
     def items(self, values: Optional[list]) -> str:
@@ -1378,7 +1388,16 @@ def main() -> int:
         if p.token and p.kind != "agent_pat":
             cross_check(client, p, findings)
 
-    redactor = Redactor(fact_subjects) if args.redact else None
+    declared = (
+        tuple(
+            value
+            for p in personas
+            for value in (*p.expect_tables, *p.expect_collections, *p.expect_files, *(p.expect_listed or []))
+        )
+        + tuple(c.get("text") for c in canaries)
+        + tuple(c.get("filename") for c in canaries)
+    )
+    redactor = Redactor(fact_subjects, declared) if args.redact else None
     print(render(personas, findings, redactor))
 
     if args.json_out and redactor is not None:

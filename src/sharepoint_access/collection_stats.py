@@ -1,18 +1,18 @@
 from __future__ import annotations
 
-from typing import Optional
+from typing import Optional, Union
 
 import sqlalchemy as sa
-from sqlalchemy.engine import Connection
+from sqlalchemy.engine import Connection, Engine
+
+_UNBUILT = sa.text(
+    "SELECT NOT EXISTS (SELECT 1 FROM graph_collection_stats) "
+    "AND EXISTS (SELECT 1 FROM claims WHERE id IS DISTINCT FROM :excluding)"
+)
 
 
-def unbuilt(conn: Connection, excluding_claim_id: Optional[str] = None) -> bool:
-    return bool(
-        conn.execute(
-            sa.text(
-                "SELECT NOT EXISTS (SELECT 1 FROM graph_collection_stats) "
-                "AND EXISTS (SELECT 1 FROM claims WHERE id IS DISTINCT FROM :excluding)"
-            ),
-            {"excluding": excluding_claim_id},
-        ).scalar()
-    )
+def unbuilt(bind: Union[Connection, Engine], excluding_claim_id: Optional[str] = None) -> bool:
+    if isinstance(bind, Engine):
+        with bind.connect() as conn:
+            return unbuilt(conn, excluding_claim_id)
+    return bool(bind.execute(_UNBUILT, {"excluding": excluding_claim_id}).scalar())

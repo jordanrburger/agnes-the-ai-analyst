@@ -104,10 +104,16 @@ instance, so nobody picks subjects by hand. With an admin token that sees every
 artifact (for discovery) and the non-admin's own token, it takes, for each kind,
 subjects evidenced only by their own source: one claim, from that source, and
 every edge at the subject evidenced by the same source, since an edge's claim
-also makes its endpoints visible. It then reads each source directly as the
-non-admin and keeps up to `--per-kind` subjects they can open and as many they
-can't. A kind with none on one side is reported "not testable" rather than
-widened.
+also makes its endpoints visible. Because the discovery token sees only what it
+may read, a skill it holds no grant on could still evidence a subject, so each
+subject is checked again through the non-admin's own neighbors read, and dropped
+if they see evidence from any other source. It then reads each source directly
+as the non-admin and keeps up to `--per-kind` subjects they can open and as many
+they can't. A kind with none on one side is reported "not testable" rather than
+widened. A graph search that fails is reported as a failed discovery and makes
+the generator exit 1, never as a kind with no subjects. The persona's current
+graph total becomes its `expect_graph_subjects` baseline, since Source Records
+let a persona with no collection see subjects.
 
 ```bash
 python scripts/leak_matrix_source_parity.py --base-url https://agnes.example.com \

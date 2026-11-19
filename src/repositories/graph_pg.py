@@ -1113,18 +1113,19 @@ class GraphPgRepository:
         corpus_file_id: str,
         new_claim_id: str,
     ) -> None:
-        """Best-effort wrapper around :meth:`_bump_collection_stats_impl`
-        under its OWN savepoint, so a failure (the S9 backfill tests pin the
-        schema to before these tables existed) rolls back only the stats
-        bookkeeping, never the claim. Does nothing while stats are unbuilt
-        (no stats row, other claims exist): readers then use the `claims`
-        scan, and one row would switch every collection to its empty stats,
-        so only the full `rebuild_collection_stats` turns stats on."""
-        # Gap #78 follow-up: bumped unconditionally, BEFORE the try below —
-        # the claim itself is already written by the time this runs
-        # (`add_claim` only calls this after a genuinely new row), so the
-        # cache-invalidation signal must not depend on whether the stats
-        # bookkeeping savepoint below happens to succeed.
+        """Best-effort wrapper around :meth:`_bump_collection_stats_impl`:
+        runs it under its OWN savepoint, so a failure there (the one
+        expected case: `tests/db_pg/test_graph_read_pg.py`'s S9 backfill
+        tests deliberately pin the Alembic chain to
+        ``0083_ingest_runs_source_urls`` — before these tables existed —
+        and seed data through this exact method, the same precedent the
+        ``audience`` column's own docstring above already sets) rolls back
+        ONLY the stats bookkeeping, never the claim `add_claim` just wrote.
+        This summary is deliberately a best-effort accelerator, never a
+        correctness-critical store — every reader falls back to the
+        original `claims` scan when it is missing/stale (see
+        `rebuild_collection_stats`'s docstring), so degrading silently here
+        is the correct failure mode, not a swallowed bug."""
         _bump_corpus_graph_version(corpus_id)
         try:
             with conn.begin_nested():
@@ -1540,9 +1541,8 @@ class GraphPgRepository:
                 stale = conn.execute(sa.text("SELECT corpus_id FROM graph_collection_stats")).scalars().all()
             targets = sorted({*touched, *stale})
         else:
-            with self._engine.connect() as conn:
-                if collection_stats_unbuilt(conn):
-                    return {"collections_rebuilt": 0}
+            if collection_stats_unbuilt(self._engine):
+                return {"collections_rebuilt": 0}
             targets = sorted(set(corpus_ids))
 
         for corpus_id in targets:
