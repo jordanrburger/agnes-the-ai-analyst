@@ -94,7 +94,7 @@ def show_query(
     query_id: str = typer.Argument(..., help="Query id or slug"),
     as_json: bool = typer.Option(False, "--json", help="Print the full query as JSON"),
 ):
-    """Show a certified query: its SQL, parameters, inputs, definition hash and certification."""
+    """Show a certified query: SQL, parameters, inputs, hash and certification."""
     resp = api_get(f"/api/certified-queries/{_ref(query_id)}")
     if resp.status_code != 200:
         _fail(resp)
