@@ -3878,56 +3878,8 @@ FIELDS: dict[str, _Field] = {
         "group": "Support",
         "tier": "advanced",
         "help": "While a rubric is on, a new issue report waits until it is assigned a responder, and only a "
-        "report assigned to the support tracker is sent there. Set the rubric with agnes admin issue rubric set. "
-        "Off by default.",
-        "control": "toggle",
-    },
-    "features.issue_responders": {
-        "label": "Responder queues for issue reports",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "With issue triage and its rubric on, members of a responder group work the reports assigned "
-        "to their group on My reports, and can reassign them. Off by default.",
-        "control": "toggle",
-    },
-    "features.issue_participants": {
-        "label": "Participants on issue reports",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "The reporter, a responder or an admin adds other users to an issue report: they see it as the "
-        "reporter does, reply on it and get its notifications, under Shared with me. At most 20 per report. "
-        "Off by default.",
-        "control": "toggle",
-    },
-    "features.issue_awaiting_reporter": {
-        "label": "Mark issue reports as waiting on the reporter",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "An admin, or a responder of the report, marks an open report as waiting on its reporter, who is "
-        "notified. A reply from the reporter returns it to open. Not offered for a report the support tracker holds. "
-        "Off by default.",
-        "control": "toggle",
-    },
-    "features.issue_responder_reply_items": {
-        "label": "Tell responder groups when a reporter replies",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "With responder queues on, a reply by the reporter or a participant gives the responder group a "
-        "Needs you item until someone in the group or an admin answers, or the report is resolved or reassigned. Off by default.",
-        "control": "toggle",
-    },
-    "features.issue_duplicates": {
-        "label": "Mark issue reports as duplicates",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "With responder queues and participants on, a responder or an admin marks a report a duplicate of "
-        "another: it is resolved here, its reporter and participants join the original, and a duplicate the support "
-        "tracker holds is withdrawn from it. Off by default.",
+        "report assigned to the support tracker is sent there, and members of a responder group work the reports "
+        "assigned to their group on My reports. Set the rubric with agnes admin issue rubric set. Off by default.",
         "control": "toggle",
     },
     "features.issue_connectors": {

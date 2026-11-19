@@ -88,13 +88,10 @@ def test_a_support_reply_lands_in_the_reporters_inbox(env):
 
 
 @PG_ONLY
-def test_a_participant_gets_what_the_reporter_gets(env, monkeypatch):
-    from app import switches
+def test_a_participant_gets_what_the_reporter_gets(env):
     from app.auth.jwt import create_access_token
     from src.repositories import users_repo
 
-    real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: name == "issue_participants" or real(name))
     users_repo().create(id="colleague1", email="colleague@test.com", name="Colleague")
     colleague = {"Authorization": f"Bearer {create_access_token('colleague1', 'colleague@test.com')}"}
     report = env["report"]

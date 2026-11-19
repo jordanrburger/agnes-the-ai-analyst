@@ -63,7 +63,6 @@ from app.utils import get_data_dir
 from src import url_safety
 from src.issue_answer_hold import ACTIVE_STATES as ANSWER_HOLD_ACTIVE_STATES
 from src.issue_answer_hold import EFFECT_RESOLVED, answer_first_on, is_thanks, thanks_phrases
-from src.issue_awaiting import awaiting_on
 from src.issue_duplicates import (
     MAX_DUPLICATE_REASON_CHARS,
     REFUSED_HAS_DUPLICATES,
@@ -71,7 +70,7 @@ from src.issue_duplicates import (
     REFUSED_ORIGINAL_RESOLVED,
     REFUSED_SAME_REPORT,
 )
-from src.issue_participants import MAX_PARTICIPANTS, may_see, participants_on
+from src.issue_participants import MAX_PARTICIPANTS, may_see
 from src.issue_privacy import AUDIT_RIGHT, TRANSCRIPT_RIGHT, issue_right, restricted_page_sql, withheld_from_sinks
 from src.issue_responders import MAX_REASSIGN_REASON_CHARS, active_rubric, live_targets, responds_to, scope_for
 from src.issue_triage import (
@@ -611,8 +610,7 @@ class IssueAnswerHold(BaseModel):
 class IssueDetail(IssueStaffQueueRow):
     """One report and its comment thread, as ``GET /api/issues/{id}`` returns it.
 
-    ``participants`` is set while participants are on; ``participant_history`` (every add and removal) only for
-    the report's responders and admins."""
+    ``participant_history`` (every add and removal) is set only for the report's responders and admins."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -628,8 +626,7 @@ class IssueDetail(IssueStaffQueueRow):
     awaiting_reporter: Literal["mark", "undo"] | None = Field(
         default=None,
         description="What the caller can do now with the report waiting on its reporter: `mark` an open report, "
-        "`undo` one that waits. Null when neither: not staff, the switch is off, the support tracker holds it, or it "
-        "is resolved.",
+        "`undo` one that waits. Null when neither: not staff, the support tracker holds it, or it is resolved.",
     )
     session_analysis_conversations: list[SessionAnalysisConversation] | None = Field(
         default=None,
@@ -686,7 +683,6 @@ class IssueQueueEnvelope(BaseModel):
     categorizes: bool | None = None
     mirror_gap: list[IssueMirrorGap] | None = None
     responder_queue: bool | None = None
-    shared_with_me: bool | None = None
 
 
 class IssueStaffQueueEnvelope(IssueQueueEnvelope):
@@ -733,7 +729,7 @@ def _add_comment(repo: Any, issue_id: str, **fields: Any) -> dict:
         return repo.add_comment(
             issue_id,
             replies_on_closed=True,
-            reopens_awaiting=awaiting_on(),
+            reopens_awaiting=True,
             thanks=not fields.get("attachments_expected") and is_thanks(fields["body"], thanks_phrases()),
             **fields,
         )
@@ -973,7 +969,7 @@ def _not_found(issue_ref: str) -> HTTPException:
 
 
 def _participates(repo: Any, row: dict, user_id: str) -> bool:
-    return participants_on() and bool(repo.is_participant(row["id"], user_id))
+    return bool(repo.is_participant(row["id"], user_id))
 
 
 def _responder_team(row: dict) -> str | None:
@@ -2150,12 +2146,7 @@ async def list_my_issues(
         **envelope,
         "categorizes": support_tracker_categorizes(),
         "responder_queue": queue,
-        "shared_with_me": participants_on(),
     }
-
-
-def _participants_off() -> HTTPException:
-    return _err(404, "not_found", "Participants on issue reports are off on this instance.")
 
 
 @router.get("/api/issues/shared", response_model=IssueQueueEnvelope)
@@ -2167,11 +2158,9 @@ def list_shared_issues(
 ):
     """The reports the caller takes part in as a participant, newest activity first.
 
-    Someone else filed them and added the caller, or a responder or an admin did. Needs participants on
-    (`404 not_found` otherwise). Restricted reports are filtered by the caller's rights, as on the admin queue.
+    Someone else filed them and added the caller, or a responder or an admin did. Restricted reports are
+    filtered by the caller's rights, as on the admin queue.
     """
-    if not participants_on():
-        raise _participants_off()
     from app.web.route_helpers import support_tracker_categorizes
 
     st, lim = _status_or_400(status), _clamp(limit)
@@ -2182,7 +2171,7 @@ def list_shared_issues(
         repo.count_shared_with(reporter_id, status=st, exclude_surface=withheld, exclude_pages=pages),
         lim,
     )
-    return {**envelope, "categorizes": support_tracker_categorizes(), "shared_with_me": True}
+    return {**envelope, "categorizes": support_tracker_categorizes()}
 
 
 @router.get("/api/issues/assigned", response_model=IssueStaffQueueEnvelope)
@@ -2378,7 +2367,7 @@ def _tracker_bound_after() -> datetime | None:
 
 def _awaiting_action(repo: Any, row: dict) -> str | None:
     action = {"open": "mark", "awaiting_customer": "undo"}.get(row["status"])
-    if action is None or not awaiting_on() or repo.tracker_holds(row["id"], bound_after=_tracker_bound_after()):
+    if action is None or repo.tracker_holds(row["id"], bound_after=_tracker_bound_after()):
         return None
     return action
 
@@ -2471,9 +2460,7 @@ def _require_manages_participants(row: dict, user: Any) -> None:
         )
 
 
-def _participants_view(repo: Any, row: dict, user: Any, *, staff: bool) -> tuple[dict | None, list[dict] | None]:
-    if not participants_on():
-        return None, None
+def _participants_view(repo: Any, row: dict, user: Any, *, staff: bool) -> tuple[dict, list[dict] | None]:
     caller = _reporter(user)[0]
     manages = staff or row["created_by"] == caller
     people = [{**p, "you": p["user_id"] == caller} for p in repo.list_participants(row["id"])]
@@ -2497,10 +2484,8 @@ def add_participant(
     `404 participant_user_not_found` for an email no active user has; `409 participant_is_reporter` for the
     reporter; `409 participant_cannot_see` when the report needs an access right the user lacks;
     `409 participants_full` past 20 participants. Adding someone already on the report answers
-    `added: false`. Needs participants on (`404 not_found` otherwise).
+    `added: false`.
     """
-    if not participants_on():
-        raise _participants_off()
     row = _owned_or_admin(repo, issue_id, user)
     _require_manages_participants(row, user)
     from src.repositories import users_repo
@@ -2566,11 +2551,8 @@ def remove_participant(
 
     A participant can leave (name yourself, or `me`); the reporter, a responder of the report or an admin can
     remove anyone else (`403 cannot_remove_participants` otherwise). `404 participant_not_found` when that person
-    does not take part in the report. Every add and removal stays in the history responders and admins see. Needs
-    participants on (`404 not_found` otherwise).
+    does not take part in the report. Every add and removal stays in the history responders and admins see.
     """
-    if not participants_on():
-        raise _participants_off()
     row = _owned_or_admin(repo, issue_id, user)
     caller = _reporter(user)[0]
     target = caller if participant == "me" else participant
@@ -2619,10 +2601,8 @@ def search_participant_candidates(
     `403 cannot_add_participants` for anyone else who can see it), with their own credential
     (`403 principal_not_supported` for an agent or a shared session). `q` must be 2-64 characters after trimming
     (`422 invalid_query`); `limit` defaults to and is capped at 10; 30 people searches a minute per user
-    (`429 rate_limited`). Needs participants on (`404 not_found` otherwise).
+    (`429 rate_limited`).
     """
-    if not participants_on():
-        raise _participants_off()
     if not isinstance(user, dict):
         raise _err(
             403,
@@ -2906,10 +2886,6 @@ async def resolve_assigned_issue(
     return await run_in_threadpool(_resolve_report, repo, row, user, body, version=version)
 
 
-def _awaiting_off() -> HTTPException:
-    return _err(404, "not_found", "Marking a report as waiting on its reporter is off on this instance.")
-
-
 _AWAITING_REFUSALS: dict[str, tuple[str, str]] = {
     "resolved": (REFUSED_RESOLVED, "#{n} is resolved. Only an open report waits on its reporter."),
     "awaiting_customer": ("already_awaiting", "#{n} is already waiting on its reporter."),
@@ -2973,11 +2949,8 @@ async def mark_awaiting_reporter(
 
     The reporter and the participants are notified when it is marked, not when it is taken back. A reply from the
     reporter or a participant returns it to open. `409 externally_managed` for a report the support tracker holds
-    (the tracker sets its status), `409 report_resolved`, `409 already_awaiting`, `409 not_awaiting`. Needs the
-    switch on (`404 not_found`).
+    (the tracker sets its status), `409 report_resolved`, `409 already_awaiting`, `409 not_awaiting`.
     """
-    if not awaiting_on():
-        raise _awaiting_off()
     row = await run_in_threadpool(repo.get, issue_id)
     if row is None or _is_withheld(row, admin):
         raise _err(404, "issue_not_found", f"No issue {issue_id!r}.", hint="Find the id: agnes admin issue list")
@@ -2995,11 +2968,9 @@ async def mark_assigned_awaiting_reporter(
     """Mark a report assigned to a responder group the caller is in as waiting on its reporter, or take that back.
 
     The admin route with the responder grant and the same refusals. `version` is the `triage.version` the caller
-    read: a report that moved since answers `409 changed_meanwhile`. Needs the switch and responder queues on
+    read: a report that moved since answers `409 changed_meanwhile`. Needs responder queues on
     (`404 not_found`); `404 issue_not_found` for a report the caller does not respond to.
     """
-    if not awaiting_on():
-        raise _awaiting_off()
     row, seen = await run_in_threadpool(_staffed, repo, issue_id, user)
     if seen is not None and seen["version"] != body.version:
         raise _changed_meanwhile(row)
@@ -3152,10 +3123,6 @@ async def reassign_issue(
     }
 
 
-def _duplicates_off() -> HTTPException:
-    return _err(404, "not_found", "Marking reports as duplicates is off on this instance.")
-
-
 _DUPLICATE_REFUSALS: dict[str, tuple[str, str | None]] = {
     REFUSED_SAME_REPORT: ("#{n} cannot be a duplicate of itself.", None),
     REFUSED_ORIGINAL_IS_DUPLICATE: (
@@ -3207,13 +3174,10 @@ async def mark_duplicate(
     `409 original_is_duplicate` (mark it a duplicate of that report's original instead), `409 has_duplicates` (other
     reports are tracked in it: mark the original a duplicate of it instead), `409 original_resolved`,
     `409 withdraw_not_available` (it is linked to a ticket but not with the support tracker), `409 relink_pending`,
-    `409 not_triaged`, `409 report_resolved`. Needs responder queues, participants and duplicates on
-    (`404 not_found`).
+    `409 not_triaged`, `409 report_resolved`. Needs responder queues on (`404 not_found`).
     """
-    from src.issue_duplicates import DuplicateRefused, duplicates_on
+    from src.issue_duplicates import DuplicateRefused
 
-    if not duplicates_on():
-        raise _duplicates_off()
     row, _ = await run_in_threadpool(_staffed, repo, issue_id, user)
     reason = _clean(body.reason)
     if not reason:

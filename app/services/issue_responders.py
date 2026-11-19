@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from itertools import islice
 from typing import Any
 
-from src.issue_responders import active_rubric, live_targets, reply_items_on, responds_to
+from src.issue_responders import active_rubric, live_targets, responds_to
 from src.issue_triage import (
     CONNECTOR_MOVES,
     DEFAULT_RESPONDER_NAME,
@@ -302,9 +302,7 @@ def _marks_duplicate(
     triage: Mapping[str, Any],
     relink: Mapping[str, Any] | None,
 ) -> bool:
-    from src.issue_duplicates import duplicates_on
-
-    if row.get("status") == "resolved" or triage.get("state") == "waiting" or not duplicates_on():
+    if row.get("status") == "resolved" or triage.get("state") == "waiting":
         return False
     if relink is not None and relink["state"] == "sending":
         return False
@@ -448,10 +446,10 @@ def _hand_over_reply_items(row: Mapping[str, Any]) -> None:
 
     issue_id = str(row["id"])
     try:
-        rubric, on = active_rubric(), reply_items_on()
+        rubric = active_rubric()
         for _attempt in range(ASSIGNEE_ATTEMPTS):
             assignee = _assignee_of(issue_id)
-            keep = _holders_of(rubric, assignee, row) if on else []
+            keep = _holders_of(rubric, assignee, row)
             with issue_reports_repo().locked_reply_state(issue_id) as (conn, state):
                 if _locked_assignee(state) != assignee:
                     continue
@@ -465,8 +463,6 @@ def _hand_over_reply_items(row: Mapping[str, Any]) -> None:
 
 def announce_reply(row: Mapping[str, Any], author_id: str | None) -> None:
     try:
-        if not reply_items_on():
-            return
         rubric = active_rubric()
         if rubric is None:
             return
@@ -502,9 +498,8 @@ def reconcile_items() -> None:
     from app.notifications import resolve_target_notifications
 
     rubric = active_rubric()
-    if rubric is None or not reply_items_on():
-        resolve_target_notifications(REPLY_KIND, TARGET_TYPE, None, SWITCHED_OFF)
     if rubric is None:
+        resolve_target_notifications(REPLY_KIND, TARGET_TYPE, None, SWITCHED_OFF)
         resolve_target_notifications(KIND, TARGET_TYPE, None, SWITCHED_OFF)
         return
     from src.repositories import issue_triage_repo

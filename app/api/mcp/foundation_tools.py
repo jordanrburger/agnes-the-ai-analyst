@@ -2259,13 +2259,13 @@ ARTIFACT_TOOL_NAMES: frozenset[str] = frozenset(
 )
 
 RESPONDER_QUEUE_TOOL_NAMES: frozenset[str] = frozenset(
-    {"assigned_issues_list", "resolve_assigned_issue", "assigned_issue_awaiting_reporter", "issue_reassign"}
-)
-
-AWAITING_REPORTER_TOOL_NAMES: frozenset[str] = frozenset({"issue_await_reporter", "assigned_issue_awaiting_reporter"})
-
-PARTICIPANT_TOOL_NAMES: frozenset[str] = frozenset(
-    {"shared_issues_list", "issue_participant_add", "issue_participant_remove"}
+    {
+        "assigned_issues_list",
+        "resolve_assigned_issue",
+        "assigned_issue_awaiting_reporter",
+        "issue_reassign",
+        "issue_mark_duplicate",
+    }
 )
 
 PERSONAL_ARTIFACT_AGENT_TOOL_NAMES: frozenset[str] = frozenset(
@@ -2988,30 +2988,6 @@ def feature_hidden_tool_names() -> frozenset[str]:
         responder_queues_on = False
     if not responder_queues_on:
         hidden |= RESPONDER_QUEUE_TOOL_NAMES
-    try:
-        from src.issue_participants import participants_on
-
-        participants_switch_on = participants_on()
-    except Exception:  # noqa: BLE001
-        participants_switch_on = False
-    if not participants_switch_on:
-        hidden |= PARTICIPANT_TOOL_NAMES
-    try:
-        from src.issue_duplicates import duplicates_on
-
-        duplicates_switch_on = responder_queues_on and duplicates_on()
-    except Exception:  # noqa: BLE001
-        duplicates_switch_on = False
-    if not duplicates_switch_on:
-        hidden.add("issue_mark_duplicate")
-    try:
-        from src.issue_awaiting import awaiting_on
-
-        awaiting_switch_on = awaiting_on()
-    except Exception:  # noqa: BLE001
-        awaiting_switch_on = False
-    if not awaiting_switch_on:
-        hidden |= AWAITING_REPORTER_TOOL_NAMES
     try:
         from src.issue_answer_hold import answer_first_on
 
@@ -12048,7 +12024,7 @@ def register_foundation_tools(
             limit: Max rows to return.
 
         Mirrors ``GET /api/issues/shared`` and ``agnes issue shared``. Read one with ``get_issue`` and reply
-        with ``issue_comment``, as the reporter does. Needs participants on (``404 not_found`` otherwise).
+        with ``issue_comment``, as the reporter does.
         """
         async with _self_call_client() as c:
             r = await c.get(

@@ -788,9 +788,9 @@ def _comment_author(
 
 
 def _may_join(row: dict[str, Any], matched: dict[str, Any] | None, kind: str) -> bool:
-    from src.issue_participants import may_see, participants_on
+    from src.issue_participants import may_see
 
-    return matched is not None and kind == "participant" and participants_on() and may_see(row, matched["id"])
+    return matched is not None and kind == "participant" and may_see(row, matched["id"])
 
 
 def _message_id_taken() -> HTTPException:

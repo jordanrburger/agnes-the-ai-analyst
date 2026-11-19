@@ -150,7 +150,7 @@ def _responders_on(env, monkeypatch, *, answer_first: bool = False, sensitive: b
 
     users_repo().create(id="member1", email="member@test.com", name="Member")
     users_repo().create(id="coord1", email="coord@x.org", name="Coordinator")
-    env["flags"](issue_connectors=True, issue_triage=True, issue_responders=True, issue_answer_first=answer_first)
+    env["flags"](issue_connectors=True, issue_triage=True, issue_answer_first=answer_first)
     picks = Picks()
     monkeypatch.setattr("connectors.llm.create_extractor_from_env_or_config", lambda *_a, **_kw: picks)
     monkeypatch.setattr("src.issue_triage._extractor_cache", None)
