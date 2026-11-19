@@ -1666,6 +1666,9 @@ def run_finalize(artifact_id: str) -> dict[str, Any]:
     if row is None:
         return {"status": "skipped"}
     svc.store.delete_object(upload_key(artifact_id))
+    from src.artifacts import thumbs
+
+    thumbs.refresh(artifact_id)
     enqueue_index(artifact_id, strict=True)
     svc._request_code_review(artifact_id, strict=True)
     return {"status": "finalized"}

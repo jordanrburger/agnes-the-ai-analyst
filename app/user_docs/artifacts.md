@@ -878,6 +878,13 @@ document, so check it before you make a link public.
 Or ask your agent: "use this image as the cover of my artifact". Clearing an
 uploaded cover hands over to the extracted or generated one.
 
+Cards in the Artifacts grid and on a space's home show a small copy of the
+cover, made when the cover changes. A blurred preview shows first and the
+picture follows. Reloading the page reuses the pictures your browser already
+has, so the grid fills in faster. An artifact without an uploaded or extracted
+cover keeps its page sheet. Older artifacts get their small copies in the
+background over the next minutes after an update.
+
 Only a public link without a password shows a preview. A link that needs
 sign-in or a password shows none. The readable link shows the same preview for
 such a public artifact; for every other artifact, and for a public link that

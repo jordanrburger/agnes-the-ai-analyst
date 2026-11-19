@@ -363,7 +363,7 @@ apiArtifactsService -> wkArtifactsJobs "Queues summarize and the security review
 apiArtifactsService -> wkDeliveries "Owner change webhooks" "job queue"
 apiArtifactsService -> wkLlmClient "Drafts decision suggestions" "in-process"
 apiArtifactsService -> apiNotify "Mention and decision notifications" "in-process"
-apiArtifactsService -> appState "Artifacts, versions, threads, decisions and links" "SQL"
+apiArtifactsService -> appState "Artifacts, versions, threads, decisions, links and card thumbnail copies" "SQL"
 apiArtifactsService -> apiProductEvents "Records product events" "in-process"
 
 apiArtifactsSharing -> apiNotify "Grantee, access-request and mention notifications" "in-process"

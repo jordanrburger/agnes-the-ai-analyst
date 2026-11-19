@@ -1698,6 +1698,12 @@ def _run_artifact_follow_maintenance(payload: dict) -> dict:
     return run_maintenance_job(payload)
 
 
+def _run_artifact_thumbs_fill(payload: dict) -> dict:
+    from src.artifacts.thumbs import run_fill_job
+
+    return run_fill_job(payload)
+
+
 def _run_artifact_visits_close(payload: dict) -> dict:
     """``artifact-visits-close`` — see ``src.artifacts.engagement.run_close_tick``."""
     from app.artifacts.access import artifacts_enabled
@@ -3345,6 +3351,15 @@ def register_all_kinds() -> None:
         JobKind(
             name="artifact-follow-maintenance",
             handler=_run_artifact_follow_maintenance,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="artifact-thumbs-fill",
+            handler=_run_artifact_thumbs_fill,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,
