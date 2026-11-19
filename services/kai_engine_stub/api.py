@@ -549,6 +549,17 @@ SCENARIOS: dict[str, list[dict]] = {
         _text("```"),
         {"type": "finish"},
     ],
+    "canthelp": [
+        _text("I can't see payroll data, so I can't tell you what each person earns.\n\n"),
+        _text("```next_actions\n"),
+        _text("- Show headcount by team instead\n"),
+        _text("- Ask an admin to connect payroll\n"),
+        _text("```\n\n"),
+        _text("```sources\n"),
+        _text("cant_help: payroll isn't connected, so salaries aren't something I can look up\n"),
+        _text("```"),
+        {"type": "finish"},
+    ],
     "querytext": [
         _text("Pulling revenue by region.\n\n"),
         _tool_call(

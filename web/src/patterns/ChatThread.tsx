@@ -509,18 +509,46 @@ const NOTICE_ICON = {
 } as const
 
 export type ChatNoticeAction =
-  | { label: string; onClick: () => void; disabledReason?: string }
+  | { label: string; onClick: () => void; disabledReason?: string; keyshortcuts?: string }
   | { label: string; href: string; external?: boolean }
+
+function ChatNoticeButton({
+  action,
+  variant,
+}: {
+  action: ChatNoticeAction
+  variant: 'secondary' | 'invisible'
+}) {
+  return 'href' in action ? (
+    <Button asChild variant={variant} size="small">
+      <AppLink href={action.href} external={action.external}>
+        {action.label}
+      </AppLink>
+    </Button>
+  ) : (
+    <Button
+      variant={variant}
+      size="small"
+      disabledReason={action.disabledReason}
+      aria-keyshortcuts={action.keyshortcuts}
+      onClick={action.onClick}
+    >
+      {action.label}
+    </Button>
+  )
+}
 
 export function ChatInlineNotice({
   tone,
   details,
   action,
+  secondaryAction,
   children,
 }: {
   tone: keyof typeof NOTICE_ICON
   details?: string
   action?: ChatNoticeAction
+  secondaryAction?: ChatNoticeAction
   children: ReactNode
 }) {
   const [open, setOpen] = useState(false)
@@ -537,25 +565,10 @@ export function ChatInlineNotice({
       <div className="chat-notice__line">
         <Icon aria-hidden className="chat-notice__icon" />
         <span className="chat-notice__text">{children}</span>
-        {(action || details) && (
+        {(action || secondaryAction || details) && (
           <span className="chat-notice__actions">
-            {action &&
-              ('href' in action ? (
-                <Button asChild variant={variant} size="small">
-                  <AppLink href={action.href} external={action.external}>
-                    {action.label}
-                  </AppLink>
-                </Button>
-              ) : (
-                <Button
-                  variant={variant}
-                  size="small"
-                  disabledReason={action.disabledReason}
-                  onClick={action.onClick}
-                >
-                  {action.label}
-                </Button>
-              ))}
+            {secondaryAction && <ChatNoticeButton action={secondaryAction} variant="invisible" />}
+            {action && <ChatNoticeButton action={action} variant={variant} />}
             {details && (
               <Button
                 variant="invisible"

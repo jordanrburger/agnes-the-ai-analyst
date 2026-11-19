@@ -214,6 +214,13 @@ export const InlineNotice: Story = {
       >
         Linear isn't connected for you yet, so Agnes couldn't look there.
       </ChatInlineNotice>
+      <ChatInlineNotice
+        tone="info"
+        action={{ label: 'Show headcount by team', keyshortcuts: '1', onClick: () => {} }}
+        secondaryAction={{ label: 'Ask an admin', keyshortcuts: '2', onClick: () => {} }}
+      >
+        Payroll isn't connected, so salaries aren't something Agnes can look up.
+      </ChatInlineNotice>
       <ChatInlineNotice tone="stopped" action={{ label: 'Ask again', onClick: () => {} }}>
         Stopped
       </ChatInlineNotice>
