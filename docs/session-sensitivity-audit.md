@@ -173,6 +173,11 @@ of the override.
 | Facets, memory signals and proposal evidence of the session | The rating: scores, decisions, versions, chunk hashes and sizes, the checked event keys and hashes, rating history |
 | The provider's per-chunk details and extras | |
 
+The built-in provider's answer cache (`session_sensitivity_answers`) is kept
+too: it holds, per chunk SHA-256, model and questions version, only the scores
+and the time the answer was stored, never text or a session id, so it reveals
+no content of an erased session. It has no expiry.
+
 A chat's text is replaced before its exported transcript is deleted, and the
 transcript exporter writes nothing for a chat that is erased or due for
 erasure (and removes what it wrote if the erase started meanwhile), so an

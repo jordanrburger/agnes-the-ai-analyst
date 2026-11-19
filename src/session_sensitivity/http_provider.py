@@ -44,6 +44,10 @@ class _TooLarge(Exception):
     pass
 
 
+class _TooLate(Exception):
+    pass
+
+
 def _delay(attempt: int, headers: httpx.Headers | None) -> float:
     delay = float(BACKOFF_SECONDS[min(attempt, len(BACKOFF_SECONDS) - 1)])
     if headers is not None:
@@ -53,12 +57,14 @@ def _delay(attempt: int, headers: httpx.Headers | None) -> float:
     return delay
 
 
-def _read_capped(response: httpx.Response) -> bytes:
+def _read_capped(response: httpx.Response, until: float) -> bytes:
     declared = response.headers.get("content-length", "").strip()
     if declared.isdigit() and int(declared) > MAX_RESPONSE_BYTES:
         raise _TooLarge
     body = bytearray()
     for chunk in response.iter_bytes():
+        if time.monotonic() >= until:
+            raise _TooLate
         body.extend(chunk)
         if len(body) > MAX_RESPONSE_BYTES:
             raise _TooLarge
@@ -168,8 +174,11 @@ class HttpProvider:
     def _send(
         self, client: httpx.Client, body: dict, headers: dict, timeout: float
     ) -> tuple[int, httpx.Headers, bytes]:
+        until = time.monotonic() + timeout
         with client.stream("POST", self._url, json=body, headers=headers, timeout=timeout) as response:
-            content = _read_capped(response) if response.status_code == 200 else b""
+            if time.monotonic() >= until:
+                raise _TooLate
+            content = _read_capped(response, until) if response.status_code == 200 else b""
             return response.status_code, response.headers, content
 
     def _post(self, client: httpx.Client, body: dict, headers: dict, events: list[SessionEvent]) -> Rating:
@@ -186,6 +195,8 @@ class HttpProvider:
                 return error_rating("provider URL is not usable")
             except _TooLarge:
                 return error_rating("provider answer is too large")
+            except _TooLate:
+                failure = "provider answer took longer than allowed"
             except httpx.HTTPError:
                 failure = "provider unreachable"
             except Exception:

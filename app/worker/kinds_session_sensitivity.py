@@ -348,13 +348,16 @@ class _Run:
                 for future in done:
                     self.collect(future)
         finally:
-            pool.shutdown(wait=False, cancel_futures=True)
+            pool.shutdown(wait=True, cancel_futures=True)
         if rows or self.active or self.futures:
             self.result["budget_spent"] = True
-        self.futures.clear()
+        for job, _index in self.futures.values():
+            job.cut = True
+        for future in list(self.futures):
+            self.collect(future)
         self.active.clear()
         for job in list(self.open):
-            job.cut = bool(job.pending or job.in_flight)
+            job.cut = job.cut or bool(job.pending or job.in_flight)
             job.pending.clear()
             job.in_flight = 0
             if job.started:
@@ -396,6 +399,7 @@ class _Run:
         job.in_flight -= 1
         try:
             job.results[index] = future.result()
+            self.remember(job, index)
         except Exception as exc:
             logger.warning("session sensitivity: a call for %s failed: %s", job.row["thread_id"], type(exc).__name__)
             job.failed = True
@@ -404,6 +408,14 @@ class _Run:
                 self.active.remove(job)
         if not job.pending and not job.in_flight:
             self.complete(job)
+
+    def remember(self, job: _Job, index: int) -> None:
+        try:
+            job.plan.answered(index, job.results[index])
+        except Exception as exc:
+            logger.warning(
+                "session sensitivity: keeping an answer for %s failed: %s", job.row["thread_id"], type(exc).__name__
+            )
 
     def complete(self, job: _Job) -> None:
         self.open.discard(job)

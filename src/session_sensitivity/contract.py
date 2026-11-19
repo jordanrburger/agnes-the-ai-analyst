@@ -36,10 +36,15 @@ class Rating:
     chunks: list[ChunkRecord] = field(default_factory=list)
 
 
+def _ignore(_index: int, _value: Any) -> None:
+    return None
+
+
 @dataclass(frozen=True)
 class RatingPlan:
     tasks: list[Callable[[], Any]]
     finish: Callable[[list[Any]], Rating]
+    answered: Callable[[int, Any], None] = _ignore
 
 
 class Provider(Protocol):
@@ -91,6 +96,10 @@ def run_plan(plan: RatingPlan) -> Rating:
             results[index] = task()
         except Exception:
             break
+        try:
+            plan.answered(index, results[index])
+        except Exception:
+            pass
     return plan.finish(results)
 
 

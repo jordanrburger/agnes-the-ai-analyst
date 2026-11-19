@@ -8,7 +8,7 @@ import math
 import secrets
 import time
 from collections.abc import Callable, Mapping, Sequence
-from typing import Any
+from typing import Any, Protocol
 
 from src.session_sensitivity.contract import (
     CategoryResult,
@@ -149,6 +149,12 @@ def chunk_cost_usd(config: SensitivityConfig) -> float:
     )
 
 
+class AnswerCache(Protocol):
+    def cached_answers(self, digests: Sequence[str], *, model: str, questions: int) -> dict[str, dict[str, Any]]: ...
+
+    def save_answer(self, digest: str, *, model: str, questions: int, scores: Mapping[str, Any]) -> None: ...
+
+
 class BuiltinProvider:
     name = NAME
 
@@ -157,10 +163,12 @@ class BuiltinProvider:
         config: SensitivityConfig,
         extractor_factory: Callable[[], Any] | None = None,
         deadline: float | None = None,
+        answers: AnswerCache | None = None,
     ) -> None:
         self._config = config
         self._extractor_factory = extractor_factory or _default_extractor
         self._deadline = deadline
+        self._answers = answers
 
     def rate(
         self,
@@ -230,18 +238,45 @@ class BuiltinProvider:
             f"<<<piece-{nonce}>>>\n{text}\n<<<end-{nonce}>>>"
         )
 
+    def _valid(self, scores: object) -> dict[str, float] | None:
+        names = self._config.builtin_categories
+        if not isinstance(scores, dict) or not all(_is_score(scores.get(name)) for name in names):
+            return None
+        return {name: float(scores[name]) for name in names}
+
     def _cached(self, previous: list[ChunkRecord], model: str) -> dict[str, dict[str, float]]:
-        names = set(self._config.builtin_categories)
         cache: dict[str, dict[str, float]] = {}
         for chunk in previous:
             details = chunk.details or {}
-            scores = details.get("scores")
             if details.get("model") != model or details.get("questions") != self._config.builtin_questions_version:
                 continue
-            if not isinstance(scores, dict) or not all(_is_score(scores.get(name)) for name in names):
-                continue
-            cache[chunk.sha256] = {name: float(scores[name]) for name in names}
+            scores = self._valid(details.get("scores"))
+            if scores is not None:
+                cache[chunk.sha256] = scores
         return cache
+
+    def _shared(self, digests: Sequence[str], model: str) -> dict[str, dict[str, float]]:
+        if self._answers is None or not digests:
+            return {}
+        try:
+            stored = self._answers.cached_answers(
+                digests, model=model, questions=self._config.builtin_questions_version
+            )
+        except Exception as exc:
+            logger.warning("the built-in sensitivity answer cache could not be read: %s", type(exc).__name__)
+            return {}
+        found: dict[str, dict[str, float]] = {}
+        for digest, scores in stored.items():
+            valid = self._valid(scores)
+            if valid is not None:
+                found[digest] = valid
+        return found
+
+    def _remember(self, digest: str, model: str, scores: dict[str, float]) -> None:
+        if self._answers is not None:
+            self._answers.save_answer(
+                digest, model=model, questions=self._config.builtin_questions_version, scores=scores
+            )
 
     def _timeout(self) -> float:
         if self._deadline is None:
@@ -284,6 +319,7 @@ class BuiltinProvider:
             (hashlib.sha256(text.encode()).hexdigest(), len(text), complete, text)
             for text, complete in chunk_layout(events, self._config.seal_chars)
         ]
+        cache.update(self._shared([digest for digest, *_rest in layout if digest not in cache], model))
         asked: dict[str, int] = {}
         tasks: list[Callable[[], Any]] = []
         for digest, _chars, _complete, text in layout:
@@ -299,7 +335,13 @@ class BuiltinProvider:
                     answers[digest] = results[index]
             return self._rating(events, layout, answers, model)
 
-        return RatingPlan(tasks=tasks, finish=finish)
+        digests = list(asked)
+
+        def answered(index: int, scores: Any) -> None:
+            if isinstance(scores, dict):
+                self._remember(digests[index], model, scores)
+
+        return RatingPlan(tasks=tasks, finish=finish, answered=answered)
 
     def _rating(
         self,

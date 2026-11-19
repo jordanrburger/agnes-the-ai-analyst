@@ -16,10 +16,12 @@ from src.models.session_classification import (
     SessionSensitivityState,
 )
 from src.models.session_classification_chunk import SessionClassificationChunk
+from src.models.session_sensitivity_answer import SessionSensitivityAnswer
 
 _TABLE = SessionClassification.__table__
 _CHUNKS = SessionClassificationChunk.__table__
 _HISTORY = SessionClassificationHistory.__table__
+_ANSWERS = SessionSensitivityAnswer.__table__
 _STATE = SessionSensitivityState.__table__
 ENABLED_SINCE_KEY = "enabled_since"
 ANALYST_SOURCE = "analyst"
@@ -349,6 +351,23 @@ class SessionClassificationPgRepository:
                     ],
                 )
         return True
+
+    def cached_answers(self, digests: Sequence[str], *, model: str, questions: int) -> dict[str, dict[str, Any]]:
+        wanted = list(dict.fromkeys(digests))
+        if not wanted:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.select(_ANSWERS.c.sha256, _ANSWERS.c.scores).where(
+                    _ANSWERS.c.sha256.in_(wanted), _ANSWERS.c.model == model, _ANSWERS.c.questions == questions
+                )
+            )
+            return {row.sha256: dict(row.scores or {}) for row in rows}
+
+    def save_answer(self, digest: str, *, model: str, questions: int, scores: Mapping[str, Any]) -> None:
+        stmt = pg_insert(_ANSWERS).values(sha256=digest, model=model, questions=questions, scores=dict(scores))
+        with self._engine.begin() as conn:
+            conn.execute(stmt.on_conflict_do_nothing(index_elements=["sha256", "model", "questions"]))
 
     def chunk_details(self, source: str, thread_id: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:

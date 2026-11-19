@@ -156,7 +156,9 @@ hidden.
   the round an error without a call.
 - Redirects are not followed: a `3xx` answer is an error.
 - Timeout: `timeout_s` per attempt, and never longer than what is left
-  before the rating run's call deadline, nine minutes into the run.
+  before the rating run's call deadline, nine minutes into the run. The
+  limit covers the whole attempt, reading the answer included: an answer
+  still arriving when it passes is cut off and the attempt fails.
 - Retries: on `429`, `500`, `502`, `503`, `504` and network errors, up to
   `retries` more attempts, waiting 1, 2, 4, 8, then 16 seconds between them.
   A `Retry-After` header in whole seconds replaces the wait, up to 60

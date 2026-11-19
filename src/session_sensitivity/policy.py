@@ -127,4 +127,6 @@ def provider_for(config: SensitivityConfig, deadline: float | None = None) -> Pr
         )
     from src.session_sensitivity.builtin import BuiltinProvider
 
-    return BuiltinProvider(config, deadline=deadline)
+    from src.repositories import session_classification_repo
+
+    return BuiltinProvider(config, deadline=deadline, answers=session_classification_repo())

@@ -1511,7 +1511,11 @@ one account, is not rated.
 (`session_analysis.model`, through the LLM routing of workload `session_analysis`,
 purpose `sensitivity`) one question per category per chunk, and caches each
 chunk's answer by its text hash, model and `builtin.questions_version`, so
-re-rating a growing session costs only its new chunks. Its categories are
+re-rating a growing session costs only its new chunks. Every answered chunk is
+also kept at once in the answer cache `session_sensitivity_answers` (the
+chunk's SHA-256, model, questions version, scores and time; no text), whether
+or not the round saves a rating, so an event too long for one run is finished
+over several runs without asking any chunk twice. Its categories are
 `mnpi` (highest chunk score, threshold 70), `personal` (share of text in chunks
 scoring 50 or more, threshold 30) and `pii_high` (highest chunk score, threshold
 90); question, threshold and aggregate are configurable per category under
@@ -1525,7 +1529,9 @@ host must be on `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`. Each request names the
 `source` and, where known, an `origin` (`claude_code`, `codex`, `web_chat`,
 `slack`, `teams`, `api`, `agent_run`); secrets are masked in the events and in
 the raw transcript lines. No call runs past the rating run's call deadline, nine
-minutes into the run, and an answer over 5 MB is an error.
+minutes into the run: an HTTP answer still arriving then is cut off and counts as
+a failed attempt, and the run ends only after all its calls have. An answer over
+5 MB is an error.
 
 **When.** The job `session-sensitivity-rate` runs every 10 minutes, one at a time,
 at most 500 sessions in an 8-minute budget. A session is due when its unrated
