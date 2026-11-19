@@ -101,6 +101,7 @@ from app.web.nav_availability import (
     artifacts_enabled,
     artifacts_nav_enabled,
     company_decisions_available,
+    instance_workflow_authoring_available,
     issue_reporting_available,
     notifications_nav_enabled,
     personal_agent_conversation_agent_id,
@@ -383,6 +384,7 @@ REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
     "knowledge_repository": _knowledge_repository_available,
     "personal_artifact_agent": _personal_agent_available,
     "agent_workflows": lambda _request, user: workflows_available(user),
+    "agent_workflows_instance_authoring": lambda _request, user: instance_workflow_authoring_available(user),
 }
 NOT_FOUND_GUARDS: Final = frozenset(
     {

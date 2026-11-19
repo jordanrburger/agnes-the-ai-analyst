@@ -164581,6 +164581,92 @@
         "title": "WorkflowJobGrantOut",
         "type": "object"
       },
+      "WorkflowJobGrantShown": {
+        "properties": {
+          "app_id": {
+            "title": "App Id",
+            "type": "string"
+          },
+          "app_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The app's name; null when it cannot be read.",
+            "title": "App Name"
+          },
+          "app_slug": {
+            "title": "App Slug",
+            "type": "string"
+          },
+          "granted_at": {
+            "format": "date-time",
+            "title": "Granted At",
+            "type": "string"
+          },
+          "granted_by": {
+            "description": "The admin who granted the job.",
+            "title": "Granted By",
+            "type": "string"
+          },
+          "granted_by_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Granted By Email"
+          },
+          "granted_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Granted By Name"
+          },
+          "job_name": {
+            "title": "Job Name",
+            "type": "string"
+          },
+          "service_account_id": {
+            "description": "The service account the job runs as.",
+            "title": "Service Account Id",
+            "type": "string"
+          },
+          "service_account_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Service Account Name"
+          }
+        },
+        "required": [
+          "app_id",
+          "app_slug",
+          "job_name",
+          "service_account_id",
+          "granted_by",
+          "granted_at"
+        ],
+        "title": "WorkflowJobGrantShown",
+        "type": "object"
+      },
       "WorkflowListItem": {
         "properties": {
           "active_version": {
@@ -165007,7 +165093,7 @@
             "type": "boolean"
           },
           "instance_operations": {
-            "description": "What the caller may do to an instance workflow as an admin (activate, deactivate, pause, resume, start_run, test_run, save_version, resolve_outcome_unknown); with the engine switch off only the stopping ones; empty otherwise.",
+            "description": "What the caller may do to an instance workflow as an admin (activate, deactivate, pause, resume, start_run, test_run, save_version, grant_job, resolve_outcome_unknown); with the engine switch off only the stopping ones; empty otherwise.",
             "items": {
               "type": "string"
             },
@@ -165017,15 +165103,13 @@
           "job_grant": {
             "anyOf": [
               {
-                "additionalProperties": true,
-                "type": "object"
+                "$ref": "#/components/schemas/WorkflowJobGrantShown"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "The one service app job an instance workflow may start; null when none.",
-            "title": "Job Grant"
+            "description": "The one service app job an instance workflow may start; null when none."
           },
           "needs_reactivation": {
             "default": false,

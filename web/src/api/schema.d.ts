@@ -51270,6 +51270,18 @@ export interface components {
             job_name: string;
             service_account_id: string;
         };
+        WorkflowJobGrantShown: {
+            app_id: string;
+            app_name?: string | null;
+            app_slug: string;
+            granted_at: string;
+            granted_by: string;
+            granted_by_email?: string | null;
+            granted_by_name?: string | null;
+            job_name: string;
+            service_account_id: string;
+            service_account_name?: string | null;
+        };
         WorkflowListItem: {
             active_version?: number | null;
             artifact_id: string;
@@ -51335,9 +51347,7 @@ export interface components {
             deputy_view: boolean;
             instance: boolean;
             instance_operations?: string[];
-            job_grant?: {
-                [key: string]: unknown;
-            } | null;
+            job_grant?: components["schemas"]["WorkflowJobGrantShown"] | null;
             needs_reactivation: boolean;
             owner_email?: string | null;
             owner_name?: string | null;
