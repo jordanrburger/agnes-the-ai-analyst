@@ -78,7 +78,7 @@ class AccessTokenRepository:
             SELECT t.*, u.email AS user_email
             FROM personal_access_tokens t
             LEFT JOIN users u ON u.id = t.user_id
-            ORDER BY t.created_at DESC
+            ORDER BY t.created_at DESC, t.id DESC
             LIMIT ? OFFSET ?
             """,
             [limit, offset],
