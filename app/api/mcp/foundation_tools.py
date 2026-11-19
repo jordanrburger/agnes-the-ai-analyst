@@ -9606,7 +9606,7 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def directory_unit(unit: str) -> dict:
-        """One unit of the company from the imported directory: its place in the tree (``unit_path``), the units directly below it (``sub_units``), ``member_count`` (people in it or below it), ``direct_member_count`` and ``direct_members`` (only the people whose own unit it is, each with ``status``: ``active``, ``deactivated`` or ``not_reported`` with ``not_reported_by`` and ``not_reported_since``). Use it to find who is in a team or department before you ask someone; it describes the organization and grants nothing, and it names no lead for a unit of people.
+        """One unit of the company from the imported directory: its place in the tree (``unit_path``), the units directly below it (``sub_units``), ``member_count`` (people in it or below it), ``direct_member_count`` and ``direct_members`` (only the people whose own unit it is, each with ``status``: ``active``, ``deactivated`` or ``not_reported`` with ``not_reported_by`` and ``not_reported_since``; while the People section is off they are listed under ``members`` instead, without ``status``). Use it to find who is in a team or department before you ask someone; it describes the organization and grants nothing, and it names no lead for a unit of people.
 
         Args:
             unit: The unit's name as the directory spells it (``Data Platform``), or its path with `` / `` between the levels (``Engineering / Operations``) when several branches share the name (``directory_unit_ambiguous`` lists the paths).
@@ -9878,7 +9878,7 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def capabilities_list(agent_id: str = "", state: str = "", cursor: str = "") -> dict:
-        """The Capabilities of the person you work for and of their agents, in every state, newest first: proposals they may accept or dismiss, declared, confirmed, stale, retired and dismissed ones. Only they see the proposals, the topics and the evidence kinds.
+        """The Capabilities of the person you work for and of their agents, in every state, newest first: proposals they may accept or dismiss, declared, confirmed, stale, retired and dismissed ones. Only they see the proposals, the topics and the evidence kinds. Called from an agent's own session it lists the person's and that agent's only, never their other agents'.
 
         Args:
             agent_id: Only this agent of theirs.

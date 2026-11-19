@@ -2159,7 +2159,9 @@ admin granted it directly stay). Its webhooks are removed (they post to addresse
 owner chose), live agent PATs are revoked and the new owner
 gets an `agent_transferred` Inbox notice. On Postgres the agents that sat under
 it (`parent_agent_id`) stay with their owner and are detached from it, each
-keeping its own unit, and the agent itself no longer sits under the agent it
+staying in the unit it was in (a unit it followed from the agent becomes its
+own; one that sat in an agent-led unit, which it leaves, takes the directory
+unit that unit sits in), and the agent itself no longer sits under the agent it
 sat under, so a parent never belongs to another owner. The agent takes its
 place from the new owner: its own unit (`unit_path`) is cleared so it sits in
 the new owner's unit, the agent-led unit it led is removed and its backup is
@@ -5483,7 +5485,7 @@ else `null` (show the email). Help Records' `helper` and `helped` and a Capabili
 `name` when the person's own account name is the one shown.
 `GET /unit?name=` answers one unit: its path, the units directly below it, `member_count` (people in it or
 below, the count the Units tree shows), `direct_member_count` and `direct_members` (only the people whose own
-unit it is); it names no lead, because the imported directory records none for a unit of people; `name` may be a path with ` / ` between levels (a
+unit it is; while the `people` switch is off, `members` in their place); it names no lead, because the imported directory records none for a unit of people; `name` may be a path with ` / ` between levels (a
 name that itself contains ` / ` is tried as a literal unit name first), and a bare name found in
 several branches answers `409 directory_unit_ambiguous` with the paths. A person imported with a
 unit but no path is counted and listed where the Units tree puts them: under the only branch with
@@ -5502,8 +5504,12 @@ on); while it is off, the directory included, every route here answers `409 peop
 tools `directory_search`, `directory_units`, `directory_reporting_lines`, `directory_job_description`,
 `directory_job_description_set`, `directory_correction_report` and the three `admin_directory_*` queue tools are hidden, and `GET /api/directory/person` answers exactly what it
 answers without it: the People fields (`job_description`, `responsibilities`, `agents`, `helped_count`, `capabilities`, `field_sources` and the rest) are absent from the card, its manager,
-its reports and the members of `GET /api/directory/unit`, not empty. Postgres app-state only
-(`501 requires_postgres_backend` otherwise). Any signed-in person reads them.
+its reports and the members of `GET /api/directory/unit`, not empty, and `GET /api/directory/unit` lists
+the people whose own unit it is under `members`, without `direct_member_count` and `direct_members`, as it
+did before the People section. Postgres app-state only (`501 requires_postgres_backend` otherwise). Any
+signed-in person reads them. An agent session reads a person's card as its person does; an agent shared with
+someone lists only the agents both that person and its owner may run, with no `ask_agent` and nobody's
+proposed Capabilities.
 
 `GET /people?q=&view=everyone|my_unit|leads&unit=&include_agents=&limit=&cursor=` finds colleagues: every
 word of `q` must appear in a name (the account's or the directory's), email, title, unit path or
@@ -5614,11 +5620,13 @@ accountable}, topic, confirmations, kinds, last_evidence_at, holder_agreed_at, m
 
 `GET /capabilities?q=&person=&agent_id=&limit=&cursor=` answers who can help with something: the
 declared, confirmed and stale Capabilities of people and of the agents the caller may run or owns (an
-agent session: people's and its own), every word of `q` in the name or description, confirmed first (more
+agent session: what its person sees, with the topics, evidence kinds and proposals of its person and of its
+own agent only; its person's other agents show as to anyone who may run them), every word of `q` in the name or description, confirmed first (more
 confirmations, then more recent work), then declared, then stale, and within that the holders nearest
 the caller in the directory. `person` (an email) or `agent_id` keeps one holder; members of
 `people.hidden_groups` are left out. `GET /me/capabilities?agent_id=&state=&limit=&cursor=` lists the caller's own and
-their agents' in every state, newest first (`403 capability_holder_forbidden` for an agent not theirs). Both lists answer `{data, has_more, next_cursor, total}`.
+their agents' in every state, newest first (`403 capability_holder_forbidden` for an agent not theirs); an
+agent session lists its person's and its own agent's only. Both lists answer `{data, has_more, next_cursor, total}`.
 `POST /me/capabilities` (`{name 1..80, description? ≤500, topic_id?, agent_id?}`, answers `201`) declares
 one for the caller or an agent they own; `PUT /me/capabilities/{capability_id}` (`{name?, description?,
 topic_id?, accept}`) edits it, and `accept: true` takes a proposal as the holder's own and links the
@@ -13392,7 +13400,7 @@ only — mutations and token issuance stay owner-or-admin. For a caller who is n
 
 - /api/v1/agents/{agent_id}/action-tools
 
-While the `people` switch is on (Postgres only), `GET /api/v1/agents/{agent_id}` and every row of `GET /api/v1/agents/index` carry `accountability`: `{owner: {email, user_id, name}, backup, parent: {id, name}, unit_path, unit_source: "agent"|"parent"|"owner"|"agent_led", escalation: [{role: "owner"|"backup"|"manager", person}], children: [{id, name}], trust, leads_unit}`. `unit_path` is the agent's own unit, else its parent agent's, else its owner's; `escalation` lists the owner, then the backup, then the owner's manager from the directory, leaving out missing steps; `children` lists only the agents under it the caller may see. The key is absent while the switch is off. An agent's place is set from chat as a Settings Change (`/api/v1/agent-settings-changes`) and from the web through `PUT /api/v1/agents/{agent_id}` (below).
+While the `people` switch is on (Postgres only), `GET /api/v1/agents/{agent_id}` and every row of `GET /api/v1/agents/index` carry `accountability`: `{owner: {email, user_id, name}, backup, parent: {id, name}, unit_path, unit_source: "agent"|"parent"|"owner"|"agent_led", escalation: [{role: "owner"|"backup"|"manager", person}], children: [{id, name}], trust, leads_unit}`. `unit_path` is the agent's own unit, else its parent agent's, else its owner's; `escalation` lists the owner, then the backup, then the owner's manager from the directory, leaving out missing steps; `children` lists only the agents under it the caller may see. The key is absent while the switch is off. An agent's place is set from chat as a Settings Change (`/api/v1/agent-settings-changes`), and from the web and the CLI through `PUT /api/v1/agents/{agent_id}` (below; `agnes agent update --parent-agent`, `--unit`, `--backup`, `--leads-unit` and their `--clear-` forms).
 
 On a row the caller does not own, `slug` carries the agent's id (the owner's slug is only unique inside the owner's namespace) and the additive `owner_slug` carries the real slug so a client can match what a person sees in the web UI; own rows and the admin-manageable system agents have no `owner_slug`.
 

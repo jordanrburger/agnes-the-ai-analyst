@@ -153,7 +153,15 @@ class AgentPlacePgRepository:
         with self._engine.begin() as conn:
             return detach_on(conn, agent_id)
 
-    def transfer_owner(self, agent_id: str, *, from_user_id: str, to_user_id: str, slug: str) -> dict[str, Any] | None:
+    def transfer_owner(
+        self,
+        agent_id: str,
+        *,
+        from_user_id: str,
+        to_user_id: str,
+        slug: str,
+        child_units: dict[str, list[str]] | None = None,
+    ) -> dict[str, Any] | None:
         from src.agents_managed import assert_unmanaged
         from src.repositories.agent_questions_pg import clear_backup_on
         from src.repositories.agents_pg import transfer_owner_on
@@ -164,6 +172,16 @@ class AgentPlacePgRepository:
             if not transfer_owner_on(conn, agent_id, from_user_id=from_user_id, to_user_id=to_user_id, slug=slug):
                 tx.rollback()
                 return None
+            for child in place["children"]:
+                path = (child_units or {}).get(child["id"])
+                if path:
+                    conn.execute(
+                        sa.text(
+                            "UPDATE agents SET unit_path = CAST(:u AS jsonb) "
+                            "WHERE id = :c AND parent_agent_id IS NULL AND unit_path IS NULL"
+                        ),
+                        {"c": child["id"], "u": json.dumps(path)},
+                    )
             conn.execute(
                 sa.text("UPDATE agents SET unit_path = NULL WHERE id = :a AND unit_path IS NOT NULL"), {"a": agent_id}
             )
