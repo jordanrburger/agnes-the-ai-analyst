@@ -41,7 +41,8 @@ eligible AS (
       )
       AND NOT EXISTS (
         SELECT 1 FROM workflow_runs o
-        WHERE (o.seeded_from_run_id = k.id OR o.replayed_from_run_id = k.id) AND o.state IN {_OPEN}
+        WHERE (o.seeded_from_run_id = k.id OR o.replayed_from_run_id = k.id OR o.rerun_of_run_id = k.id)
+          AND o.state IN {_OPEN}
       )
       AND NOT EXISTS (
         SELECT 1 FROM workflow_invocations i

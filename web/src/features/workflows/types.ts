@@ -39,6 +39,8 @@ export type RunCost = components['schemas']['RunCostOut']
 export type RunActivity = components['schemas']['ActivityOut']
 export type NextSchedule = components['schemas']['RunNextScheduleOut']
 export type WorkflowRunCancel = components['schemas']['CancelOut']
+export type WorkflowRerun = components['schemas']['RerunOut']
+export type RerunState = components['schemas']['RerunStateOut']
 
 export interface RunStep {
   id: string

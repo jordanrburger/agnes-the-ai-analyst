@@ -14,9 +14,7 @@ from src.repositories.workflow_engine_pg import CancelPending, merge_step_decisi
 from src.workflows import contracts as contract_registry
 from src.workflows.dsl import BINDING_KINDS
 from src.workflows.engine import status as S
-from src.workflows.run_record import record_finished_run
 from src.workflows.engine.evaluate import EvaluationError, Scope, output_problems, resolve
-from src.workflows.engine.recovery import Recovery, recovered_result
 from src.workflows.engine.executors import (
     ExecutorRegistry,
     StepBlocked,
@@ -27,6 +25,7 @@ from src.workflows.engine.executors import (
     StepWaiting,
     registry,
 )
+from src.workflows.engine.recovery import Recovery, recovered_result
 from src.workflows.engine.walk import Ctx, Walk
 from src.workflows.errors import (
     FEATURE_DISABLED,
@@ -40,6 +39,7 @@ from src.workflows.errors import (
 )
 from src.workflows.fence import Fence, LeaseLost
 from src.workflows.locks import activation_runs
+from src.workflows.run_record import record_finished_run
 
 logger = logging.getLogger(__name__)
 
@@ -104,6 +104,9 @@ class RunBudget:
 
     def release(self, reservation_id: str) -> bool:
         return bool(self._repo.release(reservation_id, fence=self._fence))
+
+
+RERUN_CHAIN_LIMIT = 100
 
 
 def parse_start_step(trigger_key: str | None) -> str | None:
@@ -321,7 +324,37 @@ class Coordinator:
             if step["run_id"] == source["id"]
         }
 
+    def rerun_source(self, run: dict[str, Any]) -> dict[str, Any] | None:
+        if run["parent_run_id"] is not None or not run.get("rerun_of_run_id"):
+            return None
+        return self.engine.get_run(run["rerun_of_run_id"])
+
+    def rerun_steps(self, run: dict[str, Any]) -> dict[str, dict[str, Any]]:
+        source = self.rerun_source(run)
+        if source is None:
+            return {}
+        return {
+            step["invocation_key"]: step
+            for step in self.engine.steps_for_root(source["root_run_id"])
+            if step["run_id"] == source["id"]
+        }
+
+    def rerun_origin(self, run: dict[str, Any]) -> dict[str, Any] | None:
+        origin = self.rerun_source(run)
+        for _ in range(RERUN_CHAIN_LIMIT):
+            if origin is None or not origin.get("rerun_of_run_id"):
+                return origin
+            origin = self.engine.get_run(origin["rerun_of_run_id"])
+        return origin
+
     def load_info(self, run: dict[str, Any]) -> RunInfo | S.Status:
+        if (
+            run["parent_run_id"] is None
+            and run.get("mode") == "live"
+            and run["trigger_kind"] == "rerun"
+            and self.rerun_source(run) is None
+        ):
+            return S.failed("the failed run this one continues no longer exists")
         row = self.engine.definition_for(run["activation_id"])
         if row is None:
             return S.failed("the activation of this run no longer exists")

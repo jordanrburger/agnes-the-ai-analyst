@@ -28,6 +28,7 @@ INSTANCE_ADMIN_OPERATIONS = (
     "start_run",
     "test_run",
     "save_version",
+    "rerun_failed",
     "resolve_outcome_unknown",
 )
 STOP_OPERATIONS = ("pause", "deactivate")

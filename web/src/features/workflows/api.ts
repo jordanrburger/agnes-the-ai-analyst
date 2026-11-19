@@ -28,6 +28,7 @@ import type {
   NextSchedule,
   WorkflowRun,
   WorkflowRunCancel,
+  WorkflowRerun,
   WorkflowRunDetail,
   RunsSummary,
   WorkflowReadiness,
@@ -367,6 +368,10 @@ export function workflowsApi(api: ApiClient) {
     cancelRun: (runId: string): Promise<WorkflowRunCancel> =>
       irreversible(
         api.POST('/api/workflow-runs/{run_id}/cancel', { params: { path: { run_id: runId } } }),
+      ),
+    rerunRun: (runId: string): Promise<WorkflowRerun> =>
+      unwrap(
+        api.POST('/api/workflow-runs/{run_id}/rerun', { params: { path: { run_id: runId } } }),
       ),
     reconcileInvocation: (
       runId: string,

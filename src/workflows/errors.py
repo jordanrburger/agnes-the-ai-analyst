@@ -104,6 +104,16 @@ class ReplayRefused(WorkflowError):
         self.status = status
 
 
+class RerunRefused(WorkflowError):
+    code = "rerun_not_allowed"
+
+    def __init__(self, code: str, message: str, status: int = 409, run_id: str | None = None):
+        super().__init__(message)
+        self.code = code
+        self.status = status
+        self.run_id = run_id
+
+
 class AuthorityRevoked(WorkflowError):
     code = "authority_revoked"
 

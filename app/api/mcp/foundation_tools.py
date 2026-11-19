@@ -1729,6 +1729,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "workflow_form_submit",
     "workflow_form_runs",
     "workflow_cancel_run",
+    "workflow_rerun",
     "workflow_reconcile",
     "workflow_runs",
     "workflow_runs_summary",
@@ -2238,7 +2239,7 @@ WORKFLOW_TOOL_NAMES: frozenset[str] = frozenset(
     }
 )
 
-WORKFLOW_RUN_START_TOOL_NAMES: frozenset[str] = frozenset({"workflow_run", "workflow_test_run"})
+WORKFLOW_RUN_START_TOOL_NAMES: frozenset[str] = frozenset({"workflow_run", "workflow_test_run", "workflow_rerun"})
 
 WORKFLOW_RUN_VIEW_TOOL_NAMES: frozenset[str] = frozenset(
     {"workflow_cancel_run", "workflow_reconcile", "workflow_runs", "workflow_run_show"}
@@ -20920,6 +20921,24 @@ def register_foundation_tools(
         Mirrors ``POST /api/workflow-runs/{id}/cancel`` and ``agnes workflow cancel``.
         """
         return await _artifact_call("post", f"/api/workflow-runs/{_path_segment(run_id)}/cancel", json={})
+
+    @tool(read_only=False, title="Run A Failed Workflow Run Again")
+    async def workflow_rerun(run_id: str) -> dict:
+        """Run a failed live workflow run again from its failed step. The workflow's owner or an active deputy may, once per run.
+
+        Args:
+            run_id: The failed run's id (a run that is not nested in another).
+
+        A new live run takes over every step that succeeded in the failed one, fork branches and loop rounds
+        included, without running or approving it again, and runs the rest; ``dedupe_by`` still applies.
+        ``$run.started_at`` and ``$run.previous_success`` keep the failed run's values. Refused with 409 while the
+        failed run still has an action, job, call or step in flight (``source_in_flight``), after it was already
+        run again (``already_rerun``, with its ``run_id``), for a run that did not fail (``not_failed``), when it
+        stopped inside a rework block or a nested workflow (``failed_in_rework``, ``failed_in_nested``) and when
+        the workflow was activated again since (``version_changed``). Returns the new run and ``takes_over``.
+        Mirrors ``POST /api/workflow-runs/{id}/rerun`` and ``agnes workflow rerun``.
+        """
+        return await _artifact_call("post", f"/api/workflow-runs/{_path_segment(run_id)}/rerun", json={})
 
     @tool(read_only=False, title="Set A Workflow Action Outcome")
     async def workflow_reconcile(run_id: str, invocation_id: str, outcome: str, note: str | None = None) -> dict:
