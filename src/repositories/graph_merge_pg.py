@@ -10,6 +10,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
+from src import graph_typed_values
 from src.facts.merge_plan import evidence_collections
 from src.repositories import graph_resolution_pg as graph_resolution
 from src.repositories.graph_pg import (
@@ -157,6 +158,7 @@ def _absorb_claim_attrs(
                 sa.text("UPDATE claims SET attrs = attrs || CAST(:added AS JSONB) WHERE id = :id"),
                 {"added": json.dumps(added), "id": pair["survivor"]},
             )
+            graph_typed_values.refresh_claims(conn, [pair["survivor"]])
             additions.append({"claim_id": pair["survivor"], "keys": sorted(added)})
     blocking = conflicts - keep_canonical_attr_keys
     if blocking and not keep_canonical_attr_values:
@@ -203,6 +205,7 @@ def _move_claims(conn: Connection, column: str, from_id: str, to_id: str) -> lis
 
 
 def _restore_claim(conn: Connection, *, fact_id: str | None, edge_id: str | None, claim: dict[str, Any]) -> bool:
+    claim_id = "c_" + secrets.token_hex(8)
     result = conn.execute(
         sa.text(
             "INSERT INTO claims "
@@ -217,7 +220,7 @@ def _restore_claim(conn: Connection, *, fact_id: str | None, edge_id: str | None
             "ON CONFLICT DO NOTHING"
         ),
         {
-            "id": "c_" + secrets.token_hex(8),
+            "id": claim_id,
             "fact_id": fact_id,
             "edge_id": edge_id,
             "corpus_file_id": claim["corpus_file_id"],
@@ -231,6 +234,8 @@ def _restore_claim(conn: Connection, *, fact_id: str | None, edge_id: str | None
             "document_status": claim.get("document_status"),
         },
     )
+    if result.rowcount:
+        graph_typed_values.refresh_claims(conn, [claim_id])
     return bool(result.rowcount)
 
 
@@ -1051,6 +1056,7 @@ class GraphMergePgRepository:
                 sa.text("UPDATE claims SET attrs = attrs - CAST(:keys AS TEXT[]) WHERE id = :id"),
                 {"keys": addition["keys"], "id": addition["claim_id"]},
             )
+            graph_typed_values.refresh_claims(conn, [addition["claim_id"]])
         recreated = sum(
             _restore_claim(conn, fact_id=new_id, edge_id=None, claim=claim)
             for claim in snapshot.get("duplicate_claims", [])

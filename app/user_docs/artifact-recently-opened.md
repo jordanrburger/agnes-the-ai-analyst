@@ -13,9 +13,11 @@ Opening an artifact from the command line or through an agent does not add it.
 
 ## Seeing the list
 
-In [Artifacts](/artifacts), open the **Recently opened** tab. It lists what you
+In [Artifacts](/artifacts), open the **Recent** tab. It lists what you
 opened, newest first, each with when you last opened it; select a row to open
-the artifact again. Search, filters and saved views do not apply to this tab.
+the artifact again. **Find in history** finds rows by title or owner, ignoring
+case and accents, across your whole history. Filters and saved views do not
+apply to this tab.
 
 From a terminal:
 
@@ -38,9 +40,9 @@ and it does not copy the list into its digests.
 
 ## Removing entries
 
-On the Recently opened tab, the × at the end of a row removes that entry, and
-**Clear history…** in the ⋯ menu at the top of the page removes everything after
-you confirm it.
+On the Recent tab, the × at the end of a row removes that entry, and
+**Clear history…** in **History settings** removes everything after you confirm
+it.
 
 From a terminal:
 
@@ -56,10 +58,9 @@ already on its way when you cleared is not added back.
 ## How long it is kept
 
 This instance keeps the list for a number of days its admins set (90 by default).
-You can choose a shorter time for your own list. On the Recently opened tab,
-open **History settings…** in the ⋯ menu at the top of the page, set the number
-of days and select **Save**; **Follow server default** goes back to the
-instance's limit. From a terminal:
+You can choose a shorter time for your own list. On the Recent tab, open
+**History settings**, pick 7, 30 or 90 days (up to the instance's limit) and
+select **Save**; picking the instance's limit goes back to its default. From a terminal:
 
 ```bash
 agnes artifact recent retention

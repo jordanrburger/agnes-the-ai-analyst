@@ -144,7 +144,7 @@ once) and adds the rounds. Two steps stand for the block's writes: `r`, a repeat
 | `AgentStart`, `AgentFinish`, `AgentStop`, `AgentAck` | `Walk.do_executor`, `Walk.drain_iteration`, `Coordinator.open_step_stopped`, `AgentStepExecutor.confirm_stopped`, `live_refusal` |
 | `Lose`, `Reconcile`, `Recover` | an unknown send, `WorkflowDispatchPgRepository.reconcile`, the recovery of an accepted step in `Walk.drain_iteration` |
 | `StaleReopen` | a stale worker finishing `WorkflowApprovalGate._open_escalated`; `WorkflowApprovalsPgRepository.request` returns the existing row |
-| `SwitchOff`, `EditApprover`, `InvalidateApproval` | `rework_enabled` read at every advance and claim; `WorkflowApprovalGate._approver_drift` |
+| `EditApprover`, `InvalidateApproval` | `WorkflowApprovalGate._approver_drift` |
 | `Crash`, `CrashRetiring`, `RestartRetiring` | a restart; the escalation is read from the stored approval rows and the retiring marker from the block's step. `RestartRetiring` is the successful one: the marker survives, the cleanup runs again from its start and is idempotent |
 
 | Property | Meaning |
@@ -161,14 +161,13 @@ once) and adds the rounds. Two steps stand for the block's writes: `r`, a repeat
 | `ConditionalPolicySatisfied` | the approver agent is asked once per stage, and a stage is satisfied by exactly one recorded path |
 | `TerminalStageNeverReopened` | a stage a person rejected is never opened again |
 | `AgentResultFenced` | no result of an agent of a retiring round is accepted |
-| `SwitchRespected` | no claim and no advance after the rework switch was turned off |
 | `PinnedApproverOnly` | an approver edited after activation neither allows nor has a stored approval consumed |
-| `NoSilentStall`, `RunSettles` | the run settles or waits for a person, a reconcile, a switch or a reactivation |
+| `NoSilentStall`, `RunSettles` | the run settles or waits for a person, a reconcile or a reactivation |
 
 | Configuration | Result |
 |---|---|
 | `WorkflowsRework.cfg` | every safety property holds, on the per-PR bounds (`MaxRepeats = 1`, one crash; about 4 s) |
-| `__slow` | the same properties on the full bounds (`MaxRepeats = 2`, 57 million states, about 2 minutes on a fast box and too long for a CI runner); runs in the nightly scheduled job (`FORMAL_SLOW=1`) |
+| `__slow` | the same properties on the full bounds (`MaxRepeats = 2`, 29 million states, about 2 minutes on a fast box and too long for a CI runner); runs in the nightly scheduled job (`FORMAL_SLOW=1`) |
 | `__liveness__slow` | the liveness check on the full bounds (about 20 minutes); nightly only |
 | `__liveness` | `RunSettles` holds under fairness of the engine. It runs on reduced bounds (`MaxRepeats = 1`, `MaxCrashes = 0`) because the fair-liveness check explores the whole state graph and took 1249 s at `MaxRepeats = 2`, over the 600 s limit CI gives each configuration; at the reduced bounds it takes about 11 s. The safety configuration keeps `MaxRepeats = 2` |
 | `__key_without_iteration` | the iteration is not in the invocation key: `ApprovalBoundToIteration` fails |
@@ -180,7 +179,6 @@ once) and adds the rounds. Two steps stand for the block's writes: `r`, a repeat
 | `__retiring_not_persisted` | a restart forgets the retiring marker: `RetiredIterationFenced` fails |
 | `__terminal_reopened` | a stale worker reopens a rejected stage: `TerminalStageNeverReopened` fails |
 | `__advance_not_atomic` | the cancel check and the advance are two steps: `CancelWinsOverRepeat` fails |
-| `__switch_unchecked` | claim and advance ignore the switch: `SwitchRespected` fails |
 | `__approver_unpinned` | an edited approver still allows: `PinnedApproverOnly` fails |
 | `__accepted_keyed_by_iteration` | an accepted write is recorded per round: `AcceptedNotRedone` fails |
 | `__fence_off` | a claim for a retiring round is accepted: `RetiredIterationFenced` fails |

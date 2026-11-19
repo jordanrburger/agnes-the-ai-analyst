@@ -29,6 +29,7 @@ One-line purposes quoted from each script's header docstring.
 | `backfill_agent_runs.py` | Reconstruct `agent_runs` history from the `jobs` table |
 | `backfill_corpus_chunks_tsv.py` | Backfill `corpus_chunks.tsv` on an instance whose table was too large for the migration to populate in place |
 | `backfill_marketplace_rollup.py` | One-shot backfill of `usage_marketplace_item_daily` + `_window` from existing `usage_events` |
+| `bench_admin_telemetry.py` | Seed a large instance's telemetry and time the reads behind `/admin/telemetry` |
 | `bench_retrieval.py` | Measure Collections retrieval at corpus sizes past its design point |
 | `build_demo_extract.py` | Generate a self-contained demo `extract.duckdb` honoring the connector `_meta` contract |
 | `db_state_migrator.py` | Migration subprocess orchestrator for the DB backend state machine |

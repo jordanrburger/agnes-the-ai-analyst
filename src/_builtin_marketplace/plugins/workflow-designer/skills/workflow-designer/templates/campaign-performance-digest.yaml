@@ -1,0 +1,27 @@
+template:
+  title: Campaign performance digest
+  department: Marketing
+  summary: Every Monday, reads last week's campaign results, has an agent say what worked and what did not, and posts the digest to the marketing channel.
+definition:
+  workflow: campaign-performance-digest
+  goal: "Marketing starts each week knowing which campaigns worked last week and which did not"
+  trigger: {schedule: "cron 0 8 * * 1"}
+  bindings:
+    analyst: {agent: your-marketing-analyst}
+    channel: {slack_channel: "#your-marketing-channel"}
+    slack: {connection: "your-slack-connection"}
+  budget: {usd: 1}
+  do:
+    - results:
+        call: agnes.query
+        input: {sql: "SELECT campaign, channel, spend, clicks, conversions FROM your_campaign_results_table WHERE day >= CURRENT_DATE - 7 ORDER BY spend DESC LIMIT 50"}
+    - digest:
+        agent: $bindings.analyst
+        task: "Write a short digest: the two best and two worst campaigns by cost per conversion, with the figures, and one suggestion for this week."
+        input: {results: $results.output.rows}
+        output_schema: {summary: string}
+        budget: {usd: 0.5, tokens: 40000, minutes: 5}
+    - post:
+        call: slack.post_message
+        input: {channel: $bindings.channel, text: "Campaigns last week: $digest.output.summary"}
+        approval: none

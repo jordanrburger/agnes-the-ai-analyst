@@ -168,15 +168,6 @@ def _topic_findings_available() -> bool:
     return _corporate_memory_available() and bool(switch_value("session_analysis"))
 
 
-def _review_counts_enabled() -> bool:
-    from app.services.improvement_waiting import one_count_on
-
-    try:
-        return _corporate_memory_available() and one_count_on()
-    except Exception:
-        return False
-
-
 def _memory_reviewer_visible(user: dict[str, Any]) -> bool:
     from src.corporate_memory.curation import memory_reviewer_visible
 
@@ -191,11 +182,11 @@ def _reads_transcripts_as_admin(user: dict[str, Any]) -> bool:
 
 
 def _memory_question_reader_visible(user: dict[str, Any]) -> bool:
-    from src.corporate_memory.curation import curator_tools_on, explicit_curated_domain_ids
+    from src.corporate_memory.curation import explicit_curated_domain_ids
 
     if _reads_transcripts_as_admin(user):
         return True
-    return curator_tools_on() and bool(explicit_curated_domain_ids(user))
+    return bool(explicit_curated_domain_ids(user))
 
 
 def _memory_proposal_reviewer_visible(user: dict[str, Any]) -> bool:
@@ -304,6 +295,12 @@ def _collaborative_sessions_available() -> bool:
     return get_agent_profiles_enabled() and channels_enabled() and collaborative_sessions_enabled()
 
 
+def _agent_handoffs_available() -> bool:
+    from src.agent_handoffs.settings import enabled
+
+    return get_agent_profiles_enabled() and enabled()
+
+
 def _agent_handoff_chains_available() -> bool:
     from src.agent_handoffs.settings import chains_enabled
 
@@ -383,6 +380,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "sharepoint": _sharepoint_available,
     "chat_channels": _chat_channels_available,
     "collaborative_sessions": _collaborative_sessions_available,
+    "agent_handoffs": _agent_handoffs_available,
     "agent_handoff_chains": _agent_handoff_chains_available,
     "agent_workflows_authoring": workflow_authoring_available,
     "telemetry_health": _telemetry_health_enabled,
@@ -1257,6 +1255,16 @@ def _workflow_task_assigned(task_id: str, user: dict[str, Any]) -> bool:
     return task is not None and task["assignee_user_id"] == str(user["id"])
 
 
+def _workflow_consent_asked(artifact_id: str, user: dict[str, Any]) -> bool:
+    from src.repositories import RequiresPostgresBackend
+    from src.workflows import consents
+
+    try:
+        return consents.consent_request(artifact_id, str(user["id"])) is not None
+    except RequiresPostgresBackend:
+        return False
+
+
 def _workflow_approval_visible(approval_id: str, user: dict[str, Any]) -> bool:
     from datetime import UTC, datetime
 
@@ -1524,7 +1532,17 @@ def _directory_person_exists(email: str, user: dict[str, Any]) -> bool:
     from src.repositories import RequiresPostgresBackend
 
     try:
-        return resolve.person(email) is not None
+        found = resolve.person(email)
+        if found is None:
+            return False
+        from src.people.hidden import hidden_people, is_hidden
+        from src.people.switch import people_enabled
+
+        if people_enabled() and is_hidden(found, hidden_people()):
+            from src.user_identity import normalize_email
+
+            return normalize_email(user.get("email")) == normalize_email(found.get("email"))
+        return True
     except RequiresPostgresBackend:
         return False
 
@@ -1598,6 +1616,7 @@ ENTITIES: dict[str, EntityLookup] = {
     "workflow": EntityLookup(exists=_workflow_readable, not_found="workflow_not_found"),
     "workflow_form": EntityLookup(exists=_workflow_form_submittable, not_found="form_not_found"),
     "workflow_task": EntityLookup(exists=_workflow_task_assigned, not_found="task_not_found"),
+    "workflow_consent_request": EntityLookup(exists=_workflow_consent_asked, not_found="consent_request_not_found"),
     "workflow_approval": EntityLookup(exists=_workflow_approval_visible, not_found="approval_not_found"),
     "workflow_run": EntityLookup(exists=_workflow_run_settleable, not_found="workflow_run_not_found"),
     "data_app": EntityLookup(exists=_data_app_exists, not_found="data_app_not_found", denied=_data_app_denied),
@@ -2214,6 +2233,7 @@ def build_bootstrap(
         "claude_enterprise_analytics": bool(switch_value("claude_enterprise_analytics")),
         "owned_groups": bool(switch_value("owned_groups")),
         "synced_row_rules": bool(switch_value("synced_row_rules")),
+        "sharepoint_site_registration": bool(switch_value("sharepoint_site_registration")),
     }
     if any(switches.values()):
         bootstrap["switches"] = switches
@@ -2229,8 +2249,6 @@ def build_bootstrap(
         bootstrap["graph"] = True
     if _quiet_telemetry_enabled():
         bootstrap["quiet_telemetry"] = True
-    if _review_counts_enabled():
-        bootstrap["review_counts"] = True
     if _telemetry_health_enabled():
         bootstrap["telemetry_health"] = True
     if _issue_triage_enabled():
@@ -2277,7 +2295,6 @@ def _memory_review_roles(user: dict[str, Any]) -> dict[str, Any]:
     from app.switches import switch_value
     from src.corporate_memory.curation import (
         curated_domain_ids,
-        curator_tools_on,
         memory_reviewer_visible,
         metric_owner_scope,
     )
@@ -2286,9 +2303,8 @@ def _memory_review_roles(user: dict[str, Any]) -> dict[str, Any]:
         "curator": memory_reviewer_visible(user),
         "metric_owner": bool(metric_owner_scope(user)),
         "questions": _memory_question_reader_visible(user),
+        "curated_domain_ids": sorted(curated_domain_ids(user) or []),
     }
-    if switch_value("improvement_five_tabs"):
-        roles["five_tabs"] = True
     if switch_value("review_status_column"):
         roles["review_status"] = True
     if switch_value("memory_team_hint_scope"):
@@ -2297,9 +2313,11 @@ def _memory_review_roles(user: dict[str, Any]) -> dict[str, Any]:
         roles["data_requests"] = True
     if _corporate_memory_available() and switch_value("memory_curator_routing"):
         roles["curator_routing"] = True
-    if curator_tools_on():
-        curated = curated_domain_ids(user)
-        roles = {**roles, "curator_tools": True, "curated_domain_ids": sorted(curated or [])}
+    if _corporate_memory_available() and switch_value("memory_question_decide"):
+        from src.semantic.effective import annotations_enabled
+
+        roles["question_decide"] = True
+        roles["metric_notes"] = bool(annotations_enabled())
     if not _topic_findings_available():
         return roles
     roles["topic_findings"] = True

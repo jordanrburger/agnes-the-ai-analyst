@@ -80,6 +80,87 @@ def workflow_dsl(
     typer.echo("The full JSON Schema: agnes workflow dsl --json")
 
 
+@workflow_app.command("templates", rich_help_panel="Write")
+def workflow_templates(
+    department: str | None = typer.Option(None, "--department", help="Only this department's templates."),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """List the curated workflow templates, by department.
+
+    A template is a starting point the designer adapts to your case.
+    """
+    resp = api_get("/api/workflows/templates", params={"department": department} if department else None)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    if not body["templates"]:
+        typer.echo("No templates.")
+        return
+    for name in body["departments"]:
+        typer.echo(name)
+        for template in (t for t in body["templates"] if t["department"] == name):
+            needs = "" if template["available"] else f"  (not turned on here: {', '.join(template['missing'])})"
+            typer.echo(f"  {template['id']}  {template['title']}{needs}")
+    typer.echo("Read one: agnes workflow template <id>")
+
+
+@workflow_app.command("template", rich_help_panel="Write")
+def workflow_template(
+    template_id: str = typer.Argument(..., metavar="TEMPLATE"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Show one workflow template and its definition as YAML.
+
+    Nothing is saved.
+    """
+    resp = api_get(f"/api/workflows/templates/{quote(template_id, safe='')}")
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    typer.echo(f"{body['title']} ({body['department']})")
+    typer.echo(body["summary"])
+    if not body["available"]:
+        typer.echo(f"Not turned on here: {', '.join(body['missing'])}")
+    typer.echo("")
+    typer.echo(body["yaml"].rstrip())
+
+
+@workflow_app.command("recipients", rich_help_panel="Read")
+def workflow_recipients(
+    workflow: str = typer.Argument(..., metavar="WORKFLOW"),
+    step: str = typer.Option(..., "--step", help="The agnes.recipients step to preview."),
+    version: int | None = typer.Option(None, "--version", help="A saved version; default the newest."),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Preview who a recipients step would contact now. Nothing is sent.
+
+    Runs the step's query read-only with the owner's data access. The owner only.
+    """
+    payload: dict = {"step": step, **({"version": version} if version else {})}
+    resp = api_post(f"/api/workflows/{quote(workflow, safe='')}/recipients-preview", json=payload)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    state = "a run now would fail before anyone is contacted" if body["over_cap"] else "within the limit"
+    typer.echo(f"Step {body['step']}: {body['count']} people, at most {body['cap']} per run ({state}).")
+    for person in body["recipients"]:
+        address = person.get("email") or person.get("phone") or ""
+        typer.echo(f"  {person['key']}  {person.get('name') or ''}  {address}")
+    if body["skipped_count"]:
+        typer.echo(f"Skipped {body['skipped_count']} rows:")
+        for row in body["skipped"]:
+            typer.echo(f"  {row.get('key') or '(no key)'}: {row['reason']}")
+
+
 @workflow_app.command("validate", rich_help_panel="Write")
 def workflow_validate(
     file: str = _FILE,
@@ -228,6 +309,8 @@ def workflow_show(
     chosen = body.get("version")
     if chosen:
         typer.echo(f"v{chosen['version_number']} digest {chosen['digest']}")
+        if chosen.get("test_refusal"):
+            typer.echo(chosen["test_refusal"])
         for drift in chosen["contract_drift"]:
             typer.echo(f"  contract {drift['name']} {drift['code']} since this version was written")
         typer.echo("")

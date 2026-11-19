@@ -10,6 +10,7 @@ import { diagramModel, stepAnchor, WORKFLOW_LANES } from './diagram'
 import { DEFINITION_KEY } from './keys'
 import { versionChoices } from './runVersion'
 import { workflowError } from './errors'
+import { RecipientsPreviewDialog } from './RecipientsPreview'
 import { CollectionName, RunOverlayDiagram } from './RunOverlay'
 import { countSteps, summarizeSteps, triggerText, type StepSummary } from './present'
 import type { Definition, WorkflowShow } from './types'
@@ -32,6 +33,8 @@ function reveal(anchor: string): void {
   row.scrollIntoView({ block: 'center', behavior: calm ? 'auto' : 'smooth' })
 }
 
+const RECIPIENTS = 'agnes.recipients'
+
 function collectionOf(step: StepSummary): string | undefined {
   return step.details.find((detail) => detail.collection)?.collection
 }
@@ -39,15 +42,19 @@ function collectionOf(step: StepSummary): string | undefined {
 export function DiagramTab({
   show,
   api,
+  viewerId,
   panel = false,
   onDesign,
 }: {
   show: WorkflowShow
   api: ApiClient
+  viewerId?: string
   panel?: boolean
   onDesign?: () => void
 }) {
   const client = useMemo(() => workflowsApi(api), [api])
+  const [previewing, setPreviewing] = useState<string | null>(null)
+  const isOwner = viewerId !== undefined && show.owner_user_id === viewerId
   const router = useRouter()
   const selectId = useId()
   const id = show.artifact_id
@@ -228,6 +235,18 @@ export function DiagramTab({
               <>
                 {step.line} <CollectionName api={api} id={collectionOf(step)!} />
               </>
+            ) : isOwner && !panel && step.call === RECIPIENTS ? (
+              <>
+                {step.line}{' '}
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="small"
+                  onClick={() => setPreviewing(step.name)}
+                >
+                  Preview recipients
+                </Button>
+              </>
             ) : (
               step.line
             ),
@@ -244,6 +263,16 @@ export function DiagramTab({
     <div className="tw:flex tw:flex-col tw:gap-6">
       {picker}
       {content}
+      {previewing !== null ? (
+        <RecipientsPreviewDialog
+          open
+          client={client}
+          workflowId={id}
+          step={previewing}
+          version={version?.version_number ?? null}
+          onClose={() => setPreviewing(null)}
+        />
+      ) : null}
     </div>
   )
 }

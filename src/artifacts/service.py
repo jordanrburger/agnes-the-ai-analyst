@@ -260,6 +260,7 @@ _SETTINGS_FIELDS = frozenset(
         "readership_enabled",
         "expires_at",
         "presentation",
+        "open_as",
         # Expiry-reminder settings (migration 0168, spec §1 Settings).
         "expiry_reminder_days",
         "expiry_remind_editors",
@@ -350,6 +351,8 @@ _MIN_REMINDER_DAYS, _MAX_REMINDER_DAYS = 0, 365
 #: default -- today's behaviour. ``start`` -- the reader head opens straight
 #: into presentation mode.
 _PRESENTATION_MODES = ("off", "available", "start")
+
+OPEN_AS_MODES = ("viewer", "full_page")
 
 #: ``status`` values a settings patch may set. ``trashed`` is reachable only
 #: through :meth:`ArtifactsService.trash`, which also stamps
@@ -2103,6 +2106,9 @@ class ArtifactsService:
                     hint="mark the comments on that version addressed or dismissed first",
                 )
             self._delete_version_rows(artifact_id, number, recompute_head=True, guard_comments=True)
+        from src.artifacts.code_review import resolve_version_holds
+
+        resolve_version_holds(artifact_id, number, "Version deleted")
         self.notify_changed(artifact_id, "version")
         usage_telemetry.emit(
             usage_telemetry.EVENT_VERSION,
@@ -2208,6 +2214,15 @@ class ArtifactsService:
                         f"presentation must be one of {', '.join(_PRESENTATION_MODES)}, got {value!r}",
                     )
                 patch["presentation"] = str(value)
+            elif name == "open_as":
+                self._require_viewer_switch()
+                if value not in OPEN_AS_MODES:
+                    raise ArtifactError(
+                        "invalid_open_as",
+                        422,
+                        f"open_as must be one of {', '.join(OPEN_AS_MODES)}, got {value!r}",
+                    )
+                patch["open_as"] = str(value)
             elif name == "expires_at":
                 # ``null`` clears; the validation that it may only be set on
                 # a ``final`` artifact happens row-locked in
@@ -5127,6 +5142,18 @@ class ArtifactsService:
                 hint="list the owner's agents with `agnes agent list`; a shared agent is named by its id",
             )
         return str(agent["id"])
+
+    @staticmethod
+    def _require_viewer_switch() -> None:
+        from app.instance_config import get_artifact_viewer_enabled
+
+        if not get_artifact_viewer_enabled():
+            raise ArtifactError(
+                "artifact_viewer_disabled",
+                409,
+                "the artifact viewer is off for this instance, so Opens in has no effect",
+                hint="an admin turns it on with features.artifact_viewer in /admin/server-config",
+            )
 
     @staticmethod
     def _require_live_cursors_switch() -> None:

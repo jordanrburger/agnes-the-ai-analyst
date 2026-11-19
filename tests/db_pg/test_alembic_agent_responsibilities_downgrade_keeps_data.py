@@ -6,8 +6,8 @@ import sqlalchemy as sa
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-_THIS = "0585_agent_responsibilities"
-_PREV = "0584_correction_manager_confirm"
+_THIS = "0599_agent_responsibilities"
+_PREV = "0598_correction_manager_confirm"
 
 
 def _cfg(db_url: str):

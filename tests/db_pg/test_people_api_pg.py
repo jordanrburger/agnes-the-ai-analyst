@@ -788,6 +788,44 @@ class TestAgentPlace:
         shown = world.client.get(f"/api/v1/agents/{world.ids['A']}", headers=_auth(world.owner)).json()
         assert "accountability" not in shown
 
+    def test_confirming_a_parent_proposal_refuses_when_the_unit_changed_or_people_is_off(
+        self, tmp_path, monkeypatch, pg_engine
+    ):
+        from datetime import UTC, datetime, timedelta
+
+        from src.repositories import agent_place_repo, agent_settings_changes_repo
+
+        world = self._world(tmp_path, monkeypatch, pg_engine)
+        ids = world.ids
+
+        def propose() -> str:
+            row = agent_settings_changes_repo().create(
+                max_pending=None,
+                id=str(uuid.uuid4()),
+                agent_id=ids["B"],
+                owner_user_id="analyst1",
+                session_id=None,
+                status="pending",
+                origin="agent",
+                critical=False,
+                patch={"values": {"parent_agent_id": ids["A"]}},
+                before={"parent_agent_id": None},
+                expires_at=datetime.now(UTC) + timedelta(days=1),
+            )
+            return row["id"]
+
+        stale = propose()
+        agent_place_repo().set_place(ids["B"], parent_agent_id=None, unit_path=["Finance", "Controlling", "Audit"])
+        refused = world.client.post(f"{SETTINGS}/{stale}/confirm", headers=_auth(world.owner))
+        assert (refused.status_code, refused.json()["detail"]["code"]) == (409, "changed_since")
+        assert agent_place_repo().places([ids["B"]])[ids["B"]]["unit_path"] == ["Finance", "Controlling", "Audit"]
+
+        agent_place_repo().set_place(ids["B"], parent_agent_id=None, unit_path=None)
+        off = propose()
+        _set_people_switch(tmp_path, False)
+        blocked = world.client.post(f"{SETTINGS}/{off}/confirm", headers=_auth(world.owner))
+        assert blocked.status_code == 409 and blocked.json()["detail"]["code"] == "people_disabled"
+
 
 class TestHelpRecords:
     @pytest.fixture
@@ -1322,6 +1360,63 @@ class TestCapabilitiesSwitchAndHiddenGroups:
         assert moved_leaf.status_code == 200, moved_leaf.text
         assert moved_leaf.json()["detached_from"] == {"id": child, "name": "Child agent"}
         assert agent_place_repo().places([leaf])[leaf] == {"parent_agent_id": None, "unit_path": None}
+
+    def test_a_hidden_manager_and_a_hidden_persons_report_are_not_served_to_others(
+        self, tmp_path, monkeypatch, pg_engine
+    ):
+        from src.repositories import user_group_members_repo, user_groups_repo, users_repo
+
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        users = users_repo()
+        users.create(id="bob1", email="bob@test.com", name="Bob")
+        users.create(id="dan1", email="dan@test.com", name="Dan")
+        rows = [
+            {"email": "bob@test.com", "unit_path": ["Finance"], "title": "Head"},
+            {"email": "analyst@test.com", "unit_path": ["Finance"], "manager_email": "bob@test.com"},
+            {"email": "dan@test.com", "unit_path": ["Finance"]},
+        ]
+        assert _import(client, admin_token, rows).status_code == 200
+        guests = user_groups_repo().create(name="Guests", description="Guests", created_by="test")
+        user_group_members_repo().add_member("bob1", guests["id"], source="admin", added_by="test")
+        _set_switches(tmp_path, sections={"people": {"hidden_groups": ["Guests"]}})
+        analyst = _auth(create_access_token("analyst1", "analyst@test.com"))
+        dan = _auth(create_access_token("dan1", "dan@test.com"))
+        bob = _auth(create_access_token("bob1", "bob@test.com"))
+
+        card = {"email": "analyst@test.com"}
+        other = client.get("/api/directory/person", params=card, headers=dan).json()
+        assert (other["manager"], other["manager_email"]) == (None, None)
+        own = client.get("/api/directory/person", headers=analyst).json()
+        assert own["manager"]["email"] == "bob@test.com"
+
+        report = {"about_email": "bob@test.com", "field": "title", "proposed": "Chief"}
+        refused = client.post("/api/directory/corrections", json=report, headers=dan)
+        assert (refused.status_code, refused.json()["detail"]["error"]) == (404, "directory_person_not_found")
+        assert client.post("/api/directory/corrections", json=report, headers=bob).status_code == 201
+
+    def test_a_hidden_branch_does_not_displace_a_visible_pathless_member_of_a_unit(
+        self, tmp_path, monkeypatch, pg_engine
+    ):
+        from src.repositories import user_group_members_repo, user_groups_repo, users_repo
+
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        users_repo().create(id="bob1", email="bob@test.com", name="Bob")
+        rows = [
+            {"email": "bob@test.com", "unit_path": ["Sales", "Ops"]},
+            {"email": "admin@test.com", "unit_path": ["Finance", "Ops"]},
+            {"email": "analyst@test.com", "unit": "Ops"},
+        ]
+        assert _import(client, admin_token, rows).status_code == 200
+        guests = user_groups_repo().create(name="Guests", description="Guests", created_by="test")
+        user_group_members_repo().add_member("bob1", guests["id"], source="admin", added_by="test")
+        _set_switches(tmp_path, sections={"people": {"hidden_groups": ["Guests"]}})
+        viewer = _auth(create_access_token("analyst1", "analyst@test.com"))
+
+        unit = client.get("/api/directory/unit", params={"name": "Ops"}, headers=viewer).json()
+        tree = client.get("/api/directory/units", headers=viewer).json()["units"]
+        finance = next(node for node in tree if node["name"] == "Finance")["children"][0]
+        assert unit["unit_path"] == ["Finance", "Ops"]
+        assert unit["member_count"] == finance["member_count"] == 2
 
 
 class TestAgentPlaceCycleGuard:

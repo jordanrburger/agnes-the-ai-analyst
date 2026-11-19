@@ -6,9 +6,9 @@ import sqlalchemy as sa
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-_PREV = "0572_client_identity_hints"
-_BEFORE = "0579_directory_names"
-_THIS = "0580_directory_source_rows"
+_PREV = "0586_session_analysis_snapshots"
+_BEFORE = "0593_directory_names"
+_THIS = "0594_directory_source_rows"
 
 _SOURCE = (
     "INSERT INTO org_sources (source, generated_at, imported_at, imported_by, row_count, matched_count, "

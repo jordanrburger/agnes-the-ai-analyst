@@ -80,6 +80,7 @@ export function askInChat(
   files: File[] = [],
   about?: ChatAbout,
   send = false,
+  session: string | null = null,
 ): Promise<boolean> {
   const text = question.trim()
   if (!text && files.length === 0) return Promise.resolve(false)
@@ -93,9 +94,10 @@ export function askInChat(
           at: Date.now(),
           ...(about && text ? { about } : {}),
           ...(send ? { send: true } : {}),
+          ...(session ? { session } : {}),
         }),
       )
-      window.location.assign('/chat')
+      window.location.assign(session ? `/chat?session=${encodeURIComponent(session)}` : '/chat')
     } catch {
       if (count > 0) clearFiles()
       window.location.assign(`/chat?q=${encodeURIComponent(text)}`)
@@ -135,6 +137,7 @@ export interface HomeAsk {
   files: number
   about: ChatAbout | null
   send: boolean
+  session: string | null
 }
 
 export interface HomeTool {
@@ -180,6 +183,7 @@ export const takeHomeAsk = (now = Date.now()): HomeAsk | null => {
     files: Math.max(files, 0),
     about: text && isChatAbout(data.about) ? data.about : null,
     send: data.send === true,
+    session: typeof data.session === 'string' && data.session ? data.session : null,
   }
 }
 

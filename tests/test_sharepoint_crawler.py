@@ -11061,7 +11061,26 @@ class TestIngestorDatabaseBound:
         assert ingestor.delete("c", "graph:1") is False
 
         assert len(sources.seen) == 2
-        assert all(v is not None and 6000 < v <= 7000 for v in sources.seen)
+        assert sources.seen == [7000, 7000]
+
+    def test_time_an_item_spends_outside_the_database_does_not_shrink_the_bound(self, monkeypatch):
+        from src import db_pg
+
+        clock = {"now": 1000.0}
+        monkeypatch.setattr(db_pg.time, "monotonic", lambda: clock["now"])
+        monkeypatch.setattr(crawler, "_item_timeout_seconds", lambda: 7)
+        ingestor, sources = self._ingestor()
+        resolve = sources.resolve
+
+        def resolve_after_a_long_embedding(collection_id, stable_id):
+            clock["now"] += 500
+            return resolve(collection_id, stable_id)
+
+        sources.resolve = resolve_after_a_long_embedding
+
+        assert ingestor.delete("c", "graph:1") is False
+
+        assert sources.seen == [7000]
 
     def test_ingest_runs_under_the_item_bound(self, monkeypatch):
         from src import db_pg, file_storage
@@ -11081,7 +11100,7 @@ class TestIngestorDatabaseBound:
                 collection_id="c", stable_id="graph:1", path="p", filename="f.md", markdown="x", source_sha256="0" * 64
             )
 
-        assert len(seen) == 1 and seen[0] is not None and 8000 < seen[0] <= 9000
+        assert seen == [9000]
 
     def test_a_database_wait_past_the_bound_is_retried_every_run_and_never_doomed(self, crawl_env, monkeypatch):
         import sqlalchemy as sa

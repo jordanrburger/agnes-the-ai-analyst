@@ -32,7 +32,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from enum import Enum
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 #: Whitespace and C0/DEL control characters, plus a leading BOM, ANYWHERE in
 #: the value — a browser ignores all of these when resolving a URL's scheme
@@ -202,7 +202,7 @@ def classify(value: str | None, policy: UrlPolicy, *, max_length: int | None = N
         browser_view = _INTERNAL_NOISE.sub("", v)
         if not browser_view.startswith("/"):
             return UrlCheck(UrlReason.NOT_RELATIVE, v)
-        if _PROTOCOL_RELATIVE.match(browser_view):
+        if _PROTOCOL_RELATIVE.match(_INTERNAL_NOISE.sub("", unquote(browser_view))):
             return UrlCheck(UrlReason.PROTOCOL_RELATIVE, v)
         return UrlCheck(UrlReason.OK, v)
 

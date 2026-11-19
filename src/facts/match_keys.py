@@ -86,6 +86,11 @@ def _name_key(words: Sequence[str], type_: str, rule: str) -> MatchKey | None:
     return MatchKey(NAME, value, rule) if value else None
 
 
+def _names_something(words: Sequence[str], attr: str, type_: str) -> bool:
+    label = set(tokens(attr.replace("_", " "))) | set(tokens(type_.replace("_", " ")))
+    return any(t not in label for t in words)
+
+
 def _person_tokens(raw: Any) -> list[str]:
     text = str(raw or "").strip()
     if "," in text:
@@ -127,6 +132,19 @@ def identifier_values(attrs: Mapping[str, Any], attr: str) -> frozenset[str]:
     return frozenset("-".join(w) for w in (tokens(v) for v in _values(attrs, [attr])) if w)
 
 
+def held_identifier_values(attrs: Mapping[str, Any], names: Iterable[str]) -> dict[str, frozenset[str]]:
+    held = {name: identifier_values(attrs, name) for name in names}
+    return {name: values for name, values in held.items() if values}
+
+
+def clashing_identifier(left: Mapping[str, frozenset[str]], right: Mapping[str, frozenset[str]]) -> str | None:
+    return next((name for name, values in sorted(left.items()) if name in right and not values & right[name]), None)
+
+
+def identifiers_clash(left: Mapping[str, frozenset[str]], right: Mapping[str, frozenset[str]]) -> bool:
+    return clashing_identifier(left, right) is not None
+
+
 def match_keys(
     natural_key: str, type_: str, attrs: Mapping[str, Any] | None, identity: TypeIdentity | None
 ) -> list[MatchKey]:
@@ -157,8 +175,9 @@ def match_keys(
                 if not value_words:
                     continue
                 add(MatchKey(IDENT, identifier_value(attr, value_words), RULE_IDENTIFIER))
-                if len(words) > len(value_words) and words[-len(value_words) :] == value_words:
-                    add(_name_key(words[: -len(value_words)], type_, RULE_IDENTIFIER_SUFFIX))
+                stem = words[: -len(value_words)]
+                if stem and words[-len(value_words) :] == value_words and _names_something(stem, attr, type_):
+                    add(_name_key(stem, type_, RULE_IDENTIFIER_SUFFIX))
 
     for value in _values(attrs, identity.aliases):
         add(_name_key(tokens(value), type_, RULE_ALIAS))
