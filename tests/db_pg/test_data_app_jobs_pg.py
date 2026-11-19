@@ -422,10 +422,18 @@ def test_a_bound_app_job_runs_as_its_account_and_tells_admins_when_it_fails(env)
     ]
 
 
-def test_a_failure_whose_first_report_failed_is_announced_once_by_a_later_sweep(env, monkeypatch):
+def test_a_failure_whose_report_failed_part_way_reaches_every_admin_once_later(env, monkeypatch):
+    from app.auth.jwt import create_access_token
     from app.services import service_problems
+    from src.db import SYSTEM_ADMIN_GROUP
+    from src.repositories import user_group_members_repo, user_groups_repo, users_repo
+    from src.repositories.notifications_inbox_pg import NotificationsInboxPgRepository
 
     client, owner, admin, runner = env["client"], env["owner"], env["admin"], env["runner"]
+    users_repo().create(id="admin2", email="admin2@test.com", name="Second admin")
+    admins = user_groups_repo().get_by_name(SYSTEM_ADMIN_GROUP)
+    user_group_members_repo().add_member("admin2", admins["id"], source="system_seed")
+    second = _auth(create_access_token("admin2", "admin2@test.com"))
     _deploy(env, JOBS)
     account = client.post("/api/admin/service-accounts", json={"name": "Sync HR", "slug": "sync-hr"}, headers=admin)
     identity = {"data_identity": f"service_account:{account.json()['id']}"}
@@ -433,27 +441,30 @@ def test_a_failure_whose_first_report_failed_is_announced_once_by_a_later_sweep(
     posts: list[dict] = []
     monkeypatch.setattr("app.services.sync_notifier._alert_webhook_url", lambda: "https://hooks.example/outages")
     monkeypatch.setattr("services.telegram_bot.sender.post_webhook", lambda url, body: posts.append(body))
-    real_report = service_problems.report_problems
-    failures = [RuntimeError("the inbox did not answer")]
+    real_upsert = NotificationsInboxPgRepository.upsert_rolling
+    writes: list[str] = []
 
-    def report_once_failing(*args, **kwargs):
-        if failures:
-            raise failures.pop()
-        return real_report(*args, **kwargs)
+    def second_write_fails(self, **kwargs):
+        writes.append(kwargs["user_id"])
+        if len(writes) == 2:
+            raise RuntimeError("the inbox did not answer")
+        return real_upsert(self, **kwargs)
 
-    def job_alerts() -> list[tuple[str, str | None]]:
-        items = client.get("/api/notifications", headers=admin).json()["items"]
-        return [(i["title"], i["resolved_at"]) for i in items if i["kind"] == service_problems.KIND]
+    def alerts() -> list[dict]:
+        items = [i for h in (admin, second) for i in client.get("/api/notifications", headers=h).json()["items"]]
+        return [i for i in items if i["kind"] == service_problems.KIND]
 
     run = client.post("/api/data-apps/sync/jobs/sync/runs", headers=owner).json()
-    monkeypatch.setattr(service_problems, "report_problems", report_once_failing)
+    monkeypatch.setattr(NotificationsInboxPgRepository, "upsert_rolling", second_write_fails)
     runner.exit(run["id"], 3, "ValueError: the source said 401\n")
     _sweep()
-    assert (_run(env, run["id"])["status"], job_alerts(), posts) == ("failed", [], [])
+    [first] = alerts()
+    assert (_run(env, run["id"])["status"], posts) == ("failed", [])
 
     for _ in range(2):
         _sweep()
-        assert (job_alerts(), len(posts)) == ([("App Org sync jobs: Job sync failed", None)], 1)
+        assert [(i["title"], i["resolved_at"]) for i in alerts()] == [("App Org sync jobs: Job sync failed", None)] * 2
+        assert first in alerts() and len(posts) == 1
 
 
 def test_a_job_token_reaches_only_its_app_and_the_job_rights_of_its_account(env):

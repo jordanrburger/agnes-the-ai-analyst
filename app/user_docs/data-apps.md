@@ -423,7 +423,7 @@ When a run of a job of an app bound to a service account fails, hits its
 time limit or loses its container, every admin gets a notification in their
 inbox, one per job, when that run ends. If it cannot be sent at that moment,
 {{ brand }} tries again every minute for up to an hour, until the app is next
-changed, and still sends it only once. One failed run notifies once: a
+changed, and each admin still gets it only once. One failed run notifies once: a
 later run of another job, binding the app to an account, or the job coming
 back to the file does not announce an older failure again; the app's page
 still shows it. The notification closes when the job next runs well, when the
