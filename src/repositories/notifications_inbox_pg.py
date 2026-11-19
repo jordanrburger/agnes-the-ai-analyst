@@ -253,6 +253,23 @@ class NotificationsInboxPgRepository:
             )
         return [dict(r) for r in rows]
 
+    def recipients_by_event_key(self, kind: str, event_keys: Sequence[str]) -> list[dict[str, Any]]:
+        if not event_keys:
+            return []
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT event_key, user_id, resolved_at IS NULL AS open, created_at FROM notifications "
+                        "WHERE kind = :kind AND event_key = ANY(CAST(:keys AS text[]))"
+                    ),
+                    {"kind": kind, "keys": list(event_keys)},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
     def open_by_event_suffix(self, kind: str, prefix: str, suffix: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = (
