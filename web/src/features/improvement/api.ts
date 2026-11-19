@@ -14,7 +14,12 @@ import type {
   ItemListParams,
   ItemPage,
   Impact,
+  Improvements,
   OpenQuestion,
+  OpenQuestionDetail,
+  QuestionDraft,
+  QuestionResolution,
+  QuestionResolutionBody,
   SourceGap,
   SourceGapPage,
   SourceGapStatus,
@@ -39,6 +44,7 @@ import type {
 export type DataRequest = components['schemas']['DataRequest']
 export type DataRequestDetail = components['schemas']['DataRequestDetail']
 export type DataRequestReport = components['schemas']['DataRequestReport']
+export type SourceHint = components['schemas']['SourceHint']
 export type DataRequestResolution = components['schemas']['DataRequestResolutionBody']
 export type DataRequestPage = components['schemas']['DataRequestList']
 
@@ -184,6 +190,27 @@ export function improvementApi(api: ApiClient) {
           body: { answer },
         }),
       ),
+    questionDetail: (id: string): Promise<OpenQuestionDetail> =>
+      unwrap(
+        api.GET('/api/memory/open-questions/{question_id}', {
+          params: { path: { question_id: id } },
+        }),
+      ),
+    draftQuestionAnswer: (id: string): Promise<QuestionDraft> =>
+      unwrap(
+        api.POST('/api/memory/open-questions/{question_id}/draft', {
+          params: { path: { question_id: id } },
+        }),
+      ),
+    resolveQuestion: (id: string, body: QuestionResolutionBody): Promise<QuestionResolution> =>
+      unwrap(
+        api.POST('/api/memory/open-questions/{question_id}/resolution', {
+          params: { path: { question_id: id } },
+          body,
+        }),
+      ),
+    improvements: (since: string): Promise<Improvements> =>
+      unwrap(api.GET('/api/memory/improvements', { params: { query: { since } } })),
     dismissQuestion: (id: string, note: string | null): Promise<OpenQuestion> =>
       unwrap(
         api.PUT('/api/memory/open-questions/{question_id}/dismissal', {
@@ -263,6 +290,12 @@ export function improvementApi(api: ApiClient) {
         api.POST('/api/admin/data-requests/{request_id}/resolve', {
           params: { path: { request_id: id } },
           body,
+        }),
+      ),
+    startDataRequest: (id: string): Promise<DataRequestDetail> =>
+      unwrap(
+        api.POST('/api/admin/data-requests/{request_id}/start', {
+          params: { path: { request_id: id } },
         }),
       ),
   }

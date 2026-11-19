@@ -544,6 +544,19 @@ class MemorySignalsPgRepository:
             )
         return result.rowcount > 0
 
+    def statement_of(self, signal_id: str, *, reader: MemoryReader) -> str | None:
+        reader.require_organisation()
+        table = self._table
+        with self._engine.connect() as conn:
+            return conn.execute(
+                sa.select(table.c.statement).where(
+                    table.c.id == signal_id,
+                    table.c.origin == ORIGIN_OPEN_QUESTION,
+                    table.c.owner_user_id.is_(None),
+                    table.c.agent_id.is_(None),
+                )
+            ).scalar()
+
     def release_direct(self, signal_id: str, *, claimed_until: datetime, refund: bool = False) -> int | None:
         table = self._table
         values: dict[str, Any] = {"claimed_until": None}

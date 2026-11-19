@@ -186,6 +186,9 @@ CATALOG: dict[str, AuditEvent] = {
     "usage.route_compare_result": AuditEvent(
         "usage.route_compare_result", "read", "An admin read the result of an LLM route comparison run."
     ),
+    "memory.use_judge_result": AuditEvent(
+        "memory.use_judge_result", "read", "An admin read the per-item counts of a finished memory use judge run."
+    ),
     "usage.next_actions": AuditEvent(
         "usage.next_actions", "read", "An admin read the suggested-actions acceptance telemetry across users."
     ),
@@ -331,6 +334,16 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "An admin opened one Conversation Taxonomy node with its member conversations "
         "(cross-user conversation summaries and verdicts).",
+    ),
+    "session_analysis.snapshot.create": AuditEvent(
+        "session_analysis.snapshot.create",
+        "mutation",
+        "An admin saved a dated session analysis snapshot of adoption and success by Conversation Theme.",
+    ),
+    "session_analysis.snapshot.export": AuditEvent(
+        "session_analysis.snapshot.export",
+        "read",
+        "An admin exported a session analysis snapshot as Markdown or CSV (counts only).",
     ),
     "session_topics_refit": AuditEvent(
         "session_topics_refit",
@@ -637,6 +650,11 @@ CATALOG: dict[str, AuditEvent] = {
         "usage.route_compare",
         "mutation",
         "An admin priced the comparison of one LLM purpose on another model, or started it as a paid run.",
+    ),
+    "memory.use_judge": AuditEvent(
+        "memory.use_judge",
+        "mutation",
+        "An admin priced the memory use judge over a window of conversations, or started it as a paid run.",
     ),
     "user_display_name_updated": AuditEvent(
         "user_display_name_updated", "mutation", "A user's display name was updated."
@@ -1255,6 +1273,16 @@ CATALOG: dict[str, AuditEvent] = {
         "agent.handoff.stop",
         "mutation",
         "A person stopped a whole chain of work agents had handed to one another.",
+    ),
+    "agent.handoff.permission.allow": AuditEvent(
+        "agent.handoff.permission.allow",
+        "mutation",
+        "A person allowed, ahead of time, one agent to hand work to another of the same owner.",
+    ),
+    "agent.handoff.permission.revoke": AuditEvent(
+        "agent.handoff.permission.revoke",
+        "mutation",
+        "A person took back their permission for one agent to hand work to another.",
     ),
     "broker_exchange_answer_write_rejected": AuditEvent(
         "broker_exchange_answer_write_rejected",
@@ -2691,6 +2719,9 @@ CATALOG: dict[str, AuditEvent] = {
     "data_request.resolve": AuditEvent(
         "data_request.resolve", "mutation", "An admin resolved a Data Request as added, a duplicate or declined."
     ),
+    "data_request.start": AuditEvent(
+        "data_request.start", "mutation", "An admin marked a Data Request in progress: someone is bringing the data in."
+    ),
     "certification_request.file": AuditEvent(
         "certification_request.file",
         "mutation",
@@ -3270,6 +3301,23 @@ CATALOG: dict[str, AuditEvent] = {
         "memory.open_question_answered",
         "mutation",
         "An admin answered an open knowledge question; the answer was recorded as a memory signal for review.",
+    ),
+    "memory.open_question_draft": AuditEvent(
+        "memory.open_question_draft",
+        "mutation",
+        "An admin asked Agnes to draft an answer to an open knowledge question; one model call, nothing stored.",
+    ),
+    "memory.open_question_resolved": AuditEvent(
+        "memory.open_question_resolved",
+        "mutation",
+        "An admin decided an open knowledge question in one step, as a memory signal for review, a company "
+        "decision that closed it, or a note proposed on a metric; params name the destination and how many "
+        "askers were told.",
+    ),
+    "memory.improvements_read": AuditEvent(
+        "memory.improvements_read",
+        "read",
+        "An admin read what was improved in a period: decisions made, items approved and questions closed.",
     ),
     "memory.question_offer_requested": AuditEvent(
         "memory.question_offer_requested",

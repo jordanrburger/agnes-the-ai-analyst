@@ -2485,6 +2485,12 @@ def _run_route_compare(payload: dict) -> dict:
     return run_route_compare(payload)
 
 
+def _run_memory_use_judge(payload: dict) -> dict:
+    from app.worker.kinds_memory_use_judge import run_memory_use_judge
+
+    return run_memory_use_judge(payload)
+
+
 #: Kinds whose payload gets this claimed job's own ``id`` merged in before
 #: the handler runs — see :func:`_payload_for_handler`. A plain set, not a
 #: per-kind flag on ``JobKind``: ``corpus-extraction`` and
@@ -2879,7 +2885,7 @@ def _run_product_events_backfill(payload: dict) -> dict:
                 pass
 
 
-def _run_support_sync(payload: dict) -> dict | None:
+def _run_support_sync(payload: dict) -> dict | Deferred | None:
     """Retry half of the outbound support mirror.
 
     No-ops when no tracker is configured; the scheduler omits the row
@@ -4168,6 +4174,15 @@ def register_all_kinds() -> None:
         JobKind(
             name="route-compare",
             handler=_run_route_compare,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="memory-use-judge",
+            handler=_run_memory_use_judge,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
             retry_in_seconds=None,

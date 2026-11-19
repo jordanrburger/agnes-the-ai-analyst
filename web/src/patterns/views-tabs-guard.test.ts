@@ -8,9 +8,7 @@ const routes = import.meta.glob(['../routes/**/*.tsx', '!../routes/**/*.test.tsx
 
 const PREDATES_THE_GUARD = new Set([
   'routes/admin/extraction.tsx',
-  'routes/admin/improvement/conflicts.tsx',
   'routes/admin/improvement/health.tsx',
-  'routes/admin/improvement/impact.tsx',
   'routes/admin/improvement/index.tsx',
   'routes/admin/improvement/items/index.tsx',
   'routes/admin/improvement/questions.tsx',

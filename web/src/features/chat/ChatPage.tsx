@@ -204,6 +204,7 @@ export interface ChatPageProps {
   admin: boolean
   userMemory: UserMemory | undefined
   mediaUpload: MediaUpload | undefined
+  messageMaxChars?: number
   pinToHome: boolean
   sendWhileAnswering?: boolean
   voice: Bootstrap['voice']
@@ -324,6 +325,7 @@ export const ChatPage = ({
   admin,
   userMemory,
   mediaUpload,
+  messageMaxChars,
   pinToHome,
   sendWhileAnswering = false,
   voice,
@@ -1435,6 +1437,7 @@ export const ChatPage = ({
       memoryNotes={userMemory?.notes ?? 0}
       slash={slash}
       mediaUpload={mediaUpload}
+      maxChars={messageMaxChars}
       canArtifacts={canArtifacts.data === true}
       canConnect={canConnect}
       dragActive={drop.isDragActive}
@@ -1964,7 +1967,18 @@ export const ChatPage = ({
         )}
         {visibleLine && (
           <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
-            <ChatNotice tone={visibleLine.tone}>{visibleLine.text}</ChatNotice>
+            <ChatNotice
+              tone={visibleLine.tone}
+              action={
+                visibleLine.action && !readOnly ? (
+                  <Button variant="secondary" size="small" onClick={visibleLine.action.run}>
+                    {visibleLine.action.label}
+                  </Button>
+                ) : undefined
+              }
+            >
+              {visibleLine.text}
+            </ChatNotice>
           </div>
         )}
         {earlier && (
