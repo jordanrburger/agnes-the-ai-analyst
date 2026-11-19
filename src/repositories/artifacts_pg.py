@@ -639,7 +639,8 @@ class ArtifactsPgRepository:
             rows = conn.execute(
                 sa.text(
                     f"SELECT a.*, {_ends.ended_columns('a.id')}, h.state AS index_head_state, "
-                    "h.summary AS index_summary, h.cover_key AS index_head_cover_key FROM artifacts a "
+                    "h.summary AS index_summary, h.cover_key AS index_head_cover_key, "
+                    "h.cover_sha256 AS index_head_cover_sha256 FROM artifacts a "
                     "LEFT JOIN artifact_versions h ON h.artifact_id = a.id AND h.number = a.head_version "
                     "WHERE a.id = ANY(:ids) AND a.import_state IS NULL"
                 ),
