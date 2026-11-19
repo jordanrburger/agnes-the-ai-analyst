@@ -45,6 +45,7 @@ function DashboardRoute() {
       !leavesShell(bootstrap.routes, bootstrap.route, '/artifacts', false) &&
       featureGate(bootstrap, artifacts, '/artifacts').state === 'open',
     ),
+    bootstrap.switches?.artifact_space_reader,
   )
   const guidedAdd = !!bootstrap.home?.guided_add
   const client = useMemo(

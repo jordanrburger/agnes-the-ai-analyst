@@ -950,15 +950,6 @@ export function ShareDialog({
                 Copy link
               </Button>
             )}
-            {request.linkUrl && request.linkTitle !== undefined && (
-              <Button
-                type="button"
-                variant="secondary"
-                onClick={() => void copyText(request.linkUrl ?? '', { copied: 'Address copied' })}
-              >
-                Copy address only
-              </Button>
-            )}
             <span
               aria-live="polite"
               className="tw:mr-auto tw:min-w-0 tw:text-xs"

@@ -2199,6 +2199,7 @@ def build_bootstrap(
     from app.chat.early_admission import enabled as early_admission_enabled
     from app.switches import switch_value
     from src.agent_chat_setup.switch import available as agent_chat_setup_available
+    from src.artifacts.spaces import reader_enabled
     from src.repositories import use_pg
 
     chat_config = getattr(request.app.state, "chat_config", None) if request is not None else None
@@ -2231,13 +2232,14 @@ def build_bootstrap(
         "person_initials_avatars": bool(switch_value("person_initials_avatars")),
         "artifact_embeds": bool(switch_value("artifact_embeds")),
         "artifact_recently_opened": bool(switch_value("artifact_recently_opened")),
+        "artifact_space_reader": uid is not None and reader_enabled(),
         "data_app_service_identity": bool(switch_value("data_app_service_identity")),
         "claude_enterprise_analytics": bool(switch_value("claude_enterprise_analytics")),
         "owned_groups": bool(switch_value("owned_groups")),
         "synced_row_rules": bool(switch_value("synced_row_rules")),
         "sharepoint_site_registration": bool(switch_value("sharepoint_site_registration")),
     }
-    if any(switches.values()):
+    if any(switches.values()) or (uid is not None and route.path == "/dashboard"):
         bootstrap["switches"] = switches
     if nav is not None:
         bootstrap["nav"] = dict(nav)
