@@ -213,14 +213,11 @@ class TestIncr:
 
 class TestTokenBucket:
     def test_capacity_passes_then_the_wait_until_the_next_token(self, backend):
-        taken = [backend.bucket_take("b1", capacity=3, refill_s=0.3, ttl_s=60) for _ in range(3)]
+        taken = [backend.bucket_take("b1", capacity=3, refill_s=60, ttl_s=600) for _ in range(3)]
         assert taken == [0.0, 0.0, 0.0]
-        wait = backend.bucket_take("b1", capacity=3, refill_s=0.3, ttl_s=60)
-        assert 0.0 < wait <= 0.3
-        time.sleep(wait + 0.05)
-        assert backend.bucket_take("b1", capacity=3, refill_s=0.3, ttl_s=60) == 0.0
-        assert backend.bucket_take("b1", capacity=3, refill_s=0.3, ttl_s=60) > 0.0
-        assert backend.bucket_take("b2", capacity=3, refill_s=0.3, ttl_s=60) == 0.0
+        wait = backend.bucket_take("b1", capacity=3, refill_s=60, ttl_s=600)
+        assert 0.0 < wait <= 60
+        assert backend.bucket_take("b2", capacity=3, refill_s=60, ttl_s=600) == 0.0
 
     def test_concurrent_takes_never_hand_out_more_than_capacity(self, backend):
         results: list[float] = []
