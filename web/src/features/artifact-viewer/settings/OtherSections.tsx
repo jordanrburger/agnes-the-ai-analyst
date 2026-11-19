@@ -116,7 +116,7 @@ export function NotificationsSection({
         'Could not remove it',
       ),
     onSuccess: () => {
-      toast.success('Stopped watching')
+      toast.success('Stopped following')
       setRemoving(null)
       void refresh()
     },
@@ -125,7 +125,7 @@ export function NotificationsSection({
   const watches = lists.data ?? []
   return (
     <SidePanelSection
-      title="Watching"
+      title="Following"
       description="Hear about new versions and comments. Only you see this."
     >
       {lists.isPending ? (
@@ -133,7 +133,7 @@ export function NotificationsSection({
       ) : lists.isError ? (
         <StateView
           state="failed"
-          message="Could not load your watches."
+          message="Could not load what you follow."
           action={
             <Button variant="secondary" size="small" onClick={() => void lists.refetch()}>
               Try again
@@ -143,7 +143,7 @@ export function NotificationsSection({
       ) : watches.length === 0 ? (
         <StateView
           state="empty"
-          message="You are not watching this artifact yet. Use Watch in the title menu."
+          message="You don’t get notifications for this yet. Use the bell at the top to turn them on."
         />
       ) : (
         <div className="tw:flex tw:flex-col tw:gap-1">
@@ -172,7 +172,7 @@ export function NotificationsSection({
                       ? [{ label: 'Send test', onSelect: () => test.mutate(w.channel_id!) }]
                       : []),
                     {
-                      label: 'Stop watching',
+                      label: 'Stop following',
                       danger: true,
                       separator: true,
                       onSelect: () => setRemoving(w),
@@ -186,7 +186,7 @@ export function NotificationsSection({
       )}
       {!trashed && (
         <AppLink href="/me/artifact-watches" className="tw:text-sm">
-          All my watches
+          Everything you follow
         </AppLink>
       )}
       {removing && (

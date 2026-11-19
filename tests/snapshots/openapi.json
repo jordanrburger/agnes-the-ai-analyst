@@ -162330,6 +162330,30 @@
         "title": "WatchSurfaces",
         "type": "object"
       },
+      "WatchUpdate": {
+        "properties": {
+          "events": {
+            "description": "Change kinds to deliver from now on \u2014 version, comment, read, expiry. Kinds the watch already has stay allowed; adding read or expiry needs you to manage the artifact (owner or Editor).",
+            "items": {
+              "enum": [
+                "version",
+                "comment",
+                "read",
+                "expiry"
+              ],
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Events",
+            "type": "array"
+          }
+        },
+        "required": [
+          "events"
+        ],
+        "title": "WatchUpdate",
+        "type": "object"
+      },
       "WebJourneySampleIn": {
         "additionalProperties": false,
         "properties": {
@@ -226901,6 +226925,88 @@
           }
         },
         "summary": "Delete Watch",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "patch": {
+        "description": "Change which kinds of change one of your watches delivers. The watch\nkeeps its id and anything already queued for its channel's next digest.\nKinds the watch already has stay allowed; a kind it gains passes the same\ncheck as a new watch (read and expiry only while you can manage the\nartifact).",
+        "operationId": "update_watch_api_artifacts__artifact_id__watches__watch_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "watch_id",
+            "required": true,
+            "schema": {
+              "title": "Watch Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WatchUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactWatch"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Watch",
         "tags": [
           "artifacts"
         ]

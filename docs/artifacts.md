@@ -3288,9 +3288,9 @@ Surfaces: the **Watch this artifact** section on a shared artifact's page
 and every watched artifact), REST (`/api/me/artifact-watch-channels` CRUD + `/test`,
 `/api/artifacts/{id}/watches`, `/api/me/artifact-watches`; see
 `docs/api-reference.md`), `agnes artifact channel add|list|update|remove|test`
-and `agnes artifact watch add|list|remove`, and the MCP tools
+and `agnes artifact watch add|list|update|remove`, and the MCP tools
 `artifact_watch_channel_add|list|update|remove|test` and
-`artifact_watch_add|list|remove`. An agent's own in-sandbox credential cannot
+`artifact_watch_add|list|update|remove`. An agent's own in-sandbox credential cannot
 create a channel or a watch (`403 watch_requires_user_credential`): a standing
 subscription is set up by a person. An admin may list every user's watches on
 an artifact (`GET /api/artifacts/{id}/watches?all=true`, audited) for support.
@@ -8235,6 +8235,7 @@ agnes artifact channel add hook --url https://example.com/hook      # prints the
 agnes artifact channel list | update <name> [--inactive|--active] [--url URL] | test <name> | remove <name>
 agnes artifact watch add <id|link> --channel "Policy watcher" [--events version,comment,read,expiry]
 agnes artifact watch list [<id|link>]
+agnes artifact watch update <id|link> <watch_id> --events comment
 agnes artifact watch remove <id|link> <watch_id>
 
 agnes admin artifacts audience <service-account-id> [--groups <a>,<b> | --clear]   # no flag = show

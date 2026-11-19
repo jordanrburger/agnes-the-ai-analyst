@@ -4174,11 +4174,17 @@ def _embed_diff_tail(ctx: ReaderContext, number: int, vs: str) -> bytes | None:
 
 
 def _diff_island(this_html: str | None, other_html: str | None, newer: bool) -> bytes:
-    from src.artifacts.visual_diff import changed_keys
+    from src.artifacts.visual_diff import changed_keys, changed_words
 
     if this_html is None or other_html is None:
         return b'\n<script src="/_static/embed-diff.js"></script>'
-    payload = json.dumps({"side": "new" if newer else "old", "keys": changed_keys(this_html, other_html)})
+    payload = json.dumps(
+        {
+            "side": "new" if newer else "old",
+            "keys": changed_keys(this_html, other_html),
+            "words": changed_words(this_html, other_html),
+        }
+    )
     payload = payload.replace("<", "\\u003c")
     return (
         '\n<script type="application/json" id="agnes-embed-diff">'

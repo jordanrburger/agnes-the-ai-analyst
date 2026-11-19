@@ -52,13 +52,33 @@ describe('ContentsTree', () => {
     expect(screen.queryByText('Never shown')).toBeNull()
   })
 
-  it('collapses and expands a branch', () => {
-    render(<ContentsTree label="Contents" items={items} />)
-    const nav = screen.getByRole('navigation', { name: 'Contents' })
-    fireEvent.click(within(nav).getByRole('button', { name: 'Collapse Finance handbook' }))
+  it('moves, collapses, expands and opens with the keyboard as a tree', () => {
+    const went: string[] = []
+    render(<ContentsTree label="Contents" items={items} onNavigate={(href) => went.push(href)} />)
+    const tree = screen.getByRole('tree', { name: 'Contents' })
+    const here = within(tree).getByRole('treeitem', { name: /Travel rules/ })
+    expect(here.tabIndex).toBe(0)
+    here.focus()
+    fireEvent.keyDown(here, { key: 'Home' })
+    const root = within(tree).getAllByRole('treeitem')[0]!
+    expect(document.activeElement).toBe(root)
+    fireEvent.keyDown(root, { key: 'ArrowLeft' })
+    expect(root.getAttribute('aria-expanded')).toBe('false')
     expect(screen.queryByText('Q3 review')).toBeNull()
-    fireEvent.click(within(nav).getByRole('button', { name: 'Expand Finance handbook' }))
-    expect(screen.getByText('Q3 review')).toBeTruthy()
+    fireEvent.keyDown(root, { key: 'ArrowRight' })
+    expect(root.getAttribute('aria-expanded')).toBe('true')
+    fireEvent.keyDown(root, { key: 'ArrowRight' })
+    const first = document.activeElement as HTMLElement
+    expect(first.textContent).toContain('Per diem rates')
+    expect(first.tabIndex).toBe(0)
+    expect(root.tabIndex).toBe(-1)
+    fireEvent.keyDown(first, { key: 'ArrowDown' })
+    const next = document.activeElement as HTMLElement
+    expect(next.textContent).toContain('Q3 review')
+    fireEvent.keyDown(next, { key: 'Enter' })
+    expect(went).toEqual(['/q3'])
+    fireEvent.keyDown(next, { key: 'ArrowLeft' })
+    expect(document.activeElement).toBe(root)
   })
 
   it('selects in place, marks unpublished changes and routes links through onNavigate', () => {

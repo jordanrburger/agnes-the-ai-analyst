@@ -4864,6 +4864,9 @@ CATALOG: dict[str, AuditEvent] = {
     "artifact.watch.create": AuditEvent(
         "artifact.watch.create", "mutation", "A user started watching an artifact through one of their channels."
     ),
+    "artifact.watch.update": AuditEvent(
+        "artifact.watch.update", "mutation", "A user changed which kinds of change one of their watches delivers."
+    ),
     "artifact.watch.delete": AuditEvent(
         "artifact.watch.delete", "mutation", "A user stopped watching an artifact through one of their channels."
     ),
