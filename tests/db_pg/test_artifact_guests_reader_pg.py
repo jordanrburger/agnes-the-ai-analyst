@@ -1847,6 +1847,7 @@ def test_an_answer_with_invalid_unicode_is_refused_with_or_without_a_ref(client,
 )
 def test_a_change_made_while_an_answer_waits_for_the_artifact_saves_nothing(client, receipts, change, refused):
     import threading
+    import time
 
     share = str(receipts["doc"]["share_id"])
     artifact_id = str(receipts["doc"]["id"])
@@ -1861,9 +1862,21 @@ def test_a_change_made_while_an_answer_waits_for_the_artifact_saves_nothing(clie
 
     with receipts["engine"].begin() as held:
         held.execute(sa.text("SELECT 1 FROM artifacts WHERE id = :a FOR UPDATE"), {"a": artifact_id})
+        holder = held.execute(sa.text("SELECT pg_backend_pid()")).scalar_one()
         sender = threading.Thread(target=send)
         sender.start()
-        sender.join(0.5)
+        deadline = time.monotonic() + 15
+        blocked = 0
+        while not blocked and time.monotonic() < deadline and sender.is_alive():
+            with receipts["engine"].connect() as watcher:
+                blocked = watcher.execute(
+                    sa.text(
+                        "SELECT count(*) FROM pg_stat_activity "
+                        "WHERE wait_event_type = 'Lock' AND :holder = ANY(pg_blocking_pids(pid))"
+                    ),
+                    {"holder": holder},
+                ).scalar_one()
+        assert blocked, "the answer must wait on the artifact lock while the change is made"
         held.execute(sa.text(change), {"a": artifact_id} if ":a" in change else {"g": str(guest["id"])})
     sender.join(20)
     assert [answer.status_code in refused for answer in answers] == [True], [a.text for a in answers]
