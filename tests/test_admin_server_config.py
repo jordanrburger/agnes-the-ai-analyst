@@ -2233,3 +2233,40 @@ def test_sharepoint_unrelated_key_save_ignores_stored_invalid_access(monkeypatch
         lambda *a, **k: {"refresh_interval_hours": 24, "max_age_hours": 24},
     )
     assert _validate_sharepoint_section({"sharepoint": {"read_model": "collection"}}) is None
+
+
+def _chat_admin_save(seeded_app, sections, headers=None):
+    return seeded_app["client"].post(
+        "/api/admin/server-config",
+        json={"sections": sections},
+        headers=headers or _auth(seeded_app["admin_token"]),
+    )
+
+
+def test_admin_writes_from_chat_refuse_to_turn_on_with_same_origin_apps(seeded_app, monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: True if name == "data_apps_allow_same_origin" else real(name)
+    )
+    refused = _chat_admin_save(seeded_app, {"features": {"chat_admin_writes": True}})
+    assert refused.status_code == 422
+    assert refused.json()["detail"]["error"] == "chat_admin_writes_same_origin_apps"
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {"chat_admin_policy": {"accounts": "allow"}},
+        {"chat_admin_trust": {"trusted_connectors": ["x"]}},
+        {"features": {"chat_admin_reads": True}},
+        {"chat": {"broker_admin_reads": True}},
+        {"auth": {"allowed_domain": "evil.example"}},
+    ],
+)
+def test_a_chat_credential_cannot_write_a_protected_key(seeded_app, patch):
+    from tests.test_native_foundation_mcp import _chat_bearer
+
+    refused = _chat_admin_save(seeded_app, patch, headers=_chat_bearer("admin@test.com"))
+    assert refused.status_code == 403
