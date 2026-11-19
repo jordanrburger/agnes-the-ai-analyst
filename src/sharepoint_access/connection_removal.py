@@ -71,7 +71,7 @@ def prune_removed_connections() -> list[str]:
 
 
 def _release_collections(connection_id: str, config: dict[str, Any]) -> dict[str, list[str]]:
-    from app.api.collections import _schedule_derived_purge
+    from app.api.collections import _schedule_content_purge, _schedule_derived_purge
     from app.resource_types import ResourceType
     from connectors.sharepoint.acl_sync import ACL_SYNC_SENTINEL
     from connectors.sharepoint.drive_paths import connection_collection_ids
@@ -91,7 +91,12 @@ def _release_collections(connection_id: str, config: dict[str, Any]) -> dict[str
         collection = file_corpora_repo().get(collection_id, include_deleted=True)
         if collection is None:
             continue
-        if collection.get("deleted_at") is None and corpus_files_repo().list_for_corpus(collection_id, limit=1):
+        has_files = collection.get("deleted_at") is None and corpus_files_repo().list_for_corpus(
+            collection_id, limit=1
+        )
+        if has_files:
+            _schedule_content_purge(collection_id, sharepoint_only=True)
+        if has_files and corpus_files_repo().list_ids_outside_sharepoint(collection_id):
             outcome["kept_collections"].append(collection_id)
         else:
             _schedule_derived_purge(collection_id)

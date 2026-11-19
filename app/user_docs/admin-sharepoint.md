@@ -330,13 +330,13 @@ causes it.
 
 ## Removing a connection
 
-Removing a SharePoint connection also removes its document permission data.
-Its collections that
-hold documents stay in the Library: under the *Collection* read model the
-groups you granted them to keep reading them, under the *Document* read model
-only admins do. Delete them in the Library when you no longer need them. Its
-empty collections are deleted. A collection another SharePoint connection
-still uses is left as it is.
+Removing a SharePoint connection also removes its document permission data and
+purges the documents it synced: their text, the stored files and the facts drawn
+only from them are deleted in the background, and the collections are deleted
+with them. A collection that still holds a file someone uploaded by hand stays in
+the Library with just those files: under the *Collection* read model the groups
+you granted it to keep reading it, under the *Document* read model only admins do.
+A collection another SharePoint connection still uses is left as it is.
 
 ## SharePoint read model
 
