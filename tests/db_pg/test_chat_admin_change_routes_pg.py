@@ -1,11 +1,12 @@
-# ruff: noqa: F811
 from __future__ import annotations
 
 import pytest
 
 from src.repositories import chat_admin_changes_repo
-from tests.db_pg._chat_admin_change_world import admin_change_world  # noqa: F401
+from tests.db_pg import _chat_admin_change_world
 from tests.db_pg._chat_admin_change_world import ADMIN_EMAIL, age_request, decide_as, held_request
+
+admin_change_world = _chat_admin_change_world.admin_change_world
 
 pytestmark = pytest.mark.pg_only
 
