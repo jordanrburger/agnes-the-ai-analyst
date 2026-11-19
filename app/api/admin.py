@@ -15244,10 +15244,7 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
     ("features", "memory_curator_tools"): (
         "it is ignored; domain curators have their review tools on every instance. Send null to remove a leftover value."
     ),
-    ("features", "keboola_export_full_refresh"): (
-        "it is ignored; a Direct extract (local) Keboola table reads through the DuckDB Keboola extension on every "
-        "instance. Send null to remove a leftover value."
-    ),
+    ("features", "keboola_export_full_refresh"): ("it is ignored. Send null to remove a leftover value."),
     ("chat", "bootstrap_marketplace"): (
         "it is ignored; the marketplace skills a person may use are always delivered into their chat sessions. "
         "Send null to remove a leftover value."

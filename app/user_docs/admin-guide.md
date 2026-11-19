@@ -111,7 +111,7 @@ three kinds of table:
   or server-only table.
 
 A Keboola **Whole table (Storage API export)** (`materialized`) is exported
-by Keboola to parquet on every sync, which stays fast for tables of tens of
+by Keboola and written to a local parquet file each time it is refreshed, which stays fast for tables of tens of
 millions of rows; the Add source flow and the Register panel pick it by
 default. **Direct extract
 (extension)** (`local`) is for incremental, partitioned and filtered tables; a
