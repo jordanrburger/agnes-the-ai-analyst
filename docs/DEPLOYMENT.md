@@ -1417,6 +1417,50 @@ writable fields on every deployment shape. The panel's read-only
 field_locked_by_deployment` refusal remain the general mechanism for any
 leaf a deployment pins via an env var; no `extraction` leaf is one today.
 
+### Several single-process api replicas
+
+A role split that needs more than one process for the api role runs it as
+several api replicas with one uvicorn process each, not as one container with
+`uvicorn --workers N`. Behind one upstream, the workers of a single container
+share a listening socket and Caddy reuses its most recently used keep-alive
+connections, so a few processes carry most requests and the rest idle; a
+request on a busy process waits for that process's GIL after every database
+round trip, so latency rises with total load even while the container has CPU
+to spare. Separate replicas let Caddy choose a process per request.
+
+- **Name the replicas `api1` … `apiN`** and keep the `worker` and `gateway`
+  services, as `docker-compose.mtier.yml` does. With that shape
+  `agnes-auto-upgrade.sh` recreates the replicas one at a time, each only after
+  the previous one answers `/readyz`, and then converges the remaining
+  services; with any other naming it recreates everything at once.
+- **Run one process per replica**: `AGNES_ROLE=api`, `UVICORN_WORKERS=1`, and
+  `uvicorn` without `--workers`.
+- **List the replicas in the proxy's upstream**:
+  `AGNES_API_UPSTREAM=api1:8000 api2:8000 … apiN:8000` on the `caddy` service.
+  Every proxy that uses `AGNES_API_UPSTREAM` picks the replica with the fewest
+  requests in flight (`lb_policy least_conn`) and skips, for a few seconds, a
+  replica it could not reach (`fail_duration`), so a replica that restarts does
+  not draw requests while it is down. With the default single upstream both
+  settings change nothing.
+- **Give every replica the network alias `api`** on the default network, and
+  `app` on `agnes-dataapps-internal` when hosted data apps are on (see above).
+  Callers inside the deployment that bypass Caddy, such as the scheduler
+  (`API_URL=http://api:8000`) and data app containers, then reach a replica
+  chosen by Docker DNS for each new connection instead of one fixed process.
+  Services that waited for `api` wait for `api1`.
+- **Divide the limits**: each replica's `cpus` and `mem_limit` is its share of
+  the former single container (for example 10 replicas of 1 CPU and 2.8 GiB
+  for one container of 10 CPU and 28 GiB). Each replica opens its own database
+  pool, exactly as each uvicorn worker did, so the number of Postgres
+  connections does not change.
+- **Metrics stay per process**: replicas are labelled by their container
+  hostname and process id, as workers were.
+
+Long-lived requests (MCP streams, server-sent events) count as requests in
+flight on their replica, so `least_conn` sends new requests elsewhere. MCP over
+HTTP is stateless, so any replica can serve any MCP request. WebSockets and
+chat go to the gateway and are not affected.
+
 ### Coordination backend
 
 `coordination.backend` (`instance.yaml`) / `AGNES_COORDINATION_BACKEND`

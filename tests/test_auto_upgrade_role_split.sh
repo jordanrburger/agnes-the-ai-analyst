@@ -550,6 +550,9 @@ l_api2_up=$(line_num "docker compose up -d --no-deps api2")
 [ "$l_api1_up" -lt "$l_api2_up" ] || fail "B: api1 must finish (incl. its readyz wait) BEFORE api2 is even touched"
 api2_exec_calls=$(grep -cF "docker compose exec -T api2 curl" "$transcript" || true)
 [ "$api2_exec_calls" -ge 3 ] || fail "B: api2 should have been polled at least 3x (503, 503, 200) — saw $api2_exec_calls"
+l_converge=$(grep -n -E -- "docker compose up -d( --scale [^ ]+)*$" "$transcript" | tail -1 | cut -d: -f1)
+[ -n "$l_converge" ] || fail "B: the remaining services must be converged with a plain 'docker compose up -d' after the api replicas"
+[ "$l_api2_up" -lt "$l_converge" ] || fail "B: the converging 'docker compose up -d' must run AFTER the last api replica is ready"
 grep -q "curl-called" "$curl_called_file" \
     && fail "B: no alert expected when the whole rollout succeeds"
 echo "OK: B — role-split rolling recreate: worker/gateway then api1/api2 sequentially, waits then proceeds"
