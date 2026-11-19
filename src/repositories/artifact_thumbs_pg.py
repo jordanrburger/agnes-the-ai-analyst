@@ -25,8 +25,9 @@ class ArtifactThumbsPgRepository:
                     sa.text(
                         "INSERT INTO artifact_thumbs "
                         "(artifact_id, width, sha256, version_number, source, placeholder, webp, updated_at) "
-                        "SELECT :a, :w, :s, :v, :src, :p, :webp, now() "
-                        "WHERE EXISTS (SELECT 1 FROM artifacts WHERE id = :a)"
+                        "SELECT CAST(:a AS varchar), CAST(:w AS integer), CAST(:s AS varchar), CAST(:v AS integer), "
+                        "CAST(:src AS varchar), CAST(:p AS varchar), CAST(:webp AS bytea), now() "
+                        "WHERE EXISTS (SELECT 1 FROM artifacts WHERE id = CAST(:a AS varchar))"
                     ),
                     [
                         {
