@@ -17,7 +17,12 @@ from __future__ import annotations
 import json
 from typing import Optional
 
-from src.semantic.dialect import UNKNOWN_WAREHOUSE_DIALECT, is_unknown_dialect_metric, model_metrics
+from src.semantic.dialect import (
+    UNKNOWN_WAREHOUSE_DIALECT,
+    expression_dialects,
+    is_unknown_dialect_metric,
+    model_metrics,
+)
 
 # custom_extensions[].vendor_name Agnes rides its own concepts under. Compared
 # casefolded here — matching the query validator (src/semantic_validation.py::
@@ -371,9 +376,7 @@ def metric_expressions(metric: dict) -> list[dict]:
     expression = metric.get("expression")
     if not isinstance(expression, dict):
         return []
-    dialects = expression.get("dialects")
-    if not isinstance(dialects, list):
-        return []
+    dialects = expression_dialects(expression)
     return [
         {"dialect": str(d.get("dialect")), "expression": str(d.get("expression") or "")}
         for d in dialects

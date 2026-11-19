@@ -44,6 +44,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from src.semantic.dialect import expression_dialects
+
 logger = logging.getLogger(__name__)
 
 # Domain status vocabulary. No percentage, no score, no total — a roll-up is
@@ -761,7 +763,7 @@ def _dataset_names_touched(expression: dict[str, Any], dataset_names: set) -> se
     a hard failure.
     """
     text = ""
-    for dialect in (expression or {}).get("dialects") or []:
+    for dialect in expression_dialects(expression):
         text += " " + str(dialect.get("expression") or "")
     return {name for name in dataset_names if f"{name}." in text}
 
