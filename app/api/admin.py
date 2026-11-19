@@ -13777,7 +13777,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "value_kind": "string",
                     "default": {},
                     "hint": (
-                        "Extra billing labels sent with Vertex calls while the vertex_request_labels switch is on, "
+                        "Extra billing labels sent with Claude calls and Gemini generation calls on Vertex, "
                         "next to agnes_instance and agnes_workload (chat models on Vertex's OpenAI-compatible "
                         "endpoint are not labelled). Setting agnes_instance here replaces the instance slug. Lowercase letters, digits, _ and -, at most 63 characters; anything else "
                         "is cleaned or dropped. Keep values few and fixed: Google allows 1,000 distinct values per "
@@ -15253,6 +15253,9 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
     ),
     ("features", "memory_curator_tools"): (
         "it is ignored; domain curators have their review tools on every instance. Send null to remove a leftover value."
+    ),
+    ("features", "vertex_request_labels"): (
+        "it is ignored; Vertex calls carry billing labels on every instance. Send null to remove a leftover value."
     ),
     ("chat", "bootstrap_marketplace"): (
         "it is ignored; the marketplace skills a person may use are always delivered into their chat sessions. "
