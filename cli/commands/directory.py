@@ -97,14 +97,21 @@ def person(
 @directory_app.command("unit")
 def unit(
     name: str = typer.Argument(..., help="The unit's name, or its path with ' / ' between levels"),
+    responsibilities: str = typer.Option(
+        "", "--responsibilities", help="Only the Responsibilities containing these words, searched across all of them"
+    ),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ) -> None:
     """Show one unit: its place in the tree, its sub-units and its own people.
 
     The directory lives only on the server, imported by an admin, so there is no local copy to choose;
-    the output ends with `source: server`. A unit of people names no lead.
+    the output ends with `source: server`. With the People section on it also shows the unit's derived
+    lead, agents, Responsibilities, last week's agent questions, coverage gaps and what the unit owns.
     """
-    resp = api_get("/api/directory/unit", params={"name": name})
+    params = {"name": name}
+    if responsibilities:
+        params["responsibilities"] = responsibilities
+    resp = api_get("/api/directory/unit", params=params)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -119,10 +126,66 @@ def unit(
         typer.echo(f"  sub-unit: {sub}")
     for member in members:
         typer.echo(f"  {_card(member)}")
+    _unit_home(body)
     _source()
 
 
-_VIEWS = {"everyone": "everyone", "my-unit": "my_unit", "leads": "leads"}
+def _ref_name(ref: dict | None) -> str:
+    return (ref or {}).get("name") or (ref or {}).get("email") or ""
+
+
+_GAP_WORDS = {
+    "agent_no_backup": "has no backup",
+    "owner_deactivated": "its owner is deactivated",
+    "no_backup": "has Responsibilities and no backup",
+    "only_holder": "is the only person holding",
+}
+
+
+def _unit_home(body: dict) -> None:
+    led = body.get("lead_agent")
+    if led:
+        typer.echo(f"  led by agent {led['name']}")
+    lead = body.get("lead")
+    if lead:
+        who = _ref_name(lead.get("person")) or "tie: " + ", ".join(_ref_name(c) for c in lead.get("candidates") or [])
+        typer.echo(f"  lead: {who} ({lead.get('why')})")
+    if body.get("agents") is None:
+        return
+    typer.echo(f"  agents: {body.get('agent_count') or 0}")
+    for agent in body["agents"]:
+        owner = _ref_name(agent.get("owner"))
+        typer.echo(f"    agent {agent['name']}" + (f" · {owner}" if owner else ""))
+    total = body.get("responsibility_count") or 0
+    if total:
+        typer.echo(f"  responsibilities: {total}")
+        for item in body.get("responsibilities") or []:
+            typer.echo(f"    {item['text']} · {_ref_name(item.get('person'))}")
+    ops = body.get("operations") or {}
+    median = ops.get("median_answer_seconds")
+    typer.echo(
+        f"  operations: {_noun(ops.get('questions') or 0, 'question', 'questions')} to {_noun(ops.get('people_asked') or 0, 'person', 'people')} in 7 days"
+        + (f", median answer {round(median / 60):,} min" if median is not None else "")
+    )
+    for gap in body.get("coverage") or []:
+        subject = _ref_name(gap.get("person")) or (gap.get("agent") or {}).get("name") or ""
+        detail = f" {gap['detail']}" if gap.get("detail") else ""
+        typer.echo(f"  gap: {subject} {_GAP_WORDS.get(gap['reason'], gap['reason'])}{detail}")
+    owned = body.get("owned") or []
+    hidden = body.get("owned_hidden_count") or 0
+    if owned or hidden:
+        typer.echo(f"  owns: {len(owned)} you may open" + (f", {hidden} you may not" if hidden else ""))
+        for item in owned:
+            typer.echo(f"    {item['kind']} {item['name']}")
+
+
+_VIEWS = {
+    "everyone": "everyone",
+    "my-unit": "my_unit",
+    "leads": "leads",
+    "operations": "operations",
+    "coverage": "coverage",
+}
 
 
 def _row_line(row: dict) -> str:
@@ -146,7 +209,7 @@ def _row_line(row: dict) -> str:
 @directory_app.command("search")
 def search(
     query: str = typer.Argument("", help="Words to find in a name, title, unit or Responsibility"),
-    view: str = typer.Option("everyone", "--view", help="everyone, my-unit or leads"),
+    view: str = typer.Option("everyone", "--view", help="everyone, my-unit, leads, operations or coverage"),
     unit_path: str | None = typer.Option(None, "--unit", help='Keep one unit and below, e.g. "Finance / Treasury"'),
     agents: bool = typer.Option(False, "--agents", help="Also list the agents you may run or own"),
     limit: int = typer.Option(50, "--limit", min=1, max=200, help="Rows to show"),
@@ -159,7 +222,7 @@ def search(
     lives only on the server, so there is no local copy to choose; the output ends with `source: server`.
     """
     if view not in _VIEWS:
-        typer.echo("Error: --view is everyone, my-unit or leads", err=True)
+        typer.echo("Error: --view is everyone, my-unit, leads, operations or coverage", err=True)
         raise typer.Exit(2)
     params: dict = {"view": _VIEWS[view], "limit": limit}
     if cursor:
@@ -304,6 +367,11 @@ def _line_node(node: dict, focus_id: str | None) -> str:
     fix = _FIX_REASONS.get(node.get("fix_reason") or "")
     if fix:
         parts.append(f"needs fixing: {fix}")
+    if node.get("operations_count"):
+        parts.append(f"{_noun(node['operations_count'], 'question', 'questions')} this week")
+    gap = _GAP_WORDS.get(node.get("coverage_reason") or "")
+    if gap:
+        parts.append(f"gap: {gap}" + (f" {node['coverage_detail']}" if node.get("coverage_detail") else ""))
     matching = node.get("highlight_below") or 0
     if matching:
         parts.append(f"{matching:,} matching below")
@@ -313,7 +381,7 @@ def _line_node(node: dict, focus_id: str | None) -> str:
     return marker + " · ".join(parts)
 
 
-_LENSES = ("my_unit", "leads", "agents", "needs_fixing")
+_LENSES = ("my_unit", "leads", "agents", "needs_fixing", "operations", "coverage")
 
 
 def _error_code(resp) -> str | None:
@@ -346,7 +414,7 @@ def reporting_lines(
     highlight: str | None = typer.Option(
         None,
         "--highlight",
-        help="Mark one view and count it under every line: my_unit, leads, agents or needs_fixing (admins)",
+        help="Mark one view and count it under every line: my_unit, leads, agents, needs_fixing (admins), operations or coverage",
     ),
     unit: str | None = typer.Option(
         None, "--unit", help="Narrow the view to one unit and below (levels joined with ' / '); alone, mark that unit"
@@ -363,7 +431,7 @@ def reporting_lines(
     says how many sit below it; open it with --root and its email.
     """
     if highlight and highlight not in _LENSES:
-        typer.echo("Error: --highlight takes my_unit, leads, agents or needs_fixing.", err=True)
+        typer.echo("Error: --highlight takes my_unit, leads, agents, needs_fixing, operations or coverage.", err=True)
         raise typer.Exit(2)
     params: dict = {"depth": depth}
     if focus:

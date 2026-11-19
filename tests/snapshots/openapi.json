@@ -60556,6 +60556,48 @@
       },
       "DirectoryUnit": {
         "properties": {
+          "agent_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With the People section on: ready agents you may see whose unit is this one or below it.",
+            "title": "Agent Count"
+          },
+          "agents": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/UnitAgent"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With the People section on: those agents.",
+            "title": "Agents"
+          },
+          "coverage": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/UnitCoverageGap"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With the People section on: gaps in who covers the unit: agents without a backup, agents whose owner is deactivated (admins with admin rights active), people whose Responsibilities have no backup, and topics only one person holds.",
+            "title": "Coverage"
+          },
           "direct_member_count": {
             "anyOf": [
               {
@@ -60576,6 +60618,28 @@
             "title": "Direct Members",
             "type": "array"
           },
+          "lead": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UnitLead"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With the People section on: the unit's derived lead, the person placed in the unit whose manager is outside it (the one with most reports inside it when several; `person` is null and `candidates` lists them on a tie). Null when nobody qualifies."
+          },
+          "lead_agent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UnitLeadAgent"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With the People section on: for a unit an agent leads, that lead agent; such a unit has no people, and its `sub_units` are the agent-led units directly below it."
+          },
           "member_count": {
             "description": "Everyone in this unit or below it, the same count the Units tree shows.",
             "title": "Member Count",
@@ -60588,6 +60652,71 @@
             },
             "title": "Members",
             "type": "array"
+          },
+          "operations": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UnitOperations"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With the People section on: agent questions addressed to the unit's people in the last 7 days."
+          },
+          "owned": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/UnitOwnedItem"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With the People section on: artifacts, data apps, Metric Owner metrics, decision and curated domains the unit's people own and you may open.",
+            "title": "Owned"
+          },
+          "owned_hidden_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With the People section on: artifacts and data apps they own that you may not open, counted and not named.",
+            "title": "Owned Hidden Count"
+          },
+          "responsibilities": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/UnitResponsibility"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With the People section on: the Responsibilities from the Job Descriptions of everyone in the unit or below it.",
+            "title": "Responsibilities"
+          },
+          "responsibility_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With the People section on: all Responsibilities of the unit's people (`responsibilities` holds the first 100).",
+            "title": "Responsibility Count"
           },
           "sub_units": {
             "description": "The units directly below this one, from the paths of its members.",
@@ -110020,6 +110149,36 @@
             "title": "Capabilities",
             "type": "array"
           },
+          "coverage_detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `coverage_reason=only_holder`, the Capability only they hold.",
+            "title": "Coverage Detail"
+          },
+          "coverage_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "agent_no_backup",
+                  "owner_deactivated",
+                  "no_backup",
+                  "only_holder"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `view=coverage`, the gap; see `coverage_reason` of the reporting lines.",
+            "title": "Coverage Reason"
+          },
           "email": {
             "anyOf": [
               {
@@ -110117,6 +110276,18 @@
             ],
             "description": "With `status: not_reported`, when the provider stopped reporting them.",
             "title": "Not Reported Since"
+          },
+          "operations_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `view=operations`, how many agent questions were addressed to them in the last 7 days.",
+            "title": "Operations Count"
           },
           "responsibilities": {
             "description": "A person's Job Description Responsibilities, or an agent's Responsibilities with who proposed and who approved each.",
@@ -110222,6 +110393,18 @@
             "title": "Agents",
             "type": "integer"
           },
+          "coverage": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only counted while `view=coverage`; null in every other view.",
+            "title": "Coverage"
+          },
           "everyone": {
             "title": "Everyone",
             "type": "integer"
@@ -110240,6 +110423,17 @@
               }
             ],
             "title": "My Unit"
+          },
+          "operations": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operations"
           }
         },
         "required": [
@@ -120842,6 +121036,36 @@
             "title": "Children Included",
             "type": "boolean"
           },
+          "coverage_detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `coverage_reason=only_holder`, the Capability only this person holds.",
+            "title": "Coverage Detail"
+          },
+          "coverage_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "agent_no_backup",
+                  "owner_deactivated",
+                  "no_backup",
+                  "only_holder"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `highlight=coverage`, the gap: an agent without a backup (`agent_no_backup`) or whose owner is deactivated (`owner_deactivated`, admins with admin rights active), a person whose Responsibilities have no backup (`no_backup`), or the only person holding a topic (`only_holder`). Null otherwise.",
+            "title": "Coverage Reason"
+          },
           "descendants_count": {
             "description": "Everyone below it, at any depth.",
             "title": "Descendants Count",
@@ -120950,6 +121174,18 @@
             ],
             "description": "With `status: not_reported`, when the provider stopped reporting them.",
             "title": "Not Reported Since"
+          },
+          "operations_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `highlight=operations`, how many agent questions were addressed to this person in the last 7 days. Null otherwise.",
+            "title": "Operations Count"
           },
           "parent_id": {
             "anyOf": [
@@ -156400,6 +156636,144 @@
         "title": "UnfreezeBody",
         "type": "object"
       },
+      "UnitAgent": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "owner": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/app__api__people_models__PersonRefOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "UnitAgent",
+        "type": "object"
+      },
+      "UnitCoverageGap": {
+        "properties": {
+          "agent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentRefOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "person": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/app__api__people_models__PersonRefOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "enum": [
+              "agent_no_backup",
+              "owner_deactivated",
+              "no_backup",
+              "only_holder"
+            ],
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "UnitCoverageGap",
+        "type": "object"
+      },
+      "UnitLead": {
+        "properties": {
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/app__api__people_models__PersonRefOut"
+            },
+            "title": "Candidates",
+            "type": "array"
+          },
+          "person": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/app__api__people_models__PersonRefOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The unit's lead, or null when several people tie (see `candidates`)."
+          },
+          "why": {
+            "title": "Why",
+            "type": "string"
+          }
+        },
+        "required": [
+          "why"
+        ],
+        "title": "UnitLead",
+        "type": "object"
+      },
+      "UnitLeadAgent": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "UnitLeadAgent",
+        "type": "object"
+      },
       "UnitNode": {
         "properties": {
           "accountable": {
@@ -156482,6 +156856,117 @@
           "agent_count"
         ],
         "title": "UnitNode",
+        "type": "object"
+      },
+      "UnitOperations": {
+        "properties": {
+          "median_answer_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Median time from asking to answer for the answered ones; null when none were.",
+            "title": "Median Answer Seconds"
+          },
+          "people_asked": {
+            "title": "People Asked",
+            "type": "integer"
+          },
+          "questions": {
+            "description": "Agent questions addressed to the unit's people in the last 7 days.",
+            "title": "Questions",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "questions",
+          "people_asked"
+        ],
+        "title": "UnitOperations",
+        "type": "object"
+      },
+      "UnitOwnedItem": {
+        "properties": {
+          "href": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Href"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "artifact",
+              "data_app",
+              "metric",
+              "decision_domain",
+              "curated_domain"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "name"
+        ],
+        "title": "UnitOwnedItem",
+        "type": "object"
+      },
+      "UnitResponsibility": {
+        "properties": {
+          "cadence": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cadence"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "person": {
+            "$ref": "#/components/schemas/app__api__people_models__PersonRefOut"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "person",
+          "text"
+        ],
+        "title": "UnitResponsibility",
         "type": "object"
       },
       "UnitTree": {
@@ -245279,18 +245764,20 @@
             }
           },
           {
-            "description": "`my_unit` keeps your own unit and below it; `leads` keeps managers; `agents` keeps the agents you may run or own.",
+            "description": "`my_unit` keeps your own unit and below it; `leads` keeps managers; `agents` keeps the agents you may run or own; `operations` keeps people who were asked by agents in the last 7 days, most questions first; `coverage` keeps the people and agents with a gap in who covers them.",
             "in": "query",
             "name": "view",
             "required": false,
             "schema": {
               "default": "everyone",
-              "description": "`my_unit` keeps your own unit and below it; `leads` keeps managers; `agents` keeps the agents you may run or own.",
+              "description": "`my_unit` keeps your own unit and below it; `leads` keeps managers; `agents` keeps the agents you may run or own; `operations` keeps people who were asked by agents in the last 7 days, most questions first; `coverage` keeps the people and agents with a gap in who covers them.",
               "enum": [
                 "everyone",
                 "my_unit",
                 "leads",
-                "agents"
+                "agents",
+                "operations",
+                "coverage"
               ],
               "title": "View",
               "type": "string"
@@ -245616,7 +246103,7 @@
             }
           },
           {
-            "description": "Mark the nodes of one view and count them under every node: `my_unit` (people in your unit and below, as the people search counts them), `leads` (people someone reports to), `agents` (the agents you may see; places agents), `needs_fixing` (admins with admin rights active: directory problems an admin can fix).",
+            "description": "Mark the nodes of one view and count them under every node: `my_unit` (people in your unit and below, as the people search counts them), `leads` (people someone reports to), `agents` (the agents you may see; places agents), `needs_fixing` (admins with admin rights active: directory problems an admin can fix), `operations` (people agents asked in the last 7 days; each node carries `operations_count`), `coverage` (agents without a backup, people whose Responsibilities have no backup or who are the only holder of a topic; each node carries `coverage_reason`; places the agents you may see).",
             "in": "query",
             "name": "highlight",
             "required": false,
@@ -245627,7 +246114,9 @@
                     "my_unit",
                     "leads",
                     "agents",
-                    "needs_fixing"
+                    "needs_fixing",
+                    "operations",
+                    "coverage"
                   ],
                   "type": "string"
                 },
@@ -245635,7 +246124,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Mark the nodes of one view and count them under every node: `my_unit` (people in your unit and below, as the people search counts them), `leads` (people someone reports to), `agents` (the agents you may see; places agents), `needs_fixing` (admins with admin rights active: directory problems an admin can fix).",
+              "description": "Mark the nodes of one view and count them under every node: `my_unit` (people in your unit and below, as the people search counts them), `leads` (people someone reports to), `agents` (the agents you may see; places agents), `needs_fixing` (admins with admin rights active: directory problems an admin can fix), `operations` (people agents asked in the last 7 days; each node carries `operations_count`), `coverage` (agents without a backup, people whose Responsibilities have no backup or who are the only holder of a topic; each node carries `coverage_reason`; places the agents you may see).",
               "title": "Highlight"
             }
           },
@@ -245884,7 +246373,7 @@
     },
     "/api/directory/unit": {
       "get": {
-        "description": "One unit of the company: its place in the tree, the units directly below it, how many people sit in it or below it (`member_count`, the count the Units tree shows), how many have it as their own unit (`direct_member_count`) and those people (`direct_members`; the people of the sub-units are not listed). It names no lead: a unit's people are placed by the imported directory, which records no lead for a unit of people. `name` is the unit's name, or its path from the top with ` / ` between the levels (`Engineering / Operations`) when the same name exists in more than one branch; a bare name that matches several branches answers `409 directory_unit_ambiguous` with the paths to choose from. A name that itself contains ` / ` is tried as a literal unit name first. A person imported with a unit but no path is counted and listed where the People section's Units tree puts them: under the only branch with that name, else in the deepest unit its branches share, else in no unit. A name no imported row carries answers 404. It describes the organization; it grants nothing. With the People section on, `direct_members`, `direct_member_count`, `member_count` and `sub_units` leave out the members of groups the admin keeps out of the People listing (`people.hidden_groups`). With the People section on, each of `direct_members` carries `status` (`active`, `deactivated` or `not_reported`, with `not_reported_by` and `not_reported_since`) as on a person card; with it off the answer keeps its earlier shape, the people whose own unit it is under `members`, without `direct_member_count` and `direct_members`. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "description": "One unit of the company: its place in the tree, the units directly below it, how many people sit in it or below it (`member_count`, the count the Units tree shows), how many have it as their own unit (`direct_member_count`) and those people (`direct_members`; the people of the sub-units are not listed). The directory records no lead for a unit of people; with the People section on the answer derives one (`lead`). `name` is the unit's name, or its path from the top with ` / ` between the levels (`Engineering / Operations`) when the same name exists in more than one branch; a bare name that matches several branches answers `409 directory_unit_ambiguous` with the paths to choose from. A name that itself contains ` / ` is tried as a literal unit name first. A person imported with a unit but no path is counted and listed where the People section's Units tree puts them: under the only branch with that name, else in the deepest unit its branches share, else in no unit. A name no imported row carries answers 404. It describes the organization; it grants nothing. With the People section on, `direct_members`, `direct_member_count`, `member_count` and `sub_units` leave out the members of groups the admin keeps out of the People listing (`people.hidden_groups`). With the People section on, each of `direct_members` carries `status` (`active`, `deactivated` or `not_reported`, with `not_reported_by` and `not_reported_since`) as on a person card; with it off the answer keeps its earlier shape, the people whose own unit it is under `members`, without `direct_member_count` and `direct_members`. With the People section on the answer also carries the unit's home, everyone in the unit or below it: `lead` (derived: the person placed in the unit whose manager is outside it, the one with most reports inside it when several, `person: null` with `candidates` on a tie), `agent_count` and `agents` (ready agents you may see whose unit is this one or below it), `responsibilities` (from the Job Descriptions, the first 100, `responsibility_count` all), `operations` (agent questions addressed to them in the last 7 days and the median answer time), `coverage` (agents without a backup, agents whose owner is deactivated for admins with admin rights active, people whose Responsibilities have no backup, topics only one person holds) and `owned` (artifacts, data apps, Metric Owner metrics, decision and curated domains they own that you may open; `owned_hidden_count` counts the artifacts and data apps you may not). While the directory is switched off on the instance it answers `409 directory_disabled`.",
         "operationId": "get_directory_unit_api_directory_unit_get",
         "parameters": [
           {
@@ -245897,6 +246386,19 @@
               "maxLength": 4000,
               "minLength": 1,
               "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "description": "With the People section on: only the Responsibilities containing every one of these words, searched across all of them; `responsibility_count` then counts the matches.",
+            "in": "query",
+            "name": "responsibilities",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "With the People section on: only the Responsibilities containing every one of these words, searched across all of them; `responsibility_count` then counts the matches.",
+              "maxLength": 200,
+              "title": "Responsibilities",
               "type": "string"
             }
           },

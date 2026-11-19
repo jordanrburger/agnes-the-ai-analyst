@@ -23,6 +23,7 @@ import {
   agentsShown,
   peopleHref,
   personPanelHref,
+  unitPanelHref,
   type PeopleSearch,
 } from './peopleView'
 
@@ -71,15 +72,24 @@ export function usePeopleChartPage({
       replace: picked === undefined,
       resetScroll: false,
     })
+  const openUnit = (picked: string | undefined) =>
+    void navigate({
+      href: unitPanelHref(search, 'chart', picked),
+      replace: true,
+      resetScroll: false,
+    })
   const aside = usePeopleAside({
     email: search.person,
     agent: search.agent,
+    unit: search.unit_panel,
     isAdmin,
     onClose: () => openPerson(undefined),
     onPick: openPerson,
     onPickAgent: openAgent,
+    onPickUnit: openUnit,
+    onFilterUnit: (picked) => go({ unit: picked, unit_panel: undefined }),
     onStartChart: (picked) => go({ from: picked, focus: undefined, person: undefined }, true),
-    unitHref: (path) => peopleHref({ ...search, unit: unitParam(path) }, 'chart'),
+    unitHref: (path) => unitPanelHref(search, 'chart', unitParam(path)),
   })
   const selected = search.person
     ? personId(search.person)
@@ -110,7 +120,9 @@ export function usePeopleChartPage({
             onSelect={(id) => go({ group: PEOPLE_GROUPS.find((value) => value === id) })}
           />
         }
-        show={agentsShown(search) || group === 'agents' ? 'agents' : 'people'}
+        show={
+          agentsShown(search) || group === 'agents' || group === 'coverage' ? 'agents' : 'people'
+        }
         group={group}
         unit={search.unit}
         filter={

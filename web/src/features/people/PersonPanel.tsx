@@ -12,7 +12,7 @@ import {
 } from '../../patterns'
 import { humanError } from '../../api/errorMessages'
 import { pluralize } from '../../patterns/pluralize'
-import { agentKey, peopleApi, personKey } from './api'
+import { agentKey, peopleApi, personKey, unitKey } from './api'
 import { AgentPanel } from './AgentPanel'
 import { CorrectionDialog } from './CorrectionDialog'
 import {
@@ -27,6 +27,7 @@ import { AgentRows, askTarget } from './PersonSections'
 import { UnitLinks } from './PersonFacts'
 import { PersonTeam } from './PersonTeam'
 import { QuickFilterRows } from './QuickFilter'
+import { UnitPanel, unitSubtitle } from './UnitPanel'
 
 const FIRST = 3
 
@@ -231,15 +232,21 @@ export function PersonPanel({
 export function usePeopleAside({
   email,
   agent,
+  unit,
   isAdmin,
   onClose,
   onPick,
   onPickAgent,
+  onPickUnit,
+  onFilterUnit,
   onStartChart,
   unitHref,
 }: {
   email: string | undefined
   agent?: string
+  unit?: string
+  onPickUnit?: (path: string) => void
+  onFilterUnit?: (path: string) => void
   isAdmin: boolean
   unitHref?: (path: readonly string[]) => string
   onClose: () => void
@@ -253,6 +260,12 @@ export function usePeopleAside({
     enabled: Boolean(email),
   })
   const shownAgent = email ? undefined : agent
+  const shownUnit = email || agent ? undefined : unit
+  const home = useQuery({
+    queryKey: unitKey(shownUnit ?? ''),
+    queryFn: () => peopleApi.unit(shownUnit ?? ''),
+    enabled: Boolean(shownUnit),
+  })
   const brief = useQuery({
     queryKey: agentKey(shownAgent ?? ''),
     queryFn: () => peopleApi.agent(shownAgent ?? ''),
@@ -260,19 +273,29 @@ export function usePeopleAside({
   })
   const who = email ? person.data : undefined
   const what = shownAgent ? brief.data : undefined
+  const place = shownUnit ? home.data : undefined
   const title = who
     ? personName(who)
     : what
       ? what.name
-      : (email ?? (shownAgent ? 'Agent' : 'Person'))
+      : place
+        ? place.unit
+        : (email ??
+          (shownAgent
+            ? 'Agent'
+            : shownUnit
+              ? (shownUnit.split('/').pop()?.trim() ?? 'Unit')
+              : 'Person'))
   const subtitle = who
     ? [who.title, who.unit].filter(Boolean).join(' · ') || undefined
     : what
       ? [what.role || 'Agent', what.status === 'draft' ? 'Draft' : null].filter(Boolean).join(' · ')
-      : undefined
+      : place
+        ? unitSubtitle(place)
+        : undefined
   return {
-    open: Boolean(email || shownAgent),
-    label: shownAgent ? 'Agent' : 'Person',
+    open: Boolean(email || shownAgent || shownUnit),
+    label: shownAgent ? 'Agent' : shownUnit ? 'Unit' : 'Person',
     onClose,
     title,
     subtitle,
@@ -285,8 +308,23 @@ export function usePeopleAside({
         unitHref={unitHref}
       />
     ) : shownAgent ? (
-      <AgentPanel id={shownAgent} isAdmin={isAdmin} onPick={onPick} onPickAgent={onPickAgent} />
+      <AgentPanel
+        id={shownAgent}
+        isAdmin={isAdmin}
+        onPick={onPick}
+        onPickAgent={onPickAgent}
+        unitHref={unitHref}
+      />
+    ) : shownUnit ? (
+      <UnitPanel
+        unit={shownUnit}
+        unitHref={unitHref}
+        onPick={onPick}
+        onPickAgent={onPickAgent}
+        onPickUnit={onPickUnit ?? (() => undefined)}
+        onFilter={onFilterUnit ?? (() => undefined)}
+      />
     ) : null,
-    focusKey: email ?? shownAgent ?? null,
+    focusKey: email ?? shownAgent ?? shownUnit ?? null,
   }
 }

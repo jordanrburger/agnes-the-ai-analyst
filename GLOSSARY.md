@@ -1645,6 +1645,18 @@ _Avoid_: hierarchy, chain of command; org chart for the relationships themselves
 The People view, for an admin with admin rights active, that marks directory problems an admin can fix: a person whose manager is not in the directory (not one left out on purpose by the People settings), who sits in a reporting loop, whose account is deactivated, whom directory sync stopped reporting, or who is alone at the top with no manager and nobody under them, and an agent whose accountable person is not in the directory. Each match says why on its card.
 _Avoid_: needs attention (a Workflow readiness state), needs you (something waiting on a person), problems
 
+**Unit panel**:
+The panel beside the People chart or List that opens when a unit is clicked in a person's or an agent's panel: the unit's lead (derived, never stored, as the person placed in the unit whose manager is outside it), its people and agents, the Responsibilities from their Job Descriptions, Operations, Coverage and what they own that the viewer may open. It describes the unit and grants nothing; **Filter by this unit** sets the Unit filter.
+_Avoid_: unit page, unit home, team page, department view
+
+**Operations**:
+The People view that marks the people agents asked a question in the last 7 days, tinted by how many, with the count on the card; in the Unit panel, the questions to the unit's people and the median time to an answer.
+_Avoid_: workload, activity, load, queue
+
+**Coverage**:
+The People view that marks the gaps in who covers whom: an agent without a backup or whose owner is no longer active, a person whose Responsibilities have no backup, and a person who is the only one holding a topic. Each match says which gap on its card. It reports gaps and assigns nothing.
+_Avoid_: bus factor, redundancy, risk, Needs fixing (directory problems an admin fixes)
+
 **People**:
 The section of Agnes where everyone signed in finds who is who: the Directory's people and units, each person's Job Description, the agents under each person and how many people they helped. It shows what the Directory and the agents already know and grants nothing.
 _Avoid_: org chart for the whole section (it is one tab of it), employee directory, team page, staff list

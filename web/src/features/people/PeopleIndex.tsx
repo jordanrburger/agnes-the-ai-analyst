@@ -29,6 +29,8 @@ export const PEOPLE_VIEWS: readonly { id: PeopleView; label: string }[] = [
   { id: 'my_unit', label: 'My unit' },
   { id: 'leads', label: 'Leads' },
   { id: 'agents', label: 'Agents' },
+  { id: 'operations', label: 'Operations' },
+  { id: 'coverage', label: 'Coverage' },
 ]
 
 export function peopleGroupHref(search: PeopleSearch, group: PeopleView): string {

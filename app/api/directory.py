@@ -22,6 +22,13 @@ from app.api.people_models import (
     PersonRefOut,
     PersonStatus,
     Responsibility,
+    UnitAgent,
+    UnitCoverageGap,
+    UnitLead,
+    UnitLeadAgent,
+    UnitOperations,
+    UnitOwnedItem,
+    UnitResponsibility,
 )
 from app.auth.dependencies import get_current_user
 from app.auth.session_principal import AgentPrincipal
@@ -129,6 +136,17 @@ PEOPLE_ONLY_PERSON_FIELDS = frozenset(
     }
 )
 _CARD_PEOPLE_ONLY = {"field_sources", "status", "not_reported_by", "not_reported_since"}
+_UNIT_PEOPLE_ONLY = (
+    "lead",
+    "agent_count",
+    "agents",
+    "responsibility_count",
+    "responsibilities",
+    "operations",
+    "coverage",
+    "owned",
+    "owned_hidden_count",
+)
 
 
 class DirectoryUnit(BaseModel):
@@ -147,6 +165,43 @@ class DirectoryUnit(BaseModel):
     members: list[DirectoryPersonCard] = Field(
         default_factory=list,
         description="The people whose own unit this is, present only while the People section is off; with it on they are in `direct_members`.",
+    )
+    lead: UnitLead | None = Field(
+        default=None,
+        description="With the People section on: the unit's derived lead, the person placed in the unit whose manager is outside it (the one with most reports inside it when several; `person` is null and `candidates` lists them on a tie). Null when nobody qualifies.",
+    )
+    lead_agent: UnitLeadAgent | None = Field(
+        default=None,
+        description="With the People section on: for a unit an agent leads, that lead agent; such a unit has no people, and its `sub_units` are the agent-led units directly below it.",
+    )
+    agent_count: int | None = Field(
+        default=None,
+        description="With the People section on: ready agents you may see whose unit is this one or below it.",
+    )
+    agents: list[UnitAgent] | None = Field(default=None, description="With the People section on: those agents.")
+    responsibility_count: int | None = Field(
+        default=None,
+        description="With the People section on: all Responsibilities of the unit's people (`responsibilities` holds the first 100).",
+    )
+    responsibilities: list[UnitResponsibility] | None = Field(
+        default=None,
+        description="With the People section on: the Responsibilities from the Job Descriptions of everyone in the unit or below it.",
+    )
+    operations: UnitOperations | None = Field(
+        default=None,
+        description="With the People section on: agent questions addressed to the unit's people in the last 7 days.",
+    )
+    coverage: list[UnitCoverageGap] | None = Field(
+        default=None,
+        description="With the People section on: gaps in who covers the unit: agents without a backup, agents whose owner is deactivated (admins with admin rights active), people whose Responsibilities have no backup, and topics only one person holds.",
+    )
+    owned: list[UnitOwnedItem] | None = Field(
+        default=None,
+        description="With the People section on: artifacts, data apps, Metric Owner metrics, decision and curated domains the unit's people own and you may open.",
+    )
+    owned_hidden_count: int | None = Field(
+        default=None,
+        description="With the People section on: artifacts and data apps they own that you may not open, counted and not named.",
     )
 
 
@@ -195,7 +250,9 @@ def _main_shape_person(found: dict[str, Any]) -> JSONResponse:
 
 def _main_shape_unit(found: dict[str, Any]) -> JSONResponse:
     unit = DirectoryUnit.model_validate(found)
-    shaped = unit.model_dump(mode="json", exclude={"direct_member_count", "direct_members", "members"})
+    shaped = unit.model_dump(
+        mode="json", exclude={"direct_member_count", "direct_members", "members", *_UNIT_PEOPLE_ONLY}
+    )
     shaped["members"] = [card.model_dump(mode="json", exclude=_CARD_PEOPLE_ONLY) for card in unit.direct_members]
     return JSONResponse(shaped)
 
@@ -300,12 +357,23 @@ def get_directory_unit(
         max_length=4000,
         description="The unit's name as the directory spells it, or its path with ` / ` between the levels.",
     ),
+    responsibilities: str = Query(
+        default="",
+        max_length=200,
+        description="With the People section on: only the Responsibilities containing every one of these words, searched across all of them; `responsibility_count` then counts the matches.",
+    ),
     user: Any = Depends(get_current_user),
     _gate: None = Depends(require_directory),
 ) -> dict:
-    """One unit of the company: its place in the tree, the units directly below it, how many people sit in it or below it (`member_count`, the count the Units tree shows), how many have it as their own unit (`direct_member_count`) and those people (`direct_members`; the people of the sub-units are not listed). It names no lead: a unit's people are placed by the imported directory, which records no lead for a unit of people. `name` is the unit's name, or its path from the top with ` / ` between the levels (`Engineering / Operations`) when the same name exists in more than one branch; a bare name that matches several branches answers `409 directory_unit_ambiguous` with the paths to choose from. A name that itself contains ` / ` is tried as a literal unit name first. A person imported with a unit but no path is counted and listed where the People section's Units tree puts them: under the only branch with that name, else in the deepest unit its branches share, else in no unit. A name no imported row carries answers 404. It describes the organization; it grants nothing. With the People section on, `direct_members`, `direct_member_count`, `member_count` and `sub_units` leave out the members of groups the admin keeps out of the People listing (`people.hidden_groups`). With the People section on, each of `direct_members` carries `status` (`active`, `deactivated` or `not_reported`, with `not_reported_by` and `not_reported_since`) as on a person card; with it off the answer keeps its earlier shape, the people whose own unit it is under `members`, without `direct_member_count` and `direct_members`. While the directory is switched off on the instance it answers `409 directory_disabled`."""
+    """One unit of the company: its place in the tree, the units directly below it, how many people sit in it or below it (`member_count`, the count the Units tree shows), how many have it as their own unit (`direct_member_count`) and those people (`direct_members`; the people of the sub-units are not listed). The directory records no lead for a unit of people; with the People section on the answer derives one (`lead`). `name` is the unit's name, or its path from the top with ` / ` between the levels (`Engineering / Operations`) when the same name exists in more than one branch; a bare name that matches several branches answers `409 directory_unit_ambiguous` with the paths to choose from. A name that itself contains ` / ` is tried as a literal unit name first. A person imported with a unit but no path is counted and listed where the People section's Units tree puts them: under the only branch with that name, else in the deepest unit its branches share, else in no unit. A name no imported row carries answers 404. It describes the organization; it grants nothing. With the People section on, `direct_members`, `direct_member_count`, `member_count` and `sub_units` leave out the members of groups the admin keeps out of the People listing (`people.hidden_groups`). With the People section on, each of `direct_members` carries `status` (`active`, `deactivated` or `not_reported`, with `not_reported_by` and `not_reported_since`) as on a person card; with it off the answer keeps its earlier shape, the people whose own unit it is under `members`, without `direct_member_count` and `direct_members`. With the People section on the answer also carries the unit's home, everyone in the unit or below it: `lead` (derived: the person placed in the unit whose manager is outside it, the one with most reports inside it when several, `person: null` with `candidates` on a tie), `agent_count` and `agents` (ready agents you may see whose unit is this one or below it), `responsibilities` (from the Job Descriptions, the first 100, `responsibility_count` all), `operations` (agent questions addressed to them in the last 7 days and the median answer time), `coverage` (agents without a backup, agents whose owner is deactivated for admins with admin rights active, people whose Responsibilities have no backup, topics only one person holds) and `owned` (artifacts, data apps, Metric Owner metrics, decision and curated domains they own that you may open; `owned_hidden_count` counts the artifacts and data apps you may not). While the directory is switched off on the instance it answers `409 directory_disabled`."""
+    from app.api.people import _caller
+
     people_on = people_enabled()
     found = resolve.unit(name, frozenset(hidden_people()) if people_on else frozenset())
+    if found is None and people_on:
+        from src.people import unit_home
+
+        found = unit_home.agent_led_unit(name, str(_caller(user).get("id") or ""), admin=sees_private_agents(user))
     if found is None:
         raise HTTPException(
             status_code=404,
@@ -323,6 +391,19 @@ def get_directory_unit(
                 "message": f"Several units have that name; name one by its path: {'; '.join(paths)}.",
                 "paths": found["ambiguous"],
             },
+        )
+    if people_on:
+        from src.people import unit_home
+
+        found.update(
+            unit_home.build(
+                found["unit_path"],
+                _caller(user),
+                admin=sees_private_agents(user),
+                agents_visible=isinstance(user, dict),
+                subject=user,
+                responsibilities_query=responsibilities,
+            )
         )
     log_safe(
         user_id=(user or {}).get("id") if isinstance(user, dict) else None,

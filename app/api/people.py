@@ -51,9 +51,9 @@ def _job_description(user_id: str, row: dict[str, Any] | None) -> dict[str, Any]
 @router.get("/people", response_model=PeopleSearchResponse)
 def search_people(
     q: str = Query(default="", max_length=200, description="Words to find in a name, title, unit or Responsibility."),
-    view: Literal["everyone", "my_unit", "leads", "agents"] = Query(
+    view: Literal["everyone", "my_unit", "leads", "agents", "operations", "coverage"] = Query(
         default="everyone",
-        description="`my_unit` keeps your own unit and below it; `leads` keeps managers; `agents` keeps the agents you may run or own.",
+        description="`my_unit` keeps your own unit and below it; `leads` keeps managers; `agents` keeps the agents you may run or own; `operations` keeps people who were asked by agents in the last 7 days, most questions first; `coverage` keeps the people and agents with a gap in who covers them.",
     ),
     unit: str = Query(default="", max_length=4000, description="A unit path with ` / ` between the levels."),
     include_agents: bool = Query(default=False, description="Also list the agents you may run or own."),
@@ -127,9 +127,9 @@ def get_reporting_lines(
         ge=0,
         description="Without `root`, skip this many nodes at the top of the company; each answer holds at most 50 of them.",
     ),
-    highlight: Literal["my_unit", "leads", "agents", "needs_fixing"] | None = Query(
+    highlight: Literal["my_unit", "leads", "agents", "needs_fixing", "operations", "coverage"] | None = Query(
         default=None,
-        description="Mark the nodes of one view and count them under every node: `my_unit` (people in your unit and below, as the people search counts them), `leads` (people someone reports to), `agents` (the agents you may see; places agents), `needs_fixing` (admins with admin rights active: directory problems an admin can fix).",
+        description="Mark the nodes of one view and count them under every node: `my_unit` (people in your unit and below, as the people search counts them), `leads` (people someone reports to), `agents` (the agents you may see; places agents), `needs_fixing` (admins with admin rights active: directory problems an admin can fix), `operations` (people agents asked in the last 7 days; each node carries `operations_count`), `coverage` (agents without a backup, people whose Responsibilities have no backup or who are the only holder of a topic; each node carries `coverage_reason`; places the agents you may see).",
     ),
     unit: str = Query(
         default="",

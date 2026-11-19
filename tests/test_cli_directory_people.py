@@ -121,7 +121,7 @@ def test_reporting_lines_names_a_bad_lens_instead_of_blaming_the_root(monkeypatc
         ["reporting-lines", "--highlight", "lead", "--root", "a@x.com", "--focus", "b@x.com"],
     ).output
     assert "not under" not in out
-    assert "my_unit, leads, agents or needs_fixing" in out
+    assert "my_unit, leads, agents, needs_fixing, operations or coverage" in out
     outside = Reply(422, {"detail": {"error": "reporting_lines_focus_outside_root", "message": "x"}})
     out = _run(monkeypatch, "api_get", outside, ["reporting-lines", "--root", "a@x.com", "--focus", "b@x.com"]).output
     assert "b@x.com is not under a@x.com" in out
@@ -197,6 +197,29 @@ def test_route_prints_who_answers_the_agent_and_the_line_above(monkeypatch):
     assert "Nobody has a Responsibility" in unknown.output
     raw = json.loads(_run(monkeypatch, "api_get", Reply(200, body), ["route", "stripe", "--json"]).output)
     assert raw["topic"] == "stripe"
+
+
+def test_unit_shows_the_lead_and_the_unit_home_sections(monkeypatch):
+    home = {
+        **_UNIT,
+        "lead": {
+            "person": {"email": "ann@example.com", "name": "Ann"},
+            "why": "Reports to someone outside the unit.",
+            "candidates": [],
+        },
+        "agent_count": 1,
+        "agents": [{"id": "a1", "name": "Ledger", "owner": {"email": "bob@example.com", "name": "Bob"}}],
+        "responsibility_count": 1,
+        "responsibilities": [{"text": "Forecasts", "person": {"email": "bob@example.com", "name": "Bob"}}],
+        "operations": {"questions": 3, "people_asked": 1, "median_answer_seconds": 600.0},
+        "coverage": [{"reason": "agent_no_backup", "person": None, "agent": {"id": "a1", "name": "Ledger"}}],
+        "owned": [{"kind": "artifact", "id": "x", "name": "Plan"}],
+        "owned_hidden_count": 2,
+    }
+    out = _run(monkeypatch, "api_get", Reply(200, home), ["unit", "Eng"]).output
+    assert "lead: Ann" in out and "agent Ledger · Bob" in out and "Forecasts · Bob" in out
+    assert "3 questions to 1 person in 7 days, median answer 10 min" in out
+    assert "gap: Ledger has no backup" in out and "owns: 1 you may open, 2 you may not" in out
 
 
 def test_a_unit_answered_without_the_people_section_lists_its_members(monkeypatch):

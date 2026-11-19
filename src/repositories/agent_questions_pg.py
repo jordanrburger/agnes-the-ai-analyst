@@ -437,6 +437,41 @@ class AgentQuestionsPgRepository:
             found.setdefault(r["agent_id"], {"user_id": r["user_id"], "email": r["email"], "name": r["name"]})
         return found
 
+    def received_since(self, since: datetime, user_ids: Iterable[str] | None = None) -> dict[str, Any]:
+        wanted = None if user_ids is None else sorted({u for u in user_ids if u})
+        if wanted is not None and not wanted:
+            return {"by_user": {}, "median_answer_seconds": None}
+        scope = "" if wanted is None else "AND r.user_id = ANY(:ids)"
+        params: dict[str, Any] = {"since": since}
+        if wanted is not None:
+            params["ids"] = wanted
+        recipients = (
+            "WITH recipients AS ("
+            "SELECT id AS question_id, addressee_user_id AS user_id FROM agent_questions WHERE asked_at >= :since "
+            "UNION SELECT h.question_id, h.user_id FROM agent_question_hops h "
+            "JOIN agent_questions q ON q.id = h.question_id WHERE q.asked_at >= :since) "
+        )
+        with self._engine.connect() as conn:
+            counts = conn.execute(
+                sa.text(
+                    f"{recipients}SELECT r.user_id, count(*) FROM recipients r WHERE true {scope} GROUP BY r.user_id"
+                ),
+                params,
+            ).all()
+            median = conn.execute(
+                sa.text(
+                    f"{recipients}SELECT percentile_cont(0.5) WITHIN GROUP "
+                    "(ORDER BY extract(epoch FROM q.answered_at - q.asked_at)) "
+                    "FROM agent_questions q WHERE q.asked_at >= :since AND q.answered_at IS NOT NULL "
+                    f"AND EXISTS (SELECT 1 FROM recipients r WHERE r.question_id = q.id {scope})"
+                ),
+                params,
+            ).scalar()
+        return {
+            "by_user": {r[0]: int(r[1]) for r in counts},
+            "median_answer_seconds": float(median) if median is not None else None,
+        }
+
     def set_backup(self, agent_id: str, user_id: str | None, *, added_by_user_id: str, now: datetime) -> None:
         with self._engine.begin() as conn:
             conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"agent_backup:{agent_id}"})

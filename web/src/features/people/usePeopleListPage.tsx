@@ -31,6 +31,7 @@ import {
   agentsShown,
   peopleHref,
   personPanelHref,
+  unitPanelHref,
   type PeopleSearch,
 } from './peopleView'
 import { usePeopleAside } from './PersonPanel'
@@ -55,7 +56,7 @@ export function usePeopleListPage({
     q: search.q,
     view: search.group === 'needs_fixing' ? undefined : search.group,
     unit: outside ? undefined : search.unit,
-    includeAgents: agentsShown(search) || search.group === 'agents',
+    includeAgents: agentsShown(search) || search.group === 'agents' || search.group === 'coverage',
   }
   const everyone = useQuery({
     queryKey: [...peopleKey({ q: search.q }), 'outside', SEARCH_EVERY_BOUND],
@@ -92,12 +93,17 @@ export function usePeopleListPage({
   const aside = usePeopleAside({
     email: search.person,
     agent: search.agent,
+    unit: search.unit_panel,
     isAdmin,
-    onClose: () => go({ ...search, person: undefined, agent: undefined }),
-    onPick: (picked) => go({ ...search, person: picked, agent: undefined }),
-    onPickAgent: (picked) => go({ ...search, person: undefined, agent: picked }),
+    onClose: () => go({ ...search, person: undefined, agent: undefined, unit_panel: undefined }),
+    onPick: (picked) => go({ ...search, person: picked, agent: undefined, unit_panel: undefined }),
+    onPickAgent: (picked) =>
+      go({ ...search, person: undefined, agent: picked, unit_panel: undefined }),
+    onPickUnit: (picked) =>
+      go({ ...search, person: undefined, agent: undefined, unit_panel: picked }),
+    onFilterUnit: (picked) => go({ ...search, unit: picked, unit_panel: undefined }),
     onStartChart: (picked) => void navigate({ href: peopleHref({ from: picked }, 'chart') }),
-    unitHref: (path) => peopleHref({ ...search, unit: unitParam(path) }, 'list'),
+    unitHref: (path) => unitPanelHref(search, 'list', unitParam(path)),
   })
   const go = (next: PeopleSearch) =>
     void navigate({ href: peopleHref(next, 'list'), replace: true, resetScroll: false })

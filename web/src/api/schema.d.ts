@@ -35696,10 +35696,20 @@ export interface components {
             providers: components["schemas"]["DirectorySyncProvider"][];
         };
         DirectoryUnit: {
+            agent_count?: number | null;
+            agents?: components["schemas"]["UnitAgent"][] | null;
+            coverage?: components["schemas"]["UnitCoverageGap"][] | null;
             direct_member_count?: number | null;
             direct_members?: components["schemas"]["DirectoryPersonCard"][];
+            lead?: components["schemas"]["UnitLead"] | null;
+            lead_agent?: components["schemas"]["UnitLeadAgent"] | null;
             member_count: number;
             members?: components["schemas"]["DirectoryPersonCard"][];
+            operations?: components["schemas"]["UnitOperations"] | null;
+            owned?: components["schemas"]["UnitOwnedItem"][] | null;
+            owned_hidden_count?: number | null;
+            responsibilities?: components["schemas"]["UnitResponsibility"][] | null;
+            responsibility_count?: number | null;
             sub_units: string[];
             unit: string;
             unit_path: string[];
@@ -43166,6 +43176,8 @@ export interface components {
             agent?: components["schemas"]["PeopleAgentFacts"] | null;
             agent_count: number;
             capabilities?: components["schemas"]["CapabilityOut"][];
+            coverage_detail?: string | null;
+            coverage_reason?: ("agent_no_backup" | "owner_deactivated" | "no_backup" | "only_holder") | null;
             email?: string | null;
             in_directory: boolean;
             key: string;
@@ -43176,6 +43188,7 @@ export interface components {
             name?: string | null;
             not_reported_by?: string | null;
             not_reported_since?: string | null;
+            operations_count?: number | null;
             responsibilities?: (components["schemas"]["AgentResponsibility"] | components["schemas"]["Responsibility"])[];
             status?: ("active" | "deactivated" | "not_reported") | null;
             title?: string | null;
@@ -43186,9 +43199,11 @@ export interface components {
         };
         PeopleViewCounts: {
             agents: number;
+            coverage?: number | null;
             everyone: number;
             leads: number;
             my_unit?: number | null;
+            operations?: number | null;
         };
         PerUserSecretCoverage: {
             email?: string | null;
@@ -44759,6 +44774,8 @@ export interface components {
             agent_count?: number | null;
             children_count: number;
             children_included: boolean;
+            coverage_detail?: string | null;
+            coverage_reason?: ("agent_no_backup" | "owner_deactivated" | "no_backup" | "only_holder") | null;
             descendants_count: number;
             email?: string | null;
             fix_reason?: ("manager_not_listed" | "manager_cycle" | "deactivated" | "not_reported" | "no_manager" | "accountable_not_listed") | null;
@@ -44771,6 +44788,7 @@ export interface components {
             name?: string | null;
             not_reported_by?: string | null;
             not_reported_since?: string | null;
+            operations_count?: number | null;
             parent_id?: string | null;
             reports_count?: number | null;
             root_reason?: ("no_manager" | "manager_not_listed" | "manager_cycle" | "accountable_not_listed") | null;
@@ -50170,6 +50188,27 @@ export interface components {
         UnfreezeBody: {
             reason?: string | null;
         };
+        UnitAgent: {
+            id: string;
+            name: string;
+            owner?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
+            role?: string | null;
+        };
+        UnitCoverageGap: {
+            agent?: components["schemas"]["AgentRefOut"] | null;
+            detail?: string | null;
+            person?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
+            reason: "agent_no_backup" | "owner_deactivated" | "no_backup" | "only_holder";
+        };
+        UnitLead: {
+            candidates?: components["schemas"]["app__api__people_models__PersonRefOut"][];
+            person?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
+            why: string;
+        };
+        UnitLeadAgent: {
+            id: string;
+            name: string;
+        };
         UnitNode: {
             accountable?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
             agent_count: number;
@@ -50180,6 +50219,23 @@ export interface components {
             name: string;
             unit_id?: string | null;
             unit_path: string[];
+        };
+        UnitOperations: {
+            median_answer_seconds?: number | null;
+            people_asked: number;
+            questions: number;
+        };
+        UnitOwnedItem: {
+            href?: string | null;
+            id: string;
+            kind: "artifact" | "data_app" | "metric" | "decision_domain" | "curated_domain";
+            name: string;
+        };
+        UnitResponsibility: {
+            cadence?: string | null;
+            note?: string | null;
+            person: components["schemas"]["app__api__people_models__PersonRefOut"];
+            text: string;
         };
         UnitTree: {
             units: components["schemas"]["UnitNode"][];
@@ -98472,7 +98528,7 @@ export interface operations {
         parameters: {
             query?: {
                 q?: string;
-                view?: "everyone" | "my_unit" | "leads" | "agents";
+                view?: "everyone" | "my_unit" | "leads" | "agents" | "operations" | "coverage";
                 unit?: string;
                 include_agents?: boolean;
                 limit?: number;
@@ -98616,7 +98672,7 @@ export interface operations {
                 focus?: string;
                 include_agents?: boolean;
                 roots_offset?: number;
-                highlight?: ("my_unit" | "leads" | "agents" | "needs_fixing") | null;
+                highlight?: ("my_unit" | "leads" | "agents" | "needs_fixing" | "operations" | "coverage") | null;
                 unit?: string;
                 reveal?: boolean;
                 reveal_offset?: number;
@@ -98753,6 +98809,7 @@ export interface operations {
         parameters: {
             query: {
                 name: string;
+                responsibilities?: string;
             };
             header?: {
                 authorization?: string | null;

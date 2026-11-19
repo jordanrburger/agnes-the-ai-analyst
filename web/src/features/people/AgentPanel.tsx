@@ -1,10 +1,11 @@
 import { Button } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
-import { AppLink, ListRow, SidePanelSection, StateView } from '../../patterns'
+import { AppLink, FactList, ListRow, SidePanelSection, StateView } from '../../patterns'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { humanError } from '../../api/errorMessages'
 import { ProseBlock } from '../../patterns/ProseView'
 import { agentKey, peopleApi } from './api'
+import { UnitLinks } from './PersonFacts'
 import { agentHref, askHref, personName, type AgentBrief } from './model'
 import { PersonFace } from './PeopleTable'
 import { QuickFilterRows } from './QuickFilter'
@@ -45,11 +46,13 @@ function Facts({
   isAdmin,
   onPick,
   onPickAgent,
+  unitHref,
 }: {
   agent: AgentBrief
   isAdmin: boolean
   onPick: (email: string) => void
   onPickAgent: (id: string) => void
+  unitHref?: (path: readonly string[]) => string
 }) {
   const use = agentUse(agent)
   const place = agent.accountability ?? {}
@@ -64,7 +67,15 @@ function Facts({
           <ProseBlock source={agent.description} />
         </SidePanelSection>
       )}
-      <SidePanelSection title="Place" description={unit ? `In ${unit}` : undefined}>
+      <SidePanelSection title="Place" description={unit && !unitHref ? `In ${unit}` : undefined}>
+        {unit && unitHref && place.unit_path && (
+          <FactList
+            facts={[
+              { label: 'Unit', value: <UnitLinks path={place.unit_path} hrefOf={unitHref} /> },
+            ]}
+            label="Where it sits"
+          />
+        )}
         {owner && (
           <ListRow
             size="large"
@@ -149,11 +160,13 @@ export function AgentPanel({
   isAdmin,
   onPick,
   onPickAgent,
+  unitHref,
 }: {
   id: string
   isAdmin: boolean
   onPick: (email: string) => void
   onPickAgent: (id: string) => void
+  unitHref?: (path: readonly string[]) => string
 }) {
   const query = useQuery({ queryKey: agentKey(id), queryFn: () => peopleApi.agent(id) })
   if (query.isPending) return <StateView state="loading" message="Loading the agent" />
@@ -165,5 +178,13 @@ export function AgentPanel({
         action={<Button onClick={() => void query.refetch()}>Try again</Button>}
       />
     )
-  return <Facts agent={query.data} isAdmin={isAdmin} onPick={onPick} onPickAgent={onPickAgent} />
+  return (
+    <Facts
+      agent={query.data}
+      isAdmin={isAdmin}
+      onPick={onPick}
+      onPickAgent={onPickAgent}
+      unitHref={unitHref}
+    />
+  )
 }

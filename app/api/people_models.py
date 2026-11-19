@@ -59,6 +59,55 @@ class AlsoOwnsItem(BaseModel):
     href: str | None = None
 
 
+class UnitLead(BaseModel):
+    person: PersonRefOut | None = Field(
+        default=None, description="The unit's lead, or null when several people tie (see `candidates`)."
+    )
+    why: str
+    candidates: list[PersonRefOut] = Field(default_factory=list)
+
+
+class UnitLeadAgent(BaseModel):
+    id: str
+    name: str
+
+
+class UnitAgent(BaseModel):
+    id: str
+    name: str
+    role: str | None = None
+    owner: PersonRefOut | None = None
+
+
+class UnitResponsibility(BaseModel):
+    person: PersonRefOut
+    text: str
+    note: str | None = None
+    cadence: str | None = None
+
+
+class UnitOperations(BaseModel):
+    questions: int = Field(description="Agent questions addressed to the unit's people in the last 7 days.")
+    people_asked: int
+    median_answer_seconds: float | None = Field(
+        default=None, description="Median time from asking to answer for the answered ones; null when none were."
+    )
+
+
+class UnitCoverageGap(BaseModel):
+    reason: Literal["agent_no_backup", "owner_deactivated", "no_backup", "only_holder"]
+    detail: str | None = None
+    person: PersonRefOut | None = None
+    agent: AgentRefOut | None = None
+
+
+class UnitOwnedItem(BaseModel):
+    kind: Literal["artifact", "data_app", "metric", "decision_domain", "curated_domain"]
+    id: str
+    name: str
+    href: str | None = None
+
+
 class AgentAccountability(BaseModel):
     owner: PersonRefOut
     backup: PersonRefOut | None = None
@@ -111,6 +160,16 @@ class PeopleSearchRow(BaseModel):
     matched_capability: int | None = Field(
         default=None, description="The index into capabilities of the one the query matched, when one did."
     )
+    operations_count: int | None = Field(
+        default=None,
+        description="With `view=operations`, how many agent questions were addressed to them in the last 7 days.",
+    )
+    coverage_reason: Literal["agent_no_backup", "owner_deactivated", "no_backup", "only_holder"] | None = Field(
+        default=None, description="With `view=coverage`, the gap; see `coverage_reason` of the reporting lines."
+    )
+    coverage_detail: str | None = Field(
+        default=None, description="With `coverage_reason=only_holder`, the Capability only they hold."
+    )
 
 
 class PeopleViewCounts(BaseModel):
@@ -118,6 +177,10 @@ class PeopleViewCounts(BaseModel):
     my_unit: int | None = None
     leads: int
     agents: int
+    operations: int | None = None
+    coverage: int | None = Field(
+        default=None, description="Only counted while `view=coverage`; null in every other view."
+    )
 
 
 class PeopleSearchResponse(BaseModel):
@@ -227,6 +290,17 @@ class ReportingLinesNode(BaseModel):
     ) = Field(
         default=None,
         description="With `highlight=needs_fixing`, why this node needs fixing: a manager the directory does not list (not one left out by `people.hidden_groups`), a manager loop, a deactivated account, a person the directory sync provider stopped reporting, a person alone at the top with no manager and nobody under them, or an agent whose accountable person is not in the directory. Null otherwise.",
+    )
+    operations_count: int | None = Field(
+        default=None,
+        description="With `highlight=operations`, how many agent questions were addressed to this person in the last 7 days. Null otherwise.",
+    )
+    coverage_reason: Literal["agent_no_backup", "owner_deactivated", "no_backup", "only_holder"] | None = Field(
+        default=None,
+        description="With `highlight=coverage`, the gap: an agent without a backup (`agent_no_backup`) or whose owner is deactivated (`owner_deactivated`, admins with admin rights active), a person whose Responsibilities have no backup (`no_backup`), or the only person holding a topic (`only_holder`). Null otherwise.",
+    )
+    coverage_detail: str | None = Field(
+        default=None, description="With `coverage_reason=only_holder`, the Capability only this person holds."
     )
 
 

@@ -114,6 +114,20 @@ export const Highlighted: Story = {
   },
 }
 
+export const WithHeat: Story = {
+  args: {
+    tree: {
+      ...TREE,
+      nodes: new Map(
+        [...TREE.nodes].map(([id, node], index) => [
+          id,
+          { ...node, heat: ((index % 3) + 1) as 1 | 2 | 3 },
+        ]),
+      ),
+    },
+  },
+}
+
 export const StartedFromAPerson: Story = { args: { start: 'ava' } }
 
 export const WithControls: Story = {

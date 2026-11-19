@@ -5,6 +5,7 @@ import { formatNumber } from '../../patterns/numberFormat'
 import { pluralize } from '../../patterns/pluralize'
 import {
   agentHref,
+  coverageWords,
   lineCounts,
   linesMissing,
   linesName,
@@ -12,6 +13,7 @@ import {
   personHref,
   personName,
   personStatusLabel,
+  questionsWord,
   type PersonRef,
   type LinesNode,
   type LinesTree,
@@ -34,6 +36,8 @@ export const LENS_NOUNS: Record<PeopleGroup | 'unit', readonly [string, string]>
   leads: ['lead', 'leads'],
   my_unit: ['person', 'people'],
   needs_fixing: ['card to fix', 'cards to fix'],
+  operations: ['person agents asked', 'people agents asked'],
+  coverage: ['gap', 'gaps'],
   unit: ['person', 'people'],
 }
 
@@ -52,6 +56,11 @@ export function fixWords(node: LinesNode): string | undefined {
   const reason = node.fix_reason
   if (!reason) return undefined
   return FIX_WORDS[reason] ?? personStatusLabel(node) ?? undefined
+}
+
+export function heatOf(count: number | null | undefined): 1 | 2 | 3 | undefined {
+  if (!count || count < 1) return undefined
+  return count >= 10 ? 3 : count >= 3 ? 2 : 1
 }
 
 export function accountable(node: LinesNode): PersonRef | null {
@@ -140,7 +149,14 @@ function chartNode(
     node.kind === 'agent' ? needsWord(node.agent?.needs ?? null, accountable(node)) : null
   const sub = chartSub(node)
   const on = lensOn(lens)
-  const fix = lens?.group === 'needs_fixing' ? fixWords(node) : undefined
+  const fix =
+    lens?.group === 'needs_fixing'
+      ? fixWords(node)
+      : lens?.group === 'coverage'
+        ? coverageWords(node)
+        : lens?.group === 'operations'
+          ? questionsWord(node)
+          : undefined
   const [one, many] = lensNoun(lens)
   const below =
     on && (node.highlight_below ?? 0) > 0
@@ -171,7 +187,13 @@ function chartNode(
     unit: node.kind === 'person' ? (node.unit ?? undefined) : undefined,
     subtitle: sub,
     note,
-    noteTone: fix || personStatusLabel(node) ? 'warning' : undefined,
+    noteTone:
+      lens?.group === 'operations'
+        ? undefined
+        : fix || personStatusLabel(node)
+          ? 'warning'
+          : undefined,
+    heat: lens?.group === 'operations' ? heatOf(node.operations_count) : undefined,
     muted: on && !node.highlight_match,
     matchesBelow: on ? (node.highlight_below ?? 0) : undefined,
     tooltip: [name, sub, note].filter(Boolean).join(' · '),

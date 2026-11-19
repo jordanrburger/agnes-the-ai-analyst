@@ -64,7 +64,7 @@ export function QuickFilterRows<T>({
 
 const SETTLE_MS = 300
 
-function useSettled(value: string): string {
+export function useSettled(value: string): string {
   const [settled, setSettled] = useState(value)
   useEffect(() => {
     const timer = window.setTimeout(() => setSettled(value), SETTLE_MS)

@@ -18,11 +18,18 @@ from src.people.place import (
 from src.people.status import DEACTIVATED, not_reported_by_email, status_fields
 from src.people.switch import people_enabled
 from src.people.text import fold, terms
-from src.repositories import agent_place_repo, agents_repo, directory_repo, job_descriptions_repo, users_repo
+from src.repositories import (
+    agent_place_repo,
+    agent_questions_repo,
+    agents_repo,
+    directory_repo,
+    job_descriptions_repo,
+    users_repo,
+)
 from src.service_accounts import is_person
 from src.user_identity import normalize_email
 
-VIEWS = ("everyone", "my_unit", "leads")
+VIEWS = ("everyone", "my_unit", "leads", "agents", "operations", "coverage")
 
 
 def _is_active(u: dict[str, Any]) -> bool:
@@ -283,14 +290,37 @@ def search(
         found = [r for r in found if _starts_with(r["_path"], unit)]
     people = [r for r in found if r["kind"] == "person"]
     agent_rows = [r for r in found if r["kind"] == "agent"]
+    operations: dict[str, int] = {}
+    gaps = None
+    if people_enabled():
+        from src.people.coverage import gaps_for, window_start
+
+        operations = agent_questions_repo().received_since(window_start())["by_user"]
+        if view == "coverage":
+            gaps = gaps_for(caller_id, admin=admin, agents_visible=agents_visible)
+    for r in people:
+        if view == "operations" and operations.get(r["user_id"] or ""):
+            r["operations_count"] = operations[r["user_id"]]
+        if gaps is not None and r["user_id"] in gaps.people:
+            r["coverage_reason"], r["coverage_detail"] = gaps.people[r["user_id"]][0]
+    for r in agent_rows:
+        if gaps is not None and r["key"] in gaps.agents:
+            r["coverage_reason"] = gaps.agents[r["key"]]
+    covered = [r for r in found if "coverage_reason" in r]
     response["view_counts"] = {
         "everyone": len(people),
         "my_unit": sum(1 for r in people if _in_scope(r, caller_scopes)) if caller_scopes else None,
         "leads": sum(1 for r in people if r["_lead"]),
         "agents": len(agent_rows),
+        "operations": sum(1 for r in people if operations.get(r["user_id"] or "")),
+        "coverage": len(covered) if gaps is not None else None,
     }
     if view == "agents":
         matched = agent_rows
+    elif view == "operations":
+        matched = [r for r in people if "operations_count" in r]
+    elif view == "coverage":
+        matched = covered
     elif view == "leads":
         matched = [r for r in people if r["_lead"]]
     elif view == "my_unit" and not own_scopes:
@@ -300,7 +330,15 @@ def search(
         if own_scopes:
             matched = [r for r in matched if _in_scope(r, own_scopes)]
     asked = " ".join(wanted)
-    matched.sort(key=lambda r: (_named(r, asked), _tier(r), fold(r["name"] or r["email"] or r["key"]), r["key"]))
+    matched.sort(
+        key=lambda r: (
+            -r.get("operations_count", 0),
+            _named(r, asked),
+            _tier(r),
+            fold(r["name"] or r["email"] or r["key"]),
+            r["key"],
+        )
+    )
     page = matched[offset : offset + limit]
     _needs(page, caller_id)
     response["total"] = len(matched)
@@ -370,6 +408,10 @@ def _tier(row: dict[str, Any]) -> int:
 
 
 def _all_effective_units(hidden_ids: set[str], caller_id: str, admin: bool) -> list[list[str]]:
+    return [path for _agent, path in agents_with_units(hidden_ids, caller_id, admin)]
+
+
+def agents_with_units(hidden_ids: set[str], caller_id: str, admin: bool) -> list[tuple[dict[str, Any], list[str]]]:
     every = agents_repo().list_for_admin()
     agents = without_system_agents(
         [
@@ -396,11 +438,11 @@ def _all_effective_units(hidden_ids: set[str], caller_id: str, admin: bool) -> l
     from src.people.agent_units import led_names
 
     led = led_names()
-    found: list[list[str]] = []
+    found: list[tuple[dict[str, Any], list[str]]] = []
     for a in agents:
         path, _source = effective_unit(a["id"], places, owner_paths, led)
         if path:
-            found.append(path)
+            found.append((a, path))
     return found
 
 

@@ -1,6 +1,7 @@
 import type { components } from '../../api/schema'
 import { unitListHref } from './peopleView'
 import { sinceWord } from '../../patterns/moment'
+import { pluralize } from '../../patterns/pluralize'
 
 export interface PersonRef {
   email: string
@@ -122,15 +123,22 @@ export interface PeopleSearchRow extends PersonStatusFields {
   agent: PeopleAgentFacts | null
   capabilities?: CapabilityOut[]
   matched_capability?: number | null
+  operations_count?: number | null
+  coverage_reason?: CoverageReason | null
+  coverage_detail?: string | null
 }
 
-export type PeopleView = 'everyone' | 'my_unit' | 'leads' | 'agents'
+export type CoverageReason = 'agent_no_backup' | 'owner_deactivated' | 'no_backup' | 'only_holder'
+
+export type PeopleView = 'everyone' | 'my_unit' | 'leads' | 'agents' | 'operations' | 'coverage'
 
 export interface PeopleViewCounts {
   everyone: number
   my_unit: number | null
   leads: number
   agents: number
+  operations?: number | null
+  coverage?: number | null
 }
 
 export interface PeopleSearchResponse {
@@ -369,7 +377,7 @@ export function unitPathOf(text: string): string[] {
     .filter((part) => part !== '')
 }
 
-export function personName(person: Pick<PersonRef, 'name' | 'email'>): string {
+export function personName(person: { email: string; name?: string | null }): string {
   return person.name?.trim() || person.email
 }
 
@@ -685,4 +693,36 @@ export interface AgentLedUnitRef {
   name: string
   unit_path: string[]
   agent_count: number
+}
+
+const COVERAGE_WORDS: Record<string, string> = {
+  agent_no_backup: 'No backup for this agent',
+  owner_deactivated: 'Its owner is no longer active',
+  no_backup: 'Responsibilities without a backup',
+}
+
+export function coverageWords(item: {
+  coverage_reason?: string | null
+  coverage_detail?: string | null
+}): string | undefined {
+  const reason = item.coverage_reason
+  if (!reason) return undefined
+  if (reason === 'only_holder')
+    return item.coverage_detail
+      ? `Only person holding ${item.coverage_detail}`
+      : 'Only person holding a topic'
+  return COVERAGE_WORDS[reason]
+}
+
+export function questionsWord(item: { operations_count?: number | null }): string | undefined {
+  const count = item.operations_count
+  return count ? `${pluralize(count, 'question', 'questions')} this week` : undefined
+}
+
+export function lensNote(item: {
+  coverage_reason?: string | null
+  coverage_detail?: string | null
+  operations_count?: number | null
+}): string | undefined {
+  return [coverageWords(item), questionsWord(item)].filter(Boolean).join(' · ') || undefined
 }

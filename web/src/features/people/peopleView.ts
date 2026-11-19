@@ -10,7 +10,14 @@ export const DEFAULT_PEOPLE_VIEW: PeopleViewId = 'chart'
 
 export const DEFAULT_PEOPLE_GROUP: PeopleGroup = 'my_unit'
 
-export const PEOPLE_GROUPS = ['my_unit', 'leads', 'agents', 'needs_fixing'] as const
+export const PEOPLE_GROUPS = [
+  'my_unit',
+  'leads',
+  'agents',
+  'operations',
+  'coverage',
+  'needs_fixing',
+] as const
 export type PeopleGroup = (typeof PEOPLE_GROUPS)[number]
 
 export const PEOPLE_VIEW_LABELS: Record<PeopleViewId, string> = {
@@ -35,6 +42,7 @@ export interface PeopleSearch {
   group?: PeopleGroup
   person?: string
   agent?: string
+  unit_panel?: string
 }
 
 const text = (value: unknown): string | undefined =>
@@ -109,6 +117,7 @@ export function parsePeopleSearch(raw: Record<string, unknown>): PeopleSearch {
     ...(group && { group }),
     ...(text(raw.person) && { person: text(raw.person) }),
     ...(text(raw.agent) && { agent: text(raw.agent) }),
+    ...(text(raw.unit_panel) && { unit_panel: text(raw.unit_panel) }),
   }
 }
 
@@ -138,11 +147,12 @@ export function peopleHref(search: PeopleSearch, view: PeopleViewId): string {
 function panelHref(
   search: PeopleSearch,
   view: PeopleViewId,
-  pick: { person: string } | { agent: string } | undefined,
+  pick: { person: string } | { agent: string } | { unit_panel: string } | undefined,
 ): string {
   const rest: PeopleSearch = { ...search }
   delete rest.person
   delete rest.agent
+  delete rest.unit_panel
   return peopleHref({ ...rest, ...pick }, view)
 }
 
@@ -157,6 +167,12 @@ export const agentPanelHref = (
   view: PeopleViewId,
   agent: string | undefined,
 ): string => panelHref(search, view, agent ? { agent } : undefined)
+
+export const unitPanelHref = (
+  search: PeopleSearch,
+  view: PeopleViewId,
+  unit: string | undefined,
+): string => panelHref(search, view, unit ? { unit_panel: unit } : undefined)
 
 export function peopleCanonicalHref(
   raw: Record<string, unknown>,

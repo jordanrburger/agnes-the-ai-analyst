@@ -33,6 +33,18 @@ export const VIEW_HELP: Record<HelpedView, ViewHelp> = {
     shows: 'Lights up the agents you can see, each under the person who answers for it.',
     list: 'Only agents, each with the person who answers for it.',
   },
+  operations: {
+    hint: 'Who agents asked something in the last 7 days',
+    shows:
+      'Lights up the people agents asked something in the last 7 days. Each card says how many questions; a stronger tint means more.',
+    list: 'People agents asked something in the last 7 days, the most asked first.',
+  },
+  coverage: {
+    hint: 'Where nobody can step in',
+    shows:
+      'Lights up the gaps: an agent with no backup or no active owner, a person whose Responsibilities have no backup, a topic only one person holds. Each card says which gap.',
+    list: 'The gaps: an agent with no backup or no active owner, a person whose Responsibilities have no backup, a topic only one person holds. Each row says which gap.',
+  },
   needs_fixing: {
     hint: 'Directory entries to fix',
     shows:
