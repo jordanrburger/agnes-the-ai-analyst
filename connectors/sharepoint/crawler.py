@@ -108,7 +108,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from connectors.sharepoint import fork_guard, graph_client, process_tree, site_registration
+from connectors.sharepoint import failure_class, fork_guard, graph_client, process_tree, site_registration
 from connectors.sharepoint.acl_sync import active_zone_rows
 from connectors.sharepoint.drive_paths import (
     ITEM_REL_PATH_SELECT,
@@ -1934,7 +1934,7 @@ def _retry_backlog_snapshot(state: Dict[str, Any]) -> Dict[str, Any]:
         (entry, reason_type)
         for entry in failed_items.values()
         if isinstance(entry, dict)
-        and (reason_type := _doomed_classification(entry.get("error_class"), int(entry.get("attempts", 0)))) is not None
+        and (reason_type := _doomed_classification(entry)) is not None
     ]
     return {
         "pending": pending,
@@ -5233,7 +5233,7 @@ def _clear_empty(state: Dict[str, Any], stable_id: str) -> bool:
         return empty_items.pop(stable_id, None) is not None
 
 
-def _doomed_classification(error_class: Optional[str], attempts: int) -> Optional[str]:
+def _doomed_classification(entry: Dict[str, Any]) -> Optional[str]:
     """Whether ``(error_class, attempts)`` ALONE — no cTag, no
     ``force_reprocess`` — is trusted doomed, and under which rule.
 
@@ -5254,6 +5254,7 @@ def _doomed_classification(error_class: Optional[str], attempts: int) -> Optiona
     """
     from src.ingest.convert import DETERMINISTIC_ERROR_CLASSES
 
+    error_class, attempts = failure_class.effective_error_class(entry), int(entry.get("attempts", 0))
     if error_class in DETERMINISTIC_ERROR_CLASSES:
         return "doomed" if attempts >= _DOOMED_SKIP_MIN_ATTEMPTS else None
     if error_class in _REPEATED_FAILURE_ERROR_CLASSES:
@@ -5303,7 +5304,7 @@ def _doomed_skip_reason(
         return None
     error_class = entry.get("error_class")
     attempts = int(entry.get("attempts", 0))
-    reason_type = _doomed_classification(error_class, attempts)
+    reason_type = _doomed_classification(entry)
     if reason_type is None:
         return None
     recorded_item = entry.get("item") or {}
@@ -5394,8 +5395,7 @@ async def _process_item(
     convert/anonymize/ingest section on a worker thread; at ``None`` the
     calls are inline, i.e. the pre-parallel path exactly.
     """
-    from src.ingest.convert import ERROR_CLASS_DOWNLOAD_ERROR, ERROR_CLASS_INGEST_ERROR, ERROR_CLASS_OTHER
-    from src.db_pg import exceeded_statement_bound
+    from src.ingest.convert import ERROR_CLASS_DOWNLOAD_ERROR, ERROR_CLASS_OTHER
 
     name = str(item.get("name") or "")
     stable_id = f"graph:{item['id']}"
@@ -5770,7 +5770,7 @@ async def _process_item(
                 target=target,
                 item=item,
                 path=path,
-                error_class=ERROR_CLASS_OTHER if exceeded_statement_bound(exc) else ERROR_CLASS_INGEST_ERROR,
+                error_class=failure_class.ingest_error_class(exc),
                 detail=detail,
                 content_sha=prepared.source_sha256,
             )
