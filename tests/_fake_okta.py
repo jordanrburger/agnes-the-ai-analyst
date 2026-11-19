@@ -46,6 +46,7 @@ class FakeOkta:
     failing_groups: set[str] = field(default_factory=set)
     hide_group_names: bool = False
     forbid_listing: bool = False
+    forbid_user_listing: bool = False
 
     def add_user(self, okta_id: str, login: str, status: str = "ACTIVE") -> None:
         self.users[okta_id] = {"id": okta_id, "status": status, "profile": {"login": login, "email": login}}
@@ -146,6 +147,8 @@ class FakeOkta:
         if not self.has_admin_role:
             return httpx.Response(403, json={"errorCode": "E0000006"})
         if path == "/api/v1/users":
+            if self.forbid_user_listing:
+                return httpx.Response(403, json={"errorCode": "E0000006"})
             if not self.sees_users:
                 return httpx.Response(200, json=[])
             params = request.url.params
@@ -184,7 +187,9 @@ class FakeOkta:
 
     def _groups_api(self, request: httpx.Request, token: str, parts: list[str]) -> httpx.Response:
         forbidden = httpx.Response(403, json={"errorCode": "E0000006"})
-        if "okta.groups.read" not in self.token_scopes.get(token, set()) or len(parts) not in (3, 4, 5):
+        if not self.has_admin_role or "okta.groups.read" not in self.token_scopes.get(token, set()):
+            return forbidden
+        if len(parts) not in (3, 4, 5):
             return forbidden
         if len(parts) == 3:
             return self._list_groups(request, forbidden)

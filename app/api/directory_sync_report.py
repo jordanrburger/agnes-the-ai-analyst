@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import dataclasses
-import os
 from datetime import datetime
 from typing import Any, Literal
 
@@ -164,23 +163,36 @@ def _hard_failure(provider: str, code: str) -> bool:
     return code not in TRANSIENT_CODES and listing_error(provider, code).missing_scope is None
 
 
-def _refused(provider: str, stored: str, groups: SyncPart, message: str | None) -> SyncPart:
+def _refusal_words(provider: str, stored: str, *said: tuple[str | None, str | None]) -> str | None:
+    for code, message in said:
+        if code and listing_error(provider, code).missing_scope == stored:
+            return message
+    return None
+
+
+def _refused(provider: str, stored: str, groups: SyncPart, message: str | None, *, nobody_read: bool) -> SyncPart:
     label = LABELS[provider]
-    permission = people_permission_for(provider, stored)
+    group_mode = provider == "okta" and okta_group_mode()
+    mirrored = group_mode and okta_reads_mirrored_groups() and not nobody_read
+    permission = people_permission_for(provider, stored, mirrored=mirrored)
     if stored == SIGNING_PERMISSION:
         return _signing(permission, message)
-    group_mode = provider == "okta" and okta_group_mode()
     short = SHORT_LABELS[provider]
-    if group_mode and okta_reads_mirrored_groups():
-        works = "Groups and imports keep working." if groups.state == "ok" else "Imports keep working."
+    if group_mode:
+        works = (
+            "Groups and imports keep working." if groups.state == "ok" and not nobody_read else "Imports keep working."
+        )
+        if mirrored:
+            read = "so only people in the mirrored groups are read"
+            return _missing("partial", f"Okta refused the read of every user, {read}. {works}", permission, message)
         return _missing(
-            "partial",
-            f"Okta refused the read of every user, so only people in the mirrored groups are read. {works}",
+            "missing_permission",
+            f"Okta refused the read of every user, so nobody is read from Okta. {works} {permission.without_it}.",
             permission,
             message,
         )
     groups_refused = groups.state == "missing_permission" and stored in (groups.missing_permission or "")
-    if shares_group_token(provider, stored, group_mode=group_mode) or groups_refused:
+    if shares_group_token(provider, stored) or groups_refused:
         permission = dataclasses.replace(
             permission,
             without_it=f"{permission.without_it}; group memberships from {short} are not refreshed either",
@@ -221,7 +233,10 @@ def people_part(provider: str, header: dict[str, Any] | None, groups: SyncPart |
     if pass_failed and last_error and _hard_failure(provider, last_error):
         return _failed(provider, PASS_FAILED, last_error, pass_message)
     if stored:
-        return _refused(provider, stored, groups or groups_part(provider), pass_message or person_message)
+        failed_code = last_error if pass_failed else None
+        message = _refusal_words(provider, stored, (failed_code, pass_message), (person_error, person_message))
+        nobody_read = bool(failed_code) and listing_error(provider, str(failed_code)).missing_scope == stored
+        return _refused(provider, stored, groups or groups_part(provider), message, nobody_read=nobody_read)
     if pass_failed and last_error:
         return _failed(provider, PASS_FAILED, last_error, pass_message)
     if person_error == "write_failed":
@@ -245,7 +260,7 @@ def _group_settings(provider: str) -> tuple[bool, bool]:
     from app.auth.group_sources import google_config
 
     google_cfg = google_config.load()
-    return bool(google_cfg.subject) or google_config.MOCK_ENV in os.environ, google_cfg.enabled
+    return bool(google_cfg.subject) or (google_cfg.enabled and not google_cfg.managed), google_cfg.enabled
 
 
 def _group_stats(provider: str) -> dict[str, Any]:

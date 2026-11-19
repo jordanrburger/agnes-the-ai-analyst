@@ -36,11 +36,12 @@ def okta_reads_mirrored_groups() -> bool:
     return okta_group_mode() and not source_settings("okta").base_url
 
 
-def people_permission_for(provider: str, name: str | None = None) -> Permission:
+def people_permission_for(provider: str, name: str | None = None, *, mirrored: bool | None = None) -> Permission:
     if provider == "google":
         service_account, client_id = google_identity()
         return people_permission(provider, name, service_account=service_account, client_id=client_id)
-    return people_permission(provider, name, group_mode=provider == "okta" and okta_reads_mirrored_groups())
+    reads_mirrored = okta_reads_mirrored_groups() if mirrored is None else mirrored
+    return people_permission(provider, name, group_mode=provider == "okta" and reads_mirrored)
 
 
 def group_permission_for(provider: str, code: str) -> Permission | None:
@@ -58,14 +59,17 @@ def group_permission_for(provider: str, code: str) -> Permission | None:
     return group_permission(provider, code, group_mode=provider == "okta" and okta_group_mode())
 
 
-def _audit(action: str, provider: str, permission: str) -> None:
+def _audit(action: str, provider: str, permission: str, replaces: str | None = None) -> None:
     from src.audit_helpers import log_safe
 
+    params = {"provider": provider, "permission": permission}
+    if replaces is not None:
+        params["replaces"] = replaces
     log_safe(
         user_id=None,
         action=action,
         resource=f"directory:sync:{provider}",
-        params={"provider": provider, "permission": permission},
+        params=params,
         result="success",
         client_kind="system",
     )
@@ -78,12 +82,13 @@ def note_missing_permission(provider: str, permission: str | None, *, proves_pre
         changed, previous = directory_repo().set_missing_permission(source_for(provider), permission)
         if not changed:
             return
-        if previous is not None and (permission is None or proves_previous):
+        proven = previous is not None and (permission is None or proves_previous)
+        if proven and previous is not None:
             logger.info("%s granted the permission directory sync needs again: %s", LABELS[provider], previous)
             _audit("directory.permission_granted", provider, previous)
         if permission is not None:
             logger.warning("%s refused the permission directory sync needs: %s", LABELS[provider], permission)
-            _audit("directory.permission_missing", provider, permission)
+            _audit("directory.permission_missing", provider, permission, None if proven else previous)
     except Exception:
         logger.debug("recording the %s permission failed", provider, exc_info=True)
 
@@ -96,12 +101,12 @@ def note_refusal(provider: str, error: ListingError) -> None:
         note_missing_permission(provider, None)
 
 
-def note_person_error(provider: str, code: str | None, detail: str | None = None) -> None:
+def note_person_error(provider: str, code: str | None, detail: str | None = None, *, warn: bool = True) -> None:
     try:
         from src.repositories import directory_repo
 
         changed = directory_repo().record_person_error(source_for(provider), code=code, detail=detail)
-        if changed and code is not None:
+        if changed and warn and code is not None:
             logger.warning("%s: reading one person failed: %s", LABELS[provider], code)
     except Exception:
         logger.debug("recording the %s person error failed", provider, exc_info=True)
@@ -109,8 +114,7 @@ def note_person_error(provider: str, code: str | None, detail: str | None = None
 
 def note_person_read_error(provider: str, error: ListingError) -> None:
     note_refusal(provider, error)
-    if not error.missing_scope:
-        note_person_error(provider, error.code, error.detail)
+    note_person_error(provider, error.code, error.detail, warn=not error.missing_scope)
 
 
 def note_person_read_ok(provider: str, *, proves_permission: bool = True) -> None:

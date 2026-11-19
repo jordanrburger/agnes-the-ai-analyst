@@ -53,7 +53,7 @@ PEOPLE_PERMISSION_CODES: dict[str, dict[str, str]] = {
 }
 GRANT_PROVEN_CODES: dict[str, frozenset[str]] = {
     "entra": frozenset(),
-    "okta": frozenset({"role_missing", "unauthorized", "group_forbidden", "group_listing_forbidden"}),
+    "okta": frozenset({"role_missing", "group_forbidden", "group_listing_forbidden"}),
     "google": frozenset({"forbidden", "unauthorized"}),
 }
 TRANSIENT_CODES = frozenset({"network", "rate_limited", "server_error", "page_token_expired"})
@@ -137,7 +137,7 @@ def group_permission(
         )
     if provider == "okta" and code == "scope_not_granted":
         scope = "okta.groups.read" if group_mode else PEOPLE_PERMISSIONS["okta"].name
-        return Permission(scope, f"Applications → the Agnes app → Okta API Scopes → Grant {scope}", stale)
+        return Permission(scope, PEOPLE_PERMISSIONS["okta"].where_to_grant, stale)
     if provider == "okta" and code == "role_missing" and not group_mode:
         return Permission(OKTA_ROLE, OKTA_ROLE_WHERE, stale)
     if provider == "google" and code == "delegation_denied":

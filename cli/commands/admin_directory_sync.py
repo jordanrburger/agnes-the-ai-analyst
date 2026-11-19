@@ -27,15 +27,17 @@ def needed_permissions(provider: dict) -> list[str]:
 
 def _part_lines(provider: dict) -> list[str]:
     parts = (provider["groups"], provider["people"])
+    grants = [(p["missing_permission"], p["where_to_grant"]) for p in parts if p["missing_permission"]]
     lines: list[str] = []
-    for part in parts:
-        line = f"  Grant {part['missing_permission']}: {part['where_to_grant']}"
-        if part["missing_permission"] and line not in lines:
-            lines.append(line)
+    for name, where in dict.fromkeys(grants):
+        both = " (groups and people)" if grants.count((name, where)) > 1 else ""
+        lines.append(f"  Grant {name}{both}: {where}")
     said = [part["provider_message"] for part in parts]
     words = f"  In {provider['label']}'s words"
     if said[0] and said[1] and said[0] != said[1]:
         lines += [f"{words} (groups): {said[0]}", f"{words} (people): {said[1]}"]
+    elif said[0] and said[1]:
+        lines.append(f"{words} (groups and people): {said[0]}")
     elif said[0] or said[1]:
         lines.append(f"{words}: {said[0] or said[1]}")
     return lines

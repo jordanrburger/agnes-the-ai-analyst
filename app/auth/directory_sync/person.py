@@ -21,6 +21,7 @@ _lock = threading.Lock()
 _executor: ThreadPoolExecutor | None = None
 _pending: set[Future] = set()
 _dropping = False
+_closed = False
 
 
 def known(result: Groups) -> ListedUser | None:
@@ -38,6 +39,8 @@ def hand_over(
 ) -> bool:
     global _executor, _dropping
     with _lock:
+        if _closed:
+            return False
         if len(_pending) >= MAX_PENDING:
             if not _dropping:
                 _dropping = True
@@ -62,8 +65,9 @@ def flush(timeout: float = 10.0) -> bool:
 
 
 def shutdown() -> None:
-    global _executor
+    global _executor, _closed
     with _lock:
+        _closed = True
         executor, _executor = _executor, None
         _pending.clear()
     if executor is not None:
@@ -117,10 +121,11 @@ def _write(
 
 
 def _reset_for_tests() -> None:
-    global _executor, _dropping
+    global _executor, _dropping, _closed
     with _lock:
         executor, _executor = _executor, None
         _pending.clear()
         _dropping = False
+        _closed = False
     if executor is not None:
         executor.shutdown(wait=True, cancel_futures=True)

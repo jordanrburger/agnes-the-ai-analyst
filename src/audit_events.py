@@ -5344,12 +5344,14 @@ CATALOG: dict[str, AuditEvent] = {
     "directory.permission_missing": AuditEvent(
         "directory.permission_missing",
         "system",
-        "An identity provider refused the permission directory sync reads people with; recorded once until a good read.",
+        "An identity provider refused the permission directory sync reads people with; recorded once until a good "
+        "read. `replaces` names an earlier missing permission it took the place of without proof that one was granted.",
     ),
     "directory.permission_granted": AuditEvent(
         "directory.permission_granted",
         "system",
-        "A read of people from an identity provider succeeded again after a missing permission.",
+        "A read of people from an identity provider succeeded again after a missing permission, or a later "
+        "refusal proved the permission granted.",
     ),
     "directory.link": AuditEvent(
         "directory.link",

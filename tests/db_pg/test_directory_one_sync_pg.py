@@ -535,13 +535,18 @@ def test_entra_groups_apply_when_the_wider_read_is_refused(one_sync):
     from app.auth.directory_sync import person
     from src.repositories import directory_repo
 
+    from app.auth.directory_sync import permission
+
+    permission.note_person_error("entra", "network", "connect timeout")
     one_sync.graph.refuse_expand = True
     assert _refresh(alice, "microsoft_sync") == "applied"
     assert _groups(alice["id"], "microsoft_sync")
     assert person.flush()
     header = directory_repo().sync_header("sync:entra")
-    assert (header["person_error"], header["missing_scope"]) == (None, "User.Read.All")
+    assert (header["person_error"], header["missing_scope"]) == ("permission_missing", "User.Read.All")
     assert _audit_actions(one_sync.engine) == {"directory.permission_missing": 1}
+    people = _sync_row(one_sync, "entra")["people"]
+    assert people["state"] == "missing_permission" and people["provider_message"] != "connect timeout"
 
 
 def test_a_malformed_wide_entra_record_still_applies_the_groups(one_sync, monkeypatch):
@@ -771,7 +776,7 @@ def test_okta_group_mode_names_the_admin_role_once_okta_users_read_is_granted(on
     sweep.sweep_provider("okta")
     assert directory_repo().sync_header("sync:okta")["missing_scope"] == "okta.users.read"
     one_sync.okta.granted_scopes = {"okta.users.read", "okta.groups.read"}
-    one_sync.okta.has_admin_role = False
+    one_sync.okta.forbid_user_listing = True
     tally = sweep.sweep_provider("okta")
     assert (tally["read"], tally["full"], tally["failed"]) == (2, False, 0)
     people = _sync_row(one_sync, "okta")["people"]
@@ -887,3 +892,70 @@ def test_entra_people_say_group_sync_stops_too_only_when_the_group_refresh_was_r
     people = _sync_row(one_sync, "entra")["people"]
     assert "group memberships from Entra stop refreshing too" in people["summary"]
     assert people["without_it"].endswith("group memberships from Entra are not refreshed either")
+
+
+def test_okta_group_mode_with_no_admin_role_says_nobody_is_read(one_sync):
+    from app.auth.directory_sync import sweep
+
+    _settings(one_sync.tmp_path, okta_mode="group")
+    one_sync.okta.has_admin_role = False
+    tally = sweep.sweep_provider("okta")
+    assert (tally["read"], tally["failed"], tally["missing_scope"]) == (0, 1, OKTA_ROLE)
+    people = _sync_row(one_sync, "okta")["people"]
+    assert (people["state"], people["missing_permission"]) == ("missing_permission", OKTA_ROLE)
+    assert "nobody is read from Okta" in people["summary"] and "keep working" not in people["summary"].replace(
+        "Imports keep working", ""
+    )
+    assert "mirrored" not in people["without_it"]
+
+
+def test_an_okta_token_refusal_never_counts_as_the_scope_granted(one_sync):
+    from app.auth.directory_sync import permission, sweep
+    from src.directory.sync import ListingError
+    from src.repositories import directory_repo
+
+    permission.note_missing_permission("okta", "okta.users.read")
+    sweep._record_error("okta", ListingError("unauthorized", None, "access_denied"))
+    assert directory_repo().sync_header("sync:okta")["missing_scope"] == "okta.users.read"
+    assert _audit_actions(one_sync.engine) == {"directory.permission_missing": 1}
+
+
+def test_a_rate_limited_google_group_refresh_is_not_a_missing_permission(one_sync, monkeypatch):
+    from googleapiclient.errors import HttpError
+
+    from app.auth import group_sync
+
+    body = {"error": {"code": 403, "message": "Rate Limit Exceeded", "errors": [{"reason": "rateLimitExceeded"}]}}
+
+    def limited(service, email):
+        raise HttpError(SimpleNamespace(status=403, reason="Forbidden"), json.dumps(body).encode())
+
+    monkeypatch.setattr(group_sync, "list_directory_groups", limited)
+    _refresh(alice, "google_sync")
+    groups = _sync_row(one_sync, "google")["groups"]
+    assert (groups["state"], groups["missing_permission"]) == ("error", None)
+
+
+def test_a_permission_replaced_without_proof_names_what_it_replaced(one_sync):
+    from app.auth.directory_sync import permission
+    from src.directory.sync import ListingError
+
+    permission.note_missing_permission("google", MISSING_SCOPE["google"])
+    permission.note_refusal("google", ListingError("signing_not_granted", SIGNING_PERMISSION))
+    assert _audit_actions(one_sync.engine) == {"directory.permission_missing": 2}
+    with one_sync.engine.connect() as conn:
+        params = conn.execute(
+            sa.text(
+                "SELECT params FROM audit_log WHERE action = 'directory.permission_missing' "
+                "AND CAST(params AS text) LIKE '%replaces%'"
+            )
+        ).scalar_one()
+    replaced = params if isinstance(params, dict) else json.loads(params)
+    assert (replaced["permission"], replaced["replaces"]) == (SIGNING_PERMISSION, MISSING_SCOPE["google"])
+
+
+def test_no_profile_is_queued_after_shutdown(one_sync):
+    from app.auth.directory_sync import person
+
+    person.shutdown()
+    assert person.hand_over("okta", lambda: None) is False
