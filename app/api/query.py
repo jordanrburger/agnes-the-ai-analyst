@@ -10,7 +10,7 @@ import math
 import os
 import re
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any, Literal, NoReturn
 
 import duckdb
@@ -70,6 +70,7 @@ from src.db import attach_remote_catalogs, discard_local_views_snapshot, get_ana
 from src.duckdb_sql_lexer import DuckdbLexed, duckdb_lex
 from src.googlesql_lexer import googlesql_hidden_spans
 from src.orchestrator_security import escape_sql_string_literal
+from src import query_inputs
 from src.query_deadline import QueryCancellation, arm_query_deadline, cancelled_by, interrupted_reason
 from src.query_error_hints import (
     column_not_found_hint,
@@ -742,7 +743,9 @@ def _googlesql_cte_names(sql: str) -> set[str]:
     return {m.group(2).lower() for m in _GOOGLESQL_CTE.finditer(masked)}
 
 
-def _enforce_non_admin_sql_rbac(analytics, sql_lower: str, allowed, references, user=None) -> None:
+def _enforce_non_admin_sql_rbac(
+    analytics, sql_lower: str, allowed, references, user=None, *, input_names: frozenset[str] = frozenset()
+) -> None:
     """Non-admin SQL RBAC deny checks shared by ``/api/query`` (``execute_query``)
     and the snapshot ``run_remote_select_to_arrow`` path — previously duplicated
     verbatim in both.
@@ -791,7 +794,11 @@ def _enforce_non_admin_sql_rbac(analytics, sql_lower: str, allowed, references, 
     allowed_view_names = {
         view_name_for_registry_row(r) for r in registry_rows if r.get("name") and r.get("id") in allowed_ids
     }
-    denied_views = (all_views | _ungranted_passthrough_view_names(registry_rows, allowed_ids)) - allowed_view_names
+    denied_views = {
+        view
+        for view in (all_views | _ungranted_passthrough_view_names(registry_rows, allowed_ids)) - allowed_view_names
+        if view.lower() not in input_names
+    }
 
     def view_names() -> None:
         for table in denied_views:
@@ -2530,6 +2537,7 @@ def run_catalog_query(
     conn: duckdb.DuckDBPyConnection | None = None,
     shared_identity: bool = False,
     dry_run: bool = False,
+    inputs: Mapping[str, query_inputs.InputRelation] | None = None,
 ) -> QueryResult:
     """Run ONE catalog statement under ``user``'s authority.
 
@@ -2554,8 +2562,12 @@ def run_catalog_query(
 
     if isinstance(user, ChannelPrincipal) and find_internal_refs(sql):
         raise HTTPException(status_code=403, detail="channel_internal_tables_not_available")
+    if inputs and find_internal_refs(sql):
+        raise _inputs_not_local()
     _t0 = time.monotonic()
     allowed = _allowed_tables_for_gates(user, conn)
+    input_names = query_inputs.names(inputs)
+    loaded: list[str] = []
     try:
         analytics = get_analytics_db_readonly(attach_remote=False)
     except Exception:
@@ -2577,8 +2589,18 @@ def run_catalog_query(
             _refuse_internal_tables_with_source_paths(sql)
             if not bq_routing.databricks:
                 _refuse_unregistered_bq_path_text(sql)
+            if inputs and (bq_routing.databricks or bq_routing.pushes_down):
+                raise _inputs_not_local()
+            if inputs:
+                loaded = query_inputs.register(analytics, inputs)
             local_gate = _run_sql_gate(
-                sql, analytics=analytics, user=user, sys_conn=conn, allowed=allowed, routing=bq_routing
+                sql,
+                analytics=analytics,
+                user=user,
+                sys_conn=conn,
+                allowed=allowed,
+                routing=bq_routing,
+                input_names=input_names,
             )
         except HTTPException as exc:
             _audit_query_http_error(user, sql, exc, _t0, action=_audit_action(dry_run, "query.local"), delegated=False)
@@ -2594,10 +2616,10 @@ def run_catalog_query(
             dry_run=dry_run,
         )
     except BaseException:
-        analytics.close()
+        _release_analytics(analytics, loaded)
         raise
     if internal_result is not None:
-        analytics.close()
+        _release_analytics(analytics, loaded)
         return internal_result
 
     _deadline = _arm_query_deadline(analytics, timeout_s)
@@ -2626,7 +2648,7 @@ def run_catalog_query(
         # internal-extract-table denylist (M1). Shared with the snapshot path
         # via _enforce_non_admin_sql_rbac; no-op for admins (allowed is None).
         references = local_gate.reference_test(sql_lower)
-        _enforce_non_admin_sql_rbac(analytics, sql_lower, allowed, references, user)
+        _enforce_non_admin_sql_rbac(analytics, sql_lower, allowed, references, user, input_names=input_names)
         _refuse_materialized_bigquery_reference(sql_lower, user, references)
 
         # Table access policies (§5/§6): substitute every policied table
@@ -2676,6 +2698,8 @@ def run_catalog_query(
         # to a Databricks warehouse. Referencing both engines at once is
         # refused inside the planner — there is no join layer between them.
         _dbx_plan = _databricks_remote_plan(request.sql, sql_lower, conn, user, allowed)
+        if inputs and _dbx_plan is not None:
+            raise _inputs_not_local()
         if (_dbx_plan is None) == bq_routing.databricks:
             local_gate.enforce()
         if _dbx_plan is not None and policied_table_ids:
@@ -2769,6 +2793,8 @@ def run_catalog_query(
             )
             if _passthrough is None:
                 _assert_service_catalog_names(user, request.sql, conn)
+            elif inputs:
+                raise _inputs_not_local()
         guard = (
             _bq_quota_and_cap_guard(
                 user_id=user_id,
@@ -3167,6 +3193,24 @@ def run_catalog_query(
     finally:
         if _deadline is not None:
             _deadline.cancel()
+        _release_analytics(analytics, loaded)
+
+
+def _inputs_not_local() -> HTTPException:
+    return HTTPException(
+        status_code=422,
+        detail={
+            "error": query_inputs.INPUTS_NOT_LOCAL,
+            "message": "inputs can only be read by a statement that runs on the local engine, "
+            "not by one that runs on a remote engine or reads internal tables",
+        },
+    )
+
+
+def _release_analytics(analytics, loaded: list[str]) -> None:
+    try:
+        query_inputs.unregister(analytics, loaded)
+    finally:
         analytics.close()
 
 
@@ -4388,7 +4432,7 @@ def _plan_bq_routing(sql: str, conn) -> _BqRouting:
         return _BqRouting((sql, False, None, None), exc, databricks=databricks)
 
 
-def _sql_gate_verdict(sql: str, *, analytics, user, sys_conn, allowed, view=None):
+def _sql_gate_verdict(sql: str, *, analytics, user, sys_conn, allowed, view=None, input_names=frozenset()):
     from connectors.internal.access import internal_table_ids
     from src.db import CatalogSnapshotUnavailable
     from src.sql_gate import (
@@ -4403,7 +4447,9 @@ def _sql_gate_verdict(sql: str, *, analytics, user, sys_conn, allowed, view=None
     if view is None:
         extra = [view_name_for_registry_row(r) for r in registry_rows if r.get("name") or r.get("id")]
         try:
-            view = CatalogView.from_connection(analytics, extra_default_names=[*extra, *internal_table_ids()])
+            view = CatalogView.from_connection(
+                analytics, extra_default_names=[*extra, *internal_table_ids()], input_names=input_names
+            )
         except CatalogSnapshotUnavailable:
             return refusal_to_http(catalog_unavailable_refusal())
     result = check_sql(sql, view=view, principal=principal)
@@ -4438,9 +4484,13 @@ def _internal_only_sql_gate(sql: str, *, user, sys_conn, allowed) -> _LocalGate:
     return gate
 
 
-def _run_sql_gate(sql: str, *, analytics, user, sys_conn, allowed, routing: _BqRouting) -> _LocalGate:
+def _run_sql_gate(
+    sql: str, *, analytics, user, sys_conn, allowed, routing: _BqRouting, input_names: frozenset[str] = frozenset()
+) -> _LocalGate:
     gate = _LocalGate(
-        _sql_gate_verdict(sql, analytics=analytics, user=user, sys_conn=sys_conn, allowed=allowed),
+        _sql_gate_verdict(
+            sql, analytics=analytics, user=user, sys_conn=sys_conn, allowed=allowed, input_names=input_names
+        ),
         skipped=routing.skips_local_gate,
     )
     if not routing.skips_local_gate:

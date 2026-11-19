@@ -1554,7 +1554,10 @@ read-only report with a period control is an artifact; an app is for readers
 who need to type free-form input or change data.
 
 A query can also name a certified query by its slug, with fixed parameters.
-It needs a current certification to publish, and its number is marked
+It needs a current certification to publish. A certified query that reads
+inputs from MCP tools cannot be used in an artifact yet: publishing it answers
+`certified_query_inputs_not_supported`, so use a certified query without
+inputs. Its number is marked
 *verified* only while that certification stands and its daily check passes.
 It does not matter which account runs it: a reader's own result need not equal
 the certified reference answer.

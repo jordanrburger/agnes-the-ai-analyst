@@ -551,7 +551,7 @@ def _bounded_statement(conn: Any, timeout_ms: int | None) -> None:
         conn.execute(sa.text("SELECT set_config('statement_timeout', :v, true)"), {"v": f"{max(1, timeout_ms)}ms"})
 
 
-def reserve_fetch_call(artifact_id: str, cap: int, *, repo: Any = None, timeout_ms: int | None = None) -> bool:
+def reserve_fetch_call(budget_key: str, cap: int, *, repo: Any = None, timeout_ms: int | None = None) -> bool:
     if cap <= 0:
         return True
     if repo is None:
@@ -561,7 +561,7 @@ def reserve_fetch_call(artifact_id: str, cap: int, *, repo: Any = None, timeout_
     try:
         with repo.engine.begin() as conn:
             _bounded_statement(conn, timeout_ms)
-            if repo.bump_counter(conn, BUDGET_SCOPE, artifact_id, _budget_day()) > cap:
+            if repo.bump_counter(conn, BUDGET_SCOPE, budget_key, _budget_day()) > cap:
                 raise _BudgetSpent
     except _BudgetSpent:
         return False
@@ -653,11 +653,13 @@ def _remaining_ms(state: _RunState) -> int:
     return max(1, int((state.deadline - state.clock()) * 1000))
 
 
-async def reserve_before_dispatch(state: _RunState, budget: BudgetFn, artifact_id: str) -> PassthroughOutcome | None:
+async def reserve_before_dispatch(
+    state: _RunState, budget: BudgetFn, budget_key: str, subject: str
+) -> PassthroughOutcome | None:
     cap = state.limits.max_calls_per_day
-    if not await _sync(state, budget, artifact_id, cap):
+    if not await _sync(state, budget, budget_key, cap):
         return PassthroughOutcome(
-            BUDGET_EXHAUSTED, "budget_exhausted", f"this artifact reached its daily limit of {cap} tool calls"
+            BUDGET_EXHAUSTED, "budget_exhausted", f"{subject} reached its daily limit of {cap} tool calls"
         )
     if state.expired():
         return PassthroughOutcome(DEADLINE, "deadline", "the run reached its time limit")
@@ -720,7 +722,7 @@ async def _page(
     state: _RunState,
     tally: _Tally,
     *,
-    artifact_id: str,
+    attribution: Any,
     call: CallFn,
     budget: BudgetFn,
     admit: AdmitFn,
@@ -730,7 +732,7 @@ async def _page(
     _check_deadline(state)
 
     def reserve() -> Awaitable[PassthroughOutcome | None]:
-        return reserve_before_dispatch(state, budget, artifact_id)
+        return reserve_before_dispatch(state, budget, _budget_key(attribution), _subject(attribution))
 
     slots = state.page_slots or asyncio.Semaphore(1)
     async with slots:
@@ -868,7 +870,7 @@ async def _fetch_one(
                 ctx=ctx,
                 state=state,
                 tally=tally,
-                artifact_id=_artifact_id(attribution),
+                attribution=attribution,
                 call=call,
                 budget=budget,
                 admit=admit,
@@ -1029,8 +1031,12 @@ def _declared_columns(fetch: dict[str, Any]) -> tuple[tuple[str, str], ...]:
     return key + tuple((str(c.get("name")), str(c.get("type"))) for c in raw if isinstance(c, dict))
 
 
-def _artifact_id(attribution: Any) -> str:
-    return str(getattr(attribution, "artifact_id", None) or "")
+def _budget_key(attribution: Any) -> str:
+    return str(getattr(attribution, "budget_key", None) or "")
+
+
+def _subject(attribution: Any) -> str:
+    return str(getattr(attribution, "subject", None) or "this run")
 
 
 def _run_sessions() -> Any:
@@ -1095,8 +1101,8 @@ async def run_fetches(
     semaphore = asyncio.Semaphore(bounds.concurrency)
     if budget is None:
 
-        def budget(artifact_id: str, cap: int) -> bool:
-            return reserve_fetch_call(artifact_id, cap, timeout_ms=_remaining_ms(state))
+        def budget(budget_key: str, cap: int) -> bool:
+            return reserve_fetch_call(budget_key, cap, timeout_ms=_remaining_ms(state))
 
     with without_request_memo():
         tasks = _spawn(

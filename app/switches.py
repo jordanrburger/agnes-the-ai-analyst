@@ -3395,9 +3395,12 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "A certified query may declare `inputs`: calls to read-only passthrough tools of MCP sources with "
             "per-person sign-in, each written like an Artifact fetch, whose rows the query's SQL reads by the "
-            "input's name. Inputs are stored, validated as the editing person and part of the definition hash; "
-            "they are not run yet, so certifying a query with inputs answers `422 inputs_not_executable`. "
-            "Off: creating or editing a query with inputs, and certifying one, answers `422 feature_disabled`. "
+            "input's name. Inputs are stored, validated as the editing person and part of the definition hash. "
+            "Certifying calls each input as the query owner and the daily check as the reference owner, with "
+            "that person's own sign-in; a failed, throttled, capped or incomplete input fails the run with an "
+            "`input_*` code. A query with inputs is in the daily sweep even when no artifact uses it. "
+            "Off: creating or editing a query with inputs, and certifying one, answers `422 feature_disabled`, "
+            "and its daily check records `error` with reason `feature_disabled`. "
             "Needs `metric_governance` on."
         ),
     ),

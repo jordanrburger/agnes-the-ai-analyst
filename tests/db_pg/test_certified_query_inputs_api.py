@@ -143,6 +143,86 @@ def _create(client, token, *, slug="cac", sql=JOIN_SQL, parameters=None, inputs=
     )
 
 
+LIST_ANSWER = {"series": {"total": [{"month": "2026-01", "movements": {"net_new": {"accounts": 3}}}]}}
+KEYED_SQL = (
+    "SELECT s.month, s.amount, c.new_accounts FROM subs s JOIN crm_mrr c ON c.month = s.month "
+    "WHERE s.amount > $n ORDER BY s.month"
+)
+KEYED_ANSWER = {
+    "series": {
+        "total": {
+            "2026-01": {"movements": {"Net New": {"accounts": 3}}},
+            "2026-02": {"movements": {"Net New": {"accounts": 5}}},
+        }
+    }
+}
+KEYED_ROWS = [["2026-01", 100, 3], ["2026-02", 200, 5]]
+REFERENCE = {"n": 0, "date_from": "2026-01-01"}
+
+
+def _keyed_input(**overrides) -> dict:
+    return _input(
+        key_column="month",
+        columns=[{"name": "new_accounts", "path": "movements.Net New.accounts", "type": "BIGINT"}],
+        **overrides,
+    )
+
+
+@pytest.fixture
+def analytics_subs(env, tmp_path, monkeypatch):
+    import src.analytics_backend as analytics_backend
+    from src.duckdb_conn import _open_duckdb
+
+    monkeypatch.delenv("AGNES_ANALYTICS_BACKEND", raising=False)
+    analytics_backend.reset_analytics_backend_cache()
+    conn = _open_duckdb(str(tmp_path / "analytics" / "server.duckdb"))
+    try:
+        conn.execute(
+            "CREATE OR REPLACE TABLE subs AS SELECT * FROM (VALUES ('2026-01', 100), ('2026-02', 200), "
+            "('2026-03', 300)) t(month, amount)"
+        )
+    finally:
+        conn.close()
+    yield
+    analytics_backend.reset_analytics_backend_cache()
+
+
+def _result(answer, *, is_error: bool = False):
+    from connectors.mcp.client import ToolCallResult
+
+    return ToolCallResult(text=json.dumps(answer), data=None if is_error else answer, is_error=is_error)
+
+
+def _upstream(answer=None, *, call=None, is_error: bool = False):
+    from unittest.mock import AsyncMock, patch
+
+    upstream = call if call is not None else AsyncMock(return_value=_result(answer, is_error=is_error))
+    return patch("app.services.passthrough_call.call_tool_async", new=upstream)
+
+
+def _owned(client, token, *, owner="admin@test.com", **create) -> dict:
+    query = _create(client, token, **create).json()
+    assigned = client.put(f"/api/admin/certified-query-owners/{query['id']}", json={"owner": owner}, headers=_h(token))
+    assert assigned.status_code == 200, assigned.text
+    return query
+
+
+def _certify(client, token, query, *, rows, columns=("month", "amount", "new_accounts")):
+    body = {
+        "reference_params": REFERENCE,
+        "expected_result": {"columns": list(columns), "rows": rows},
+        "expected_definition_hash": query["definition_hash"],
+    }
+    return client.put(f"/api/certified-queries/{query['id']}/certification", json=body, headers=_h(token))
+
+
+def _audit_params(action: str) -> list[dict]:
+    from src.repositories import audit_repo
+
+    rows, _ = audit_repo().query(action=action, limit=20)
+    return [r["params"] if isinstance(r["params"], dict) else json.loads(r["params"]) for r in rows]
+
+
 def _mcp_get(monkeypatch, client, token: str, ref: str) -> dict:
     import httpx
 
@@ -313,22 +393,24 @@ def test_more_inputs_than_the_instance_allows_are_refused(env, monkeypatch):
     assert response.json()["detail"]["code"] == "inputs_too_many"
 
 
-def test_the_switch_gates_inputs_and_certification_of_queries_with_inputs(env, monkeypatch):
+def test_the_switch_gates_inputs_certification_and_the_check(env, analytics_subs, monkeypatch):
     client, admin_token, _ = env
-    query = _create(client, admin_token).json()
-    certify = {
-        "reference_params": {"n": 0, "date_from": "2026-01-01"},
-        "expected_result": {"columns": ["amount", "new_accounts"], "rows": []},
-        "expected_definition_hash": query["definition_hash"],
-    }
-    on = client.put(f"/api/certified-queries/{query['id']}/certification", json=certify, headers=_h(admin_token))
-    assert on.status_code == 422
-    assert on.json()["detail"]["code"] == "inputs_not_executable"
+    query = _owned(client, admin_token)
+    with _upstream(LIST_ANSWER):
+        on = _certify(client, admin_token, query, rows=[[100, 3]], columns=("amount", "new_accounts"))
+    assert on.status_code == 200, on.text
 
     _set_instance(monkeypatch, "features", "certified_query_mcp_inputs", False)
-    off = client.put(f"/api/certified-queries/{query['id']}/certification", json=certify, headers=_h(admin_token))
+    off = _certify(client, admin_token, query, rows=[[100, 3]], columns=("amount", "new_accounts"))
     assert off.status_code == 422
     assert off.json()["detail"]["code"] == "feature_disabled"
+    from src.repositories import certified_queries_repo
+    from src.semantic import certified_query_checks as checks
+
+    repo = certified_queries_repo()
+    cert_id = repo.newest_active_certifications([query["id"]])[query["id"]]["id"]
+    assert checks.run_check(cert_id)["status"] == "error"
+    assert repo.get_check(cert_id)["detail"]["reason"] == "feature_disabled"
     created = _create(client, admin_token, slug="later")
     assert created.status_code == 422
     assert created.json()["detail"]["code"] == "feature_disabled"
@@ -359,3 +441,230 @@ def test_a_remote_databricks_table_named_like_an_input_does_not_hide_the_query(e
     listed = client.get("/api/certified-queries", headers=_h(analyst_token)).json()["data"]
     assert [q["slug"] for q in listed] == ["cac"]
     assert client.get("/api/certified-queries/cac", headers=_h(analyst_token)).status_code == 200
+
+
+def test_certify_and_the_check_fetch_a_keyed_input_as_the_owner_and_join_it(env, analytics_subs):
+    client, admin_token, _ = env
+    query = _owned(client, admin_token, sql=KEYED_SQL, inputs=[_keyed_input()])
+    with _upstream(KEYED_ANSWER) as upstream:
+        certified = _certify(client, admin_token, query, rows=KEYED_ROWS)
+    assert certified.status_code == 200, certified.text
+    assert certified.json()["certification"]["state"] == "certified"
+    call = upstream.await_args.kwargs
+    assert (call["caller_user_id"], call["reader_credential_only"]) == ("admin1", True)
+    assert call["arguments"] == {"view": "series", "date_from": "2026-01-01"}
+
+    via = f"certified_query:{query['id']}"
+    assert {(p.get("via"), p.get("run_kind")) for p in _audit_params("mcp.passthrough_call")} == {(via, "certify")}
+    from src.artifacts.mcp_fetch import BUDGET_SCOPE, _budget_day
+    from src.repositories import artifacts_repo, certified_queries_repo
+    from src.semantic import certified_query_checks as checks
+
+    assert artifacts_repo().read_counter(BUDGET_SCOPE, via, _budget_day()) == 1
+    cert_id = certified_queries_repo().newest_active_certifications([query["id"]])[query["id"]]["id"]
+    assert cert_id in checks.checkable_certification_ids()
+    detail = client.get(f"/api/certified-queries/{query['id']}", headers=_h(admin_token)).json()
+    assert detail["check"]["next_sweep_at"] is not None
+
+    with _upstream(KEYED_ANSWER):
+        assert checks.run_check(cert_id)["status"] == "ok"
+    assert certified_queries_repo().get_check(cert_id)["detail"] == {"inputs": {"crm_mrr": {"rows": 2, "pages": 1}}}
+    assert (via, "check") in {(p.get("via"), p.get("run_kind")) for p in _audit_params("mcp.passthrough_call")}
+    assert artifacts_repo().read_counter(BUDGET_SCOPE, via, _budget_day()) == 2
+
+
+def test_a_check_after_the_owners_sign_in_is_gone_records_input_needs_connection(env, analytics_subs, monkeypatch):
+    client, admin_token, _ = env
+    query = _owned(client, admin_token, sql=KEYED_SQL, inputs=[_keyed_input()])
+    with _upstream(KEYED_ANSWER):
+        assert _certify(client, admin_token, query, rows=KEYED_ROWS).status_code == 200
+    sent = []
+    monkeypatch.setattr(
+        "app.notifications.publish_notification", lambda user, payload, **kw: sent.append((user, payload))
+    )
+    from src.repositories import certified_queries_repo, per_user_secrets_repo
+    from src.semantic import certified_query_checks as checks
+
+    per_user_secrets_repo().delete("src_crm", "admin1")
+    cert_id = certified_queries_repo().newest_active_certifications([query["id"]])[query["id"]]["id"]
+    with _upstream(KEYED_ANSWER) as upstream:
+        assert checks.run_check(cert_id)["status"] == "error"
+    upstream.assert_not_called()
+    detail = certified_queries_repo().get_check(cert_id)["detail"]
+    assert (detail["reason"], detail["input"], detail["fetch_kind"]) == (
+        "input_needs_connection",
+        "crm_mrr",
+        "needs_connection",
+    )
+    assert [user for user, _ in sent] == ["admin1"]
+
+
+async def _never_answers(*_args, **_kwargs):
+    import asyncio
+
+    await asyncio.Event().wait()
+
+
+def _mutating(monkeypatch):
+    _tool(mutating=True)
+
+
+def _disabled(monkeypatch):
+    _tool(enabled=False)
+
+
+def _limits(**limits):
+    def apply(monkeypatch):
+        _set_instance(monkeypatch, "artifacts", "limits", limits)
+
+    return apply
+
+
+def _rate_limited(monkeypatch):
+    _tool(rate_limit_pm=1)
+
+
+def _tool(**fields) -> None:
+    from src.repositories import tool_registry_repo
+    from src.repositories.tool_registry import PASSTHROUGH
+
+    tool_registry_repo().upsert(
+        tool_id="src_crm.get_mrr",
+        source_id="src_crm",
+        original_name="get_mrr",
+        exposed_name="src_crm_get_mrr",
+        mode=PASSTHROUGH,
+        input_schema=SCHEMA,
+        **fields,
+    )
+
+
+FAILURES = [
+    pytest.param({}, None, KEYED_ANSWER, False, "input_needs_connection", "needs_connection", id="needs_connection"),
+    pytest.param({}, _mutating, KEYED_ANSWER, False, "input_forbidden", "forbidden", id="forbidden"),
+    pytest.param({}, _disabled, KEYED_ANSWER, False, "input_unavailable", "unavailable", id="unavailable"),
+    pytest.param({}, _rate_limited, KEYED_ANSWER, True, "input_throttled", "throttled", id="throttled"),
+    pytest.param(
+        {},
+        _limits(max_fetch_calls_per_day=1),
+        KEYED_ANSWER,
+        True,
+        "input_budget_exhausted",
+        "budget_exhausted",
+        id="budget_exhausted",
+    ),
+    pytest.param({}, _limits(query_timeout_s=1), None, False, "input_deadline", "deadline", id="deadline"),
+    pytest.param({}, _limits(max_fetch_rows=1), KEYED_ANSWER, False, "input_too_large", "too_large", id="too_large"),
+    pytest.param(
+        {"incomplete_path": "series.partial"},
+        None,
+        {"series": {**KEYED_ANSWER["series"], "partial": True}},
+        False,
+        "input_truncated",
+        "ok",
+        id="truncated",
+    ),
+    pytest.param(
+        {},
+        None,
+        {"series": {"total": {"2026-01": {"movements": {"Net New": {"accounts": "three"}}}}}},
+        False,
+        "input_type_mismatch",
+        "invalid",
+        id="type_mismatch",
+    ),
+    pytest.param({}, None, "error", False, "input_failed", "upstream_error", id="failed"),
+]
+
+
+@pytest.mark.parametrize(("spec", "setup", "answer", "certify_first", "code", "kind"), FAILURES)
+def test_each_failed_or_partial_input_refuses_certification_with_its_code(
+    env, analytics_subs, monkeypatch, spec, setup, answer, certify_first, code, kind
+):
+    client, admin_token, _ = env
+    owner = "analyst@test.com" if code == "input_needs_connection" else "admin@test.com"
+    query = _owned(client, admin_token, owner=owner, sql=KEYED_SQL, inputs=[_keyed_input(**spec)])
+    if setup is not None:
+        setup(monkeypatch)
+    if certify_first:
+        with _upstream(KEYED_ANSWER):
+            assert _certify(client, admin_token, query, rows=KEYED_ROWS).status_code == 200
+    upstream = _upstream(call=_never_answers) if answer is None else _upstream(answer, is_error=answer == "error")
+    with upstream:
+        refused = _certify(client, admin_token, query, rows=KEYED_ROWS)
+    assert refused.status_code == 422, refused.text
+    detail = refused.json()["detail"]
+    assert (detail["code"], detail["input"], detail["fetch_kind"]) == (code, "crm_mrr", kind)
+    if code == "input_needs_connection":
+        assert detail["connect_url"].endswith("/settings/connections?source=src_crm")
+    if not certify_first:
+        from src.repositories import certified_queries_repo
+
+        assert certified_queries_repo().newest_active_certifications([query["id"]]) == {}
+
+
+def test_a_check_never_calls_a_tool_for_a_definition_changed_by_a_new_owner(env, analytics_subs, monkeypatch):
+    client, admin_token, analyst_token = env
+    query = _owned(client, admin_token, sql=KEYED_SQL, inputs=[_keyed_input()])
+    with _upstream(KEYED_ANSWER):
+        assert _certify(client, admin_token, query, rows=KEYED_ROWS).status_code == 200
+    from src.repositories import certified_queries_repo, per_user_secrets_repo
+    from src.semantic import certified_query_checks as checks
+
+    cert_id = certified_queries_repo().newest_active_certifications([query["id"]])[query["id"]]["id"]
+    reassigned = client.put(
+        f"/api/admin/certified-query-owners/{query['id']}", json={"owner": "analyst@test.com"}, headers=_h(admin_token)
+    )
+    assert reassigned.status_code == 200, reassigned.text
+    per_user_secrets_repo().upsert("src_crm", "analyst1", "analyst-token")
+    from tests.conftest import grant_table_via_package
+
+    grant_table_via_package(None, "subs_tbl", "analyst1")
+    edited = client.patch(
+        f"/api/certified-queries/{query['id']}",
+        json={
+            "inputs": [
+                _keyed_input(),
+                _keyed_input(name="crm_other", arguments={"view": "series", "date_from": "2020-01-01"}),
+            ]
+        },
+        headers=_h(analyst_token),
+    )
+    assert edited.status_code == 200, edited.text
+    with _upstream(KEYED_ANSWER) as upstream:
+        assert checks.run_check(cert_id) == {"status": "skipped", "reason": "not_current"}
+    upstream.assert_not_called()
+
+
+def test_an_artifact_cannot_publish_a_certified_query_that_reads_inputs(env, analytics_subs):
+    client, admin_token, _ = env
+    query = _owned(
+        client,
+        admin_token,
+        sql=KEYED_SQL,
+        parameters=PARAMS[:1],
+        inputs=[_keyed_input(arguments={"view": "series"})],
+    )
+    certify = {
+        "reference_params": {"n": 0},
+        "expected_result": {"columns": ["month", "amount", "new_accounts"], "rows": KEYED_ROWS},
+        "expected_definition_hash": query["definition_hash"],
+    }
+    with _upstream(KEYED_ANSWER):
+        certified = client.put(
+            f"/api/certified-queries/{query['id']}/certification", json=certify, headers=_h(admin_token)
+        )
+    assert certified.status_code == 200, certified.text
+    from src.artifacts.certified_entries import pin_entry
+    from src.artifacts.errors import ArtifactError
+    from src.artifacts.queries import validate_manifest
+    from src.repositories import table_registry_repo
+
+    with pytest.raises(ArtifactError) as refused:
+        validate_manifest(
+            [{"name": "cac", "certified_query": "cac", "params": {"n": 0}}],
+            remote_allowed=False,
+            catalog=table_registry_repo(),
+            certified_pinner=pin_entry,
+        )
+    assert (refused.value.code, refused.value.status) == ("certified_query_inputs_not_supported", 422)
