@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
 from src.session_sensitivity.events import SessionEvent
 
@@ -35,8 +36,25 @@ class Rating:
     chunks: list[ChunkRecord] = field(default_factory=list)
 
 
+@dataclass(frozen=True)
+class RatingPlan:
+    tasks: list[Callable[[], Any]]
+    finish: Callable[[list[Any]], Rating]
+
+
 class Provider(Protocol):
     name: str
+
+    def plan(
+        self,
+        *,
+        content_id: str,
+        source: str,
+        events: list[SessionEvent],
+        raw_lines: list[str],
+        previous: list[ChunkRecord],
+        origin: str | None = None,
+    ) -> RatingPlan: ...
 
     def rate(
         self,
@@ -52,6 +70,28 @@ class Provider(Protocol):
 
 def error_rating(reason: str) -> Rating:
     return Rating(status="error", error=reason)
+
+
+def failed_plan(reason: str) -> RatingPlan:
+    return RatingPlan(tasks=[], finish=lambda _results: error_rating(reason))
+
+
+def one_call(call: Callable[[], Rating]) -> RatingPlan:
+    def finish(results: list[Any]) -> Rating:
+        answer = results[0] if results else None
+        return answer if isinstance(answer, Rating) else error_rating("run budget spent")
+
+    return RatingPlan(tasks=[call], finish=finish)
+
+
+def run_plan(plan: RatingPlan) -> Rating:
+    results: list[Any] = [None] * len(plan.tasks)
+    for index, task in enumerate(plan.tasks):
+        try:
+            results[index] = task()
+        except Exception:
+            break
+    return plan.finish(results)
 
 
 def _chunk_payload(chunk: ChunkRecord) -> dict:

@@ -1,14 +1,24 @@
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import logging
 import math
 import secrets
+import time
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
-from src.session_sensitivity.contract import CategoryResult, ChunkRecord, Rating, error_rating
+from src.session_sensitivity.contract import (
+    CategoryResult,
+    ChunkRecord,
+    Rating,
+    RatingPlan,
+    error_rating,
+    failed_plan,
+    run_plan,
+)
 from src.session_sensitivity.events import SessionEvent
 from src.session_sensitivity.policy import BuiltinCategory, SensitivityConfig
 
@@ -31,34 +41,37 @@ SYSTEM_PROMPT = (
 )
 
 
-def chunk_texts(events: Sequence[SessionEvent], seal_chars: int) -> list[str]:
+def chunk_layout(events: Sequence[SessionEvent], seal_chars: int) -> list[tuple[str, int]]:
     limit = max(1, seal_chars - CONTINUED_MARGIN)
-    lines: list[str] = []
-    for event in events:
+    lines: list[tuple[str, int, bool]] = []
+    for position, event in enumerate(events):
         line = f"[{event.role}] {event.text}"
         if len(line) <= limit:
-            lines.append(line)
+            lines.append((line, position, True))
             continue
-        lines.append(line[:limit])
+        pieces = [line[:limit]]
         rest = line[limit:]
         prefix = f"[{event.role}, continued] "
         step = max(1, limit - len(prefix))
         while rest:
-            lines.append(prefix + rest[:step])
+            pieces.append(prefix + rest[:step])
             rest = rest[step:]
-    chunks: list[str] = []
+        lines.extend((piece, position, index == len(pieces) - 1) for index, piece in enumerate(pieces))
+    chunks: list[tuple[str, int]] = []
     current: list[str] = []
     size = 0
-    for line in lines:
+    complete = 0
+    for line, position, last in lines:
         added = len(line) + (1 if current else 0)
         if current and size + added > seal_chars:
-            chunks.append("\n".join(current))
+            chunks.append(("\n".join(current), complete))
             current, size = [line], len(line)
         else:
             current.append(line)
             size += added
+        complete = position + 1 if last else position
     if current:
-        chunks.append("\n".join(current))
+        chunks.append(("\n".join(current), complete))
     return chunks
 
 
@@ -139,9 +152,15 @@ def chunk_cost_usd(config: SensitivityConfig) -> float:
 class BuiltinProvider:
     name = NAME
 
-    def __init__(self, config: SensitivityConfig, extractor_factory: Callable[[], Any] | None = None) -> None:
+    def __init__(
+        self,
+        config: SensitivityConfig,
+        extractor_factory: Callable[[], Any] | None = None,
+        deadline: float | None = None,
+    ) -> None:
         self._config = config
         self._extractor_factory = extractor_factory or _default_extractor
+        self._deadline = deadline
 
     def rate(
         self,
@@ -154,10 +173,37 @@ class BuiltinProvider:
         origin: str | None = None,
     ) -> Rating:
         try:
-            return self._rate(content_id, events, previous)
+            return run_plan(
+                self.plan(
+                    content_id=content_id,
+                    source=source,
+                    events=events,
+                    raw_lines=raw_lines,
+                    previous=previous,
+                    origin=origin,
+                )
+            )
         except Exception as exc:
             logger.warning("the built-in sensitivity provider failed: %s", type(exc).__name__)
             return error_rating("built-in rating failed")
+
+    def plan(
+        self,
+        *,
+        content_id: str,
+        source: str,
+        events: list[SessionEvent],
+        raw_lines: list[str],
+        previous: list[ChunkRecord],
+        origin: str | None = None,
+    ) -> RatingPlan:
+        if not events:
+            return failed_plan("no events to rate")
+        try:
+            return self._plan(content_id, events, previous)
+        except Exception as exc:
+            logger.warning("the built-in sensitivity provider failed: %s", type(exc).__name__)
+            return failed_plan("built-in rating failed")
 
     def _schema(self) -> dict:
         entry = {
@@ -197,6 +243,14 @@ class BuiltinProvider:
             cache[chunk.sha256] = {name: float(scores[name]) for name in names}
         return cache
 
+    def _timeout(self) -> float:
+        if self._deadline is None:
+            return CALL_TIMEOUT_S
+        remaining = self._deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("run budget spent")
+        return min(CALL_TIMEOUT_S, remaining)
+
     def _ask(self, extractor: Any, content_id: str, text: str) -> dict[str, float]:
         from src.observability.llm_context import llm_context
 
@@ -207,7 +261,7 @@ class BuiltinProvider:
                 json_schema=self._schema(),
                 schema_name=SCHEMA_NAME,
                 system=SYSTEM_PROMPT,
-                timeout_s=CALL_TIMEOUT_S,
+                timeout_s=self._timeout(),
             )
         if not isinstance(payload, dict):
             raise ValueError("answer is not an object")
@@ -220,23 +274,51 @@ class BuiltinProvider:
             scores[name] = round(min(max(float(probability), 0.0), 1.0) * 100.0, 1)
         return scores
 
-    def _rate(self, content_id: str, events: list[SessionEvent], previous: list[ChunkRecord]) -> Rating:
+    def _plan(self, content_id: str, events: list[SessionEvent], previous: list[ChunkRecord]) -> RatingPlan:
         from src.session_analysis.llm_model import extractor_model
 
-        if not events:
-            return error_rating("no events to rate")
         extractor = self._extractor_factory()
         model = extractor_model(extractor) or _configured_model() or "unknown"
         cache = self._cached(previous, model)
+        layout = [
+            (hashlib.sha256(text.encode()).hexdigest(), len(text), complete, text)
+            for text, complete in chunk_layout(events, self._config.seal_chars)
+        ]
+        asked: dict[str, int] = {}
+        tasks: list[Callable[[], Any]] = []
+        for digest, _chars, _complete, text in layout:
+            if digest in cache or digest in asked:
+                continue
+            asked[digest] = len(tasks)
+            tasks.append(functools.partial(self._ask, extractor, content_id, text))
+
+        def finish(results: list[Any]) -> Rating:
+            answers = dict(cache)
+            for digest, index in asked.items():
+                if isinstance(results[index], dict):
+                    answers[digest] = results[index]
+            return self._rating(events, layout, answers, model)
+
+        return RatingPlan(tasks=tasks, finish=finish)
+
+    def _rating(
+        self,
+        events: list[SessionEvent],
+        layout: list[tuple[str, int, int, str]],
+        answers: Mapping[str, dict[str, float]],
+        model: str,
+    ) -> Rating:
         records: list[ChunkRecord] = []
-        for index, text in enumerate(chunk_texts(events, self._config.seal_chars)):
-            digest = hashlib.sha256(text.encode()).hexdigest()
-            scores = cache.get(digest)
+        complete = 0
+        for index, (digest, chars, chunk_complete, _text) in enumerate(layout):
+            scores = answers.get(digest)
             if scores is None:
-                scores = self._ask(extractor, content_id, text)
-                cache[digest] = scores
+                break
             details = {"scores": scores, "model": model, "questions": self._config.builtin_questions_version}
-            records.append(ChunkRecord(index=index, sha256=digest, chars=len(text), details=details))
+            records.append(ChunkRecord(index=index, sha256=digest, chars=chars, details=details))
+            complete = chunk_complete
+        if complete == 0:
+            return Rating(status="error", error="built-in rating is incomplete", chunks=records)
         categories = aggregate(
             [(record.chars, record.details["scores"]) for record in records], self._config.builtin_categories
         )
@@ -244,7 +326,7 @@ class BuiltinProvider:
             return error_rating("built-in rating is incomplete")
         return Rating(
             status="ok",
-            covered_through_key=events[-1].key,
+            covered_through_key=events[complete - 1].key,
             categories=categories,
             versions={
                 "model": model,

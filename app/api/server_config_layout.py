@@ -2254,6 +2254,14 @@ FIELDS: dict[str, _Field] = {
         "help": "After that only a super admin reads it. 1 to 1000.",
         "hidden": "tuning",
     },
+    "session_analysis.sensitivity.concurrency": {
+        "label": "Rating calls at once",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Provider calls a rating run makes at the same time. The model's or provider's rate limits bound how many help. 1 to 64.",
+        "hidden": "tuning",
+    },
     "session_analysis.sensitivity.builtin.questions_version": {
         "label": "Version of the built-in questions",
         "area": "knowledge",

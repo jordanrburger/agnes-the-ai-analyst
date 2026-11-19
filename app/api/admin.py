@@ -9326,6 +9326,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "default": _SENSITIVITY_DEFAULTS.error_after_attempts,
                     "hint": "Failed rating attempts before a session gets an error mark and only a super admin reads it. Clamped 1-1000.",
                 },
+                "concurrency": {
+                    "kind": "int",
+                    "default": _SENSITIVITY_DEFAULTS.concurrency,
+                    "hint": "Provider calls a rating run makes at once. The model's or provider's rate limits bound how many help. Clamped 1-64.",
+                },
                 "builtin": {
                     "kind": "object",
                     "hint": "The built-in provider's questions and thresholds.",

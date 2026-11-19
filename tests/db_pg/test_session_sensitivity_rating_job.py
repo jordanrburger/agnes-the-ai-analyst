@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 import sqlalchemy as sa
 
-from src.session_sensitivity.contract import CategoryResult, Rating, error_rating
+from src.session_sensitivity.contract import CategoryResult, Rating, error_rating, one_call
 from src.session_sensitivity.policy import SensitivityConfig
 
 NOW = datetime.now(UTC)
@@ -36,6 +36,9 @@ class FakeProvider:
             categories=categories,
             versions={"model": "m"},
         )
+
+    def plan(self, **request):
+        return one_call(lambda: self.rate(**request))
 
 
 @pytest.fixture
@@ -566,3 +569,138 @@ def test_only_a_backfill_asks_a_stored_session_again_after_a_questions_version_b
     job.run(builtin_questions_version=2)
     job.run(window, builtin_questions_version=2)
     assert len(job.provider.calls) == 2
+
+
+class _Overlap:
+    def __init__(self, pause=0.0):
+        import threading
+
+        self.lock = threading.Lock()
+        self.now = 0
+        self.peak = 0
+        self.calls = 0
+        self.pause = pause
+
+    def __enter__(self):
+        with self.lock:
+            self.now += 1
+            self.calls += 1
+            self.peak = max(self.peak, self.now)
+
+    def __exit__(self, *exc):
+        with self.lock:
+            self.now -= 1
+
+
+class SleepyModel:
+    model = "test-model"
+
+    def __init__(self, overlap, clock=None, step=0.0):
+        self.overlap = overlap
+        self.clock = clock
+        self.step = step
+        self.asked = []
+
+    def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None, **kwargs):
+        import time
+
+        with self.overlap:
+            time.sleep(self.overlap.pause)
+            self.asked.append(prompt)
+            if self.clock is not None:
+                self.clock[0] += self.step
+        return {name: {"probability": 0.0} for name in ("mnpi", "personal", "pii_high")}
+
+
+def _builtin(monkeypatch, model):
+    from app.worker import kinds_session_sensitivity
+    from src.session_sensitivity.builtin import BuiltinProvider
+
+    monkeypatch.setattr(
+        kinds_session_sensitivity,
+        "provider_for",
+        lambda config, deadline=None: BuiltinProvider(config, extractor_factory=lambda: model, deadline=deadline),
+    )
+
+
+def test_builtin_chunks_of_many_sessions_share_the_pool(job, monkeypatch):
+    overlap = _Overlap(pause=0.2)
+    _builtin(monkeypatch, SleepyModel(overlap))
+    for number in range(6):
+        _append(job.engine, f"p{number}", [f"{number}" * 60, f"{number}" * 61], ENDED)
+    result = job.run(seal_chars=100, concurrency=4)
+    assert (result["rated"], result["errors"], result["partial"]) == (6, 0, 0)
+    assert (overlap.calls, overlap.peak) == (12, 4)
+    assert {_keys(job.row(f"p{number}"))[-1] for number in range(6)} == {"k1"}
+
+
+def test_a_huge_session_cut_by_the_budget_is_saved_partly_and_continued(job, monkeypatch):
+    import time
+    from types import SimpleNamespace
+
+    from app.worker import kinds_session_sensitivity
+    from src.session_sensitivity import builtin
+
+    clock = [0.0]
+    fake = SimpleNamespace(monotonic=lambda: clock[0], sleep=time.sleep)
+    monkeypatch.setattr(kinds_session_sensitivity, "time", fake)
+    monkeypatch.setattr(builtin, "time", fake)
+    model = SleepyModel(_Overlap(), clock=clock, step=100.0)
+    _builtin(monkeypatch, model)
+    _append(job.engine, "huge", [f"{index:02d}" + "x" * 58 for index in range(20)], ENDED)
+
+    first = job.run(seal_chars=100, concurrency=1)
+    row = job.row("huge")
+    assert (first["rated"], first["partial"], first["budget_spent"]) == (1, 1, True)
+    assert _keys(row) == [f"k{index}" for index in range(5)]
+    assert row["content_seen_at"] is None
+    assert [chunk["idx"] for chunk in job.repo.chunk_details("analyst", "huge")] == list(range(5))
+
+    model.step = 0.0
+    model.asked.clear()
+    second = job.run(seal_chars=100, concurrency=1)
+    assert (second["rated"], second["partial"]) == (1, 0)
+    assert len(model.asked) == 15
+    assert _keys(job.row("huge")) == [f"k{index}" for index in range(20)]
+    assert job.row("huge")["content_seen_at"] is not None
+
+
+def test_http_provider_sends_sessions_at_once(job, monkeypatch):
+    import json
+    import time
+
+    import httpx
+
+    from app.worker import kinds_session_sensitivity
+    from src.session_sensitivity.http_provider import HttpProvider
+
+    overlap = _Overlap(pause=0.2)
+
+    def answer(request):
+        with overlap:
+            time.sleep(overlap.pause)
+        events = json.loads(request.content)["events"]
+        no = {"score": 0.0, "decision": "no"}
+        return httpx.Response(
+            200,
+            json={
+                "status": "ok",
+                "covered_through_position": len(events) - 1,
+                "categories": {"mnpi": no, "personal": no, "pii_high": no},
+            },
+        )
+
+    client = httpx.Client(transport=httpx.MockTransport(answer))
+    monkeypatch.setattr("src.session_sensitivity.http_provider.is_llm_base_url_host_allowed", lambda url: True)
+    monkeypatch.setattr(
+        kinds_session_sensitivity,
+        "provider_for",
+        lambda config, deadline=None: HttpProvider(
+            "https://rater.example.com/rate", lambda: "t", 5, 0, client=client, deadline=deadline
+        ),
+    )
+    for number in range(6):
+        _append(job.engine, f"h{number}", ["question", "answer"], ENDED)
+    result = job.run(provider="http", concurrency=3)
+    assert (result["rated"], result["errors"]) == (6, 0)
+    assert (overlap.calls, overlap.peak) == (6, 3)

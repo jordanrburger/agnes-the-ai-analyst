@@ -326,6 +326,30 @@ class SessionClassificationPgRepository:
         with self._engine.begin() as conn:
             return int(conn.execute(stmt).scalar_one())
 
+    def store_chunks(self, source: str, thread_id: str, chunks: Sequence[Mapping[str, Any]]) -> bool:
+        with self._engine.begin() as conn:
+            where = (_TABLE.c.source == source, _TABLE.c.thread_id == thread_id)
+            row = conn.execute(sa.select(_TABLE.c.rated_at, _TABLE.c.purged_at).where(*where).with_for_update()).first()
+            if row is None or row.rated_at is not None or row.purged_at is not None:
+                return False
+            conn.execute(sa.delete(_CHUNKS).where(_CHUNKS.c.source == source, _CHUNKS.c.thread_id == thread_id))
+            if chunks:
+                conn.execute(
+                    sa.insert(_CHUNKS),
+                    [
+                        {
+                            "source": source,
+                            "thread_id": thread_id,
+                            "idx": chunk["idx"],
+                            "sha256": chunk["sha256"],
+                            "chars": chunk["chars"],
+                            "details": dict(chunk.get("details") or {}),
+                        }
+                        for chunk in chunks
+                    ],
+                )
+        return True
+
     def chunk_details(self, source: str, thread_id: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = conn.execute(

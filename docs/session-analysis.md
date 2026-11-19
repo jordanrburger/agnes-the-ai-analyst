@@ -1524,8 +1524,8 @@ status|set|clear`, `/api/admin/session-analysis/sensitivity/provider-key`); its
 host must be on `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`. Each request names the
 `source` and, where known, an `origin` (`claude_code`, `codex`, `web_chat`,
 `slack`, `teams`, `api`, `agent_run`); secrets are masked in the events and in
-the raw transcript lines. One round never runs past the rating run's budget, and
-an answer over 5 MB is an error.
+the raw transcript lines. No call runs past the rating run's call deadline, nine
+minutes into the run, and an answer over 5 MB is an error.
 
 **When.** The job `session-sensitivity-rate` runs every 10 minutes, one at a time,
 at most 500 sessions in an 8-minute budget. A session is due when its unrated
@@ -1534,15 +1534,32 @@ than `triggers.tail_after_minutes` (60) and the unrated text is at least
 `triggers.min_tail_chars` (500), when it has been quiet for
 `triggers.quiet_minutes` (30), or at once when an event it was rated on changed.
 
+**Calls at once.** A run takes the due sessions in order (new content first,
+retries after) and puts their provider calls into one shared pool that makes at
+most `session_analysis.sensitivity.concurrency` (8, 1 to 64) calls at once. For
+the built-in provider a call is one chunk whose answer is not cached, so the
+chunks of many short sessions and of one very long session progress together;
+for the HTTP provider a call is one session, so that many sessions are sent at
+once. Each session is saved as soon as its calls are done. After 8 minutes no
+new call starts; a call already running may finish until nine minutes into the
+run. A built-in session cut off there, or one whose chunk call failed, is saved
+as a partial rating: it covers the events whose chunks, counted from the start
+of the session, were all answered, keeps those chunks' answers so the next run
+asks only the rest, and hides everything after it like any other partial
+coverage. It is a failure only when not even the first event is covered; a
+session never rated then keeps its answered chunks for the next run. The
+model's or the provider's rate limits bound how many calls at once help: above
+them calls wait or fail. The run's result counts partial ratings as `partial`.
+
 **Decision.** `pending` (not rated yet), `normal`, `restrict` or `erase`. A `yes`
 on a category whose action (`session_analysis.sensitivity.actions.<category>`)
 is `erase` gives `erase`; otherwise a `yes` on a `restrict` category, or on a
 category with no action, gives `restrict`; otherwise `normal`. `record` stores
 the answer without effect, `off` also stops requiring the category. Shipped
 actions: `personal` and `pii_high` erase, `mnpi` restricts. A rating that lacks a
-category whose action is not `off` is an error. A running session never moves
-to a less strict decision; once it is quiet and fully rated, the last rating's
-decision stands. A changed action re-decides stored ratings on the next run; a
+category whose action is not `off` is an error. A running session, and a rating that covers only
+part of a session, never move to a less strict decision; once it is quiet and
+fully rated, the last rating's decision stands. A changed action re-decides stored ratings on the next run; a
 changed built-in threshold or aggregate re-decides built-in ratings from their
 stored chunk scores on the next daily retention sweep (trail
 `session_not_saved`), or at once with `POST /api/admin/run-retention-prune`.
