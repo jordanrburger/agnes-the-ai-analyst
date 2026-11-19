@@ -167,7 +167,6 @@ def test_a_blocked_run_is_diagnosed_through_its_pinned_connections_lenders_and_m
             return rights.RightsResult(False, "connection_not_connected", "not connected", source_id)
         return rights.RightsResult(True, "ok", "")
 
-    monkeypatch.setattr("app.instance_config.get_workflow_jira_actions_enabled", lambda: True)
     monkeypatch.setattr(rights, "source_rights", fake_rights)
     monkeypatch.setattr(readiness, "person_name", lambda user_id: {"lender-1": "Lena", "lender-2": "Karel"}[user_id])
     pins = {
@@ -221,3 +220,25 @@ def test_a_pin_whose_bound_connection_was_deleted_asks_to_change_the_binding(sou
     reader = gone.public(admin=False, owner=False, manage=False)
     assert owner["fix_link"] == "/workflows/wf-1?designer=1" and "binding" in owner["fix_text"]
     assert reader["fix_link"] is None and "binding" in reader["fix_text"]
+
+
+@pytest.mark.parametrize(
+    ("auth_method", "secret", "token", "code"),
+    [
+        ("bearer", "own-secret", None, "ok"),
+        ("bearer", None, None, "connection_not_connected"),
+        ("bearer", None, {"expires_at": None}, "connection_not_connected"),
+        ("oauth", None, {"expires_at": None}, "ok"),
+        ("oauth", "own-secret", None, "connection_not_connected"),
+    ],
+)
+def test_a_per_person_connection_counts_as_connected_with_the_credential_the_call_would_use(
+    sources, monkeypatch, auth_method, secret, token, code
+):
+    from app.api import mcp_policy
+
+    sources["crm"] = {"id": "crm", "name": "crm", "enabled": True, "scope": "per_user", "auth_method": auth_method}
+    monkeypatch.setattr(mcp_policy, "visible_mcp_source_ids", lambda user_id, ids: list(ids))
+    monkeypatch.setattr("src.repositories.per_user_secrets_repo", lambda: SimpleNamespace(get=lambda s, u: secret))
+    monkeypatch.setattr("src.repositories.mcp_user_oauth_tokens_repo", lambda: SimpleNamespace(get=lambda s, u: token))
+    assert rights.source_rights("u", "crm").code == code

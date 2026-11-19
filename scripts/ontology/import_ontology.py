@@ -204,6 +204,8 @@ def _compose_field(attr_name: str, attr_spec: dict[str, Any]) -> dict[str, Any]:
         extension["ontology_type"] = raw_type
     if attr_spec.get("required"):
         extension["required"] = True
+    if attr_spec.get("list") is True:
+        extension["list"] = True
     if "enum" in attr_spec:
         extension["enum"] = list(attr_spec["enum"])
     role = identity_role(attr_spec.get("identity"))

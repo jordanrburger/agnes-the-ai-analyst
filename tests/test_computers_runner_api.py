@@ -148,6 +148,45 @@ def test_up_is_idempotent_and_starts_a_stopped_computer(client, fake):
     assert [c[0] for c in fake.calls if c[0] in ("launch", "start", "volume_create")] == ["start"]
 
 
+def test_up_tolerates_a_start_that_lost_a_race_but_left_it_running(client, fake):
+    client.post(f"/computers/{NAME}/up", json=spec(), headers=H)
+    fake.instances[NAME]["status"] = "Stopped"
+
+    async def raced(name):
+        fake.instances[name]["status"] = "Running"
+        raise IncusError(400, "The instance is already running")
+
+    fake.start = raced
+    r = client.post(f"/computers/{NAME}/up", json=spec(), headers=H)
+    assert r.status_code == 200 and r.json()["ready"] is True
+
+    async def broken(name):
+        raise IncusError(500, "Failed to start")
+
+    fake.instances[NAME]["status"] = "Stopped"
+    fake.start = broken
+    assert client.post(f"/computers/{NAME}/up", json=spec(), headers=H).status_code == 502
+
+
+def test_concurrent_up_calls_launch_once(fake):
+    plain_get = fake.get
+
+    async def slow_get(name):
+        meta = await plain_get(name)
+        await asyncio.sleep(0)
+        return meta
+
+    fake.get = slow_get
+
+    async def both():
+        body = ComputerSpec(**spec())
+        return await asyncio.gather(api.up(body, NAME), api.up(body, NAME))
+
+    first, second = asyncio.run(both())
+    assert [c[0] for c in fake.calls].count("launch") == 1
+    assert first["launched"] is True and second["launched"] is False
+
+
 def test_up_container_kind_sets_nesting_never_privileged(client, fake):
     r = client.post(f"/computers/{NAME}/up", json=spec(kind="container"), headers=H)
     assert r.status_code == 200, r.text

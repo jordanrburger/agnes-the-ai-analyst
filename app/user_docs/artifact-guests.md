@@ -95,6 +95,38 @@ and on its comments page, ends the guest session at once. If
 the same browser is also signed in to {{ brand }}, the {{ brand }} account is
 used and the guest sign-in is ignored.
 
+## Answers typed into a form are kept
+
+When the artifact has a form a guest Commenter can answer, what they type is
+kept in their browser, on this device only, for the version and page they are
+reading. If they reload the page or come back to it on the same device, the
+answers are back in the form, and the bar above the document says **Answers
+kept on this device**. Nobody else sees them: not the artifact's Editors, not
+your admins. When the browser cannot keep them, for example because the text
+is too long, the bar says **Answers not kept on this device** and why.
+
+Leaving the page asks first while some answers were not sent. A form sent
+with its own submit button counts as sent once the confirmation window
+opens; with some forms the question keeps coming until the guest leaves
+anyway. Sending works as before: the form opens a confirmation window and
+nothing is saved until the guest presses **Save** there. **Sign out** removes
+the kept answers from the device, also in the guest's other open tabs, and
+asks first when some of them were not sent yet. A guest who opens the
+artifact on another device or another browser starts with an empty form.
+
+## When a newer version is published
+
+While a guest reads the latest version of the artifact's main page, the page
+says "A newer version is available · Switch" when someone publishes a new
+one. The page never changes on its own: the guest keeps reading the version
+they have open, and **Switch** opens the newest version. The notice is not
+shown on the artifact's other pages or while reading an older version.
+
+If the guest's access ends while the page is open (they are removed or signed
+out, the session or the invitation ends, or guests are turned off), the
+notice disappears and **Switch** goes away with it. The page notices within
+about 30 seconds, and at once when the session ends.
+
 ## What a guest cannot do
 
 - Mention people, or search for people to mention.

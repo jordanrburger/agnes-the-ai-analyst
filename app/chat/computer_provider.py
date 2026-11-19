@@ -401,6 +401,33 @@ class ComputerSandboxProvider:
                 waited += delay
                 attempt += 1
 
+    async def _clear_boot_dir(self, name: str, session_id: str) -> None:
+        if not SESSION_DIR_ID.fullmatch(session_id):
+            raise RuntimeError(f"invalid session id for a computer boot dir: {session_id!r}")
+        waited = 0.0
+        attempt = 0
+        while True:
+            try:
+                code, _, err = await asyncio.to_thread(
+                    self._client.exec, name, ["rm", "-rf", "--", boot_dir_for(session_id)], 30
+                )
+                break
+            except ComputersRunnerError as exc:
+                if exc.status_code != 503 or exc.detail != NOT_READY:
+                    raise _runner_error(exc) from exc
+                delay = NOT_READY_BACKOFF[min(attempt, len(NOT_READY_BACKOFF) - 1)]
+                if waited + delay > NOT_READY_BUDGET:
+                    raise ComputerError(503, NOT_READY, "The computer did not become ready in time.") from exc
+                await self._sleep(delay)
+                waited += delay
+                attempt += 1
+        if code != 0:
+            raise ComputerError(
+                502,
+                "computers_runner_error",
+                f"clearing the boot files of {session_id} failed: {err.decode(errors='replace').strip()}",
+            )
+
     async def _end_orphan(self, name: str, session_id: str) -> None:
         logger.info(
             "computer %s: ending the runner left behind by session %s before starting it again", name, session_id
@@ -442,6 +469,7 @@ class ComputerSandboxProvider:
             "AGNES_BOOT_DIR": boot_dir,
             "AGNES_ON_COMPUTER": "1",
         }
+        await self._clear_boot_dir(name, session_id)
         started = await self._session_up(name, session_id, self._guest_command(argv, workdir), guest_env, None)
         try:
             try:

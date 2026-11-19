@@ -11,6 +11,7 @@ from app.chat import runner
 from app.chat.copilot_runtime import CopilotBridge, _control, canonical_tool
 from app.chat.copilot_view_image import capabilities
 from app.chat.runner import ApprovalGate, QuestionGate, TurnStopSignal
+from src.llm_context_windows import context_window
 
 
 @pytest.fixture
@@ -1827,6 +1828,29 @@ def test_copilot_reports_an_exhausted_context_in_the_run_facts(tmp_path):
     bridge.observe({"type": "session.idle", "data": {}})
     bridge.finish()
     assert next(frame["facts"] for frame in frames if frame["type"] == "run_end")["context_exhausted"] is False
+    retry = {"errorType": "query", "message": "No response was returned. Send your message again to retry."}
+    for leading in (
+        [{"type": "session.warning", "data": {"warningType": "compaction_static_context_blocked", "message": "x"}}],
+        [{"type": "session.usage_info", "data": {"currentTokens": 439377, "tokenLimit": 128000}}],
+        [
+            {"type": "session.usage_info", "data": {"currentTokens": 3421, "tokenLimit": 128000}},
+            {
+                "type": "model.call_failure",
+                "data": {
+                    "errorType": "invalid_request_error",
+                    "errorMessage": '{"message":"prompt is too long: 250000 tokens > 200000 maximum"}',
+                },
+            },
+            {"type": "session.usage_info", "data": {"currentTokens": 3421, "tokenLimit": 115200}},
+        ],
+    ):
+        frames.clear()
+        bridge.begin("copilot-turn", "claude-haiku-5-5", "low")
+        for event in [*leading, {"type": "session.error", "data": retry}, {"type": "session.idle", "data": {}}]:
+            bridge.observe(event)
+        bridge.finish()
+        assert next(frame["facts"] for frame in frames if frame["type"] == "run_end")["context_exhausted"] is True
+        assert next(frame["kind"] for frame in frames if frame["type"] == "error") == "context_exhausted"
 
 
 @pytest.mark.anyio
@@ -2348,6 +2372,61 @@ async def test_copilot_budget_refusal_preserves_native_response_and_classifies_o
     assert facts["local_cause"] == (None if expected_kind == "copilot_error" else expected_kind)
     assert facts["is_error"] is True
     assert (bridge.tokens_in, bridge.tokens_out) == (7, 2)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("case", "expected_kind"),
+    [
+        ("yielded", "task_yielded"),
+        ("plain_403", "copilot_error"),
+        ("other_refusal", "copilot_error"),
+        ("not_403", "copilot_error"),
+        ("wrong_session", "copilot_error"),
+    ],
+)
+async def test_copilot_reports_a_yielded_runs_refused_model_call_as_task_yielded(
+    tmp_path, monkeypatch, case, expected_kind
+):
+    import httpx
+    from copilot import CopilotRequestHandler
+
+    from app.chat.copilot_runtime import _model_request_handler
+
+    headers = {"content-type": "application/json", "x-agnes-run-refusal": "task_yielded"}
+    if case == "plain_403":
+        headers.pop("x-agnes-run-refusal")
+    elif case == "other_refusal":
+        headers["x-agnes-run-refusal"] = "agent_paused"
+    response = httpx.Response(401 if case == "not_403" else 403, headers=headers, content=b'{"detail":"x"}')
+
+    async def upstream(self, request, context):
+        return response
+
+    monkeypatch.setattr(CopilotRequestHandler, "send_request", upstream)
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:8765/anthropic")
+    frames = []
+    bridge = CopilotBridge(frames.append, tmp_path, None, None, TurnStopSignal(), 3)
+    bridge.native_session_id = "yield-native"
+    bridge.begin("yield-turn", "claude-haiku-5-5", "low")
+    context = SimpleNamespace(
+        parent_agent_id=None,
+        session_id="other-native" if case == "wrong_session" else "yield-native",
+        cancel_event=asyncio.Event(),
+    )
+    result = await _model_request_handler(bridge).send_request(
+        httpx.Request("POST", "http://127.0.0.1:8765/anthropic/v1/messages", json={"model": bridge.model}), context
+    )
+    assert result is response
+    message = "Authentication failed with provider (HTTP 403)"
+    bridge.observe({"type": "session.error", "data": {"message": message}})
+    bridge.observe({"type": "session.idle", "data": {}})
+    bridge.finish()
+    error = next(frame for frame in frames if frame["type"] == "error")
+    assert error["kind"] == expected_kind
+    assert (error["message"] == message) is (expected_kind == "copilot_error")
+    bridge.begin("next-turn", "claude-haiku-5-5", "low")
+    assert bridge.run_refusal is None
 
 
 @pytest.mark.anyio
@@ -3015,7 +3094,8 @@ async def test_copilot_prepares_idle_without_a_question_and_revalidates_dispatch
         assert sent == []
         assert stopped.is_set() is False
         first = opened[0][1]
-        assert not {"max_prompt_tokens", "max_output_tokens", "max_context_window_tokens"} & first["provider"].keys()
+        assert not {"max_output_tokens", "max_context_window_tokens"} & first["provider"].keys()
+        assert first["provider"]["max_prompt_tokens"] == context_window(first["model"])
         assert first["infinite_sessions"] == {"enabled": True, "background_compaction_threshold": 0.8}
         denied = await first["hooks"]["on_pre_tool_use"]({"toolName": "bash", "toolArgs": {"command": "forbidden"}}, {})
         assert denied["permissionDecision"] == "deny"
@@ -3126,10 +3206,8 @@ async def test_copilot_prepares_idle_without_a_question_and_revalidates_dispatch
                 else "claude-sonnet-5-5"
             )
             assert sent[0][1] == expected_model
-            assert (
-                not {"max_prompt_tokens", "max_output_tokens", "max_context_window_tokens"}
-                & sent[0][3]["provider"].keys()
-            )
+            assert not {"max_output_tokens", "max_context_window_tokens"} & sent[0][3]["provider"].keys()
+            assert sent[0][3]["provider"]["max_prompt_tokens"] == context_window(expected_model)
             expected_fraction = (
                 0.4
                 if case == "second_budget"
@@ -3159,9 +3237,8 @@ async def test_copilot_prepares_idle_without_a_question_and_revalidates_dispatch
         if case == "verification_changed":
             assert [kind for kind, _ in opened] == ["create", "resume"]
         for _, options in opened:
-            assert (
-                not {"max_prompt_tokens", "max_output_tokens", "max_context_window_tokens"} & options["provider"].keys()
-            )
+            assert not {"max_output_tokens", "max_context_window_tokens"} & options["provider"].keys()
+            assert options["provider"]["max_prompt_tokens"] == context_window(options["model"])
         if case == "scope_change":
             assert [kind for kind, _ in opened] == ["create", "resume"]
             assert "Current narrowed instructions" in sent[0][2]

@@ -11,7 +11,9 @@ import type {
   WebhookTriggerArm,
   WebhookTriggerSecret,
   WorkflowActivation,
+  WorkflowAskLenders,
   WorkflowConsent,
+  WorkflowConsentRequest,
   WorkflowDeputies,
   WorkflowDeputy,
   WorkflowForm,
@@ -32,7 +34,12 @@ import type {
   WorkflowReconcile,
   WorkflowReconcileOutcome,
   WorkflowRestored,
+  WorkflowSaved,
   WorkflowShow,
+  WorkflowValidation,
+  WorkflowTemplateDetail,
+  WorkflowTemplateList,
+  RecipientsPreview,
 } from './types'
 
 export interface WorkflowList {
@@ -53,6 +60,24 @@ export interface PersonMatch {
 
 export function workflowsApi(api: ApiClient) {
   return {
+    templates: (): Promise<WorkflowTemplateList> => unwrap(api.GET('/api/workflows/templates')),
+    template: (id: string): Promise<WorkflowTemplateDetail> =>
+      unwrap(
+        api.GET('/api/workflows/templates/{template_id}', {
+          params: { path: { template_id: id } },
+        }),
+      ),
+    recipientsPreview: (
+      id: string,
+      step: string,
+      version: number | null,
+    ): Promise<RecipientsPreview> =>
+      unwrap(
+        api.POST('/api/workflows/{artifact_id}/recipients-preview', {
+          params: { path: { artifact_id: id } },
+          body: { step, ...(version ? { version } : {}) },
+        }),
+      ),
     list: async (): Promise<WorkflowList> => {
       const { data, truncated } = await unwrap(api.GET('/api/workflows'))
       return { rows: data, truncated: truncated === true }
@@ -85,6 +110,21 @@ export function workflowsApi(api: ApiClient) {
               ...(acknowledged.length > 0 ? { acknowledged } : {}),
             },
           },
+        }),
+      ),
+    validate: (yaml: string, instance: boolean): Promise<WorkflowValidation> =>
+      unwrap(api.POST('/api/workflows/validate', { body: { yaml, instance } })),
+    create: (yaml: string, title: string | null): Promise<WorkflowSaved> =>
+      unwrap(
+        api.POST('/api/workflows', {
+          body: { yaml, instance: false, ...(title ? { title } : {}) },
+        }),
+      ),
+    saveVersion: (id: string, yaml: string, base: number): Promise<WorkflowSaved> =>
+      unwrap(
+        api.POST('/api/workflows/{artifact_id}/versions', {
+          params: { path: { artifact_id: id } },
+          body: { yaml, base_version: base, instance: false },
         }),
       ),
     restore: (id: string, version: number, base: number): Promise<WorkflowRestored> =>
@@ -148,6 +188,19 @@ export function workflowsApi(api: ApiClient) {
       unwrap(
         api.DELETE('/api/workflows/{artifact_id}/consents/{consent_id}', {
           params: { path: { artifact_id: id, consent_id: consentId } },
+        }),
+      ),
+    askLenders: (id: string, version: number | null): Promise<WorkflowAskLenders> =>
+      unwrap(
+        api.POST('/api/workflows/{artifact_id}/consent-asks', {
+          params: { path: { artifact_id: id } },
+          body: { version },
+        }),
+      ),
+    consentRequest: (id: string): Promise<WorkflowConsentRequest> =>
+      unwrap(
+        api.GET('/api/workflows/{artifact_id}/consent-request', {
+          params: { path: { artifact_id: id } },
         }),
       ),
     deputies: (id: string): Promise<WorkflowDeputies> =>
@@ -236,7 +289,7 @@ export function workflowsApi(api: ApiClient) {
         }),
       ),
     handover: (id: string, newOwner: string): Promise<WorkflowHandover> =>
-      unwrap(
+      irreversible(
         api.POST('/api/workflows/{artifact_id}/handover', {
           params: { path: { artifact_id: id } },
           body: { new_owner_user_id: newOwner },
@@ -312,7 +365,7 @@ export function workflowsApi(api: ApiClient) {
     run: (runId: string): Promise<WorkflowRunDetail> =>
       unwrap(api.GET('/api/workflow-runs/{run_id}', { params: { path: { run_id: runId } } })),
     cancelRun: (runId: string): Promise<WorkflowRunCancel> =>
-      unwrap(
+      irreversible(
         api.POST('/api/workflow-runs/{run_id}/cancel', { params: { path: { run_id: runId } } }),
       ),
     reconcileInvocation: (
@@ -320,7 +373,7 @@ export function workflowsApi(api: ApiClient) {
       invocationId: string,
       outcome: WorkflowReconcileOutcome,
     ): Promise<WorkflowReconcile> =>
-      unwrap(
+      irreversible(
         api.POST('/api/workflow-runs/{run_id}/invocations/{invocation_id}/reconcile', {
           params: { path: { run_id: runId, invocation_id: invocationId } },
           body: { outcome },
@@ -338,6 +391,17 @@ export function workflowsApi(api: ApiClient) {
             ...(from ? { from_step: from.fromStep, seed_run_id: from.seedRunId } : {}),
             ...(input ? { input } : {}),
           },
+        }),
+      ),
+    startVersionTest: (
+      id: string,
+      version: number,
+      input?: Record<string, unknown>,
+    ): Promise<WorkflowRun> =>
+      unwrap(
+        api.POST('/api/workflows/{artifact_id}/test-runs', {
+          params: { path: { artifact_id: id } as never },
+          body: { version, ...(input ? { input } : {}) },
         }),
       ),
     startReplay: (

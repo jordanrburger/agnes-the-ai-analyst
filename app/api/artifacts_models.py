@@ -261,7 +261,9 @@ class ArtifactHeadSystem(_Out):
 class ArtifactViewerSharing(_Out):
     level: Literal["private", "groups", "everyone", "public"]
     groups: list[str] = []
-    people: int = 0
+    people: int | None = Field(
+        default=0, description="People it is shared with directly; null when the caller cannot manage it."
+    )
 
 
 class ArtifactViewerStatusBars(_Out):

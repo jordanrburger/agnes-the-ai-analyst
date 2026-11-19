@@ -6,6 +6,8 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
+MAX_NOTICE_TITLE_CHARS = 80
+
 
 def deliver(user: str, payload: dict[str, Any]) -> bool:
     from app.notifications import coordination, inbox_envelope, notify_channel
@@ -27,3 +29,22 @@ def deliver(user: str, payload: dict[str, Any]) -> bool:
     except Exception:
         logger.warning("workflow notification for %s stored but not pushed live", user, exc_info=True)
     return True
+
+
+def workflow_title(artifact_id: str) -> str | None:
+    from app.notifications import clip_text
+
+    try:
+        from src.repositories import artifacts_repo
+
+        raw = (artifacts_repo().get(artifact_id) or {}).get("title")
+    except Exception:
+        logger.warning("the title of workflow %s could not be read for a notice", artifact_id, exc_info=True)
+        return None
+    return clip_text(raw, MAX_NOTICE_TITLE_CHARS)
+
+
+def workflow_url(artifact_id: str) -> str:
+    from urllib.parse import quote
+
+    return f"/workflows/{quote(str(artifact_id), safe='')}"

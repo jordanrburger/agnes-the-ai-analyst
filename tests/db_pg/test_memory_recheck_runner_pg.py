@@ -139,9 +139,17 @@ def test_an_errored_recheck_opens_nothing_and_stays_due(world):
     assert _due() == [item_id]
 
 
-def test_a_group_item_is_never_rechecked(world):
+def _group_knowledge_off(monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: name != "memory_group_scoped_knowledge" and real(name))
+
+
+def test_a_group_item_is_never_rechecked_while_group_knowledge_is_off(world, monkeypatch):
     from src.repositories import memory_checks_repo
 
+    _group_knowledge_off(monkeypatch)
     item_id = _item(world, audience=f"group:{world.add_group('Finance', [], [])}")
     _request(item_id)
     executor = _executor()
@@ -286,3 +294,88 @@ def test_a_verdict_never_lands_on_a_revision_approved_mid_run(world):
 
     _run(_executor(on_call=approve_an_edit))
     assert _get(item_id)["verification"] != "verified"
+
+
+def _backfill_run(monkeypatch, extractor, *, on=True):
+    from src.corporate_memory import recheck_runner
+    from src.corporate_memory.check_runner import Catalog
+
+    monkeypatch.setattr(recheck_runner, "backfill_on", lambda: on)
+    return recheck_runner.run_rechecks(
+        executor=_executor(),
+        deadline=time.monotonic() + 3600,
+        extractor=extractor,
+        catalog=Catalog(tables=frozenset(), metrics=frozenset()),
+    )
+
+
+def _item_checks(item_id):
+    from src.repositories import memory_checks_repo
+
+    return memory_checks_repo().list_checks(item_id=item_id, reader=MemoryReader.organisation())
+
+
+def test_an_item_without_checks_gets_checks_and_is_requested_for_a_recheck(world, monkeypatch):
+    item_id = _item(world, checks=0)
+    stats = _backfill_run(monkeypatch, DraftingExtractor())
+    assert stats["checks_backfilled"] == 1
+    [check] = _item_checks(item_id)
+    assert (check["origin"], check["created_by"], check["proposal_id"]) == ("authored", "memory-check-backfill", None)
+    assert check["expectations"]["expected_source"] == {"memory_item": item_id}
+    assert _due() == [item_id]
+
+
+def test_backfill_drafts_nothing_while_its_switch_is_off(world, monkeypatch):
+    item_id = _item(world, checks=0)
+    extractor = DraftingExtractor()
+    stats = _backfill_run(monkeypatch, extractor, on=False)
+    assert (stats["checks_backfilled"], extractor.calls) == (0, 0)
+    assert _item_checks(item_id) == []
+
+
+def _latest_reason(item_id):
+    from src.repositories import memory_checks_repo
+
+    latest = memory_checks_repo().latest_recheck(item_id, reader=MemoryReader.organisation())
+    return latest["reason"] if latest else None
+
+
+def test_backfill_takes_one_item_a_tick_and_does_not_retry_an_undrafted_one(world, monkeypatch):
+    older = _item(world, checks=0, updated_days_ago=2)
+    newer = _item(world, "Bench is the bench flag.", checks=0)
+    extractor = DraftingExtractor(checks=[])
+    assert _backfill_run(monkeypatch, extractor)["checks_not_drafted"] == 1
+    assert (_latest_reason(older), _latest_reason(newer), extractor.calls) == ("checks_not_drafted", None, 1)
+    _backfill_run(monkeypatch, extractor)
+    assert (_latest_reason(newer), extractor.calls) == ("checks_not_drafted", 2)
+    assert _backfill_run(monkeypatch, extractor)["checks_not_drafted"] == 0
+    assert extractor.calls == 2
+
+
+class _TimingOutExtractor:
+    calls = 0
+
+    def extract_json(self, **kwargs):
+        from connectors.llm.exceptions import LLMTimeoutError
+
+        self.calls += 1
+        raise LLMTimeoutError("slow")
+
+
+def test_a_drafting_error_records_nothing_and_a_later_tick_tries_again(world, monkeypatch):
+    item_id = _item(world, checks=0)
+    failing = _TimingOutExtractor()
+    assert _backfill_run(monkeypatch, failing)["check_draft_errors"] == 1
+    assert _latest_reason(item_id) is None
+    assert _backfill_run(monkeypatch, DraftingExtractor())["checks_backfilled"] == 1
+
+
+def test_backfill_pages_past_items_it_cannot_check(world, monkeypatch):
+    from src.corporate_memory import recheck_runner
+
+    monkeypatch.setattr(recheck_runner, "MAX_BACKFILL_PAGE", 1)
+    _group_knowledge_off(monkeypatch)
+    group_item = _item(world, audience=f"group:{world.add_group('Finance', [], [])}", checks=0, updated_days_ago=3)
+    item_id = _item(world, "Bench is the bench flag.", checks=0)
+    assert _backfill_run(monkeypatch, DraftingExtractor())["checks_backfilled"] == 1
+    assert (len(_item_checks(item_id)), _item_checks(group_item), _latest_reason(group_item)) == (1, [], None)

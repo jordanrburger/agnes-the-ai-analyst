@@ -131,9 +131,16 @@ change (`src/db.py`, `src/repositories/__init__.py`, `tests/conftest.py`,
 and the full suite in the merge queue without asking. "I want to be sure" is not a reason — CI is already computing that
 answer, in parallel, for free.
 
-A change a user can see — a page, a CLI command, an API response — is also
-verified by running it: the `verify-agnes-app` skill launches a disposable
-instance, drives the feature through its map and keeps the evidence for the PR.
+For a behavior change, drive the requested scenario through its normal entry
+point on the integrated candidate before marking the PR ready. Use a local
+instance (`verify-agnes-app`) when it reproduces the relevant conditions.
+Use a test deployment of the candidate when the outcome depends on an external
+integration, deployment wiring or other condition the local run cannot reproduce;
+which instance that is and who agrees to it:
+[`CONTRIBUTING.md` → Dev workflow](../../../CONTRIBUTING.md#dev-workflow), step 2.
+Record the revision, environment, action and observed result in the PR. Fix
+failures on the same PR and repeat the affected scenario; a later commit that
+changes behavior repeats it too.
 
 ## Gate 4 — review (judgment only)
 

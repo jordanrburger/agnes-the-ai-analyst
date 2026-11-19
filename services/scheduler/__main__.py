@@ -842,6 +842,18 @@ def _sharepoint_crawl_watch_schedule() -> "str | None":
     return "every 1h"
 
 
+def _telemetry_identity_watch_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no telemetry-identity-watch row")
+        return None
+    return "every 1h"
+
+
 def _data_app_jobs_due_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -1392,6 +1404,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
         "kind": "sharepoint-crawl-watch",
         "idempotency_key": "sharepoint-crawl-watch",
     },
+    "telemetry-identity-watch": {
+        "kind": "telemetry-identity-watch",
+        "idempotency_key": "telemetry-identity-watch",
+    },
     "service-account-token-expiry": {
         "kind": "service-account-token-expiry",
         "idempotency_key": "service-account-token-expiry",
@@ -1407,6 +1423,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "agent-job-deliveries": {
         "kind": "agent-job-deliveries",
         "idempotency_key": "agent-job-deliveries",
+    },
+    "service-problem-posts": {
+        "kind": "service-problem-posts",
+        "idempotency_key": "service-problem-posts",
     },
     "agent-job-sweep": {
         "kind": "agent-job-sweep",
@@ -2269,6 +2289,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             )
         )
 
+    identity_watch_sched = _telemetry_identity_watch_schedule()
+    if identity_watch_sched is not None:
+        jobs.append(
+            (
+                "telemetry-identity-watch",
+                identity_watch_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["telemetry-identity-watch"],
+            )
+        )
+
     token_expiry_sched = _service_account_token_expiry_schedule()
     if token_expiry_sched is not None:
         jobs.append(
@@ -2331,6 +2364,16 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["agent-job-deliveries"],
+            )
+        )
+        jobs.append(
+            (
+                "service-problem-posts",
+                deliveries_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["service-problem-posts"],
             )
         )
 

@@ -1196,6 +1196,12 @@ def _identity_error(resp, context: str) -> None:
         if code == "identity_hints_disabled":
             typer.echo("[err] identity hints are not switched on on this server", err=True)
             raise typer.Exit(1)
+        if code == "identity_paging_disabled":
+            typer.echo(
+                "[err] identity paging is not switched on on this server (features.telemetry_identity_paging)",
+                err=True,
+            )
+            raise typer.Exit(1)
         if code == "identity_not_found":
             typer.echo(
                 "[err] identity not found — list ids with `agnes admin telemetry identities`",
@@ -1439,31 +1445,124 @@ def health(
         typer.echo(line)
 
 
+_WORKER_LOAD_WINDOWS = ("15m", "1h", "6h", "24h")
+
+
+def _worker_load_lines(data: dict) -> list[str]:
+    period = data["period"]
+    lines = [f"API worker load, last {data['window']} ({period['since']} to {period['until']}, UTC)", ""]
+    lines.append("Routes by CPU time (requests, CPU ms on the event loop + in threads, mean and max wall ms):")
+    for route in data["routes"]:
+        lines.append(
+            f"  {route['method']} {route['route']}: {route['requests']} requests, "
+            f"{route['loop_cpu_ms_sum']:.0f} + {route['thread_cpu_ms_sum']:.0f} ms CPU, "
+            f"wall mean {route['wall_ms_mean']:.1f} ms, max {route['wall_ms_max']:.0f} ms"
+        )
+    if not data["routes"]:
+        lines.append("  no requests were measured in this period")
+    lines.append("")
+    lines.append("Server processes:")
+    for worker in data["workers"]:
+        lines.append(
+            f"  {worker['replica']}: loop lag mean {worker['lag_ms_mean']:.1f} ms, max {worker['lag_ms_max']:.0f} ms; "
+            f"CPU {worker['process_cpu_ms']:.0f} ms, not attributed {worker['unattributed_cpu_ms']:.0f} ms; "
+            f"database pool {worker['pool_waits']} of "
+            f"{worker['pool_acquires'] + worker['pool_timeouts']} attempts waited, "
+            f"longest {worker['pool_wait_ms_max']:.0f} ms, {worker['pool_timeouts']} timed out, "
+            f"up to {worker['pool_in_use_max']} of "
+            f"{'unlimited' if worker['pool_capacity'] < 0 else worker['pool_capacity']} connections in use"
+        )
+    if not data["workers"]:
+        lines.append("  no server process reported in this period")
+    lines.append("")
+    lines.append("source: server")
+    return lines
+
+
+@app.command("worker-load", rich_help_panel=_SECTION_SESSIONS)
+def worker_load(
+    window: str = typer.Option("1h", "--window", help="Period to cover: 15m, 1h, 6h or 24h."),
+    limit: int = typer.Option(50, "--limit", min=1, max=500, help="Maximum routes."),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON instead of a summary."),
+):
+    """Show which routes use the server's CPU and how loaded each process is.
+
+    Per route: requests, wall time and CPU time. Per server process: event-loop lag, CPU not attributed to a route, and waits for a database connection.
+    Server-only: the server's own processes record these numbers and they are never pulled locally.
+    """
+    if window not in _WORKER_LOAD_WINDOWS:
+        typer.echo(f"[err] --window must be one of {', '.join(_WORKER_LOAD_WINDOWS)}", err=True)
+        raise typer.Exit(2)
+    resp = api_get("/api/admin/telemetry/worker-load", params={"window": window, "limit": limit})
+    if resp.status_code == 404:
+        typer.echo(
+            "[err] worker load metrics are not switched on on this server (features.worker_load_metrics)", err=True
+        )
+        raise typer.Exit(1)
+    _handle_llm_error(resp, "worker load")
+    data = {**resp.json(), "origin": "server"}
+    if as_json:
+        typer.echo(json.dumps(data, indent=2, default=str))
+        return
+    for line in _worker_load_lines(data):
+        typer.echo(line)
+
+
 @app.command("identities", rich_help_panel=_SECTION_SESSIONS)
 def identities(
     unassigned: bool = typer.Option(False, "--unassigned", help="Only identities without an account."),
-    limit: int = typer.Option(100, "--limit", min=1, max=500, help="Maximum rows."),
+    with_unassigned_sessions: bool = typer.Option(
+        False,
+        "--with-unassigned-sessions",
+        help="Only identities with unassigned sessions, most first (needs identity paging on the server).",
+    ),
+    limit: int = typer.Option(100, "--limit", min=1, max=500, help="Rows per page."),
+    cursor: str | None = typer.Option(None, "--cursor", help="Continue from the cursor a previous page printed."),
+    follow: bool = typer.Option(False, "--all", help="Follow the cursor to the last page."),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON instead of a list."),
 ):
-    """List client identities seen through shared tokens."""
-    resp = api_get(_IDENTITIES_PATH, params={"unassigned": unassigned, "limit": limit})
-    _identity_error(resp, "telemetry identities")
-    rows = resp.json()["identities"]
+    """List client identities seen through shared tokens.
+
+    Client identities are server app-state and are never pulled locally, so
+    there is no --scope.
+    """
+    params: dict = {"unassigned": unassigned, "limit": limit}
+    if with_unassigned_sessions:
+        params["with_unassigned_sessions"] = True
+    if cursor:
+        params["cursor"] = cursor
+    rows: list[dict] = []
+    while True:
+        resp = api_get(_IDENTITIES_PATH, params=params)
+        _identity_error(resp, "telemetry identities")
+        body = resp.json()
+        if follow and body.get("total") is None:
+            typer.echo("[err] --all needs identity paging on the server (features.telemetry_identity_paging)", err=True)
+            raise typer.Exit(1)
+        rows += body["identities"]
+        if not (follow and body.get("next_cursor")):
+            break
+        params["cursor"] = body["next_cursor"]
     if as_json:
         typer.echo(json.dumps(rows, indent=2, default=str))
-        return
-    for r in rows:
-        typer.echo(
-            f"{r['id']}  {r['kind']:8s} {r['value']}  -> {r.get('user_email') or 'unassigned'}  "
-            f"({r.get('sessions', 0)} sessions)"
-        )
-        hint = "  ".join(
-            f"{label} {r[field]}"
-            for label, field in (("user.email", "hint_user_email"), ("agnes.user", "hint_agnes_user"))
-            if r.get(field)
-        )
-        if hint:
-            typer.echo(f"    hint: {hint}")
+    else:
+        for r in rows:
+            counts = f"{r.get('sessions', 0)} sessions"
+            if r.get("unassigned_sessions") is not None:
+                counts += f", {r['unassigned_sessions']} unassigned"
+            typer.echo(f"{r['id']}  {r['kind']:8s} {r['value']}  -> {r.get('user_email') or 'unassigned'}  ({counts})")
+            hint = "  ".join(
+                f"{label} {r[field]}"
+                for label, field in (("user.email", "hint_user_email"), ("agnes.user", "hint_agnes_user"))
+                if r.get(field)
+            )
+            if hint:
+                typer.echo(f"    hint: {hint}")
+    if body.get("total") is not None:
+        more = f"; next page: --cursor {body['next_cursor']}" if body.get("next_cursor") else ""
+        typer.echo(f"{len(rows)} shown, {body['total']} match{more}", err=as_json)
+    if not as_json:
+        typer.echo("source: server")
 
 
 @app.command("claims", rich_help_panel=_SECTION_SESSIONS)

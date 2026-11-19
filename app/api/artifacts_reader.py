@@ -40,6 +40,7 @@ import json
 import logging
 import mimetypes
 import re
+import secrets
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import replace
@@ -186,6 +187,7 @@ _STATIC_FILES: dict[str, tuple[str, str]] = {
     "look-next.css": ("css/look-next.css", "text/css; charset=utf-8"),
     "color-roles.css": ("css/color-roles.css", "text/css; charset=utf-8"),
     "guest-frame.js": ("artifacts/guest-frame.js", "application/javascript; charset=utf-8"),
+    "guest-drafts.js": ("artifacts/guest-drafts.js", "application/javascript; charset=utf-8"),
     "ask-helper.js": ("artifacts/ask-helper.js", "application/javascript; charset=utf-8"),
     "embeds.js": ("artifacts/embeds.js", "application/javascript; charset=utf-8"),
     "review-embed.js": ("artifacts/review-embed.js", "application/javascript; charset=utf-8"),
@@ -850,7 +852,11 @@ def _insertion_point(prefix: bytes) -> int:
     return open_end if open_end is not None else 0
 
 
-def _with_head_snippet(iterator: Iterator[bytes], snippet: bytes) -> Iterator[bytes]:
+_PAPER_SNIPPET = b"<style>:where(html){background:#fff;color-scheme:light}</style>"
+_DARK_AWARE = re.compile(rb"color-scheme|/ds/[^\"'\s]+/css", re.IGNORECASE)
+
+
+def _with_head_snippet(iterator: Iterator[bytes], snippet: bytes, *, paper: bool = False) -> Iterator[bytes]:
     """The document with ``snippet`` spliced in right after ``<head>``.
 
     The one place the reader looks inside the author's bytes, and only as far
@@ -872,7 +878,8 @@ def _with_head_snippet(iterator: Iterator[bytes], snippet: bytes) -> Iterator[by
                     break
                 buffered += chunk
             at = _insertion_point(buffered)
-            yield buffered[:at] + snippet + buffered[at:]
+            extra = _PAPER_SNIPPET if paper and not _DARK_AWARE.search(buffered) else b""
+            yield buffered[:at] + snippet + extra + buffered[at:]
             if not exhausted:
                 yield from iterator
         finally:
@@ -2380,7 +2387,7 @@ def _open_document(ctx: ReaderContext, number: int, *, source: str) -> Iterator[
     return _Primed(first, iterator)
 
 
-def _data_tail(ctx: ReaderContext, number: int | None, *, screen: bool = False) -> bytes | None:
+def _data_tail(ctx: ReaderContext, number: int | None, *, screen: bool = False, draft_load: str = "") -> bytes | None:
     """The live-data helper tag and this reader's data token, or nothing.
 
     Minted here and only here, for a SIGNED-IN reader of an artifact that
@@ -2393,12 +2400,16 @@ def _data_tail(ctx: ReaderContext, number: int | None, *, screen: bool = False) 
     forms = bool(pub.get("form_responses"))
     shown = number if number is not None else pub.get("head_version")
     if ctx.guest is not None:
-        return _forms_only_tail(ctx, int(shown)) if shown is not None and _may_comment_now(ctx) else None
+        if shown is None or not _may_comment_now(ctx):
+            return None
+        return _forms_only_tail(ctx, int(shown), draft_load=draft_load)
 
     def _bare() -> bytes | None:
         if not forms:
             return None
-        tag = pages.live_data_script_tag(str(pub["share_id"]), "", form_responses=True, version=shown)
+        tag = pages.live_data_script_tag(
+            str(pub["share_id"]), "", form_responses=True, version=shown, draft_load=draft_load
+        )
         return ("\n" + tag).encode("utf-8")
 
     if (pub.get("data_mode") or "none") == "none":
@@ -2429,7 +2440,13 @@ def _data_tail(ctx: ReaderContext, number: int | None, *, screen: bool = False) 
     )
     ttl = data_token_ttl(ctx.binding)
     tag = pages.live_data_script_tag(
-        str(pub["share_id"]), token, ttl_s=ttl, form_responses=forms, version=shown, screen=screen
+        str(pub["share_id"]),
+        token,
+        ttl_s=ttl,
+        form_responses=forms,
+        version=shown,
+        screen=screen,
+        draft_load=draft_load,
     )
     return ("\n" + tag).encode("utf-8")
 
@@ -2826,7 +2843,9 @@ def _viewer_forward(request: Request, ctx: ReaderContext, place: viewer_links.Pl
 
         if (ctx.binding or {}).get("sb") != "cookie" or effective_level(ctx.user, ctx.artifact) is None:
             return None
-        target = viewer_links.viewer_url(origin, str(ctx.artifact["id"]), place, full_page=_opens_full_page(ctx.artifact))
+        target = viewer_links.viewer_url(
+            origin, str(ctx.artifact["id"]), place, full_page=_opens_full_page(ctx.artifact)
+        )
     else:
         member = request.cookies.get(cookie_name(request, viewer_links.MEMBER_COOKIE))
         if not (member or unlocked) or not viewer_links.opened_in_tab(request, strict=True):
@@ -2951,6 +2970,10 @@ def _guest_reader(
         if viewer_links.screen_from(request.query_params):
             frame_query["refresh"] = "auto"
     frame_query.update(viewer_links.tags_from(request.query_params))
+    draft_reader = _draft_reader(ctx) if _may_comment_now(ctx) else ""
+    draft_load = secrets.token_hex(16) if draft_reader else ""
+    if draft_load:
+        frame_query["dl"] = draft_load
     frame_src = f"/p/{share}/guest/frame" + (f"?{urlencode(frame_query)}" if frame_query else "")
     stored_hidden = pub.get("reader_menu_hidden") or []
     hidden = {key for key in stored_hidden if isinstance(key, str) and key in READER_MENU_ITEMS}
@@ -2969,6 +2992,7 @@ def _guest_reader(
             comments_url=_page_path(ctx, page_id, page_version) + "/review"
             if page_id
             else f"/p/{share}/review" + (f"?v={int(number)}" if number else ""),
+            draft_reader=_reader_identity(ctx),
         )
         if ctx.guest is not None
         else None
@@ -3009,6 +3033,9 @@ def _guest_reader(
         if ctx.user is not None
         else None,
         tail="" if page_id or number else _watch_tail(ctx, request).decode("utf-8"),
+        draft_reader=draft_reader,
+        draft_load=draft_load,
+        draft_page=page_id or "",
     )
     response = HTMLResponse(page)
     apply_chrome_headers(response)
@@ -3780,7 +3807,7 @@ def version_embed(
     head = (_passage_snippet() if mode == "view" else b"") + _ai_snippet(ctx, number)
     if inert == "1" and scheme in pages.PREVIEW_SCHEMES:
         head = (pages.preview_scheme_script_tag(scheme) + "\n").encode("utf-8") + head
-    body = _with_head_snippet(stream, head)
+    body = _with_head_snippet(stream, head, paper=mode == "view")
     diff_tail = _embed_diff_tail(ctx, number, vs)
     if diff_tail:
         body = _chain(body, diff_tail)
@@ -3832,11 +3859,28 @@ def _view_frame_tail(ctx: ReaderContext, parent: str) -> bytes:
     return _present_tail(ctx, entry="parent") + bridge.encode("utf-8")
 
 
-def _forms_only_tail(ctx: ReaderContext, number: int) -> bytes | None:
+def _forms_only_tail(ctx: ReaderContext, number: int, *, draft_load: str = "") -> bytes | None:
     if not ctx.artifact.get("form_responses"):
         return None
-    tag = pages.live_data_script_tag(str(ctx.artifact["share_id"]), "", form_responses=True, version=int(number))
+    tag = pages.live_data_script_tag(
+        str(ctx.artifact["share_id"]), "", form_responses=True, version=int(number), draft_load=draft_load
+    )
     return ("\n" + tag).encode("utf-8")
+
+
+def _reader_identity(ctx: ReaderContext) -> str:
+    if ctx.guest is not None:
+        return "g:" + str(ctx.guest.guest_id)
+    actor = (ctx.actor or {}).get("id")
+    return "u:" + str(actor) if actor else ""
+
+
+def _draft_reader(ctx: ReaderContext) -> str:
+    from src.artifacts.guests import guests_enabled
+
+    if not ctx.artifact.get("form_responses") or not guests_enabled():
+        return ""
+    return _reader_identity(ctx)
 
 
 def _viewer_reads_as_self(ctx: ReaderContext) -> bool:
@@ -3918,7 +3962,7 @@ def page_version_embed(
         page_id,
     )
     if mode == "view":
-        body = _with_head_snippet(body, _passage_snippet())
+        body = _with_head_snippet(body, _passage_snippet(), paper=True)
     diff_tail = _page_embed_diff_tail(ctx, page_id, row, vs)
     if diff_tail:
         body = _chain(body, diff_tail)
@@ -4571,7 +4615,10 @@ def reader_sign_in(request: Request, page: str = "", ctx: ReaderContext = _READ)
     origin = main_origin()
     if origin and ctx.user is not None and effective_level(ctx.user, ctx.artifact):
         target = viewer_links.viewer_url(
-            origin, str(ctx.artifact["id"]), viewer_links.Place(page_id=page_id), full_page=_opens_full_page(ctx.artifact)
+            origin,
+            str(ctx.artifact["id"]),
+            viewer_links.Place(page_id=page_id),
+            full_page=_opens_full_page(ctx.artifact),
         )
     response = RedirectResponse(target, status_code=302)
     apply_chrome_headers(response)
@@ -4587,6 +4634,7 @@ def guest_frame(
     page: str = "",
     page_version: int | None = None,
     latest: int = 0,
+    dl: str = "",
     ctx: ReaderContext = _READ,
 ) -> Response:
     from app.instance_config import get_artifact_viewer_enabled
@@ -4628,7 +4676,15 @@ def guest_frame(
     )
     tail = (
         (_present_tail(ctx, head=v is None or latest == 1) or b"")
-        + (_data_tail(ctx, int(number), screen=latest == 1 and viewer_links.screen_from(request.query_params)) or b"")
+        + (
+            _data_tail(
+                ctx,
+                int(number),
+                screen=latest == 1 and viewer_links.screen_from(request.query_params),
+                draft_load=dl,
+            )
+            or b""
+        )
         + _engagement_tail(ctx, request, int(number))
         + helper
     )
@@ -4695,6 +4751,7 @@ def review(request: Request, v: int | None = None, ctx: ReaderContext = _READ) -
             identity=_guest_identity_note(ctx),
             sign_out_csrf=token,
             guest_note=_member_guest_note(ctx),
+            draft_reader=_reader_identity(ctx) if ctx.guest is not None else "",
         )
     )
     set_csrf_cookie(response, request, token)
@@ -4798,6 +4855,7 @@ def _page_review_response(request: Request, ctx: ReaderContext, page_id: str, nu
             identity=_guest_identity_note(ctx),
             sign_out_csrf=token,
             guest_note=_member_guest_note(ctx),
+            draft_reader=_reader_identity(ctx) if ctx.guest is not None else "",
             page_id=str(page["id"]),
             revision=int(row["number"]),
             head_revision=int(page["head_version"]),
