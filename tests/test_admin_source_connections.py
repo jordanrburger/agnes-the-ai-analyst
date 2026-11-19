@@ -501,6 +501,10 @@ class TestSourceConnectionsUpdate:
         assert resent.status_code == 200, resent.text
         assert kept.json()["name"] == resent.json()["name"] == f"  {legacy} "
 
+        source_connections_repo().update(ok.json()["id"], name="\tProduction")
+        cleaned = c.put(f"{BASE}/{ok.json()['id']}", json={"name": "Production"}, headers=headers)
+        assert cleaned.status_code == 200 and cleaned.json()["name"] == "Production"
+
     def test_update_rename_to_existing_name_returns_409(self, seeded_app):
         c = seeded_app["client"]
         token = seeded_app["admin_token"]
