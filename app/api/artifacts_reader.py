@@ -5010,7 +5010,7 @@ async def create_form_response(request: Request, ctx: ReaderContext = _READ) -> 
     return response
 
 
-def _draft_owner(ctx: ReaderContext) -> Any:
+def _draft_owner(ctx: ReaderContext, claimed: str | None) -> Any:
     from src.artifacts import reader_drafts
     from src.artifacts.errors import QuotaExceeded
     from src.artifacts.guests import guests_enabled
@@ -5030,6 +5030,8 @@ def _draft_owner(ctx: ReaderContext) -> Any:
     if kind not in ("g", "u") or not reader_id:
         raise ArtifactError("sign_in_required", 403, "sign in to keep answers for your account")
     owner = reader_drafts.Reader(kind=kind, id=reader_id)
+    if claimed != owner.key:
+        raise ArtifactError("reader_mismatch", 409, "this page was opened by another reader; reload it")
     if not _under_limit(reader_drafts.RATE_LIMIT, "artifact-reader-drafts", owner.key, ctx.artifact_id):
         raise QuotaExceeded("too many requests to keep answers; try again in a minute")
     return owner
@@ -5070,6 +5072,7 @@ def _audit_draft(ctx: ReaderContext, action: str, version: int, page: str, **ext
 
 @router.get("/p/{share_id}/drafts", dependencies=[Depends(_require_host_scope)])
 def list_reader_drafts(
+    request: Request,
     cursor: str | None = Query(default=None, max_length=160),
     limit: int = Query(default=50, ge=1, le=100),
     ctx: ReaderContext = _READ,
@@ -5079,12 +5082,13 @@ def list_reader_drafts(
     Counts only, never the answers; only the signed-in reader's own."""
     from src.artifacts import reader_drafts
 
-    owner = _draft_owner(ctx)
+    owner = _draft_owner(ctx, request.headers.get(reader_drafts.READER_HEADER))
     return _data_json(reader_drafts.unsent(ctx.artifact_id, owner, cursor=cursor, limit=limit))
 
 
 @router.get("/p/{share_id}/drafts/{version}", dependencies=[Depends(_require_host_scope)])
 def get_reader_draft(
+    request: Request,
     version: int = FastAPIPath(ge=1, le=1_000_000_000),
     page: str = Query(default="", max_length=128),
     ctx: ReaderContext = _READ,
@@ -5093,7 +5097,7 @@ def get_reader_draft(
     ``{"version", "page", "fields": {key: {"v", "rev", "at", "deleted"}}, "updated_at"}``."""
     from src.artifacts import reader_drafts
 
-    owner = _draft_owner(ctx)
+    owner = _draft_owner(ctx, request.headers.get(reader_drafts.READER_HEADER))
     return _data_json(reader_drafts.load(ctx.artifact_id, version, reader_drafts.page_key(page), owner))
 
 
@@ -5110,7 +5114,7 @@ async def put_reader_draft(
     ``{"acked": {key: rev}}`` with the revision stored for each field sent."""
     from src.artifacts import reader_drafts
 
-    owner = await asyncio.to_thread(_draft_owner, ctx)
+    owner = await asyncio.to_thread(_draft_owner, ctx, request.headers.get(reader_drafts.READER_HEADER))
     key = reader_drafts.page_key(page)
     changes = reader_drafts.parse_changes(await _draft_body(request))
 
@@ -5124,6 +5128,7 @@ async def put_reader_draft(
 
 @router.delete("/p/{share_id}/drafts/{version}", dependencies=[Depends(_require_host_scope)])
 def delete_reader_draft(
+    request: Request,
     version: int = FastAPIPath(ge=1, le=1_000_000_000),
     page: str = Query(default="", max_length=128),
     ctx: ReaderContext = _READ,
@@ -5131,7 +5136,7 @@ def delete_reader_draft(
     """Remove this reader's unsent form answers for one version (and page) from the server."""
     from src.artifacts import reader_drafts
 
-    owner = _draft_owner(ctx)
+    owner = _draft_owner(ctx, request.headers.get(reader_drafts.READER_HEADER))
     key = reader_drafts.page_key(page)
     removed = reader_drafts.discard(ctx.artifact_id, version, key, owner, guest=ctx.guest)
     _audit_draft(ctx, "artifact.reader_draft.discard", version, key, removed=removed)

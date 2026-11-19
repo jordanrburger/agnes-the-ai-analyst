@@ -4137,13 +4137,12 @@ Anonymous readers keep nothing. The store is `guest-drafts.js`
   sees everything typed into its form.
 - *Storage.* One key per reader, artifact, version and page:
   `agnes.draft.v1:{share}:{version}:{page}:{reader}` (`g:<guest_id>` or
-  `u:<user_id>`), each field `{v, rev, at, deleted}`, plus `opened`, `acked`
-  and `server` revisions only for fields that exist. Writes are debounced 300 ms
+  `u:<user_id>`), each field `{v, rev, at, deleted}`, plus `opened` and
+  `acked` revisions only for fields that exist. Writes are debounced 300 ms
   and flushed on `pagehide`. Each write re-reads the stored record and
-  merges it per field, a value together with its `acked` and `server`
-  revisions (higher `rev`, then later `at`, wins; tombstones count; a field
-  the person typed into in this tab during this load keeps this tab's value),
-  and every tab merges the record again on a `storage` event and
+  merges it per field (higher `rev`, then later `at`, wins; tombstones
+  count; a field's `acked` revision goes with the value that wins), and
+  every tab merges the record again on a `storage` event and
   writes again when it holds a field storage lacks, so two tabs of the same
   page converge on both sets of answers. Limits, in UTF-8 bytes
   in both the helper and the chrome: 200 fields, 32 KB per value, 256 KB per
@@ -4152,9 +4151,8 @@ Anonymous readers keep nothing. The store is `guest-drafts.js`
   storage the browser does not allow at all, or an oversized record shows "Answers not kept on this device: …" in the chrome
   instead of "Answers kept on this device", in the warning colour and on
   its own row on a phone, and `draft-state` tells the document. "Answers
-  kept" appears only after a write succeeded; among fields neither tab typed
-  into, equal revisions and times resolve the same way in every tab (a
-  tombstone, then the greater value).
+  kept" appears only after a write succeeded; equal revisions and times
+  resolve the same way in every tab (a tombstone, then the greater value).
   An explicit guest **Sign out**, from the chrome or the review page, asks
   first when any stored record of that reader (any artifact, version or
   page) holds unsent answers, then removes every key of that reader on the device and writes a
@@ -4186,17 +4184,27 @@ Anonymous readers keep nothing. The store is `guest-drafts.js`
   version and then the row with one upsert (`INSERT … ON CONFLICT DO UPDATE …
   RETURNING`), so a row deleted meanwhile by the retention cleanup is
   recreated rather than missed, and a write that changes no row fails instead
-  of being confirmed. On load the chrome reads `GET
+  of being confirmed (`409 draft_busy`). Every drafts request carries the
+  reader the page was rendered for in `X-Agnes-Draft-Reader`; the server
+  still takes the reader only from the signed-in principal and refuses a
+  missing or different header with `409 reader_mismatch`, so a tab left open
+  by one reader never saves into another reader's account after a different
+  person signs in on that browser. On load the chrome reads `GET
   /p/{share_id}/drafts/{version}?page=`, waiting at most four seconds before
   it restores the form, and again when the page comes back from the back and
-  forward cache. Per field: a local change not yet confirmed stays and is
-  sent with the next sync; otherwise the server value is taken and marked
-  confirmed; a field the browser holds as confirmed that the server no
-  longer has (discarded on another device, or expired) is removed locally. A
-  server copy that arrives after the wait and changes something is sent once
-  more as `draft-restore-late`, which the helper applies, once, only to
-  fields the person has not touched since the load (and fires `agnes:draft`
-  again). So the answers come back on another device. Tabs on one device
+  forward cache. It first merges the stored record (another tab may have
+  written meanwhile) and does nothing when a sign-out happened since the
+  page loaded. Then, per field: a local change not yet confirmed stays and
+  is sent with the next sync; a field whose local or confirmed revision
+  changed while the request was out (a sync confirmed it meanwhile) is left
+  alone; otherwise the server value is taken and marked confirmed; a field
+  the browser holds as confirmed that the server no longer has (discarded
+  on another device, or expired) is removed locally. When that changes
+  something after the form was restored, the chrome sends
+  `draft-restore-late` with the values, a removed field as an empty value,
+  and the helper applies each one to the fields the person has not touched
+  since the load, clearing a removed one (and fires `agnes:draft` again). So
+  the answers come back on another device. Tabs on one device
   still merge through `localStorage` as above. On `pagehide` the chrome sends
   the unconfirmed fields once with `fetch(…, {keepalive: true})`, skipped
   above 60 KB, and reads its answer like any other. The bar says "Answers
@@ -4210,8 +4218,10 @@ Anonymous readers keep nothing. The store is `guest-drafts.js`
   local copy of that reader in the browser, as a sign-out does. A `401` or a
   `403 sign_in_required` is an expired session, not lost access: it stops
   the sync for that page load and keeps the local copy, which is sent after
-  the reader signs in again. Any other `403` (a trashed artifact, a guest
-  made a Reader) and any other `4xx` except `429` also only stop the sync.
+  the reader signs in again. A `409 reader_mismatch` does the same. Any
+  other `403` (a trashed artifact, a guest made a Reader), any other `4xx`
+  except `429`, and a `501` (an instance without Postgres) also only stop
+  the sync.
   Accepted loss: when one field is edited on two devices and one of them was
   offline, its older text overwrites the newer text on the server once it
   reconnects with that unsent edit.

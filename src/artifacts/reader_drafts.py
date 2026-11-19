@@ -21,6 +21,7 @@ MAX_AT = 1e15
 BODY_BYTES = 2 * 1024 * 1024
 RATE_LIMIT = "60/minute"
 ACCESS_ENDED = "access_ended"
+READER_HEADER = "x-agnes-draft-reader"
 LIST_LIMIT = 100
 _PAGE = re.compile(r"[A-Za-z0-9_-]{1,128}")
 
@@ -74,12 +75,14 @@ def page_key(raw: Any) -> str:
 
 
 def _number(raw: Any, name: str, *, low: float, high: float, whole: bool) -> Any:
-    if isinstance(raw, bool) or not isinstance(raw, (int, float)) or not math.isfinite(raw):
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
         raise _refuse("invalid_draft", f"{name} must be a number")
-    if whole and (not float(raw).is_integer()):
-        raise _refuse("invalid_draft", f"{name} must be a whole number")
+    if isinstance(raw, float) and not math.isfinite(raw):
+        raise _refuse("invalid_draft", f"{name} must be a number")
     if raw < low or raw > high:
         raise _refuse("invalid_draft", f"{name} is out of range")
+    if whole and isinstance(raw, float) and not raw.is_integer():
+        raise _refuse("invalid_draft", f"{name} must be a whole number")
     return int(raw) if whole else float(raw)
 
 

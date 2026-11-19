@@ -178,17 +178,35 @@
       serverStopped();
       return Promise.resolve(true);
     }
-    if (response.status !== 403) { return Promise.resolve(false); }
+    if (response.status !== 403 && response.status !== 409) { return Promise.resolve(false); }
     return Promise.resolve().then(function () { return response.json(); }).then(function (body) {
-      return !!body && body.error === "access_ended";
-    }, function () { return false; }).then(function (ended) {
-      if (ended) { serverRefused(); } else { serverStopped(); }
+      return body && typeof body.error === "string" ? body.error : "";
+    }, function () { return ""; }).then(function (error) {
+      if (response.status === 409 && error !== "reader_mismatch") {
+        var failure = new Error("failed");
+        failure.status = 409;
+        throw failure;
+      }
+      if (error === "access_ended") { serverRefused(); } else { serverStopped(); }
       return true;
     });
   }
 
+  function stopsSync(failure) {
+    var status = failure && failure.status;
+    return !!status && (status === 501 || (status !== 429 && status < 500));
+  }
+
+  function lateRestore(shown) {
+    if (!shown || !draftPort) { return; }
+    var fields = drafts.values();
+    Object.keys(shown).forEach(function (key) { fields[key] = shown[key]; });
+    toDocument({ type: "draft-restore-late", fields: fields });
+  }
+
   function serverCall(method, url, body) {
-    var init = { method: method, credentials: "same-origin", headers: { accept: "application/json" } };
+    var init = { method: method, credentials: "same-origin",
+      headers: { accept: "application/json", "x-agnes-draft-reader": draftReader } };
     if (body !== undefined) {
       init.headers["content-type"] = "application/json";
       init.body = body;
@@ -214,23 +232,27 @@
 
   function loadServer() {
     window.setTimeout(serverReady, LOAD_WAIT_MS);
+    var since = drafts.since();
     serverCall("GET", rowUrl).then(function (body) {
       if (body && body.fields && typeof body.fields === "object" && !drafts.gone()) {
         serverLoaded = true;
-        var late = drafts.load(body.fields) && restoredEarly && draftPort;
-        synced = true;
-        if (late) { toDocument({ type: "draft-restore-late", fields: drafts.values() }); }
+        var shown = drafts.load(body.fields, since);
+        synced = !drafts.gone();
+        if (restoredEarly) { lateRestore(shown); }
       }
       serverReady();
       showDraft();
-    }, serverReady);
+    }, function (failure) {
+      if (stopsSync(failure)) { serverStopped(); } else { serverReady(); }
+    });
   }
 
   function recheck(event) {
     if (!event || !event.persisted || serverState === "off" || drafts.gone()) { return; }
+    var since = drafts.since();
     serverCall("GET", rowUrl).then(function (body) {
-      if (body && body.fields && typeof body.fields === "object" && !drafts.gone() && drafts.load(body.fields) && draftPort) {
-        toDocument({ type: "draft-restore-late", fields: drafts.values() });
+      if (body && body.fields && typeof body.fields === "object" && !drafts.gone()) {
+        lateRestore(drafts.load(body.fields, since));
       }
     }, function () {});
   }
@@ -249,7 +271,7 @@
       showDraft();
     }, function (failure) {
       syncing = false;
-      if (failure && failure.status && failure.status !== 429 && failure.status < 500) { serverState = "off"; }
+      if (stopsSync(failure)) { serverState = "off"; }
     });
   }
 
@@ -262,7 +284,7 @@
     try {
       window.fetch(rowUrl, {
         method: "PUT", keepalive: true, credentials: "same-origin",
-        headers: { "content-type": "application/json" }, body: body
+        headers: { "content-type": "application/json", "x-agnes-draft-reader": draftReader }, body: body
       }).then(refusal).catch(function () {});
     } catch (e) { return; }
   }

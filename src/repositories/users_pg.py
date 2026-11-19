@@ -508,6 +508,7 @@ class UsersPgRepository:
             ArtifactAccessEndsPgRepository(self._engine).delete_target_in(conn, "user", user_id)
             from src.repositories.artifact_reader_drafts_pg import ArtifactReaderDraftsPgRepository
 
+            conn.execute(sa.text("SELECT 1 FROM users WHERE id = :user_id FOR UPDATE"), {"user_id": user_id})
             ArtifactReaderDraftsPgRepository.delete_reader_in(conn, "u", user_id)
             conn.execute(
                 sa.text("DELETE FROM user_group_members WHERE user_id = :user_id"),

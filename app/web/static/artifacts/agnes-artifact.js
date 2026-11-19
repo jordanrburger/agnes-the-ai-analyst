@@ -88,7 +88,7 @@
   var DRAFT_RESTORE_MS = 5000;
   var DRAFT_RESTORE_WRITES = 5;
   var drafts = {
-    port: null, doc: "", restored: false, late: false, restoring: false, touched: {}, latest: {},
+    port: null, doc: "", restored: false, restoring: false, touched: {}, latest: {},
     custom: {}, customSet: {}, pending: {}, written: {}, writes: {}, observer: null, scheduled: false,
     state: "", submitKeys: null
   };
@@ -1157,8 +1157,6 @@
       draftRestore(fields);
       return;
     }
-    if (drafts.late) { return; }
-    drafts.late = true;
     endRestore();
     var untouched = {};
     Object.keys(fields).forEach(function (key) {

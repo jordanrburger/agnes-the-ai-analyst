@@ -86,12 +86,22 @@
     delete record.opened[key];
   }
 
+  function same(a, b) {
+    return !!a && !!b && a.rev === b.rev && a.at === b.at && a.deleted === b.deleted && a.v === b.v;
+  }
+
   function merge(mine, theirs) {
     var fields = {};
+    var acked = {};
     Object.keys(mine.fields).concat(Object.keys(theirs.fields)).forEach(function (key) {
-      fields[key] = pick(mine.fields[key], theirs.fields[key]);
+      var a = mine.fields[key];
+      var b = theirs.fields[key];
+      fields[key] = pick(a, b);
+      var confirmed = same(a, b) ? Math.max(mine.acked[key] || 0, theirs.acked[key] || 0) :
+        (fields[key] === a ? mine.acked[key] : theirs.acked[key]) || 0;
+      if (confirmed) { acked[key] = confirmed; }
     });
-    return prune({ fields: fields, acked: highest(mine.acked, theirs.acked), opened: highest(mine.opened, theirs.opened) });
+    return prune({ fields: fields, acked: acked, opened: highest(mine.opened, theirs.opened) });
   }
 
   function oldestTombstone(record) {
@@ -284,19 +294,33 @@
         });
         return out;
       },
-      load: function (incoming) {
-        if (gone || !incoming || typeof incoming !== "object") { return false; }
-        var shown = false;
+      since: function () {
+        var out = {};
+        Object.keys(record.fields).forEach(function (key) { out[key] = [record.fields[key].rev, record.acked[key] || 0]; });
+        return out;
+      },
+      load: function (incoming, since) {
+        if (gone || !incoming || typeof incoming !== "object") { return null; }
+        if (signedOut()) { drop(); return null; }
+        var place = storage();
+        if (place) { record = merge(record, parse(read())); }
+        var before = since && typeof since === "object" ? since : null;
+        var shown = {};
         Object.keys(record.fields).concat(Object.keys(incoming)).forEach(function (key) {
-          if (key.length > KEY_CHARS) { return; }
+          if (key.length > KEY_CHARS || Object.prototype.hasOwnProperty.call(shown, key)) { return; }
           var mine = record.fields[key];
-          if (mine && mine.rev > (record.acked[key] || 0)) { return; }
+          var acked = record.acked[key] || 0;
+          if (mine && mine.rev > acked) { return; }
+          if (before) {
+            var then = Object.prototype.hasOwnProperty.call(before, key) ? before[key] : [0, 0];
+            if (then[0] !== (mine ? mine.rev : 0) || then[1] !== acked) { return; }
+          }
           var raw = Object.prototype.hasOwnProperty.call(incoming, key) ? incoming[key] : null;
           if (!raw || typeof raw.v !== "string" || typeof raw.rev !== "number" || !isFinite(raw.rev)) {
             if (!mine || mine.deleted) { return; }
             record.fields[key] = { v: "", rev: mine.rev + 1, at: Date.now(), deleted: true };
             record.acked[key] = mine.rev + 1;
-            shown = true;
+            shown[key] = "";
             return;
           }
           var deleted = raw.deleted === true;
@@ -305,16 +329,16 @@
           var rev = mine ? Math.max(raw.rev, mine.rev + 1) : raw.rev;
           record.fields[key] = { v: value, rev: rev, at: Number(raw.at) || 0, deleted: deleted };
           record.acked[key] = rev;
-          shown = true;
+          shown[key] = value;
         });
         sizes = {};
         prune(record);
-        if (shown) {
+        if (Object.keys(shown).length) {
           dirty = true;
-          schedule();
-          changed();
+          save();
+          return shown;
         }
-        return shown;
+        return null;
       },
       ack: function (revs) {
         Object.keys(revs || {}).forEach(function (key) {

@@ -353,13 +353,21 @@ const scenarios = {
       authorSaw: seen.length > 2,
     };
   },
-  async a_late_restore_fills_only_untouched_fields_once() {
+  async a_late_restore_fills_only_untouched_fields_each_time() {
     const f = form();
     restore({'f:n:q#0': 'early'});
     f.q1.value = 'typed'; user(f.q1);
     port.onmessage({data: {type: 'draft-restore-late', fields: {'f:n:q#0': 'server', 'f:n:q#1': 'server', 'f:i:notes': 'server note'}}});
-    port.onmessage({data: {type: 'draft-restore-late', fields: {'f:i:notes': 'again'}}});
-    return {q0: f.q0.value, q1: f.q1.value, notes: f.notes.value};
+    const first = f.notes.value;
+    port.onmessage({data: {type: 'draft-restore-late', fields: {'f:i:notes': 'again', 'f:n:q#1': 'server again'}}});
+    return {q0: f.q0.value, q1: f.q1.value, first, notes: f.notes.value};
+  },
+  async a_late_restore_clears_an_untouched_field_the_server_removed() {
+    const f = form();
+    restore({'f:i:notes': 'old'});
+    const restored = f.notes.value;
+    port.onmessage({data: {type: 'draft-restore-late', fields: {'f:i:notes': ''}}});
+    return {restored, notes: f.notes.value};
   },
   async binds_only_a_port_its_parent_sends() {
     const f = form();
@@ -575,6 +583,16 @@ const intervals = [];
 const fetches = [];
 const server = {status: {}, error: {}, held: null, hold: false, put: {acked: {}}, row: {fields: {}},
   list: {data: [], has_more: false, next_cursor: null}};
+if (SCENARIO === 'server_a_get_answered_after_a_confirmed_put_changes_nothing') {
+  store.set('agnes.draft.v1:s1:2::g:me', JSON.stringify({fields: {q: {v: 'new', rev: 2, at: 2, deleted: false}}, acked: {q: 1}, opened: {}}));
+  server.hold = true;
+  server.row = {fields: {q: {v: 'old', rev: 1, at: 1, deleted: false}}};
+  server.put = {acked: {q: 2}};
+}
+if (SCENARIO === 'server_a_late_server_removal_clears_the_restored_field') {
+  store.set('agnes.draft.v1:s1:2::g:me', JSON.stringify({fields: {q: {v: 'old', rev: 1, at: 1, deleted: false}}, acked: {q: 1}, opened: {}}));
+  server.hold = true;
+}
 if (SCENARIO === 'server_discarding_another_version_removes_it_here_and_on_the_server') {
   store.set('agnes.draft.v1:s1:1::g:me', JSON.stringify({fields: {q: {v: 'old version', rev: 1, at: 1, deleted: false}}}));
   server.list = {data: [{version: 1, page: '', fields: 1, updated_at: null}], has_more: false, next_cursor: null};
@@ -595,7 +613,8 @@ if (SCENARIO.startsWith('server_')) {
   window.setInterval = fn => { intervals.push(fn); return intervals.length; };
   window.fetch = (url, init) => {
     const method = (init && init.method) || 'GET';
-    fetches.push({url, method, keepalive: !!(init && init.keepalive), body: init && init.body ? JSON.parse(init.body) : null});
+    fetches.push({url, method, keepalive: !!(init && init.keepalive), body: init && init.body ? JSON.parse(init.body) : null,
+      reader: init && init.headers ? init.headers['x-agnes-draft-reader'] : undefined});
     const code = server.status[method] || 200;
     const ok = code >= 200 && code < 300;
     const body = () => (!ok ? server.error[method] || {} : method === 'PUT' ? server.put : method === 'DELETE' ? null :
@@ -959,11 +978,36 @@ const scenarios = {
     return {restored, sent, shown, values: D.store('agnes.draft.v1:s1:2::g:me', 'g:me').values(),
       puts: puts.length, keepalive: puts.filter(f => f.keepalive).map(f => Object.keys(f.body.fields)),
       gets: fetches.filter(f => f.method === 'GET').map(f => f.url),
+      readers: Array.from(new Set(fetches.map(f => f.reader))),
       elsewhere: {hidden: box.hidden, text: elsewhere['gr-elsewhere-text'].textContent, href: elsewhere['gr-elsewhere-open'].attrs.href}};
   },
   async server_sync_refused_401() { return refusedSync(401, null); },
   async server_sync_refused_sign_in_required() { return refusedSync(403, 'sign_in_required'); },
   async server_sync_refused_insufficient_level() { return refusedSync(403, 'insufficient_level'); },
+  async server_sync_refused_reader_mismatch() { return refusedSync(409, 'reader_mismatch'); },
+  async server_sync_refused_501() { return refusedSync(501, 'requires_postgres'); },
+  async server_keepalive_refused_reader_mismatch() { return refusedKeepalive(409, 'reader_mismatch'); },
+  async server_a_get_answered_after_a_confirmed_put_changes_nothing() {
+    hello();
+    runTimers();
+    intervals[0]();
+    await settle();
+    const sent = fetches.filter(f => f.method === 'PUT').map(f => f.body.fields.q.v);
+    server.held();
+    await settle();
+    runTimers();
+    const kept = saved();
+    return {sent, value: kept.fields.q.v, acked: kept.acked.q,
+      late: portInbox.filter(m => m.type === 'draft-restore-late').length};
+  },
+  async server_a_late_server_removal_clears_the_restored_field() {
+    hello();
+    runTimers();
+    const early = portInbox.filter(m => m.type === 'draft-restore').map(m => m.fields);
+    server.held();
+    await settle();
+    return {early, late: portInbox.filter(m => m.type === 'draft-restore-late').map(m => m.fields)};
+  },
   async server_keepalive_refused_401() { return refusedKeepalive(401, null); },
   async server_keepalive_refused_sign_in_required() { return refusedKeepalive(403, 'sign_in_required'); },
   async server_keepalive_refused_access_ended() { return refusedKeepalive(403, 'access_ended'); },
@@ -1034,6 +1078,32 @@ const scenarios = {
     const again = tab.load(incoming);
     tab.set('b', 'edited after the load');
     return {first, again, values, unacked, afterEdit: Object.keys(tab.unacked()).sort()};
+  },
+  async loading_keeps_another_tabs_unsent_edit_unsent() {
+    const key = 'agnes.draft.v1:s1:22::g:me';
+    store.set(key, JSON.stringify({fields: {q: {v: 'old', rev: 1, at: 1, deleted: false}}, acked: {q: 1}}));
+    const tabA = D.store(key, 'g:me');
+    const since = tabA.since();
+    store.set(key, JSON.stringify({fields: {q: {v: 'B unsent', rev: 2, at: 2, deleted: false}}, acked: {q: 1}}));
+    const shown = tabA.load({q: {v: 'server', rev: 1, at: 3, deleted: false}}, since);
+    tabA.flush();
+    const tabC = D.store(key, 'g:me');
+    return {shown, values: tabA.values(), unacked: Object.keys(tabA.unacked()), stored: Object.keys(tabC.unacked())};
+  },
+  async tabs_merge_keeps_the_confirmation_with_the_value_it_belongs_to() {
+    const key = 'agnes.draft.v1:s1:23::g:me';
+    store.set(key, JSON.stringify({fields: {q: {v: 'confirmed', rev: 2, at: 1, deleted: false}}, acked: {q: 2}}));
+    const tabA = D.store(key, 'g:me');
+    store.set(key, JSON.stringify({fields: {q: {v: 'unsent elsewhere', rev: 3, at: 2, deleted: false}}, acked: {}}));
+    storageEvent(key, store.get(key));
+    return {value: tabA.values().q, unacked: Object.keys(tabA.unacked())};
+  },
+  async loading_after_a_sign_out_marker_restores_nothing() {
+    const key = 'agnes.draft.v1:s1:24::g:me';
+    const tab = D.store(key, 'g:me');
+    store.set('agnes.draft.signout.v1:g:me', String(Date.now() + 1000));
+    const shown = tab.load({q: {v: 'private', rev: 1, at: 1, deleted: false}}, tab.since());
+    return {shown, gone: tab.gone(), values: tab.values(), stored: store.has(key)};
   },
   async leaving_warns_only_while_text_is_unsent_and_sign_out_wipes_this_reader() {
     const n = hello();
@@ -1349,6 +1419,7 @@ def test_the_chrome_keeps_answers_for_the_account_and_sends_only_small_unsent_on
     assert result["puts"] == 2
     assert result["keepalive"] == [["k"]]
     assert result["gets"] == ["/p/s1/drafts/2?page=", "/p/s1/drafts"]
+    assert result["readers"] == ["g:me"]
     assert result["elsewhere"] == {
         "hidden": False,
         "text": "You have unsent answers on Version 1.",
@@ -1367,7 +1438,13 @@ def test_a_refused_draft_call_wipes_this_readers_answers_from_the_browser():
 
 @pytest.mark.parametrize(
     "scenario",
-    ["server_sync_refused_401", "server_sync_refused_sign_in_required", "server_sync_refused_insufficient_level"],
+    [
+        "server_sync_refused_401",
+        "server_sync_refused_sign_in_required",
+        "server_sync_refused_insufficient_level",
+        "server_sync_refused_reader_mismatch",
+        "server_sync_refused_501",
+    ],
 )
 def test_an_expired_session_or_a_refusal_that_does_not_end_access_keeps_the_answers_and_stops_syncing(scenario):
     result = _chrome(scenario)
@@ -1382,6 +1459,7 @@ def test_an_expired_session_or_a_refusal_that_does_not_end_access_keeps_the_answ
     [
         ("server_keepalive_refused_401", False),
         ("server_keepalive_refused_sign_in_required", False),
+        ("server_keepalive_refused_reader_mismatch", False),
         ("server_keepalive_refused_access_ended", True),
     ],
 )
@@ -1399,7 +1477,8 @@ def test_a_refused_keepalive_goes_through_the_same_refusal_handling(scenario, wi
 
 def test_loading_the_server_copy_keeps_unsent_changes_takes_confirmed_ones_and_drops_removed_ones():
     result = _chrome("loading_the_server_copy_keeps_unsent_changes_and_takes_confirmed_ones")
-    assert result["first"] is True and result["again"] is False
+    assert result["first"] == {"b": "server b", "c": "", "f": "only on the server", "g": ""}
+    assert result["again"] is None
     assert result["values"] == {
         "a": "unsent",
         "b": "server b",
@@ -1410,6 +1489,35 @@ def test_loading_the_server_copy_keeps_unsent_changes_takes_confirmed_ones_and_d
     }
     assert result["unacked"] == ["a", "e"]
     assert result["afterEdit"] == ["a", "b", "e"]
+
+
+def test_loading_the_server_copy_never_confirms_another_tabs_unsent_edit():
+    result = _chrome("loading_keeps_another_tabs_unsent_edit_unsent")
+    assert result["shown"] is None
+    assert result["values"] == {"q": "B unsent"}
+    assert result["unacked"] == ["q"]
+    assert result["stored"] == ["q"]
+
+
+def test_tabs_merge_keeps_a_confirmation_with_the_value_it_belongs_to():
+    result = _chrome("tabs_merge_keeps_the_confirmation_with_the_value_it_belongs_to")
+    assert result == {"value": "unsent elsewhere", "unacked": ["q"]}
+
+
+def test_loading_the_server_copy_after_a_sign_out_restores_nothing():
+    result = _chrome("loading_after_a_sign_out_marker_restores_nothing")
+    assert result == {"shown": None, "gone": True, "values": {}, "stored": False}
+
+
+def test_a_server_copy_answered_after_a_confirmed_put_changes_nothing():
+    result = _chrome("server_a_get_answered_after_a_confirmed_put_changes_nothing")
+    assert result == {"sent": ["new"], "value": "new", "acked": 2, "late": 0}
+
+
+def test_a_late_server_removal_clears_the_field_restored_from_this_device():
+    result = _chrome("server_a_late_server_removal_clears_the_restored_field")
+    assert result["early"] == [{"q": "old"}]
+    assert result["late"] == [{"q": ""}]
 
 
 def test_discarding_unsent_answers_of_another_version_removes_them_here_and_on_the_server():
@@ -1435,6 +1543,12 @@ def test_a_late_server_copy_is_restored_again_after_the_wait():
     assert result["late"] == [{"f": "late"}]
 
 
-def test_a_late_restore_fills_only_untouched_fields_once():
-    result = _draft_helper("a_late_restore_fills_only_untouched_fields_once")
-    assert (result["q0"], result["q1"], result["notes"]) == ("server", "typed", "server note")
+def test_each_late_restore_fills_only_untouched_fields():
+    result = _draft_helper("a_late_restore_fills_only_untouched_fields_each_time")
+    assert (result["q0"], result["q1"], result["first"]) == ("server", "typed", "server note")
+    assert result["notes"] == "again"
+
+
+def test_a_late_restore_clears_an_untouched_field_the_server_removed():
+    result = _draft_helper("a_late_restore_clears_an_untouched_field_the_server_removed")
+    assert result == {"restored": "old", "notes": ""}

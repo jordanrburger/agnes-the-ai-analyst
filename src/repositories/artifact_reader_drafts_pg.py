@@ -80,7 +80,9 @@ class ArtifactReaderDraftsPgRepository:
             {**params, "f": json.dumps(fields, ensure_ascii=False)},
         )
         if written.rowcount != 1:
-            raise RuntimeError("the locked draft row was not written")
+            from src.artifacts.errors import ArtifactError
+
+            raise ArtifactError("draft_busy", 409, "the answers were not kept; try again")
 
     @staticmethod
     def delete_in(conn: Connection, artifact_id: str, version: int, page: str, kind: str, reader_id: str) -> bool:
