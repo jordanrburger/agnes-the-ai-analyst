@@ -228,18 +228,19 @@ def test_session_create_accepts_data_app_discuss(seeded_app, monkeypatch):
         app_obj.dependency_overrides.pop(require_chat_access, None)
 
 
-@pytest.mark.parametrize("authoring", [True, False])
-def test_detail_reports_whether_an_editor_may_author(seeded_app, monkeypatch, authoring):
+@pytest.mark.parametrize(
+    ("user_id", "token_key", "authoring"),
+    [("admin1", "admin_token", True), ("analyst1", "analyst_token", False)],
+)
+def test_detail_reports_whether_an_editor_may_author(seeded_app, monkeypatch, user_id, token_key, authoring):
     from src.repositories import data_apps_repo
 
-    data_apps_repo().create(slug="my-app", name="My App", owner_user_id="seeded-admin")
+    data_apps_repo().create(slug="my-app", name="My App", owner_user_id=user_id)
     monkeypatch.setattr("app.api.data_apps.feature_enabled", lambda *a, **kw: True)
-    monkeypatch.setattr("app.api.data_apps._has_data_app_authoring", lambda user: authoring)
-    monkeypatch.setattr("app.api.data_apps.can_edit_data_app", lambda uid, row: True)
 
     resp = seeded_app["client"].get(
         "/api/data-apps/my-app",
-        headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+        headers={"Authorization": f"Bearer {seeded_app[token_key]}"},
     )
 
     assert resp.status_code == 200, resp.text
