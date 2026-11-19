@@ -1042,7 +1042,12 @@ class TestCorrectionsAndOrphans:
         bob = create_access_token("bob1", "bob@test.com")
         report = client.post(
             "/api/directory/corrections",
-            json={"about_email": "analyst@test.com", "field": "title", "proposed": "Senior Analyst"},
+            json={
+                "about_email": "analyst@test.com",
+                "field": "title",
+                "proposed": "Senior Analyst",
+                "note": "for admins only",
+            },
             headers=_auth(carol),
         ).json()
         assert report["confirmed_by"] is None
@@ -1070,6 +1075,7 @@ class TestCorrectionsAndOrphans:
         confirmed = client.post(url, headers=_auth(bob))
         assert confirmed.status_code == 200, confirmed.text
         assert confirmed.json()["confirmed_by"]["email"] == "bob@test.com"
+        assert confirmed.json()["note"] is None
         again = client.post(url, headers=_auth(bob))
         assert (again.status_code, again.json()["confirmed_at"]) == (200, confirmed.json()["confirmed_at"])
 
@@ -1084,6 +1090,33 @@ class TestCorrectionsAndOrphans:
         assert decided.status_code == 200 and decided.json()["confirmed_by"]["email"] == "bob@test.com"
         late = client.post(url, headers=_auth(bob))
         assert (late.status_code, late.json()["detail"]["error"]) == (409, "directory_correction_decided")
+
+    def test_a_manager_known_by_a_linked_account_with_another_email_can_confirm(self, tmp_path, monkeypatch, pg_engine):
+        from src.repositories import directory_repo, notifications_inbox_repo, users_repo
+
+        client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+        _set_people_switches(tmp_path)
+        users = users_repo()
+        users.create(id="lead1", email="lead@test.com", name="Lead")
+        users.create(id="carol1", email="carol@test.com", name="Carol")
+        rows = [{"email": "analyst@test.com", "unit": "Data", "manager_email": "lead@hr.test", "title": "Analyst"}]
+        assert _import(client, admin_token, rows).status_code == 200
+        person_id = directory_repo().ensure_person("lead@hr.test")
+        assert directory_repo().link_account(person_id, "lead1") == "linked"
+        report = client.post(
+            "/api/directory/corrections",
+            json={"about_email": "analyst@test.com", "field": "title", "proposed": "Senior Analyst"},
+            headers=_auth(create_access_token("carol1", "carol@test.com")),
+        ).json()
+        offered = [
+            n for n in notifications_inbox_repo().list_for_user("lead1") if n["kind"] == "directory_correction_confirm"
+        ]
+        assert [n["target_id"] for n in offered] == [report["id"]]
+        confirmed = client.post(
+            f"/api/directory/corrections/{report['id']}/confirm",
+            headers=_auth(create_access_token("lead1", "lead@test.com")),
+        )
+        assert confirmed.status_code == 200, confirmed.text
 
     def test_an_applied_correction_survives_a_reimport_and_reaches_the_reporter(self, tmp_path, monkeypatch, pg_engine):
         from src.repositories import directory_repo, notifications_inbox_repo, users_repo

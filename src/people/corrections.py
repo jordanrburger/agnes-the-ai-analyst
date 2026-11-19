@@ -195,7 +195,10 @@ def manager_account(about_email: str) -> dict[str, Any] | None:
     manager_email = normalize_email((attrs or {}).get("manager_email"))
     if not manager_email or manager_email == normalize_email(about_email):
         return None
-    account = users_repo().get_by_email_ci(manager_email)
+    linked = directory_repo().resolve_person(manager_email)
+    account = users_repo().get_by_id(linked["user_id"]) if linked and linked.get("user_id") else None
+    if account is None:
+        account = users_repo().get_by_email_ci(manager_email)
     return account if active_person_ref(account) is not None else None
 
 
