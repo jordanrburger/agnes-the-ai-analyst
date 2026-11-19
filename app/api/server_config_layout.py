@@ -877,6 +877,15 @@ FIELDS: dict[str, _Field] = {
         "overdue until the sweep next runs.",
         "control": "text",
     },
+    "certified_queries.run_max_rows": {
+        "label": "Rows returned by a certified query run",
+        "area": "knowledge",
+        "group": "Certified queries",
+        "tier": "advanced",
+        "unit": "rows",
+        "help": "The most rows a person or an agent gets back when they run a certified query; the rest is cut "
+        "off and the answer says it was truncated. Never more than the instance's ceiling for SQL queries.",
+    },
     "telemetry.export_statement_timeout_s": {
         "label": "Telemetry export time limit",
         "area": "server",

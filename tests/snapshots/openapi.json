@@ -32802,6 +32802,41 @@
         "title": "CertifiedQueryDetail",
         "type": "object"
       },
+      "CertifiedQueryInputMeta": {
+        "properties": {
+          "complete": {
+            "description": "Always true: a run never uses an input whose whole answer did not arrive.",
+            "title": "Complete",
+            "type": "boolean"
+          },
+          "fetched_at": {
+            "format": "date-time",
+            "title": "Fetched At",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "pages": {
+            "title": "Pages",
+            "type": "integer"
+          },
+          "row_count": {
+            "title": "Row Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "row_count",
+          "pages",
+          "complete",
+          "fetched_at"
+        ],
+        "title": "CertifiedQueryInputMeta",
+        "type": "object"
+      },
       "CertifiedQueryList": {
         "properties": {
           "data": {
@@ -32906,6 +32941,86 @@
           "reason"
         ],
         "title": "CertifiedQueryRevokeBody",
+        "type": "object"
+      },
+      "CertifiedQueryRunBody": {
+        "properties": {
+          "params": {
+            "additionalProperties": true,
+            "description": "A value for each declared parameter; a parameter left out takes its default.",
+            "title": "Params",
+            "type": "object"
+          }
+        },
+        "title": "CertifiedQueryRunBody",
+        "type": "object"
+      },
+      "CertifiedQueryRunResult": {
+        "properties": {
+          "certification": {
+            "$ref": "#/components/schemas/CertifiedQueryCertification"
+          },
+          "check": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CertifiedQueryCheckHealth"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "columns": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Columns",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "inputs_meta": {
+            "description": "One entry per input, fetched by this run; empty for a query without inputs.",
+            "items": {
+              "$ref": "#/components/schemas/CertifiedQueryInputMeta"
+            },
+            "title": "Inputs Meta",
+            "type": "array"
+          },
+          "row_count": {
+            "title": "Row Count",
+            "type": "integer"
+          },
+          "rows": {
+            "items": {
+              "items": {},
+              "type": "array"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "truncated": {
+            "description": "True when the result had more rows than certified_queries.run_max_rows.",
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "columns",
+          "rows",
+          "row_count",
+          "truncated",
+          "certification"
+        ],
+        "title": "CertifiedQueryRunResult",
         "type": "object"
       },
       "CertifiedQuerySummary": {
@@ -229222,6 +229337,81 @@
           }
         },
         "summary": "Set Certified Query Refresh Policy",
+        "tags": [
+          "certified-queries"
+        ]
+      }
+    },
+    "/api/certified-queries/{query_id}/run": {
+      "post": {
+        "description": "Run a certified query as the caller and return its rows with its certification state.\n\nThe parameters are bound into the query's SQL, which is never changed otherwise. The run uses\nthe caller's own table grants; each input calls its tool with the caller's tool grants and the\ncaller's own sign-in to the source, never another person's. Every run fetches its inputs again.\nAny state runs: `certification` and `check` say whether the number is certified and whether its\nlast daily check passed. Rows beyond `certified_queries.run_max_rows` are cut off and\n`truncated` is true. An input that fails, is refused, throttled, capped or incomplete answers\nwith its `input_*` code and no rows (`input_needs_connection` carries `connect_url`). While the\n`certified_query_mcp_inputs` switch is off a query with inputs answers `404 feature_disabled`.",
+        "operationId": "run_certified_query_api_certified_queries__query_id__run_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "query_id",
+            "required": true,
+            "schema": {
+              "title": "Query Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CertifiedQueryRunBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CertifiedQueryRunResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Certified Query",
         "tags": [
           "certified-queries"
         ]

@@ -101,6 +101,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/admin/data-requests/{request_id}/start": ("admin data-request start", "data_request_start"),
     "/api/certified-queries": ("certified-query list", "certified_queries_list"),
     "/api/certified-queries/{query_id}": ("certified-query show", "certified_query_get"),
+    "/api/certified-queries/{query_id}/run": ("certified-query run", "certified_query_run"),
     "/api/decisions": ("decision list", "decisions_list"),
     "/api/workflows": ("workflow create", "workflow_create"),
     "/api/workflow-approvals": ("workflow approvals", "workflow_approvals"),
