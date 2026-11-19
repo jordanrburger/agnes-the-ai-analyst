@@ -21,6 +21,7 @@ from src.session_analysis.signals import USER_EVIDENCE_KINDS
 
 KEEP_QUOTED_SWITCH = "memory_keep_quoted_evidence"
 KEPT_REASON = "quote still in the conversation"
+EARLIER_CAPTURES_SWITCH = "memory_reconcile_earlier_captures"
 
 RETIRE_REASON = "its only evidence, a Kai note, was deleted upstream"
 RETIRE_REASON_CHANGED = "its only evidence, a Kai note, was changed upstream"
@@ -197,6 +198,12 @@ def keep_quoted_on() -> bool:
     return bool(switch_value(KEEP_QUOTED_SWITCH))
 
 
+def earlier_captures_on() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value(EARLIER_CAPTURES_SWITCH))
+
+
 def _pair_superseded(
     superseded: Sequence[dict], current: Sequence[dict]
 ) -> tuple[dict[tuple[str, str], dict], set[tuple[str, str]]]:
@@ -233,9 +240,11 @@ def reconcile_superseded(
     conversation_end: datetime,
     prompt_version: int,
     still_quoted: Callable[[dict], bool] | None = None,
+    earlier_ends: bool = False,
 ) -> dict[str, Any]:
     proposals = improvement_proposals_repo()
     items = memory_items_repo()
+    widened = {"earlier_ends": True} if earlier_ends else {}
     if still_quoted is not None:
         superseded = [
             *superseded,
@@ -245,6 +254,7 @@ def reconcile_superseded(
                 conversation_end=conversation_end,
                 conn=conn,
                 reader=MemoryReader.organisation(),
+                **widened,
             ),
         ]
     repoint, withdraw = _pair_superseded(superseded, current)
@@ -262,6 +272,7 @@ def reconcile_superseded(
         conn=conn,
         keep=still_quoted,
         subjects=subjects,
+        **widened,
     )
     out: dict[str, Any] = {
         "source": source,

@@ -5096,6 +5096,16 @@ FIELDS: dict[str, _Field] = {
         "read. Off by default.",
         "control": "toggle",
     },
+    "features.memory_reconcile_earlier_captures": {
+        "label": "Reconcile evidence when a conversation is captured again later",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "When someone keeps working in a conversation and it is captured again, proposal evidence from the "
+        "earlier capture is re-pointed to the new capture, kept if its quote is still there, or withdrawn, so a "
+        "proposal never shows evidence nothing backs. Off by default.",
+        "control": "toggle",
+    },
     "features.memory_group_scoped_knowledge": {
         "label": "Let groups keep their own knowledge",
         "area": "knowledge",

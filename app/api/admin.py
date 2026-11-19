@@ -12243,6 +12243,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "on the next capture."
             ),
         },
+        "memory_reconcile_earlier_captures": {
+            "kind": "bool",
+            "default": _flag_default("features", "memory_reconcile_earlier_captures", False),
+            "hint": (
+                "When a conversation is captured again after the person kept working, proposal evidence from the "
+                "earlier capture is re-pointed, kept by its quote, or withdrawn, and one conversation never leaves "
+                "two evidence rows on a proposal. OFF by default. Takes effect on the next capture."
+            ),
+        },
         "memory_group_scoped_knowledge": {
             "kind": "bool",
             "default": _flag_default("features", "memory_group_scoped_knowledge", False),

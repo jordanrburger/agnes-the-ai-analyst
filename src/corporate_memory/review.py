@@ -34,6 +34,7 @@ from src.corporate_memory.policy import policy_decision as decide_policy
 from src.corporate_memory.scope import KIND_GROUP, Scope
 from src.corporate_memory.proposal_dependencies import manifest_blocks_auto, proposal_files
 from src.corporate_memory.source_gaps import GAP_FIX
+from src.corporate_memory.evidence_attach import attach_evidence
 from src.knowledge_directive_scan import scan_for_agent_directives
 from src.repositories import improvement_proposals_repo, memory_checks_repo, memory_items_repo, user_groups_repo
 from src.repositories.improvement_proposals_pg import (
@@ -677,7 +678,7 @@ def combine_into(
             }
             _rewrite(conn, proposal, statement=statement, title=title, extra=extra, keep_original=False)
             memory_checks_repo().retire_checks(proposal_id=proposal_id, created_by=CHECK_RUNNER_ACTOR, conn=conn)
-        proposals.add_evidence(proposal_id, evidence, conn=conn)
+        attach_evidence(proposal_id, evidence, conn=conn)
     return True
 
 

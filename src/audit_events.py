@@ -3330,8 +3330,9 @@ CATALOG: dict[str, AuditEvent] = {
     "memory.evidence_superseded": AuditEvent(
         "memory.evidence_superseded",
         "mutation",
-        "A conversation re-read at a newer signal prompt version withdrew the proposal evidence it no longer "
-        "supports and re-pointed the rest to the new signals.",
+        "A conversation re-read at a newer signal prompt version, or a later capture of a conversation that kept "
+        "going, withdrew the proposal evidence it no longer supports and re-pointed the rest to the new signals; "
+        "or evidence kept by its quote gave way to evidence from the same conversation that a stored signal backs.",
     ),
     "memory.evidence_kept": AuditEvent(
         "memory.evidence_kept",

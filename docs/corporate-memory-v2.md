@@ -475,7 +475,8 @@ capture's own transaction (`reconcile_superseded` in
 `src/corporate_memory/withdrawal.py`, called from
 `replace_for_conversation`). It looks only at `signal` evidence of the
 re-read conversation at the same conversation end; promotion evidence and
-evidence from an earlier, shorter state of the conversation are left alone.
+evidence from an earlier, shorter state of the conversation are left alone
+(unless `memory_reconcile_earlier_captures` is on, below).
 For each older signal being replaced:
 
 - a new signal matches it by the rule above (kind and normalized subject), or
@@ -532,6 +533,29 @@ capture rolls back, the older signals stay, and the capture is recorded as
 pending, so it is retried like a capture whose signal pass failed (and
 abandoned after the same number of attempts, with the older signals still in
 place).
+
+**Evidence from an earlier capture of a conversation that kept going.** A
+conversation can be captured, then captured again after the person kept
+working in it, with a later conversation end. The later capture replaces the
+earlier one's signals, so without more, the earlier capture's proposal evidence
+stays live with no stored signal behind it (Loop health lists it as unbacked).
+With the `memory_reconcile_earlier_captures` switch on (off by default), the
+later capture reconciles that evidence by the rules above, for chat and
+analyst sessions alike: the earlier capture's signals count as the ones being
+replaced, and `signal` evidence of the conversation at any end up to the new
+one is considered. A row a new signal matches is re-pointed and moved to the
+new end, a row whose quote is still in the conversation is kept while
+`memory_keep_quoted_evidence` is on, and any other row is withdrawn, with the
+same audit rows. A kept row can still meet a later signal from the same
+conversation that lands on the same proposal under different wording. When
+the agent attaches such evidence (or folds it into the proposal's statement),
+the proposal's live `signal` evidence from that conversation marked
+`kept_reason = 'quote_in_conversation'`, at the incoming row's end or earlier,
+is withdrawn, with one `memory.evidence_superseded` audit row per conversation
+whose `reason` says a later capture backs the proposal. Nothing else is
+withdrawn there: no other evidence kind, no row a stored signal still backs,
+and no other proposal's evidence. One conversation leaves one live row per
+lesson on a proposal.
 
 A capture at the same version and conversation end (the conversation read
 again, for example after a facet prompt bump that leaves the signals prompt
