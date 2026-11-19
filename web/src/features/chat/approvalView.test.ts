@@ -302,6 +302,18 @@ describe('approvalView in plain words', () => {
     ['after quoted backticks', 'echo "it is `date`"; rm -rf /data/exports'],
     ['inside a shell string with grouped flags', 'bash -ce "rm -rf /data/exports"'],
     ['nested deeper than the card reads', 'eval eval eval eval rm -rf /data/exports'],
+    ['behind a wrapper flag without a value', 'env -i find /data/exports -delete'],
+    ['in a shell behind a wrapper flag', "sudo -n bash -c 'rm -rf /data/exports'"],
+    ['in a shell behind a wrapper terminator', "sudo -- bash -c 'rm -rf /data/exports'"],
+    ['in a shell string after another option', 'bash -c -o errexit "rm -rf /data/exports"'],
+    [
+      'after a case the card cannot read',
+      `echo "$(case x in a) echo '"';; esac)"; rm -rf /data/exports`,
+    ],
+    [
+      'after quoted parentheses in a substitution',
+      `echo "$(echo ')' '"')"; rm -rf /data/exports #'`,
+    ],
   ])('calls a delete a delete %s, whatever the agent says it is', (_, command) => {
     expect(bash(command, 'Print a greeting')).toMatchObject({
       question: 'Delete files?',
@@ -318,6 +330,8 @@ describe('approvalView in plain words', () => {
     ['a file named like a delete', 'cat docs/rm notes.md'],
     ['a quoted mention after a substitution', 'echo "$(date): do not rm -rf /data" && ls'],
     ['a shell string that lists files', 'bash -lc "ls /data"'],
+    ['a script named like a delete', 'bash ./rm'],
+    ['a wrapped command that lists files', 'sudo -u analyst ls /data'],
   ])('does not call %s a delete', (_, command) => {
     expect(bash(command).danger).toBe(false)
   })

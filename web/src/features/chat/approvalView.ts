@@ -178,7 +178,7 @@ const LEADERS: ReadonlySet<string> = new Set([
   '{',
 ])
 
-const RUNS_THE_REST: ReadonlySet<string> = new Set(['-exec', '-execdir', '-ok', '-okdir', 'xargs'])
+const RUNS_THE_REST: ReadonlySet<string> = new Set(['-exec', '-execdir', '-ok', '-okdir'])
 
 const ASSIGNMENT = /^[A-Za-z_]\w*=/
 
@@ -186,7 +186,7 @@ const SEPARATOR = /[;&|\n]/
 
 const MAX_NESTING = 3
 
-const simpleCommands = (script: string): string[][] => {
+const simpleCommands = (script: string) => {
   const commands: string[][] = []
   let words: string[] = []
   let word: string | null = null
@@ -238,53 +238,66 @@ const simpleCommands = (script: string): string[][] => {
     else word = (word ?? '') + char
   }
   endCommand()
-  return commands
+  return { commands, closed: quote === null && enclosing.length === 0 }
 }
 
 const programName = (word: string | undefined) => (word ?? '').split('/').pop() ?? ''
 
-const programAt = (words: readonly string[]) => {
-  let at = 0
-  while (at < words.length && (LEADERS.has(words[at] ?? '') || ASSIGNMENT.test(words[at] ?? '')))
-    at += 1
+const programs = (words: readonly string[]) => {
+  const found: number[] = []
+  let expecting = true
   let wrapped = false
   let afterOption = false
-  for (; at < words.length; at += 1) {
-    const word = words[at] ?? ''
-    const name = programName(word)
-    if (WRAPPERS.has(name)) {
+  words.forEach((word, at) => {
+    if (word === 'xargs' || (expecting && WRAPPERS.has(programName(word)))) {
+      expecting = true
       wrapped = true
       afterOption = false
-    } else if (!wrapped) break
-    else if (word.startsWith('-')) afterOption = true
+    } else if (RUNS_THE_REST.has(word)) {
+      expecting = true
+      wrapped = false
+    } else if (!expecting) return
+    else if (!wrapped) {
+      if (LEADERS.has(word) || ASSIGNMENT.test(word)) return
+      found.push(at)
+      expecting = false
+    } else if (word.startsWith('-')) afterOption = true
     else if (/^\d/.test(word) || ASSIGNMENT.test(word)) afterOption = false
-    else if (afterOption && !DELETERS.has(name)) afterOption = false
-    else break
-  }
-  return at
+    else {
+      found.push(at)
+      expecting = afterOption
+      wrapped = afterOption
+      afterOption = false
+    }
+  })
+  return found
 }
 
-const shellScript = (words: readonly string[]) => {
+const shellScripts = (words: readonly string[]) => {
   const flag = words.findIndex((word) => /^-[A-Za-z]*c[A-Za-z]*$/.test(word))
-  return flag === -1 ? undefined : words.slice(flag + 1).find((word) => !word.startsWith('-'))
+  return flag === -1 ? [] : words.slice(flag + 1).filter((word) => !/^[-+]/.test(word))
 }
 
-const scriptDeletes = (script: string, nesting: number): boolean =>
-  simpleCommands(script).some((words) => commandDeletes(words, nesting))
+const UNREAD_SYNTAX = /\besac\b|\$\{[^}]*\)/
 
-const commandDeletes = (words: readonly string[], nesting: number): boolean => {
-  const at = programAt(words)
-  const name = programName(words[at])
-  const rest = words.slice(at + 1)
-  if (DELETERS.has(name)) return true
-  if (name === 'find' && rest.includes('-delete')) return true
-  const script = name === 'eval' ? rest.join(' ') : SHELLS.has(name) ? shellScript(rest) : undefined
-  if (script !== undefined && (nesting >= MAX_NESTING || scriptDeletes(script, nesting + 1)))
-    return true
-  const runs = rest.findIndex((word) => RUNS_THE_REST.has(word))
-  if (runs === -1) return false
-  return commandDeletes(rest.slice(rest[runs] === 'xargs' ? runs : runs + 1), nesting)
+const NAMES_A_DELETE = /(^|[^\w./-])(rm|rmdir|shred|truncate)(\s|$)|\s-delete\b/m
+
+const scriptDeletes = (script: string, nesting: number): boolean => {
+  const { commands, closed } = simpleCommands(script)
+  if (commands.some((words) => commandDeletes(words, nesting))) return true
+  return (!closed || UNREAD_SYNTAX.test(script)) && NAMES_A_DELETE.test(script)
 }
+
+const commandDeletes = (words: readonly string[], nesting: number): boolean =>
+  programs(words).some((at) => {
+    const name = programName(words[at])
+    const rest = words.slice(at + 1)
+    if (DELETERS.has(name)) return true
+    if (name === 'find' && rest.includes('-delete')) return true
+    const scripts = name === 'eval' ? [rest.join(' ')] : SHELLS.has(name) ? shellScripts(rest) : []
+    if (scripts.length > 0 && nesting >= MAX_NESTING) return true
+    return scripts.some((script) => scriptDeletes(script, nesting + 1))
+  })
 
 const DELETES_DATA = /\b(drop|truncate)\s+table\b|\bdelete\s+from\b/i
 
