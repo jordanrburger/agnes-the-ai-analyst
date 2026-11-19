@@ -1184,6 +1184,39 @@ chat:
   as `chat.llm.gateway`, and the `instance_config.update` audit row records it
   under `subprocessors_acknowledged` with the identity `gateway:<host>`.
   Pointing the gateway at another host asks again.
+- **A named provider as the gateway.** A gateway that speaks both formats is
+  one row of the provider list. Give its `openai_compat` entry in `ai.providers`
+  the optional `anthropic_base_url` (same shape and allowlist as
+  `chat.llm.gateway.base_url`; refused on any other kind) and set
+  `chat.llm.gateway.provider: <name>` with `chat.llm.provider: gateway`:
+
+  ```yaml
+  ai:
+    providers:
+      litellm:
+        provider: openai_compat
+        base_url: https://llm-gateway.example.internal:4000/v1
+        anthropic_base_url: https://llm-gateway.example.internal:4000
+        models: [gpt-5.1]
+  chat:
+    llm:
+      provider: gateway
+      gateway:
+        provider: litellm
+  ```
+
+  Chat's Claude calls then go to `anthropic_base_url` with the key of
+  `ai/providers/litellm/api_key`; `chat.llm.gateway.base_url` and
+  `chat/llm_gateway/api_key` are not read. The `chat_llm_gateway` switch is
+  still required. The provider list (`ai_providers` in the settings overview,
+  behind `ai_settings_redesign`) then shows no `chat` row: the named row carries
+  the use "Chat's Claude calls", and each openai_compat row lists the `formats`
+  it speaks. A save is refused when the name is unknown or the provider has no
+  `anthropic_base_url` (`chat_llm_gateway_provider_invalid`), including a save
+  that removes or renames the provider while chat points at it. The gateway's
+  identity for the new-subprocessor check is the host of `anthropic_base_url`.
+  `chat.llm.provider` and `chat.llm.gateway.provider` are read on every call,
+  so moving chat to the gateway applies from chat's next call.
 - **What is refused.** On save: `chat.llm.provider: gateway` while the switch
   is off (`chat_llm_gateway_disabled`), a key in `chat.llm.gateway`
   (`chat_llm_gateway_key_in_config`), any other key or a malformed address
@@ -1194,8 +1227,8 @@ chat:
   `workload_identity`. Vertex is another value of `chat.llm.provider`, so the
   two never combine. A set `LLM_DISPATCHER_URL` is ignored on a gateway, with a
   warning at boot.
-- **Restart and the switch.** Changing `chat.llm.provider` needs a restart, as
-  before. The switch, the address and the key are read on every call: with the
+- **No restart, and the switch.** `chat.llm.provider` is read on every call, so
+  a change applies from chat's next call. The switch, the address and the key are read on every call: with the
   switch off, a configured gateway answers `503 chat_llm_gateway_disabled` and
   chat never falls back to Anthropic, and the key routes answer `404
   chat_llm_gateway_disabled`. Agent runs on the tools runtime and the personal
@@ -1223,7 +1256,6 @@ To move to the gateway: put the dispatcher's host in
 `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, turn on `chat_llm_gateway`, store its key
 with `agnes admin ai-key set --chat-gateway`, save `chat.llm.provider: gateway`
 with its address in `chat.llm.gateway.base_url` (acknowledging the host), then
-unset `LLM_DISPATCHER_URL` and restart. Until that restart chat keeps using the
-dispatcher; after it, the gateway serves every path and a forgotten
-`LLM_DISPATCHER_URL` is ignored with a warning, so chat never goes to
-Anthropic in between.
+unset `LLM_DISPATCHER_URL` at the next restart. From that save the gateway
+serves every path and a still-set `LLM_DISPATCHER_URL` is ignored (with a
+warning at the next start), so chat never goes to Anthropic in between.

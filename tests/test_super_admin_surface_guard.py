@@ -225,7 +225,7 @@ ADMIN_CHECKS_WITHOUT_PRIVATE_CONTENT: dict[str, str] = {
     "app/api/store.py:_update_entity_locked": "write, no content returned",
     "app/api/store.py:_restore_version_locked": "write, no content returned",
     "app/api/store.py:request_entity_verification": "write, no content returned",
-    "app/api/store.py:delete_entity": "delete, no content returned",
+    "app/api/store.py:_delete_entity_locked": "delete, no content returned",
 }
 
 

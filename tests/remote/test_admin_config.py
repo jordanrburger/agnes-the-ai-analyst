@@ -45,6 +45,7 @@ EXCLUDED_FROM_SWEEP = {
     "copilot_model_choice": "needs a Copilot chat session and a model listed in chat.copilot.choice.models",
     "copilot_model_providers": "needs a Copilot chat session and a named provider with a real key; its broker route takes a sandbox ticket, so the personas have nothing to probe",
     "confluence_import": "its surfaces are routes on the pages of one existing artifact, and the shared instance seeds none",
+    "mcp_refresh_reuse_ends_grant": "gates no page or route, only what the MCP token endpoint does with a reused refresh token; covered by tests/db_pg/test_mcp_oauth_refresh_reuse_pg.py",
     "artifact_space_map": (
         "requires seeded Spaces and both parent gates; enabling it exposes direct member titles to existing "
         "Space audiences while other shared-instance readers run; covered by isolated map acceptance"
@@ -274,6 +275,10 @@ SWEEP: dict[str, SweptFlag] = {
     "extraction_facts_ledger_rows": SweptFlag(("extraction", "facts", "ledger_rows_enabled")),
     "extraction_facts_empty_reply_guard": SweptFlag(("extraction", "facts", "empty_reply_guard_enabled")),
     "extraction_facts_table_relationships": SweptFlag(("extraction", "facts", "table_relationships_enabled")),
+    "extraction_facts_table_row_edges": SweptFlag(("extraction", "facts", "table_row_edges_enabled")),
+    "extraction_facts_table_reask": SweptFlag(
+        ("extraction", "facts", "table_reask_enabled"), inert_while_off=("extraction_facts_table_parts",)
+    ),
     "mcp_query_param_token": SweptFlag(
         ("mcp", "allow_query_param_token"),
         (ReasonProbe("anonymous", "/api/mcp/sse?token={slug_prefix}bogus", "no_token"),),
@@ -564,9 +569,7 @@ SWEEP: dict[str, SweptFlag] = {
     "memory_team_hint_scope": SweptFlag(
         ("features", "memory_team_hint_scope"), inert_while_off=("corporate_memory_v2",)
     ),
-    "memory_group_checks": SweptFlag(
-        ("features", "memory_group_checks"), inert_while_off=("corporate_memory_v2",)
-    ),
+    "memory_group_checks": SweptFlag(("features", "memory_group_checks"), inert_while_off=("corporate_memory_v2",)),
     "memory_impact_honest_numbers": SweptFlag(
         ("corporate_memory_v2", "impact_honest_numbers"), inert_while_off=("corporate_memory_v2",)
     ),
@@ -577,6 +580,9 @@ SWEEP: dict[str, SweptFlag] = {
     "memory_use_report": SweptFlag(("corporate_memory_v2", "use_report"), inert_while_off=("corporate_memory_v2",)),
     "memory_question_routing": SweptFlag(
         ("corporate_memory_v2", "question_routing"), inert_while_off=("corporate_memory_v2",)
+    ),
+    "memory_business_owner_routing": SweptFlag(
+        ("corporate_memory_v2", "business_owner_routing"), inert_while_off=("corporate_memory_v2",)
     ),
     "memory_curator_routing": SweptFlag(
         ("corporate_memory_v2", "curator_routing"), inert_while_off=("corporate_memory_v2",)

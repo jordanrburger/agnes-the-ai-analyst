@@ -324,6 +324,19 @@ class CertifiedQueriesPgRepository:
             ).all()
         return [r[0] for r in rows]
 
+    def swept_query_ids(self) -> list[str]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT u.certified_query_id FROM artifact_certified_query_usage u "
+                    "JOIN certified_queries q ON q.id = u.certified_query_id AND q.deleted_at IS NULL "
+                    "UNION SELECT q.id FROM certified_queries q "
+                    "WHERE q.deleted_at IS NULL AND jsonb_array_length(q.inputs) > 0 "
+                    "ORDER BY 1"
+                )
+            ).all()
+        return [r[0] for r in rows]
+
     def record_check(
         self, certification_id: str, started_at: datetime, status: str, detail: dict[str, Any] | None
     ) -> dict[str, Any]:

@@ -346,7 +346,12 @@ features:
   agent_conversations_enabled: true
   metric_governance_enabled: true
   service_accounts_v2: true
+  directory: true
+  people: true
   computers_enabled: true
+directory:
+  sync:
+    enabled: true
 wallet:
   enabled: true
 corporate_memory_v2:

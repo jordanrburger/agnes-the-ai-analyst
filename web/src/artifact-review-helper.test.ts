@@ -57,6 +57,42 @@ function selectAndCapture(html: string, select: (range: Range) => void, rendered
 }
 
 describe('artifact review helper passage selection', () => {
+  it('reports a keyboard selection in the viewer as finished once Shift is released', () => {
+    document.body.innerHTML = '<p id="a">EMEA grew</p>'
+    const range = document.createRange()
+    range.selectNodeContents(document.querySelector('#a')!)
+    const sent: { type: string; exact?: string; pending?: boolean }[] = []
+    vi.spyOn(window, 'postMessage').mockImplementation((message: unknown) => {
+      sent.push(message as { type: string; exact?: string; pending?: boolean })
+    })
+    vi.spyOn(window, 'getSelection').mockReturnValue({
+      isCollapsed: false,
+      rangeCount: 1,
+      getRangeAt: () => range,
+      toString: () => 'EMEA grew',
+    } as unknown as Selection)
+    const script = document.createElement('script')
+    script.setAttribute('data-origin', 'https://reader.example')
+    script.setAttribute('data-mode', 'viewer')
+    vi.spyOn(document, 'currentScript', 'get').mockReturnValue(script)
+    track(document)
+    track(window)
+    new Function(HELPER)()
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        data: { type: 'pub-config', comment: true, link: false },
+        origin: 'https://reader.example',
+        source: window.parent,
+      }),
+    )
+    const finished = () =>
+      sent.filter((m) => m.type === 'pub-select' && !m.pending).map((m) => m.exact)
+    document.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowRight', shiftKey: true }))
+    expect(finished()).toEqual([])
+    document.dispatchEvent(new KeyboardEvent('keyup', { key: 'Shift' }))
+    expect(finished()).toEqual(['EMEA grew'])
+  })
+
   it('quotes the source text when the selection boundary is an element', () => {
     const quotes = selectAndCapture(
       '<div id="t"><div class="k">OpenClaw Enterprise</div></div>',
