@@ -139,6 +139,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "artifact_sheet_drafts": ["artifact_id"],
     "artifact_reader_drafts": ["artifact_id", "version_number", "page_key", "reader_kind", "reader_id"],
     "artifact_response_receipts": ["artifact_id", "reader_kind", "reader_id", "ref"],
+    "artifact_link_words": ["words"],
     "artifact_sheet_draft_changes": ["artifact_id", "revision"],
     "artifact_page_versions": ["page_id", "number"],
     "artifact_spaces": ["artifact_id"],

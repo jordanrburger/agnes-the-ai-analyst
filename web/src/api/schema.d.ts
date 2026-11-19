@@ -8783,6 +8783,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/by-code/{words}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["resolve_link_words_api_artifacts_by_code__words__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/by-share/{share_id}": {
         parameters: {
             query?: never;
@@ -28897,6 +28913,7 @@ export interface components {
             head_version?: number | null;
             id: string;
             share_id: string;
+            share_url?: string | null;
             status?: string | null;
             title?: string | null;
             url?: string | null;
@@ -29155,6 +29172,7 @@ export interface components {
             review_url?: string | null;
             share_generation?: number | null;
             share_id?: string | null;
+            share_url?: string | null;
             source_type?: string | null;
             status?: string | null;
             title?: string | null;
@@ -29380,6 +29398,7 @@ export interface components {
             settings?: components["schemas"]["ArtifactSettingsContext"] | null;
             share_generation?: number | null;
             share_id?: string | null;
+            share_url?: string | null;
             source_type?: string | null;
             status?: string | null;
             title?: string | null;
@@ -29838,6 +29857,7 @@ export interface components {
             settings?: components["schemas"]["ArtifactSettingsContext"] | null;
             share_generation?: number | null;
             share_id?: string | null;
+            share_url?: string | null;
             shared_directly?: boolean | null;
             source_type?: string | null;
             space_locked_count?: number | null;
@@ -29949,6 +29969,7 @@ export interface components {
             review_url?: string | null;
             share_generation?: number | null;
             share_id?: string | null;
+            share_url?: string | null;
             source_type?: string | null;
             status?: string | null;
             title?: string | null;
@@ -30426,6 +30447,7 @@ export interface components {
             raw_url?: string | null;
             reserved_at?: string | null;
             review_url?: string | null;
+            share_url?: string | null;
             source_bytes?: number | null;
             source_key?: string | null;
             source_type?: string | null;
@@ -81282,6 +81304,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AccessRequestDecided"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resolve_link_words_api_artifacts_by_code__words__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                words: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactByShareResponse"];
                 };
             };
             401: {

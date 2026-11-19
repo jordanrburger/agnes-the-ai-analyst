@@ -32,7 +32,7 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
-from src.artifacts import ids, original_dates
+from src.artifacts import ids, link_words, original_dates
 from src.artifacts.grants import GrantDiff
 from src.artifacts.ids import prefixed
 from src.repositories import artifact_access_ends_pg as _ends
@@ -49,7 +49,8 @@ _PUB_COLS_BASE = (
     "remote_allowed, readership_enabled, share_generation, data_generation, public_snapshot_allowed, expires_at, "
     "presentation, open_as, expiry_reminder_days, expiry_remind_editors, expiry_reminder_agent_id, expiry_revision, "
     "chat_enabled, chat_agent_id, chat_suggested_questions, live_cursors, cover_key, cover_sha256, cover_updated_at, "
-    "original_created_at, original_updated_at, last_edited_at, origin, imported_from, content_kind, created_at, updated_at"
+    "original_created_at, original_updated_at, last_edited_at, origin, imported_from, content_kind, link_words, "
+    "created_at, updated_at"
 )
 
 _PUB_COLS = (
@@ -2000,19 +2001,75 @@ class ArtifactsPgRepository:
 
     def rotate_share_id(self, artifact_id: str) -> str:
         """Burn the public URL and mint a new one. Returns the new share id."""
-        share_id = ids.new_id()
         with self._engine.begin() as conn:
-            # The generation moves in the SAME statement: rotation exists to
-            # cut off everyone holding the old URL, and a data token minted
-            # under it would otherwise keep answering for up to 15 minutes.
+            return self.rotate_share_id_in(conn, artifact_id)
+
+    def rotate_share_id_in(self, conn: Connection, artifact_id: str) -> str:
+        """:meth:`rotate_share_id` in the caller's transaction: a new share id,
+        the next ``share_generation`` and, once the artifact has link words,
+        new words with the old ones retired for good."""
+        share_id = ids.new_id()
+        current = (
             conn.execute(
-                sa.text(
-                    "UPDATE artifacts SET share_id = :s, share_generation = share_generation + 1, "
-                    "updated_at = current_timestamp WHERE id = :id"
-                ),
-                {"s": share_id, "id": artifact_id},
+                sa.text("SELECT link_words, head_version FROM artifacts WHERE id = :id FOR UPDATE"),
+                {"id": artifact_id},
             )
+            .mappings()
+            .first()
+        )
+        conn.execute(
+            sa.text(
+                "UPDATE artifacts SET share_id = :s, share_generation = share_generation + 1, "
+                "updated_at = current_timestamp WHERE id = :id"
+            ),
+            {"s": share_id, "id": artifact_id},
+        )
+        if current is not None and (current["link_words"] is not None or current["head_version"] is not None):
+            self._replace_link_words(conn, artifact_id, current["link_words"])
         return share_id
+
+    def get_by_link_words(self, words: str) -> dict[str, Any] | None:
+        return self._one("link_words = :v", words)
+
+    def ensure_link_words_in(self, conn: Connection, artifact_id: str) -> str:
+        """The artifact's active link words, issuing them on first use."""
+        current = conn.execute(
+            sa.text("SELECT link_words FROM artifacts WHERE id = :id FOR UPDATE"), {"id": artifact_id}
+        ).scalar_one()
+        if current is not None:
+            return str(current)
+        return self._replace_link_words(conn, artifact_id, None)
+
+    def _replace_link_words(self, conn: Connection, artifact_id: str, old: str | None) -> str:
+        words = self._issue_link_words(conn, artifact_id)
+        conn.execute(sa.text("UPDATE artifacts SET link_words = :w WHERE id = :id"), {"w": words, "id": artifact_id})
+        if old is not None:
+            self._retire_link_words(conn, artifact_id, old)
+        return words
+
+    @staticmethod
+    def _issue_link_words(conn: Connection, artifact_id: str) -> str:
+        for _ in range(32):
+            words = conn.execute(
+                sa.text(
+                    "INSERT INTO artifact_link_words (words, artifact_id) VALUES (:w, :id) "
+                    "ON CONFLICT (words) DO NOTHING RETURNING words"
+                ),
+                {"w": link_words.new_words(), "id": artifact_id},
+            ).scalar_one_or_none()
+            if words is not None:
+                return str(words)
+        raise RuntimeError("could not draw unused link words")
+
+    @staticmethod
+    def _retire_link_words(conn: Connection, artifact_id: str, words: str | None = None) -> None:
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_link_words SET retired_at = current_timestamp "
+                "WHERE artifact_id = :id AND retired_at IS NULL" + ("" if words is None else " AND words = :w")
+            ),
+            {"id": artifact_id, "w": words},
+        )
 
     def set_data_settings(
         self, artifact_id: str, *, guard: Callable[[Connection], None] | None = None, **fields: Any
@@ -2221,6 +2278,7 @@ class ArtifactsPgRepository:
             ).scalars()
         )
         conn.execute(sa.text("DELETE FROM artifacts WHERE id = :id"), {"id": artifact_id})
+        self._retire_link_words(conn, artifact_id)
         return keys
 
     # -- versions ------------------------------------------------------
@@ -2796,6 +2854,7 @@ class ArtifactsPgRepository:
             if live:
                 self._mirror_head_refs(conn, artifact_id, int(pub["head_version"]))
                 self.sync_metric_usage(conn, artifact_id)
+                self.ensure_link_words_in(conn, artifact_id)
                 return int(pub["head_version"])
         latest = conn.execute(
             sa.text("SELECT max(number) FROM artifact_versions WHERE artifact_id = :id AND state = 'live'"),
@@ -2816,6 +2875,8 @@ class ArtifactsPgRepository:
         )
         self._mirror_head_refs(conn, artifact_id, latest)
         self.sync_metric_usage(conn, artifact_id)
+        if latest is not None:
+            self.ensure_link_words_in(conn, artifact_id)
         return int(latest) if latest is not None else None
 
     @staticmethod

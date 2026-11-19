@@ -463,7 +463,29 @@ def reader_urls_for(artifact: dict, config: dict) -> dict:
         "meta_url": f"{base}/meta",
         "versions_url": f"{base}/versions",
         "review_url": f"{base}/review",
+        "share_url": share_url_for(artifact, config),
     }
+
+
+def share_url_for(artifact: dict, config: dict) -> str | None:
+    """The artifact's readable link ``<main origin>/a/<link words>``.
+
+    ``None`` until the first published version issues the words, and on an
+    instance without the artifacts feature or a reader host.
+    """
+    words = artifact.get("link_words")
+    if not words or not config.get("enabled") or not (config.get("host") or "").strip():
+        return None
+    from app.auth.public_url import shareable_origin
+
+    origin = shareable_origin()
+    return f"{origin}/a/{words}" if origin else None
+
+
+def preferred_url_for(artifact: dict, config: dict) -> str | None:
+    """The link to hand a person: the readable link, else the reader link."""
+    urls = reader_urls_for(artifact, config)
+    return urls.get("share_url") or urls.get("url")
 
 
 def comment_url_for(
