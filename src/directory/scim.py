@@ -174,7 +174,7 @@ def _split_path(path: str) -> tuple[str, str | None, str | None]:
     )
 
 
-def _set_attribute(raw: dict[str, Any], path: str, value: Any, *, remove: bool) -> None:
+def _set_attribute(raw: dict[str, Any], path: str, value: Any, *, remove: bool, add: bool = False) -> None:
     attr, selector, sub = _split_path(path)
     if attr.startswith("enterprise."):
         field = attr[len("enterprise.") :]
@@ -185,6 +185,9 @@ def _set_attribute(raw: dict[str, Any], path: str, value: Any, *, remove: bool) 
     if field is not None:
         if field == "manager" and sub == "value" and not remove:
             value = {"value": value}
+        elif field == "manager" and sub == "value":
+            raw["enterprise"].pop("manager", None)
+            return
         elif field == "manager" and sub:
             return
         names = {"employeenumber": "employeeNumber", "costcenter": "costCenter"}
@@ -217,7 +220,7 @@ def _set_attribute(raw: dict[str, Any], path: str, value: Any, *, remove: bool) 
         else:
             raw["name"] = {} if remove else _name(value)
     elif attr == "emails":
-        _set_emails(raw, selector, sub, value, remove=remove)
+        _set_emails(raw, selector, sub, value, remove=remove, add=add)
 
 
 _EMAIL_SELECTOR = re.compile(r'^\s*(?P<key>type|value)\s+eq\s+"(?P<wanted>[^"]*)"\s*$', re.IGNORECASE)
@@ -233,11 +236,21 @@ def _email_matcher(selector: str | None, sub: str | None, path_text: str) -> Cal
     return lambda e: str(e[key]).strip().lower() == wanted
 
 
-def _set_emails(raw: dict[str, Any], selector: str | None, sub: str | None, value: Any, *, remove: bool) -> None:
+def _set_emails(
+    raw: dict[str, Any], selector: str | None, sub: str | None, value: Any, *, remove: bool, add: bool = False
+) -> None:
     matches = _email_matcher(selector, sub, f"emails[{selector}]")
     entries = raw["emails"]
     if matches is None:
-        raw["emails"] = [] if remove else _emails(value if isinstance(value, list) else [value])
+        if remove:
+            raw["emails"] = []
+        elif add:
+            held = {e["value"].lower() for e in entries}
+            raw["emails"] = entries + [
+                e for e in _emails(value if isinstance(value, list) else [value]) if e["value"].lower() not in held
+            ]
+        else:
+            raw["emails"] = _emails(value if isinstance(value, list) else [value])
         return
     if remove:
         raw["emails"] = [e for e in entries if not matches(e)]
@@ -294,7 +307,7 @@ def apply_patch(raw: dict[str, Any], body: Any) -> dict[str, Any]:
             if op == "remove" and value is None:
                 _set_attribute(held, str(path), None, remove=True)
             else:
-                _set_attribute(held, str(path), value, remove=False)
+                _set_attribute(held, str(path), value, remove=False, add=op == "add")
             continue
         if not isinstance(value, dict):
             raise ScimError(400, "An operation without a path needs an object value.", "noTarget")
@@ -303,7 +316,7 @@ def apply_patch(raw: dict[str, Any], body: Any) -> dict[str, Any]:
                 for inner, inner_value in item.items():
                     _set_attribute(held, f"{ENTERPRISE_SCHEMA}:{inner}", inner_value, remove=False)
             else:
-                _set_attribute(held, str(key), item, remove=False)
+                _set_attribute(held, str(key), item, remove=False, add=op == "add")
     return held
 
 

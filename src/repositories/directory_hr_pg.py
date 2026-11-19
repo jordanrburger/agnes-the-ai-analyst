@@ -180,6 +180,7 @@ class DirectoryHrPgRepository:
                 else insert_in(conn, source, row.key, person_id, **fields)
             )
             conn.execute(sa.text("UPDATE org_sources SET last_event_at = now() WHERE source = :s"), {"s": source})
+            _write_import_counts(conn, source)
             return stored, None
 
     def scim_remove(self, source: str, scim_id: str) -> None:

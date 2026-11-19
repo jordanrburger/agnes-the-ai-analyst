@@ -1,13 +1,3 @@
-"""SCIM 2.0 server for a SCIM directory source, under ``/scim/v2``.
-
-An identity provider pushes people to Agnes with a bearer token that an admin
-issued for one source (scope ``directory-scim:<source>``); the source comes from
-the token, so the URL carries no source name. The token authenticates nothing
-else: the generic resolver refuses its scope on every other surface. Requests
-and bodies are untrusted input. Writes go through the same per-source row store
-as imports and HR systems, so source order, admin edits and Review apply.
-"""
-
 from __future__ import annotations
 
 import logging
