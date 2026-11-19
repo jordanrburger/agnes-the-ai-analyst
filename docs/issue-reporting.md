@@ -21,8 +21,6 @@ Each is off by default.
 | --- | --- | --- |
 | `issue_reports_enabled` | Postgres app-state | [What it does](#what-it-does) |
 | `issue_triage` | A rubric, turned on | [Triage](#triage-who-answers-a-report) |
-| `issue_connectors` | Nothing | [Issue connectors](#issue-connectors) |
-| `issue_answer_first` | `issue_connectors`, `issue_triage` | [Automated answers](#automated-answers) |
 | `session_analysis.failure_issues.enabled` | Session analysis | [Recurring failures](session-analysis.md#recurring-failures-become-issues) |
 
 ## What it does
@@ -1099,7 +1097,7 @@ success), and warns while that error stands; the support bundle and
 ## Issue connectors
 
 An Issue Connector files reports and comments from a chat or ticketing tool's
-threads, behind the `issue_connectors` switch; its routes are in the
+threads; its routes are in the
 [API reference](api-reference.md#issue-connector-api). A report it files is
 linked to the thread in `issue_connector_links`, beside the support tracker's
 own link on the report, so the tracker sees an ordinary report and ordinary
@@ -1154,11 +1152,11 @@ and the connector catches up from its links.
 
 ## Automated answers
 
-Behind the `issue_answer_first` switch, one Issue Connector per instance can
-answer each report before a person sees it: its `answers_first` setting (see the
-[API reference](api-reference.md#issue-connector-api)). With `issue_connectors`
-and triage (its rubric on) also on, the triage job that picks a responder starts
-an answer hold in the same transaction, instead of routing the report
+One Issue Connector per instance can answer each report before a person sees
+it: its `answers_first` setting (see the
+[API reference](api-reference.md#issue-connector-api)). With triage on (its
+rubric on), the triage job that picks a responder starts an answer hold in the same
+transaction, instead of routing the report
 (`issue_answer_holds`, one row per report). A report is held only when the
 answer-first connector is enabled, triage decided or failed (a restricted report
 is skipped, so never held), the report is not withheld from connectors, it has
@@ -1239,8 +1237,8 @@ sandbox agent runs: `report_issue`, `list_my_issues`, `get_issue`,
 `resolve_assigned_issue`, `issue_reassign`, `issue_mark_duplicate` and
 `assigned_issue_awaiting_reporter`, listed only while responder queues are on;
 `shared_issues_list`, `issue_participant_add`, `issue_participant_remove` and
-`issue_await_reporter` (admin); and `issue_escalate`, listed only while
-`issue_answer_first` is on.
+`issue_await_reporter` (admin); and, for the reporter and participants,
+`issue_escalate`.
 
 In a chat, `report_issue(screenshot_file=...)` and
 `issue_comment(attachment_file=...)` attach a file from the conversation's

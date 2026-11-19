@@ -6303,12 +6303,11 @@ a participant moves it back to `open`. Audited `issue.awaiting_reporter`. CLI
 a person on a report held for an automated answer: the report goes to its
 responder at once, and one waiting on its reporter returns to `open`. Answers
 `200 {report}`; `409 not_held` with the hold's `outcome` once the report is with
-a person; `404 not_found` while the `issue_answer_first` switch is off or for a
-report the caller cannot ask about. `GET /api/issues/{issue_id}` carries the hold
-as `answer_hold`: `{state, can_escalate}`, plus `connector`, `answer_by`,
-`resolve_after` and `outcome` for its responders and admins; null without a hold
-or with the switch off. Audited `issue.escalated`. CLI `agnes issue escalate`;
-MCP `issue_escalate`.
+a person; `404 not_found` for a report the caller cannot ask about.
+`GET /api/issues/{issue_id}` carries the hold as `answer_hold`:
+`{state, can_escalate}`, plus `connector`, `answer_by`, `resolve_after` and `outcome` for
+its responders and admins; null without a hold. Audited `issue.escalated`. CLI
+`agnes issue escalate`; MCP `issue_escalate`.
 
 `POST /api/admin/issues/{issue_id}/unlink-external` (admin, `{reason}`)
 releases a report from the external support tracker that owns its status —
@@ -6842,9 +6841,8 @@ and a chat or ticketing tool. Each connector is its own service account. It
 calls `/api/issue-connector/v1/` with a token carrying the server-minted
 `write:issue-connector` scope, which no other route admits (`401
 pat_scope_forbidden`) and the hand-mint path refuses (`422
-token_scope_invalid`). Every route here needs the `issue_connectors` switch
-(off: `404 not_found`) and Postgres app-state. Errors are `{"error",
-"message"}` under `detail`.
+token_scope_invalid`). Every route here needs Postgres app-state. Errors are
+`{"error", "message"}` under `detail`.
 
 **Admin routes** (`require_admin`; CLI `agnes admin issue connector
 create|list|show|update|rotate-token|resync`; MCP `issue_connector_list` and
@@ -6876,9 +6874,8 @@ credentials):
   `answers_first` makes this connector the instance's answer-first connector,
   which answers each report before it is routed (`docs/issue-reporting.md`,
   "Automated answers"), and `answer_timeout_minutes` (1 to 120, default 15) is
-  how long a report waits for it. Turning `answers_first` on or setting the
-  timeout needs the `issue_answer_first` switch (`409 answer_first_off`); a
-  second answer-first connector is `409 answers_first_taken`.
+  how long a report waits for it. A second answer-first connector is `409
+  answers_first_taken`.
   Audited as `issue_connector.update` with the changed field names.
 - `POST /api/admin/issue-connectors/{connector_id}/token` — body
   `{expires_in_days?}`. Mints a new token, revokes every earlier one, and
@@ -6952,9 +6949,8 @@ still answers the original.
   marked `automated`; `solved` moves the report to `awaiting_customer`, and
   `escalate` sends it on to its responder. Answers `200 {report: {id, number,
   url, status}, comment_id, verdict, replayed: false}`; the same `message_id`,
-  or with no body the same verdict, answers `replayed: true`. `404 not_found`
-  while the `issue_answer_first` switch is off, `404 unknown_thread`, `409
-  not_held` with the hold's `outcome` (the hold ended, or is another
+  or with no body the same verdict, answers `replayed: true`. `404
+  unknown_thread`, `409 not_held` with the hold's `outcome` (the hold ended, or is another
   connector's), `409 already_answered`, `409 message_id_taken`. Audited as
   `issue.connector_answered` with `verdict` and `has_body`.
 
@@ -9386,6 +9382,16 @@ now takes `?limit=` (default 25, max 200), returns claims newest first and a
 `agnes graph neighbors --claims K`, `agnes graph claims --limit N`. MCP:
 `graph_edges`, plus `include_claims` on `graph_search`/`graph_neighbors` and
 `limit` on `graph_claims`.
+
+**Dependents the graph does not record** (`graph_record_unknown_sources`, off
+by default) — when a `neighbors` or `edges` answer holds a table or a metric
+node, it also carries `"not_tracked": [{kind, label, dependents: "unknown",
+reason}]`, one entry per kind of dependent the Record Route does not record
+(data apps, and pipelines that run outside Agnes), so a caller reports them as
+unknown rather than reading their absence as none. The REST routes, `agnes graph
+neighbors|edges` (one line per kind after the table) and the MCP `graph_neighbors`
+and `graph_edges` tools all carry it. A kind leaves the list the day the Record
+Route covers it.
 
 **Exact answers** (`graph_exact_answers`, off by default) — `POST /api/graph/aggregate`
 `{metric: "count"|"sum"|"avg"|"median"|"min"|"max", type? | edge_type?, src_type?,

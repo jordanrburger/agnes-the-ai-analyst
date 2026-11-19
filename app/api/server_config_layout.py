@@ -2258,6 +2258,14 @@ FIELDS: dict[str, _Field] = {
         "help": "After that only a super admin reads it. 1 to 1000.",
         "hidden": "tuning",
     },
+    "session_analysis.sensitivity.concurrency": {
+        "label": "Rating calls at once",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Provider calls a rating run makes at the same time. The model's or provider's rate limits bound how many help. 1 to 64.",
+        "hidden": "tuning",
+    },
     "session_analysis.sensitivity.builtin.questions_version": {
         "label": "Version of the built-in questions",
         "area": "knowledge",
@@ -2866,6 +2874,16 @@ FIELDS: dict[str, _Field] = {
         "admins' graph reads get slower and corrections narrow to what the admin can read, which can pass the time "
         "limit on a large graph. Turning it off does not undo that until `agnes admin graph records remove` has run "
         "for skill and for memory.",
+        "control": "toggle",
+    },
+    "graph.record_unknown_sources": {
+        "label": "Say which dependents the graph doesn't record",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "When a graph answer about relationships includes a table or a metric, it also says that data apps and "
+        "pipelines outside Agnes are not recorded, so whether any of them depends on it is unknown. Without this, "
+        "agents can read their absence as \"nothing depends on it\".",
         "control": "toggle",
     },
     "graph.record_organisations": {
@@ -3879,24 +3897,6 @@ FIELDS: dict[str, _Field] = {
         "help": "While a rubric is on, a new issue report waits until it is assigned a responder, and only a "
         "report assigned to the support tracker is sent there, and members of a responder group work the reports "
         "assigned to their group on My reports. Set the rubric with agnes admin issue rubric set. Off by default.",
-        "control": "toggle",
-    },
-    "features.issue_connectors": {
-        "label": "Issue Connectors",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "Lets an admin register a program that carries issue reports between this instance and a chat or "
-        "ticketing tool, with `agnes admin issue connector create`. Off by default.",
-        "control": "toggle",
-    },
-    "features.issue_answer_first": {
-        "label": "Automated answers",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "With Issue Connectors and triage on, a triaged report waits for the answer-first connector before it "
-        "reaches its responder, set with `agnes admin issue connector update <name> --answers-first`. Off by default.",
         "control": "toggle",
     },
     "issue_answer_first.thanks_phrases": {

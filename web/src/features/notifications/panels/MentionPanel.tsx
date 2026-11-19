@@ -98,7 +98,7 @@ function ReplyBox({
         disabled={pending}
       />
       {error && (
-        <p role="alert" className="tw:text-sm" style={{ color: 'var(--ds-danger)' }}>
+        <p role="alert" className="tw:text-sm tw:text-destructive">
           {error}
         </p>
       )}
