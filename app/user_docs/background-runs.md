@@ -8,9 +8,12 @@ requires: copilot_conversation_background_runs
 
 Ask {{ brand }} to continue a substantial read-only task in the background,
 such as a long analysis. It uses the same agent and access while you keep
-talking in your private conversation. This is available with agents you own
-and automatic model choice. One background run can be active in a
-conversation at a time.
+talking in your private conversation. This is available with agents you own,
+whether the conversation chooses its model automatically, uses the model you
+chose or the agent's own Claude model. It is not available in conversations
+shared with others, in conversations one agent started with another, or while
+the agent is planning a change for your approval. One background run can be
+active in a conversation at a time.
 
 A background run cannot ask you to approve anything. Work with a step that
 needs your approval, such as building or deploying an app, creating or
@@ -34,7 +37,8 @@ is still arriving; you can continue reading that answer without reloading.
 Open **Run details** on a result to inspect that run and its task updates.
 Recorded costs can arrive later; missing accounting is shown as incomplete.
 Work has spending and time limits, and reaching one can end it before the
-whole task is finished.
+whole task is finished. Your administrator sets the model a background run
+uses and how long it may take; an agent with its own model uses that model.
 
 ## Changing the task
 

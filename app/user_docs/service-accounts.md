@@ -120,6 +120,11 @@ without token scopes reaches everything its account may. A request
 the scopes do not cover is refused with "Token scope does not allow this
 request".
 
+With `features.sharepoint_site_registration` on, the dialog also has the kind
+**SharePoint site registration**: pick a SharePoint connection that names the
+account as a site registrar, and the token can only add, remove and list that
+connection's sites. See [SharePoint](/documentation/admin-sharepoint).
+
 ## Running an app as a service account
 
 A hosted [app](/documentation/data-apps) that does a job for everyone, such
@@ -154,6 +159,8 @@ Tick **Job rights** when you create the account or with **Edit** on its page:
   in their inbox about a problem the job cannot fix itself. New problems in
   one report share one post to the instance alert webhook, even when earlier
   problems remain open. Repeating or closing a problem sends no further post.
+  A post the webhook does not take is tried again for about two hours, unless
+  its problems are closed by then.
 - **Write access policies** (`write:access-policies`): replace the access
   policy of the tables you allowed the account to write, with the same checks
   as your own edit: the table must not be distributed, the policy needs a note,

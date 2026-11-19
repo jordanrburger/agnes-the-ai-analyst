@@ -1246,7 +1246,7 @@ def check_markitdown_imports(added: dict[str, list[tuple[int, str]]], sources: d
 LATEST_MODELS_PATH = "connectors/llm/factory.py"
 LATEST_MODELS_NAME = "CURRENT_CLAUDE_MODELS"
 _MODEL_ID_PREFIXES = (*_ENV_READ_PREFIXES, "cli/")
-_MODEL_ID_EXEMPT = frozenset({"src/llm_pricing.py", "connectors/llm/routing.py"})
+_MODEL_ID_EXEMPT = frozenset({"src/llm_pricing.py", "src/llm_context_windows.py", "connectors/llm/routing.py"})
 _CLAUDE_MODEL_ID_RE = re.compile(r"claude-(?:opus|sonnet|haiku|fable|mythos|\d)[0-9a-z@._-]*")
 
 

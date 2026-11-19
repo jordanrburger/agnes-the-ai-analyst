@@ -279,6 +279,16 @@ def _insert_events(conn: sa.Connection, rows: list[dict], processor_version: int
     conn.execute(_INSERT_EVENT_SQL, params)
 
 
+_TELEMETRY_KPIS_SQL = """SELECT SUM(n) FILTER (WHERE by_tool = 0),
+       COUNT(username) FILTER (WHERE by_tool = 0),
+       COUNT(tool_name) FILTER (WHERE by_tool = 1),
+       SUM(errors) FILTER (WHERE by_tool = 0)
+FROM (SELECT GROUPING(username) AS by_tool, username, tool_name, COUNT(*) AS n,
+             COUNT(*) FILTER (WHERE is_error) AS errors
+      FROM usage_events WHERE {where}
+      GROUP BY GROUPING SETS ((username), (tool_name))) grouped"""
+
+
 class UsagePgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
@@ -771,16 +781,7 @@ class UsagePgRepository:
     def telemetry_kpis(self, filters: dict) -> dict:
         where_sql, params = self._events_where(filters)
         with self._engine.connect() as conn:
-            row = conn.execute(
-                sa.text(
-                    f"""SELECT COUNT(*),
-                              COUNT(DISTINCT username),
-                              COUNT(DISTINCT tool_name),
-                              SUM(CASE WHEN is_error THEN 1 ELSE 0 END)
-                       FROM usage_events WHERE {where_sql}"""
-                ),
-                params,
-            ).fetchone()
+            row = conn.execute(sa.text(_TELEMETRY_KPIS_SQL.format(where=where_sql)), params).fetchone()
         total, users, tools, errors = (int(x or 0) for x in row)
         return {"events_total": total, "distinct_users": users, "distinct_tools": tools, "errors": errors}
 

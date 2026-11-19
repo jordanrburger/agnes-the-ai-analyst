@@ -28,10 +28,12 @@ export function OwnerTransferControl({
   const [open, setOpen] = useState(false)
   const cancel = useMutation({
     mutationFn: (transferId: string) => client.cancel(transferId),
+    meta: { errorShownInline: true },
     onSuccess: () => {
       toast.success('Offer cancelled')
       invalidateTransfer(queryClient, artifactId)
     },
+    onError: () => invalidateTransfer(queryClient, artifactId),
   })
   const pending = offer?.status === 'pending' ? offer : null
   if (pending) {

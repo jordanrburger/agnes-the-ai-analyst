@@ -573,6 +573,8 @@ def coerce_copilot_diagnostics(raw: Any) -> dict[str, int | float] | None:
         "maintenance_cancellations": 100_000,
         "maintenance_uncertainties": 100_000,
         "executor_retired": 1,
+        "unpaired_tool_calls": 100_000,
+        "tool_denials": 100_000,
     }
     durations = (
         "wheel_wait_ms",

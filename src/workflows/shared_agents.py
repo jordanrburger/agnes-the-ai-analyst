@@ -22,12 +22,6 @@ DISCLOSURE = "The resolved instructions of this agent are copied into runs of th
 _AGENT_REF = re.compile(r"^\$bindings\.([a-z][a-z0-9_]*)$")
 
 
-def enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("workflow_shared_agents"))
-
-
 def is_agent_connection(connection: str) -> bool:
     return str(connection).strip().casefold().startswith(AGENT_PREFIX)
 
@@ -255,9 +249,6 @@ def borrow_problem(borrowed: Any, conn: Any = None) -> str | None:
     import sqlalchemy as sa
 
     from src.repositories import workflows_repo
-
-    if not enabled():
-        return "using another person's agent in a workflow is switched off"
 
     def check(connection: Any) -> str | None:
         live = connection.execute(

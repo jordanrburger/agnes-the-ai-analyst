@@ -204,6 +204,8 @@ def test_copilot_diagnostics_retains_only_bounded_numeric_metadata_privately():
             "maintenance_cancellations": 1,
             "maintenance_uncertainties": 3,
             "executor_retired": 1,
+            "unpaired_tool_calls": 4,
+            "tool_denials": 5,
             "maintenance_attempt_id": "private-native-id",
             "session_open_ms": -1,
             "workspace_wait_ms": float("nan"),
@@ -225,6 +227,8 @@ def test_copilot_diagnostics_retains_only_bounded_numeric_metadata_privately():
         "maintenance_cancellations": 1,
         "maintenance_uncertainties": 3,
         "executor_retired": 1,
+        "unpaired_tool_calls": 4,
+        "tool_denials": 5,
     }
     assert "copilot_diagnostics" not in public_end_detail(out)
     assert "copilot_diagnostics" not in coerce_end_detail({**raw, "engine": "claude-code"})

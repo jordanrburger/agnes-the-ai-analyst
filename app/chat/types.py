@@ -19,6 +19,24 @@ def validate_chat_session_id(value: object) -> str:
 
 RELAY_PROTOCOL_VERSION = 2
 COPILOT_ROUTING_PROTOCOL_VERSION = 3
+COPILOT_TOOL_DENIAL_REASONS = frozenset(
+    {
+        "approval_denied",
+        "approval_gate_unavailable",
+        "bound_conversation_required",
+        "not_authorized",
+        "plan_mode",
+        "plugin_hook",
+        "root_session_required",
+        "routing_unavailable",
+        "subagent_disallowed",
+        "subagent_refused",
+        "tool_call_budget",
+        "tool_discovery_unavailable",
+        "unpaired",
+    }
+)
+COPILOT_TOOL_DENIAL_FRAMES_PER_TURN = 100
 
 
 class Surface(str, Enum):

@@ -67,6 +67,7 @@ from cli.lib.local_state import require_local_state
 from cli.lib.user_input import not_utf8, read_user_file, read_user_text_or_stdin, unreadable
 from src.group_refs import AmbiguousGroup, match_group
 from src.group_refs import describe as describe_groups
+from src.user_list import USER_LIST_MAX
 
 
 def column_metadata_repo():
@@ -494,12 +495,13 @@ def add_user(
 @admin_app.command("list-users", rich_help_panel=_SECTION_USERS)
 def list_users(as_json: bool = typer.Option(False, "--json")):
     """List all users."""
-    resp = api_get("/api/users")
+    resp = api_get("/api/users", params={"limit": USER_LIST_MAX})
     if resp.status_code != 200:
         typer.echo(f"Failed: {error_detail(resp)}", err=True)
         raise typer.Exit(1)
 
     users = resp.json()
+    n = len(users)
     if as_json:
         typer.echo(json.dumps(users, indent=2))
     else:
@@ -507,6 +509,13 @@ def list_users(as_json: bool = typer.Option(False, "--json")):
             status_str = "active" if u.get("active", True) else "DEACTIVATED"
             admin_flag = "admin" if u.get("is_admin") else "user"
             typer.echo(f"  {u['email']:30s} {admin_flag:6s} {status_str:12s} id={u['id'][:8]}")
+        typer.echo(f"{n} user{'' if n == 1 else 's'}")
+    if n >= USER_LIST_MAX:
+        typer.echo(
+            f"Warning: the server returns at most {USER_LIST_MAX} users, newest first. "
+            "Any older accounts are not listed.",
+            err=True,
+        )
 
 
 @admin_app.command("remove-user", rich_help_panel=_SECTION_USERS)

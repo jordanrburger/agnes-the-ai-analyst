@@ -173,11 +173,7 @@ def render_markdown(normalized: dict[str, Any], digest: str) -> str:
 
 
 def dsl_description() -> dict[str, Any]:
-    from src.workflows.rework import rework_enabled
-
     schema = workflow_json_schema()
-    if not rework_enabled():
-        schema["$defs"]["step_body"]["properties"].pop("rework", None)
     return {
         "dsl_version": DSL_VERSION,
         "json_schema": schema,
@@ -386,8 +382,11 @@ def _version_view(
         "last_activation": _last_activation_view(last_activation),
     }
     if with_definition:
+        from src.workflows import form as form_rules
+
         out["definition"] = row["definition"]
         out["yaml"] = to_yaml(row["definition"])
+        out["form_fields"] = form_rules.schema_for(row["definition"])
     return out
 
 

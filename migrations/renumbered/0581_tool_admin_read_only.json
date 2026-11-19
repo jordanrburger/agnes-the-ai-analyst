@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0578_identity_admin_notified",
+    "0579_usage_events_time_idx"
+  ],
+  "stamp": "0583_tool_admin_read_only"
+}

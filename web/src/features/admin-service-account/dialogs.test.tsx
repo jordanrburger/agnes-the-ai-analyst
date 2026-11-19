@@ -69,6 +69,57 @@ describe('MintTokenDialog', () => {
   })
 })
 
+describe('MintTokenDialog for SharePoint site registration', () => {
+  function siteDialog(connections: { id: string; name: string }[]) {
+    const onSubmit = vi.fn()
+    render(
+      <MintTokenDialog
+        account={ACCOUNT}
+        busy={false}
+        error={null}
+        minted={null}
+        accountsV2
+        siteRegistration={{ connections, failed: false, retry: () => {} }}
+        onCancel={() => {}}
+        onSubmit={onSubmit}
+      />,
+    )
+    return onSubmit
+  }
+
+  async function pickSiteKind() {
+    await userEvent.click(await screen.findByLabelText('Kind'))
+    await userEvent.click(
+      await screen.findByRole('option', { name: /SharePoint site registration/ }),
+    )
+  }
+
+  it('mints for the connection that names the account', async () => {
+    const onSubmit = siteDialog([{ id: 'sp1', name: 'Client SharePoint' }])
+    await pickSiteKind()
+    expect(screen.queryByLabelText('Token name')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Mint token' }))
+    expect(onSubmit).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByLabelText('SharePoint connection'))
+    await userEvent.click(await screen.findByRole('option', { name: 'Client SharePoint' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Mint token' }))
+    expect(onSubmit).toHaveBeenLastCalledWith({
+      kind: 'sharepoint_sites',
+      connectionId: 'sp1',
+      expiresInDays: null,
+    })
+  })
+
+  it('says how to name the account when no connection does', async () => {
+    const onSubmit = siteDialog([])
+    await pickSiteKind()
+    expect(screen.queryByLabelText('SharePoint connection')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Expires after')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Mint token' }))
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+})
+
 describe('CreateServiceAccountDialog', () => {
   it('creates the account without its own group when the box is unticked', async () => {
     const onSubmit = vi.fn()

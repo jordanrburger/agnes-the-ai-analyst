@@ -128,6 +128,24 @@ class SharePointDriveSyncPgRepository:
         with self._engine.begin() as conn:
             conn.execute(stmt)
 
+    def prepare_first_listing(self, connection_id: str, drive_id: str, cursor: str) -> None:
+        d = self._drives
+        stmt = (
+            sa.update(d)
+            .where(
+                d.c.connection_id == connection_id,
+                d.c.drive_id == drive_id,
+                d.c.delta_synced_at.is_(None),
+                sa.or_(d.c.content_cursor.is_(None), d.c.content_read_at.is_(None)),
+            )
+            .values(
+                content_cursor=sa.func.coalesce(d.c.content_cursor, cursor),
+                content_read_at=sa.func.coalesce(d.c.content_read_at, _now()),
+            )
+        )
+        with self._engine.begin() as conn:
+            conn.execute(stmt)
+
     def request_delta(self, connection_id: str, drive_id: str) -> int | None:
         d = self._drives
         stmt = (
