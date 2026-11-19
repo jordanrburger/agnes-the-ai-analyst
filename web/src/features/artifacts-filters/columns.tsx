@@ -28,7 +28,6 @@ import {
 } from '../../patterns'
 import { readableName } from '../library/ask'
 import { useLookNext } from '../../patterns/look'
-import { STATUS_WORDS } from '../../patterns/statusWords'
 import {
   KIND_HINTS,
   NOT_PUBLISHED,
@@ -606,7 +605,7 @@ export const ACCESS_ICON = {
 
 const ACCESS_SHORT = {
   only_owner: 'Private',
-  selected: 'Selected',
+  selected: 'People and groups',
   everyone: 'Everyone',
   public: 'Public link',
 } as const
@@ -622,7 +621,7 @@ function grantHint(row: ArtifactRowData, me: string | null): string {
   const label = row.access_label
   if (label === 'only_owner')
     return isMine(row, me) ? 'Only you can open it' : 'Only the owner can open it'
-  if (label === 'selected') return 'Only the people and groups it is shared with can open it'
+  if (label === 'selected') return 'Only the people and groups it is shared with can open it.'
   if (label === 'everyone') return 'Everyone signed in can open it'
   if (label === 'public') return 'Anyone with the link can open it'
   return 'Who can open it is not known'
@@ -1030,8 +1029,8 @@ function cardStatus(row: ArtifactRowData): ReactNode {
     return mark ? <StatusMark tone={mark.tone} label={mark.label} /> : null
   }
   if (row.status === 'trashed') return <StatusMark tone="stopped" label="In trash" />
-  if (row.status === 'final') return null
-  return <span className="artifact-card__warn">{STATUS_WORDS.draft}</span>
+  if (row.status === 'final') return <StatusMark tone="ready" label="Final" />
+  return null
 }
 
 function cardParts(row: ArtifactRowData, ctx: RowContext): { key: string; node: ReactNode }[] {

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Any
@@ -188,7 +188,9 @@ def _admit(fetch: Fetch, allowed: frozenset[str], sources_repo: Any, tools_repo:
     return Admission(fetch.name, tool=tool, source=source, schema_checked=True)
 
 
-def _schema_refusal(fetch: Fetch, schema: Any) -> tuple[str | None, str | None]:
+def _schema_refusal(
+    fetch: Fetch, schema: Any, ignored_paths: Collection[tuple[Any, ...]] = ()
+) -> tuple[str | None, str | None]:
     unavailable = "fetch_tool_schema_unavailable"
     if not isinstance(schema, (dict, bool)):
         return unavailable, f"{fetch.tool_ref} has no stored input schema, so its arguments cannot be checked"
@@ -212,7 +214,10 @@ def _schema_refusal(fetch: Fetch, schema: Any) -> tuple[str | None, str | None]:
             validator_class = jsonschema.validators.validator_for(schema)
         validator_class.check_schema(schema)
         validator = validator_class(schema, registry=Registry(retrieve=_refuse_retrieval))
-        errors = sorted(validator.iter_errors(arguments), key=lambda e: [str(p) for p in e.absolute_path])
+        errors = sorted(
+            (e for e in validator.iter_errors(arguments) if not _ignorable(e, ignored_paths)),
+            key=lambda e: [str(p) for p in e.absolute_path],
+        )
     except Exception:  # noqa: BLE001
         return (
             unavailable,
@@ -226,3 +231,15 @@ def _schema_refusal(fetch: Fetch, schema: Any) -> tuple[str | None, str | None]:
         "fetch_arguments_invalid",
         f"arguments do not match the inputs of {fetch.tool_ref}: {where}: {first.message[:MAX_SCHEMA_MESSAGE_CHARS]}",
     )
+
+
+def _ignorable(error: Any, prefixes: Collection[tuple[Any, ...]]) -> bool:
+    path = tuple(error.absolute_path)
+    if any(path[: len(prefix)] == prefix for prefix in prefixes):
+        return True
+    if error.validator not in ("anyOf", "oneOf") or not error.context:
+        return False
+    branches: dict[Any, list[Any]] = {}
+    for sub in error.context:
+        branches.setdefault(sub.relative_schema_path[0], []).append(sub)
+    return any(all(_ignorable(sub, prefixes) for sub in subs) for subs in branches.values())
