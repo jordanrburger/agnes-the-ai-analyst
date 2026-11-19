@@ -363,3 +363,11 @@ def test_reporting_lines_access_group_implies_the_lens(monkeypatch):
     assert seen["highlight"] == "access_group" and seen["access_group"] == "g1"
     result = CliRunner().invoke(directory_app, ["reporting-lines", "--highlight", "access_group"])
     assert result.exit_code == 2
+
+
+def test_a_unit_answered_without_the_people_section_lists_its_members(monkeypatch):
+    unit = {"unit": "Eng", "unit_path": ["Eng"], "sub_units": [], "member_count": 1, "members": [_CARD]}
+    result = _run(monkeypatch, "api_get", Reply(200, unit), ["unit", "Eng"])
+    assert result.exit_code == 0, result.output
+    assert "1 directly in it" in result.output
+    assert "Ann" in result.output

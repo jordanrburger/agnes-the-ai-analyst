@@ -115,12 +115,13 @@ def unit(
     if as_json:
         typer.echo(json.dumps(body, indent=2))
         return
+    members = body["direct_members"] if "direct_members" in body else body.get("members") or []
     below = _noun(body["member_count"], "person", "people")
-    direct = body["direct_member_count"]
+    direct = body.get("direct_member_count", len(members))
     typer.echo(f"{' / '.join(body['unit_path'])} ({below} in it or below, {direct:,} directly in it)")
     for sub in body.get("sub_units") or []:
         typer.echo(f"  sub-unit: {sub}")
-    for member in body.get("direct_members") or []:
+    for member in members:
         typer.echo(f"  {_card(member)}")
     _unit_home(body)
     _source()

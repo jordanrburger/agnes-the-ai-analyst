@@ -35777,10 +35777,11 @@ export interface components {
             agent_count?: number | null;
             agents?: components["schemas"]["UnitAgent"][] | null;
             coverage?: components["schemas"]["UnitCoverageGap"][] | null;
-            direct_member_count: number;
-            direct_members: components["schemas"]["DirectoryPersonCard"][];
+            direct_member_count?: number | null;
+            direct_members?: components["schemas"]["DirectoryPersonCard"][];
             lead?: components["schemas"]["UnitLead"] | null;
             member_count: number;
+            members?: components["schemas"]["DirectoryPersonCard"][];
             operations?: components["schemas"]["UnitOperations"] | null;
             owned?: components["schemas"]["UnitOwnedItem"][] | null;
             owned_hidden_count?: number | null;

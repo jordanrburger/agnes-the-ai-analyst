@@ -358,8 +358,10 @@ def admin_transfer_agent(
     new owner gets an Inbox notice. Audited as ``agent.admin_transfer``.
     Refuses the seeded default agent, platform agents, an unknown or
     deactivated person, and the current owner. The agents that sat under it
-    stay with their owner and no longer sit under it (each keeps its own
-    unit); they are listed in ``detached_agents``. The agent itself no longer
+    stay with their owner and no longer sit under it, and each stays in the
+    unit it was in: a unit it followed from this agent becomes its own, and
+    one that sat in an agent-led unit, which it leaves, keeps the unit that
+    agent-led unit sits in; they are listed in ``detached_agents``. The agent itself no longer
     sits under the agent it sat under, named in ``detached_from``, and takes
     its place from the new owner: it sits in the new owner's unit, leads no
     agent-led unit and has no backup until the new owner names one. The
