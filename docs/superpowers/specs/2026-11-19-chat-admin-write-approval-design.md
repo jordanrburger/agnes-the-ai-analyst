@@ -1,30 +1,68 @@
-# Server-side approval of admin writes from a chat
+# Admin rights in a chat: delegation with server-side approval
 
 Status: design, no product code. Tracker: Linear TEAG-2262 (item 1, the write
 half). Builds on draft PR #7803 (`zs/teag-2262-admin-rights-in-chat`), which
 adds `person_is_admin`, honest refusal wording, `chat_session_id` on
 `mcp.tool_call` rows and admin reads behind the `chat_admin_reads` rollout
-switch. Date: 19 November 2026.
+switch.
+
+History. The first version of this design (19 November 2026) held every admin
+write for the person's approval and kept a long list of things a chat could
+never do. The owner read the planning follow-ups the same day and asked for a
+rework: "we want security, but the admin must be able to delegate to an agent,
+not just approve everything." His standing principle applies: operating Agnes
+through your own AI agent is the core value, and restrictions on the agent
+channel must be configurable, not hard-coded. This version is that rework. It
+keeps the server-side mechanics of the first version for the cases that still
+ask a person.
 
 ## 1. Summary
 
-An admin's own web chat may ask for a change that needs the person's admin
-rights. The server, not the sandbox, catches that request, stores it, and shows
-the person a card in the conversation with the exact request. It runs the
-stored request with the person's admin rights only after the person clicks
-**Run it** in their own browser session. A decline, no answer before expiry,
-or any mismatch means nothing runs.
+An admin's chat acts with a **delegated** share of the admin's rights. Every
+admin write the chat makes falls into one **category**, and each category
+has a **policy**:
 
-The choke point is one ASGI middleware next to `AdminGateClosedMiddleware`.
-Every chat path reaches the API there: the `agnes` CLI replayed by the broker,
-the `agnes-foundation` tools' REST self-calls, and the data-apps broker. This
-holds for the Claude Code and Copilot harnesses alike, because the sandbox
-never holds an API credential. It holds broker tickets, and the server mints a
-credential for every request. The approved request is replayed in-process
-under a single-use credential bound to the request's digest. The chat waits on
-the request id and then gets the real response.
+- `allow`: it runs at once, is audited with the chat session as the channel,
+  and shows up in the conversation and in the person's notifications.
+- `ask`: the server holds it and runs it only after the person clicks **Run
+  it** on a server-rendered card, from their own browser session.
+- `deny`: it is refused with a plain reason.
 
-Kai engine chats are out of scope. Section 5.9 describes how they could join.
+An admin configures the policy per category for the instance. These are live
+`instance.yaml` settings with defaults:
+
+- Routine, reversible work defaults to `allow`: data apps (including Build
+  apps), table and registry metadata, jobs that only add or refresh,
+  knowledge, semantic.
+- Sensitive work defaults to `ask`: the authority graph, accounts, secrets and
+  sign-in, instance configuration and switches, the audit trail, deletes and
+  purges, ownership transfers, admin authority over other people's content.
+
+A small **fixed deny core** that no policy can open sits below the categories:
+
+- break-glass super-admin authority;
+- routes that mint durable credentials;
+- actions already reserved for a person (approving things, money);
+- anything that would let a chat widen its own delegation or this feature's
+  settings.
+
+When the conversation has read **outside content** (web fetch or search, a
+connected system, a mailbox), every `allow` becomes `ask` until the context is
+cleared. In v2 an admin can also **delegate** categories to a specific agent
+they own, optionally for a limited time, and narrow their own chat's share.
+The instance policy is the ceiling, and a delegation can only match or narrow
+it.
+
+Enforcement is on the server, at one choke point that every docker chat path
+reaches: the `agnes` CLI through the broker, the `agnes-foundation` tools'
+REST self-calls, and data-app authoring, on the Claude Code and Copilot
+harnesses alike. The agent's own guardrails decide nothing. Kai engine chats
+are out of scope (5.12).
+
+v1 is useful on its own: categories, configurable policy, defaults, the fixed
+core, taint, `allow` with a visible trace, and `ask` through the server card.
+v2 adds per-agent and time-bound delegations, narrowing of one's own chat,
+and undo.
 
 ## 2. Background
 
@@ -32,43 +70,53 @@ Kai engine chats are out of scope. Section 5.9 describes how they could join.
 
 | Path | Credential the API sees | Admin authority today |
 |---|---|---|
-| `agnes` CLI in the docker sandbox: relay `/agnes-api` → `POST /api/broker/agnes-api` → `broker._replay` (in-process ASGI) | a JWT minted per replay by `broker._mint_identity_jwt`: `scope=chat`, `chat_session_id`, `admin_gate_closed` (except on an admin-route read) | Admin-route GET/HEAD: yes (`chat_broker_admin_reads`). Admin-route writes: refused by the broker before replay (`admin_mutations_require_interactive_auth`). Ordinary routes: gate closed, so no god-mode |
+| `agnes` CLI in the docker sandbox: relay `/agnes-api` → `POST /api/broker/agnes-api` → `broker._replay` (in-process ASGI) | a JWT minted per replay by `broker._mint_identity_jwt`: `scope=chat`, `chat_session_id`, `admin_gate_closed` (except on an admin-route read) | Admin-route GET/HEAD: yes (`chat_broker_admin_reads`). Admin-route writes: refused before replay (`admin_mutations_require_interactive_auth`). Ordinary routes: gate closed, so no god-mode |
 | `agnes-foundation` tools: relay `/agnes-foundation` → `POST /api/broker/agnes-foundation` → `/api/mcp/http/`; each tool calls REST over HTTP (`foundation_tools._self_call_client`) | `sandbox_foundation._mint_mcp_access_token`: `typ=session`, `scope=chat`, `chat_session_id`, `admin_gate_closed`, OAuth client `NATIVE_SANDBOX_BROKER_CLIENT_ID` | None: `require_admin` refuses the claim, admin tools are hidden from `tools/list` |
 | Data-app authoring: relay `/data-apps` → `broker.data_apps_broker` → `_replay` | same as the CLI | same as the CLI |
-| Copilot harness (`chat.provider: docker`, `chat.harness: copilot`) | same relay, broker and foundation server as above | same as the CLI and tools |
-| Kai engine tools (`/api/kai/mcp`) | `scope=mcp-oauth`, **no** `admin_gate_closed` (`run_identity._GATE_CLOSED_BY_TRANSPORT[KAI_ENGINE] = False`) | Full admin, writes included, with no server-side card (out of scope here) |
+| Copilot harness (`chat.provider: docker`, `chat.harness: copilot`) | same relay, broker and foundation server | same as the CLI and tools |
+| Agent sessions (scoped or shared agents), co-sessions, channel threads | `agent_session`, `co_session`, `channel_session` JWTs: no identity, a live intersection | Never |
+| Kai engine tools (`/api/kai/mcp`) | `scope=mcp-oauth`, **no** `admin_gate_closed` (`run_identity._GATE_CLOSED_BY_TRANSPORT[KAI_ENGINE] = False`) | Full admin, writes included, with no card (out of scope) |
 
 With `chat_admin_reads` on, PR #7803 lifts the closure for GET/HEAD in the
 person's own single-person web chat (`admin_gate.chat_admin_reads_open`,
 `is_own_web_chat`). Every write keeps the closure.
 
-### 2.2 Why the in-sandbox card is not enough
+### 2.2 Why enforcement must be on the server
 
 The in-chat approval card is raised by the runner's `ApprovalGate`
-(`app/chat/runner.py`) from inside the sandbox. For `Bash` it re-runs the
+(`app/chat/runner.py`) inside the sandbox. For `Bash` it re-runs the
 workspace hook (`app/initial_workspace_default/.claude/hooks/pre_tool_use.py`).
-The hook allows by default, asks only for a few prefixes such as
-`agnes admin grant|group|user`, and cannot see what a script the agent wrote
-will send. The relay (`app/chat/relay.py`) serves every process in the sandbox
-on loopback and attaches the ticket itself. A `curl` or Python script started
-from `Bash` therefore reaches `/agnes-api` and `/agnes-foundation` with no
-card. If the server let a chat credential make admin writes, content the agent
-reads could drive one: a web page, a CRM note or an email.
+The hook allows by default, asks for only a few prefixes, and cannot see what
+a script the agent wrote will send. The relay (`app/chat/relay.py`) serves
+every process in the sandbox on loopback and attaches the ticket itself. A
+script started from `Bash` therefore reaches `/agnes-api` and
+`/agnes-foundation` without any card. Whatever the server lets a chat
+credential do, content the agent reads (a web page, a CRM note, an email) can
+make it do.
 
-The one server-side consent mechanism that exists today,
-`app/auth/critical_actions.py` (`grant_person_ok` / `require_person_ok`), does
-not fill this gap. The manager grants a turn-scoped permit when the person
-approves an in-sandbox card for a critical sharing call. The permit is not
-bound to a payload, and any request in that turn may use it.
+`app/auth/critical_actions.py` (`grant_person_ok` / `require_person_ok`) is
+the only server-side consent mechanism today. It is a turn-scoped permit for
+critical sharing, granted when the person approves an in-sandbox card. It is
+not bound to a payload.
 
-### 2.3 Three facts that make a server-side hold possible
+### 2.3 Why "approve everything" is not the answer
+
+Holding every admin write for a click keeps the chat safe but makes it a
+form-filler. The person has to read and click a card for every routine step
+of work they asked for. That is approval fatigue, and it trains people to
+click without reading, which is the opposite of safe. It also cannot serve an
+agent that works while the person is away. The established pattern is to
+delegate a scoped share of authority, ask a human only for the high-risk part,
+and enforce all of it on the server (section 7).
+
+### 2.4 Three facts that make server-side enforcement possible
 
 1. **The sandbox never holds an API credential.** The CLI's identity JWT is
    minted per replay inside the broker. The foundation token is minted by the
-   broker and used only by server-side tool code. Every chat request therefore
-   enters the API through code the server controls, and through the full
-   middleware stack: `_replay` dispatches to `request.app`, and the tools call
-   `base_url` over HTTP.
+   broker and used only by server-side tool code. Every chat request
+   therefore enters the API through code the server controls, and through the
+   full middleware stack: `_replay` dispatches to `request.app`, and the tools
+   call `base_url` over HTTP.
 2. **Every such credential carries `admin_gate_closed`, `scope=chat` and
    `chat_session_id`.** `AdminGateClosedMiddleware` already decides the gate
    state from them for every request.
@@ -82,759 +130,896 @@ bound to a payload, and any request in that turn may use it.
 
 Goals:
 
-- An admin write from an eligible chat runs only after the person approves the
-  exact request on a card, from their own interactive browser session.
+- An admin can delegate admin work to their chat and, in v2, to an agent they
+  own, by category, with `allow`, `ask` or `deny`, configurable and not
+  hard-coded.
+- Routine admin work runs without a card, and every such change is visible to
+  the person afterwards.
+- High-risk work asks the person on a server-rendered card, decided only from
+  their own browser session, bound to the exact request.
+- A small fixed core stays closed whatever the configuration, so a chat can
+  never widen its own delegation.
+- Outside content read by the conversation turns `allow` into `ask`.
 - One mechanism covers the CLI, scripts, the foundation tools, data-app
-  authoring, and both docker harnesses.
-- No answer means refused. Nothing the chat can do counts as approval.
-- Full audit with the chat session as the channel.
+  authoring, and both docker harnesses. The agent's own guardrails are not
+  part of enforcement.
+- Full audit with the chat session (and, in v2, the agent) as the channel.
 
-Non-goals (v1):
+Non-goals:
 
-- Kai engine chats (5.9).
-- Slack, Teams, channel threads, co-sessions, agent sessions other than the
-  person's own unrestricted agent, delegated, action-mode and workflow-step
-  sessions. These never become eligible (`is_own_web_chat`).
-- Holding reads. The read-then-leak risk from PR #7803 is unchanged; see 5.8.
+- Kai engine chats (5.12).
+- In v1, any session other than the admin's own single-person web chat
+  (`is_own_web_chat`). Agent sessions join only through v2 delegations.
+  Co-sessions, channel threads, Slack/Teams conversations driven by other
+  people, and delegated child sessions never do.
+- Holding reads. The read-then-leak risk from PR #7803 is unchanged (5.11).
 - Approving from Slack buttons, the person's CLI login, or anywhere outside
   the web app.
-- Multipart or other non-JSON request bodies.
 
 ## 4. Terms
 
-- **Admin change request**: a write that a chat asked to make with the
-  person's admin rights. The server holds it until the person runs it,
-  declines it, or it expires. Add this to `GLOSSARY.md` (rule 17) in the
-  implementing PR. It is not an "approval", which the glossary reserves for
-  other concepts.
-- **Hold**: the server's act of storing the request and answering the chat
-  with `202` instead of running it.
-- **Eligible chat request**: a non-GET/HEAD/OPTIONS request whose bearer is a
-  chat credential that carries the closure, for which all of these hold: the
-  switches are on, `is_own_web_chat(session, sub)` is true, and
-  `person_is_admin(sub)` is true.
+These go into `GLOSSARY.md` in the implementing PR (rule 17).
+
+- **Admin change**: a write a chat makes with its person's delegated admin
+  rights. It is either run at once (`allow`), or held until the person runs
+  it, declines it, or it expires (`ask`).
+- **Admin change category**: the kind of admin work a write belongs to, such
+  as `data_apps` or `authority_graph`. It is the unit an admin delegates.
+- **Chat admin policy**: the instance's `allow` / `ask` / `deny` per category.
+  It is the ceiling for every delegation.
+- **Delegation** (v2): what one admin gives one target, either their own chat
+  or one agent they own. It is per category, optionally time-bound, and never
+  above the policy.
+- **Outside content**: anything the conversation read from outside Agnes: a
+  web page, a web search, a connected system's tool, a mailbox.
 
 ## 5. Design
 
-### 5.1 Interception point and the definition of "admin write"
+### 5.1 Interception point
 
 **One choke point:** a new middleware,
 `app/middleware/chat_admin_change.py::ChatAdminChangeMiddleware`. It is added
 in `app/main.py` immediately before `AdminGateClosedMiddleware`, so it runs
-just inside that middleware: the gate state is already set, and
-`ViewAsReadOnlyMiddleware` and routing are still ahead. All three chat paths
-reach it:
+just inside it: the gate state is already set, and `ViewAsReadOnlyMiddleware`
+and routing are still ahead. All chat paths reach it:
 
 - CLI and scripts: `broker._replay` → `httpx.ASGITransport(request.app)` → the
   full stack.
-- Foundation tools: a tool's `_self_call_client` → HTTP to `base_url` → the
-  full stack.
+- Foundation tools: `_self_call_client` → HTTP to `base_url` → the full stack.
 - Data apps: `broker.data_apps_broker` → `_replay` → the full stack.
 
-The middleware does nothing (a cheap pass) unless the request is an eligible
-chat request (section 4). The eligibility predicate is a sibling of
-`chat_admin_reads_open` in `app/auth/admin_gate.py`:
+The middleware passes cheaply unless the request is an **eligible chat
+request**:
 
 ```text
 chat_admin_change_eligible(payload, method):
   method not in {GET, HEAD, OPTIONS}
   payload: admin_gate_closed is True, scope == "chat", typ in (None, "session"),
-           chat_session_id and sub present
+           chat_session_id and sub present                  # v2 adds agent_session (5.6)
   switch_value("chat_admin_writes") and chat_admin_reads and chat_broker_admin_reads
+  not data_apps.allow_same_origin
   use_pg() and secrets_vault.can_store_secrets()
-  memoized is_own_web_chat(chat_session_id, sub)      # from PR #7803
-  person_is_admin(sub)                                # from PR #7803
+  memoized is_own_web_chat(chat_session_id, sub)             # from PR #7803; v2: or a live delegation
+  person_is_admin(sub)                                       # from PR #7803
 ```
 
-**What counts as an admin write.** The middleware matches the request to its
-route once. Matching reuses the broker's route introspection, moved from
-`app/api/broker.py` to a shared `app/auth/admin_routes.py`: `_route_depends_on`,
-`_route_requires_admin` and `_route_requires_session_token`. Results are
-cached per `(method, route template)`. The route then falls into exactly one
-class:
+The middleware matches the request to its route once, reusing the broker's
+route introspection. That introspection moves from `app/api/broker.py` to a
+shared `app/auth/admin_routes.py`: `_route_depends_on`,
+`_route_requires_admin`, `_route_requires_session_token`. Results are cached
+per `(method, route template)`. The classifier (5.2) then returns one of:
 
-| Class | How it is recognized | What happens |
-|---|---|---|
-| `never` | The route depends on one of these: `require_session_token`, `refuse_agent_surface_credential` (directly or through `require_admin_not_agent_token`), `require_human_credential`, `require_admin_all_surface`, or any of `SUPER_ADMIN_GATES`. **Or** a `never` rule in the posture table (5.2) matches | Passes through with the closure. The route refuses with #7803's wording plus "This cannot be done from a chat, even with your approval." Audit `chat.admin_change.refuse` (reason `never:<reason>`). No card |
-| `hold` (admin route) | `require_admin` (or a super-admin gate, but those are `never`) in the dependant tree, or path under `/api/admin/`, and a `hold` rule matches | Held **before** the handler runs: no side effect, nothing reaches the route |
-| `hold_on_admin_refusal` (admin authority inside an ordinary route) | Not an admin route, and a `hold_on_admin_refusal` rule matches (opt-in per route, for example `POST /api/data-apps` for Build apps) | The handler runs with the gate closed. The middleware installs a withheld-admin box (5.1.1). If the response is `403` **and** the box shows the closure flipped an admin answer about `sub`, the response is swallowed and the request is held |
-| `pass` | Everything else | Unchanged (today's behavior) |
-
-Admin routes classify fail-closed: an admin write route that matches no rule is
-`never` at runtime, and a guard test makes that a CI failure (5.2).
+- **`fixed_deny(reason)`**: pass through with the closure. The route refuses,
+  and the message says this cannot be done from a chat whatever the settings.
+- **`admin(category)`**: an admin route (`require_admin` in the dependant
+  tree, or a path under `/api/admin/`). The policy decides before the handler
+  runs.
+- **`admin_on_refusal(category)`**: an ordinary route that admin authority
+  can unlock (for example `POST /api/data-apps` when Build apps comes only
+  from the admin role). It is opt-in per route. The handler first runs with
+  the gate closed, under a withheld-admin box (5.1.1). Only if the response
+  is `403` **and** the box shows the closure flipped an admin answer about
+  `sub` does the policy decide. The buffered request is then retried with
+  admin rights (`allow`) or held (`ask`).
+- **`pass`**: anything else. Unchanged.
 
 #### 5.1.1 The withheld-admin signal
 
 `app/auth/admin_gate.py` gains a per-request mutable box,
 `open_withheld_box()` / `note_withheld(kind, detail)`. It is installed by the
-middleware before any inner `BaseHTTPMiddleware` copies the context. This is
-the same trap and the same fix as the audit write counter in
-`.claude/skills/agnes-conventions/references/audit.md`. The box is noted in
-two places:
+middleware before any inner `BaseHTTPMiddleware` copies the context: the same
+trap, and the same fix, as the audit write counter. The box is noted in two
+places:
 
 - `is_user_admin(user_id)`, when `is_admin_closed_subject(user_id)` is what
   made it return `False`.
-- `elevation_paused(subject)`, when the closure (not the person's own pause or
-  view-as) is what paused god-mode, as reached from `can_access`.
+- `elevation_paused(subject)`, when the closure, not the person's own pause or
+  view-as, paused god-mode in `can_access`.
 
-The person is known to be an admin (an eligibility precondition), so a note
-means "with the person's admin rights this answer would have been yes". The
-box records the kind (`require_admin`, `god_mode:<resource_type>`,
-`is_user_admin`) for the card and for audit. The opt-in list for
-`hold_on_admin_refusal` exists because the signal is necessary but not
-sufficient. `can_access_table` asks `is_user_admin(...) and surface == "all"`,
-so a refused query would note the box although an open gate would not change
-the outcome: the chat's surface stays `stack`. Holding such a request would
-show a card for something that cannot succeed.
+The person is an admin (an eligibility precondition), so a note means "with
+admin rights this would have been yes". The signal is necessary but not
+sufficient. For example, `can_access_table` asks `is_user_admin(...) and
+surface == "all"`, and the chat's surface stays `stack` either way. That is
+why ordinary routes are opt-in.
 
 #### 5.1.2 Broker change
 
-`broker._replay` refuses admin-route writes today
-(`admin_mutations_require_interactive_auth`), before any identity is minted.
-With `chat_admin_writes` on and the ticket scope `main`, an admin-route write
-is replayed instead, and the change is easy to get wrong:
+`broker._replay` refuses admin-route writes before minting any identity
+(`admin_mutations_require_interactive_auth`). With `chat_admin_writes` on and
+the ticket scope `main`, an admin-route write is replayed instead:
 
 - The minted JWT for an admin-route write **must keep** `admin_gate_closed`.
   Today `_mint_identity_jwt(..., admin_gate_closed=not is_admin_route)` opens
-  the gate for every admin route, which is correct only for reads. The
-  expression becomes "closed unless an admin-route GET/HEAD".
-- `broker_admin_read_replayed` is logged only for reads. Held writes are
-  audited by the middleware.
-- The `mcp` and `data_apps` scopes keep refusing admin-route writes (least
-  privilege, as today). Routes that need an interactive session keep being
-  refused (`interactive_session_required`) before the replay.
+  the gate for every admin route, which is safe only because writes never get
+  there. The expression becomes "closed unless an admin-route GET/HEAD".
+- `broker_admin_read_replayed` is logged for reads only.
+- The `mcp` and `data_apps` scopes keep refusing admin-route writes, as
+  today. Routes needing an interactive session stay refused before the
+  replay.
 
-The foundation path needs no broker change. Its REST self-calls already carry
-the closed claim.
+### 5.2 Categories, defaults and the fixed core
 
-### 5.2 Posture table
+`src/chat_admin_categories.py` sits beside `src/audit_posture.py`. It holds:
 
-A new `src/chat_admin_change_posture.py` sits beside `src/audit_posture.py`.
-It holds ordered rules `(methods, path_template_glob, posture, reason,
-describe)`, and the first match wins:
+- the closed category set with each category's default policy;
+- ordered route rules `(methods, path_template_glob, category |
+  classify_fn)`, where `classify_fn` reads the JSON body for routes whose
+  category depends on it (jobs, server configuration);
+- the `admin_on_refusal` opt-in list;
+- optional per-route `describe` (the card's plain sentence) and, in v2,
+  `undo` (5.8).
 
-- `posture` is one of `hold`, `hold_on_admin_refusal` or `never`.
-- `reason` is required for `never`, from a closed vocabulary:
-  `accounts`, `secrets`, `instance_config`, `audit_trail`, `authority_graph`,
-  `bulk_delete`.
-- `describe` is optional. It turns the held request into a plain-language
-  sentence with names resolved on the server (5.4).
+**Category table (defaults):**
 
-A whole-surface guard, `tests/test_chat_admin_change_posture.py` (exception 5,
-a sweep), checks four things:
+| Category | Covers | Default |
+|---|---|---|
+| `data_apps` | create, update, deploy, restart, configure (non-secret) data apps, including creating one when Build apps comes only from the admin role | `allow` |
+| `tables` | register a table, update table and registry metadata, sync one table; no deletes | `allow` |
+| `jobs_routine` | job kinds that only add or refresh: data refresh, marketplace sync, session collection, issue-tracker refresh, packaging and analysis runs | `allow` |
+| `knowledge` | knowledge digests, curated knowledge and memory admin edits, store lint dismissals, issue triage | `allow` |
+| `semantic` | semantic sources, dataset links, coverage tags, check mutes, feedback resolution | `allow` |
+| `other_peoples_content` | admin authority over another person's artifacts, apps, agents or conversations (god-mode in ordinary routes) | `ask` |
+| `ownership_transfers` | move an agent, artifact or data app to another person | `ask` |
+| `authority_graph` | grants, group membership, Admin designation | `ask` |
+| `accounts` | create, invite, activate, deactivate or delete people; service accounts | `ask` |
+| `secrets_and_sign_in` | vault, connection and MCP source secrets, OAuth clients, sign-in and SSO configuration | `ask` |
+| `instance_config` | server configuration and switches, except the protected keys in the fixed core | `ask` |
+| `audit_trail` | audit retention, export and access settings | `ask` |
+| `deletes_and_purges` | bulk deletes, garbage collection, purge and cleanup job kinds, and any hard delete the route cannot undo | `ask` |
+| `other_admin` | an admin write explicitly assigned here because no other category fits | `ask` |
 
-1. Every admin-gated mutating route matches exactly one rule, so the table is
-   total and a new admin route fails CI until someone classifies it.
-2. No `hold*` rule matches a route that has a by-construction `never`
-   dependency.
-3. Every rule matches at least one live route.
-4. Every `hold_on_admin_refusal` route takes a JSON body.
+**Jobs are split by kind.** `POST /api/jobs` is classified by its body's
+`kind`. `JobKind` in `app/worker/registry.py` gains a `chat_category`
+(`jobs_routine` or `deletes_and_purges`), and a guard requires every
+registered kind to declare one. An unregistered kind is refused by the route
+anyway.
 
-**Never, even with approval (the argument).** The card shows the exact
-request, but a person deciding in the flow of a conversation is the weakest
-link against a well-crafted injection. These categories either have an
-instance-wide, lasting blast radius, or would put a value on the card that the
-person cannot check:
+**The fixed deny core** cannot be opened by any policy or delegation. Each
+member is argued:
 
-- **Authority graph** (grants, group membership, Admin or super-admin
-  designation). Most of these are already refused by construction through
-  `require_admin_not_agent_token`, and the replay keeps `scope=chat`, so the
-  refusal stands after approval. One approved "add X to group Y" from injected
-  content can open everything to an outsider, and the admin UI shows the
-  context (members, what the group reaches) that a card cannot.
-- **Accounts**: create, invite, activate, deactivate or delete people, and
-  service accounts. Same reasoning, and the effect outlives the chat.
-- **Secrets and credentials**: vault and connection secrets, OAuth clients,
-  sign-in and SSO configuration, MCP source credentials. The value would come
-  from the model's context, and the card masks it, so the person approves
-  something they cannot see.
-- **Instance configuration and switches**: `admin config`, switch writes,
-  including this feature's own switches. These can point the LLM or data
-  traffic at another host or turn guards off.
-- **Audit trail**: retention, purge and export settings.
-- **Bulk deletes** in v1 (`admin_*_gc`): irreversible, and the card cannot
-  show what would be lost.
-- Everything that is `never` by construction: token minting, password,
-  setup codes, super-admin break-glass, raw-data `require_admin_all_surface`
-  routes.
+1. **Break-glass super-admin authority.** This means every route behind
+   `require_transcript_access` or `require_audit_log_access`, and
+   `require_super_admin` while super-admin mode is on. Super-admin mode
+   exists so that even admins do not routinely reach private content. It has
+   its own elevation flow, and a chat holding it would put every person's
+   private conversations one injection away. When the mode is off,
+   `require_super_admin` falls back to `require_admin`, and the route is
+   categorized like any other admin route (server configuration is
+   `instance_config`).
+2. **Durable credentials and interactive-only routes:** every route behind
+   `require_session_token`, such as PAT and agent-PAT minting, passwords and
+   setup codes. Their result is a long-lived credential handed back to the
+   model. It would outlive the chat, the delegation and any approval, and
+   could leave the instance in the transcript.
+3. **Actions reserved for a person by an existing decision:** every route
+   behind `require_human_credential` or `require_own_person_credential`. That
+   covers confirming agent-settings proposals, schedule proposals, agent
+   questions and exchanges, wallet mandates and finance, standing
+   instructions and agent pause, plus this feature's own decision route. Each
+   was made human-only because an agent must not do it for itself. Approving
+   one's own request is no approval, and money is not admin work. Opening one
+   of them is a separate, per-route decision, not something a delegation
+   setting should do silently.
+4. **No self-escalation.** A chat must never widen its own delegation. That
+   means writes to:
+   - this feature's policy (`chat_admin_policy.*`) and delegations;
+   - the switches it depends on: `chat_admin_writes`, `chat_admin_reads`,
+     `chat_broker_admin_reads`;
+   - `data_apps.allow_same_origin` (turning it on lets app code act in the
+     person's browser session, where it could approve its own cards);
+   - in v2, the calling agent's own definition, scope, tools, connections and
+     delegation.
 
-Ownership transfers (agents, artifacts, data apps) are deliberately not on
-the `never` list. They are classic admin work, and the card can name the new
-owner from the server. Open question 2 asks whether v1 holds them or leaves
-them for later.
+   For `POST /api/admin/server-config`, the classifier reads the patch's
+   section names. The config service also refuses a chat credential touching
+   a protected section, so the rule holds even if a classifier is wrong.
 
-### 5.3 The pending record
+Not part of admin delegation, so unchanged: `require_admin_all_surface`
+routes stay refused, because the chat's data surface is `stack`, a property
+of the credential and not of admin rights.
 
-This is new app state, so it is Postgres-only (rule 4). It needs an Alembic
-revision (the next free number; 0587 at the time of writing, and the renumber
-bot handles conflicts), the repository
-`src/repositories/chat_admin_change_requests_pg.py`, and the factory
-`chat_admin_change_requests_repo()`. The DuckDB backend has no holds: the
-predicate checks `use_pg()`.
+**Fixed `ask` floor.** Two things can never be `allow`, whatever the
+configuration:
 
-Table `chat_admin_change_requests`:
+- any change while the conversation is tainted (5.4);
+- a change that widens what the calling chat itself can reach: a grant to a
+  group the person belongs to, adding the person to a group, or, in v2,
+  widening the calling agent's scope.
+
+The person can still run these on a card.
+
+**Guard** (`tests/test_chat_admin_categories.py`, a whole-surface sweep). It
+checks five things:
+
+1. Every admin-gated mutating route resolves to exactly one category or the
+   fixed core, so a new admin route fails CI until someone categorizes it.
+2. No route with a fixed-core dependency maps to a category.
+3. Every registered job kind declares `chat_category`.
+4. Every rule matches a live route.
+5. Every `admin_on_refusal` route takes a JSON body.
+
+### 5.3 Policy storage and evaluation
+
+**The instance policy is configuration**, so it lives in `instance.yaml`
+(rule 5: a live setting, no environment variable). Each category is one
+`Switch(purpose="config", kind="select", options=("allow", "ask", "deny"),
+default=<table default>, config_keys=("chat_admin_policy", "<category>"),
+effect="live", editable=True)`. The policy therefore appears in the existing
+server settings layout (`app/api/server_config_layout.py`) next to the
+rollout switch, without a new page. It is read live with `switch_value`, and
+changed through the existing `POST /api/admin/server-config` with its
+existing audit.
+
+Postgres was considered for the policy and rejected. The policy is one value
+per category for the whole instance, which is exactly what config is: it is
+exported and applied with the rest of `instance.yaml`, and it is diffable and
+reviewable. Delegations (5.6) are different. They are records with an owner,
+a target, an expiry and a revocation, so they are app state and live in
+Postgres (rule 4).
+
+**Evaluation** follows the deny → ask → allow order known from Claude Code
+permission rules: the most restrictive answer from any layer wins.
+
+```text
+effective(request):
+  if not eligible: unchanged (closure)
+  if fixed_deny(request): DENY(fixed)
+  c        = category(request)
+  ceiling  = instance policy[c]                                  # live
+  share    = delegation(person, target)[c]                       # v1: own chat → ceiling
+                                                                 # v2: own chat may be narrowed;
+                                                                 #     an agent needs an explicit grant, else deny
+  p        = min(ceiling, share)                                 # deny < ask < allow
+  if p == deny: DENY(policy, c)
+  if p == allow and (tainted(conversation) or widens_own_reach(request)): p = ask
+  return p
+```
+
+The refusal wording names the reason without suggesting a workaround:
+
+- `fixed`: "This cannot be done from a chat. Make the change yourself in the
+  web app."
+- `policy`: "Your administrator does not let a chat make `<category>`
+  changes. Make the change yourself in the web app."
+
+### 5.4 Outside-content taint
+
+A conversation that has read outside content may carry injected
+instructions, so its `allow` decisions become `ask`, and the card says why.
+`app/chat/outside_content.py` keeps a Postgres-only mark per conversation:
+`chat_outside_content(session_id, source, first_seen_at, turn_id)`. The
+manager's `clear_context` clears it.
+
+**Sources**, observed on the server wherever possible:
+
+| Source | Where it is observed | Trust |
+|---|---|---|
+| Connected-system tools (MCP passthrough sources), mailbox and channel-reading tools, `wallet_paid_fetch` | `install_tool_call_audit`'s wrapper, server side, keyed by the token's `chat_session_id` | server |
+| Anthropic server tools (`web_search`, `web_fetch` result blocks in a completion) | the broker's `anthropic_proxy` | server |
+| `WebFetch`, `WebSearch`, Copilot's fetch tool | the manager, as it relays the runner's `tool_call` frames | harness-reported |
+| `Bash` commands reaching a host outside the Agnes allowlist | the manager, using the workspace hook's own host parser on the relayed command | harness-reported, best-effort |
+| A run started by an external trigger (`src/agent_triggers.py`, `untrusted_external_content`) | at session start (relevant for v2 agent runs) | server |
+
+**Scope:** the mark is sticky for the rest of the conversation until its
+context is cleared, not just the turn. The brief said "the turn", but the
+injected text stays in the model's context. "When the person next writes
+anything, do X" would otherwise turn into an `allow` one turn later. This is
+open question 1.
+
+**Limits, stated plainly:**
+
+- The person's own uploads and Agnes's synced tables are not counted. The
+  person chose them, and counting tables would taint nearly every analysis.
+- A script can fetch through an allowlisted host in a way its command text
+  hides. Taint lowers the risk of `allow`, and `allow` stays a trust decision
+  the admin made.
+
+### 5.5 The `allow` path
+
+- **Own chat (v1).** The middleware opens the gate for this one request
+  (`open_for_request()`) and records the decision in
+  `scope["state"]["admin_change"] = {id, category, policy: "allow"}`. Its
+  consumers read that mark, never re-deriving it:
+  - `resolve_token_to_user` does not stamp `admin_gate_closed`;
+  - `refuse_agent_surface_credential` lets through a verified admin change
+    whose category is not in the fixed core, so `authority_graph` is
+    configurable rather than hard-wired;
+  - `critical_actions.require_person_ok` does **not** treat an `allow` as the
+    person's OK. Only a clicked `ask` counts.
+
+  The request runs in place, and the chat gets the real response. For an
+  `admin_on_refusal` route, the buffered request is retried in-process with
+  the gate open.
+- **Agent sessions (v2).** The credential is an `AgentPrincipal`, which has
+  no identity to open. The buffered request is re-dispatched in-process under
+  the single-use owner credential described in 5.7, which also carries
+  `acting_agent_id`.
+- **Visible trace.** Every `allow` writes a `chat_admin_changes` row (state
+  `executed` or `failed`, no stored body). It writes
+  `chat.admin_change.run` with `policy=allow` and `category`, and adds
+  `params.admin_change_id` and `params.chat_session_id` to the domain rows
+  the route writes, through `apply_broker_replay_attribution`. It also emits
+  an `admin_change_done` frame, a compact row in the conversation: "Changed
+  with your admin rights: created data app *Churn explorer* · details". One
+  notification per turn that made such changes ("Your chat made 2 admin
+  changes") links to the person's list of admin changes by their chats.
+- **Undo** where the route has an inverse is v2 (5.8).
+
+### 5.6 Delegations (v2)
+
+The table `chat_admin_delegations` is Postgres-only:
 
 | Column | Notes |
 |---|---|
-| `id` text PK | uuid4 hex |
-| `chat_session_id` text, `user_id` text | the conversation and the person; indexed together |
-| `turn_id` text null | the open turn at hold time (`turn_context.read_turn`), used to place the card in the transcript |
-| `initiator` text | `command` for a broker replay (the `agnes` CLI or any process in the sandbox), `tool` for a foundation self-call. Derived from the credential, never from a header the sandbox sets: a replay runs under `broker_replay(session_id)`, and a foundation token is registered to `NATIVE_SANDBOX_BROKER_CLIENT_ID` |
-| `tool_name` text null | Set by server-side tool code through a header that `_self_call_client` adds from a contextvar set in `install_tool_call_audit`. It is trusted only together with a foundation token, which only server code holds |
-| `hold_kind` text | `admin_route` or `admin_authority:<kind>` (from the withheld box) |
-| `method`, `path`, `route_template` text | `path` is `scope["path"]`, exactly what routing sees |
-| `content_type` text | |
-| `request_digest` text | `sha256:` over the canonical JSON of `{method, path, raw_query, content_type, body_sha256}` (the same `digest_of` style as `src/workflows/actions/common.py`) |
-| `request_encrypted` bytea | `secrets_vault.encrypt_secret` of `{raw_query, body_b64}`. Nulled at any terminal state |
-| `preview` jsonb | the server-rendered card (5.4), secrets masked, bounded |
-| `state` text, check | `pending`, `approved`, `executed`, `failed`, `declined`, `expired` |
-| `state_reason` text null | e.g. `integrity`, `outcome_unknown`, `no_longer_admin`, `feature_off`, `session_closed` |
-| `created_at`, `expires_at` timestamptz | `expires_at = created_at + chat.approval_timeout_seconds` (the existing key, 300 s by default; no new setting) |
-| `decided_at`, `decided_by_user_id` | the browser session's user, always equal to `user_id` |
-| `execution_jti` text unique null | the one replay credential allowed to run it |
-| `execution_started_at`, `executed_at` | `execution_started_at` set atomically when that credential is used |
-| `result_status` int, `result_content_type` text, `result_encrypted` bytea | the response, capped at 1 MiB (with a truncation flag) and encrypted. Purged one hour after the terminal state |
+| `id`, `owner_user_id` | the admin who delegates |
+| `target` | `own_chat` or `agent` |
+| `agent_id` null | an agent the owner owns; managed copies excluded |
+| `categories` jsonb | `{category: allow, ask or deny}`. A missing key means the ceiling for `own_chat` and `deny` for an agent |
+| `expires_at` null | presets of 1 hour, 8 hours, 24 hours or 7 days, or until revoked |
+| `created_at`, `revoked_at`, `revoked_by_user_id`, `note` | |
+
+A partial unique index allows one active row per `(owner_user_id, target,
+agent_id)`.
+
+**Composition.** The instance policy is the ceiling, and a delegation is what
+the target actually gets. The effective value is `min(ceiling, delegation)`,
+computed at every request, so tightening the instance policy narrows every
+delegation at once. Loosening it later never widens a delegation beyond what
+its owner chose. Every evaluation also needs `person_is_admin(owner)` to be
+true live, so a delegation never exceeds the owner's own admin rights and
+goes inert the moment they stop being an admin. The owner's own chat with no
+row gets the instance policy, which is the v1 behavior. An agent with no row
+gets nothing, which is today's behavior.
+
+**Who may change it:**
+
+- Creating or changing a delegation needs the owner's browser session
+  (`require_session_token`, owner equals the current user, the agent owned by
+  them). A chat can never create or change one (fixed core 4).
+- Revoking is always allowed for the owner and for any admin from the Admin
+  view. Narrowing is always safe.
+- Everything is audited: `chat.admin_delegation.create`, `update`, `revoke`
+  and `expire`.
+
+**Where it is visible:**
+
+- Admin: a "Delegations" view in the existing admin pages lists every active
+  delegation, with owner, target, categories and expiry, and a Revoke button.
+- The agent page has a section "Admin rights this agent has".
+- The person's own settings let them narrow their own chat.
+
+**Which agent sessions become eligible:** sessions of agent A that run on
+behalf of A's owner. That includes the owner's web chat with A, and scheduled
+and triggered runs of A whose session user is the owner. It excludes sessions
+where someone else drives A (a shared agent used by another person, a channel
+mention by others), co-sessions, channel threads and delegated child
+sessions. A triggered run is tainted from its start (5.4), so its `allow`
+becomes `ask`.
+
+**Unattended `ask`** works asynchronously, the way client-initiated
+backchannel authentication does. The card waits in A's conversation, and a
+notification takes the owner to it from any device. The expiry is open
+question 4.
+
+### 5.7 The `ask` path: pending record, card and execution
+
+These mechanics carry over from the first version.
+
+**Record.** The table `chat_admin_changes` is Postgres-only, with an Alembic
+revision (the next free number) and the repository
+`src/repositories/chat_admin_changes_pg.py`. One row per admin change, for
+`allow` and `ask` alike:
+
+| Column | Notes |
+|---|---|
+| `id`, `chat_session_id`, `user_id`, `turn_id` | |
+| `acting_agent_id` null | v2 |
+| `category`, `policy` | `policy` is `allow` or `ask` |
+| `tainted`, `taint_sources` | why an `allow` became `ask` |
+| `initiator`, `tool_name` | `command` for a broker replay, `tool` for a foundation self-call. Derived from the credential (`broker_replay` context or the foundation OAuth client), never from a header the sandbox sets. `tool_name` comes from a server-set header that `_self_call_client` adds from a contextvar set in `install_tool_call_audit` |
+| `method`, `path`, `route_template`, `content_type` | |
+| `request_digest` | `sha256:` over canonical `{method, path, raw_query, content_type, body_sha256}` (`digest_of` style) |
+| `request_encrypted` | `ask` only: `secrets_vault.encrypt_secret` of `{raw_query, body_b64}`, nulled at the terminal state |
+| `preview` jsonb | the server-rendered summary, secrets masked |
+| `state`, `state_reason` | `pending`, `approved`, `executed`, `failed`, `declined`, `expired` |
+| `created_at`, `expires_at` | `expires_at` is creation plus `chat.approval_timeout_seconds` (5 minutes) |
+| `decided_at`, `decided_by_user_id` | |
+| `execution_jti`, `execution_started_at`, `executed_at` | |
+| `result_status`, `result_content_type`, `result_encrypted` | `ask` only, capped at 1 MiB, purged an hour after the terminal state |
 
 The table has a partial unique index on `(chat_session_id, request_digest)
-WHERE state = 'pending'`, so an identical repeat returns the existing id
-instead of a second card. There are also indexes on `(user_id, state)` and
-`(state, expires_at)`.
-
-**State machine.** Every transition is a conditional `UPDATE ... WHERE state =
-<from> RETURNING`, as in `agent_settings_changes_repo().transition`:
+WHERE state = 'pending'` to dedupe repeats, and indexes on `(user_id,
+created_at)` and `(state, expires_at)`.
 
 ```text
-pending --decide(run, digest ok)--> approved --replay answered--> executed   (any HTTP status)
-                                       |------ no answer / integrity / crash ---> failed
-pending --decide(decline)--> declined
-pending --now > expires_at | session closed | switch off--> expired
+ask:   pending --run + digest ok--> approved --replay answered--> executed   (any HTTP status)
+                                       |---- no answer / integrity / crash ---> failed
+       pending --decline--> declined
+       pending --expiry | context closed | switch off | policy now deny--> expired
+allow: executed | failed   (written once the request has run)
 ```
 
-A request can be used once: only `pending → approved` starts an execution,
-and the replay credential is consumed by `execution_started_at IS NULL`. An
-`approved` row older than five minutes with no result is reaped to `failed`
-with `outcome_unknown`, like `STALE_APPLYING` in
-`app/api/agent_settings_changes.py`, and is never retried: admin writes are
-not assumed idempotent. Expiry is computed lazily on every read (the
-`effective_state` pattern from `src/workflows/approvals.py`). A periodic sweep
-in the existing scheduler maintenance pass persists it and purges the
-encrypted columns.
+Every transition is a conditional `UPDATE ... WHERE state = <from>`. A stale
+`approved` row is reaped to `failed` with `outcome_unknown` after five
+minutes and never retried. Expiry is computed lazily and swept periodically.
 
-**Limits** (constants; no new settings):
+**Limits** (constants):
 
-- At most three pending requests per conversation and ten per person.
-- At most 20 holds per conversation per hour.
-- A request whose digest was declined in the last ten minutes is refused
-  without a card (`admin_change_recently_declined`).
-- After three declines in a conversation, new holds there are refused for 30
-  minutes (`admin_change_declined_repeatedly`).
-- Request bodies are capped at 64 KiB and must be JSON or empty. Anything else
-  is not held, and the chat is told to ask the person to do it in the web app.
+- at most three pending per conversation and ten per person;
+- at most 20 cards per conversation per hour;
+- a digest declined in the last ten minutes is refused without a card;
+- after three declines in a conversation, `ask` is refused there for 30
+  minutes;
+- bodies up to 64 KiB, JSON or empty only. Anything else gets the policy
+  refusal wording.
 
-### 5.4 The card
-
-**Frames.** A new server frame pair in `app/chat/frames.py`:
-`AdminChangeRequestFrame` (`type: "admin_change_request"`, `request_id`,
-`digest`, `expires_at`, `preview`, `turn_id`) and `AdminChangeResolvedFrame`
-(`state`, `result_status`). Reusing `approval_request` was considered and
-rejected. Every manager path for that frame type assumes a runner-side
-`ApprovalGate`: `_allow_without_prompt`, approval-level grants, action-mode
-admission, `_deliver_local_approval` to the runner's stdin, and the `by_person`
-decision over the WebSocket. A server hold must be unreachable from all of
-those.
-
-**Delivery.** The process that holds the request may not own the live
-session, so it calls `app.chat.inbound.publish_control(chat_id,
-"admin_change", extra={"request_id": ...})`. The owning gateway's inbound
-consumer loads the record and broadcasts the frame (`ChatManager._broadcast`).
-On attach and reconnect, `_replay_pending_approvals_to` also loads the
-session's pending records from Postgres. The record, not process memory, is
-the source of truth, so a gateway restart loses no card. When nobody has the
-conversation open, the hold also sends
-`app.notifications.publish_notification(user_id, {kind:
-"admin_change_request", url: "/chat?session=<id>"})`. That reaches the
-in-app notification inbox and, where configured, the person's notification
-channels. It carries only the link, never a button that decides.
-
-**What the person sees** (server-rendered, every string a text node, no text
-from the model):
+**Card.** A server frame pair `admin_change_request` / `admin_change_resolved`
+(`app/chat/frames.py`), not the runner's `approval_request`. Every manager
+path for that frame type assumes a runner-side gate (`_allow_without_prompt`,
+approval levels, `_deliver_local_approval`, the WebSocket `by_person`
+decision). Delivery goes through `inbound.publish_control(chat_id,
+"admin_change", ...)` to the owning gateway, is replayed on attach from
+Postgres, and is accompanied by a notification when nobody has the
+conversation open. Everything shown is rendered on the server as text nodes,
+with no model text:
 
 ```text
-┌ Your chat asks to make an admin change ────────────────────────────┐
-│ Create the data app "Churn explorer" (churn-explorer).             │  ← describe(), names resolved on the server
-│ This needs your admin rights (Build apps comes from your admin     │  ← from hold_kind
-│ role). Nothing changes until you run it. Expires at 14:05.         │
-│ Asked by: the chat's data_app_create tool                          │  ← initiator / tool_name
-│                                                                    │
-│ POST /api/data-apps                                                │
-│ ▸ Request body (3 fields, 0 hidden)                                │  ← masked, pretty JSON, wrapped
-│ ▸ Technical details: digest sha256:3f9a…, route POST /api/data-apps│
-│                                                                    │
-│ [ Run it ]   [ Don't run ]                                         │
-└────────────────────────────────────────────────────────────────────┘
+┌ Your chat asks to make an admin change ─────────────────────────────┐
+│ Move the agent "Pipeline watcher" to Dana Novak (dana@…).           │  ← describe(), names resolved on the server
+│ Category: ownership transfers. Your administrator asks for          │  ← category and why it asks
+│ confirmation for this kind of change.                               │
+│ ⚠ This conversation read content from outside Agnes: a web page,    │  ← taint warning (decision 4)
+│   the CRM connector. Changes are asked for until its context is     │
+│   cleared.                                                          │
+│ Asked by: the chat's admin_agents_transfer tool · Expires 14:05     │
+│ POST /api/admin/agents/…/transfer-ownership                         │
+│ ▸ Request body (1 field, 0 hidden)   ▸ Technical details (digest)   │
+│ [ Run it ]   [ Don't run ]                                          │
+└─────────────────────────────────────────────────────────────────────┘
 ```
 
-- Without a `describe`, the summary is "Make an admin change:
-  `<METHOD> <route summary>`". The facts list method, path, query and body.
-- Masking reuses the rules behind `approval_actions.mask_secret_arguments` and
-  `src/secret_masking.py`. A credential-named key or query parameter shows as
-  "(hidden)", and the count is shown. The digest still covers the real value.
-- There is no "allow for this conversation" button. Approval levels
-  (`approval_level`) never skip the card. Keyboard quick-approve is off for
-  this card (`useQuickCardFocus` does not arm it). Approving takes a click.
-- On resolution the card turns into the outcome: "Ran: 201 Created", "Ran:
-  refused (409 changed_since)", "You declined", "Expired, nothing changed", or
-  "Outcome unknown".
-- Web: `web/src/features/chat/AdminChangeCard.tsx` composes
-  `QuickApprovalFrame` (without `sessionLabel` or the change field),
-  `ApprovalDecisionView` and `CodeBlock`. Resolved cards are placed by
-  `turn_id`, because approval cards are not part of the persisted turn buffer
-  (`manager._record_approval_on_tool_call`). On load, the web chat reads
-  `GET /api/chat/sessions/{id}/admin-changes`.
-- Mobile: the same card primitives already render on narrow screens. The body
-  sits behind a disclosure with wrapping, and the buttons stack. The decision
-  is an ordinary authenticated request from the mobile browser.
+- Masking follows `approval_actions.mask_secret_arguments` and
+  `src/secret_masking.py`.
+- There is no "allow for this conversation" button, and no keyboard
+  quick-approve.
+- Approval levels never skip the card.
+- Resolved cards are placed by `turn_id`. On load, the web chat reads `GET
+  /api/chat/sessions/{id}/admin-changes`.
+- The web component is `web/src/features/chat/AdminChangeCard.tsx`, composed
+  from `QuickApprovalFrame`, `ApprovalDecisionView` and `CodeBlock`. It works
+  at phone width.
 
-**Where and how the person approves.** Only through `POST
-/api/chat/admin-changes/{id}/decision` with `{"decision": "run" | "decline",
-"digest": "<shown digest>"}`. Never through the WebSocket's
-`approval_decision`: that path counts a ticket minted with a personal PAT as
-`by_person` (`is_person_credential`). The route requires:
+**Decision** goes only through `POST /api/chat/admin-changes/{id}/decision
+{"decision": "run" | "decline", "digest": "<shown digest>"}`. It requires:
 
-- `require_session_token`: the person's own interactive browser session. A
-  chat credential, a PAT, a connector token or any principal gets 403. The
-  broker also refuses the route before replay
-  (`_route_requires_session_token`), so the chat cannot even reach it.
-- The browser user equals `record.user_id`. Otherwise the answer is 404, which
-  does not reveal that the record exists.
-- A JSON body, so other origins need a CORS preflight, which fails, plus an
-  `Origin` equal to the app's public origin. This keeps the separate artifact
-  and data-app subdomain origins out.
-- Read-only view-as is already blocked for writes by
-  `ViewAsReadOnlyMiddleware`.
-- `digest` equals `record.request_digest`. Otherwise `409
-  admin_change_digest_mismatch` (the `PayloadConflict` pattern from
-  `src/workflows/approvals.decide_by_person`).
-- For `run`, all of these are rechecked: `person_is_admin` still true,
-  `is_own_web_chat` still true, switches still on, not expired.
+- `require_session_token` (the person's browser session; the broker also
+  refuses the route before replay);
+- the browser user equal to `record.user_id` (otherwise 404);
+- a JSON body and an `Origin` equal to the app's origin;
+- a matching `digest` (otherwise `409`, the `PayloadConflict` pattern from
+  `src/workflows/approvals.decide_by_person`);
+- for `run`, a live recheck of admin status, eligibility, switches, expiry
+  and the current policy.
 
-### 5.5 Execution and what the chat receives
+A category set to `deny` since the card appeared expires it.
 
-**At hold time** the chat gets `202 Accepted` with the header
-`X-Agnes-Admin-Change: <id>` and this body:
+**What the chat receives.** An `ask` answers `202` with the header
+`X-Agnes-Admin-Change: <id>` and a body that says it waits for the person and
+must not be retried or worked around. `GET
+/api/chat/admin-changes/{id}?wait=25` is a long poll for the same chat
+credential and the person's browser. It wakes on the coordination message
+`admin-change:<id>`, the pattern in `app/chat/agent_jobs.py`. It answers:
 
-```json
-{"status": "admin_change_pending", "request_id": "…", "expires_at": "…",
- "wait": "/api/chat/admin-changes/<id>?wait=25",
- "message": "This admin change waits for the person to run or decline it on a card in the chat. Do not retry it or look for another way to make it."}
-```
+- the stored real response when `executed`;
+- `403 admin_change_declined` when declined;
+- `410 admin_change_expired` when expired;
+- `502 admin_change_failed` when failed.
 
-The header, not the status code, is the discriminator: some routes return 202
-on their own.
+`cli/client.py::_request` waits up to 100 seconds (under the two-minute
+default `Bash` timeout), then names `agnes chat admin-change wait <id>`.
+`_self_call_client` gets a waiting transport (up to 240 seconds), and a
+read-only tool, `admin_change_wait`, lets the model continue later.
 
-**Waiting.** `GET /api/chat/admin-changes/{id}?wait=N` (N ≤ 25) is a long
-poll. It is readable by the same chat credential (same `chat_session_id` and
-`sub`) and by the person's browser session, and by nobody else. It wakes on a
-coordination message `admin-change:<id>`, the subscribe pattern from
-`app/chat/agent_jobs.py`, and falls back to a 1-second Postgres poll.
+**Execution after `run`:**
 
-- While the request is pending, it answers `200 {"state": "pending", ...}`.
-- When `executed`, it answers with the stored response: the original status,
-  content type and body, plus the header. To the caller, the real result looks
-  like the response to the original call.
-- When `declined`, it answers `403 {"code": "admin_change_declined", ...}`
-  ("The person declined. Do not ask again unless they ask you to.").
-- When `expired`, it answers `410 admin_change_expired`. When `failed`, it
-  answers `502 admin_change_failed` with the reason.
+1. The route moves `pending → approved` with a fresh `execution_jti`, writes
+   `chat.admin_change.approve`, and starts a tracked background task.
+2. The task decrypts the request and re-verifies the digest.
+3. It mints `create_access_token(owner, expires_delta=60 s,
+   token_id=execution_jti, extra_claims={"scope": "chat", "chat_session_id":
+   sid, "admin_change": id})`, plus `acting_agent_id` in v2. The credential
+   has no `admin_gate_closed`.
+4. It replays the stored bytes in-process under `broker_replay(session_id)`.
+5. The middleware accepts that credential only if the record is `approved`,
+   the `jti` matches, the method, path, query, content type and body digest
+   match, and the conditional `UPDATE ... SET execution_started_at = now()
+   WHERE execution_started_at IS NULL` succeeds. It then sets the same
+   `admin_change` mark as `allow`, with `policy: "ask", approved: true`.
+   `resolve_token_to_user` refuses (401) a token carrying `admin_change`
+   without that mark.
+6. The task stores the result, moves to `executed` or `failed`, writes
+   `chat.admin_change.run` with `policy=ask`, wakes the waiters, and updates
+   the card.
 
-**Clients** wait transparently and up to a bound:
+An approval given after the client stopped waiting still runs exactly what
+was shown.
 
-- `cli/client.py::_request` (the in-sandbox `agnes` CLI) recognizes the header.
-  It prints "Waiting for you to run or decline this admin change in the chat
-  (expires 14:05)…", long-polls for up to 100 seconds (under the Claude Code
-  harness's two-minute default `Bash` timeout), then returns the final
-  response to the command. If the request is still pending after that, it
-  prints how to keep waiting: `agnes chat admin-change wait <id>`, which is
-  new. An older CLI in an older sandbox image just prints the JSON. That is
-  honest and harmless.
-- `foundation_tools._self_call_client()` gets an httpx transport that does the
-  same, for up to 240 seconds. Each poll has its own timeout, so a tool's
-  `timeout=30` does not cut the wait short. A new read-only foundation tool,
-  `admin_change_wait(request_id)`, lets the model keep waiting after a turn
-  boundary or a timeout.
-- A script gets the `202` JSON and can poll the `wait` URL through the relay.
+**Idempotency.** Identical pending requests are deduped. A repeat after
+execution is a new card, which warns "An identical change ran at 14:03".
 
-**On `run`.** The decision route moves `pending → approved` and sets a fresh
-`execution_jti`. It writes `chat.admin_change.approve`, starts the execution
-as a tracked background task in that process, and answers `202 {"state":
-"approved"}`. The card then shows "Running…" until `admin_change_resolved`
-arrives. The execution:
+### 5.8 Undo (v2)
 
-1. Decrypts the request and recomputes the digest. On a mismatch it moves to
-   `failed` with `integrity` and runs nothing.
-2. Mints the replay credential with `create_access_token(user_id, email,
-   expires_delta=60 s, token_id=execution_jti, extra_claims={"scope": "chat",
-   "chat_session_id": sid, "admin_change_request": id})`. There is **no**
-   `admin_gate_closed`, and the credential is still a chat credential.
-3. Replays it in-process with `httpx.ASGITransport(app)` under
-   `audit_context.broker_replay(session_id)`, carrying only `Authorization`,
-   `Content-Type` and the stored body. The broker replay carries no other
-   headers either.
-4. In `ChatAdminChangeMiddleware`, a request carrying `admin_change_request`
-   is accepted only if all of these hold:
-   - the record is `approved`;
-   - `execution_jti` equals the token's `jti`;
-   - method, path, raw query, content type and body digest equal the record;
-   - the conditional `UPDATE ... SET execution_started_at = now() WHERE
-     execution_started_at IS NULL` succeeds.
+A category rule may name an `undo` builder. It reads the original request and
+response and returns the inverse request, for example deleting the data app a
+create made, or unregistering a table. The person's browser runs the inverse
+as an ordinary browser request, so the chat is not involved. It is offered
+on the `admin_change_done` row and in the list while the inverse still
+applies. Routes without an inverse show "No undo: open it in Admin".
 
-   The middleware then marks `scope["state"]` with the verified id and lets
-   the request through with the gate open. `resolve_token_to_user` refuses
-   (401) any token carrying `admin_change_request` without that mark, so the
-   credential is useless anywhere else, including a second use.
-5. Stores status, content type and body (capped and encrypted), moves to
-   `executed` (any status) or `failed` (an exception, or no response within
-   120 seconds), writes `chat.admin_change.run`, publishes `admin-change:<id>`,
-   and publishes control `admin_change` so the card updates.
+### 5.9 Tool listing and the in-sandbox card
 
-The replay keeps `scope=chat`, so it faces every check the original faced
-except the admin closure:
+- `tools_generator._foundation_hidden` / `install_passthrough` list an admin
+  write tool for an eligible session unless every category it can reach is
+  `deny`. Descriptions say that some changes wait for the person on a card.
+- Before listing, sweep `ADMIN_TOOL_NAMES` write tools for admin decisions
+  made in-process rather than in a REST self-call. Those would be refused,
+  not classified. The ones inspected so far are thin REST wrappers
+  (`admin_register_table`, `semantic_source_add`, `admin_agents_transfer`,
+  `admin_job_enqueue`).
+- In an eligible session, `ChatManager._allow_without_prompt` lets the
+  runner's in-sandbox card for `mcp__agnes-foundation__<admin write tool>`
+  through without prompting (`chat.approval_auto_allowed`, `grant_key
+  server_admin_policy`). The server policy is what binds, and a second card
+  on top of it would only teach people to click. The workspace hook's asks
+  for `agnes admin grant|group|user` stay. They are the authority graph,
+  `ask` by default, so a person who keeps the hook gets two cards for those.
+  That is acceptable for the riskiest category, and it is fixed by editing
+  the template's hook.
 
-- `_refuse_sandbox` and `require_human_credential` still refuse.
-- `refuse_agent_surface_credential` still refuses.
-- The data surface stays `stack`, so there is no unfiltered-data bypass.
-- `critical_actions.require_person_ok` should accept a verified admin change
-  replay as the person's OK for that one request, because the server-held
-  approval is strictly stronger than the turn-scoped permit.
+### 5.10 Exclusions
 
-**Execution after the turn ended** is allowed and intended. Running happens on
-the server, so an approval given after the CLI or tool stopped waiting still
-runs exactly what the card showed. The chat reads the result later with
-`admin_change_wait` or `agnes chat admin-change wait`. Open question 3 asks
-about the expiry window.
+- v1 eligibility is `is_own_web_chat` only. That excludes co-sessions,
+  channel threads, delegated children, action-mode and workflow-step
+  sessions, other surfaces, other users' sessions, and agents other than the
+  owner's unrestricted one.
+- v2 adds the owner-driven sessions of agents with a live delegation (5.6).
+- A non-admin is unaffected.
 
-**Idempotency.** An identical pending request is deduplicated. After
-execution, a repeated request is a new intent and gets a new card. If an
-identical request ran in this conversation in the last ten minutes, the card
-warns "An identical change ran at 14:03". The chat's own retries (for example
-after a network error) therefore cannot run a change twice without a second
-click.
-
-### 5.6 Tool listing and the in-sandbox card
-
-- `tools_generator._foundation_hidden` / `install_passthrough`: when
-  `chat_admin_writes` makes the session eligible, the admin write tools are
-  listed too, where #7803 hides them under reads-only. Their descriptions gain
-  one sentence: "In a chat this waits for the person to run it on a card."
-- Before adding them, sweep `ADMIN_TOOL_NAMES` write tools for admin decisions
-  made in-process inside the MCP request rather than in a REST self-call. Such
-  a decision would end as a tool error, never a hold. Every admin write tool
-  inspected so far is a thin REST wrapper (`admin_register_table`,
-  `semantic_source_add`, `admin_agents_transfer`, `admin_job_enqueue`). Any
-  exception stays unlisted.
-- **No double card for tools.** A foundation admin write tool is not
-  read-only, so the runner's `ApprovalGate` would ask first, and the server
-  card would follow. In an eligible session, `ChatManager._allow_without_prompt`
-  allows the in-sandbox card for `mcp__agnes-foundation__<admin write tool>`
-  without prompting, and writes `chat.approval_auto_allowed` with `grant_key
-  server_held_admin_change`. The server card is the one that binds. For
-  `Bash`, the workspace hook asks only for `agnes admin grant|group|user`,
-  which are `never` routes, so no double card arises.
-
-### 5.7 Exclusions
-
-- `is_own_web_chat` (PR #7803) is the only eligibility rule. It excludes
-  co-sessions, channel threads, delegated sessions (`delegated_from`,
-  `delegation_depth`), action-mode and workflow-step sessions, any surface but
-  `web`, sessions whose user is not the token's subject or is inactive, and
-  agents other than the person's own all-`'all'` agent. Those sessions never
-  carry a plain identity token or the eligibility, so they keep today's 403.
-- A Copilot background run that acts in the same web session is eligible like
-  any other request of that session. Its holds wait for the person within the
-  expiry.
-- A non-admin is unaffected: `person_is_admin` is false, so nothing is held.
-
-### 5.8 Safety
+### 5.11 Safety
 
 | Threat | Containment |
 |---|---|
-| Injected content drives an admin write from a script | Every chat request enters through the middleware, whatever process sent it. Only a browser click runs it |
-| The card misdescribes the change | The card is rendered on the server from the held bytes, and names are resolved on the server. No model text appears on it |
-| TOCTOU between what was shown and what runs | The decision echoes the digest. Execution recomputes the digest from the stored bytes and runs those bytes, not a re-submission |
-| Replay of an approval | One `execution_jti`, consumed atomically, with a 60-second TTL. The resolver refuses the claim without the middleware's mark |
-| The chat approves its own request | The decision route needs `require_session_token`. The broker refuses it before replay. Foundation and replay credentials are chat credentials. The WebSocket decision path is not used |
-| Card flooding and approval fatigue | Per-conversation and per-person caps, a decline cooldown, dedupe of identical requests, no "allow for this conversation", a short expiry |
-| High blast radius | The `never` table and the by-construction refusals (5.2) |
-| Stale approval | Expiry; recheck of admin status, eligibility and switches at decision time; the switch is read live |
-| Secrets at rest | Request and result encrypted with the vault key, purged at the terminal state or within an hour; previews masked; audit rows carry identifiers and digests only |
+| Injected content drives an admin write from a script | Every chat request passes the server choke point. Routine work runs only within the admin's configured categories, and outside content turns it into `ask` |
+| Silent drift through many small `allow`s | A visible trace: a row in the conversation, a per-turn notification, the list, full audit |
+| Self-escalation | Fixed core 4, the `ask` floor for widening the chat's own reach, and delegations editable only from the owner's browser |
+| The card misdescribes the change | Rendered on the server from the held bytes, names resolved on the server, no model text |
+| TOCTOU, replay | The digest is echoed on the decision and re-verified at execution; a single-use `jti`, 60-second TTL; the resolver refuses an unverified claim |
+| The chat approves its own card | `require_session_token`, the broker's pre-replay refusal, the decision route in fixed core 3, no WebSocket decision |
+| Card flooding and fatigue | Routine work no longer asks. Caps, decline cooldown and dedupe cover the rest |
+| Stale authority | Admin status, eligibility, policy and delegation are evaluated live on every request; delegations expire and are revocable |
+| Secrets at rest | Only `ask` stores bodies, encrypted and short-lived; previews masked; audit carries ids and digests |
 
-**Audit** (new `src/audit_events.py` actions, `domain.object.verb`):
+**Audit** (new `src/audit_events.py` actions):
 
-- `chat.admin_change.request`: client kind `broker`. Params: `session_id`,
-  `request_id`, `method`, `route`, `digest`, `initiator`, `tool`, `hold_kind`.
-- `chat.admin_change.refuse`: client kind `broker`. Params: `session_id`,
-  `route`, `reason` (`never:*`, `rate_limited`, `declined_recently`,
-  `body_not_holdable`, `no_vault_key`).
-- `chat.admin_change.approve` and `chat.admin_change.decline`: client kind
-  `web`, written by the decision route.
-- `chat.admin_change.expire`: system.
-- `chat.admin_change.run`: client kind `broker`, result success or failure.
-  Params: `status`, `request_id`, `session_id`.
+- `chat.admin_change.run`: params `policy`, `category`, `status`, `tainted`,
+  `session_id`, `request_id`, `initiator`, `tool`, and `acting_agent_id` in
+  v2.
+- `chat.admin_change.request` (`ask` held), `approve`, `decline`, `expire`.
+- `chat.admin_change.refuse`: params `fixed:<reason>`, `policy:<category>`,
+  `rate_limited`, `body_not_holdable`.
+- `chat.admin_delegation.create`, `update`, `revoke`, `expire` (v2).
 
-The route the replay reaches writes its own domain row with `client_kind`
-`broker`, `params.broker_session_id`, and a new
-`params.admin_change_request_id`, through
-`apply_broker_replay_attribution`, which reads a second contextvar. A hold
-writes its own row, so `AuditFallbackMiddleware` stays silent for the held
-request. `src/audit_posture.py` declares the new routes:
+The route's own rows carry `client_kind` `broker`, `broker_session_id` and
+`admin_change_id`. Posture entries: the decision route is `POSTURE` and
+writes its own row; the wait route is `READ_SELF_AUDITING`; the lists are
+`exempt:self`.
 
-- The decision route is `POSTURE` and writes its own row.
-- The wait/read route is `READ_SELF_AUDITING` and writes
-  `chat.admin_change.read` once, when it first delivers a terminal result.
-- The session list is `exempt:self`.
+**Residual risks:**
 
-**Residual risks** (stated plainly):
+- **Read-then-leak is unchanged.** Reads are not delegated or held.
+- **`allow` is trust.** An admin who sets `authority_graph` to `allow` lets a
+  chat change grants without asking. Taint, the self-reach floor and the
+  visible trace reduce the risk; they do not remove it. The defaults keep
+  every sensitive category at `ask`.
+- **Taint is best-effort** for harness-reported sources (5.4).
+- **A first run of an `admin_on_refusal` route may have side effects.** It
+  runs once with the gate closed, so a handler that writes before its access
+  check leaves a partial write, as for any non-admin today.
 
-- **Read-then-leak is unchanged.** Admin reads are not held, so injected
-  content can still make the chat read admin data and write it somewhere
-  ordinary (#7803's risk list).
-- **The approval is only as strong as the browser origin.** With
-  `data_apps.allow_same_origin` on, app JavaScript runs in the viewer's
-  session on the main origin and could call the decision route, or any admin
-  route, directly. That is an existing exposure of that setting, which the
-  docs already scope to "every app author is trusted with every viewer's
-  session". The decision route cannot be stronger than the session. Open
-  question 5.
-- **A person may approve an injected change.** This design makes the change
-  exact, visible and single, and it keeps the riskiest categories off the
-  card. It cannot make the person read it.
-- **A first run of an opt-in ordinary route may have side effects.** Under
-  `hold_on_admin_refusal` the route runs once with the gate closed. A handler
-  that writes before its access check would leave a partial write, as it
-  already does for any non-admin today. The opt-in list is where to check
-  that.
+### 5.12 Kai later
 
-### 5.9 Kai later
+Kai tool tokens carry no closure today
+(`_GATE_CLOSED_BY_TRANSPORT[KAI_ENGINE] = False`), so a Kai chat makes every
+admin write with no card. To join:
 
-Kai tool tokens carry no closure today (`_GATE_CLOSED_BY_TRANSPORT[KAI_ENGINE]
-= False`), so a Kai chat makes admin writes with no card at all. To join:
+1. Close the transport, and mint Kai's MCP token with `scope=chat`,
+   `chat_session_id` and the claim. That is a behavior change with its own
+   rollout switch.
+2. Accept Kai's surface in the eligibility rule.
+3. Pass the `admin_change_*` frames through `kai_engine_provider`.
 
-1. Set the transport to closed, and mint Kai's MCP token with `scope=chat`,
-   `chat_session_id` and the claim. That is a behavior change for Kai users and
-   needs its own rollout switch.
-2. Accept Kai's surface in `is_own_web_chat`.
-3. Teach `kai_engine_provider` to pass the server frames
-   `admin_change_request` and `admin_change_resolved` through to the browser.
-
-The hold point, record, card route, execution and audit stay unchanged,
-because Kai's tools also reach the API through REST self-calls.
+Categories, policy, delegations, taint (Kai's connector tools go through the
+same MCP wrapper), the card and the audit stay unchanged.
 
 ## 6. Rollout
 
-- **Switch** in `app/switches.py`:
+- **Rollout switch** in `app/switches.py`:
 
   ```text
   Switch(name="chat_admin_writes", purpose="rollout", default=False,
-  issue=<the implementing PR or issue number>, introduced=<merge date>,
+  issue=<implementing PR>, introduced=<merge date>,
   config_keys=("features", "chat_admin_writes"), env_var="", kind="bool",
   effect="live", category="product", editable=True)
   ```
 
-  It is read on every request: by the middleware, the decision route and the
-  execution. It **requires `chat_admin_reads`** (which requires
-  `chat_broker_admin_reads`). Reads before writes is one ladder: a chat that
-  cannot read admin state should not be asked to change it, and every
-  combination doubles the cases to verify. Turning it off stops new holds at
-  once, refuses pending decisions (`feature_off`), refuses executions that
-  have not started, and lets pending requests expire. Add it to the server
-  settings layout and keep it out of the remote sweep, as #7803 did for
-  `chat_admin_reads`.
-- **No new settings or environment variables** (rule 5). Expiry reuses
+  - It requires `chat_admin_reads` (which requires `chat_broker_admin_reads`).
+  - It is locked with a plain `lock_reason` while
+    `data_apps.allow_same_origin` is on, and a request arriving while both
+    are on is refused.
+  - Off: no `allow`, no new cards, pending decisions refused (`feature_off`),
+    unstarted executions refused.
+  - It stays out of the remote sweep, like `chat_admin_reads`.
+- **Policy switches:** 14 `chat_admin_policy.<category>` select switches
+  (`purpose="config"`, defaults from the table, live, editable), in a "Chat
+  admin rights" section of the server settings layout. They are themselves
+  in the fixed core for chats.
+- **No new environment variables or other settings.** The `ask` expiry reuses
   `chat.approval_timeout_seconds`, and the limits are constants.
-- **Docs**, in the same PR:
-  - A new ADR, `docs/adr/0019-server-held-admin-changes-from-chat.md` (the
-    next free number), and an amended consequence in ADR 0012.
-  - `docs/RBAC.md#admin-rights-in-a-chat`: the write half, the classes and the
-    `never` categories.
-  - `docs/cloud-chat.md` → *Security model* → *Approval gate*: server holds
-    are not the runner's gate. Also the broker paragraph: admin writes on the
-    `main` ticket are held, not refused, with the switch on.
-  - `docs/feature-flags.md`: a new row, and amend the `chat_broker_admin_reads`
-    row's "Admin MUTATIONS are always refused".
-  - `docs/api-reference.md`: three routes.
-  - `docs/agents.md`: one line saying agent sessions are never eligible.
-  - The analyst prompt template rows, if the tool descriptions prove
-    insufficient.
-  - No C4 change: no new process, datastore or outside system.
-- **User docs:** `app/user_docs/admin-access.md` (admin changes from your
-  chat: what the card shows, what is never possible, expiry), and the chat
-  page that explains cards.
-- **Glossary:** "Admin change request" (section 4).
-- **Changelog:** `changelog.d/teag-2262-chat-admin-writes.md` under "Added",
-  naming the switch.
-- **Surfaces:** the routes need entries in `tests/snapshots/openapi.json`
-  (regenerated) and in the triple-surface test. The decision route is
-  `_EXEMPT` with the reason "browser-only by design". The wait route maps to
-  `agnes chat admin-change wait` and `admin_change_wait`.
+- **v2 is not behind a second rollout switch.** Delegations only narrow or
+  extend within the ceiling, and they need a person to create them in the
+  browser.
+- **Docs** in the same PR:
+  - A new ADR, `docs/adr/0019-chat-admin-delegation.md` (the next free
+    number), and an amended ADR 0012 consequence.
+  - `docs/RBAC.md#admin-rights-in-a-chat`: categories, the fixed core,
+    evaluation, taint, delegations.
+  - `docs/cloud-chat.md` → *Security model*: server policy versus the
+    runner's gate, and the broker paragraph.
+  - `docs/feature-flags.md`: the new rows, and the `chat_broker_admin_reads`
+    row's "Admin MUTATIONS are always refused" corrected.
+  - `docs/CONFIGURATION.md`: the `chat_admin_policy` section.
+  - `docs/api-reference.md`: the new routes.
+  - `docs/agents.md`: agent delegations (v2).
+  - No C4 change.
+- **User docs:** `app/user_docs/admin-access.md` covers what your chat may do
+  with your admin rights, the categories, the card, the trace, and what never
+  works. A new section covers delegating to an agent (v2).
+- **Glossary:** the terms in section 4.
+- **Changelog:** `changelog.d/teag-2262-chat-admin-delegation.md` under
+  "Added", naming the switch and the defaults.
+- **Surfaces:** `tests/snapshots/openapi.json` and the triple-surface test.
+  The decision route and delegation create/update are `_EXEMPT` as
+  browser-only. The wait route maps to `agnes chat admin-change wait` and
+  `admin_change_wait`. Delegation list and revoke map to `agnes admin
+  delegations list|revoke` and matching read-only and revoke tools, because
+  revoking is safe from anywhere.
 
-## 7. Approaches considered
+## 7. Approaches and prior art
 
-**A. Hold and replay the exact request on the server (recommended).** This is
-the design above.
+**The model.**
 
-- Pros:
-  - The server holds the write, as decided.
-  - One choke point covers every chat path and harness without changing what
-    any client sends.
-  - What runs is byte-for-byte what the card showed.
-  - An approval given after the client stopped waiting still runs.
-  - The result can be shown on the card.
-- Cons:
-  - Request bodies are stored (encrypted and short-lived).
-  - An in-process replay path and a reaper for crashes.
-  - Clients must learn to wait (one place each in the CLI and the tool
-    transport).
+| Option | Verdict |
+|---|---|
+| M1. Approve every admin write (the 19 November version) | Rejected by the owner as too closed. Approval fatigue makes the click meaningless, and an agent working unattended cannot be served |
+| **M2. Delegation by category with `allow` / `ask` / `deny`, a fixed core, taint, and server enforcement (this design)** | Recommended |
+| M3. A policy per route | Too fine to configure; an admin thinks in kinds of work. Kept internally as the route-to-category table, and could later allow per-route overrides |
+| M4. The agent as its own standing admin account (a service account in the Admin group) | Rejected. It is standing authority with no person behind each act, it does not narrow by category, it does not end when the person stops being an admin, and it cannot be tainted. Its good part, a separate identity in audit, is kept as the chat session and `acting_agent_id` |
+| M5. Time-bound full admin on request (just-in-time elevation only) | Too broad as the only mechanism, because eight hours of full admin is more than any category set. Adopted as the optional expiry of a delegation |
 
-**B. A typed admin-action catalogue.** Each admin change is a typed kind with
-a parameter schema, a preview and an executor, proposed through one endpoint,
-like `agent_settings_changes`.
+**Prior art and what was taken from each:**
 
-- Pros:
-  - The best previews, with names, before and after, and undo.
-  - An allowlist by construction.
-  - No arbitrary bytes stored.
-- Cons:
-  - It duplicates hundreds of admin routes' validation and behavior, and every
-    new admin feature must add a kind (rule 8 drift).
-  - `agnes admin ...` commands and existing tools do not work unchanged.
-  - Admin authority inside ordinary routes (Build apps) needs a kind per case.
-- Taken from it: the optional per-rule `describe`, for previews only, never
-  for execution.
+- **An agent with its own scoped identity** (Microsoft Entra Agent ID;
+  Salesforce Agentforce's agent user with permission sets). The chat or agent
+  acts with an explicit, inspectable share of authority, distinct from the
+  person's, and audit names it. Here the share is the delegation, and the
+  identity is the chat session plus, in v2, `acting_agent_id`. Agnes keeps the
+  person as the principal so that the share can never exceed the person's own
+  rights and ends with them.
+- **Allow, ask and deny rules evaluated deny → ask → allow** (Claude Code
+  permissions). This gives the three policy values, the evaluation order, and
+  a fixed deny that rules cannot override.
+- **Human approval only for high-risk actions** (Salesforce approval processes
+  for mass updates, exports and entitlement changes). This gives routine
+  categories `allow` and the authority graph, deletes, secrets and transfers
+  `ask` by default.
+- **Asynchronous approval through a notification** (Okta and Auth0
+  client-initiated backchannel authentication). The requester does not
+  approve; the person approves on their own authenticated device, decoupled
+  from the requesting client. That is the card, decided only from the
+  person's browser and reachable through a notification, and in v2 the
+  unattended agent run.
+- **Time-bound elevation** (Azure Privileged Identity Management,
+  just-in-time). This gives a delegation's optional expiry with presets, and
+  revocation.
+- **Enforcement on the server, never in the agent's own guardrails.** This
+  gives the single middleware choke point. The in-sandbox card and hook are
+  conveniences, not boundaries (2.2).
 
-**C. A step-up grant minted on approval, with re-submission.** The server
-answers `428 approval_required`, stores only the digest and preview, and on
-approval mints a single-use grant bound to the session and digest. The client
-re-sends the identical request with the grant.
+**The `ask` mechanism** (unchanged from the first version):
 
-- Pros:
-  - No body at rest.
-  - The response streams naturally to the caller.
-- Cons:
-  - The chat must still be alive and waiting, so an approval after a timeout
-    or turn end is wasted.
-  - Every client (CLI, tool transport, scripts) must keep and re-send
-    identical bytes.
-  - The server holds the decision, not the write.
-- Taken from it: the digest echo on the decision, and the single-use
-  credential bound to the digest, which A uses for its own replay.
+- **A. Hold the exact request on the server and replay it on approval:**
+  chosen.
+- **B. A typed admin-action catalogue:** rejected because it duplicates the
+  admin API. Its per-route `describe` (and now `undo`) are kept.
+- **C. A step-up grant with re-submission by the client:** rejected because
+  approval after the client gave up is wasted and every client must keep
+  bytes. Its digest echo and single-use credential are kept.
 
-Also rejected:
-
-- **D. Reuse the turn-scoped person-OK permit** (`critical_actions`). It is
-  not bound to a payload, and anything in the turn can spend it.
-- **E. Enforce at the relay.** The relay runs in the sandbox, which the agent
-  controls.
-- **#7803's option 2** (a god-mode carve-out for whole-feature grants such as
-  Build apps). This is still a valid interim if A slips, but it covers no
-  admin-route writes and has no card.
+Also rejected: reusing the turn-scoped person-OK permit (not
+payload-bound), and enforcement at the relay (it runs in the sandbox).
 
 ## 8. Test plan
 
-This follows CONTRIBUTING's "Tests are the exception": basic coverage, then
-only the named exceptions. Extend `tests/test_native_foundation_mcp.py` and
-`tests/test_broker_routes.py` rather than adding files where possible. The PR
-names the exception for each test.
+This follows CONTRIBUTING's "Tests are the exception". Extend
+`tests/test_native_foundation_mcp.py` and `tests/test_broker_routes.py` where
+possible, and the PR names the exception for each test.
 
-Basic coverage (new feature):
+v1 basic coverage (new feature):
 
-1. **Main use case, CLI path:** an admin's own web chat, switches on, a
-   broker `agnes-api` replay of an admin-route POST classified `hold`. Expect
-   `202` with the header, a record, and an `admin_change_request` frame. A
-   browser session then decides `run` with the digest. Expect the wait route
-   to return the real status and body, and the route's audit row to carry
-   `broker_session_id` and `admin_change_request_id`.
-2. **Same through the foundation tool path** (live foundation stack): proves
-   both paths converge on one hold.
-3. **Admin authority in an ordinary route:** `POST /api/data-apps` by an admin
-   without the Build apps grant gives `202`, then `201` after `run`. A person
-   who holds the grant gets `201` at once, with no record.
-4. **Boundary:** an expired request refuses the decision with `410` and runs
-   nothing.
+1. **`allow`:** an admin's own web chat without the Build apps grant creates
+   a data app through the CLI path. Expect `201` at once, a record, a
+   `chat.admin_change.run` row with `policy=allow`, and an
+   `admin_change_done` frame.
+2. **`ask`:** an ownership transfer through the foundation tool path. Expect
+   `202`, a card, a browser decision with the digest, then the real result
+   through the wait route.
+3. **Configured `deny`:** a category set to `deny` gives `403` with the policy
+   wording and no record. Flipping it back takes effect on the next request,
+   without a restart.
+4. **Taint:** after a connector tool call in the conversation, a `data_apps`
+   request is held with the warning. After the context is cleared, it runs at
+   once.
 
 Security and adversarial properties (exception 2):
 
-5. The decision route refuses the chat's replay credential, a foundation
-   token, a PAT and another person's browser session. Refusals are
-   403/403/403/404.
-6. A digest mismatch gives `409` and nothing runs. A replay credential reused,
-   or used with a changed body or query, is refused. A token carrying
-   `admin_change_request` is refused by the resolver outside the verified
-   request.
-7. Not eligible means today's 403 and no record: switch off, a non-admin, a
-   co-session, an agent session, and a grant or group-membership route
-   (by-construction `never`).
+5. **The fixed core holds with every category set to `allow`:** PAT minting,
+   a `require_human_credential` route, a `chat_admin_policy` patch to server
+   config, and a transcript-access route with super-admin mode on are all
+   refused, with no card.
+6. **Self-reach floor:** with `authority_graph=allow`, a grant to a group the
+   person is in gives a card, not a change.
+7. **The decision route** refuses the chat credential, a foundation token, a
+   PAT and another person's browser (403, 403, 403, 404). A digest mismatch
+   gives `409`. A reused or altered replay credential is refused, and so is
+   a token carrying `admin_change` outside the verified request.
+8. **`refuse_agent_surface_credential`** lets through only a request carrying
+   the middleware's verified mark.
+9. **Not eligible** means today's 403 and no record: switch off,
+   same-origin on, a non-admin, a co-session, a scoped agent without a
+   delegation.
 
-Concurrency and atomicity (exception 3):
+Concurrency (exception 3):
 
-8. Two concurrent `run` decisions run the request once.
+10. Two concurrent `run` decisions run the request once.
 
-Guard (exception 5):
+Guards (exception 5):
 
-9. `tests/test_chat_admin_change_posture.py`: the posture table is total over
-   admin-gated mutating routes, never holds a by-construction `never` route,
-   and has no dead rules.
+11. `tests/test_chat_admin_categories.py`: the five checks in 5.2.
 
-The migration's round trip is covered by the existing migration and schema
-tests. Web: no new test unless the card's decision call needs one; no copy or
-markup assertions. Live proof with `verify-agnes-app` in a real docker chat on
-both harnesses, without new tests:
+v2:
 
-- an `agnes admin register-table` through the CLI;
-- a `curl` from `Bash` to the relay (it gets a card, not a write);
-- `data_app_create` as an admin without the grant;
-- decline and expiry;
-- a phone-width browser.
+12. A delegation is clamped to the ceiling.
+13. An agent without a delegation gets no admin rights. An expired or revoked
+    delegation, or an owner who is no longer an admin, makes it inert
+    immediately.
+14. Creating or widening a delegation from a chat credential is refused.
+15. Undo of an `allow` runs the inverse from the browser.
 
-## 9. Task breakdown
+Migrations are covered by the existing migration tests. There are no copy or
+markup assertions. Live proof uses `verify-agnes-app` in a real docker chat on
+both harnesses: an `allow` (data app), an `ask` (transfer), taint after a web
+fetch, a `curl` from `Bash`, decline and expiry, and phone width.
 
-Sizes: S is up to half a day, M one to two days, L three to four days. Tasks
-1–3 come first; 4–10 parallelize over disjoint files.
+## 9. Phasing and tasks
 
-| # | Task | Files | Size | Per-task review |
-|---|---|---|---|---|
-| 1 | Shared route classifier and posture table with the guard | `app/auth/admin_routes.py`, `src/chat_admin_change_posture.py`, `app/api/broker.py` (import only), test 9 | M | yes (authority) |
-| 2 | Migration and repository (states, conditional transitions, encryption, limits queries) | `migrations/versions/0587_*`, `src/repositories/chat_admin_change_requests_pg.py`, factory | M | yes (migration) |
-| 3 | Withheld-admin box | `app/auth/admin_gate.py`, `app/auth/access.py`, `app/auth/elevation.py` | S | yes |
-| 4 | Middleware: eligibility, hold, conversion, replay-credential verification; resolver refusal of an unverified claim | `app/middleware/chat_admin_change.py`, `app/main.py`, `app/auth/pat_resolver.py` | L | yes |
-| 5 | Broker: replay admin-route writes on `main` closed when the switch is on | `app/api/broker.py` | S | yes |
-| 6 | Decide and execute service: in-process replay, reaper, expiry sweep, notifications, coordination wake | `app/chat/admin_change_requests.py`, scheduler maintenance hook | L | yes |
-| 7 | API routes, audit catalog and posture, OpenAPI, API reference | `app/api/chat_admin_changes.py`, `src/audit_events.py`, `src/audit_posture.py`, `docs/api-reference.md` | M | yes |
-| 8 | Manager frames: control delivery, replay on attach, auto-allow of the in-sandbox tool card | `app/chat/frames.py`, `app/chat/manager.py`, `app/chat/inbound.py` | M | yes |
-| 9 | Web card and session list | `web/src/features/chat/AdminChangeCard.tsx`, API hook | M | final review |
-| 10 | Clients: CLI wait plus `agnes chat admin-change wait`; tool transport plus `admin_change_wait`; listing admin write tools | `cli/client.py`, `cli/commands/…`, `app/api/mcp/foundation_tools.py`, `app/api/mcp/tools_generator.py` | M | final review |
-| 11 | Switch, ADR, RBAC, cloud-chat, feature-flags, user docs, glossary, changelog | as listed in 6 | M | final review |
-| 12 | Tests 1–8 and the live verification | as listed in 8 | M | — |
+Sizes: S is up to half a day, M one to two days, L three to four days.
 
-Roughly two weeks for one developer, or about one week with tasks 4–10 in
-parallel after 1–3.
+**v1: useful alone.** An admin's own chat does routine admin work at once,
+asks for sensitive work on a server card, refuses what the admin set to
+`deny`, and never touches the fixed core.
 
-## 10. Decisions by the owner (Zdeněk Šrotýř, 19 Nov 2026)
+| # | Task | Main files | Size |
+|---|---|---|---|
+| 1 | Categories, route rules, job-kind categories, fixed-core detection, guard | `src/chat_admin_categories.py`, `app/auth/admin_routes.py`, `app/worker/registry.py`, guard test | L |
+| 2 | Policy switches, settings section, same-origin lock, protected-section refusal in the config service | `app/switches.py`, `app/api/server_config_layout.py`, `app/api/admin.py` | S |
+| 3 | Migration and repository for `chat_admin_changes` and `chat_outside_content` | `migrations/versions/…`, `src/repositories/chat_admin_changes_pg.py` | M |
+| 4 | Withheld-admin box | `app/auth/admin_gate.py`, `app/auth/access.py`, `app/auth/elevation.py` | S |
+| 5 | Taint sources and the clear-context reset | `app/chat/outside_content.py`, `app/api/mcp/tools_generator.py`, `app/api/broker.py` (`anthropic_proxy`), `app/chat/manager.py` | M |
+| 6 | Middleware: eligibility, evaluation, `allow` in place and retry, `ask` hold, replay verification; mark consumers (resolver, `refuse_agent_surface_credential`, `require_person_ok`) | `app/middleware/chat_admin_change.py`, `app/main.py`, `app/auth/pat_resolver.py`, `app/auth/dependencies.py`, `app/auth/critical_actions.py` | L |
+| 7 | Broker: admin-route writes on `main` replayed closed | `app/api/broker.py` | S |
+| 8 | Decide-and-execute service: replay, reaper, expiry sweep, wake, notifications | `app/chat/admin_changes.py` | L |
+| 9 | API routes, audit catalog and posture, OpenAPI, API reference | `app/api/chat_admin_changes.py`, `src/audit_events.py`, `src/audit_posture.py` | M |
+| 10 | Manager frames (card, done row), control delivery, attach replay, auto-allow of the in-sandbox tool card | `app/chat/frames.py`, `app/chat/manager.py` | M |
+| 11 | Web: card, done row, list of admin changes | `web/src/features/chat/…` | M |
+| 12 | Clients: CLI wait, tool wait transport, `admin_change_wait`, tool listing | `cli/client.py`, `app/api/mcp/…` | M |
+| 13 | Docs, user docs, glossary, ADR, changelog | section 6 | M |
+| 14 | Tests 1–11 and live verification | section 8 | M |
 
-The design is approved for building. The open questions were answered as
-follows, and they bind the build:
+That is about three weeks for one developer, or about 1.5 weeks with tasks
+4–12 in parallel after 1–3.
 
-1. **The `never` list is confirmed in full.** The authority graph, accounts,
-   secrets and sign-in, instance configuration and switches (this feature's
-   own included), the audit trail, bulk deletes, and everything `never` by
-   construction stay impossible from a chat, even with approval.
-2. **Scope of v1:** hold every other admin-route write. Ownership transfers
-   come later, not in v1, so they are `never` in v1 with a note to revisit.
-3. **Expiry:** the existing five minutes (`chat.approval_timeout_seconds`).
-4. **Outside-content warning:** yes, in v1. The card shows "This chat read
-   content from outside Agnes in this turn" when the turn used web fetch,
-   search, a connector or a mailbox tool.
-5. **Same-origin data apps:** `chat_admin_writes` refuses to turn on while
-   `data_apps.allow_same_origin` is on. The setting change answers with a
-   plain reason, and a request held while both are on is refused.
+**v2: delegation to agents.**
 
-Kai engine chats stay out of scope ("Kai zatím neřešíme").
+| # | Task | Size |
+|---|---|---|
+| 15 | `chat_admin_delegations` migration, repository and API (browser-only create and update; revoke from anywhere), audit | M |
+| 16 | Evaluation with delegations; owner-driven agent sessions eligible; `AgentPrincipal` re-dispatch under the owner credential with `acting_agent_id` | L |
+| 17 | Admin "Delegations" view, agent-page section, narrowing of one's own chat in settings | M |
+| 18 | Undo builders for routes with an inverse | M |
+| 19 | Unattended `ask`: notification wording and deep links for agent runs | S |
+| 20 | Tests 12–15 | M |
+
+That is about two weeks.
+
+## 10. Decisions and open questions
+
+**Still valid from 19 November 2026:**
+
+1. `ask` expires after five minutes (`chat.approval_timeout_seconds`).
+2. The card shows the outside-content warning. It now also turns `allow` into
+   `ask` (5.4).
+3. `chat_admin_writes` refuses to turn on while `data_apps.allow_same_origin`
+   is on, and a request arriving while both are on is refused. The
+   same-origin key is also in the fixed core.
+4. Kai engine chats stay out of scope.
+5. Ownership transfers are in v1, as a category that defaults to `ask`
+   (instead of never).
+
+**Superseded by the rework:**
+
+- The confirmed `never` list (old decision 1) is replaced by categories that
+  default to `ask`, plus the fixed core.
+- "Hold every other admin write" (old decision 2) is replaced by routine
+  categories that default to `allow`.
+
+**Open questions** (each with a recommendation):
+
+1. **Taint scope.**
+   - (a) The turn, as briefed.
+   - (b) The rest of the conversation until its context is cleared.
+
+   Recommend (b). Injected text stays in the model's context, and a
+   turn-scoped taint is bypassed by "do it after the person's next message".
+2. **How visible `allow` is.**
+   - (a) A notification per change.
+   - (b) A row in the conversation, one notification per turn that made
+     changes, and the list.
+   - (c) A row in the conversation plus a daily digest.
+
+   Recommend (b). The person sees each change where it happened without being
+   flooded.
+3. **Who edits the instance policy.**
+   - (a) Whoever may edit server settings today: any admin, or only super
+     admins while super-admin mode is on.
+   - (b) Super admins only, always.
+
+   Recommend (a): no new rule. The policy is never editable from a chat
+   either way.
+4. **(v2) `ask` expiry for unattended agent runs.**
+   - (a) The same five minutes.
+   - (b) Per delegation, up to 60 minutes, for agent delegations only.
+   - (c) Until the run's own deadline.
+
+   Recommend (b). Five minutes fits a person at the screen, not an agent
+   working while its owner is away. The owner's own chat stays at five
+   minutes.
