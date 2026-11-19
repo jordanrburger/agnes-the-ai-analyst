@@ -198,6 +198,9 @@ class SessionClassificationPgRepository:
             guarded = was_rated_at is not _UNCHECKED
             if guarded and (previous["rated_at"] if previous is not None else None) != was_rated_at:
                 return False
+            purged = previous is not None and previous["purged_at"] is not None
+            if purged:
+                values["extras"] = {}
             if previous is not None and previous["rated_at"] is not None:
                 conn.execute(
                     sa.insert(_HISTORY).values(
@@ -232,7 +235,7 @@ class SessionClassificationPgRepository:
                             "idx": chunk["idx"],
                             "sha256": chunk["sha256"],
                             "chars": chunk["chars"],
-                            "details": dict(chunk.get("details") or {}),
+                            "details": {} if purged else dict(chunk.get("details") or {}),
                         }
                         for chunk in chunks
                     ],
@@ -337,8 +340,9 @@ class SessionClassificationPgRepository:
                     "AND (p.user_id = :uid OR lower(p.user_email) = lower(:email))) "
                     "OR EXISTS (SELECT 1 FROM chat_messages m WHERE m.session_id = cs.id "
                     "AND lower(m.sender_email) = lower(:email)))) "
-                    "OR (:uid <> '' AND EXISTS (SELECT 1 FROM agent_runs r WHERE r.session_id = cs.id "
-                    "AND (r.triggered_by_user_id = :uid OR r.owner_user_id = :uid))))"
+                    "OR (:uid <> '' AND (EXISTS (SELECT 1 FROM agent_runs r WHERE r.session_id = cs.id "
+                    "AND (r.triggered_by_user_id = :uid OR r.owner_user_id = :uid)) "
+                    "OR EXISTS (SELECT 1 FROM agents a WHERE a.id = cs.agent_id AND a.owner_user_id = :uid))))"
                 ),
                 {"ids": ids, "uid": user_id or "", "email": email or ""},
             ).all()
@@ -677,6 +681,20 @@ class SessionClassificationPgRepository:
             )
         return result.rowcount > 0
 
+    def erase_started(self, source: str, thread_id: str) -> bool:
+        with self._engine.connect() as conn:
+            found = conn.execute(
+                sa.select(sa.literal(1)).where(
+                    _TABLE.c.source == source,
+                    _TABLE.c.thread_id == thread_id,
+                    sa.or_(
+                        _TABLE.c.purged_at.is_not(None),
+                        sa.and_(_effective() == "erase", _TABLE.c.erase_due_at <= sa.func.now()),
+                    ),
+                )
+            ).first()
+        return found is not None
+
     def mark_purged(self, source: str, thread_id: str) -> None:
         with self._engine.begin() as conn:
             conn.execute(
@@ -796,6 +814,41 @@ class SessionClassificationPgRepository:
                 .offset(offset)
             ).mappings()
             return int(total), [dict(row) for row in rows]
+
+    def set_chat_restricted(self, chat_id: str, restricted: bool) -> bool:
+        with self._engine.begin() as conn:
+            row = conn.execute(
+                sa.select(_TABLE.c.thresholds_version).where(
+                    _TABLE.c.source == CHAT_SOURCE, _TABLE.c.thread_id == chat_id
+                )
+            ).first()
+            if row is None:
+                owner = conn.execute(
+                    sa.text(
+                        "select " + _CHAT_OWNER + " from chat_sessions cs "
+                        "where cs.id = :id and cs.channel_thread_id is null"
+                    ),
+                    {"id": chat_id},
+                ).scalar()
+                if owner is None or not restricted:
+                    return False
+                conn.execute(
+                    pg_insert(_TABLE).values(
+                        source=CHAT_SOURCE,
+                        thread_id=chat_id,
+                        user_id=str(owner),
+                        decision="restrict",
+                        thresholds_version=0,
+                        owner_restricted=True,
+                    )
+                )
+                return True
+            where = (_TABLE.c.source == CHAT_SOURCE, _TABLE.c.thread_id == chat_id)
+            if not restricted and row.thresholds_version == 0:
+                conn.execute(sa.delete(_TABLE).where(*where))
+                return True
+            conn.execute(sa.update(_TABLE).where(*where).values(owner_restricted=restricted))
+        return True
 
     def set_owner_restricted(self, source: str, thread_id: str, user_id: str, restricted: bool) -> bool:
         with self._engine.begin() as conn:

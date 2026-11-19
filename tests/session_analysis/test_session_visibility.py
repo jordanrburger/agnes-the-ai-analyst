@@ -31,7 +31,14 @@ def _row(decision="normal", checked=(), **extra):
 
 @pytest.fixture
 def world(monkeypatch):
-    state = {"row": None, "events": [], "reaches": False, "config": SensitivityConfig(), "audit": []}
+    state = {
+        "row": None,
+        "events": [],
+        "reaches": False,
+        "config": SensitivityConfig(),
+        "audit": [],
+        "readers": {},
+    }
 
     class Repo:
         def get(self, source, thread_id):
@@ -39,6 +46,9 @@ def world(monkeypatch):
 
         def rows_for_threads(self, source, thread_ids):
             return {thread_id: state["row"] for thread_id in thread_ids if state["row"] is not None}
+
+        def chat_readers(self, chat_ids, user_id, email):
+            return {chat_id: "participant" for chat_id in chat_ids if state["readers"].get(chat_id) == user_id}
 
     monkeypatch.setattr(visibility, "session_classification_repo", lambda: Repo())
     monkeypatch.setattr(visibility, "session_events", lambda thread_id, owner: (state["events"], []))
@@ -107,3 +117,44 @@ def test_a_session_without_an_id_is_shown_only_to_its_owner(world):
     world["reaches"] = True
     assert visibility.visibility({"id": "admin"}, "analyst", None, owner_id="owner").kind == "none"
     assert visibility.visibility({"id": "owner"}, "analyst", None, owner_id="owner").kind == "full"
+
+
+def test_a_chat_participant_follows_owner_reads_restricted(world):
+    world["row"] = _row(decision="restrict", checked=("a",), source="chat")
+    world["readers"] = {"s1": "member"}
+    member = {"id": "member", "email": "member@example.com"}
+    assert visibility.visibility(member, "chat", "s1").kind == "full"
+    assert visibility.chats_shown_in_full(member, ["s1"]) == {"s1"}
+    world["config"] = SensitivityConfig(owner_reads_restricted=False)
+    assert visibility.visibility(member, "chat", "s1").kind == "none"
+    assert visibility.chats_shown_in_full(member, ["s1"]) == set()
+    assert not visibility.reads_as_participant(member, "s1")
+
+
+def test_a_super_admin_reading_run_text_of_a_held_chat_is_audited(world):
+    world["row"] = _row(decision="erase", checked=("a",), source="chat")
+    world["reaches"] = True
+    assert visibility.chats_shown_in_full({"id": "admin"}, ["s1"], via="agent_runs") == {"s1"}
+    assert [(entry["action"], entry["params"]) for entry in world["audit"]] == [
+        ("session_analysis.restricted_read", {"via": "agent_runs"})
+    ]
+
+
+def test_view_as_decides_as_the_real_actor(world, monkeypatch):
+    from types import SimpleNamespace
+
+    from app.auth import view_as
+    from src.source_access import session_audience
+
+    world["events"] = _events("a")
+    world["row"] = _row(decision="restrict", checked=("a",))
+    ticket = view_as.ViewAsTicket(
+        viewer_user_id="admin", viewer_email="admin@example.com", target_user_id="owner", target_email="o@example.com"
+    )
+    chat = SimpleNamespace(id="s1", private_since=None)
+    world["readers"] = {"s1": "owner"}
+    assert not session_audience.hidden_under_view_as(chat, {"id": "owner"})
+    monkeypatch.setattr(view_as, "active_ticket", lambda: ticket)
+    assert _kind("owner") == "none"
+    assert visibility.visibility({"id": "owner"}, "analyst", None, owner_id="owner").kind == "none"
+    assert session_audience.hidden_under_view_as(chat, {"id": "owner"})

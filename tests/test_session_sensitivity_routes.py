@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import app.instance_config as instance_config
 
 
@@ -233,18 +235,19 @@ def test_never_rated_parts_are_placeholders_for_a_plain_admin(seeded_app, tmp_pa
     assert '"isMeta": true' in download.text
 
 
-def test_a_super_admin_reads_only_the_rated_text_of_a_restricted_session(seeded_app, tmp_path, monkeypatch):
-    _world(
-        seeded_app, tmp_path, monkeypatch, row={"decision": "restrict", "checked_count": 3}, reaches=True, unrated=True
-    )
-    headers = _auth(seeded_app["admin_token"])
-    base = "/api/admin/sessions/analyst1/s.jsonl"
-    events = seeded_app["client"].get(f"{base}/transcript", headers=headers).json()["events"]
-    texts = [event.get("text") for event in events]
-    assert [text for text in texts if text and text.startswith("line")] == [f"line {n} word{n}" for n in (1, 2, 3)]
-    download = seeded_app["client"].get(f"{base}/download", headers=headers).text
-    for unrated in ("SECRETIMG", "REMINDER", "METATEXT", "word4"):
-        assert unrated not in download
+def test_a_super_admin_reads_a_held_or_error_marked_session_whole(seeded_app, tmp_path, monkeypatch):
+    for row in (
+        {"decision": "restrict", "checked_count": 3},
+        {"decision": "pending", "rated_at": None, "status": "error", "error_mark": True},
+    ):
+        path = _world(seeded_app, tmp_path / row["decision"], monkeypatch, row=row, reaches=True, unrated=True)
+        headers = _auth(seeded_app["admin_token"])
+        base = "/api/admin/sessions/analyst1/s.jsonl"
+        transcript = seeded_app["client"].get(f"{base}/transcript", headers=headers)
+        assert transcript.status_code == 200, transcript.text
+        assert "word5" in transcript.text
+        assert "content_hidden_after" not in transcript.json()
+        assert seeded_app["client"].get(f"{base}/download", headers=headers).content == path.read_bytes()
 
 
 def test_the_owner_downloads_the_raw_file(seeded_app, tmp_path, monkeypatch):
@@ -518,3 +521,88 @@ def test_the_admin_tail_of_someone_elses_chat_is_refused_while_the_switch_is_on(
     assert resp.status_code == 403
     assert resp.json()["detail"]["code"] == "transcript_pending"
     assert (closed.value.code, closed.value.reason) == (4403, "transcript_pending")
+
+
+def test_search_gives_no_snippet_of_a_session_without_an_id(seeded_app, tmp_path, monkeypatch):
+    from src.db import get_system_db
+    from tests.test_admin_sessions_cost_and_source import _seed_session
+
+    _world(seeded_app, tmp_path, monkeypatch, row={"decision": "normal", "checked_count": 5})
+    conn = get_system_db()
+    _seed_session(conn, "analyst1/s.jsonl", session_id="t1")
+    conn.execute("UPDATE usage_session_summary SET session_id = '' WHERE session_file = 'analyst1/s.jsonl'")
+    assert _search(seeded_app, "word2") == []
+
+
+def test_a_participant_restricts_a_chat_and_a_stranger_cannot(seeded_app, monkeypatch):
+    from types import SimpleNamespace
+
+    from app.auth import session_sensitivity as gate
+    from src.session_sensitivity.policy import SensitivityConfig
+
+    restricted, withdrawn = [], []
+    repo = SimpleNamespace(set_chat_restricted=lambda chat_id, value: restricted.append((chat_id, value)) or True)
+    monkeypatch.setattr(instance_config, "get_session_sensitivity_config", lambda: SensitivityConfig())
+    monkeypatch.setattr("src.repositories.session_classification_repo", lambda: repo)
+    monkeypatch.setattr(
+        "src.session_purge.withdraw_held_signals", lambda ids, source="analyst": withdrawn.append(source)
+    )
+    for joined, status in ((True, 200), (False, 404)):
+        monkeypatch.setattr(gate, "chat_participant", lambda actor, chat_id, joined=joined: joined)
+        resp = seeded_app["client"].put(
+            "/api/upload/restricted-sessions/c1",
+            json={"restricted": True, "source": "chat"},
+            headers=_auth(seeded_app["analyst_token"]),
+        )
+        assert resp.status_code == status, resp.text
+    assert (restricted, withdrawn) == ([("c1", True)], ["chat"])
+
+
+def test_view_as_downloads_of_an_own_session_follow_the_sensitivity_rules(seeded_app, tmp_path, monkeypatch):
+    from app.auth import view_as
+
+    _world(seeded_app, tmp_path, monkeypatch, row={"decision": "restrict", "checked_count": 5})
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    headers = _auth(seeded_app["analyst_token"])
+    assert seeded_app["client"].get("/profile/sessions/s.jsonl", headers=headers).status_code == 200
+    ticket = view_as.ViewAsTicket(
+        viewer_user_id="admin1",
+        viewer_email="admin@test.com",
+        target_user_id="analyst1",
+        target_email="analyst@test.com",
+    )
+    monkeypatch.setattr(view_as, "active_ticket", lambda: ticket)
+    assert seeded_app["client"].get("/profile/sessions/s.jsonl", headers=headers).status_code == 404
+
+
+def test_the_agent_api_reads_a_held_chat_through_the_helper(monkeypatch):
+    from datetime import UTC, datetime
+
+    from app.api import agent_sessions
+    from app.auth import session_sensitivity as gate
+    from app.chat.types import ChatMessage
+    from src.session_sensitivity.events import chat_message_events
+    from src.session_sensitivity.policy import SensitivityConfig
+
+    at = datetime(2026, 11, 18, 8, tzinfo=UTC)
+    messages = [
+        ChatMessage("m1", "c1", "user", "question", None, None, None, None, at),
+        ChatMessage("m2", "c1", "assistant", "answer", None, None, None, None, at),
+    ]
+    checked = [[event.key, event.sha256] for event in chat_message_events(messages)[:1]]
+    row = {"user_id": "u", "rated_at": at, "decision": "normal", "override_decision": None, "checked": checked}
+    repo = SimpleNamespace(
+        get=lambda source, thread_id: row,
+        chat_readers=lambda ids, user_id, email: {"c1": "participant"} if user_id == "builder" else {},
+    )
+    monkeypatch.setattr(gate, "session_classification_repo", lambda: repo)
+    monkeypatch.setattr(gate, "chat_messages", lambda chat_id: list(messages))
+    monkeypatch.setattr(gate, "actor_reaches_restricted", lambda actor, conn=None: False)
+    config = SensitivityConfig(owner_reads_restricted=False)
+    monkeypatch.setattr(instance_config, "get_session_sensitivity_config", lambda: config)
+    chat = SimpleNamespace(id="c1", user_email="creator@example.com")
+    shown, hidden = agent_sessions._sensitivity_shown({"id": "other"}, chat, messages)
+    assert ([m.id for m in shown], hidden) == (["m1"], {"content_hidden_after": checked[0][0]})
+    assert agent_sessions._sensitivity_shown({"id": "builder"}, chat, messages) == (messages, {})
+    row["decision"] = "restrict"
+    assert agent_sessions._sensitivity_shown({"id": "builder"}, chat, messages) == ([], {"content_hidden": True})

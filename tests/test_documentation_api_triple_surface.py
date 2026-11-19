@@ -5531,8 +5531,9 @@ _EXEMPT: dict[str, str] = {
         "mechanism, like /api/upload/sessions/{filename}); no standalone CLI subcommand or MCP analogue"
     ),
     "/api/upload/restricted-sessions/{session_id}": (
-        "holds back or releases the caller's own session so only they and a super admin can read it; no CLI "
-        "verb or MCP tool yet, the owner reaches it through the API"
+        "restricts or releases the caller's own analyst session or a chat they take part in so only its "
+        "participants and a super admin can read it; reached by `agnes restrict-session` (`--chat` for a chat) "
+        "and the activity page, no MCP tool: an owner's act on their own content, not an agent read"
     ),
     "/api/upload/sessions/{filename}": (
         "removes the caller's own uploaded session transcript — called by "

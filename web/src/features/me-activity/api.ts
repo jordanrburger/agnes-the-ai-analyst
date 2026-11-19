@@ -37,7 +37,7 @@ export function meActivityApi(api: ApiClient) {
       unwrap(
         api.PUT('/api/upload/restricted-sessions/{session_id}', {
           params: { path: { session_id: sessionId } },
-          body: { restricted },
+          body: { restricted, source: 'analyst' },
         }),
       ),
     queries: (days: number, cursor: AuditCursor | null): Promise<SelfAudit> =>

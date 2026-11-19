@@ -45,6 +45,7 @@ import asyncio
 import base64
 import contextlib
 import dataclasses
+import functools
 import hashlib
 import json
 import logging
@@ -1790,7 +1791,9 @@ async def _chats_shown(user: dict[str, Any], rows: list[dict[str, Any]]) -> set[
     from app.auth.session_sensitivity import chats_shown_in_full
 
     return await asyncio.to_thread(
-        chats_shown_in_full, user, [str(r["session_id"]) for r in rows if r.get("session_id")]
+        functools.partial(chats_shown_in_full, via="agent_runs"),
+        user,
+        [str(r["session_id"]) for r in rows if r.get("session_id")],
     )
 
 

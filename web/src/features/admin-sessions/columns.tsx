@@ -45,7 +45,7 @@ export function quickViewOf(f: SessionsFilters): string | null {
 
 const HELD_LABELS: Record<string, string> = {
   restrict: 'Restricted',
-  erase: 'Not saved',
+  erase: 'To be erased',
   pending: 'Not checked yet',
 }
 

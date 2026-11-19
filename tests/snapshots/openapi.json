@@ -117626,6 +117626,15 @@
           "restricted": {
             "title": "Restricted",
             "type": "boolean"
+          },
+          "source": {
+            "default": "analyst",
+            "enum": [
+              "analyst",
+              "chat"
+            ],
+            "title": "Source",
+            "type": "string"
           }
         },
         "required": [
@@ -117642,6 +117651,15 @@
           },
           "session_id": {
             "title": "Session Id",
+            "type": "string"
+          },
+          "source": {
+            "default": "analyst",
+            "enum": [
+              "analyst",
+              "chat"
+            ],
+            "title": "Source",
             "type": "string"
           }
         },
@@ -266322,7 +266340,7 @@
     },
     "/api/upload/restricted-sessions/{session_id}": {
       "put": {
-        "description": "Restrict one of the caller's own analyst sessions, or remove that restriction.\n\nA restricted session stays stored but only its owner and a super admin can\nread it, and the analysis built from it leaves the shared aggregates. The\nrestriction only adds to the model's decision: it never lowers a decision\nthe model or a super admin made. Answers 404 when the session is not\nattributed to the caller.",
+        "description": "Restrict one of the caller's own analyst sessions or a chat they take part in, or remove that restriction.\n\nA restricted session stays stored but only its participants and a super admin\ncan read it, and the analysis built from it leaves the shared aggregates. The\nrestriction only adds to the rating's decision: it never lowers a decision\na rating or a super admin made. ``source`` is ``analyst`` (default) or\n``chat``. Answers 404 when the session is not the caller's own analyst\nsession or a chat the caller takes part in.",
         "operationId": "mark_session_restricted_api_upload_restricted_sessions__session_id__put",
         "parameters": [
           {

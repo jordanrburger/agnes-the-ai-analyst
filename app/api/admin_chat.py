@@ -543,9 +543,9 @@ _TAIL_PENDING = {
 
 
 def _tail_unrated(actor: dict, chat_id: str) -> bool:
-    from app.auth.session_sensitivity import chat_participant, sensitivity_on
+    from app.auth.session_sensitivity import reads_as_participant, sensitivity_on
 
-    return sensitivity_on() and not chat_participant(actor, chat_id)
+    return sensitivity_on() and not reads_as_participant(actor, chat_id)
 
 
 def _tail_unrated_for(user_id: str, chat_id: str) -> bool:

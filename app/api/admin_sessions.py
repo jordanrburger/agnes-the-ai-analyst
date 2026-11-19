@@ -1905,7 +1905,7 @@ def _private_upload(session_dir: str, turns: list[dict]) -> bool:
 
 
 def _attach_sensitivity(rows: list[dict], user: dict) -> set[str]:
-    from app.auth.session_sensitivity import listing_visibilities
+    from app.auth.session_sensitivity import listing_visibilities, sensitivity_on, visibility
 
     keys = {str(row["session_file"]): _facet_key(row) for row in rows if row.get("session_file")}
     views = {
@@ -1921,8 +1921,15 @@ def _attach_sensitivity(rows: list[dict], user: dict) -> set[str]:
         for source in ("analyst", "chat")
     }
     partial: set[str] = set()
+    on = sensitivity_on()
     for row in rows:
         key = keys.get(str(row.get("session_file") or ""))
+        if not key and on and row.get("session_file"):
+            if visibility(user, "analyst", None, owner_id=str(row.get("user_id") or "") or None).kind == "none":
+                row["sensitivity"] = "pending"
+                row["content_hidden"] = True
+                row["outcome"] = None
+            continue
         if not key or key[1] not in views.get(key[0], {}):
             continue
         label, vis = views[key[0]][key[1]]
@@ -1979,7 +1986,7 @@ def _visible_upload(
     if stored:
         vis = visibility(user, "analyst", thread_id_of(turns), owner_id=owner, via="admin_sessions")
         session = find_stored_session(f"{session_dir}/{name}")
-        if vis.kind != "none" and not vis.owner:
+        if vis.kind != "none" and not vis.whole:
             vis, turns = project(vis, projected_stored_turns(session, vis.checked) if session else None)
         visible = turns
     else:

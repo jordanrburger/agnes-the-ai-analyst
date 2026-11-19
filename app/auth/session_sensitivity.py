@@ -33,10 +33,11 @@ class Visibility:
     owner: bool = False
     raw: bool = True
     read_bytes: int = 0
+    whole: bool = False
 
 
-FULL = Visibility("full")
-OWNER = Visibility("full", owner=True)
+FULL = Visibility("full", whole=True)
+OWNER = Visibility("full", owner=True, whole=True)
 
 
 def actor_reaches_restricted(actor: Any, conn: Any = None) -> bool:
@@ -53,10 +54,34 @@ def sensitivity_on() -> bool:
     return _config() is not None
 
 
+def _user_email(user_id: str | None) -> str:
+    if not user_id:
+        return ""
+    from src.repositories import users_repo
+
+    return str((users_repo().get_by_id(user_id) or {}).get("email") or "")
+
+
+def real_actor(actor: Any) -> Any:
+    from src.source_access.principal import is_view_as, read_actor
+
+    if not isinstance(actor, Mapping) or not is_view_as(actor):
+        return actor
+    from app.auth.view_as import active_ticket
+
+    ticket = active_ticket()
+    if ticket is not None:
+        return {"id": getattr(ticket, "viewer_user_id", "") or "", "email": getattr(ticket, "viewer_email", "") or ""}
+    carried = read_actor(actor)
+    viewer = carried.actor_user_id if carried is not None else None
+    return {"id": viewer or "", "email": _user_email(viewer)}
+
+
 def chat_participations(actor: Mapping[str, Any], chat_ids: Iterable[str | None]) -> set[str]:
     ids = [chat_id for chat_id in chat_ids if chat_id]
     if not ids:
         return set()
+    actor = real_actor(actor)
     try:
         readers = session_classification_repo().chat_readers(
             ids, str(actor.get("id") or ""), str(actor.get("email") or "")
@@ -106,23 +131,7 @@ def _held_reason(decision: str) -> str:
     return "erase" if decision == "erase" else "restricted"
 
 
-def _stored_pairs(row: Mapping[str, Any] | None) -> frozenset[tuple[str, str]]:
-    checked = (row or {}).get("checked")
-    pairs = checked if isinstance(checked, list) else []
-    return frozenset(
-        (str(pair[0]), str(pair[1])) for pair in pairs if isinstance(pair, (list, tuple)) and len(pair) == 2
-    )
-
-
-def _read_held(
-    actor: Any,
-    source: str,
-    thread_id: str,
-    reason: str,
-    via: str | None,
-    row: Mapping[str, Any] | None = None,
-    owner: str | None = None,
-) -> Visibility:
+def _read_held(actor: Any, source: str, thread_id: str, reason: str, via: str | None) -> Visibility:
     if not actor_reaches_restricted(actor):
         return Visibility("none", None, reason)
     if via:
@@ -134,8 +143,7 @@ def _read_held(
             resource=f"{source}/{thread_id}",
             params={"via": via},
         )
-    store_backed = source == ANALYST and has_store_session(thread_id, owner)
-    return Visibility("full", None, reason, _stored_pairs(row), store_backed)
+    return Visibility("full", None, reason, whole=True)
 
 
 def _normal(
@@ -184,24 +192,24 @@ def _decide(
     participant: bool | None = None,
     known: Sequence[SessionEvent] | None = None,
 ) -> Visibility:
-    if source == CHAT and (chat_participant(actor, thread_id) if participant is None else participant):
-        return OWNER
+    actor = real_actor(actor)
     owner = str((row or {}).get("user_id") or owner_id or "") or None
     decision = effective_decision(row)
     rated = row is not None and row.get("rated_at") is not None and decision != "pending"
     if source not in RATED and decision not in HELD and not (row or {}).get("error_mark"):
         return FULL
-    if owner and owner == str(actor.get("id") or ""):
+    joined = source == CHAT and (chat_participant(actor, thread_id) if participant is None else participant)
+    if joined or (owner and owner == str(actor.get("id") or "")):
         if not (rated and decision in HELD and not config.owner_reads_restricted):
             return OWNER
     if row is not None and row.get("error_mark"):
-        return _read_held(actor, source, thread_id, "error", via, row, owner)
+        return _read_held(actor, source, thread_id, "error", via)
     if source not in RATED:
-        return _read_held(actor, source, thread_id, _held_reason(decision), via, row, owner)
+        return _read_held(actor, source, thread_id, _held_reason(decision), via)
     if not rated or row is None:
         return Visibility("none", None, "pending")
     if decision in HELD:
-        return _read_held(actor, source, thread_id, _held_reason(decision), via, row, owner)
+        return _read_held(actor, source, thread_id, _held_reason(decision), via)
     return _normal(source, thread_id, owner, row, verify, known)
 
 
@@ -219,7 +227,7 @@ def visibility(
     if config is None:
         return FULL
     if not thread_id:
-        if owner_id and str(owner_id) == str(actor.get("id") or ""):
+        if owner_id and str(owner_id) == str(real_actor(actor).get("id") or ""):
             return OWNER
         if source not in RATED:
             return FULL
@@ -257,18 +265,30 @@ def chat_analysis_readiness(chat_ids: Iterable[str | None]) -> dict[str, str]:
     return readiness
 
 
-def chats_shown_in_full(actor: dict, chat_ids: Iterable[str | None]) -> set[str]:
+def chats_shown_in_full(actor: dict, chat_ids: Iterable[str | None], *, via: str | None = None) -> set[str]:
     ids = [chat_id for chat_id in dict.fromkeys(chat_ids) if chat_id]
     config = _config()
     if config is None or not ids:
         return set(ids)
     joined = chat_participations(actor, ids)
-    return joined | {
+    try:
+        rows = session_classification_repo().rows_for_threads(CHAT, ids)
+    except RequiresPostgresBackend:
+        rows = {}
+    return {
         chat_id
         for chat_id in ids
-        if chat_id not in joined
-        and _decide(actor, CHAT, chat_id, _row(CHAT, chat_id), None, config, None, True, False).kind == "full"
+        if _decide(actor, CHAT, chat_id, rows.get(chat_id), None, config, via, True, chat_id in joined).kind == "full"
     }
+
+
+def reads_as_participant(actor: dict, chat_id: str) -> bool:
+    config = _config()
+    if config is None:
+        return True
+    if not chat_participant(actor, chat_id):
+        return False
+    return _decide(actor, CHAT, chat_id, _row(CHAT, chat_id), None, config, None, False, True).owner
 
 
 def listing_visibilities(
@@ -318,7 +338,7 @@ def visible_turns(
     vis = visibility(actor, ANALYST, thread_id, owner_id=owner_id, via=via)
     if vis.kind == "none":
         return vis, []
-    if vis.owner:
+    if vis.whole:
         return vis, turns
     return project(vis, project_turns(turns, vis.checked, store_backed=vis.store_backed, name=name))
 
@@ -329,14 +349,21 @@ def visible_chat(
     config = _config()
     if config is None:
         return FULL, list(messages) if messages is not None else chat_messages(chat_id)
+    row = _row(CHAT, chat_id)
+    loaded: list[Any] | None = None
     if chat_participant(actor, chat_id):
-        return OWNER, list(messages) if messages is not None else []
-    loaded = list(messages) if messages is not None else chat_messages(chat_id)
-    vis = _decide(
-        actor, CHAT, chat_id, _row(CHAT, chat_id), None, config, via, True, False, chat_message_events(loaded)
-    )
+        vis = _decide(actor, CHAT, chat_id, row, None, config, via, True, True)
+        if vis.owner:
+            return vis, list(messages) if messages is not None else []
+    else:
+        loaded = list(messages) if messages is not None else chat_messages(chat_id)
+        vis = _decide(actor, CHAT, chat_id, row, None, config, via, True, False, chat_message_events(loaded))
     if vis.kind == "none":
         return vis, []
+    if loaded is None:
+        loaded = list(messages) if messages is not None else chat_messages(chat_id)
+    if vis.whole:
+        return vis, loaded
     return project(vis, project_chat_messages(loaded, vis.checked))
 
 
@@ -359,7 +386,7 @@ def _chat_export_turns(actor: dict, chat_id: str, turns: list[dict], via: str | 
     from app.chat.session_export import messages_to_turns
 
     vis, messages = visible_chat(actor, chat_id, via=via)
-    if vis.owner:
+    if vis.whole:
         return vis, turns
     if vis.kind == "none":
         return vis, []
@@ -392,6 +419,8 @@ __all__ = [
     "effective_decision",
     "held_back_threads",
     "listing_visibilities",
+    "reads_as_participant",
+    "real_actor",
     "sensitivity_label",
     "sensitivity_on",
     "visibility",

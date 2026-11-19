@@ -59,10 +59,7 @@ def transcript_basis(provenance: RunProvenance, caller_id: str, conn: Any = None
         return BASIS_STARTER
     if provenance.clear and caller_id == provenance.owner_id == provenance.principal_id:
         return BASIS_OWNER
-    if (
-        can_read_transcripts(caller_id, conn)
-        and getattr(provenance.session, "knowledge_repository_touched_at", None) is None
-    ):
+    if can_read_transcripts(caller_id, conn) and getattr(provenance.session, "knowledge_repository_touched_at", None) is None:
         return BASIS_ADMIN
     return None
 
@@ -75,7 +72,7 @@ def transcript_visibility(run: dict[str, Any], caller: dict[str, Any], basis: st
     if not sensitivity_on():
         return None
     vis = visibility(caller, "chat", str(run["session_id"]), via="agent_run_transcript")
-    return None if vis.owner else vis
+    return None if vis.whole else vis
 
 
 def started_and_ran_as(

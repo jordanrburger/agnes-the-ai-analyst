@@ -43833,10 +43833,12 @@ export interface components {
         };
         RestrictedSessionBody: {
             restricted: boolean;
+            source: "analyst" | "chat";
         };
         RestrictedSessionResponse: {
             restricted: boolean;
             session_id: string;
+            source: "analyst" | "chat";
         };
         ResumeAgentResponse: {
             agent_id: string;

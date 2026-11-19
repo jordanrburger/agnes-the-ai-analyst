@@ -269,11 +269,22 @@ def delegated_answer_may_return(parent_id: str, child_id: str) -> bool:
 
 
 def hidden_under_view_as(session: object, user: object) -> bool:
-    if session is None or getattr(session, "private_since", None) is None:
+    if session is None:
         return False
     from src.source_access.principal import is_view_as
 
-    return is_view_as(user)
+    if not is_view_as(user):
+        return False
+    return getattr(session, "private_since", None) is not None or _held_from_viewer(session, user)
+
+
+def _held_from_viewer(session: object, user: object) -> bool:
+    chat_id = getattr(session, "id", None)
+    if not chat_id or not isinstance(user, dict):
+        return False
+    from app.auth.session_sensitivity import sensitivity_on, visibility
+
+    return sensitivity_on() and not visibility(user, "chat", str(chat_id), via="view_as").whole
 
 
 def repository_touched_ids(session_ids: list[str]) -> set[str]:
