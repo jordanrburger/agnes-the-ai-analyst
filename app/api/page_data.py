@@ -93,6 +93,7 @@ class ChatPageData(BaseModel):
     quick_choices: bool
     approval_ask_again: bool
     question_offers: bool = False
+    message_max_chars: int
 
 
 class PersonalAgentPageData(BaseModel):
@@ -180,7 +181,7 @@ def artifacts_page_data(_user: dict = Depends(get_current_user)):
 def chat_page_data(request: Request, user: dict = Depends(get_current_user)):
     """What the chat composer offers the caller: memory, uploads, voice, Pin to Home and Artifact links."""
     from app.chat.agent_conversations import conversations_enabled
-    from app.instance_config import get_agent_profiles_enabled
+    from app.instance_config import chat_message_max_chars, get_agent_profiles_enabled
     from app.switches import switch_value
     from app.web.page_flags import (
         chat_pin_to_home_enabled,
@@ -203,6 +204,7 @@ def chat_page_data(request: Request, user: dict = Depends(get_current_user)):
         "quick_choices": bool(switch_value("quick_choices")),
         "approval_ask_again": bool(switch_value("approval_ask_again")),
         "question_offers": bool(switch_value("corporate_memory_v2") and switch_value("memory_question_offers")),
+        "message_max_chars": chat_message_max_chars(),
     }
 
 

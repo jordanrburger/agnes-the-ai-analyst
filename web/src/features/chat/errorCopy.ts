@@ -31,6 +31,11 @@ const say = (brand: string) => ({
   undeliveredSubmit: `Your last message did not reach ${brand}. It is marked as not sent — use Resend to try again, or Discard it.`,
   undeliveredSubmitPersisted: `Your message was saved, but ${brand} did not receive it. Send it again if you still want an answer.`,
   noAnswerStopWithAction: `No answer provided, so ${brand} stopped here. Reply with your answer, or pick up from this point.`,
+  contextExhausted:
+    `This conversation has grown too long for the AI model to read, so ${brand} could not answer. ` +
+    'Start a new chat to keep going. If you attached or pasted a lot of text, attach less or upload it as a file.',
+  messageTooLong:
+    'This message is too long to send. Shorten it, or attach long text as a file instead.',
 })
 
 export const SESSION_READ_ONLY_COPY =
@@ -87,7 +92,7 @@ export const chatErrorTone = (raw: string, kind: string): NoticeTone => {
 }
 
 const NOT_RETRYABLE =
-  /human_input_timeout|turn_paused|delivery_failed|agent_access|companion_access|session_plugins_changed|session_awaiting_import|session_tokens|daily_budget|budget|job_session_busy|^artifact|^selection_/i
+  /human_input_timeout|turn_paused|delivery_failed|context_exhausted|message_too_long|message_empty|agent_access|companion_access|session_plugins_changed|session_awaiting_import|session_tokens|daily_budget|budget|job_session_busy|^artifact|^selection_/i
 
 export const RESTARTING_NOTICE_ID = 'restarting'
 
@@ -146,6 +151,8 @@ export const chatErrorCopy = (
   if (/^agent_(paused|owner_deactivated)$/i.test(k) && msg) return msg
   if (/^job_session_busy$/i.test(k) && msg) return msg
   if (/^context_clear_refused$/i.test(k) && msg) return msg
+  if (/^context_exhausted$/i.test(k)) return words.contextExhausted
+  if (/^message_(too_long|empty)$/i.test(k)) return msg || words.messageTooLong
   if (/^rate_limited$/i.test(k))
     return rateLimitedCopy(opts.retryAfterSeconds, msg, words.rateLimited)
   if (/^run_budget_exhausted$/i.test(k)) return words.runBudget
