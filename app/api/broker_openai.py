@@ -426,9 +426,9 @@ async def forward(request: Request, row: dict[str, Any], wire: str) -> Response:
         raw_body = await request.body()
     except ClientDisconnect:
         return Response(status_code=499)
-    from app.chat.outside_observer import observe_completion
-
     try:
+        from app.chat.outside_observer import observe_completion
+
         await asyncio.to_thread(
             observe_completion,
             session_id=str(session_id),

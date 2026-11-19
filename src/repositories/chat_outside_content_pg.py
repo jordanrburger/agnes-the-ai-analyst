@@ -20,6 +20,7 @@ _SESSIONS = ChatSession.__table__
 
 VALUE_CAP = 20_000
 CAP_SENTINEL = b"\x00" * 8
+OBSERVED_SENTINEL = b"\x00" * 7 + b"\x01"
 PERSON_WROTE_LIMIT = 50
 
 
@@ -97,7 +98,10 @@ class ChatOutsideContentPgRepository:
                 conn.execute(
                     sa.select(sa.func.count())
                     .select_from(_VALUES)
-                    .where(_VALUES.c.session_id == session_id, _VALUES.c.value_hash != CAP_SENTINEL)
+                    .where(
+                        _VALUES.c.session_id == session_id,
+                        _VALUES.c.value_hash.not_in([CAP_SENTINEL, OBSERVED_SENTINEL]),
+                    )
                 ).scalar_one()
             )
             room = max(VALUE_CAP - held, 0)
@@ -132,6 +136,31 @@ class ChatOutsideContentPgRepository:
                     .on_conflict_do_nothing(index_elements=["session_id", "value_hash"])
                 )
 
+    def is_observed(self, session_id: str) -> bool:
+        stmt = (
+            sa.select(sa.literal(1))
+            .where(_VALUES.c.session_id == session_id, _VALUES.c.value_hash == OBSERVED_SENTINEL)
+            .limit(1)
+        )
+        with self._engine.connect() as conn:
+            return conn.execute(stmt).first() is not None
+
+    def mark_observed(self, session_id: str, now: datetime) -> None:
+        stmt = (
+            pg_insert(_VALUES)
+            .values(
+                session_id=session_id,
+                value_hash=OBSERVED_SENTINEL,
+                kind="observed",
+                source_kind="observed",
+                source_label="observed",
+                first_seen_at=now,
+            )
+            .on_conflict_do_nothing(index_elements=["session_id", "value_hash"])
+        )
+        with self._engine.begin() as conn:
+            conn.execute(stmt)
+
     def value_hits(self, session_id: str, hashes: list[bytes]) -> dict[bytes, dict[str, Any]]:
         if not hashes:
             return {}
@@ -160,6 +189,7 @@ class ChatOutsideContentPgRepository:
         stmt = sa.text(
             "SELECT t.v FROM unnest(:vals, :pats) AS t(v, p) WHERE EXISTS ("
             "SELECT 1 FROM chat_messages m WHERE m.session_id = :sid AND m.role = 'user' "
+            "AND lower(m.sender_email) = (SELECT lower(s.user_email) FROM chat_sessions s WHERE s.id = m.session_id) "
             "AND lower(m.content) ~ t.p)"
         ).bindparams(
             sa.bindparam("vals", candidates, type_=ARRAY(sa.Text)),

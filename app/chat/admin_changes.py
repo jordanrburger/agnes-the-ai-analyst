@@ -140,29 +140,32 @@ def request_digest(held: HeldRequest) -> str:
 
 
 def _is_json_type(content_type: str) -> bool:
-    return (content_type or "").split(";", 1)[0].strip().lower() == "application/json"
+    base = (content_type or "").split(";", 1)[0].strip().lower()
+    return base == "" or base == "application/json" or base.endswith("+json")
 
 
 def holdable(held: HeldRequest) -> bool:
-    if len(held.body) > MAX_BODY_BYTES:
-        return False
+    return len(held.body) <= MAX_BODY_BYTES
+
+
+def body_unparsed(held: HeldRequest) -> bool:
     if not held.body:
-        return True
-    if not _is_json_type(held.content_type):
         return False
+    if not _is_json_type(held.content_type):
+        return True
     try:
         json.loads(held.body)
-    except (ValueError, UnicodeDecodeError):
-        return False
-    return True
+    except (ValueError, UnicodeDecodeError, RecursionError):
+        return True
+    return False
 
 
-def _parsed_body(held: HeldRequest) -> Any:
+def parsed_body(held: HeldRequest) -> Any:
     if not held.body or not _is_json_type(held.content_type):
         return None
     try:
         return json.loads(held.body)
-    except (ValueError, UnicodeDecodeError):
+    except (ValueError, UnicodeDecodeError, RecursionError):
         return None
 
 
@@ -206,14 +209,14 @@ def _grant_item_widens(item: Any, user_id: str, groups: set[str]) -> bool:
 
 
 def _rule_grants(held: HeldRequest, user_id: str) -> bool:
-    body = _parsed_body(held)
+    body = parsed_body(held)
     if not isinstance(body, dict):
         return True
     return _grant_item_widens(body, user_id, _person_group_ids(user_id))
 
 
 def _rule_grants_batch(held: HeldRequest, user_id: str) -> bool:
-    body = _parsed_body(held)
+    body = parsed_body(held)
     items = body.get("items") if isinstance(body, dict) else None
     if not isinstance(items, list):
         return True
@@ -242,7 +245,7 @@ def _person_email(user_id: str) -> str | None:
 
 
 def _rule_group_member(held: HeldRequest, user_id: str) -> bool:
-    body = _parsed_body(held)
+    body = parsed_body(held)
     target = str(body.get("email") or "").strip().lower() if isinstance(body, dict) else ""
     me = _person_email(user_id)
     return not target or me is None or target == me
@@ -253,9 +256,30 @@ def _rule_user_membership(held: HeldRequest, user_id: str) -> bool:
 
 
 def _rule_source_grant(held: HeldRequest, user_id: str) -> bool:
-    body = _parsed_body(held)
+    body = parsed_body(held)
     group_id = body.get("group_id") if isinstance(body, dict) else None
     return group_id is None or str(group_id) in _person_group_ids(user_id)
+
+
+def _strings_of(node: Any) -> list[str]:
+    if isinstance(node, str):
+        return [node]
+    if isinstance(node, dict):
+        return [s for child in node.values() for s in _strings_of(child)]
+    if isinstance(node, list):
+        return [s for child in node for s in _strings_of(child)]
+    return []
+
+
+def _rule_names_person(held: HeldRequest, user_id: str) -> bool:
+    if held.body and body_unparsed(held):
+        return True
+    me = {str(user_id).lower()}
+    email = _person_email(user_id)
+    if email:
+        me.add(email)
+    values = [*_strings_of(parsed_body(held)), *(str(v) for v in (held.path_params or {}).values())]
+    return any(v.strip().lower() in me for v in values)
 
 
 OWN_REACH_RULES: dict[str, Callable[[HeldRequest, str], bool]] = {
@@ -265,6 +289,7 @@ OWN_REACH_RULES: dict[str, Callable[[HeldRequest, str], bool]] = {
     "POST /api/admin/groups/{group_id}/members": _rule_group_member,
     "POST /api/admin/users/{user_id}/memberships": _rule_user_membership,
     "POST /api/admin/mcp-sources/{source_id}/grants": _rule_source_grant,
+    "POST /api/admin/mcp-tools/{tool_id}/grants": _rule_source_grant,
 }
 
 
@@ -274,13 +299,21 @@ def _touches_trusted_connector(held: HeldRequest) -> bool:
         return False
     from app.instance_config import chat_admin_trust
 
-    return str(source_id).lower() in chat_admin_trust().trusted_connectors
+    return str(source_id) in chat_admin_trust().trusted_connectors
 
 
 def widens_own_reach(route_template: str, held: HeldRequest, user_id: str) -> bool:
+    from src.chat_admin_categories import ROUTE_CATEGORIES
+
     try:
         rule = OWN_REACH_RULES.get(route_template)
-        if rule is not None and rule(held, user_id):
+        category = ROUTE_CATEGORIES.get(route_template)
+        if rule is not None:
+            if rule(held, user_id):
+                return True
+        elif category == "authority_graph":
+            return True
+        elif category == "ownership_transfers" and _rule_names_person(held, user_id):
             return True
         if "/mcp-sources/{source_id}" in route_template and _touches_trusted_connector(held):
             return True
@@ -291,12 +324,11 @@ def widens_own_reach(route_template: str, held: HeldRequest, user_id: str) -> bo
 
 
 def _credential_strings(node: Any, out: list[str]) -> None:
-    from src.secret_masking import mask_credential_fields
+    from src.secret_masking import is_credential_key
 
     if isinstance(node, dict):
         for key, child in node.items():
-            _, hidden = mask_credential_fields({key: child})
-            if hidden and isinstance(child, str):
+            if isinstance(key, str) and is_credential_key(key) and isinstance(child, str):
                 out.append(child.lower())
             else:
                 _credential_strings(child, out)
@@ -306,7 +338,7 @@ def _credential_strings(node: Any, out: list[str]) -> None:
 
 
 def _outside_value_hits(session_id: str, held: HeldRequest) -> list[dict[str, Any]]:
-    body = _parsed_body(held)
+    body = parsed_body(held)
     query = parse_qsl(held.raw_query or "", keep_blank_values=True)
     values = extract_from_request(dict(held.path_params or {}), query, body)
     if not values:
@@ -370,6 +402,8 @@ def evaluate(*, session_id: str, user_id: str, category: str, route_template: st
         "outside_values": [],
         "own_reach": False,
     }
+    if body_unparsed(held):
+        reason["body_unparsed"] = True
     try:
         reason["taint"] = _taint_sources(session_id)
         reason["outside_values"] = _outside_value_hits(session_id, held)
@@ -378,7 +412,11 @@ def evaluate(*, session_id: str, user_id: str, category: str, route_template: st
         logger.warning("chat admin change checks failed for session %s; asking", session_id, exc_info=True)
         reason["check_failed"] = True
     if policy == "allow" and not (
-        reason["taint"] or reason["outside_values"] or reason["own_reach"] or reason.get("check_failed")
+        reason["taint"]
+        or reason["outside_values"]
+        or reason["own_reach"]
+        or reason.get("check_failed")
+        or reason.get("body_unparsed")
     ):
         return Decision("allow", None)
     return Decision("ask", reason)
@@ -519,6 +557,7 @@ def trace_allow(
         digest=digest,
         expires_at=None,
         identical_ran_at=None,
+        keep_body=False,
     )
     turn_id = _open_turn_id(session_id)
     row = _changes().record_allow(
@@ -582,6 +621,26 @@ def _approval_timeout() -> int:
     return int(chat_config().approval_timeout_seconds)
 
 
+def _announce_expired(rows: list[dict]) -> None:
+    for changed in rows:
+        try:
+            _audit(
+                changed["user_id"],
+                "chat.admin_change.expire",
+                f"admin_change:{changed['id']}",
+                {
+                    "admin_change_id": changed["id"],
+                    "chat_session_id": changed["chat_session_id"],
+                    "reason": "timeout",
+                    "category": changed.get("category"),
+                },
+                "success",
+            )
+            publish_change(changed)
+        except Exception:
+            logger.warning("admin change %s: expiry notice failed", changed.get("id"), exc_info=True)
+
+
 def hold(
     *,
     session_id: str,
@@ -598,21 +657,12 @@ def hold(
     repo = _changes()
     now = _now()
     digest = request_digest(held)
-    for existing in repo.list_for_session(session_id, user_id, limit=50):
-        if existing["state"] == "pending" and existing["request_digest"] == digest:
-            return existing
     if repo.declined_digest_since(session_id, digest, now - DECLINE_COOLDOWN):
         raise _refuse_hold(session_id, user_id, route_template, "recently_declined", "admin_change_recently_declined")
     if repo.declines_since(session_id, now - DECLINE_PAUSE) >= DECLINES_BEFORE_PAUSE:
         raise _refuse_hold(
             session_id, user_id, route_template, "declined_repeatedly", "admin_change_declined_repeatedly"
         )
-    if (
-        repo.count_pending(chat_session_id=session_id) >= MAX_PENDING_PER_SESSION
-        or repo.count_pending(user_id=user_id) >= MAX_PENDING_PER_PERSON
-        or repo.count_asked_since(session_id, now - HOUR) >= MAX_HOLDS_PER_SESSION_PER_HOUR
-    ):
-        raise _refuse_hold(session_id, user_id, route_template, "rate_limited", "admin_change_rate_limited")
     expires_at = now + timedelta(seconds=_approval_timeout())
     identical = repo.executed_identical_since(session_id, digest, now - IDENTICAL_RAN_WINDOW)
     preview = build_preview(
@@ -627,25 +677,40 @@ def hold(
         identical_ran_at=identical,
     )
     change_id = new_change_id()
-    row, created = repo.create_ask(
-        id=change_id,
-        chat_session_id=session_id,
-        user_id=user_id,
-        turn_id=_open_turn_id(session_id),
-        category=category,
-        ask_reason=decision.ask_reason,
-        initiator=initiator,
-        tool_name=tool_name,
-        method=held.method.upper(),
-        path=held.path,
-        route_template=route_template,
-        content_type=held.content_type or None,
-        request_digest=digest,
-        request=request_payload(held.raw_query, held.body),
-        preview=preview,
-        expires_at=expires_at,
-        now=now,
-    )
+    from src.repositories.chat_admin_changes_pg import HoldLimitExceeded, HoldLimits
+
+    expired: list[dict] = []
+    try:
+        row, created = repo.create_ask(
+            id=change_id,
+            chat_session_id=session_id,
+            user_id=user_id,
+            turn_id=_open_turn_id(session_id),
+            category=category,
+            ask_reason=decision.ask_reason,
+            initiator=initiator,
+            tool_name=tool_name,
+            method=held.method.upper(),
+            path=held.path,
+            route_template=route_template,
+            content_type=held.content_type or None,
+            request_digest=digest,
+            request=request_payload(held.raw_query, held.body),
+            preview=preview,
+            expires_at=expires_at,
+            now=now,
+            limits=HoldLimits(
+                per_session=MAX_PENDING_PER_SESSION,
+                per_person=MAX_PENDING_PER_PERSON,
+                per_session_since=MAX_HOLDS_PER_SESSION_PER_HOUR,
+                since=now - HOUR,
+            ),
+            expired_out=expired,
+        )
+    except HoldLimitExceeded:
+        raise _refuse_hold(session_id, user_id, route_template, "rate_limited", "admin_change_rate_limited") from None
+    finally:
+        _announce_expired(expired)
     if not created:
         return row
     _audit(

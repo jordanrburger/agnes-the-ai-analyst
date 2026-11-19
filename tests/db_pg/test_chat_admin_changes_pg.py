@@ -125,8 +125,8 @@ def test_person_wrote_matches_on_token_boundaries_only(pg_engine_at_head, outsid
         )
         conn.execute(
             sa.text(
-                "INSERT INTO chat_messages (id, session_id, role, content, created_at) "
-                "VALUES ('m1', 'ps', 'user', 'use abc123xyz and mail dana@x.example.', now())"
+                "INSERT INTO chat_messages (id, session_id, role, content, sender_email, created_at) "
+                "VALUES ('m1', 'ps', 'user', 'use abc123xyz and mail dana@x.example.', 'u@x.com', now())"
             )
         )
     assert outside.person_wrote("ps", ["abc123", "abc123xyz", "x.example", "dana@x.example"]) == {
@@ -134,3 +134,27 @@ def test_person_wrote_matches_on_token_boundaries_only(pg_engine_at_head, outsid
         "x.example",
         "dana@x.example",
     }
+
+
+def test_purge_clears_the_stored_preview_after_retention(changes):
+    changes.create_ask(**_ask(id="a", preview={"summary": "x", "body": "{}"}))
+    changes.approve("a", by_user_id="u1", execution_jti="j", now=NOW)
+    changes.claim_execution("a", execution_jti="j", now=NOW)
+    changes.finish("a", state="executed", now=NOW, result_status=200, result=b"r")
+    assert changes.purge(now=NOW + timedelta(minutes=30)) == 0
+    assert changes.get("a")["preview"] is not None
+    assert changes.purge(now=NOW + timedelta(hours=2)) == 1
+    done = changes.get("a")
+    assert done["preview"] is None and done["result_encrypted"] is None
+
+
+def test_the_observed_marker_is_not_a_value_and_survives_a_clear(outside):
+    assert outside.is_observed("s") is False
+    outside.mark_observed("s", NOW)
+    outside.mark_observed("s", NOW)
+    outside.add_values("s", [(_h("dana@outside.example"), "email", "web", "example.com")], NOW)
+    outside.clear("s", by_user_id="u1", now=NOW)
+    assert outside.is_observed("s") is True and outside.is_tainted("s") is False
+    assert not outside.value_hits("s", [_h("never-seen")])
+    outside.reset("s")
+    assert outside.is_observed("s") is False

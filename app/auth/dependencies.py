@@ -736,8 +736,12 @@ def is_agent_surface_credential(request: Request) -> bool:
 
 
 def is_chat_admin_principal_credential(request: Request) -> bool:
+    from app.auth.admin_gate import ADMIN_CHANGE_CLAIM
+
     _token, payload = _request_credential(request)
-    return bool(payload.get("scope") == "chat" and payload.get("admin_gate_closed") is True)
+    return bool(
+        payload.get("scope") == "chat" and (payload.get("admin_gate_closed") is True or ADMIN_CHANGE_CLAIM in payload)
+    )
 
 
 def _route_accepts_admin_change(request: Request) -> bool:

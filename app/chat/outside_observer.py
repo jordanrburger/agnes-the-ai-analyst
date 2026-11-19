@@ -21,12 +21,14 @@ ELIGIBLE_CACHE_MAX = 4096
 SEEN_MAX = 4096
 MAX_BODY_BYTES = 32 * 1024 * 1024
 MAX_RESULTS_PER_REQUEST = 64
+MAX_RESULTS_FULL_SCAN = 1024
 SERVER_RESULT_BLOCKS = frozenset({"web_search_tool_result", "web_fetch_tool_result"})
 UNCLASSIFIED = Source(False, "unclassified", "unclassified")
 
 _lock = threading.Lock()
-_eligible: dict[str, tuple[float, bool]] = {}
-_seen: collections.OrderedDict[str, None] = collections.OrderedDict()
+_eligible: dict[str, float] = {}
+_observed: set[str] = set()
+_seen: collections.OrderedDict[tuple[str, str], None] = collections.OrderedDict()
 
 
 def _owner_id(session_id: str) -> str | None:
@@ -41,42 +43,74 @@ def _owner_id(session_id: str) -> str | None:
 
 
 def _compute_eligible(session_id: str) -> bool:
-    from app.auth.admin_gate import chat_admin_writes_on, chat_admin_writes_session_eligible
+    from app.auth.admin_gate import chat_admin_writes_session_eligible
 
-    if not chat_admin_writes_on():
-        return False
     user_id = _owner_id(session_id)
     return bool(user_id) and chat_admin_writes_session_eligible(session_id, user_id)
 
 
 def _is_eligible(session_id: str) -> bool:
+    from app.auth.admin_gate import chat_admin_writes_on
+
+    if not chat_admin_writes_on():
+        return False
     now = time.monotonic()
     with _lock:
-        hit = _eligible.get(session_id)
-        if hit is not None and hit[0] > now:
-            return hit[1]
-    answer = _compute_eligible(session_id)
+        expires = _eligible.get(session_id)
+        if expires is not None and expires > now:
+            return True
+    if not _compute_eligible(session_id):
+        with _lock:
+            _eligible.pop(session_id, None)
+        return False
     with _lock:
         if len(_eligible) >= ELIGIBLE_CACHE_MAX:
             _eligible.clear()
-        _eligible[session_id] = (now + ELIGIBLE_TTL_SECONDS, answer)
-    return answer
+        _eligible[session_id] = now + ELIGIBLE_TTL_SECONDS
+    return True
 
 
-def _first_seen(call_id: str) -> bool:
+def _first_seen(session_id: str, call_id: str) -> bool:
+    key = (session_id, call_id)
     with _lock:
-        if call_id in _seen:
-            _seen.move_to_end(call_id)
+        if key in _seen:
+            _seen.move_to_end(key)
             return False
-        _seen[call_id] = None
+        _seen[key] = None
         while len(_seen) > SEEN_MAX:
             _seen.popitem(last=False)
         return True
 
 
-def _forget(call_id: str) -> None:
+def _forget(session_id: str, call_id: str) -> None:
     with _lock:
-        _seen.pop(call_id, None)
+        _seen.pop((session_id, call_id), None)
+
+
+def _remember_observed(session_id: str) -> None:
+    with _lock:
+        if len(_observed) >= ELIGIBLE_CACHE_MAX:
+            _observed.clear()
+        _observed.add(session_id)
+
+
+def _is_observed(session_id: str) -> bool:
+    from src.repositories import chat_outside_content_repo
+
+    with _lock:
+        if session_id in _observed:
+            return True
+    if not chat_outside_content_repo().is_observed(session_id):
+        return False
+    _remember_observed(session_id)
+    return True
+
+
+def _mark_observed(session_id: str) -> None:
+    from src.repositories import chat_outside_content_repo
+
+    chat_outside_content_repo().mark_observed(session_id, datetime.now(UTC))
+    _remember_observed(session_id)
 
 
 def _turn_id(session_id: str) -> str | None:
@@ -92,7 +126,7 @@ def _publish(session_id: str) -> None:
     try:
         asyncio.run(publish_control(session_id, "outside_content"))
     except Exception:
-        logger.debug("outside_content control not published for session %s", session_id, exc_info=True)
+        logger.warning("outside_content control not published for session %s", session_id, exc_info=True)
 
 
 def record_call_taint(session_id: str, turn_id: str | None, source: Source) -> None:
@@ -155,20 +189,29 @@ def _arguments(raw: Any) -> dict:
     return {}
 
 
-def _anthropic_results(body: dict) -> list[tuple[str, str, dict, str]]:
+def _last_assistant_index(items: list, *, message_only: bool = False) -> int:
+    for index in range(len(items) - 1, -1, -1):
+        item = items[index]
+        if isinstance(item, dict) and item.get("role") == "assistant":
+            if message_only and item.get("type", "message") != "message":
+                continue
+            return index
+    return -1
+
+
+def _anthropic_results(body: dict, full: bool = False) -> list[tuple[str, str, dict, str]]:
     messages = body.get("messages")
     if not isinstance(messages, list):
         return []
-    last_assistant = -1
-    for index in range(len(messages) - 1, -1, -1):
-        message = messages[index]
-        if isinstance(message, dict) and message.get("role") == "assistant":
-            last_assistant = index
-            break
+    last_assistant = _last_assistant_index(messages)
     calls: dict[str, tuple[str, dict]] = {}
     out: list[tuple[str, str, dict, str]] = []
-    if last_assistant >= 0:
-        content = messages[last_assistant].get("content")
+    assistants = range(len(messages)) if full else ([last_assistant] if last_assistant >= 0 else [])
+    for index in assistants:
+        message = messages[index]
+        if not isinstance(message, dict) or message.get("role") != "assistant":
+            continue
+        content = message.get("content")
         for block in content if isinstance(content, list) else []:
             if not isinstance(block, dict):
                 continue
@@ -179,7 +222,10 @@ def _anthropic_results(body: dict) -> list[tuple[str, str, dict, str]]:
                 call_id = str(block.get("tool_use_id") or "")
                 if call_id:
                     out.append((call_id, kind, {}, _text_of(block.get("content"))))
-    for message in messages[last_assistant + 1 :]:
+    start = 0 if full else last_assistant + 1
+    for message in messages[start:]:
+        if full and isinstance(message, dict) and message.get("role") == "assistant":
+            continue
         content = message.get("content") if isinstance(message, dict) else None
         for block in content if isinstance(content, list) else []:
             if not isinstance(block, dict):
@@ -195,24 +241,24 @@ def _anthropic_results(body: dict) -> list[tuple[str, str, dict, str]]:
     return out
 
 
-def _chat_results(body: dict) -> list[tuple[str, str, dict, str]]:
+def _chat_results(body: dict, full: bool = False) -> list[tuple[str, str, dict, str]]:
     messages = body.get("messages")
     if not isinstance(messages, list):
         return []
-    last_assistant = -1
-    for index in range(len(messages) - 1, -1, -1):
-        message = messages[index]
-        if isinstance(message, dict) and message.get("role") == "assistant":
-            last_assistant = index
-            break
+    last_assistant = _last_assistant_index(messages)
     calls: dict[str, tuple[str, dict]] = {}
-    if last_assistant >= 0:
-        for call in messages[last_assistant].get("tool_calls") or []:
+    assistants = range(len(messages)) if full else ([last_assistant] if last_assistant >= 0 else [])
+    for index in assistants:
+        message = messages[index]
+        if not isinstance(message, dict) or message.get("role") != "assistant":
+            continue
+        for call in message.get("tool_calls") or []:
             if isinstance(call, dict) and isinstance(call.get("id"), str):
                 function = call.get("function") if isinstance(call.get("function"), dict) else {}
                 calls[call["id"]] = (str(function.get("name") or ""), _arguments(function.get("arguments")))
     out: list[tuple[str, str, dict, str]] = []
-    for message in messages[last_assistant + 1 :]:
+    start = 0 if full else last_assistant + 1
+    for message in messages[start:]:
         if isinstance(message, dict) and message.get("role") == "tool":
             call_id = str(message.get("tool_call_id") or "")
             name, arguments = calls.get(call_id, ("", {}))
@@ -220,16 +266,11 @@ def _chat_results(body: dict) -> list[tuple[str, str, dict, str]]:
     return out
 
 
-def _responses_results(body: dict) -> list[tuple[str, str, dict, str]]:
+def _responses_results(body: dict, full: bool = False) -> list[tuple[str, str, dict, str]]:
     items = body.get("input")
     if not isinstance(items, list):
         return []
-    last_assistant = -1
-    for index in range(len(items) - 1, -1, -1):
-        item = items[index]
-        if isinstance(item, dict) and item.get("role") == "assistant" and item.get("type", "message") == "message":
-            last_assistant = index
-            break
+    last_assistant = -1 if full else _last_assistant_index(items, message_only=True)
     tail = items[last_assistant + 1 :]
     calls: dict[str, tuple[str, dict]] = {}
     for item in tail:
@@ -256,12 +297,18 @@ def _observe(session_id: str, wire: Wire, body: bytes) -> None:
     parsed = json.loads(body)
     if not isinstance(parsed, dict):
         return
-    results = _PARSERS[wire](parsed)[-MAX_RESULTS_PER_REQUEST:]
+    full = not _is_observed(session_id)
+    results = _PARSERS[wire](parsed, full)
+    limit = MAX_RESULTS_FULL_SCAN if full else MAX_RESULTS_PER_REQUEST
     turn_id: str | None = None
     turn_read = False
     now = datetime.now(UTC)
+    if len(results) > limit:
+        results = results[-limit:]
+        turn_id, turn_read = _turn_id(session_id), True
+        record_call_taint(session_id, turn_id, UNCLASSIFIED)
     for call_id, name, arguments, text in results:
-        if call_id and not _first_seen(call_id):
+        if call_id and not _first_seen(session_id, call_id):
             continue
         try:
             tool = canonical_tool_name(name, wire="anthropic" if wire == "anthropic" else "openai")
@@ -277,8 +324,17 @@ def _observe(session_id: str, wire: Wire, body: bytes) -> None:
             chat_outside_content_repo().add_values(session_id, rows, now)
         except Exception:
             if call_id:
-                _forget(call_id)
+                _forget(session_id, call_id)
             raise
+    if full:
+        _mark_observed(session_id)
+
+
+def _taint_fallback(session_id: str) -> None:
+    try:
+        record_call_taint(session_id, None, UNCLASSIFIED)
+    except Exception:
+        logger.warning("outside-content fallback taint failed for session %s", session_id, exc_info=True)
 
 
 def observe_completion(*, session_id: str, wire: Wire, body: bytes) -> None:
@@ -287,12 +343,11 @@ def observe_completion(*, session_id: str, wire: Wire, body: bytes) -> None:
             return
     except Exception:
         logger.warning("outside-content observer could not decide eligibility for %s", session_id, exc_info=True)
+        if session_id:
+            _taint_fallback(session_id)
         return
     try:
         _observe(session_id, wire, body)
     except Exception:
         logger.warning("outside-content observer failed for session %s; marking tainted", session_id, exc_info=True)
-        try:
-            record_call_taint(session_id, None, UNCLASSIFIED)
-        except Exception:
-            logger.warning("outside-content fallback taint failed for session %s", session_id, exc_info=True)
+        _taint_fallback(session_id)

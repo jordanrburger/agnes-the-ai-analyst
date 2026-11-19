@@ -180,3 +180,11 @@ def test_a_foundation_tool_resolves_its_declared_origin(monkeypatch):
     _trust(monkeypatch)
     assert classify_result(FOUNDATION + "wallet_paid_fetch", {}, "x") == [Source(False, "web", "wallet_paid_fetch")]
     assert classify_result(FOUNDATION + "agent_ask", {}, "x")[0].kind == "exchange"
+
+
+def test_connector_source_ids_are_compared_exactly(monkeypatch):
+    _trust(monkeypatch, trusted_connectors={"CRM"})
+    tool = _connector(monkeypatch, "crm")
+    assert classify_result(tool, {}, "x") == [Source(False, "connector", "crm")]
+    tool = _connector(monkeypatch, "CRM")
+    assert classify_result(tool, {}, "x") == [Source(True, "connector", "CRM")]

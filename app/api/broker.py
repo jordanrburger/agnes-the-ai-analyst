@@ -2062,9 +2062,9 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
         )
         raise HTTPException(status_code=404, detail={"code": "gateway_path_not_supported"})
     if (is_messages_post or vertex_target is not None) and row.get("session_id"):
-        from app.chat.outside_observer import observe_completion
-
         try:
+            from app.chat.outside_observer import observe_completion
+
             await asyncio.to_thread(
                 observe_completion, session_id=str(row["session_id"]), wire="anthropic", body=raw_body
             )

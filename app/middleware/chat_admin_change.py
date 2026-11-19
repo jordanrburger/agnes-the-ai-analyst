@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import logging
 from typing import Any, Optional
 
@@ -213,8 +212,10 @@ class ChatAdminChangeMiddleware:
             await self._refuse_hold(scope, receive, send, session_id, user_id, template, "body_not_holdable")
             return
         if rc.needs_body:
-            parsed = json.loads(held.body) if held.body else None
             from app.auth.admin_routes import classify_body
+            from app.chat.admin_changes import parsed_body
+
+            parsed = parsed_body(held)
 
             rc = classify_body(rc, parsed, method)
             if rc.kind == "fixed_deny":
