@@ -1547,7 +1547,10 @@ as a partial rating: it covers the events whose chunks, counted from the start
 of the session, were all answered, keeps those chunks' answers so the next run
 asks only the rest, and hides everything after it like any other partial
 coverage. It is saved only when it covers more events than the stored checked
-part; otherwise the round is a failure, with backoff and the error mark, and a
+part, or when the stored rating came from another provider, model or questions
+version, so a re-rate after such a change moves forward over several runs; a
+partial rating hides everything after it and never loosens the decision;
+otherwise the round is a failure, with backoff and the error mark, and a
 session never rated keeps its answered chunks for the next run. A partial
 answer of an HTTP provider that covers no more than the stored checked part is
 a failure too. The

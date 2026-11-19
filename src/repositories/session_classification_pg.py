@@ -76,7 +76,7 @@ _DUE_CANDIDATES = sa.text(
     "sessions as (select * from store union all select * from files "
     "union all select * from chats where user_id is not null) "
     "select c.source, c.thread_id, c.user_id, c.owners, c.first_at, c.end_at, c.changed_at, "
-    "sc.checked, sc.decision, sc.status, sc.rated_at, sc.categories, "
+    "sc.checked, sc.decision, sc.status, sc.rated_at, sc.categories, sc.provider, sc.versions, "
     "coalesce(" + _WINDOW_REQUESTIONED + ", false) as requestioned "
     "from sessions c left join session_classification sc on sc.source = c.source and sc.thread_id = c.thread_id "
     "where sc.purged_at is null "

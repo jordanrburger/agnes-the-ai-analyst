@@ -37,6 +37,7 @@ REDECIDE_PAGE = 200
 LEASE_SECONDS = 600
 BUDGET_SECONDS = LEASE_SECONDS * 0.8
 CALL_SECONDS = LEASE_SECONDS * 0.9
+BASIS_VERSIONS = ("model", "questions")
 BACKFILL_RETRY = timedelta(minutes=5)
 BACKFILL_NEXT = timedelta(seconds=30)
 
@@ -281,7 +282,7 @@ class _Run:
             self.error(row, "rating lacks a required category")
             return
         covered = keys.index(rating.covered_through_key) + 1
-        if covered < len(events) and covered <= job.checked:
+        if covered < len(events) and covered <= self.stored_coverage(job, rating):
             self.error(row, _no_progress(job))
             return
         previous_decision = row["decision"] if row["rated_at"] is not None else None
@@ -320,6 +321,14 @@ class _Run:
         self.result["partial"] += int(covered < len(events))
         if decision != NORMAL:
             self.held.append((source, thread_id))
+
+    def stored_coverage(self, job: _Job, rating: Rating) -> int:
+        stored = job.row["versions"] or {}
+        if job.row["provider"] != self.provider.name:
+            return 0
+        if any(stored.get(key) != rating.versions.get(key) for key in BASIS_VERSIONS):
+            return 0
+        return job.checked
 
     def rate_all(self, candidates: Sequence[Mapping[str, Any]], deadline: float, call_deadline: float) -> None:
         rows = deque(candidates)

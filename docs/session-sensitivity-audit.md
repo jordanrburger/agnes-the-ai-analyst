@@ -189,7 +189,8 @@ No provider call, the HTTP provider's retries and waits included, runs past
 nine minutes into the rating run; an HTTP round cut short is a failure like any
 other. A built-in round whose chunk call failed or was cut short is saved as a
 partial rating when the answered chunks, counted from the start of the
-session, cover more events than the stored checked part: the checked part
+session, cover more events than the stored checked part (or the stored rating came
+from another provider, model or questions version): the checked part
 ends at the last event they cover, the chunks' answers are kept so the next
 run asks only the rest, and everything after it stays hidden. Otherwise it is
 a failure (backoff and error mark apply), and a session never rated keeps its

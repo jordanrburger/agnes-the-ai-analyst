@@ -142,7 +142,8 @@ and shown; only `decision` drives what happens.
 your service rates only complete chunks. Agnes then treats the events up to
 it as checked and hides the rest from other people. An answer that covers no
 more events than the checked part already stored is a failed round (backoff
-and error mark apply). The session stays due:
+and error mark apply), unless its `versions.model` or `versions.questions`
+differs from the stored rating's. The session stays due:
 Agnes asks again when its triggers fire, and once the session has been quiet
 for `quiet_minutes` it asks on every rating run until the whole session is
 covered. Cover the last event when the session is quiet, or the tail stays

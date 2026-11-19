@@ -682,6 +682,40 @@ def test_a_chunk_that_keeps_failing_is_an_error_once_it_adds_no_coverage(job, mo
     assert _keys(after) == ["k0", "k1"]
 
 
+def test_a_checked_session_asked_new_questions_makes_progress_over_cut_off_runs(job, monkeypatch):
+    import time
+    from types import SimpleNamespace
+
+    from app.worker import kinds_session_sensitivity
+    from src.session_sensitivity import builtin
+
+    clock = [0.0]
+    fake = SimpleNamespace(monotonic=lambda: clock[0], sleep=time.sleep)
+    monkeypatch.setattr(kinds_session_sensitivity, "time", fake)
+    monkeypatch.setattr(builtin, "time", fake)
+    model = SleepyModel(_Overlap(), clock=clock)
+    _builtin(monkeypatch, model)
+    _append(job.engine, "long", [f"{index:02d}" + "x" * 58 for index in range(10)], ENDED)
+    every = [f"k{index}" for index in range(10)]
+    window = {"from": (ENDED - timedelta(hours=1)).isoformat(), "to": (ENDED + timedelta(hours=1)).isoformat()}
+    job.run(seal_chars=100, concurrency=1)
+    assert _keys(job.row("long")) == every
+
+    model.step = 100.0
+    job.run(window, seal_chars=100, concurrency=1, builtin_questions_version=2)
+    row = job.row("long")
+    assert (row["status"], row["attempts"], row["versions"]["questions"]) == ("ok", 0, 2)
+    assert _keys(row) == every[:5]
+    assert row["content_seen_at"] is None
+
+    model.step = 0.0
+    final = job.run(window, seal_chars=100, concurrency=1, builtin_questions_version=2)
+    row = job.row("long")
+    assert (final["rated"], final["errors"], final["partial"]) == (1, 0, 0)
+    assert (row["status"], _keys(row)) == ("ok", every)
+    assert len(model.asked) == 20
+
+
 def test_http_provider_sends_sessions_at_once(job, monkeypatch):
     import json
     import time
