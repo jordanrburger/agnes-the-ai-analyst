@@ -10,7 +10,6 @@
     button.
   - The declined email says when the person can ask again. It still names
     neither the artifact nor who declined.
-  - The ownership offer no longer shows a terminal command.
   - The guest sign-in code is large, and it's in the subject line so it shows
     in the inbox list.
   - The reminders say how many days are left and use readable dates
