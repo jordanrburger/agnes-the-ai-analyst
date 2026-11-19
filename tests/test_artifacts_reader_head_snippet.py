@@ -158,3 +158,34 @@ def _insertion_point_candidate(rng: random.Random) -> bytes:
         parts.append(b"<" + marker + boundary + attrs + closer)
         parts.append(rng.choice([b"", b"x", b" "]))
     return b"".join(parts)
+
+
+class TestPaperForDocumentsWithoutDarkMode:
+    @staticmethod
+    def _served(doc: bytes, paper: bool) -> bytes:
+        from app.api.artifacts_reader import _with_head_snippet
+
+        return b"".join(_with_head_snippet(iter([doc]), b"<!--ai-->", paper=paper))
+
+    def test_a_hand_written_page_gets_white_paper_in_the_viewer(self):
+        served = self._served(b"<!doctype html><html><head><style>body{color:#222}</style></head><body>x</body>", True)
+        assert b"background:#fff;color-scheme:light" in served
+        assert served.index(b"<!--ai-->") < served.index(b"background:#fff")
+
+    def test_a_page_that_declares_dark_mode_keeps_its_own_look(self):
+        served = self._served(b"<html><head><style>:root{color-scheme:light dark}</style></head></html>", True)
+        assert b"background:#fff" not in served
+
+    def test_a_page_with_a_dark_media_query_keeps_its_own_look(self):
+        served = self._served(
+            b"<head><style>@media (prefers-color-scheme: dark){body{color:#eee}}</style></head>", True
+        )
+        assert b"background:#fff" not in served
+
+    def test_a_page_on_a_design_system_keeps_its_own_look(self):
+        served = self._served(b'<head><link rel="stylesheet" href="/ds/ds_abc/css?v=2"></head>', True)
+        assert b"background:#fff" not in served
+
+    def test_outside_the_viewer_nothing_is_added(self):
+        served = self._served(b"<head><style>body{color:#222}</style></head>", False)
+        assert b"background:#fff" not in served

@@ -4,6 +4,7 @@ import {
   AccessCell,
   AppLink,
   KindTile,
+  pluralize,
   relativeAgo,
   sharingLabel,
   sharingTooltip,
@@ -69,7 +70,7 @@ export function StatusControl({
           <span className="tw:flex tw:flex-col">
             <span>{final ? 'Reopen as draft' : 'Draft'}</span>
             <span className="tw:text-xs tw:text-neutral-500">
-              Work in progress. Readers see it marked Draft.
+              Work in progress. Readers see a Draft mark when they open it.
             </span>
           </span>
           {!final && <Check aria-hidden size={14} />}
@@ -174,7 +175,41 @@ function sharingOf(artifact: ArtifactView, publicLinks: boolean) {
       : artifact.instance_audience === 'everyone'
         ? 'everyone'
         : 'groups'
-  return { level, groups: { names: sharing?.groups ?? [] } }
+  return { level, groups: { names: sharing?.groups ?? [] }, people: sharing ? (sharing.people ?? null) : 0 }
+}
+
+function peopleWord(count: number): string {
+  return pluralize(count, 'person', 'people')
+}
+
+export function artifactAccessLabel(level: SharingLevel, names: readonly string[], people: number | null): string {
+  if (level !== 'groups') return sharingLabel(level)
+  const direct = people ?? 0
+  if (names.length === 0) return direct > 0 ? peopleWord(direct) : 'People and groups'
+  if (direct === 0) return sharingLabel(level, { names })
+  if (names.length === 1) return `${names[0]} +${peopleWord(direct)}`
+  return `${pluralize(names.length, 'group')}, ${peopleWord(direct)}`
+}
+
+function listed(names: readonly string[]): string {
+  return names.length < 2 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
+}
+
+export function artifactAccessTooltip(
+  level: SharingLevel,
+  names: readonly string[],
+  people: number | null,
+  instanceName: string,
+): string {
+  if (level !== 'groups') return sharingTooltip(level, { instanceName })
+  if (names.length === 0)
+    return people ? `Shared with ${peopleWord(people)}.` : 'Only the people and groups it is shared with can open it.'
+  if (people === null) return `Members of ${listed(names)} and anyone else it’s shared with can open it.`
+  if (people === 0) return `Only members of ${listed(names)} can open it.`
+  const others = pluralize(people, 'other person', 'other people')
+  return names.length === 1
+    ? `Only members of ${names[0]} and ${others} can open it.`
+    : `Only members of ${listed(names)}, plus ${others}, can open it.`
 }
 
 const SHARE_ICONS = { private: Lock, groups: Users, everyone: Globe, public: Globe } as const
@@ -190,9 +225,9 @@ export function ShareButton({
   instanceName: string
   onClick: () => void
 }) {
-  const { level, groups } = sharingOf(artifact, publicLinks)
+  const { level, groups, people } = sharingOf(artifact, publicLinks)
   const Icon = SHARE_ICONS[level]
-  const now = `${sharingLabel(level, groups)}. ${sharingTooltip(level, { instanceName, groups })}`
+  const now = `${artifactAccessLabel(level, groups.names, people)}. ${artifactAccessTooltip(level, groups.names, people, instanceName)}`
   return (
     <TooltipProvider>
       <Tooltip tooltip={now} placement="bottom" triggerAsChild>
@@ -214,14 +249,14 @@ function SharingMark({
   publicLinks: boolean
   instanceName: string
 }) {
-  const { level, groups } = sharingOf(artifact, publicLinks)
+  const { level, groups, people } = sharingOf(artifact, publicLinks)
   return (
     <TooltipProvider>
       <AccessCell
         size="header"
         level={level}
-        label={sharingLabel(level, groups)}
-        tooltip={sharingTooltip(level, { instanceName, groups })}
+        label={artifactAccessLabel(level, groups.names, people)}
+        tooltip={artifactAccessTooltip(level, groups.names, people, instanceName)}
       />
     </TooltipProvider>
   )
@@ -477,7 +512,9 @@ export function viewerMenu(
   if (live && !hides.has('markdown'))
     take.push({
       label: 'Download Markdown',
-      href: `${artifact.url}/export/markdown`,
+      href: viewer
+        ? `/api/artifacts/${encodeURIComponent(artifact.id)}/export/markdown`
+        : `${artifact.url}/export/markdown`,
       external: true,
     })
   if (live && artifact.content_kind === 'sheet' && !hides.has('xlsx'))
