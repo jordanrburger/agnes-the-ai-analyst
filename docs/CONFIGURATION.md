@@ -1205,29 +1205,27 @@ into these limits: build the index rather than raising the limits. Check with
 
 The statement migration 0369 logs builds the index on every partition in one
 go and blocks telemetry inserts while it runs, so run it only in a maintenance
-window. To build it while telemetry keeps arriving, first create the parent
-alone in one short transaction, so its pending lock request holds up new
-inserts for at most two seconds: `begin; set local lock_timeout = '2s'; create index if not
-exists ix_telemetry_batches_session_refs on only telemetry_batches using gin
-(session_refs) where session_refs is not null; commit;` (on a timeout, roll back
-and retry later). It stays not valid until every partition has its index
-attached. Run the steps below after that transaction, outside any transaction. Then list the
-partitions with no attached index: `select c.inhrelid::regclass from pg_inherits
-c where c.inhparent = 'telemetry_batches'::regclass and not exists (select 1
-from pg_inherits i join pg_index x on x.indexrelid = i.inhrelid where
-i.inhparent = 'ix_telemetry_batches_session_refs'::regclass and x.indrelid =
-c.inhrelid)`. For each, reuse a valid `gin (session_refs) where session_refs is
-not null` index already on that partition (from an earlier, interrupted run),
-or build one outside a transaction with `create index concurrently
-<partition>_session_refs_idx on <partition> using gin (session_refs) where
-session_refs is not null`; attach it with `alter index
-ix_telemetry_batches_session_refs attach partition <partition>_session_refs_idx`.
-A cancelled concurrent build can leave an index that is not valid under that
-name: drop it with `drop index concurrently if exists
-<partition>_session_refs_idx` and build it again. Finish when the parent's
-`indisvalid` is true; if the list is empty but it is still false (retention
-dropped the last uncovered partition before its attach), drop the parent and
-build it again in a maintenance window. The same steps
+window. To build it while telemetry keeps arriving, follow PostgreSQL's
+procedure for indexing a partitioned table without locking it
+(https://www.postgresql.org/docs/current/ddl-partitioning.html#DDL-PARTITIONING-DECLARATIVE-MAINTENANCE):
+create the parent with `begin; set local lock_timeout = '2s'; create index if
+not exists ix_telemetry_batches_session_refs on only telemetry_batches using gin
+(session_refs) where session_refs is not null; commit;` (its pending lock
+request holds up new inserts for at most two seconds; roll back and retry on a
+timeout), then, outside any transaction, for each day
+partition build the same partial index with `create index concurrently` and
+attach it with `alter index ix_telemetry_batches_session_refs attach partition`.
+The partitions still missing an attached index are listed by `select
+c.inhrelid::regclass from pg_inherits c where c.inhparent =
+'telemetry_batches'::regclass and not exists (select 1 from pg_inherits i join
+pg_index x on x.indexrelid = i.inhrelid where i.inhparent =
+'ix_telemetry_batches_session_refs'::regclass and x.indrelid = c.inhrelid)`;
+re-run it after each step, since retention drops old days. Before dropping a
+leftover per-partition index, check its `indisvalid`: a valid one is attached,
+not rebuilt. The work is done when the parent's `indisvalid` is true. If it
+cannot be made valid, rebuild it in a maintenance window in one transaction:
+`begin; drop index ix_telemetry_batches_session_refs;` followed by the
+statement migration 0369 logged, then `commit;` (a failure rolls both back). The same steps
 repair a parent that is listed but not valid.
 
 ---
