@@ -22,6 +22,7 @@ export interface KindPanelProps {
   agentProfiles: boolean
   now: Date
   onMarkRead: (item: NotificationItem) => void
+  onRemove: (item: NotificationItem) => void
   onViewDetails: (artifactId: string) => void
   onOpenPage: (item: NotificationItem, href: string) => void
   onLeave: (href: string) => void
@@ -34,6 +35,7 @@ export function KindPanel({
   agentProfiles,
   now,
   onMarkRead,
+  onRemove,
   onViewDetails,
   onOpenPage,
   onLeave,
@@ -126,7 +128,7 @@ export function KindPanel({
         item={item}
         evidenceKey={panel.key}
         now={now}
-        onHide={onMarkRead}
+        onHide={onRemove}
       />
     )
   }

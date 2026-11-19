@@ -26,3 +26,4 @@
   MCP `directory_correction_confirm`. The correction dialog now says where each
   field comes from, for example "Title comes from the hr import, imported 2 days
   ago".
+- **Directory Review asks before releasing an admin edit and follows the People switch.** **Release** names the person, the field and the value the sources give back before it removes the edit, Differs from source reads every page of differences, and with People off Review hides the person lookup, Unmatched and Left. A manager linked to an Agnes account under another email can confirm a report about their team, and the confirmation never returns the reporter's note. **Hide** on a help prompt in the Inbox removes it with an Undo, and a long team, reports or peers collection in the focus view has a quick filter.

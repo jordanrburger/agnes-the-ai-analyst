@@ -222,4 +222,6 @@ def confirm_directory_correction(
         resolve_target_notifications(
             CONFIRM_KIND, CORRECTION_TARGET, correction_id, "You confirmed this report", by_user_id=caller
         )
-    return corrections.with_names([corrections.correction_out(row)])[0]
+    out = corrections.with_names([corrections.correction_out(row)])[0]
+    out["note"] = None
+    return out
