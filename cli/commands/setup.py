@@ -6,6 +6,7 @@ import os
 import typer
 
 from cli.client import api_get, api_post, error_detail
+from cli.lib.server_origin import canonical_server_url
 from src.user_list import USER_LIST_MAX
 
 setup_app = typer.Typer(help="Instance setup (guided by AI agent)")
@@ -89,7 +90,7 @@ def bootstrap(
             save_token(token, admin_email)
         except OSError as e:
             typer.echo(f"Could not save the token locally: {e}", err=True)
-            server = str(resp.request.url).removesuffix("/auth/bootstrap")
+            server = canonical_server_url(str(resp.request.url).removesuffix("/auth/bootstrap"))
             typer.echo(
                 f"The admin exists on {server}. Fix the CLI config directory, then run "
                 "agnes auth login with the same server and profile as this command."
