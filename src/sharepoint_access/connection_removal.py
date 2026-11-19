@@ -70,12 +70,25 @@ def prune_removed_connections() -> list[str]:
     return removed
 
 
-def _release_collections(connection_id: str, config: dict[str, Any]) -> dict[str, list[str]]:
+def release_collection(collection: dict[str, Any]) -> bool:
     from app.api.collections import _schedule_content_purge, _schedule_derived_purge
+    from src.repositories import corpus_files_repo, file_corpora_repo
+
+    collection_id = collection["id"]
+    if collection.get("deleted_at") is None and corpus_files_repo().list_ids_outside_sharepoint(collection_id):
+        _schedule_content_purge(collection_id, "sharepoint")
+        return True
+    _schedule_derived_purge(collection_id)
+    file_corpora_repo().soft_delete(collection_id)
+    _schedule_content_purge(collection_id)
+    return False
+
+
+def _release_collections(connection_id: str, config: dict[str, Any]) -> dict[str, list[str]]:
     from app.resource_types import ResourceType
     from connectors.sharepoint.acl_sync import ACL_SYNC_SENTINEL
     from connectors.sharepoint.drive_paths import connection_collection_ids
-    from src.repositories import corpus_files_repo, file_corpora_repo, resource_grants_repo, source_connections_repo
+    from src.repositories import file_corpora_repo, resource_grants_repo, source_connections_repo
 
     routed_elsewhere = {
         collection_id
@@ -91,14 +104,8 @@ def _release_collections(connection_id: str, config: dict[str, Any]) -> dict[str
         collection = file_corpora_repo().get(collection_id, include_deleted=True)
         if collection is None:
             continue
-        if collection.get("deleted_at") is None and corpus_files_repo().list_ids_outside_sharepoint(collection_id):
-            _schedule_content_purge(collection_id, "sharepoint")
-            outcome["kept_collections"].append(collection_id)
-        else:
-            _schedule_derived_purge(collection_id)
-            file_corpora_repo().soft_delete(collection_id)
-            _schedule_content_purge(collection_id)
-            outcome["retired_collections"].append(collection_id)
+        kept = release_collection(collection)
+        outcome["kept_collections" if kept else "retired_collections"].append(collection_id)
         for grant in grants.list_all(resource_type=ResourceType.COLLECTION.value):
             if grant.get("resource_id") == collection_id and (grant.get("assigned_by") or "") == ACL_SYNC_SENTINEL:
                 grants.delete(grant["id"])

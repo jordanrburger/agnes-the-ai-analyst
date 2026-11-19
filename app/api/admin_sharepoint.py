@@ -221,7 +221,6 @@ from connectors.sharepoint.webhook_secret import store_rotated_secret
 from src.repositories import (
     connection_secrets_repo,
     corpus_file_events_repo,
-    corpus_files_repo,
     extraction_runs_repo,
     file_corpora_repo,
     resource_grants_repo,
@@ -2130,10 +2129,9 @@ async def remove_scope(
     )
     kept = False
     if collection is not None:
-        if shared or corpus_files_repo().list_for_corpus(collection_id):
-            kept = True
-        else:
-            file_corpora_repo().soft_delete(collection_id)
+        from src.sharepoint_access.connection_removal import release_collection
+
+        kept = shared or release_collection(collection)
 
     # See SHAREPOINT_SERVER_WRITTEN_CONFIG_KEYS's docstring above if you are
     # adding a new key here rather than editing this one.

@@ -904,3 +904,4 @@ def test_removing_a_connection_retires_a_synced_collection_and_keeps_one_with_a_
     outcome = _release_collections("conn-gone", {"scopes": [{"collection_id": CORPUS_ID}, {"collection_id": "col_other"}]})
 
     assert outcome == {"retired_collections": [CORPUS_ID], "kept_collections": ["col_other"]}
+
