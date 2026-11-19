@@ -63,7 +63,7 @@ runtime_python=$(command -v python3)
 
 group_names=(basic gc-defer host-artifacts provider native handoff)
 declare -A section_group=(
-    [A]=basic [B]=basic [C]=basic [D]=basic [E]=basic [F]=basic [G]=basic
+    [A]=basic [B]=basic [C]=basic [C2]=basic [D]=basic [E]=basic [F]=basic [G]=basic
     [H]=gc-defer [M]=gc-defer [N]=gc-defer [O]=gc-defer [P]=gc-defer [Q]=gc-defer
     [I]=host-artifacts [J]=host-artifacts [K]=host-artifacts [L]=host-artifacts
     [R]=host-artifacts [S]=host-artifacts [T]=host-artifacts [U]=host-artifacts
@@ -204,7 +204,9 @@ if [ "${1:-}" = "compose" ]; then
             exit 0
             ;;
         up)
-            exit "${FAKE_COMPOSE_UP_RC:-0}"
+            up_svc="${!#}"
+            up_rc_var="FAKE_COMPOSE_UP_RC_${up_svc//[^A-Za-z0-9_]/_}"
+            exit "${!up_rc_var:-${FAKE_COMPOSE_UP_RC:-0}}"
             ;;
         *)
             exit 0
@@ -551,8 +553,9 @@ l_api2_up=$(line_num "docker compose up -d --no-deps api2")
 api2_exec_calls=$(grep -cF "docker compose exec -T api2 curl" "$transcript" || true)
 [ "$api2_exec_calls" -ge 3 ] || fail "B: api2 should have been polled at least 3x (503, 503, 200) — saw $api2_exec_calls"
 l_converge=$(grep -n -E -- "docker compose up -d( --scale [^ ]+)*$" "$transcript" | tail -1 | cut -d: -f1)
+l_api2_ready=$(grep -n -F -- "docker compose exec -T api2 curl" "$transcript" | tail -1 | cut -d: -f1)
 [ -n "$l_converge" ] || fail "B: the remaining services must be converged with a plain 'docker compose up -d' after the api replicas"
-[ "$l_api2_up" -lt "$l_converge" ] || fail "B: the converging 'docker compose up -d' must run AFTER the last api replica is ready"
+[ "$l_api2_ready" -lt "$l_converge" ] || fail "B: the converging 'docker compose up -d' must run AFTER the last api replica reported ready"
 grep -q "curl-called" "$curl_called_file" \
     && fail "B: no alert expected when the whole rollout succeeds"
 echo "OK: B — role-split rolling recreate: worker/gateway then api1/api2 sequentially, waits then proceeds"
@@ -590,6 +593,30 @@ grep -qF "https://example.invalid/webhook" "$transcript" \
 grep -q "ABORTED role-split rolling recreate" "$transcript" \
     || fail "C: the abort must be logged"
 echo "OK: C — persistent readyz failure aborts the rollout, alerts, and leaves remaining replicas untouched"
+rm -rf "$tmp"
+fi
+
+if scenario_selected C2; then
+run_scenario C2
+TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
+    READYZ_STATE_DIR="$readyz_state_dir" \
+    FAKE_TOPOLOGY=role_split \
+    FAKE_API_REPLICA_LIST=$'api1\napi2\napi3' \
+    FAKE_COMPOSE_UP_RC_api2=1 \
+    AGNES_AUTO_UPGRADE_READYZ_INTERVAL=1 \
+    AGNES_AUTO_UPGRADE_READYZ_TIMEOUT=2 \
+    WEBHOOK_URL="https://example.invalid/webhook" \
+    PATH="$fake_bin:$PATH" \
+    bash "$sandboxed" && fail "C2: script must exit non-zero when an api replica recreate fails"
+grep -qF "docker compose exec -T api2 curl" "$transcript" \
+    && fail "C2: api2's old container must not be polled after its recreate failed"
+grep -qF "docker compose up -d --no-deps api3" "$transcript" \
+    && fail "C2: api3 must never be recreated once api2's recreate failed"
+grep -q -E -- "docker compose up -d( --scale [^ ]+)*$" "$transcript" \
+    && fail "C2: the converging up -d must not run after an aborted rollout"
+grep -q "curl-called" "$curl_called_file" \
+    || fail "C2: a failed replica recreate must fire the webhook alert"
+echo "OK: C2 — a failed replica recreate aborts the rollout before readiness polling and convergence"
 rm -rf "$tmp"
 fi
 

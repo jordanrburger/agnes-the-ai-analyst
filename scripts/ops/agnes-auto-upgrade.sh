@@ -1102,7 +1102,10 @@ recreate_role_split() {
 
     local svc
     for svc in "$@"; do
-        docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d --no-deps "$svc"
+        if ! docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d --no-deps "$svc"; then
+            send_rollout_alert "agnes-auto-upgrade: ABORTED role-split rolling recreate — docker compose up -d --no-deps $svc exited non-zero. Remaining api replicas left on the previous image."
+            return 1
+        fi
         if ! wait_for_readyz "$svc"; then
             send_rollout_alert "agnes-auto-upgrade: ABORTED role-split rolling recreate — $svc did not report /readyz ready within ${READYZ_POLL_TIMEOUT}s. Remaining api replicas left on the previous image."
             return 1
@@ -1189,7 +1192,7 @@ if [ "${#API_REPLICAS[@]}" -ge 1 ]; then
     # them is a valid drift reference; `worker` is never gated behind the
     # tls/gcplogs profile logic above, unlike `app` itself under mtier
     # (profiles: ["standalone"], never started there).
-    DRIFT_REF_SERVICES=(worker)
+    DRIFT_REF_SERVICES=(worker gateway "${API_REPLICAS[@]}")
 else
     ROLE_SPLIT=0
     DRIFT_REF_SERVICES=(app)

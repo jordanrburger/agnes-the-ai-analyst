@@ -1428,31 +1428,41 @@ request on a busy process waits for that process's GIL after every database
 round trip, so latency rises with total load even while the container has CPU
 to spare. Separate replicas let Caddy choose a process per request.
 
-- **Name the replicas `api1` … `apiN`** and keep the `worker` and `gateway`
-  services, as `docker-compose.mtier.yml` does. With that shape
-  `agnes-auto-upgrade.sh` recreates the replicas one at a time, each only after
-  the previous one answers `/readyz`, and then converges the remaining
-  services; with any other naming it recreates everything at once.
+- **Name the replicas `api1` … `apiN`** next to the `worker` and `gateway`
+  services, as `docker-compose.mtier.yml` does. `agnes-auto-upgrade.sh` takes
+  the rolling path when the compose configuration defines `worker`, `gateway`
+  and at least one service named `api` followed by digits: it recreates
+  `worker` and `gateway`, then each `api<N>` replica on its own, starting the
+  next only after the previous one answers `/readyz`, and then converges the
+  remaining services. Without that shape it recreates everything at once.
 - **Run one process per replica**: `AGNES_ROLE=api`, `UVICORN_WORKERS=1`, and
   `uvicorn` without `--workers`.
-- **List the replicas in the proxy's upstream**:
-  `AGNES_API_UPSTREAM=api1:8000 api2:8000 … apiN:8000` on the `caddy` service.
-  Every proxy that uses `AGNES_API_UPSTREAM` picks the replica with the fewest
-  requests in flight (`lb_policy least_conn`) and skips, for a few seconds, a
-  replica it could not reach (`fail_duration`), so a replica that restarts does
-  not draw requests while it is down. With the default single upstream both
-  settings change nothing.
-- **Give every replica the network alias `api`** on the default network, and
-  `app` on `agnes-dataapps-internal` when hosted data apps are on (see above).
-  Callers inside the deployment that bypass Caddy, such as the scheduler
-  (`API_URL=http://api:8000`) and data app containers, then reach a replica
-  chosen by Docker DNS for each new connection instead of one fixed process.
-  Services that waited for `api` wait for `api1`.
+- **List the replicas in the proxy's upstream** and turn on passive health
+  checks, both on the `caddy` service:
+  `AGNES_API_UPSTREAM=api1:8000 api2:8000 … apiN:8000` and
+  `AGNES_API_FAIL_DURATION=3s`. Every proxy that uses `AGNES_API_UPSTREAM`
+  picks the replica with the fewest requests in flight (`lb_policy
+  least_conn`), and with a non-zero `AGNES_API_FAIL_DURATION` skips for that
+  long a replica whose connection failed, so a restarting replica does not
+  draw requests while it is down. `AGNES_API_FAIL_DURATION` defaults to `0s`
+  (off), and with the default single upstream `least_conn` has nothing to
+  choose from, so a deployment without replicas behaves as before.
+- **Keep the internal addresses reachable.** Give every replica the network
+  alias `api` on the default network, so callers that address `api:8000`
+  reach a replica chosen by Docker DNS for each new connection, and `app` on
+  `agnes-dataapps-internal` when hosted data apps are on (see above). The
+  process that answers `app` on the default network (the gateway, in a split
+  that retires `app`) keeps that alias, because the kai engine callbacks and
+  the Caddy TLS check for data app hosts call `app:8000`. A scheduler whose
+  `API_URL` points at `api` reaches the replicas, and its semantic auto-draft
+  sweep then finds no chat manager and drafts nothing; point it at the
+  gateway if that job matters. Services that waited for `api` wait for
+  `api1`.
 - **Divide the limits**: each replica's `cpus` and `mem_limit` is its share of
   the former single container (for example 10 replicas of 1 CPU and 2.8 GiB
   for one container of 10 CPU and 28 GiB). Each replica opens its own database
-  pool, exactly as each uvicorn worker did, so the number of Postgres
-  connections does not change.
+  pool with the same settings each uvicorn worker had, so the ceiling of
+  Postgres connections stays the same for the same number of processes.
 - **Metrics stay per process**: replicas are labelled by their container
   hostname and process id, as workers were.
 
@@ -1460,11 +1470,11 @@ Long-lived requests (MCP streams, server-sent events) count as requests in
 flight on their replica, so `least_conn` sends new requests elsewhere. The MCP
 connector at `/api/mcp/http` is stateless, so any replica serves any request.
 The older SSE transport (`/api/mcp/sse` with its `/api/mcp/messages/` posts)
-keeps each session in the memory of the process that opened the stream, so the
-proxy sends both to the first reachable replica in the list (`lb_policy
-first`) instead; with `uvicorn --workers N` behind one upstream those posts
-land on a random worker and fail with 404. WebSockets and chat go to the
-gateway and are not affected.
+keeps each session in the memory of the process that opened the stream, so
+the proxy sends both to the gateway upstream, the one process every request
+of a session reaches; behind `uvicorn --workers N` those posts land on a
+random worker and fail with 404. WebSockets and chat go to the gateway as
+before.
 
 ### Coordination backend
 
@@ -2239,7 +2249,9 @@ the chat surfaces to gateway-role upstreams:
   broker surfaces, OTLP among them, stay on the api replicas;
 - the kai-agent engine's callbacks, `/api/kai/*`;
 - `/api/admin/semantic-auto-draft-sweep`, which runs a headless chat
-  session, and the `/admin/chat` pages.
+  session, and the `/admin/chat` pages;
+- the older MCP SSE transport, `/api/mcp/sse` and `/api/mcp/messages/*`,
+  whose session lives in the memory of the process that opened the stream.
 
 The reference `deploy/caddy/Caddyfile.mtier` implements this rule: a
 path-matcher-scoped `reverse_proxy` to the `gateway` upstream placed
