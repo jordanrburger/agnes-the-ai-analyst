@@ -377,13 +377,16 @@ def _record_refresh_reuse(client_id: str, token: str) -> None:
     from src.audit_helpers import log_safe
     from src.repositories import oauth_clients_repo
 
-    repo = oauth_clients_repo()
-    reuse = repo.claim_refresh_token_reuse(token, client_id, _REFRESH_REUSE_GRACE_SECONDS)
+    try:
+        ends_grant = bool(switch_value("mcp_refresh_reuse_ends_grant"))
+        reuse = oauth_clients_repo().claim_refresh_token_reuse(
+            token, client_id, _REFRESH_REUSE_GRACE_SECONDS, ends_grant
+        )
+    except Exception:
+        logger.exception("failed to handle reuse of a rotated-out MCP refresh token")
+        return
     if reuse is None:
         return
-    ends_grant = bool(switch_value("mcp_refresh_reuse_ends_grant"))
-    if ends_grant:
-        repo.revoke_client_grant(client_id, reuse["subject"])
     log_safe(
         user_id=reuse["subject"],
         action="mcp_oauth.refresh_reuse",

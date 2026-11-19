@@ -91,8 +91,11 @@ def test_a_token_that_died_with_its_grant_does_not_end_the_next_grant(oauth_app,
     client, admin_token = oauth_app
     _enforce(tmp_path)
     reg, first, second = _rotate_once(client, admin_token)
-    _age_rotations(300)
-    assert _refresh(client, reg, first["refresh_token"]).status_code == 400
+    r = client.post(
+        "/api/mcp/http/revoke",
+        data={"token": second["refresh_token"], "token_type_hint": "refresh_token", "client_id": reg["client_id"]},
+    )
+    assert r.status_code == 200, r.text
     third = _authorize_and_mint(client, admin_token, reg)
     _age_rotations(300)
 
