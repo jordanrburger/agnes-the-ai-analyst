@@ -997,7 +997,7 @@ Rolling back to `0572_client_identity_hints` or any revision between it and
 rewrites into the table `directory_downgrade_stash (field, key, value jsonb)`:
 job descriptions, help records, directory corrections, Capabilities and their
 evidence, agent units, agent placement (`unit_path`, `parent_agent_id`), the
-contact flags and the correction field `name`. `0584` stashes the managers'
+contact flags and the correction field `name`. `0598` stashes the managers'
 confirmations of corrections (`confirmed_by`, `confirmed_at`) the same way. The matching upgrade restores
 them with the same ids, so references such as `directory_admin_edits.report_id`
 and `help_records.capability_id` come back. A row whose user, agent or holder was
@@ -1009,7 +1009,7 @@ database that still holds the stash table. Pattern for a new revision: a
 `tests/db_pg/test_alembic_people_section_downgrade_keeps_data.py`.
 
 A rollback below `0596_directory_identity_sync` keeps the aliases an admin added
-(stashed as `admin_alias`, restored by the `0582` upgrade once `0580` has rebuilt
+(stashed as `admin_alias`, restored by the `0596` upgrade once `0594` has rebuilt
 `directory_identities`) and drops provider data that the next full read brings
 back: the sync rows' `manager_external_id`, `aliases` and `account_status`, the
 sync cursors and `last_sweep_at`, and the photo cache.
