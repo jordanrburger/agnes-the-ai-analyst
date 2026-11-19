@@ -47,7 +47,8 @@
     "0582_service_problem_posts",
     "0583_tool_admin_read_only",
     "0584_usage_lookup_idx",
-    "0585_claim_values"
+    "0585_claim_values",
+    "0586_session_analysis_snapshots"
   ],
-  "stamp": "0592_directory_names"
+  "stamp": "0593_directory_names"
 }

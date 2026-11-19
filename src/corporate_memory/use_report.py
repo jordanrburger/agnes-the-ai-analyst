@@ -45,6 +45,12 @@ def mentions(summary: str, terms: Iterable[str]) -> bool:
     return any(term in words if _WORD_RE.fullmatch(term) else term in text for term in terms)
 
 
+def candidate_basis(conversation: Conversation, cited_topics: set[str], terms: frozenset[str]) -> tuple[bool, bool]:
+    topical = conversation.topic is not None and conversation.topic in cited_topics
+    named = bool(terms) and mentions(conversation.summary, terms)
+    return topical, named
+
+
 def _rate(conversations: Sequence[Conversation]) -> float | None:
     if len(conversations) < MIN_RATE_CONVERSATIONS:
         return None
@@ -93,8 +99,7 @@ def build_report(
         for c in conversations:
             if c.key in loaded_keys or c.key in cited_keys or not eligible(item, c):
                 continue
-            topical = c.topic is not None and c.topic in cited_topics
-            named = bool(terms) and mentions(c.summary, terms)
+            topical, named = candidate_basis(c, cited_topics, terms)
             same_topic += topical
             entity_terms += named
             either += topical or named
@@ -240,9 +245,16 @@ def withhold_transcript_derived(report: dict[str, Any]) -> dict[str, Any]:
     return {**report, "totals": totals, "items": items, "transcript_derived": False}
 
 
-def compute_use_report(days: int, now: datetime, *, transcripts: bool) -> dict[str, Any]:
-    from app.instance_config import get_memory_rules_budget
-    from src.corporate_memory.allocation import ORGANISATION, quota
+@dataclass(frozen=True)
+class Evidence:
+    items: list[dict]
+    conversations: list[Conversation]
+    kinds: Mapping[Key, Mapping[str, set[str]]]
+    cited: Mapping[Key, set[str]]
+    eligible: Callable[[Mapping, Conversation], bool]
+
+
+def gather(days: int, now: datetime, *, transcripts: bool) -> Evidence:
     from src.corporate_memory.delivery import token_estimate
     from src.corporate_memory.scope import MemoryReader
     from src.repositories import memory_item_usage_repo, memory_items_repo
@@ -254,12 +266,26 @@ def compute_use_report(days: int, now: datetime, *, transcripts: bool) -> dict[s
         {**item, "token_estimate": token_estimate(item)}
         for item in memory_items_repo().list_active_for_delivery(reader=reader)
     ]
-    report = build_report(
+    return Evidence(
         items=items,
         conversations=conversations,
         kinds=kinds,
         cited=_cited(kinds, reader) if transcripts else {},
         eligible=_eligibility() if transcripts else (lambda item, conversation: False),
+    )
+
+
+def compute_use_report(days: int, now: datetime, *, transcripts: bool) -> dict[str, Any]:
+    from app.instance_config import get_memory_rules_budget
+    from src.corporate_memory.allocation import ORGANISATION, quota
+
+    evidence = gather(days, now, transcripts=transcripts)
+    report = build_report(
+        items=evidence.items,
+        conversations=evidence.conversations,
+        kinds=evidence.kinds,
+        cited=evidence.cited,
+        eligible=evidence.eligible,
         budget_tokens=quota(get_memory_rules_budget(), ORGANISATION),
     )
     body = {"days": days, "generated_at": now.isoformat(), "transcript_derived": True, **report}

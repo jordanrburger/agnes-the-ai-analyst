@@ -5,10 +5,11 @@ from datetime import UTC, datetime
 from typing import Annotated, Literal
 
 import duckdb
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from app.auth.access import can_access, can_access_session, require_admin
+from app.auth.super_admin import require_super_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.session_principal import PRINCIPAL_TYPES
 from app.cursor import MAX_OFFSET
@@ -628,3 +629,153 @@ def memory_use_report(
         raise HTTPException(status_code=404, detail={"error": "not_found"})
     body = compute_use_report(days, datetime.now(UTC), transcripts=reads_transcript_derived(_user))
     return UseReportOut(**body)
+
+
+class UseJudgeBody(BaseModel):
+    days: int = Field(default=30, ge=1, le=90, description="Conversations started in the last `days` days.")
+    max_usd: float = Field(gt=0, le=50, description="The run stops before any call that would take it past this.")
+    confirm: bool = Field(default=False, description="True starts a real run, which spends money.")
+
+
+class UseJudgeEstimateOut(BaseModel):
+    days: int
+    model: str = Field(description="The session analysis model the run would call; empty when it cannot be resolved.")
+    conversations: int
+    calls: int
+    pairs: int = Field(description="Item and conversation pairs the run would judge.")
+    estimated_usd_ceiling: float = Field(
+        description="Every call's first attempt priced at its upper bound: one token per byte sent plus framing, "
+        "and the full output allowance."
+    )
+    max_usd: float
+    fits_cap: bool
+
+
+class UseJudgeStartedOut(BaseModel):
+    started: bool
+    job_id: str | None
+    deduped: bool
+    estimate: UseJudgeEstimateOut
+
+
+class UseJudgeRunOut(BaseModel):
+    job_id: str
+    status: str
+    days: int | None
+    max_usd: float | None
+    created_at: str | None
+    started_at: str | None
+    finished_at: str | None
+    error: str | None
+    result: dict | None = Field(
+        description="Once done: calls planned, made and failed, spent_usd (actual cost, or the ceiling for calls priced by estimate), why it stopped, and per item "
+        "judged_loaded, applied_when_loaded, used_when_loaded, judged_candidates, confirmed_misses and unanswered."
+    )
+
+
+def _require_use_judge() -> None:
+    from app.switches import switch_value
+
+    if not switch_value("memory_use_judge"):
+        raise HTTPException(status_code=404, detail={"error": "not_found"})
+
+
+@router.post(
+    "/use-report/judge",
+    response_model=UseJudgeStartedOut,
+    responses={202: {"description": "A real run was queued: follow it with GET /use-report/judge/{job_id}."}},
+)
+def start_memory_use_judge(
+    body: UseJudgeBody,
+    response: Response,
+    admin: dict = Depends(require_super_admin),
+    _switch: None = Depends(_require_use_judge),
+) -> UseJudgeStartedOut:
+    """Price, and with `confirm` start, the memory use judge: one paid run that asks the session analysis model, per chat conversation of the last `days` days, whether each approved item that was loaded but not cited, or that the use report counts as a candidate miss, applied to the task and was used in the final answer.
+
+    Without `confirm` it only counts the calls and prices each first attempt at its upper bound; no model is called. With `confirm: true` it queues one background run and answers 202 with the job id. The run sends the facet task summary, the final answer (capped) and the item statements, never a full transcript or a private conversation, makes one attempt on one model per call (a cascade or fallback model is refused) and stops before any call whose upper-bound cost, added to the actual cost spent so far, would take it past `max_usd`, records its calls in the LLM ledger under purpose `memory_use_judge`, writes nothing to memory and keeps only per-item counts. Super admin only, Postgres only (typed 501 otherwise), `404` while the `memory_use_judge` switch is off, `409 nothing_to_judge` when no conversation qualifies.
+    """
+    from app.worker.registry import job_max_attempts
+    from src.corporate_memory import use_judge
+    from src.repositories import jobs_repo
+
+    now = datetime.now(UTC)
+    estimate = use_judge.estimate(body.days, now, body.max_usd)
+    job_id: str | None = None
+    deduped = False
+    if body.confirm:
+        if not estimate["calls"]:
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "nothing_to_judge", "message": "no conversation in the window has an item to judge"},
+            )
+        job = jobs_repo().enqueue(
+            use_judge.JOB_KIND,
+            {"days": body.days, "max_usd": body.max_usd},
+            max_attempts=job_max_attempts(use_judge.JOB_KIND),
+            idempotency_key=f"{use_judge.JOB_KIND}:{body.days}:{body.max_usd}:{now.date().isoformat()}",
+        )
+        if job is None:
+            raise HTTPException(status_code=503, detail={"code": "enqueue_failed", "message": "the run was not queued"})
+        job_id = str(job["id"])
+        deduped = bool(job.get("deduped"))
+        response.status_code = 202
+    log_safe(
+        user_id=admin.get("id"),
+        action="memory.use_judge",
+        resource="memory_use_judge",
+        params={
+            "days": body.days,
+            "max_usd": body.max_usd,
+            "calls": estimate["calls"],
+            "confirmed": body.confirm,
+            "job_id": job_id,
+            "deduped": deduped,
+        },
+        result="success",
+    )
+    return UseJudgeStartedOut(
+        started=body.confirm, job_id=job_id, deduped=deduped, estimate=UseJudgeEstimateOut(**estimate)
+    )
+
+
+@router.get("/use-report/judge/{job_id}", response_model=UseJudgeRunOut)
+def get_memory_use_judge_run(
+    job_id: str = Path(max_length=100),
+    admin: dict = Depends(require_super_admin),
+    _switch: None = Depends(_require_use_judge),
+) -> UseJudgeRunOut:
+    """The state and, once it is done, the per-item counts of one memory use judge run started by `POST /use-report/judge`. It holds counts and item titles only. Only a read of a finished run is audited. Super admin only, `404` while the `memory_use_judge` switch is off and `404 memory_use_judge_run_not_found` for an id that is not such a run."""
+    from src.corporate_memory import use_judge
+    from src.repositories import jobs_repo
+
+    job = jobs_repo().get(job_id)
+    if job is None or job.get("kind") != use_judge.JOB_KIND:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "memory_use_judge_run_not_found", "message": "no memory use judge run has that id"},
+        )
+    if job["status"] in ("done", "failed"):
+        log_safe(
+            user_id=admin.get("id"),
+            action="memory.use_judge_result",
+            resource=f"job:{job['id']}",
+            params={"status": job["status"]},
+            result="success",
+        )
+    payload = job.get("payload_json") or {}
+
+    def _when(value: object) -> str | None:
+        return value.isoformat() if isinstance(value, datetime) else None
+
+    return UseJudgeRunOut(
+        job_id=str(job["id"]),
+        status=job["status"],
+        days=payload.get("days"),
+        max_usd=payload.get("max_usd"),
+        created_at=_when(job.get("created_at")),
+        started_at=_when(job.get("started_at")),
+        finished_at=_when(job.get("finished_at")),
+        error=job.get("error"),
+        result=payload.get("result"),
+    )

@@ -7,7 +7,7 @@ from typing import Any
 from src.company_decisions import memory_conflicts, notify, request_notify, service
 from src.company_decisions.contradictions import propose_retirements, qualifying_items
 from src.company_decisions.errors import DecisionError
-from src.company_decisions.request_links import question_upsert
+from src.company_decisions.request_links import announce_to_askers, question_upsert
 from src.company_decisions.rights import owned_domain_ids, owns, reaches
 from src.company_decisions.routing import owners_for
 from src.repositories import company_decisions_repo, decision_requests_repo, memory_domains_repo
@@ -314,6 +314,7 @@ def decide_request(caller: Caller, request_id: str, payload: dict[str, Any]) -> 
         )
         notify.linked(decision, closed, caller.person_id, owners_for(decision["domain_id"]).user_ids)
         request_notify.resolved(closed, decision, caller.person_id)
+        announce_to_askers(closed, decision, caller.person_id)
         return closed, decision
     if choice is not None:
         payload = memory_conflicts.decision_payload(request, choice, payload)
@@ -341,6 +342,7 @@ def decide_request(caller: Caller, request_id: str, payload: dict[str, Any]) -> 
         return updated, decision
     propose_retirements(decision, contradicted, caller.person_id)
     request_notify.resolved(updated, decision, caller.person_id)
+    announce_to_askers(updated, decision, caller.person_id)
     return updated, decision
 
 

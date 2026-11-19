@@ -10,8 +10,8 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "0591_capability_evidence_asks"
-down_revision: str | None = "0590_users_lower_email_index"
+revision: str = "0592_capability_evidence_asks"
+down_revision: str | None = "0591_users_lower_email_index"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

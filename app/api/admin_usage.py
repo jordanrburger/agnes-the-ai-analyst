@@ -53,7 +53,6 @@ from connectors.llm.routing import (
     RESOLVER_PURPOSES,
     TIERS,
     call_site_defaults,
-    context_window,
     derived_route,
     fallback_targets,
     followed_route_key,
@@ -70,6 +69,7 @@ from connectors.llm.routing import (
 )
 from src.audit_helpers import log_safe
 from src.chat_cost import CHAT_COST_WINDOWS, build_payload, window_since
+from src.llm_context_windows import context_window
 from src.llm_pricing import aggregate_cost_usd, known_model, resolve_price, resolve_price_key
 from src.next_actions import extract_next_actions, normalize_suggestion
 from src.repositories import (
