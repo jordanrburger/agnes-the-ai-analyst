@@ -359,6 +359,9 @@ jobs:
       - name: Copilot foundation catalogue matches its generator
         run: python3 scripts/generate_copilot_core_tools.py --root . --output app/chat/copilot_core_tools.json --check
 
+      - name: Inline styles in web/src only go down
+        run: python3 scripts/inline_style_ratchet.py
+
   test-shard:
     # A shard normally finishes in ~15 min; a degraded runner (2026-09-07: every
     # test 4.5x slower, 78% done after 59 min) or a genuine hang would otherwise

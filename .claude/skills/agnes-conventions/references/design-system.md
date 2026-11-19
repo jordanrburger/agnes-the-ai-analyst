@@ -128,7 +128,7 @@ active.
    wins over them. Colours stay on their role token: the design system's colour
    utilities (`tw:text-muted-foreground`, `tw:bg-muted`) do not follow the roles
    in both looks. Inline stays for values computed at runtime (geometry, chart
-   colours, CSS variables set from data). `tests/test_inline_style_ratchet.py`
+   colours, CSS variables set from data). `scripts/inline_style_ratchet.py` (CI `guards` job)
    counts `style={{` per file and in total and only lets it shrink; `python
    scripts/inline_style_ratchet.py --write` locks a gain in.
 
