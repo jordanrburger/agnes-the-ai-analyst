@@ -35,6 +35,10 @@ const SERVER_FRAME_TYPES = {
   turn_state: true,
   standing_instruction: true,
   context_cleared: true,
+  admin_change_request: true,
+  admin_change_resolved: true,
+  admin_change_done: true,
+  outside_content: true,
 } satisfies Record<ServerFrame['type'], true>
 
 const REPLAYABLE_FRAME_TYPES: ReadonlySet<string> = new Set([
@@ -42,6 +46,8 @@ const REPLAYABLE_FRAME_TYPES: ReadonlySet<string> = new Set([
   'approval_resolved',
   'question_request',
   'question_resolved',
+  'admin_change_request',
+  'admin_change_resolved',
 ])
 
 const CONTROL_FRAME_TYPES: ReadonlySet<string> = new Set([
