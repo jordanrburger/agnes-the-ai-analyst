@@ -341,7 +341,13 @@ class BuiltinProvider:
             if isinstance(scores, dict):
                 self._remember(digests[index], model, scores)
 
-        return RatingPlan(tasks=tasks, finish=finish, answered=answered)
+        version = self._config.builtin_questions_version
+        return RatingPlan(
+            tasks=tasks,
+            finish=finish,
+            answered=answered,
+            keys=[(NAME, digest, model, version) for digest in digests],
+        )
 
     def _rating(
         self,

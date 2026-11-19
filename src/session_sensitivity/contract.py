@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
 
@@ -45,6 +45,10 @@ class RatingPlan:
     tasks: list[Callable[[], Any]]
     finish: Callable[[list[Any]], Rating]
     answered: Callable[[int, Any], None] = _ignore
+    keys: list[Hashable] = field(default_factory=list)
+
+    def key(self, index: int) -> Hashable | None:
+        return self.keys[index] if index < len(self.keys) else None
 
 
 class Provider(Protocol):

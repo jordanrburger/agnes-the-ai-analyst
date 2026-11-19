@@ -6,7 +6,7 @@ import json
 import logging
 import time
 from collections import deque
-from collections.abc import Mapping, Sequence
+from collections.abc import Hashable, Mapping, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -140,7 +140,9 @@ class _Run:
         self.result: dict[str, Any] = _result()
         self.active: deque[_Job] = deque()
         self.open: set[_Job] = set()
-        self.futures: dict[Future, tuple[_Job, int]] = {}
+        self.futures: dict[Future, list[tuple[_Job, int]]] = {}
+        self.calls: dict[Hashable, Future] = {}
+        self.answers: dict[Hashable, Any] = {}
 
     def redecide_on_actions(self, deadline: float) -> None:
         after = None
@@ -351,8 +353,9 @@ class _Run:
             pool.shutdown(wait=True, cancel_futures=True)
         if rows or self.active or self.futures:
             self.result["budget_spent"] = True
-        for job, _index in self.futures.values():
-            job.cut = True
+        for waiting in self.futures.values():
+            for job, _index in waiting:
+                job.cut = True
         for future in list(self.futures):
             self.collect(future)
         self.active.clear()
@@ -373,11 +376,26 @@ class _Run:
                 return
             job = self.active.popleft()
             index = job.pending.popleft()
-            job.in_flight += 1
             job.started += 1
-            self.futures[pool.submit(contextvars.copy_context().run, job.plan.tasks[index])] = (job, index)
             if job.pending:
                 self.active.append(job)
+            self.dispatch(job, index, pool)
+
+    def dispatch(self, job: _Job, index: int, pool: ThreadPoolExecutor) -> None:
+        key = job.plan.key(index)
+        if key is not None and key in self.answers:
+            job.results[index] = self.answers[key]
+            if not job.pending and not job.in_flight:
+                self.complete(job)
+            return
+        job.in_flight += 1
+        if key is not None and key in self.calls:
+            self.futures[self.calls[key]].append((job, index))
+            return
+        future = pool.submit(contextvars.copy_context().run, job.plan.tasks[index])
+        self.futures[future] = [(job, index)]
+        if key is not None:
+            self.calls[key] = future
 
     def admit(self, row: Mapping[str, Any]) -> None:
         try:
@@ -395,19 +413,31 @@ class _Run:
             self.complete(job)
 
     def collect(self, future: Future) -> None:
-        job, index = self.futures.pop(future)
-        job.in_flight -= 1
+        waiting = self.futures.pop(future)
+        first, first_index = waiting[0]
+        key = first.plan.key(first_index)
+        if key is not None:
+            self.calls.pop(key, None)
         try:
-            job.results[index] = future.result()
-            self.remember(job, index)
+            value = future.result()
         except Exception as exc:
-            logger.warning("session sensitivity: a call for %s failed: %s", job.row["thread_id"], type(exc).__name__)
-            job.failed = True
-            job.pending.clear()
-            if job in self.active:
-                self.active.remove(job)
-        if not job.pending and not job.in_flight:
-            self.complete(job)
+            logger.warning("session sensitivity: a call for %s failed: %s", first.row["thread_id"], type(exc).__name__)
+            for job, _index in waiting:
+                job.in_flight -= 1
+                job.failed = True
+                job.pending.clear()
+                if job in self.active:
+                    self.active.remove(job)
+        else:
+            if key is not None:
+                self.answers[key] = value
+            for job, index in waiting:
+                job.in_flight -= 1
+                job.results[index] = value
+            self.remember(first, first_index)
+        for job, _index in waiting:
+            if job in self.open and not job.pending and not job.in_flight:
+                self.complete(job)
 
     def remember(self, job: _Job, index: int) -> None:
         try:

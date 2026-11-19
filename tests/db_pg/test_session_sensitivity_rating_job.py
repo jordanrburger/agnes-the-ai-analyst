@@ -744,6 +744,38 @@ def test_one_event_too_long_for_a_run_finishes_over_runs_without_asking_a_chunk_
     assert len(model.asked) == len(set(model.asked)) > 10
 
 
+def test_sessions_sharing_a_chunk_in_one_run_ask_the_model_for_it_once(job, monkeypatch):
+    import threading
+
+    class SharedModel:
+        model = "test-model"
+
+        def __init__(self):
+            self.lock = threading.Lock()
+            self.asked = []
+            self.other_started = threading.Event()
+
+        def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None, **kwargs):
+            piece = prompt.rsplit(">>>\n", 1)[1].rsplit("\n<<<end-", 1)[0]
+            with self.lock:
+                self.asked.append(piece)
+            if "shared" in piece:
+                assert self.other_started.wait(timeout=10)
+            else:
+                self.other_started.set()
+            return {name: {"probability": 0.0} for name in ("mnpi", "personal", "pii_high")}
+
+    model = SharedModel()
+    _builtin(monkeypatch, model, answers=job.repo)
+    shared = "shared" + "s" * 54
+    _append(job.engine, "first", [shared, "a" * 61], ENDED)
+    _append(job.engine, "second", [shared, "b" * 61], ENDED)
+    result = job.run(seal_chars=100, concurrency=2)
+    assert (result["rated"], result["errors"]) == (2, 0)
+    assert len(model.asked) == 3
+    assert sum("shared" in piece for piece in model.asked) == 1
+
+
 def test_http_provider_sends_sessions_at_once(job, monkeypatch):
     import json
     import threading
