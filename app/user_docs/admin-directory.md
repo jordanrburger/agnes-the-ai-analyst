@@ -651,8 +651,9 @@ Granting it, per provider:
   `okta.users.read` is granted, the People part names the role, not the scope.
   Okta signs the app in with `private_key_jwt`. Without `okta.users.read` or
   the role in group mode, only people in the mirrored groups are read, and the
-  People part is **partial**; with a custom address set, group mode does not
-  fall back to the mirrored groups and the People part shows the refusal.
+  People part is **partial**. When the mirrored groups cannot be read either
+  (an app with no admin role at all), or with a custom address set, nobody is
+  read from Okta and the People part says so, with the permission to grant.
   In user membership mode the group refresh uses the same token and role, so
   without them group memberships from Okta stop refreshing too, and the People
   part says so.
@@ -680,7 +681,8 @@ What the Sync tab shows before and after:
   refreshing too because group sync needs the same permission. Then it says what stops, with the state *missing
   permission*. A **Grant** line gives the permission and where to grant it, an
   "In ‹provider›'s words" line quotes the provider's own message (labelled
-  "(groups)" and "(people)" when the two parts differ), and a banner at the top
+  "(groups)" and "(people)" when the two parts differ, and "(groups and
+  people)" when one grant covers both), and a banner at the top
   of the Directory page says "‹provider› needs ‹permission›" followed by what
   stops and "Grant ‹permission›: ‹where›", with **Open settings**. The Groups
   part names a missing group permission the same way, because a failed group

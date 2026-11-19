@@ -5420,7 +5420,8 @@ the service account itself (`signing_not_granted`, a missing permission on both 
 others); keyless with a custom address fails with `keyless_custom_address`.
 The three group-source `GET`s (`/api/admin/group-sources/okta`, `/entra` and `/google`) carry the same two parts as
 `sync_report`. The first time a permission is found missing it is audited as `directory.permission_missing`, and as
-`directory.permission_granted` when the next good read clears it. `POST /sync/run` with `{"provider": "entra"|"okta"|"google"|null,
+`directory.permission_granted` when the next good read clears it (a permission that takes another's place without proof
+names it in the audit params as `replaces`). `POST /sync/run` with `{"provider": "entra"|"okta"|"google"|null,
 "limit": 1..500}` sweeps that provider (or every configured one) now and answers per
 provider `skipped`, `read`, `updated`, `unchanged`, `gone`, `failed`, `blocked` (the sweep failed on a missing
 permission; grant `missing_scope`), `missing_scope` and `message` (the provider's words or the next step, such

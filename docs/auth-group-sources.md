@@ -589,6 +589,8 @@ In group mode a `403` on the group listing comes with a token that already holds
 `okta.groups.read`, so it is reported as an error naming the admin role or the
 group IDs to enter, never as `okta.groups.read` missing. With a custom
 directory sync address, group mode never falls back to the mirrored groups.
+An app with no admin role at all cannot read the mirrored groups either, so the
+People part says nobody is read and names the role, instead of `partial`.
 
 Google:
 
@@ -617,7 +619,11 @@ reason in words, and never counts as the company-wide pass failing. The first
 time a permission is reported missing (Google signing included) the instance
 audits `directory.permission_missing`, and `directory.permission_granted` when
 the next good read clears it, or when a later refusal proves the token was
-issued with it. While the People section is off, the group source pages show
+issued with it. When one missing permission takes the place of another without
+such proof (a Google scope followed by a refused signing), the new
+`directory.permission_missing` row names the earlier one in `replaces`. A
+refusal at Okta's token step is not proof. A Google `403` with a rate-limit
+reason is `rate_limited`, never a missing permission. While the People section is off, the group source pages show
 only the Groups part.
 
 ## Admin from a directory group
