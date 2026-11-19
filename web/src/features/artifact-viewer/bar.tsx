@@ -533,10 +533,6 @@ export function viewerMenu(
         onSelect: () =>
           link.own ? on.copy(link.href, 'Link', artifact.title) : on.copy(link.href, 'Link'),
       })
-      share.push({
-        label: 'Copy address only',
-        onSelect: () => on.copy(link.href, 'Address'),
-      })
     }
     const more: OverflowMenuItem[] = []
     if (artifact.review_url && !hides.has('comment')) {
