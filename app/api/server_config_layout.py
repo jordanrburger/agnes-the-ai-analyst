@@ -4520,6 +4520,15 @@ FIELDS: dict[str, _Field] = {
         "suggested account from its hint, and get an Inbox notification when identities newly need one.",
         "control": "toggle",
     },
+    "features.cowork_telemetry_ingest": {
+        "label": "Accept Cowork sessions over telemetry",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "Cowork conversations exported by the Claude admin console's Monitoring setting are stored as "
+        "sessions and analysed like Claude Code sessions. Off: Cowork exports are dropped.",
+        "control": "toggle",
+    },
     "features.session_projection_incremental": {
         "label": "Project long telemetry sessions incrementally",
         "area": "privacy",

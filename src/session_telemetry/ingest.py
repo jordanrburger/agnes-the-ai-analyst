@@ -12,7 +12,7 @@ from sqlalchemy.engine import Connection
 from src.repositories import client_sessions_repo
 from src.repositories.client_sessions_pg import GroupEntry, IdentityHint, Owner, SessionOwnerConflict
 from src.service_accounts import is_service_account
-from src.session_telemetry import claude_code, codex
+from src.session_telemetry import claude_code, codex, cowork
 from src.session_telemetry.events import SessionEvent
 from src.session_telemetry.otlp import decode_logs, decode_traces
 from src.session_telemetry.ownership import (
@@ -42,7 +42,10 @@ _EMPTY = IngestResult(0, 0, (), 0)
 def _decode(signal: str, body: bytes):
     if signal == "logs":
         records = decode_logs(body)
-        return claude_code.events_from_logs(records) + codex.events_from_logs(records), claims_from_logs(records)
+        if not cowork.enabled():
+            records = [record for record in records if not cowork.is_cowork(record.service)]
+        events = claude_code.events_from_logs(records) + codex.events_from_logs(records)
+        return events + cowork.events_from_logs(records), claims_from_logs(records)
     spans = decode_traces(body)
     return claude_code.events_from_spans(spans), claims_from_spans(spans)
 
