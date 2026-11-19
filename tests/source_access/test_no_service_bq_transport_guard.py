@@ -313,15 +313,28 @@ class _SiteCollector(ast.NodeVisitor):
                 self._record(f"bigquery_{function}(")
 
 
-def _scan_source(source: str, relative_file: str) -> set[tuple[str, str, str]]:
-    tree = ast.parse(source)
+def _scan_tree(tree: ast.AST, relative_file: str) -> set[tuple[str, str, str]]:
     modules, names = _bigquery_aliases(tree)
     collector = _SiteCollector(relative_file, _docstring_nodes(tree), modules, names)
     collector.visit(tree)
     return collector.sites
 
 
-_SCAN_NEEDLES = ("bigquery", *sorted(CALL_SYMBOLS))
+def _scan_source(source: str, relative_file: str) -> set[tuple[str, str, str]]:
+    return _scan_tree(ast.parse(source), relative_file)
+
+
+_NEEDLES = ("bigquery", *sorted(CALL_SYMBOLS))
+_CARRIERS = {ast.Constant: "value", ast.Name: "id", ast.Attribute: "attr", ast.alias: "name", ast.ImportFrom: "module"}
+
+
+def _may_name_a_transport(tree: ast.AST) -> bool:
+    for node in ast.walk(tree):
+        field = _CARRIERS.get(type(node))
+        value = getattr(node, field) if field else None
+        if isinstance(value, str) and any(needle in value for needle in _NEEDLES):
+            return True
+    return False
 
 
 @functools.cache
@@ -331,9 +344,9 @@ def _collect_sites() -> frozenset[tuple[str, str, str]]:
         for path in sorted((REPO_ROOT / root).rglob("*.py")):
             if _is_test_file(path):
                 continue
-            source = path.read_text(encoding="utf-8")
-            if any(needle in source for needle in _SCAN_NEEDLES):
-                sites |= _scan_source(source, path.relative_to(REPO_ROOT).as_posix())
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            if _may_name_a_transport(tree):
+                sites |= _scan_tree(tree, path.relative_to(REPO_ROOT).as_posix())
     return frozenset(sites)
 
 
@@ -420,10 +433,7 @@ def test_every_delegated_read_names_its_chat_session_explicitly():
     callers = []
     for root in SCAN_ROOTS:
         for path in (REPO_ROOT / root).rglob("*.py"):
-            source = path.read_text(encoding="utf-8")
-            if "user_bq_access" not in source:
-                continue
-            tree = ast.parse(source)
+            tree = ast.parse(path.read_text(encoding="utf-8"))
             for call in _calls_named(tree, "user_bq_access"):
                 callers.append((str(path.relative_to(REPO_ROOT)), call))
     assert callers
