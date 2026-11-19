@@ -1859,6 +1859,23 @@ class TestUnitHomeAndLenses:
         handed = client.get(self.UNIT, params={"name": "Finance / Treasury"}, headers=_auth(petra)).json()
         assert handed["operations"]["questions"] == 2
 
+    def test_the_unit_responsibilities_are_searched_across_all_of_them(self, tmp_path, monkeypatch, pg_engine):
+        client, _admin, analyst = self._world(tmp_path, monkeypatch, pg_engine)
+        petra = create_access_token("petra1", "petra@test.com")
+        monkeypatch.setattr("src.people.unit_home.RESPONSIBILITIES_SHOWN", 1)
+        lines = [{"text": "Routine"}, {"text": "Quarterly tax filing"}]
+        assert (
+            client.put(
+                "/api/directory/me/job-description", json={"text": "", "responsibilities": lines}, headers=_auth(petra)
+            ).status_code
+            == 200
+        )
+        found = client.get(
+            self.UNIT, params={"name": "Finance / Treasury", "responsibilities": "quarterly tax"}, headers=_auth(petra)
+        ).json()
+        assert [r["text"] for r in found["responsibilities"]] == ["Quarterly tax filing"]
+        assert found["responsibility_count"] == 1
+
     def test_an_agent_led_unit_opens_as_a_unit_panel(self, tmp_path, monkeypatch, pg_engine):
         client, _admin, analyst = self._world(tmp_path, monkeypatch, pg_engine)
         petra = create_access_token("petra1", "petra@test.com")
@@ -1868,6 +1885,27 @@ class TestUnitHomeAndLenses:
         opened = client.get(self.UNIT, params={"name": "Finance / Treasury / Bots"}, headers=_auth(petra))
         assert opened.status_code == 200, opened.text
         assert opened.json()["unit_path"] == ["Finance", "Treasury", "Bots"]
+        assert opened.json()["lead_agent"]["id"] == "ag_fin"
+        from src.repositories import agents_repo
+
+        agents_repo().create(id="ag_rev", owner_user_id="petra1", name="Reviewer", slug="reviewer", status="ready")
+        assert (
+            client.put(
+                "/api/v1/agents/ag_rev",
+                json={"parent_agent_id": "ag_fin", "leads_unit": "Reviews"},
+                headers=_auth(petra),
+            ).status_code
+            == 200
+        )
+        assert client.get(self.UNIT, params={"name": "Finance / Treasury / Bots"}, headers=_auth(petra)).json()[
+            "sub_units"
+        ] == ["Reviews"]
+        agents_repo().create(id="ag_two", owner_user_id="petra1", name="Other", slug="other", status="ready")
+        assert (
+            client.put("/api/v1/agents/ag_two", json={"leads_unit": "Reviews"}, headers=_auth(petra)).status_code == 200
+        )
+        twice = client.get(self.UNIT, params={"name": "Reviews"}, headers=_auth(petra))
+        assert (twice.status_code, twice.json()["detail"]["error"]) == (409, "directory_unit_ambiguous")
         missing = client.get(self.UNIT, params={"name": "Finance / Treasury / Nope"}, headers=_auth(petra))
         assert missing.status_code == 404
 

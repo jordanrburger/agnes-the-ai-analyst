@@ -60629,6 +60629,17 @@
             ],
             "description": "With the People section on: the unit's derived lead, the person placed in the unit whose manager is outside it (the one with most reports inside it when several; `person` is null and `candidates` lists them on a tie). Null when nobody qualifies."
           },
+          "lead_agent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UnitLeadAgent"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With the People section on: for a unit an agent leads, that lead agent; such a unit has no people, and its `sub_units` are the agent-led units directly below it."
+          },
           "member_count": {
             "description": "Everyone in this unit or below it, the same count the Units tree shows.",
             "title": "Member Count",
@@ -156745,6 +156756,24 @@
         "title": "UnitLead",
         "type": "object"
       },
+      "UnitLeadAgent": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "UnitLeadAgent",
+        "type": "object"
+      },
       "UnitNode": {
         "properties": {
           "accountable": {
@@ -246357,6 +246386,19 @@
               "maxLength": 4000,
               "minLength": 1,
               "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "description": "With the People section on: only the Responsibilities containing every one of these words, searched across all of them; `responsibility_count` then counts the matches.",
+            "in": "query",
+            "name": "responsibilities",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "With the People section on: only the Responsibilities containing every one of these words, searched across all of them; `responsibility_count` then counts the matches.",
+              "maxLength": 200,
+              "title": "Responsibilities",
               "type": "string"
             }
           },

@@ -97,6 +97,9 @@ def person(
 @directory_app.command("unit")
 def unit(
     name: str = typer.Argument(..., help="The unit's name, or its path with ' / ' between levels"),
+    responsibilities: str = typer.Option(
+        "", "--responsibilities", help="Only the Responsibilities containing these words, searched across all of them"
+    ),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ) -> None:
     """Show one unit: its place in the tree, its sub-units and its own people.
@@ -105,7 +108,10 @@ def unit(
     the output ends with `source: server`. With the People section on it also shows the unit's derived
     lead, agents, Responsibilities, last week's agent questions, coverage gaps and what the unit owns.
     """
-    resp = api_get("/api/directory/unit", params={"name": name})
+    params = {"name": name}
+    if responsibilities:
+        params["responsibilities"] = responsibilities
+    resp = api_get("/api/directory/unit", params=params)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -137,6 +143,9 @@ _GAP_WORDS = {
 
 
 def _unit_home(body: dict) -> None:
+    led = body.get("lead_agent")
+    if led:
+        typer.echo(f"  led by agent {led['name']}")
     lead = body.get("lead")
     if lead:
         who = _ref_name(lead.get("person")) or "tie: " + ", ".join(_ref_name(c) for c in lead.get("candidates") or [])

@@ -67,6 +67,11 @@ class UnitLead(BaseModel):
     candidates: list[PersonRefOut] = Field(default_factory=list)
 
 
+class UnitLeadAgent(BaseModel):
+    id: str
+    name: str
+
+
 class UnitAgent(BaseModel):
     id: str
     name: str

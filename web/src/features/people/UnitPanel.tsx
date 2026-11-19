@@ -1,6 +1,14 @@
 import { Button } from '@keboola/design'
-import { useQuery } from '@tanstack/react-query'
-import { FactList, ListRow, SidePanelSection, StateView, type Fact } from '../../patterns'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { useState } from 'react'
+import {
+  FactList,
+  ListRow,
+  ListSearch,
+  SidePanelSection,
+  StateView,
+  type Fact,
+} from '../../patterns'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { humanError } from '../../api/errorMessages'
 import { formatNumber } from '../../patterns/numberFormat'
@@ -9,7 +17,7 @@ import { peopleApi, unitKey, type DirectoryUnit } from './api'
 import { personName, unitParam, unitPathOf } from './model'
 import { PersonFace } from './PeopleTable'
 import { UnitLinks } from './PersonFacts'
-import { QuickFilterRows } from './QuickFilter'
+import { QuickFilterRows, useSettled } from './QuickFilter'
 
 const FIRST = 5
 
@@ -75,8 +83,76 @@ function Lead({ unit, onPick }: { unit: DirectoryUnit; onPick: (email: string) =
   )
 }
 
+type Line = NonNullable<DirectoryUnit['responsibilities']>[number]
+
+function lineRow(item: Line, onPick: (email: string) => void) {
+  return (
+    <ListRow
+      key={`${item.person.email}:${item.text}`}
+      size="large"
+      mark={<PersonFace person={item.person} size={32} />}
+      title={item.text}
+      sub={personName(item.person)}
+      onClick={() => onPick(item.person.email)}
+    />
+  )
+}
+
+function ResponsibilityLines({
+  unitName,
+  loaded,
+  partial,
+  onPick,
+}: {
+  unitName: string
+  loaded: Line[]
+  partial: boolean
+  onPick: (email: string) => void
+}) {
+  const [term, setTerm] = useState('')
+  const settled = useSettled(term.trim())
+  const found = useQuery({
+    queryKey: [...unitKey(unitName), 'responsibilities', settled],
+    queryFn: () => peopleApi.unit(unitName, settled),
+    enabled: partial && settled !== '',
+    placeholderData: keepPreviousData,
+  })
+  if (!partial)
+    return (
+      <QuickFilterRows
+        rows={loaded}
+        noun={{ one: 'line', other: 'lines' }}
+        initialCount={FIRST}
+        searchText={(item) => [item.text, personName(item.person)]}
+        nothingFound="No line matches."
+      >
+        {(visible) => visible.map((item) => lineRow(item, onPick))}
+      </QuickFilterRows>
+    )
+  const rows = settled === '' ? loaded : (found.data?.responsibilities ?? [])
+  return (
+    <>
+      <ListSearch
+        count={loaded.length}
+        noun={{ one: 'line', other: 'lines' }}
+        value={term}
+        onChange={setTerm}
+        placeholder="Search all the lines"
+      />
+      {found.isError && settled !== '' ? (
+        <StateView state="failed" message="The lines could not be searched." />
+      ) : settled !== '' && !found.isPending && rows.length === 0 ? (
+        <StateView state="nothing_found" message="No line matches." />
+      ) : (
+        rows.map((item) => lineRow(item, onPick))
+      )}
+    </>
+  )
+}
+
 function Home({
   unit,
+  unitName,
   path,
   onPick,
   onPickAgent,
@@ -85,6 +161,7 @@ function Home({
   unitHref,
 }: {
   unit: DirectoryUnit
+  unitName: string
   path: readonly string[]
   unitHref?: (path: readonly string[]) => string
   onPick: (email: string) => void
@@ -105,6 +182,15 @@ function Home({
     <>
       <SidePanelSection title="Details">
         <Lead unit={unit} onPick={onPick} />
+        {unit.lead_agent && (
+          <ListRow
+            size="large"
+            mark={<AgentAvatar seed={unit.lead_agent.id} size={32} />}
+            title={unit.lead_agent.name}
+            sub="Leads this unit"
+            onClick={() => onPickAgent(unit.lead_agent!.id)}
+          />
+        )}
         <FactList
           facts={[
             ...details(unit),
@@ -125,29 +211,12 @@ function Home({
           title="Responsibilities"
           description={pluralize(unit.responsibility_count ?? responsibilities.length, 'line')}
         >
-          <QuickFilterRows
-            rows={responsibilities}
-            noun={{ one: 'line', other: 'lines' }}
-            initialCount={FIRST}
-            searchText={(item) => [item.text, personName(item.person)]}
-            nothingFound="No line matches."
-          >
-            {(visible) =>
-              visible.map((item) => (
-                <ListRow
-                  key={`${item.person.email}:${item.text}`}
-                  size="large"
-                  mark={<PersonFace person={item.person} size={32} />}
-                  title={item.text}
-                  sub={personName(item.person)}
-                  onClick={() => onPick(item.person.email)}
-                />
-              ))
-            }
-          </QuickFilterRows>
-          {unlisted > 0 && (
-            <ListRow interactive={false} muted title={pluralize(unlisted, 'more line')} />
-          )}
+          <ResponsibilityLines
+            unitName={unitName}
+            loaded={responsibilities}
+            partial={unlisted > 0}
+            onPick={onPick}
+          />
         </SidePanelSection>
       )}
       {operations && (
@@ -324,6 +393,7 @@ export function UnitPanel({
   return (
     <Home
       unit={query.data}
+      unitName={unit}
       path={query.data.unit_path.length > 0 ? query.data.unit_path : unitPathOf(unit)}
       onPick={onPick}
       onPickAgent={onPickAgent}
