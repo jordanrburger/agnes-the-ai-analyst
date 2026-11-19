@@ -1,4 +1,5 @@
 import type { components } from '../../../api/schema'
+import { withSearch } from '../../../patterns/listState'
 import { call, type ApiClient } from './client'
 
 export type FinanceMandate = components['schemas']['FinanceMandateView']
@@ -56,7 +57,7 @@ export function mandatesApi(api: ApiClient) {
               ...(query.user ? { user_id: query.user } : {}),
               ...(query.agent ? { agent_id: query.agent } : {}),
               ...(query.mandate ? { mandate_id: query.mandate } : {}),
-              ...(query.q ? { q: query.q } : {}),
+              ...withSearch(query.q),
               ...(cursor ? { cursor } : {}),
             },
           },

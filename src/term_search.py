@@ -9,7 +9,7 @@ MAX_TERMS = 12
 
 def _accent_table() -> tuple[str, str]:
     accented, plain = [], []
-    for code in range(0xC0, 0x250):
+    for code in (*range(0xC0, 0x250), *range(0x1E00, 0x1F00)):
         letter = chr(code)
         base = unicodedata.normalize("NFD", letter)[0]
         if letter == letter.lower() and base != letter and base.isascii() and base.isalpha():

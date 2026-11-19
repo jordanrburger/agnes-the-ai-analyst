@@ -1,4 +1,5 @@
 import type { components } from '../../../api/schema'
+import { serverSearchTerm } from '../../../patterns/listState'
 import { isPlainDate, type PurchaseSearch } from '../purchases/search'
 import { call, type ApiClient } from './client'
 
@@ -41,7 +42,8 @@ export function purchaseQuery(search: PurchaseSearch): PurchaseQuery {
   if (search.agent) query.agent_id = search.agent
   if (search.merchant) query.merchant_id = search.merchant
   if (search.mandate) query.mandate_id = search.mandate
-  if (search.q) query.q = search.q
+  const q = serverSearchTerm(search.q)
+  if (q) query.q = q
   if (search.state && search.state.length > 0) query.state = search.state
   if (search.since)
     query.since = isPlainDate(search.since) ? `${search.since}T00:00:00Z` : search.since

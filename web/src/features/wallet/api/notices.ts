@@ -1,4 +1,5 @@
 import type { components } from '../../../api/schema'
+import { withSearch } from '../../../patterns/listState'
 import type { NoticeSearch } from '../notices/search'
 import { call, type ApiClient } from './client'
 
@@ -24,7 +25,7 @@ export function noticesApi(api: ApiClient) {
         limit: NOTICE_LIMIT,
         ...(filter.kind ? { kind: filter.kind } : {}),
         ...(filter.status ? { status: filter.status } : {}),
-        ...(filter.q ? { q: filter.q } : {}),
+        ...withSearch(filter.q),
         ...(cursor ? { before: cursor.before, before_id: cursor.id } : {}),
       }
       const body = await call(api.GET('/api/v1/wallet/notices', { params: { query } }))

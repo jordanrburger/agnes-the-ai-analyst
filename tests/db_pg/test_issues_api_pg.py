@@ -997,7 +997,7 @@ def test_search_narrows_mine_and_the_queue_never_widens_them(state_backend, seed
 
     c = seeded_app_both["client"]
     analyst, admin = _auth(seeded_app_both["analyst_token"]), _auth(seeded_app_both["admin_token"])
-    own = c.post("/api/issues", json={"title": "Přehled tabulek padá", "body": "graf"}, headers=analyst).json()
+    own = c.post("/api/issues", json={"title": "Přehled tabulek padá", "body": "graf od Nguyễn"}, headers=analyst).json()
     c.post("/api/issues", json={"title": "Unrelated", "body": "nothing"}, headers=analyst)
 
     def report(title: str, surface: str) -> dict:
@@ -1021,7 +1021,7 @@ def test_search_narrows_mine_and_the_queue_never_widens_them(state_backend, seed
         return {row["id"] for row in r.json()["data"]}
 
     assert ids("/api/issues/mine", analyst, "prehled TABULEK") == {own["id"]}
-    assert ids("/api/issues/mine", analyst, "graf") == {own["id"]}
+    assert ids("/api/issues/mine", analyst, "graf NGUYEN") == {own["id"]}
     assert ids("/api/issues/mine", analyst, f"#{own['number']}") == {own["id"]}
     assert ids("/api/issues/mine", analyst, "jiny") == set()
     assert ids("/api/issues/mine", analyst, f"#{theirs['number']}") == set()
