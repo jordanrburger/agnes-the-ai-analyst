@@ -1141,6 +1141,21 @@ const scenarios = {
     runTimers();
     return {keepalive: fetches.filter(f => f.keepalive).length, acked: saved().acked.k};
   },
+  async a_new_edit_and_clear_come_after_the_fields_last_edit_even_with_a_clock_behind() {
+    const key = 'agnes.draft.v1:s1:26::g:me';
+    store.set(key, JSON.stringify({fields: {q: {v: 'original', rev: 1, at: 5000, deleted: false}}, acked: {q: 1}}));
+    const realNow = Date.now;
+    Date.now = () => 4000;
+    const tab = D.store(key, 'g:me');
+    tab.set('q', 'later edit');
+    const edited = tab.unacked().q;
+    tab.clear('q');
+    const cleared = tab.unacked().q;
+    tab.flush();
+    Date.now = realNow;
+    const reloaded = D.store(key, 'g:me').unacked().q;
+    return {edited, cleared, reloaded};
+  },
   async loading_after_a_sign_out_marker_restores_nothing() {
     const key = 'agnes.draft.v1:s1:24::g:me';
     const tab = D.store(key, 'g:me');
@@ -1552,6 +1567,13 @@ def test_an_answer_confirms_only_the_exact_value_that_was_sent():
 def test_a_keepalive_answer_confirms_what_it_sent():
     result = _chrome("server_a_keepalive_answer_confirms_what_it_sent")
     assert result == {"keepalive": 1, "acked": 1}
+
+
+def test_a_new_edit_and_clear_come_after_the_fields_last_edit_even_with_a_clock_behind():
+    result = _chrome("a_new_edit_and_clear_come_after_the_fields_last_edit_even_with_a_clock_behind")
+    assert result["edited"]["v"] == "later edit" and result["edited"]["at"] > 5000
+    assert result["cleared"]["deleted"] is True and result["cleared"]["at"] > result["edited"]["at"]
+    assert result["reloaded"] == result["cleared"]
 
 
 def test_loading_the_server_copy_after_a_sign_out_restores_nothing():

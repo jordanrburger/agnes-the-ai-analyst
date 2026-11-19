@@ -4180,7 +4180,9 @@ Anonymous readers keep nothing. The store is `guest-drafts.js`
   place of the kept one when its edit is later (`at`, then `rev`, then a
   tombstone, then the greater value), so an autosave that arrives after the
   `pagehide` request with newer text does not undo it; an older edit is not
-  stored. Fields not sent are left alone (an empty value is stored as an
+  stored. The browser gives every new edit or clear an `at` above the
+  field's previous one, including one taken from the server or another tab,
+  so a clock that runs behind never makes a person's own later edit lose. Fields not sent are left alone (an empty value is stored as an
   empty value; only a field sent with `deleted` is cleared). The server
   answers `{"acked": {key: rev}}` with the revision of each field sent,
   stored or not (when not, it already holds a newer edit, which the next load

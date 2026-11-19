@@ -220,7 +220,7 @@
     function put(key, value, deleted) {
       dirty = true;
       var entry = record.fields[key];
-      record.fields[key] = { v: value, rev: (entry ? entry.rev : 0) + 1, at: Date.now(), deleted: deleted };
+      record.fields[key] = { v: value, rev: (entry ? entry.rev : 0) + 1, at: Math.max(Date.now(), entry ? entry.at + 1 : 0), deleted: deleted };
       delete sizes[key];
       delete failed[key];
       schedule();
@@ -318,7 +318,7 @@
           var raw = Object.prototype.hasOwnProperty.call(incoming, key) ? incoming[key] : null;
           if (!raw || typeof raw.v !== "string" || typeof raw.rev !== "number" || !isFinite(raw.rev)) {
             if (!mine || mine.deleted) { return; }
-            record.fields[key] = { v: "", rev: mine.rev + 1, at: Date.now(), deleted: true };
+            record.fields[key] = { v: "", rev: mine.rev + 1, at: Math.max(Date.now(), mine.at + 1), deleted: true };
             record.acked[key] = mine.rev + 1;
             shown[key] = "";
             return;
