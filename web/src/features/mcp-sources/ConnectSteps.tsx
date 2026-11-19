@@ -11,7 +11,7 @@ import {
   TextInput,
 } from '@keboola/design'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { CopyValue, StateView } from '../../patterns'
+import { CopyValue, ListSearch, LongList, StateView, matchesAllTerms } from '../../patterns'
 import { McpIcon } from './McpIcon'
 import { endpointParams, paramErrors, resolveEndpoint } from './catalog'
 import { TUNING_HINT } from './connectCopy'
@@ -182,6 +182,8 @@ export interface EnableStepProps {
   onAllowWritesChange: (on: boolean) => void
 }
 
+const GROUPS = { one: 'group', other: 'groups' }
+
 export function EnableStep({
   entry,
   groups,
@@ -192,6 +194,7 @@ export function EnableStep({
   allowWrites,
   onAllowWritesChange,
 }: EnableStepProps) {
+  const [term, setTerm] = useState('')
   if (isPending) return <StateView state="loading" message="Loading groups…" />
   if (failed) {
     return (
@@ -219,22 +222,38 @@ export function EnableStep({
   return (
     <div className={STACK}>
       <StepHeading entry={entry}>{`Who gets ${entry.name}?`}</StepHeading>
+      <ListSearch count={groups.length} noun={GROUPS} value={term} onChange={setTerm} />
       <fieldset className={STACK} style={{ border: 0, margin: 0, padding: 0 }}>
         <legend className="tw:sr-only">Groups that get {entry.name}</legend>
-        {groups.map((group) => (
-          <Checkbox
-            key={group.id}
-            checked={selected.has(group.id)}
-            onCheckedChange={(on) => {
-              const next = new Set(selected)
-              if (on) next.add(group.id)
-              else next.delete(group.id)
-              onChange(next)
-            }}
-          >
-            {group.display_name || group.name}
-          </Checkbox>
-        ))}
+        <LongList
+          rows={groups}
+          term={term}
+          noun={GROUPS}
+          matches={(group, t) =>
+            matchesAllTerms(`${group.display_name || group.name} ${group.name}`, t)
+          }
+        >
+          {(visible, listState) =>
+            listState === 'nothing_found' ? (
+              <StateView state="empty" message="No group matches that." />
+            ) : (
+              visible.map((group) => (
+                <Checkbox
+                  key={group.id}
+                  checked={selected.has(group.id)}
+                  onCheckedChange={(on) => {
+                    const next = new Set(selected)
+                    if (on) next.add(group.id)
+                    else next.delete(group.id)
+                    onChange(next)
+                  }}
+                >
+                  {group.display_name || group.name}
+                </Checkbox>
+              ))
+            )
+          }
+        </LongList>
       </fieldset>
       <div className="tw:flex tw:items-start tw:gap-3">
         <Switch

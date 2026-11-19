@@ -29,6 +29,13 @@ export function mcpSourceDetailApi(api: ApiClient) {
       ),
     memberAccess: (source_id: string): Promise<MemberAccess> =>
       unwrap(api.GET('/api/admin/mcp-sources/{source_id}/member-access', source(source_id))),
+    setMemberAccess: (source_id: string, group_ids: string[], allow_writes: boolean) =>
+      unwrap(
+        api.PUT('/api/admin/mcp-sources/{source_id}/member-access', {
+          ...source(source_id),
+          body: { group_ids, allow_writes },
+        }),
+      ),
     update: (source_id: string, body: UpdateMCPSourceRequest) =>
       unwrap(api.PUT('/api/admin/mcp-sources/{source_id}', { ...source(source_id), body })),
     test: (source_id: string): Promise<MCPSourceTestResult> =>

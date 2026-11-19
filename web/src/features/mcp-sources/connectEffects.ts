@@ -6,7 +6,7 @@ import {
   oauthDiscoveryDetail,
   type McpSourcesApi,
 } from './api'
-import { alternativeName, catalogSourceName, resolveEndpoint } from './catalog'
+import { alternativeName, catalogSourceName, endpointParams, resolveEndpoint } from './catalog'
 import { mcpDisplayNamesOn } from './displayName'
 import * as copy from './connectCopy'
 import { isAbandonable, type ConnectAction, type ConnectState } from './connectReducer'
@@ -81,14 +81,19 @@ async function createSource(
   endpoint: string,
 ): Promise<string | null> {
   const name = state.nameOverride ?? catalogSourceName(entry)
+  const oauth = entry.auth_type === 'oauth'
+  const admins = oauth
+    ? (await fx.client.groups()).find((group) => group.is_system && group.name === 'Admin')
+    : undefined
   try {
     return await fx.client.create({
+      ...(admins ? { member_access_group_ids: [admins.id] } : {}),
       name,
       ...(mcpDisplayNamesOn() && entry.name.trim() ? { display_name: entry.name.trim() } : {}),
       transport: entry.transport,
       url: endpoint,
       enabled: true,
-      scope: entry.auth_type === 'oauth' ? 'per_user' : 'shared',
+      scope: oauth ? 'per_user' : 'shared',
       auth_method: entry.auth_type === 'none' ? null : entry.auth_type,
     })
   } catch (e) {
@@ -132,6 +137,9 @@ export async function submit(
       if (created === null) return
       fx.dispatch({ type: 'hold', sourceId: created })
       id = created
+    } else if (endpointParams(entry).length > 0) {
+      await fx.client.update(id, { url: resolveEndpoint(entry, params) })
+      if (stale()) return
     }
 
     if (entry.auth_type === 'bearer') {

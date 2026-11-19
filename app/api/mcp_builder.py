@@ -62,6 +62,7 @@ from app.api.builder_core import (
 from app.auth.access import require_admin
 from src.mcp_catalog import (
     endpoint_matches,
+    fill_endpoint,
     find_catalog_entry_by_text,
     match_catalog_entry,
 )
@@ -257,6 +258,17 @@ def _schema() -> Dict[str, Any]:
                 },
                 "additionalProperties": False,
             },
+            "endpoint_values": {
+                "type": "array",
+                "description": "Only for a catalog address with parts to fill: each part's key with the "
+                "value exactly as the admin typed it. The server builds the url from them.",
+                "items": {
+                    "type": "object",
+                    "properties": {"key": {"type": "string"}, "value": {"type": "string"}},
+                    "required": ["key", "value"],
+                    "additionalProperties": False,
+                },
+            },
             # No `suggestions`. Every builder page stopped rendering the model's
             # follow-up chips — a chip is a command whose effect cannot be known
             # before the click — so asking for them spent tokens on three sentences
@@ -280,10 +292,13 @@ def _catalog_entry(message: str, history: List[BuilderMessage], draft: Dict[str,
     if url:
         return match_catalog_entry(url)
     for text in [message] + [m.text for m in reversed(history) if m.role == "user"]:
-        for found in _urls_in(text):
+        urls = _urls_in(text)
+        for found in urls:
             entry = match_catalog_entry(found)
             if entry:
                 return entry
+        if urls:
+            return None
         entry = find_catalog_entry_by_text(text)
         if entry:
             return entry
@@ -312,6 +327,26 @@ def _catalog_patch(entry: Dict[str, Any], draft: Dict[str, Any], message: str) -
     return out
 
 
+def _endpoint_from_values(
+    entry: Dict[str, Any], raw: Any, message: str, history: List[BuilderMessage]
+) -> Optional[str]:
+    params = entry.get("endpoint_params") or []
+    if not params or not isinstance(raw, list):
+        return None
+    given = {str(item.get("key")): item.get("value") for item in raw if isinstance(item, dict) and item.get("key")}
+    said = " ".join([message] + [m.text for m in history if m.role == "user"])
+    values: Dict[str, str] = {}
+    for param in params:
+        value = given.get(param["key"])
+        if not isinstance(value, str) or not value.strip() or value.strip() not in said:
+            return None
+        values[param["key"]] = value.strip()
+    try:
+        return fill_endpoint(entry, values)
+    except ValueError:
+        return None
+
+
 def _catalog_prompt_section(entry: Dict[str, Any], draft: Dict[str, Any]) -> List[str]:
     lines = [
         "",
@@ -321,7 +356,10 @@ def _catalog_prompt_section(entry: Dict[str, Any], draft: Dict[str, Any]) -> Lis
     ]
     keys = [param["key"] for param in entry.get("endpoint_params") or []]
     if keys and not (draft.get("url") or "").strip():
-        lines.append("Ask only for the values of: " + ", ".join(keys) + ".")
+        lines.append(
+            "Ask only for the values of: " + ", ".join(keys) + ". Once the admin has given them, return them in "
+            "endpoint_values exactly as typed; never put a url in the patch for this entry."
+        )
     return lines
 
 
@@ -520,6 +558,10 @@ async def mcp_builder_turn(payload: McpTurnRequest, user: dict = Depends(require
             raise turn_failure(e, label="mcp builder") from e
 
     patch = {**catalog_patch, **_sanitize_patch(result.get("patch"), draft=seen)}
+    if entry and not (seen.get("url") or "").strip() and "url" not in patch:
+        filled = _endpoint_from_values(entry, result.get("endpoint_values"), message, payload.history)
+        if filled:
+            patch["url"] = filled
     final = merged_draft(draft, patch)
     if "auth_method" in patch:
         final["auth_decided"] = True

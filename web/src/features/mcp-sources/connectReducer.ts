@@ -151,7 +151,13 @@ export function connectReducer(state: ConnectState, action: ConnectAction): Conn
     case 'leaving':
       return { ...state, leaving: action.leaving }
     case 'default-groups':
-      return state.groupsChosen ? state : { ...state, selectedGroups: action.ids }
+      if (state.groupsChosen) return state
+      if (
+        state.selectedGroups.size === action.ids.size &&
+        [...action.ids].every((id) => state.selectedGroups.has(id))
+      )
+        return state
+      return { ...state, selectedGroups: action.ids }
     case 'select-groups':
       return { ...state, selectedGroups: action.ids, groupsChosen: true }
     case 'allow-writes':

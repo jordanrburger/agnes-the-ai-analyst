@@ -1,6 +1,7 @@
 import { AppLink } from '../../patterns/AppLink'
 import type { ReactNode } from 'react'
-import { Button } from '@keboola/design'
+import { Button, Switch } from '@keboola/design'
+import { SettingRow } from '../../patterns/SettingRow'
 import {
   EditableRows,
   FactList,
@@ -152,6 +153,8 @@ export interface MemberAccessView {
   groups: { id: string; name: string }[]
   allowWrites: boolean
   retry?: () => void
+  onAllowWritesChange?: (on: boolean) => void
+  savingWrites?: boolean
 }
 
 export interface SourceSectionsContext {
@@ -215,7 +218,24 @@ function memberAccessSection(source: MCPSourceDetail, view: MemberAccessView): D
             <ResourceChip key={group.id} kind="group" name={group.name} size="sm" />
           ))}
         </div>
-        <Muted>{writesText(view.allowWrites)}</Muted>
+        {view.onAllowWritesChange ? (
+          <SettingRow
+            label="Allow write tools"
+            description={writesText(view.allowWrites)}
+            disabled={view.savingWrites}
+            control={({ controlId, descriptionId }) => (
+              <Switch
+                id={controlId}
+                aria-describedby={descriptionId}
+                checked={view.allowWrites}
+                disabled={view.savingWrites}
+                onCheckedChange={(next) => view.onAllowWritesChange?.(next === true)}
+              />
+            )}
+          />
+        ) : (
+          <Muted>{writesText(view.allowWrites)}</Muted>
+        )}
       </>
     ) : (
       <Muted>{MEMBER_ACCESS_OFF}</Muted>

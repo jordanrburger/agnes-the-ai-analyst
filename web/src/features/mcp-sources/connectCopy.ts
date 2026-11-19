@@ -79,7 +79,10 @@ export type NoticeKind = 'success' | 'warning' | 'error'
 export function unfinishedNotice(phase: ConnectPhase): { text: string; kind: NoticeKind } | null {
   if (phase.kind === 'enable') {
     return {
-      text: `${phase.entry.name} was added but isn't enabled for anyone yet. Open it from the list to enable it.`,
+      text:
+        phase.entry.auth_type === 'oauth'
+          ? `${phase.entry.name} was added for admins only. Open it from the list to enable it for others.`
+          : `${phase.entry.name} was added but isn't enabled for anyone yet. Open it from the list to enable it.`,
       kind: 'warning',
     }
   }
