@@ -96,9 +96,15 @@ def _replaced_in_chat(
 ) -> bool:
     archived_at = (rows.get(note_id) or {}).get("archived_at")
     return archived_at is not None and any(
-        replaces == note_id and (rows.get(other) or {}).get("activated_at") == archived_at
-        for other, (_told, replaces) in written.items()
+        replaces == note_id and _retired_by(rows.get(other), told, archived_at)
+        for other, (told, replaces) in written.items()
     )
+
+
+def _retired_by(successor: dict[str, Any] | None, told: State, archived_at: Any) -> bool:
+    if successor is None:
+        return told[0] == ACTIVE
+    return successor.get("activated_at") == archived_at
 
 
 def unsaid(current: dict[str, State], told: dict[str, State]) -> list[tuple[str, State, State]]:
