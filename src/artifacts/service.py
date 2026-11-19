@@ -3371,6 +3371,7 @@ class ArtifactsService:
         mentions: list[str] | None = None,
         origin: str = "comment",
         page_id: str | None = None,
+        with_thread: Callable[[Connection, str], None] | None = None,
     ) -> dict:
         """Open a comment thread — a passage comment or a document comment.
 
@@ -3443,6 +3444,7 @@ class ArtifactsService:
             if guest is not None
             else self._follow_participants_hook(artifact_id, actor, str(user_id), mention_ids, "comment"),
             link_assets=comment_images.link_hook(artifact_id, user_id, body, comment_images.THREAD),
+            with_thread=with_thread,
             **self._guest_author(actor),
         )
         self._events_committed()

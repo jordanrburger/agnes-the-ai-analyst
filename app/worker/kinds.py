@@ -1811,6 +1811,17 @@ def _run_artifacts_reserved_expire(payload: dict) -> dict:
         )
         result["reader_drafts_error"] = True
     try:
+        from src.artifacts.response_receipts import prune as prune_response_receipts
+        from src.repositories import use_pg
+
+        if use_pg():
+            result.update(prune_response_receipts())
+    except Exception:
+        logger.warning(
+            "artifacts-reserved-expire: form answer receipt cleanup failed; retrying on the next run", exc_info=True
+        )
+        result["response_receipts_error"] = True
+    try:
         from src.artifacts.service import service
         from src.artifacts.transfer_import import sweep_imports
 
