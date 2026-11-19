@@ -76,7 +76,8 @@ def _render_next(*, before_store=None) -> str:
 
     row = artifact_previews_repo().claim(lease_s=120, max_attempts=previews.MAX_ATTEMPTS)
     assert row is not None
-    authority = previews.capture_authority(artifacts_repo().get(row["artifact_id"]))
+    authority, skip = previews.capture_authority(artifacts_repo().get(row["artifact_id"]), int(row["version_number"]))
+    assert skip is None
     if before_store is not None:
         before_store(row["artifact_id"])
     return previews._store(row, _page_png(), 1.0, 1, authority)
@@ -201,21 +202,75 @@ def test_a_picture_belongs_to_the_data_authority_it_was_taken_under(state_backen
     assert _cover_source(seeded_app_both, row["id"]) == "generated"
 
 
-@pytest.mark.parametrize("withheld", [True, False, RuntimeError("catalog down")])
-def test_shared_data_withheld_now_or_unknown_shows_no_picture(monkeypatch, withheld):
+@pytest.mark.parametrize(
+    ("tables", "rules", "shown"),
+    [
+        (["t_sales"], {"t_sales": None}, True),
+        (["t_sales"], {"t_sales": "region = 'EU' AND valid_until > CURRENT_TIMESTAMP"}, False),
+        (["t_gone"], {"t_sales": None}, False),
+        (None, {"t_sales": None}, False),
+        (["t_sales"], RuntimeError("registry down"), False),
+    ],
+)
+def test_shared_pictures_show_only_while_no_pictured_table_has_a_time_bound_rule(monkeypatch, tables, rules, shown):
     from src.artifacts import previews
 
-    class _Live:
-        def shared_withheld_since(self, artifact, since):
-            if isinstance(withheld, Exception):
-                raise withheld
-            return withheld
+    class _Registry:
+        def list_all(self):
+            if isinstance(rules, Exception):
+                raise rules
+            return [{"id": key, "access_policy_sql": sql} for key, sql in rules.items()]
 
-    monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: _Live())
+    monkeypatch.setattr("src.repositories.table_registry_repo", lambda: _Registry())
     monkeypatch.setattr("src.artifacts.audience.live_audience_covers", lambda artifact: True)
     artifact = {"id": "a1", "data_mode": "shared", "status": "draft", "password_hash": None, "data_generation": 2}
-    captured = {**previews.authority_of(artifact), "data_since": None}
+    captured = {**previews.authority_of(artifact), "data_tables": tables}
 
-    shown = previews.rendered_visible(artifact, audience=previews.MEMBER, captured=captured)
+    assert previews.rendered_visible(artifact, audience=previews.MEMBER, captured=captured) is shown
 
-    assert shown is (withheld is False)
+
+def test_a_shared_artifact_reading_a_time_bound_table_is_never_photographed(monkeypatch):
+    from app.render import previews
+    from src.artifacts.queries import parse_manifest
+
+    artifact = {"id": "a1", "data_mode": "shared", "data_generation": 1}
+
+    class _Artifacts:
+        def get_version(self, artifact_id, number):
+            return {"number": 1, "queries_hash": "qh1"}
+
+    class _Service:
+        def _inherited_queries(self, version):
+            return parse_manifest(None)
+
+    class _Live:
+        def manifest_tables(self, manifest):
+            return ["t_sales"]
+
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _Artifacts())
+    monkeypatch.setattr("src.artifacts.service.service", lambda: _Service())
+    monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: _Live())
+    monkeypatch.setattr("src.artifacts.previews.time_bound_tables", lambda tables: True)
+    assert previews.capture_authority(artifact, 1)[1] == "skipped_time_bound_data"
+
+    monkeypatch.setattr("src.artifacts.previews.time_bound_tables", lambda tables: False)
+    authority, skip = previews.capture_authority(artifact, 1)
+    assert skip is None and authority["data_tables"] == ["t_sales"] and authority["queries_hash"] == "qh1"
+
+
+@pytest.mark.pg_only
+def test_the_previous_picture_waits_only_for_a_version_with_the_same_queries(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    from src.repositories import artifacts_repo
+
+    row = _create(seeded_app_both)
+    _render_next()
+    _publish(seeded_app_both, row["id"], 1)
+    assert _cover_source(seeded_app_both, row["id"]) == "rendered"
+
+    with artifacts_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifact_versions SET queries_hash = 'changed' WHERE artifact_id = :a AND number = 2"),
+            {"a": row["id"]},
+        )
+    assert _cover_source(seeded_app_both, row["id"]) == "generated"

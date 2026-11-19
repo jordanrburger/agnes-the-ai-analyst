@@ -2759,10 +2759,11 @@ read, in order:
    `public_snapshot_allowed` for `shared` data; anyone else gets the generated
    card. The data authority must still be the one the picture was taken under
    (data generation, mode, backing account, public snapshot), and for `shared`
-   data no result may be withheld now by a time-bound access rule that has
-   passed since the shown rows were computed; when that cannot be checked the
-   generated card is served. While the head version's row is queued or running the previous
-   version's screenshot is shown; after `failed` none is. `GET
+   data none of the tables the pictured version reads may have a time-dependent
+   access rule now (one batched read of the table rules per request; an error or
+   a table that is gone serves the generated card). While the head version's
+   row is queued or running the previous version's screenshot is shown, but only
+   when both versions have the same `queries_hash`; after `failed` none is. `GET
    /api/artifacts/{id}/cover` serves it with `private, no-cache`.
 4. **generated** - a card Agnes draws from the title, the head summary, the
    owner's name and the instance name (bundled Inter, OFL, `src/artifacts/fonts/`).

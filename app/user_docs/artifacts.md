@@ -856,12 +856,13 @@ what the link shows. The cover comes from one of four places, in this order:
 3. **rendered** — a screenshot {{ brand }} takes in the background, usually
    within a minute of publishing, of a version that has neither of the above.
    It is never taken when readers see their own data (`viewer`), when the
-   artifact reads live data from tools or has a password; setting a password
+   artifact reads live data from tools, shared data from a table whose access
+   rule depends on the time, or has a password; setting a password
    or switching to `viewer` later deletes these screenshots. Someone who may
    not see the artifact's shared data sees the generated card instead, and a
    public link shows the screenshot of shared data only when you allowed a
    public data snapshot. Until a new version's screenshot is ready the card
-   keeps the previous one.
+   keeps the previous one, unless the new version changed its queries.
 4. **generated** — a card {{ brand }} draws from the title, summary, owner and
    instance name, so a link never shows a blank box.
 

@@ -4,6 +4,7 @@ from collections.abc import Sequence
 
 import sqlalchemy as sa
 from alembic import op
+from sqlalchemy.dialects import postgresql
 
 revision: str = "0606_artifact_previews"
 down_revision: str | Sequence[str] | None = "0605_artifact_link_words"
@@ -29,7 +30,8 @@ def upgrade() -> None:
         sa.Column("data_mode", sa.Text(), nullable=True),
         sa.Column("data_identity_user_id", sa.Text(), nullable=True),
         sa.Column("public_snapshot_allowed", sa.Boolean(), nullable=True),
-        sa.Column("data_since", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("data_tables", postgresql.JSONB(astext_type=sa.Text()), nullable=True),
+        sa.Column("queries_hash", sa.Text(), nullable=True),
         sa.Column("queued_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
         sa.Column("started_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("finished_at", sa.DateTime(timezone=True), nullable=True),

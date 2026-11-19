@@ -1896,9 +1896,12 @@ transaction locks the artifact row and the lease, re-checks every condition and
 records it; on any change the file is deleted and the row closes
 `discarded_changed`. The row, the grant and the stored picture are bound to the
 data authority read before the render (`data_generation`, `data_mode`,
-`data_identity_user_id`, `public_snapshot_allowed`, and for `shared` data the
-oldest `refreshed_at` of the rows the page could show); completion discards the
-picture when any of them moved. A completed picture retires the artifact's older rendered
+`data_identity_user_id`, `public_snapshot_allowed`), and the row stores the
+version's `queries_hash` and the tables its manifest reads; completion discards
+the picture when any of them moved. A `shared` artifact whose manifest reads a
+table with a time-dependent access rule (one that compares with
+`current_timestamp`), or a table that cannot be resolved, is never photographed
+(`skipped_time_bound_data`), checked again in the completion transaction. A completed picture retires the artifact's older rendered
 pictures. When apps-runner is unreachable, rows go back to the queue without
 spending a try and the worker waits a minute.
 

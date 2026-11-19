@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import secrets
 from typing import Any
 
@@ -24,11 +25,15 @@ LEFT JOIN LATERAL (
   SELECT pr.cover_key AS preview_cover_key, pr.cover_sha256 AS preview_cover_sha256,
          pr.data_generation AS preview_data_generation, pr.data_mode AS preview_data_mode,
          pr.data_identity_user_id AS preview_data_identity_user_id,
-         pr.public_snapshot_allowed AS preview_public_snapshot_allowed, pr.data_since AS preview_data_since
+         pr.public_snapshot_allowed AS preview_public_snapshot_allowed, pr.data_tables AS preview_data_tables
     FROM artifact_previews pr
    WHERE pr.artifact_id = {alias}.id AND pr.status = 'done' AND pr.cover_key IS NOT NULL
      AND (pr.version_number = {alias}.head_version
-          OR (pr.version_number < {alias}.head_version AND EXISTS (
+          OR (pr.version_number < {alias}.head_version
+              AND pr.queries_hash IS NOT DISTINCT FROM (
+                SELECT qv.queries_hash FROM artifact_versions qv
+                 WHERE qv.artifact_id = {alias}.id AND qv.number = {alias}.head_version)
+              AND EXISTS (
                 SELECT 1 FROM artifact_previews pq
                  WHERE pq.artifact_id = {alias}.id AND pq.version_number = {alias}.head_version
                    AND pq.status IN ('queued', 'running'))))
@@ -73,7 +78,7 @@ class ArtifactPreviewsPgRepository:
                 "ON CONFLICT (artifact_id, version_number) DO UPDATE SET status = 'queued', reason = EXCLUDED.reason, "
                 "outcome = NULL, attempts = 0, lease_token = NULL, lease_until = NULL, run_after = NULL, "
                 "cover_key = NULL, cover_sha256 = NULL, data_generation = NULL, data_mode = NULL, "
-                "data_identity_user_id = NULL, public_snapshot_allowed = NULL, data_since = NULL, "
+                "data_identity_user_id = NULL, public_snapshot_allowed = NULL, data_tables = NULL, queries_hash = NULL, "
                 "queued_at = now(), started_at = NULL, finished_at = NULL "
                 f"WHERE {REQUEUEABLE_SQL} "
                 "RETURNING 1"
@@ -204,7 +209,7 @@ class ArtifactPreviewsPgRepository:
             sa.text(
                 "UPDATE artifact_previews SET status = 'done', outcome = 'rendered', cover_key = :k, "
                 "cover_sha256 = :h, data_generation = :dg, data_mode = :dm, data_identity_user_id = :di, "
-                "public_snapshot_allowed = :dp, data_since = :ds, "
+                "public_snapshot_allowed = :dp, data_tables = CAST(:dt AS jsonb), queries_hash = :qh, "
                 "lease_token = NULL, lease_until = NULL, finished_at = now() "
                 "WHERE artifact_id = :a AND version_number = :n AND status = 'running' AND lease_token = :t"
             ),
@@ -218,7 +223,8 @@ class ArtifactPreviewsPgRepository:
                 "dm": str(authority["data_mode"]),
                 "di": authority.get("data_identity_user_id"),
                 "dp": bool(authority["public_snapshot_allowed"]),
-                "ds": authority.get("data_since"),
+                "dt": json.dumps(list(authority.get("data_tables") or [])),
+                "qh": authority.get("queries_hash"),
             },
         )
         return [

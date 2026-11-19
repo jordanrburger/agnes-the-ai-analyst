@@ -109,19 +109,23 @@ def authority_matches(captured: Mapping[str, Any] | None, artifact: Mapping[str,
     )
 
 
-def shared_data_since(artifact: Mapping[str, Any]) -> Any:
-    from src.artifacts.live_data import live_data_service
-
-    return live_data_service().shared_data_since(dict(artifact))
-
-
-def shared_withheld(artifact: Mapping[str, Any], since: Any) -> bool:
+def time_bound_tables(tables: Any) -> bool:
+    if not isinstance(tables, list):
+        return True
+    if not tables:
+        return False
     try:
-        from src.artifacts.live_data import live_data_service
+        from src.access_policy_time import time_dependent
+        from src.repositories import table_registry_repo
+        from src.request_memo import memoized
 
-        return bool(live_data_service().shared_withheld_since(dict(artifact), since))
+        rules = memoized(
+            ("artifact_preview_table_rules",),
+            lambda: {str(r.get("id") or ""): r.get("access_policy_sql") for r in table_registry_repo().list_all()},
+        )
+        return any(str(t) not in rules or time_dependent(rules[str(t)]) for t in tables)
     except Exception:
-        log.warning("artifact previews: could not check withheld data of %s", artifact.get("id"), exc_info=True)
+        log.warning("artifact previews: could not read table access rules", exc_info=True)
         return True
 
 
@@ -151,7 +155,7 @@ def rendered_visible(
 
             if not public_snapshot_allowed(dict(artifact)):
                 return False
-    return not shared_withheld(artifact, (captured or {}).get("data_since"))
+    return not time_bound_tables((captured or {}).get("data_tables"))
 
 
 _PREVIEW_FIELDS = (
@@ -161,7 +165,7 @@ _PREVIEW_FIELDS = (
     "preview_data_mode",
     "preview_data_identity_user_id",
     "preview_public_snapshot_allowed",
-    "preview_data_since",
+    "preview_data_tables",
 )
 
 

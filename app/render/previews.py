@@ -138,12 +138,26 @@ def _reader_origin() -> tuple[str, str]:
     return host, artifacts_origin(host)
 
 
-def capture_authority(artifact: dict) -> dict[str, Any]:
-    from src.artifacts.previews import authority_of, shared_data_since
+def capture_authority(artifact: dict, number: int) -> tuple[dict[str, Any], str | None]:
+    from src.artifacts.live_data import live_data_service
+    from src.artifacts.previews import authority_of, time_bound_tables
+    from src.artifacts.service import service
+    from src.repositories import artifacts_repo
 
     authority = authority_of(artifact)
-    authority["data_since"] = shared_data_since(artifact) if authority["data_mode"] == "shared" else None
-    return authority
+    version = artifacts_repo().get_version(str(artifact["id"]), number) or {}
+    authority["queries_hash"] = version.get("queries_hash")
+    authority["data_tables"] = []
+    if authority["data_mode"] != "shared":
+        return authority, None
+    manifest = service()._inherited_queries(version)
+    if manifest is None:
+        return authority, None
+    tables = live_data_service().manifest_tables(manifest)
+    if tables is None or time_bound_tables(tables):
+        return authority, "skipped_time_bound_data"
+    authority["data_tables"] = tables
+    return authority, None
 
 
 def _spec(artifact: dict, number: int, lease_token: str, authority: dict[str, Any]) -> dict[str, Any]:
@@ -281,11 +295,15 @@ def process(row: dict[str, Any]) -> str:
         _log(row, outcome=skip)
         return skip
     try:
-        authority = capture_authority(artifact)  # type: ignore[arg-type]
+        authority, skip = capture_authority(artifact, number)  # type: ignore[arg-type]
     except Exception:  # noqa: BLE001
         logger.warning("artifact previews: could not read the data of %s", artifact_id, exc_info=True)
         _retry(row, "data_unreadable", None, None)
         return "retry"
+    if skip is not None:
+        repo.close(artifact_id, number, lease, status="skipped", outcome=skip)
+        _log(row, outcome=skip)
+        return skip
     started = time.monotonic()
     try:
         spec = _spec(artifact, number, lease, authority)  # type: ignore[arg-type]
@@ -356,6 +374,8 @@ def _store(row: dict[str, Any], png: bytes, render_s: float, generation: Any, au
             or (artifact.get("data_mode") or "none") not in ("none", "shared")
             or password_active(artifact)
             or not previews.authority_matches(authority, artifact)
+            or version.get("queries_hash") != authority.get("queries_hash")
+            or (authority["data_mode"] == "shared" and previews.time_bound_tables(authority.get("data_tables")))
         ):
             outcome = "discarded_changed"
         else:
