@@ -214932,7 +214932,8 @@
                     "created",
                     "opens",
                     "title",
-                    "relevance"
+                    "relevance",
+                    "spaces_first"
                   ],
                   "type": "string"
                 },
