@@ -175,6 +175,10 @@ _Avoid_: Facts pass, run, job
 One part of a long table in a Document, read by its own Claim Extraction call: a run of the table's rows, preceded by the Document's opening text and the table's header row. The Claims of every Table Part belong to the one Document.
 _Avoid_: Chunk, slice, page, batch
 
+**Table Re-ask**:
+One more Claim Extraction call for a Table Part whose reply tied fewer than half of the rows that can state a fact, rows whose table header names a relationship's two entity types or an entity type and one of its attributes. A table short enough to read whole counts as one Table Part. Capped per Document and per Claim Extraction Pass.
+_Avoid_: Retry, second pass, gap fill
+
 **Coverage Manifest**:
 What one Claim Extraction of a Document left unkept: the table rows no kept Claim ties, and the amounts, ids and person names no kept Claim holds, recorded as character offsets and counts, never as text.
 _Avoid_: Coverage report, gap list, miss list
@@ -635,7 +639,7 @@ A call an Artifact's live data makes to a read-only tool of a connected MCP sour
 _Avoid_: Connector query, tool query, MCP query, sync
 
 **Certified query input**:
-A call to a read-only tool of a connected MCP source that a certified query declares next to its SQL, written like an Artifact fetch, whose rows become a named table the query's SQL reads by that name. Its arguments may take the query's parameters. It is part of what is certified, so changing it makes the certification stale. It runs as the person whose identity the query runs under, with that person's own sign-in. "Input" is the short form inside certified queries.
+A call to a read-only tool of a connected MCP source that a certified query declares next to its SQL, written like an Artifact fetch, whose rows become a named table the query's SQL reads by that name. Its arguments may take the query's parameters. It is part of what is certified, so changing it makes the certification stale. It runs as the person whose identity the query runs under, with that person's own sign-in, when the query is certified and in its daily check, and its rows are readable only by that run. A run uses an input only when its whole answer arrived; otherwise the run fails with an error that names the input. "Input" is the short form inside certified queries.
 _Avoid_: Fetch (inside certified queries), connector query, tool query, MCP query, data source
 
 **Fetch completeness**:
@@ -933,7 +937,7 @@ The one line a waiting Improvement Proposal shows on the Review list: the next s
 _Avoid_: Next step column, Check column (as two columns for one status)
 
 **Memory Curator**:
-Someone who reviews, approves and rejects improvement proposals and retires items for a memory domain without being an admin, through a `memory_domain_curation` grant on that domain. A curator approves only proposals whose every domain they curate; on a proposal that also names a domain they do not curate, they may **co-sign** it for their own domain ("Looks right for Sales", shown as "Sales: approved by Tomás"), a note for the admin who decides it. Curating a domain is not holding its decision rights.
+Someone who reviews, approves and rejects improvement proposals and retires items for a memory domain without being an admin, through a `memory_domain_curation` grant on that domain. A curator approves only proposals whose every domain they curate; on a proposal that also names a domain they do not curate, they may **co-sign** it for their own domain ("Looks right for Sales", shown as "Sales: approved by Tomás"), a note for the admin who decides it. While business-owner routing is on, a curator may pass a question or a proposal they may decide to the domain's Decision Owners, with a reason, instead of deciding it. Curating a domain is not holding its decision rights.
 _Avoid_: Moderator, knowledge admin
 
 **Memory Domain**:
@@ -969,7 +973,7 @@ A request, gathered from Can't-Answer Reports, for data that is not in Agnes at 
 _Avoid_: Source Gap (the data is there), data ticket
 
 **Open Knowledge Question**:
-Something people needed the organisation to have decided or written down, and it had not, gathered from every conversation that ran into it, whatever its wording. Its wordings are the different ways people asked it: they are grouped when their conversations share a Conversation Topic and their words overlap, or when an admin merges them, and an admin can split a wording out. An admin answers the question, and the answer goes to review as an improvement proposal like any taught fact, dismisses it, or requests a decision; whichever happens closes every wording. Where deciding in place is on, an admin can also decide it in one step: an answer drafted with Agnes and edited is approved as a Company Decision in their name, as an answer that goes to review, or as a proposed note on an existing metric. The people who asked it are then told it was answered, in their own wording, once the result reaches them: at once for a Company Decision or a metric note, and when the proposal is applied for an answer that went to review. An answered or dismissed question comes back when a conversation the decision did not consider asks it again, so answered is a state, not an end.
+Something people needed the organisation to have decided or written down, and it had not, gathered from every conversation that ran into it, whatever its wording. Its wordings are the different ways people asked it: they are grouped when their conversations share a Conversation Topic and their words overlap, or when an admin merges them, and an admin can split a wording out. An admin answers the question, and the answer goes to review as an improvement proposal like any taught fact, dismisses it, or requests a decision; whichever happens closes every wording. Where deciding in place is on, an admin can also decide it in one step: an answer drafted with Agnes and edited is approved as a Company Decision in their name, as an answer that goes to review, or as a proposed note on an existing metric. The people who asked it are then told it was answered, in their own wording, once the result reaches them: at once for a Company Decision or a metric note, and when the proposal is applied for an answer that went to review. While business-owner routing is on, a Memory Curator of its domain who was asked it may also request a decision from the domain's Decision Owners, with a reason. An answered or dismissed question comes back when a conversation the decision did not consider asks it again, so answered is a state, not an end.
 _Avoid_: Knowledge gap (reads as a gap in a written-down source), open question (alone), missing knowledge, variant (for a wording)
 
 **Improvement Summary**:
@@ -1081,7 +1085,7 @@ A question the organization has not decided, routed to the Decision Owners who m
 _Avoid_: Escalation, ticket, approval request, open question (alone; an Open Knowledge Question is where many of them start)
 
 **Decision Owner**:
-A person granted Decision Rights on a Memory Domain, through a group that holds them, who may record, supersede and retire Company Decisions and answer Decision Requests for it. Admins may do the same in every domain but are not Decision Owners unless they hold Decision Rights, so an admin's own statement never settles a Disputed Memory Item by itself. Curating a domain's knowledge does not make someone its Decision Owner.
+A person granted Decision Rights on a Memory Domain, through a group that holds them, who may record, supersede and retire Company Decisions and answer Decision Requests for it, and, while business-owner routing is on, approve or reject an Improvement Proposal a Memory Curator passed to them when they hold Decision Rights on every one of its domains. Admins may do the same in every domain but are not Decision Owners unless they hold Decision Rights, so an admin's own statement never settles a Disputed Memory Item by itself. Curating a domain's knowledge does not make someone its Decision Owner.
 _Avoid_: Approver, steward, decider, Memory Curator (curates knowledge, does not decide)
 
 **Decision Rights**:
@@ -1520,6 +1524,10 @@ _Avoid_: Google Chat bot, Google Chat integration, Google Chat webhook (the issu
 **Google Chat binding**:
 The pairing of one Agnes account with one Google Workspace user and the direct message the Google Chat app has with them, made by matching the Agnes email to the Workspace user. If the same email later belongs to a different Workspace user, Agnes stops sending until an admin forgets the binding.
 _Avoid_: Google Chat link, Google Chat account link (a person never links it themselves), mapping
+
+**Owner digest**:
+The one Notification a Memory Curator, a Decision Owner or a person asked an open question gets once per period (weekly by default) while something waits on them: each open question asked of them, each Improvement Proposal they may decide and each open Decision Request for their domains, with how many people asked, since when and a link, the ones a curator passed to the Decision Owners first. It is a summary; each item keeps its own notification. Not the Personal agent's Digest.
+_Avoid_: Weekly report, reminder, owner alert
 
 **Metric owner notification**:
 The one Notification a Metric Owner has per metric they own while something about it waits on them: proposed corrections to decide and reports of a wrong answer to resolve. It says how many, counts that many on the bell, comes back as unread only when the number grows, and becomes a Handled notification once nothing is left or the person no longer owns the metric.

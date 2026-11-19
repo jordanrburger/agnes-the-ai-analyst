@@ -32523,7 +32523,7 @@
                 "type": "null"
               }
             ],
-            "description": "Estimate of the next scheduled check sweep; null when no artifact uses the query, because an unused query is not checked automatically.",
+            "description": "Estimate of the next scheduled check sweep; null when no artifact uses the query and it has no inputs, because such a query is not checked automatically.",
             "title": "Next Sweep At"
           },
           "reason": {
@@ -55901,6 +55901,30 @@
               }
             ],
             "title": "Origin Ref"
+          },
+          "passed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passed At"
+          },
+          "passed_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The curator who asked the domain's Decision Owners to decide this, with their reason in `context`; such requests list first for the Decision Owners while business-owner routing is on.",
+            "title": "Passed By"
           },
           "pending_decision_id": {
             "anyOf": [
@@ -92862,6 +92886,54 @@
         "title": "MemoryOverviewResponse",
         "type": "object"
       },
+      "MemoryPassedToOwnersIn": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "description": "Why the Decision Owners should decide it.",
+            "maxLength": 280,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "MemoryPassedToOwnersIn",
+        "type": "object"
+      },
+      "MemoryPassedToOwnersOut": {
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "by": {
+            "description": "The curator who passed it on.",
+            "title": "By",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why the Decision Owners should decide it.",
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "by",
+          "reason"
+        ],
+        "title": "MemoryPassedToOwnersOut",
+        "type": "object"
+      },
       "MemoryPromotion": {
         "properties": {
           "mark": {
@@ -93578,6 +93650,17 @@
             "description": "The statement as first proposed, kept once a reviewer has changed it (by editing it or by approving with a different one). Returned only by the detail answers an admin reads: never in a list, to a curator or metric owner, or in the approved item. Deleted when the editor discards it.",
             "title": "Original Statement"
           },
+          "passed_to_owners": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryPassedToOwnersOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set once a curator asked the Decision Owners of the proposal's domains to decide it, with their reason. A Decision Owner of every one of its domains may then approve or reject it, and it is never approved automatically. Only while business-owner routing (`memory_business_owner_routing`) is on."
+          },
           "policy_decision": {
             "anyOf": [
               {
@@ -94067,6 +94150,17 @@
             ],
             "description": "The statement as first proposed, kept once a reviewer has changed it (by editing it or by approving with a different one). Returned only by the detail answers an admin reads: never in a list, to a curator or metric owner, or in the approved item. Deleted when the editor discards it.",
             "title": "Original Statement"
+          },
+          "passed_to_owners": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryPassedToOwnersOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set once a curator asked the Decision Owners of the proposal's domains to decide it, with their reason. A Decision Owner of every one of its domains may then approve or reject it, and it is never approved automatically. Only while business-owner routing (`memory_business_owner_routing`) is on."
           },
           "policy_decision": {
             "anyOf": [
@@ -94558,6 +94652,17 @@
       },
       "MemoryReviewPageData": {
         "properties": {
+          "business_owner_routing": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Business Owner Routing"
+          },
           "curated_domain_ids": {
             "anyOf": [
               {
@@ -94597,6 +94702,17 @@
               }
             ],
             "title": "Data Requests"
+          },
+          "decision_owner": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Owner"
           },
           "metric_notes": {
             "anyOf": [
@@ -105909,6 +106025,112 @@
         "title": "OwnerBody",
         "type": "object"
       },
+      "OwnerDigestItemOut": {
+        "properties": {
+          "item_id": {
+            "title": "Item Id",
+            "type": "string"
+          },
+          "kind": {
+            "description": "An open knowledge question you were asked, a memory proposal you may decide, or a Decision Request for a domain you hold decision rights on.",
+            "enum": [
+              "question",
+              "proposal",
+              "decision_request"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "passed_on": {
+            "description": "A curator asked the Decision Owners to decide it.",
+            "title": "Passed On",
+            "type": "boolean"
+          },
+          "people": {
+            "description": "How many people asked or support it.",
+            "title": "People",
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The curator's reason, when passed on.",
+            "title": "Reason"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When it was first asked or proposed.",
+            "title": "Since"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "description": "Where to open it.",
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "item_id",
+          "title",
+          "people",
+          "url",
+          "passed_on"
+        ],
+        "title": "OwnerDigestItemOut",
+        "type": "object"
+      },
+      "OwnerDigestOut": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/OwnerDigestItemOut"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "default": false,
+            "description": "Always false: the whole list is returned.",
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Always null: the whole list is returned.",
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "OwnerDigestOut",
+        "type": "object"
+      },
       "OwnerOption": {
         "properties": {
           "display_name": {
@@ -114306,6 +114528,12 @@
             ],
             "title": "Asked At"
           },
+          "can_ask_decision_owners": {
+            "default": false,
+            "description": "Whether you may ask the Decision Owners of the question's domain to decide it (`POST /api/memory/question-asks/{ask_id}/decision-owners`): you curate its domain, the ask waits for you, and business-owner routing and company decisions are on.",
+            "title": "Can Ask Decision Owners",
+            "type": "boolean"
+          },
           "distinct_users": {
             "anyOf": [
               {
@@ -114333,7 +114561,8 @@
                   "answered",
                   "not_me",
                   "dismissed",
-                  "expired"
+                  "expired",
+                  "escalated"
                 ],
                 "type": "string"
               },
@@ -114341,7 +114570,7 @@
                 "type": "null"
               }
             ],
-            "description": "Empty while the ask waits for you.",
+            "description": "Empty while the ask waits for you. `escalated` when you asked the domain's Decision Owners to decide it.",
             "title": "Outcome"
           },
           "outcome_at": {
@@ -114368,7 +114597,7 @@
                 "type": "null"
               }
             ],
-            "description": "Why you were asked: `metric_owner`, `teacher` (you taught or corrected the assistant on the same Conversation Topic), `curator` or `admin`.",
+            "description": "Why you were asked: `metric_owner`, `teacher` (you taught or corrected the assistant on the same Conversation Topic), `curator`, `decision_owner` (you hold the decision rights of its domain) or `admin`.",
             "title": "Reason"
           },
           "subject": {
@@ -114385,6 +114614,134 @@
           "outcome_at"
         ],
         "title": "QuestionAskOut",
+        "type": "object"
+      },
+      "QuestionAskPassOnIn": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "description": "Why the Decision Owners should decide it.",
+            "maxLength": 280,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "QuestionAskPassOnIn",
+        "type": "object"
+      },
+      "QuestionAskPassedOut": {
+        "properties": {
+          "ask_id": {
+            "title": "Ask Id",
+            "type": "string"
+          },
+          "asked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asked At"
+          },
+          "can_ask_decision_owners": {
+            "default": false,
+            "description": "Whether you may ask the Decision Owners of the question's domain to decide it (`POST /api/memory/question-asks/{ask_id}/decision-owners`): you curate its domain, the ask waits for you, and business-owner routing and company decisions are on.",
+            "title": "Can Ask Decision Owners",
+            "type": "boolean"
+          },
+          "decision_request_id": {
+            "description": "The Decision Request the domain's Decision Owners decide.",
+            "title": "Decision Request Id",
+            "type": "string"
+          },
+          "distinct_users": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How many people asked the question; empty once settled.",
+            "title": "Distinct Users"
+          },
+          "lookalikes": {
+            "description": "Other open questions worded alike. Name the ones that are the same question in `merge_question_ids` when you answer and they are merged first, so one answer closes them all.",
+            "items": {
+              "$ref": "#/components/schemas/QuestionAskLookalikeOut"
+            },
+            "title": "Lookalikes",
+            "type": "array"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "enum": [
+                  "answered",
+                  "not_me",
+                  "dismissed",
+                  "expired",
+                  "escalated"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Empty while the ask waits for you. `escalated` when you asked the domain's Decision Owners to decide it.",
+            "title": "Outcome"
+          },
+          "outcome_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome At"
+          },
+          "question_id": {
+            "title": "Question Id",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why you were asked: `metric_owner`, `teacher` (you taught or corrected the assistant on the same Conversation Topic), `curator`, `decision_owner` (you hold the decision rights of its domain) or `admin`.",
+            "title": "Reason"
+          },
+          "subject": {
+            "description": "The question as people asked it.",
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ask_id",
+          "question_id",
+          "subject",
+          "asked_at",
+          "outcome_at",
+          "decision_request_id"
+        ],
+        "title": "QuestionAskPassedOut",
         "type": "object"
       },
       "QuestionAsksHealthOut": {
@@ -114405,6 +114762,12 @@
             "default": 0,
             "description": "Inbox asks dismissed in the last 7 days.",
             "title": "Dismissed",
+            "type": "integer"
+          },
+          "escalated": {
+            "default": 0,
+            "description": "Inbox asks a curator passed to the domain's Decision Owners as a Decision Request in the last 7 days, while `memory_business_owner_routing` is on.",
+            "title": "Escalated",
             "type": "integer"
           },
           "expired": {
@@ -229778,7 +230141,7 @@
     },
     "/api/certified-queries/{query_id}/certification": {
       "put": {
-        "description": "Certify a query against a reference result (owner or admin).\n\nThe query is run as its assigned owner with `reference_params` and compared with\n`expected_result` under `tolerance`. A mismatch answers 422 `reference_mismatch` with a\nbounded diff, a run that fails answers 422 `reference_execution_failed`, and 409\n`definition_changed` means the definition or the owner moved since the review.",
+        "description": "Certify a query against a reference result (owner or admin).\n\nThe query is run as its assigned owner with `reference_params` and compared with\n`expected_result` under `tolerance`. A mismatch answers 422 `reference_mismatch` with a\nbounded diff, a run that fails answers 422 `reference_execution_failed`, and 409\n`definition_changed` means the definition or the owner moved since the review.\nA query with inputs first calls each input's tool as the owner, with the owner's own\nsign-in; an input that fails or returns only part of its rows answers 422 with an\n`input_*` code, the `input` name, `fetch_kind` and `fetch_reason`.",
         "operationId": "certify_certified_query_api_certified_queries__query_id__certification_put",
         "parameters": [
           {
@@ -259436,7 +259799,7 @@
     },
     "/api/memory/curated-questions": {
       "get": {
-        "description": "The open knowledge questions in the domains you curate, for reading: an admin who may read conversation\ntranscripts sees every question that has a domain, any other caller only the domains their curation grants name\n(curators already read their domains' conversation evidence). Same rows as `GET /api/memory/open-questions` without the conversations they came from (`samples` is\nempty) and without merge suggestions; answering, dismissing and every other change stay admin-only. A question\nwith no domain set by an admin is not listed (a suggested domain does not count unless question asks are on and\nit clears the confidence bar, `domain_confident`), and while curator routing is\non an entry that is not a question is left out. Needs a curation grant (`403 not_a_curator`).",
+        "description": "The open knowledge questions in the domains you curate, for reading: an admin who may read conversation\ntranscripts sees every question that has a domain, any other caller only the domains their curation grants name\n(curators already read their domains' conversation evidence). Same rows as `GET /api/memory/open-questions` without the conversations they came from (`samples` is\nempty) and without merge suggestions; answering, dismissing and every other change stay admin-only. A question\nwith no domain set by an admin is not listed (a suggested domain does not count unless question asks are on and\nit clears the confidence bar, `domain_confident`), and while curator routing is\non an entry that is not a question is left out. While business-owner routing is on\n(`memory_business_owner_routing`), a Decision Owner also sees the questions of the domains they hold decision\nrights on, limited to the questions that reach them. Needs a curation grant or, with business-owner routing on,\ndecision rights (`403 not_a_curator`).",
         "operationId": "list_curated_open_questions_api_memory_curated_questions_get",
         "parameters": [
           {
@@ -261070,6 +261433,62 @@
         ]
       }
     },
+    "/api/memory/owner-digest": {
+      "get": {
+        "description": "What waits on you as an owner of a memory domain, passed-on items first, then the most asked and the oldest:\nthe open questions you were asked, the memory proposals you may decide and the open Decision Requests for the\ndomains you hold decision rights on. The same list as your Owner digest notification, read now. Only your own\nitems; `404 not_found` while business-owner routing (`memory_business_owner_routing`) is off.",
+        "operationId": "get_my_owner_digest_api_memory_owner_digest_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnerDigestOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get My Owner Digest",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
     "/api/memory/pipeline": {
       "get": {
         "description": "Corporate memory's loop health for the last `days` days: runs per stage, cost per purpose, signal volume, knowledge-signal references found against signals stored, Open Knowledge Questions, drops by reason, pending, abandoned and pre-tracking references, which add up to the references found, open proposals whose signal evidence no stored signal backs, how reviewers judged each signal kind with the decisions made without a reviewer counted apart, and whether embeddings or the lexical fallback are in use. Admin only.",
@@ -261564,6 +261983,81 @@
           }
         },
         "summary": "Cosign Memory Proposal",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/proposals/{proposal_id}/decision-owners": {
+      "post": {
+        "description": "Ask the Decision Owners of a memory proposal's domains to decide it, with a short reason. Only a curator who\nmay decide it (`403 not_a_curator`). A Decision Owner of every one of its domains may then approve or reject it\non the Review list, where those owners see it, and it is never approved automatically while it waits; its\nevidence quotes stay withheld from a Decision Owner who does not curate it. `409 already_passed` once passed\non, `409 proposal_decided` once decided. `404 not_found` while business-owner routing\n(`memory_business_owner_routing`) is off.",
+        "operationId": "pass_memory_proposal_to_owners_api_memory_proposals__proposal_id__decision_owners_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryPassedToOwnersIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryProposalOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Pass Memory Proposal To Owners",
         "tags": [
           "memory"
         ]
@@ -262130,6 +262624,81 @@
         ]
       }
     },
+    "/api/memory/question-asks/{ask_id}/decision-owners": {
+      "post": {
+        "description": "Ask the Decision Owners of the question's domain to decide a question you were asked as one of its curators,\nwith a short reason. It becomes a Decision Request routed to them (or joins the one already open for it), shown\nfirst in their list, and nobody else is asked it while that request is open. An open request with no domain moves\nto the question's domain and gets the reason added; one in another domain answers `409 request_routed_elsewhere`.\nOnly a curator of the question's domain (`403 not_a_curator`); `409 ask_settled` once the ask is settled. Needs question asks and business-owner\nrouting on (`memory_question_routing`, `memory_business_owner_routing`) and company decisions on,\n`404 not_found` otherwise.",
+        "operationId": "pass_my_question_ask_to_owners_api_memory_question_asks__ask_id__decision_owners_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ask_id",
+            "required": true,
+            "schema": {
+              "title": "Ask Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuestionAskPassOnIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuestionAskPassedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Pass My Question Ask To Owners",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
     "/api/memory/question-asks/{ask_id}/dismissal": {
       "post": {
         "description": "Dismiss the question as not a real question or not worth keeping. It closes for everyone, as an admin's\ndismissal does, and an admin can reopen it.",
@@ -262272,7 +262841,7 @@
     },
     "/api/memory/reach": {
       "get": {
-        "description": "Who an item with this scope and these domains would reach, as `shared_with` says it on proposals and items.\n\nAdmins, or a curator of every domain asked about (`403 not_a_curator` otherwise). Used by the Approve dialog before a decision.\n`reaches_almost_no_one` is true when the scope names a group that cannot read the\ndomains.",
+        "description": "Who an item with this scope and these domains would reach, as `shared_with` says it on proposals and items.\n\nAdmins, or a curator of every domain asked about, or, while business-owner routing is on, a Decision Owner of\nevery one (`403 not_a_curator` otherwise). Used by the Approve dialog before a decision.\n`reaches_almost_no_one` is true when the scope names a group that cannot read the\ndomains.",
         "operationId": "preview_memory_reach_api_memory_reach_get",
         "parameters": [
           {
@@ -308502,6 +309071,24 @@
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "user_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "User Id"
             }
           },
           {

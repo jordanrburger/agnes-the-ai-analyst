@@ -1386,12 +1386,30 @@ class TestMemoryQuestionAsksSmoke:
             c.post(f"{base}/ask_x/answer", json={"answer": "yes"}, headers=h),
             c.post(f"{base}/ask_x/not-me", headers=h),
             c.post(f"{base}/ask_x/dismissal", json={}, headers=h),
+            c.post(f"{base}/ask_x/decision-owners", json={"reason": "a partner call"}, headers=h),
         ]
         if seeded_app_both["backend"] == "duckdb":
-            assert [r.status_code for r in responses] == [501] * 5, [r.text for r in responses]
+            assert [r.status_code for r in responses] == [501] * 6, [r.text for r in responses]
             return
-        assert [r.status_code for r in responses] == [200, 404, 404, 404, 404], [r.text for r in responses]
+        assert [r.status_code for r in responses] == [200, 404, 404, 404, 404, 404], [r.text for r in responses]
         assert responses[0].json() == {"asks": []}
+
+
+class TestMemoryOwnerDigestSmoke:
+    def test_the_route_answers_on_both_backends(self, seeded_app_both, monkeypatch):
+        from src.corporate_memory import question_routing
+
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        assert c.get("/api/memory/owner-digest", headers=h).status_code == 404
+        monkeypatch.setattr(question_routing, "owners_on", lambda: True)
+        response = c.get("/api/memory/owner-digest", headers=h)
+        if seeded_app_both["backend"] == "duckdb":
+            assert response.status_code == 501, response.text
+            return
+        assert (response.status_code, response.json()) == (
+            200,
+            {"data": [], "has_more": False, "next_cursor": None},
+        ), response.text
 
 
 class TestMemorySourceGapsSmoke:

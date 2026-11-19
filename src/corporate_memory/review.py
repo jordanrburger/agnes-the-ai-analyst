@@ -38,6 +38,7 @@ from src.knowledge_directive_scan import scan_for_agent_directives
 from src.repositories import improvement_proposals_repo, memory_checks_repo, memory_items_repo, user_groups_repo
 from src.repositories.improvement_proposals_pg import (
     MERGED_FROM_KEY,
+    PASSED_TO_OWNERS_KEY,
     OPEN_STATUSES,
     STATUS_APPLIED,
     STATUS_EVALUATING,
@@ -629,6 +630,9 @@ def merge_proposals(
             extra[DEFINED_TERMS_KEY] = defined_terms
         if kept.get(SCOPE_HELD_KEY) or merged.get(SCOPE_HELD_KEY):
             extra[SCOPE_HELD_KEY] = True
+        handed_off = kept.get(PASSED_TO_OWNERS_KEY) or merged.get(PASSED_TO_OWNERS_KEY)
+        if handed_off:
+            extra[PASSED_TO_OWNERS_KEY] = handed_off
         _rewrite(conn, keep, statement=statement, title=title, extra=extra, keep_original=True)
         moved = proposals.move_evidence(other_id, keep_id, conn=conn)
         checks.move_authored_checks(other_id, keep_id, runner=CHECK_RUNNER_ACTOR, conn=conn)
