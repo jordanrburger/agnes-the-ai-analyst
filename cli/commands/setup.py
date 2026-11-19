@@ -71,24 +71,23 @@ def bootstrap(
                 "password": password,
             },
         )
-        if resp.status_code == 200:
-            data = resp.json()
-            # Save token automatically
-            from cli.config import save_token
-
-            save_token(data["access_token"], data["email"])
-            typer.echo(f"Admin user created: {data['email']}")
-            typer.echo("Token saved — you are now logged in as admin.")
-            typer.echo("\nNext: agnes setup test-connection")
-        elif resp.status_code == 403:
-            typer.echo(f"Bootstrap disabled: {error_detail(resp)}")
-            typer.echo("Users already exist. Use: agnes auth login")
-        else:
-            typer.echo(f"Failed: {resp.text}", err=True)
-            raise typer.Exit(1)
     except Exception as e:
         typer.echo(f"Connection error: {e}", err=True)
         typer.echo("Is the server running? Check: docker compose ps")
+        raise typer.Exit(1)
+    if resp.status_code == 200:
+        data = resp.json()
+        from cli.config import save_token
+
+        save_token(data["access_token"], data["email"])
+        typer.echo(f"Admin user created: {data['email']}")
+        typer.echo("Token saved — you are now logged in as admin.")
+        typer.echo("\nNext: agnes setup test-connection")
+    elif resp.status_code == 403:
+        typer.echo(f"Bootstrap disabled: {error_detail(resp)}")
+        typer.echo("Users already exist. Use: agnes auth login")
+    else:
+        typer.echo(f"Bootstrap refused: {error_detail(resp)}", err=True)
         raise typer.Exit(1)
 
 

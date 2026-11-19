@@ -1,9 +1,8 @@
 import { FormGroup, Checkbox, Label, PasswordInput } from '@keboola/design'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ConfirmAction, CopyValue, Note, ResultDialog, StateView } from '../../patterns'
+import { MIN_PASSWORD_LENGTH, passwordTooShort } from '../password/policy'
 import type { AdminGroup, AdminUser, LinkResult, ServiceAccount } from './types'
-
-export const MIN_PASSWORD_LENGTH = 8
 
 interface FormDialogProps {
   open: boolean
@@ -62,7 +61,7 @@ export function SetPasswordDialog({
   }, [user])
   const submit = () => {
     if (!user) return
-    if (Array.from(password.trim()).length < MIN_PASSWORD_LENGTH) {
+    if (passwordTooShort(password)) {
       onInvalid(
         `Password must be at least ${MIN_PASSWORD_LENGTH} characters, not counting spaces at the start or end`,
       )
