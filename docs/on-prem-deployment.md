@@ -664,6 +664,9 @@ external mail API is involved.
 agnes admin add-user someone@example.com --name "Someone" --invite
 ```
 
+With `auth.allowed_domain` set, an address outside it is refused here and an
+admin confirms that account on the People page of the web UI.
+
 The invite link is printed either way, so **SMTP is genuinely optional** — you
 can hand the link over by whatever channel you already trust. Setup tokens last
 7 days.

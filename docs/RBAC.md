@@ -1271,7 +1271,7 @@ The one editor rule has two deliberate exceptions, both *transposes* rather than
 ### CLI
 
 ```bash
-agnes admin add-user alice@example.com --name "Alice" --invite
+agnes admin add-user alice@example.com --name "Alice" --invite   # refused for an address outside auth.allowed_domain: confirm that account on People in the web UI
 agnes admin reset-password alice@example.com   # setup link for an existing account
 agnes admin set-name alice@example.com "Alice Novak"   # change the display name; `agnes auth set-name` renames yourself
 

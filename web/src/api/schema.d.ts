@@ -33970,6 +33970,7 @@ export interface components {
             verifier: string;
         };
         CreateUserRequest: {
+            confirm_outside_domain: boolean;
             email: string;
             name: string;
             send_invite: boolean;

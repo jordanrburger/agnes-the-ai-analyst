@@ -1020,7 +1020,11 @@ def test_invite_for_an_external_door_mints_no_setup_token(seeded_app, monkeypatc
     )
     assert configured.status_code == 200
 
-    resp = client.post("/api/users", headers=headers, json={"email": email, "name": "Invited", "send_invite": True})
+    resp = client.post(
+        "/api/users",
+        headers=headers,
+        json={"email": email, "name": "Invited", "send_invite": True, "confirm_outside_domain": True},
+    )
 
     assert resp.status_code == 201
     assert resp.json()["invite_url"].endswith("/login")
