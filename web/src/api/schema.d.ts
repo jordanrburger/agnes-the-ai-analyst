@@ -31397,6 +31397,7 @@ export interface components {
             artifacts: components["schemas"]["ArtifactsPageData"];
             media_upload: components["schemas"]["MediaUpload"];
             merge_follow_ups: boolean;
+            message_max_chars: number;
             pin_to_home: boolean;
             question_offers: boolean;
             quick_choices: boolean;

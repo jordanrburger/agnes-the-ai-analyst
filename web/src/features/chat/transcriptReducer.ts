@@ -1321,14 +1321,35 @@ const onFrame = (
     }
     case 'user_message_nack': {
       if (frame.reason === 'context_clear_refused') return state
-      const nacked = setDelivery(state.items, frame.client_msg_id, 'failed')
+      const contentRefused = /^message_(too_long|empty)$/.test(frame.reason)
+      const nacked = contentRefused
+        ? mapMessages(
+            state.items,
+            (m) =>
+              m.role === 'user' && !!frame.client_msg_id && m.clientMsgId === frame.client_msg_id,
+            () => null,
+          )
+        : setDelivery(state.items, frame.client_msg_id, 'failed')
       const items =
         frame.reason === 'agent_access'
           ? notice(
               { ...state, items: nacked },
               { id: `nack-${frame.client_msg_id ?? now}`, tone: 'warn', text: AGENT_ACCESS_COPY },
             )
-          : nacked
+          : contentRefused && frame.message
+            ? notice(
+                { ...state, items: nacked },
+                {
+                  id: `nack-${frame.client_msg_id ?? now}`,
+                  tone: 'warn',
+                  text:
+                    frame.reason === 'message_too_long'
+                      ? `${chatErrorCopy(brand, frame.message, frame.reason)} Your message is back in the box.`
+                      : chatErrorCopy(brand, frame.message, frame.reason),
+                  retry: false,
+                },
+              )
+            : nacked
       const answering = openAssistantIndex(items) !== -1
       return answering || hasSending({ ...state, items })
         ? { ...state, items }

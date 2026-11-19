@@ -35404,6 +35404,10 @@
             "title": "Merge Follow Ups",
             "type": "boolean"
           },
+          "message_max_chars": {
+            "title": "Message Max Chars",
+            "type": "integer"
+          },
           "pin_to_home": {
             "title": "Pin To Home",
             "type": "boolean"
@@ -35443,7 +35447,8 @@
           "stream_block_sealing",
           "merge_follow_ups",
           "quick_choices",
-          "approval_ask_again"
+          "approval_ask_again",
+          "message_max_chars"
         ],
         "title": "ChatPageData",
         "type": "object"
