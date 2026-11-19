@@ -1040,9 +1040,11 @@ def memory_improvements(
         f"questions closed: {len(body['questions']) + body['questions_not_listed']}"
     )
     for q in body["questions"]:
-        typer.echo(f"  question  people={q['people']}  {q['status']}  {_plain_excerpt(q['subject'])}")
+        again = " (reopened since)" if q.get("reopened") else ""
+        typer.echo(f"  question  people={q['people']}  {q['status']}{again}  {_plain_excerpt(q['subject'])}")
     for row in body["decisions"]:
-        typer.echo(f"  decision  {row['decision_id']}  {_plain_excerpt(row['title'])}")
+        retired = " (retired since)" if row.get("status") == "retired" else ""
+        typer.echo(f"  decision  {row['decision_id']}{retired}  {_plain_excerpt(row['title'])}")
     for row in body["items"]:
         typer.echo(f"  {row['target_kind']}  {_plain_excerpt(row['statement'] or row['subject'])}")
     typer.echo("source: server")

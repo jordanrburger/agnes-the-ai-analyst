@@ -74184,6 +74184,11 @@
             "title": "Statement",
             "type": "string"
           },
+          "status": {
+            "description": "The decision's status now: `active`, `superseded` or `retired`.",
+            "title": "Status",
+            "type": "string"
+          },
           "title": {
             "title": "Title",
             "type": "string"
@@ -74195,7 +74200,8 @@
           "statement",
           "domain_name",
           "decided_by_name",
-          "confirmed_at"
+          "confirmed_at",
+          "status"
         ],
         "title": "ImprovedDecisionOut",
         "type": "object"
@@ -74275,6 +74281,12 @@
           "question_id": {
             "title": "Question Id",
             "type": "string"
+          },
+          "reopened": {
+            "default": false,
+            "description": "True when the question was asked again after this closure.",
+            "title": "Reopened",
+            "type": "boolean"
           },
           "status": {
             "description": "`answered` or `decided`.",

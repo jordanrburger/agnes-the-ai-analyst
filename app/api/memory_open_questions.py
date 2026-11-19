@@ -793,6 +793,7 @@ class ImprovedDecisionOut(BaseModel):
     domain_name: str | None
     decided_by_name: str | None
     confirmed_at: str | None
+    status: str = Field(..., description="The decision's status now: `active`, `superseded` or `retired`.")
 
 
 class ImprovedItemOut(BaseModel):
@@ -811,6 +812,7 @@ class ImprovedQuestionOut(BaseModel):
     conversations: int
     closed_at: str
     decision_title: str | None
+    reopened: bool = Field(False, description="True when the question was asked again after this closure.")
 
 
 class ImprovementsOut(BaseModel):
@@ -865,6 +867,7 @@ def get_memory_improvements(
                 domain_name=row.get("domain_name"),
                 decided_by_name=row.get("decided_by_name"),
                 confirmed_at=_iso(row.get("confirmed_at")),
+                status=row["status"],
             )
             for row in found.decisions
         ],
@@ -887,6 +890,7 @@ def get_memory_improvements(
                 conversations=q.conversations,
                 closed_at=q.closed_at.isoformat(),
                 decision_title=q.decision_title,
+                reopened=q.reopened,
             )
             for q in found.questions
         ],

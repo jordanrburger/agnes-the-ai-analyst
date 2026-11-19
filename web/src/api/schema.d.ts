@@ -37167,6 +37167,7 @@ export interface components {
             decision_id: string;
             domain_name: string | null;
             statement: string;
+            status: string;
             title: string;
         };
         ImprovedItemOut: {
@@ -37182,6 +37183,7 @@ export interface components {
             decision_title: string | null;
             people: number;
             question_id: string;
+            reopened: boolean;
             status: string;
             subject: string;
         };

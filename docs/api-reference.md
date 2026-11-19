@@ -11549,7 +11549,8 @@ period_too_long`) returns `{since, until, decisions, items, questions,
 questions_not_listed, markdown}`: company decisions confirmed in the period,
 company-wide memory items and semantic-layer proposals approved in it, and
 groups answered or decided in it with how many people asked, at most 100 of
-each. A group whose wording trips the open question sensitivity screen is
+each. A decision carries its `status` now and a group `reopened` when it was
+asked again after that closure; both stay listed. A group whose wording trips the open question sensitivity screen is
 counted in `questions_not_listed`, not listed. `markdown` is the same summary
 ready for release notes. Admins with transcript access only; audited as
 `memory.improvements_read`.
