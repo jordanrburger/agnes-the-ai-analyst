@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import re
 from collections.abc import Callable, Sequence
@@ -391,13 +392,34 @@ def dedupe_facts(facts: Sequence[dict]) -> list[dict]:
     return list(kept.values())
 
 
+def _exact_unique(facts: Sequence[dict]) -> list[dict]:
+    seen: set[str] = set()
+    kept: list[dict] = []
+    for fact in facts:
+        key = json.dumps([fact.get(k) for k in ("id", "src", "type", "dst", "attrs")], sort_keys=True, default=str)
+        if key not in seen:
+            seen.add(key)
+            kept.append(fact)
+    return kept
+
+
+def combine(work: _Work, facts: Sequence[dict]) -> list[dict]:
+    if work.part is not None and work.part.total == 1:
+        return _exact_unique(facts)
+    parts = work.parts or ()
+    single = parts[0].part if len(parts) == 1 else None
+    if single is not None and single.total == 1:
+        return _exact_unique(facts) if single.reasked else list(facts)
+    return dedupe_facts(facts)
+
+
 def _merged_result(work: _Work, results: Sequence[_DocResult], *, retried: bool = False) -> _DocResult:
     from connectors.sharepoint.facts_extraction import _DocResult
 
     return _DocResult(
         work=work,
-        nodes=dedupe_facts([node for result in results for node in result.nodes]),
-        edges=dedupe_facts([edge for result in results for edge in result.edges]),
+        nodes=combine(work, [node for result in results for node in result.nodes]),
+        edges=combine(work, [edge for result in results for edge in result.edges]),
         dropped=sum(result.dropped for result in results),
         retried=retried or any(result.retried for result in results),
         repaired=sum(result.repaired for result in results),
@@ -684,7 +706,7 @@ class SplitBatchCollector:
                     part.part = part.part._replace(empty_pending=True)
             parse_errors = sum(outcome[3] for outcome in gated)
             self.pending_retries.append(
-                (work, dedupe_facts(kept_nodes), dedupe_facts(kept_edges), retry_parts, parse_errors)
+                (work, combine(work, kept_nodes), combine(work, kept_edges), retry_parts, parse_errors)
             )
             return
         final_nodes: list[dict] = []
@@ -719,7 +741,7 @@ class SplitBatchCollector:
             parse_errors += part_errors
         retried = retried or any(empty_retried)
         self.accept(
-            work, dedupe_facts(final_nodes), dedupe_facts(final_edges), dropped, retried, repaired, parse_errors
+            work, combine(work, final_nodes), combine(work, final_edges), dropped, retried, repaired, parse_errors
         )
 
     def _retry_if_empty(
@@ -773,4 +795,4 @@ class SplitBatchCollector:
         for position in sorted(still_empty):
             if 0 <= position < len(parts):
                 _mark_empty(parts[position])
-        self.accept(work, dedupe_facts(nodes), dedupe_facts(edges), dropped, True, 0, parse_errors)
+        self.accept(work, combine(work, nodes), combine(work, edges), dropped, True, 0, parse_errors)

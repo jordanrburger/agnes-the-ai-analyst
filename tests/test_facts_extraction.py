@@ -3660,6 +3660,36 @@ def test_a_short_table_is_one_part_whose_first_call_is_unchanged_and_is_asked_ag
     assert len(capped.seen) == 1 and report.table_reasks_capped == 1
 
 
+def test_a_one_part_document_keeps_every_fact_the_plain_path_keeps():
+    from connectors.sharepoint.facts_table_reask import ReaskBudget, TableReask
+
+    metadata = {"doc_id": "doc1", "name": "deals.md", "path": "Sales/deals.xlsx", "collection_id": "col_a"}
+    message = build_user_message(metadata, _DEALS)
+    clients, _edges = _deal_nodes()
+    line = _DEALS.splitlines()[4]
+    yearly = [
+        {
+            "src": "deal:northwind-renewal",
+            "type": "deal_for",
+            "dst": "client:contoso-ltd",
+            "attrs": {"fiscal_year": str(year)},
+            "evidence": [{"quote": line}],
+        }
+        for year in (2022, 2023, 2024)
+    ]
+    reply = _stream(*clients, *yearly)
+    reask = TableReask(shape=_deal_shape(), budget=ReaskBudget(max_per_document=2, max_per_run=10))
+    plain = extract_one(StubExtractor([reply]), _work(_DEALS, user_message=message), retry_mode="off")
+    work = table_parts.with_table_parts(
+        _work(_DEALS, user_message=message), text=_DEALS, metadata=metadata, limits=(50, 10_000), reask=reask
+    )
+    one_part = extract_one(StubExtractor([reply]), work, retry_mode="off")
+
+    assert len(work.parts) == 1
+    assert one_part.edges == plain.edges and one_part.nodes == plain.nodes
+    assert sorted(e["attrs"]["fiscal_year"] for e in one_part.edges) == ["2022", "2023", "2024"]
+
+
 def test_a_long_document_is_cut_into_sections_at_line_boundaries_with_its_opening_text():
     from connectors.sharepoint.facts_empty_reply import split_sections
 
