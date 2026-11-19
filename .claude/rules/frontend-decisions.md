@@ -30,6 +30,7 @@ record and no `/_legacy` twin.
 **Why:** A twin exists only to compare a migrated page with the page it
 replaced; a new page replaced nothing.
 **Source:** `docs/frontend-spa.md`, keboola/agnes-the-ai-analyst#3132
+**Superseded by D83:** every page is React and there are no Jinja twins, `/_legacy` routes or `legacy` route-record field left.
 
 ### D2: How does page CSS reach a React page?
 
@@ -37,6 +38,7 @@ replaced; a new page replaced nothing.
 files the Jinja twin loads. No second copy of the CSS in `web/`.
 **Why:** One stylesheet serving both heads keeps the parity gate meaningful.
 **Source:** `.claude/rules/frontend-mirrors.md`
+**Superseded by D17:** a page adds no stylesheet of its own.
 
 ### D3: Can a page lay itself out by hand?
 
@@ -75,6 +77,7 @@ drivers server-side.
 **Why:** Flips touch the shared route registry; one batch is one conflict
 instead of one per page.
 **Source:** `docs/superpowers/specs/2026-10-09-spa-rewrite-acceleration-design.md`
+**Superseded by D27, which D66 in turn closed:** pages are no longer staged or flipped.
 
 ### D6: Which pages stay Jinja for good?
 
@@ -164,6 +167,7 @@ A new editor dependency only if those cannot do the job.
 may be folded into the documentation pages instead.
 **Why:** Building a pattern for a page that may disappear is wasted work.
 **Source:** keboola/agnes-the-ai-analyst#3132 (Q10), keboola/agnes-the-ai-analyst#3853
+**Superseded by D64:** `/how-it-works` was not ported; it redirects to `/home`.
 
 ### D16: What happens to a Jinja PR in flight when its page is migrated?
 
@@ -173,6 +177,7 @@ comment on it) to move its template edits to the React head. `/apps` and
 waiting for draft #3463, which follows.
 **Why:** A long-lived draft cannot hold a page's migration hostage.
 **Source:** keboola/agnes-the-ai-analyst#3132 (Q11), keboola/agnes-the-ai-analyst#3463
+**Superseded by D83:** no page is migrated any more, so there is no in-flight Jinja PR to redirect.
 
 ### D17: Can a page add its own stylesheet?
 
@@ -288,6 +293,7 @@ full-suite run, so a finished page took one to two days to land. The shared
 registry conflict D5 avoided is gone since the per-page `web/pages/*.json`
 files (#3944).
 **Source:** keboola/agnes-the-ai-analyst#3132 (2026-10-13)
+**Superseded by D66:** the staging and flip batches are finished.
 
 ### D28: How does a page show a date or time?
 
@@ -435,6 +441,7 @@ A question is always answerable: Answer starts a new chat with the agent that qu
 **Answer:** One FastAPI catch-all `GET` serves the same SPA shell for every path no server route claims; the client router resolves the page. Server routes stay for `/api`, `/static`, OAuth and magic-link callbacks, form `POST`s, downloads, `/artifacts/handoff`, the Artifacts reader host (D65) and any page still on Jinja until it is ported. The shell is served by the Agnes image itself, never a CDN or a separate static host.
 **Why:** One handler per page keeps a per-route server router alive for every new page, and the same image must serve the app on a customer's own infrastructure (CLAUDE.md rule 1).
 **Source:** TEAG-493, TEAG-494, keboola/agnes-the-ai-analyst#3132
+**Superseded in part by D83:** no page is on Jinja, so no server route is kept for one.
 
 ### D52: Where are guards, access checks and missing-entity 404s enforced?
 
@@ -465,12 +472,14 @@ A question is always answerable: Answer starts a new chat with the agent that qu
 **Answer:** Behind the rollout switch `spa_client_navigation` (default off; on by default since 2026-11-04, an explicit `false` turns it off per instance). On: the React rail and navigation across sections without a document reload. Off: today's per-route shell. The per-route server checks stay as a second line until the switch is retired; retiring it deletes them, the per-route handlers and the Jinja chrome together (TEAG-499).
 **Why:** CLAUDE.md rule 19, and a navigation change touches every page at once, so it needs an off switch while it proves itself.
 **Source:** TEAG-493, TEAG-498
+**Superseded by D66:** the `spa_client_navigation` switch is retired; client navigation is how the app works.
 
 ### D57: When is a flipped page's Jinja twin deleted?
 
 **Answer:** Now, for every flipped page, following *Deleting a Jinja twin* in `docs/frontend-spa.md`. The hold "no template deletion while agnes#4061 is open" is lifted; that restyle now applies to the Jinja pages that remain.
 **Why:** Each twin is a second head every change has to keep in step and every gate has to compare, and the switch to one SPA (D51) cannot happen while `/_legacy` routes exist.
 **Source:** TEAG-493, TEAG-496 (frontend lead call, 2026-10-21)
+**Superseded by D66:** every Jinja twin is deleted.
 
 ### D58: Which linter and formatter check `web/`?
 
@@ -495,6 +504,7 @@ A question is always answerable: Answer starts a new chat with the agent that qu
 **Answer:** A `Badge` names a kind or a category and always uses a soft colour (the `-inverse` colours: gray, blue, green, amber, orange, purple, cyan, teal). Solid fills are not used; the design system has no soft red, so a warning-class kind ("Breaking", "Removed", "Urgent") is `orange-inverse`. Anything that says what state a record is in is a `StatusMark` (D32): the tone picks the shape and colour, and a domain may pass its own word (`label`: "Invalid", "Certified", "Account gone") as long as one of the existing tones fits. `PageHeader`'s `status` renders a `StatusMark` from a required `tone`; a colour never decides a status, so a feature maps its states with its own `{ tone, label }` resolver and an unknown state falls back to a grey word, never Ready. A connection's sign-in passes `{ signIn: state }` and renders the amber sign-in pill. "Expired" is a grey stopped word unless the expiry breaks something now (a marketplace token that fails the nightly sync). Pages still served from Jinja use `ds.status_mark(tone, label)` with the same tones and words. A count or a metric is not a status: "3 errors" is a failed mark with the count as its word, a rate is plain text. A setup checklist's "Do this next" is guidance, not a status.
 **Why:** The 2026-10-21 audit found 79 badges drawing a status in four colour vocabularies and 16 kinds in solid fills; next to StatusMark they read as two systems and the solid fills were the loudest thing on most screens.
 **Source:** `web/src/patterns/badge-colour-guard.test.ts` (no solid colour on a `Badge`, baseline only shrinks), `web/src/patterns/status-glyph-guard.test.ts`, `web/src/patterns/statusWords.ts` (`sentenceWord`), `app/web/templates/_components.html` (`ds.status_mark`)
+**Superseded in part by D83:** the Jinja `ds.status_mark` macro is gone; every status is a `StatusMark`.
 
 ### D62: How many notices does a page show, and what is a notice?
 
@@ -508,6 +518,7 @@ A question is always answerable: Answer starts a new chat with the agent that qu
 **Why:** Every empty state rendered as the same one-line grey strip, whether it was a whole page (Inbox: a 450px column with two thirds of the screen blank) or one row; Inbox, Chats and Apps each hand-built their own layout around it.
 **Why (2026-10-21 revision):** Inbox showed two looks in one pane: "Needs you" empty was page-sized, nothing selected was a hand-built lighter icon with smaller text and its own key chips.
 **Source:** `web/src/patterns/StateView.tsx` (`size`, `title`, `icon`, `hint`, `KeyHints`), `web/src/patterns/indexSingle.tsx`, `app/web/templates/macros/_state.html` (`page`), `web/src/patterns/README.md` (Empty states), Inbox, Agents, Chats, Apps
+**Superseded in part by D83:** the Jinja `state.panel` macro is gone; every empty state is a `StateView`.
 
 ### D64: How is `/how-it-works` migrated? (supersedes D15)
 
@@ -626,3 +637,9 @@ A question is always answerable: Answer starts a new chat with the agent that qu
 **Answer:** The composer sits at the top of the panel with Post always shown. While Comments is open, a finished selection in the artifact becomes the comment's passage at once; when the comment already has text, it stays on its passage and a `Note` offers **Move it there**. The list is narrowed with `PanelFilter`: Status (single choice, Open by default) and People (everyone who wrote or replied) in the Filter menu, and ordering (newest or oldest first) in its compact Display menu. Reply is on every thread, whatever its status. This replaces D70's single `Open ▾` exception for comments and D71's "Reply on every open thread".
 **Why:** The product owner compared the viewer with the review page (2026-11-18): each selection needed another click on Comment, the composer sat collapsed at the bottom with no visible Post, comments could not be narrowed by person or ordered, and a resolved comment could not be answered.
 **Source:** `web/src/features/artifact-viewer/CommentsPanel.tsx`, `web/src/patterns/PanelFilter.tsx` (`display`); product owner (2026-11-18)
+
+### D83: Which rules about Jinja pages still apply? (supersedes D1, D16, and the Jinja parts of D51, D61 and D63)
+
+**Answer:** None. Every page on the main host is React (D66): there are no Jinja pages, no `/_legacy` twins, no `legacy` route-record field and no Jinja macros (`ds.status_mark`, `state.panel`). A new page is a React route record in `web/pages/`, a status is a `StatusMark` (D32, D61) and an empty state is a `StateView` (D63). Server HTML is left only for the SPA document shells and their partials (D66), the data-app waking page the app proxy serves, and the Artifacts reader host (D65).
+**Why:** The rewrite is finished (TEAG-493), and an entry that still describes twins, flips or Jinja macros sends an agent looking for things that no longer exist.
+**Source:** TEAG-2308, TEAG-493
