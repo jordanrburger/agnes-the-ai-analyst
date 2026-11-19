@@ -1,4 +1,5 @@
 import type { DataAppDirective, JsonValue } from '../../api/chatFrames'
+import type { MessagePart } from './model'
 import { unwrapped } from './toolText'
 
 const PREVIEW_TOOLS: ReadonlySet<string> = new Set([
@@ -79,4 +80,53 @@ export const linkable = (url: string | null | undefined, origin: string): string
   } catch {
     return null
   }
+}
+
+export interface AnswerDataApp {
+  slug: string
+  name: string
+  url: string | null
+  password: string | null
+  status: string | null
+}
+
+const STATUS: Readonly<Record<string, string>> = {
+  data_app_preview: 'Preview opened',
+  data_app_preview_refresh: 'Preview refreshed',
+  data_app_preview_close: 'Preview closed',
+}
+
+export const appNameOf = (slug: string): string => {
+  const words = slug.replace(/[-_]+/g, ' ').trim()
+  return words ? `${words.charAt(0).toUpperCase()}${words.slice(1)}` : 'Data app'
+}
+
+export const dataAppsOf = (parts: readonly MessagePart[]): AnswerDataApp[] => {
+  const apps = new Map<string, AnswerDataApp>()
+  for (const part of parts) {
+    if (part.type !== 'tool' || !isPreviewTool(part.tool) || part.result === undefined) continue
+    const directive = directiveOf(part.result)
+    if (!directive) continue
+    const app = apps.get(directive.slug) ?? {
+      slug: directive.slug,
+      name: appNameOf(directive.slug),
+      url: null,
+      password: null,
+      status: null,
+    }
+    if (directive.render === 'data_app_credentials') {
+      apps.set(directive.slug, {
+        ...app,
+        url: app.url ?? directive.url ?? null,
+        password: directive.password ?? app.password,
+      })
+    } else {
+      apps.set(directive.slug, {
+        ...app,
+        url: (directive.render === 'data_app_preview' ? directive.url : null) ?? app.url,
+        status: STATUS[directive.render] ?? app.status,
+      })
+    }
+  }
+  return [...apps.values()]
 }
