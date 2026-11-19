@@ -395,7 +395,12 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   tools to people. **+ Connect an MCP server** opens a builder: describe the
   server in the conversation on the left and it fills in the configuration on
   the right, which you can also edit by hand — **Connection**,
-  **Authentication**, **Tools** and **Access**. **Check connection** reads the
+  **Authentication**, **Tools** and **Access**. Name a service from the
+  catalog ("connect Notion") or paste its address and the builder fills in the
+  transport, address, sign-in method and name from the catalog without asking.
+  A service that signs each person in needs no check: choose the groups under
+  **Access** (everyone when none) and register it, and people connect
+  themselves. **Check connection** reads the
   tools the server offers; read-only tools arrive on, tools that write or are
   not marked arrive off. Groups you add get the read-only tools you turned on;
   tools that write stay admin-only until you allow them per tool on the source

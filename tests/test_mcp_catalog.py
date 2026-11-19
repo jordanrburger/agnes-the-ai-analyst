@@ -1,4 +1,3 @@
-
 from __future__ import annotations
 
 import pytest
@@ -68,3 +67,29 @@ def test_slack_and_bigquery_are_catalogued_with_a_well_formed_logo(slug, endpoin
     logo = Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "icons" / "mcp" / f"{slug}.svg"
     root = ElementTree.parse(logo).getroot()
     assert root.get("viewBox") == "0 0 24 24"
+
+
+@pytest.mark.parametrize(
+    "text,slug",
+    [
+        ("connect Notion please", "notion"),
+        ("CONNECT NOTION", "notion"),
+        ("add google drive", "google-drive"),
+        ("nothing known here", None),
+    ],
+)
+def test_find_catalog_entry_by_text(text, slug):
+    entry = mcp_catalog.find_catalog_entry_by_text(text)
+    assert (entry["slug"] if entry else None) == slug
+
+
+def test_fold_ignores_accents_and_case():
+    assert mcp_catalog._fold("Café  Noir") == mcp_catalog._fold("cafe noir")
+
+
+def test_endpoint_params_accept_only_safe_values():
+    entry = {"endpoint": "https://{host}.example.com/mcp", "endpoint_params": [{"key": "host"}]}
+    pattern = mcp_catalog.endpoint_template_regex(entry)
+    assert pattern.match("https://acme.example.com/mcp")
+    assert not pattern.match("https://evil.com/x#.example.com/mcp")
+    assert mcp_catalog.endpoint_template_regex({"endpoint": "https://a.example.com"}) is None
