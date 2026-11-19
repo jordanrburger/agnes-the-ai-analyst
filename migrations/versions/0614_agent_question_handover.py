@@ -4,8 +4,8 @@
 addressee. `agent_questions.handover_at` is when the next hand-over is due (null when the question is not
 handed over) and `answered_by_user_id` is who answered it.
 
-Revision ID: 0612_agent_question_handover
-Revises: 0611_agent_responsibilities
+Revision ID: 0614_agent_question_handover
+Revises: 0613_agent_responsibilities
 """
 
 from __future__ import annotations
@@ -14,8 +14,8 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "0612_agent_question_handover"
-down_revision: str | None = "0611_agent_responsibilities"
+revision: str = "0614_agent_question_handover"
+down_revision: str | None = "0613_agent_responsibilities"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

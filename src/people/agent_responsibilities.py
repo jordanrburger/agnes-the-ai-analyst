@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -89,7 +90,14 @@ def held_capabilities(agent_id: str) -> list[dict[str, Any]]:
     return [{"name": r["name"], "description": r.get("description")} for r in rows]
 
 
-def apply_capabilities(agent_id: str, wanted: list[dict[str, Any]], owner_id: str) -> list[dict[str, Any]]:
+def proposed_capability_names(agent_id: str) -> list[str]:
+    rows = capabilities_repo().for_holders([("agent", agent_id)], ("proposed",)).get(("agent", agent_id), [])
+    return [str(r["name"]) for r in rows]
+
+
+def apply_capabilities(
+    agent_id: str, wanted: list[dict[str, Any]], owner_id: str, proposed_before: Iterable[str] = ()
+) -> list[dict[str, Any]]:
     from src.people.capabilities import MAX_ACTIVE
 
     repo = capabilities_repo()
@@ -99,8 +107,13 @@ def apply_capabilities(agent_id: str, wanted: list[dict[str, Any]], owner_id: st
         for r in repo.for_holders([("agent", agent_id)], LISTED_STATES).get(("agent", agent_id), [])
     }
     keep = {item["name"].lower() for item in wanted}
+    restore = {name.lower() for name in proposed_before}
     for key, row in held.items():
-        if key not in keep:
+        if key in keep:
+            continue
+        if key in restore:
+            repo.update(row["id"], expect_states=LISTED_STATES, state="proposed", confirmed_by_holder_at=None)
+        else:
             repo.update(row["id"], expect_states=LISTED_STATES, state="retired")
     now = datetime.now(UTC)
     for item in wanted:

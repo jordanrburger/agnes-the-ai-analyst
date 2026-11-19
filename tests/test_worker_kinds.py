@@ -114,6 +114,7 @@ class TestRegisterAllKinds:
         "artifact-visits-close",
         "artifact-follow-backfill",
         "artifact-follow-maintenance",
+        "artifact-thumbs-fill",
         "issue-connector-maintenance",
         "personal-agent-provision",
         "personal-agent-wake",

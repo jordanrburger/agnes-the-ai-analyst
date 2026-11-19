@@ -9119,6 +9119,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/thumbs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_thumbs_api_artifacts_thumbs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/working-copies": {
         parameters: {
             query?: never;
@@ -25583,6 +25599,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workflow-runs/{run_id}/rerun": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["rerun_failed_run_api_workflow_runs__run_id__rerun_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workflow-tasks": {
         parameters: {
             query?: never;
@@ -30183,6 +30215,7 @@ export interface components {
             space_preview?: string[] | null;
             spaces?: components["schemas"]["ArtifactSpaceRef"][] | null;
             status?: string | null;
+            thumb?: components["schemas"]["ArtifactThumb"] | null;
             title?: string | null;
             trashed_at?: string | null;
             updated_at?: string | null;
@@ -30569,6 +30602,17 @@ export interface components {
         ArtifactTagsUpdateResponse: {
             artifact_id: string;
             tags: string[];
+        };
+        ArtifactThumb: {
+            placeholder: string;
+            sha: {
+                [key: string]: string;
+            };
+            widths: number[];
+        };
+        ArtifactThumbImage: {
+            sha: string;
+            webp: string;
         };
         ArtifactUnavailableReason: {
             kind: "artifact_unavailable";
@@ -45350,6 +45394,45 @@ export interface components {
             kept: number;
             withdrawn: number;
         };
+        RerunOut: {
+            activation_id: string;
+            artifact_id: string;
+            cancel_requested_at?: string | null;
+            created?: boolean | null;
+            created_at: string;
+            error?: string | null;
+            finished_at?: string | null;
+            id: string;
+            initiator_user_id?: string | null;
+            mode: string;
+            owner_user_id: string;
+            parent_run_id?: string | null;
+            replay_context?: {
+                [key: string]: unknown;
+            } | null;
+            replayed_from_run_id?: string | null;
+            rerun_of_run_id?: string | null;
+            seeded_from_run_id?: string | null;
+            started_at?: string | null;
+            state: string;
+            takes_over?: components["schemas"]["RerunStepOut"][];
+            trigger_kind: string;
+        };
+        RerunProblemOut: {
+            code: string;
+            message: string;
+        };
+        RerunStateOut: {
+            allowed: boolean;
+            problem?: components["schemas"]["RerunProblemOut"] | null;
+            run_id?: string | null;
+            takes_over?: string[];
+        };
+        RerunStepOut: {
+            branch: string;
+            iteration: number;
+            step_path: string;
+        };
         RescopeSurfaceResponse: {
             email: string;
             expires_at: string | null;
@@ -45770,6 +45853,7 @@ export interface components {
             };
             initiator_name?: string | null;
             progress: components["schemas"]["ProgressOut"];
+            rerun?: components["schemas"]["RerunStateOut"] | null;
             version_test: boolean;
         };
         RunConsoleOut: {
@@ -45792,6 +45876,7 @@ export interface components {
                 [key: string]: unknown;
             } | null;
             replayed_from_run_id?: string | null;
+            rerun_of_run_id?: string | null;
             seeded_from_run_id?: string | null;
             started_at?: string | null;
             state: string;
@@ -45874,6 +45959,7 @@ export interface components {
                 [key: string]: unknown;
             } | null;
             replayed_from_run_id?: string | null;
+            rerun_of_run_id?: string | null;
             seeded_from_run_id?: string | null;
             started_at?: string | null;
             state: string;
@@ -48851,6 +48937,7 @@ export interface components {
             locked: boolean;
             request_access_url?: string | null;
             summary?: string | null;
+            thumb?: components["schemas"]["ArtifactThumb"] | null;
             title: string;
             updated_at?: string | null;
             url?: string | null;
@@ -52016,6 +52103,18 @@ export interface components {
             job_name: string;
             service_account_id: string;
         };
+        WorkflowJobGrantShown: {
+            app_id: string;
+            app_name?: string | null;
+            app_slug: string;
+            granted_at: string;
+            granted_by: string;
+            granted_by_email?: string | null;
+            granted_by_name?: string | null;
+            job_name: string;
+            service_account_id: string;
+            service_account_name?: string | null;
+        };
         WorkflowListItem: {
             active_version?: number | null;
             artifact_id: string;
@@ -52081,9 +52180,7 @@ export interface components {
             deputy_view: boolean;
             instance: boolean;
             instance_operations?: string[];
-            job_grant?: {
-                [key: string]: unknown;
-            } | null;
+            job_grant?: components["schemas"]["WorkflowJobGrantShown"] | null;
             needs_reactivation: boolean;
             owner_email?: string | null;
             owner_name?: string | null;
@@ -83325,6 +83422,58 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ArtifactTagsResponse"];
                 };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_thumbs_api_artifacts_thumbs_get: {
+        parameters: {
+            query: {
+                w: number;
+                ids?: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: components["schemas"]["ArtifactThumbImage"];
+                    };
+                };
+            };
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             401: {
                 headers: {
@@ -138123,6 +138272,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReconcileOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rerun_failed_run_api_workflow_runs__run_id__rerun_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RerunOut"];
                 };
             };
             401: {

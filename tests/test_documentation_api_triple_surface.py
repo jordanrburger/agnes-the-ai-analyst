@@ -157,6 +157,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/workflows/{artifact_id}/form-runs": ("workflow form submit", "workflow_form_submit"),
     "/api/workflow-runs/{run_id}": ("workflow run-show", "workflow_run_show"),
     "/api/workflow-runs/{run_id}/cancel": ("workflow cancel", "workflow_cancel_run"),
+    "/api/workflow-runs/{run_id}/rerun": ("workflow rerun", "workflow_rerun"),
     "/api/workflow-runs/{run_id}/invocations/{invocation_id}/reconcile": ("workflow reconcile", "workflow_reconcile"),
     "/api/workflows/{artifact_id}/readiness": ("workflow readiness", "workflow_readiness"),
     "/api/workflows/{artifact_id}/activation": ("workflow activate", "workflow_activate"),
@@ -2220,6 +2221,10 @@ _EXEMPT: dict[str, str] = {
         "only — CLI/MCP grant flows take an email directly and have no scriptable use "
         "for a name/email substring search. Same reasoning as "
         "/api/admin/groups/member-search above."
+    ),
+    "/api/artifacts/thumbs": (
+        "bundle of card thumbnails behind the Artifacts list and Space cards, web UI only; CLI and MCP callers "
+        "read the cover through `cover_url`, which `artifact show` and `artifact_get` already return"
     ),
     "/api/artifacts/{artifact_id}/ask-context": (
         "backs the React Ask refusal page only (web UI): the title and the ways back when Ask is off for the "

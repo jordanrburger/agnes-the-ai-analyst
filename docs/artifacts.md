@@ -1942,7 +1942,14 @@ always the object form of `queries.json` (`{"schema": 1, "fetches": [...],
 - **Checked at publish, at every run and at every serve.** At publish the
   arguments, after `$relative_date`/`$concat` resolution and with the first
   page's paging argument added, are validated against the tool's stored
-  input schema. Each run re-admits each fetch before its pages; each serve
+  input schema. The upstream wrote that schema, so it is evaluated in a
+  child process held to a CPU and memory bound (`src/schema_evaluation.py`),
+  never in the API process; a verdict is remembered for ten minutes per
+  schema and arguments. A check that is not remembered waits its turn on the
+  evaluator's shared pool (two at a time, sixteen running or waiting across
+  every caller), so many different schemas never start a child each; when
+  the pool is full the fetch is refused with `fetch_schema_check_unavailable`,
+  which is not remembered. Each run re-admits each fetch before its pages; each serve
   re-checks the switch, the allowlist, the tool and source rows, the
   reader's grants and their sign-in (see the revocation contract).
 - **SQL reads only the fetches.** A query over fetches may name only this
@@ -2154,6 +2161,8 @@ result expires: at most two refresh intervals.
 | `fetch_tool_unavailable` | 422 | no enabled passthrough tool by that name |
 | `fetch_tool_mutating` | 422 | the tool is not recorded read-only |
 | `fetch_tool_schema_unavailable` | 422 | no usable stored input schema |
+| `fetch_tool_schema_unevaluable` | 422 | the input schema cannot be checked within its bound: it ran past its CPU or memory allowance, or refers outside itself |
+| `fetch_schema_check_unavailable` | 503 at publish | the schema evaluator could not run or is full; try again |
 | `fetch_arguments_invalid` | 422 | the resolved arguments do not match the input schema |
 | `invalid_queries` | 422 | a malformed fetch or query over fetches (findings name the entry) |
 
@@ -2816,6 +2825,62 @@ cards of existing artifacts and treats the cover keys as referenced.
   origin, never the request `Host`; every value is HTML-escaped. A protected
   link gets no preview tags. A preview already copied by a chat or social
   network cannot be retracted by Agnes.
+
+**Card thumbnails (delivery copies).** With `artifact_static_previews` on,
+cards in the Artifacts grid and on a Space home load small WebP copies of the
+stored cover instead of resizing it on every view (`src/artifacts/thumbs.py`).
+
+- **What is stored.** `artifact_thumbs` (migration `0610_artifact_thumbs`,
+  Postgres-only; primary key `artifact_id, width`, rows cascade with the
+  artifact) holds one WebP per width in `render.previews.sizes` (default
+  `[480, 240]`, each 64-1200, at most 4), quality 70, method 6, never upscaled,
+  with its sha256, the head version number, the cover source, the sha256 of the
+  cover it was made from and a 16 px blurred
+  WebP placeholder as a `data:` URL. Only stored covers get copies: `author` and
+  `extracted`; the generated card gets none, and the card keeps its page sheet.
+- **When it is written.** `thumbs.refresh(artifact_id)` runs after a publish
+  that becomes the head, a head change, a cover set or clear and an import's
+  finalize; `thumbs.delete` after a purge. It reads the winning cover through
+  `covers.cover_source_of` and `ArtifactsService.cover_bytes`, checks the bytes
+  against the stored sha256, encodes every width, then replaces the artifact's
+  rows in one transaction under a per-artifact advisory lock, after checking
+  that the cover it encoded is still the winning one (a slower, older refresh
+  never overwrites a newer one). A failure is logged and never fails the
+  publish or the cover change. The `artifact-thumbs-fill` worker job (scheduler,
+  every 5 minutes, at most 20 artifacts a run) refreshes artifacts that have a
+  stored cover but lack a current copy for any configured width (existing data,
+  a changed `render.previews.sizes`, or a refresh that failed) and artifacts
+  whose rows no longer match their cover, including ones with no stored cover
+  left, whose rows it deletes; an artifact whose refresh failed is skipped for 24 hours by that
+  worker process.
+- **List rows.** `GET /api/artifacts` rows and the main-host Space index items
+  (`GET /api/artifacts/{id}/space-index`) carry `thumb: {widths, sha, placeholder}`
+  or `null`. It is set only when the copy's source, source digest and head
+  version match the row's current cover, and only when
+  `thumbs.viewer_may_see(user, artifact, source)` passes; no image bytes are in
+  the list.
+- **Bundles.** `GET /api/artifacts/thumbs?w=<width>&ids=<a,b,...>` returns
+  `{"<id>": {"sha", "webp"}}` (base64) for at most 50 ids, deduplicated and
+  sorted. It re-runs the read check per artifact (a list response is not
+  authorisation) and silently leaves out what the caller may not read or what
+  has no copy. It reads hashes first and image bytes only when a body is sent.
+  Headers: `Cache-Control: private, no-cache`, `Vary: Cookie` and a weak `ETag`
+  over the caller's identity, the canonical ids, the width and the returned
+  hashes; a matching `If-None-Match` answers `304` after the checks. Every
+  answered bundle (200 or 304) writes one `artifact.thumbs.read` audit row with
+  the width and how many ids were asked for and returned, never the ids or the
+  bytes. Only a copy whose source, source digest and head version still match
+  the artifact is counted, hashed into the ETag or sent. No session
+  answers `401` with `no-store`; `404` while artifacts or the switch are off;
+  `400` for a width not configured or more than 50 ids. The web app asks for one
+  bundle per page of up to 50 cards at one width (card width times the screen
+  density: 480 for the grid on a dense screen, 240 for small lists), shows the
+  placeholder at once and the WebP when it arrives, and revalidates when a
+  hash in the list changes and on window focus. A reload revalidates each
+  bundle with `304` and downloads no image bytes; a hard reload or an emptied
+  browser cache downloads them again.
+- **Cover route.** `GET /api/artifacts/{id}/cover?w=<width>` serves the stored
+  WebP for a configured width when it is current, else falls back to resizing.
 
 ## Readable links
 

@@ -6,7 +6,7 @@ import sqlalchemy as sa
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-_THIS = "0610_correction_manager_confirm"
+_THIS = "0612_correction_manager_confirm"
 _PREV = "0609_directory_source_kinds"
 
 

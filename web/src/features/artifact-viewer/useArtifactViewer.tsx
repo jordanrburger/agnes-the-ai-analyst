@@ -1752,6 +1752,7 @@ export function useArtifactViewer(
           first={spaceHome.data}
           summary={a.head_summary}
           onSettings={at(a.viewer?.level, 'manage') ? () => setSettings('pd-space') : undefined}
+          staticPreviews={bootstrap.artifacts?.static_previews === true}
         />
       ) : arriving && !trashed ? (
         <StateView size="page" state="loading" title="Loading the version…" />

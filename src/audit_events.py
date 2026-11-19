@@ -4732,6 +4732,12 @@ CATALOG: dict[str, AuditEvent] = {
     "artifact.read": AuditEvent(
         "artifact.read", "read", "An artifact's metadata or content was read through the main API."
     ),
+    "artifact.thumbs.read": AuditEvent(
+        "artifact.thumbs.read",
+        "read",
+        "A bundle of artifact card thumbnails was read; params hold the width and how many ids were asked for "
+        "and returned.",
+    ),
     "artifact.presence.read": AuditEvent(
         "artifact.presence.read",
         "read",
@@ -4976,6 +4982,13 @@ CATALOG: dict[str, AuditEvent] = {
         "workflow.run.test",
         "mutation",
         "The workflow's owner started a test run: reads run live, writes are simulated; it may start at a step seeded from a saved run or replay an earlier run's input.",
+    ),
+    "workflow.run.rerun": AuditEvent(
+        "workflow.run.rerun",
+        "mutation",
+        "The workflow's owner or an active deputy ran a failed live run again from its failed step: a new live run "
+        "takes over the steps that succeeded and runs the rest; the failed run and the count of steps taken over "
+        "are recorded.",
     ),
     "workflow.run.form": AuditEvent(
         "workflow.run.form",

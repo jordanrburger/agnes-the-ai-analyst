@@ -7502,6 +7502,13 @@ FIELDS: dict[str, _Field] = {
         "unit": "MiB",
         "help": "Temporary disk space one render's browser gets, in memory.",
     },
+    "render.previews.sizes": {
+        "label": "Card picture widths",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Widths in pixels of the small pictures artifact cards load, largest first; at most four.",
+    },
     "computers.max_running": {
         "label": "Computers running at once",
         "area": "server",

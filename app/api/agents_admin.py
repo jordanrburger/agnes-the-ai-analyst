@@ -2479,14 +2479,19 @@ async def update_agent(
         apply_place(before, place_values, user["id"])
         _audit(user["id"], "agent.update", agent_id, {"fields": sorted(place_requested)})
     if responsibilities is not None:
-        from app.api.agent_settings_changes import record_owner_responsibilities
+        from app.api.agent_settings_changes import _agent_lock, record_owner_responsibilities
         from src.people.agent_responsibilities import apply_responsibilities, origins_of, texts_of
 
-        held, origins = texts_of(agent_id), origins_of(agent_id)
-        apply_responsibilities(agent_id, responsibilities, user["id"], None)
-        responsibilities_change_id = record_owner_responsibilities(
-            agent_id, user["id"], held, origins, responsibilities
-        )
+        with _agent_lock(agent_id):
+            held, origins = texts_of(agent_id), origins_of(agent_id)
+            apply_responsibilities(agent_id, responsibilities, user["id"], None)
+            try:
+                responsibilities_change_id = record_owner_responsibilities(
+                    agent_id, user["id"], held, origins, responsibilities
+                )
+            except Exception:
+                apply_responsibilities(agent_id, held, user["id"], None, origins)
+                raise
         _audit(
             user["id"],
             "agent.update",

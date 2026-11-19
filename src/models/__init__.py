@@ -53,6 +53,7 @@ from src.models.artifact_guests import (
 from src.models.artifact_ownership_transfers import ArtifactOwnershipTransfer
 from src.models.artifact_reader_drafts import ArtifactReaderDraft
 from src.models.artifact_response_receipts import ArtifactResponseReceipt
+from src.models.artifact_thumbs import ArtifactThumb
 from src.models.artifact_sheets import ArtifactSheetDraft, ArtifactSheetDraftChange
 from src.models.artifacts import (
     Artifact,
@@ -538,6 +539,7 @@ __all__ = [
     "ArtifactWorkingCopy",
     "ArtifactReaderDraft",
     "ArtifactResponseReceipt",
+    "ArtifactThumb",
     "ArtifactSheetDraft",
     "ArtifactSheetDraftChange",
     "ArtifactWatch",
