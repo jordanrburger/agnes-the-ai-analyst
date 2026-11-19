@@ -5,6 +5,8 @@
   starts. The chat is titled with your question from the start, and the question stays in place when the
   conversation takes over. "Ask Agnes" in the ⌘K search now sends the question instead of only filling it
   in, and the Ask box closes once the question is on its way.
+- **A failed answer still says so after a reload.** Reopening a chat whose last answer failed shows "This
+  answer didn't finish…" with Ask again, instead of the half-written answer alone.
 
 ### Changed
 - **Chat progress reads in plain words.** Steps name what Agnes is looking at ("Looking up web sessions",
@@ -27,7 +29,3 @@
 - **Approvals say what will happen.** A tool without its own preview asks in words ("Let Agnes update CRM
   opportunity?") instead of naming the tool, and a command says what it does ("This looks up data. Nothing
   is changed."); one that deletes files or data is marked as dangerous.
-
-### Fixed
-- **A failed answer still says so after a reload.** Reopening a chat whose last answer failed shows "This
-  answer didn't finish…" with Ask again, instead of the half-written answer alone.
