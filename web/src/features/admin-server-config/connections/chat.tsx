@@ -71,13 +71,7 @@ const CHAT_FAILURE: Record<string, { status: string; text: string }> = {
   },
 }
 
-function ChatGatewayConnection({
-  r,
-  client,
-}: {
-  r: ChatReadiness
-  client: ServerConfigApi
-}) {
+function ChatGatewayConnection({ r, client }: { r: ChatReadiness; client: ServerConfigApi }) {
   const queryClient = useQueryClient()
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['server-config'] })
   const addressSet = !!r.secrets.chat_gateway_base_url?.set
@@ -91,14 +85,14 @@ function ChatGatewayConnection({
     ? (GATEWAY_FAILURE[r.llm_runtime.reason] ?? GATEWAY_FAILURE.provider_error)
     : null
   const firstStep = !addressSet
+    ? named
+      ? `Set ${named}’s Anthropic address in the AI area first.`
+      : 'Set the gateway address first.'
+    : !keySet
       ? named
-        ? `Set ${named}’s Anthropic address in the AI area first.`
-        : 'Set the gateway address first.'
-      : !keySet
-        ? named
-          ? `Add ${named}’s key in the AI area first.`
-          : "Add the gateway's key first."
-        : undefined
+        ? `Add ${named}’s key in the AI area first.`
+        : "Add the gateway's key first."
+      : undefined
   let status: { tone: ConnectionTone; text: string }
   if (r.enabled && (!ready || otherNeeds.length))
     status = { tone: 'bad', text: 'Chat is missing something' }
@@ -335,10 +329,7 @@ function ChatKeyConnection({ client, data }: { client: ServerConfigApi; data: Se
   if (r.llm_provider === 'gateway')
     return (
       <ChatGatewayConnection
-        key={fingerprint(
-          r.gateway_provider,
-          text(valueOf(data, GATEWAY_ADDRESS_KEY)),
-        )}
+        key={fingerprint(r.gateway_provider, text(valueOf(data, GATEWAY_ADDRESS_KEY)))}
         r={r}
         client={client}
       />

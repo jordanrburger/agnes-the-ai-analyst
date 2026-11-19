@@ -313,7 +313,7 @@ def test_a_chat_gateway_needs_an_allowed_host_and_an_acknowledgement(seeded_app,
     assert same_host.status_code == 200, same_host.text
     named = {"provider": "openai_compat", "base_url": "https://gw.example.com:4000/v1", "models": ["mistral-large-2"]}
     assert save({"ai": {"providers": {"gw": named}}}).status_code == 200
-    on_gateway = {"chat": {"llm": {"provider": "gateway", "gateway": {"provider": "gw"}}}, **switch_on}
+    on_gateway = {"chat": {"llm": {"provider": "gateway", "gateway": {"provider": "gw"}}}}
     missing = save(on_gateway)
     assert (missing.status_code, missing.json()["detail"]["error"]) == (422, "chat_llm_gateway_provider_invalid")
     both_formats = {**named, "anthropic_base_url": "https://gw.example.com:4000"}
