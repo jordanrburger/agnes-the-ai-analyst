@@ -134,25 +134,40 @@ def changed_keys(this_html: str, other_html: str) -> list[str]:
 
 MAX_WORD_DIFF_CHARS = 2000
 MAX_REMOVED_CHARS = 2000
+MAX_CHANGES_PER_BLOCK = 20
+ANCHOR_WORDS = 6
 
 
-def _removed_in_block(before: str, after: str) -> str:
+def _whole(text: str) -> dict[str, str]:
+    return {"old": text[:MAX_REMOVED_CHARS], "new": "", "before": ""}
+
+
+def _changes_in_block(before: str, after: str) -> list[dict[str, str]]:
     if len(before) > MAX_WORD_DIFF_CHARS or len(after) > MAX_WORD_DIFF_CHARS:
-        return before[:MAX_REMOVED_CHARS]
+        return [_whole(before)]
     old_words = before.split(" ")
-    matcher = difflib.SequenceMatcher(a=old_words, b=after.split(" "), autojunk=False)
-    parts = [
-        " ".join(old_words[a1:a2]) for op, a1, a2, _b1, _b2 in matcher.get_opcodes() if op in ("delete", "replace")
+    new_words = after.split(" ")
+    matcher = difflib.SequenceMatcher(a=old_words, b=new_words, autojunk=False)
+    return [
+        {
+            "old": " ".join(old_words[a1:a2])[:MAX_REMOVED_CHARS],
+            "new": " ".join(new_words[b1:b2]),
+            "before": " ".join(new_words[max(0, b1 - ANCHOR_WORDS) : b1]),
+        }
+        for op, a1, a2, b1, b2 in matcher.get_opcodes()
+        if op != "equal"
     ]
-    return " … ".join(parts)[:MAX_REMOVED_CHARS]
 
 
-def removed_words(this_html: str, other_html: str) -> dict[str, str]:
-    """Text OTHER has that THIS lacks, keyed like :func:`changed_keys`.
+def removed_words(this_html: str, other_html: str) -> dict[str, list[dict[str, str]]]:
+    """Word changes from OTHER to THIS, keyed like :func:`changed_keys`.
 
-    A replaced block pairs with its counterpart by position and keeps only
-    the removed words; old blocks with no counterpart, and blocks deleted
-    outright, attach to the THIS block that now sits where they were (the
+    Each change is ``{old, new, before}``: the words OTHER had, the words THIS
+    has in their place, and up to six words of THIS just before them, so the
+    page can strike the old words through right beside the new ones. A
+    replaced block pairs with its counterpart by position; old blocks with no
+    counterpart, and blocks deleted outright, attach whole (``new`` and
+    ``before`` empty) to the THIS block that now sits where they were (the
     last one when they were at the end).
     """
     this_blocks = block_texts(this_html)
@@ -160,19 +175,19 @@ def removed_words(this_html: str, other_html: str) -> dict[str, str]:
     if not this_blocks:
         return {}
     matcher = difflib.SequenceMatcher(a=other_blocks, b=this_blocks, autojunk=False)
-    removed: dict[str, list[str]] = {}
+    removed: dict[str, list[dict[str, str]]] = {}
 
-    def attach(index: int, text: str) -> None:
-        if text:
-            removed.setdefault(this_blocks[min(index, len(this_blocks) - 1)][:MAX_KEY_CHARS], []).append(text)
+    def attach(index: int, changes: list[dict[str, str]]) -> None:
+        if changes:
+            removed.setdefault(this_blocks[min(index, len(this_blocks) - 1)][:MAX_KEY_CHARS], []).extend(changes)
 
     for op, a1, a2, b1, b2 in matcher.get_opcodes():
         if op == "delete":
-            attach(b1, " … ".join(other_blocks[a1:a2])[:MAX_REMOVED_CHARS])
+            attach(b1, [_whole(" … ".join(other_blocks[a1:a2]))])
         elif op == "replace":
             paired = min(a2 - a1, b2 - b1)
             for offset in range(paired):
-                attach(b1 + offset, _removed_in_block(other_blocks[a1 + offset], this_blocks[b1 + offset]))
+                attach(b1 + offset, _changes_in_block(other_blocks[a1 + offset], this_blocks[b1 + offset]))
             if a2 - a1 > paired:
-                attach(b2 - 1, " … ".join(other_blocks[a1 + paired : a2])[:MAX_REMOVED_CHARS])
-    return {key: " … ".join(parts)[:MAX_REMOVED_CHARS] for key, parts in removed.items()}
+                attach(b2 - 1, [_whole(" … ".join(other_blocks[a1 + paired : a2]))])
+    return {key: changes[:MAX_CHANGES_PER_BLOCK] for key, changes in removed.items()}

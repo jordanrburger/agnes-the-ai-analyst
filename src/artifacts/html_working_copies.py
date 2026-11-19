@@ -557,6 +557,17 @@ class HtmlWorkingCopies:
 
         if not 1 <= limit <= editing.MAX_OUTLINE_LIMIT:
             raise editing._invalid(f"limit must be 1 to {editing.MAX_OUTLINE_LIMIT}")
+        artifact = self._artifact(actor, artifact_id)
+        if _repo().get(artifact_id, self._owner(actor)) is None:
+            self.artifacts._refuse_if_trashed(artifact)
+            head = self._head(artifact_id)
+            if head is None:
+                raise WorkingCopyNotFound("This artifact has no published version to start a working copy from")
+            result = self.editor.outline(
+                actor=actor, artifact_id=artifact_id, version=int(head), cursor=cursor, limit=limit
+            )
+            result["working_copy_revision"] = 0
+            return result
         copy, row = self._current(actor, artifact_id)
         revision = int(copy["revision"])
         self.artifacts.charge_export(

@@ -1966,6 +1966,8 @@ def _artifact_edit(ctx: _Ctx) -> None:
     source = _int(ctx.get("from_version"))
     ctx.fact("Edits the page of version", str(source) if source is not None else None)
     ctx.fact("Version note", _str(ctx.get("note")))
+    if ctx.get("to") == "working_copy":
+        ctx.fact("Goes to", "your private working copy; readers keep seeing the published version")
     if look_changes or taken:
         ctx.warn("This changes the design or behaviour of the page; a locked look refuses it.")
     ctx.note(
@@ -2002,6 +2004,39 @@ def _artifact_lock(ctx: _Ctx) -> None:
         "Locked, every publish that changes the design or behaviour part is refused until the owner unlocks; "
         "text and data edits keep working. Only the owner can do this."
     )
+
+
+def _working_copy_publish(ctx: _Ctx) -> None:
+    _resolve(ctx)
+    ctx.strong("publish your unpublished changes")
+    ctx.text(" to ")
+    ctx.target()
+    revision = _int(ctx.get("expected_revision"))
+    ctx.fact("Working copy revision", str(revision) if revision is not None else None)
+    ctx.fact("Version note", _str(ctx.get("note")))
+    if ctx.get("overwrite") is True:
+        ctx.warn("A newer version was published meanwhile; this replaces what it shows with your copy.")
+    ctx.note("Readers see the new version right away, and the working copy is deleted.")
+
+
+def _working_copy_discard(ctx: _Ctx) -> None:
+    _resolve(ctx)
+    ctx.strong("discard your unpublished changes")
+    ctx.text(" to ")
+    ctx.target()
+    ctx.note("The working copy and its earlier revisions are deleted. Readers keep seeing the published version.")
+
+
+def _working_copy_restore(ctx: _Ctx) -> None:
+    _resolve(ctx)
+    ctx.strong("return your working copy")
+    ctx.text(" of ")
+    ctx.target()
+    revision = _int(ctx.get("revision"))
+    ctx.fact("Back to revision", str(revision) if revision is not None else None)
+    expected = _int(ctx.get("expected_revision"))
+    ctx.fact("Current revision", str(expected) if expected is not None else None)
+    ctx.note("Nothing is published. Readers keep seeing the published version.")
 
 
 def _page_trash(ctx: _Ctx) -> None:
@@ -2127,6 +2162,9 @@ ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
     "artifact_page_section_replace": ("Replace a page section", _section_replace),
     "artifact_page_convert_media": ("Convert inline media of a page", _convert_media),
     "artifact_edit": ("Change an HTML artifact", _artifact_edit),
+    "artifact_working_copy_publish": ("Publish your unpublished changes", _working_copy_publish),
+    "artifact_working_copy_discard": ("Discard your unpublished changes", _working_copy_discard),
+    "artifact_working_copy_restore": ("Return your working copy to a revision", _working_copy_restore),
     "artifact_lock": ("Lock or unlock the look of an artifact", _artifact_lock),
     "artifact_render": ("Render a page in a browser", _artifact_render),
     "artifact_sheet_create": ("Create a Sheet", _sheet_create),

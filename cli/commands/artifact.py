@@ -975,7 +975,7 @@ def _wc_path(artifact_id: str, tail: str = "") -> str:
 
 @wc_app.command("show")
 def working_copy_show(artifact_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(False, "--json")):
-    """Show your working copy: its revision, the version it started from and the revisions kept.
+    """Show your working copy: its revision, base version and kept revisions.
 
     The revision printed is the number to pass as --expected-revision to publish or restore.
     """
@@ -1041,7 +1041,9 @@ def working_copy_discard(artifact_id: str = _ARTIFACT_REF):
 @wc_app.command("restore")
 def working_copy_restore(
     artifact_id: str = _ARTIFACT_REF,
-    revision: int = typer.Option(..., "--revision", min=1, help="The kept revision to return to"),
+    revision: int = typer.Option(
+        ..., "--revision", min=0, help="The kept revision to return to (0 is the version the copy started from)"
+    ),
     expected_revision: int = typer.Option(
         ..., "--expected-revision", min=1, help="The revision from working-copy show"
     ),

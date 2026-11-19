@@ -441,6 +441,7 @@ export function Lead() {
 
 export interface MenuHandlers {
   edit?: OverflowMenuItem
+  workingCopy?: OverflowMenuItem[]
   shownUrl?: string | null
   newTabHref?: string
   printUrl?: string | null
@@ -491,7 +492,10 @@ export function viewerMenu(
   const trashed = artifact.status === 'trashed'
   const hides = readerHides(artifact, level)
   const live = !!artifact.url && !trashed
-  const edit: OverflowMenuItem[] = on.edit && on.narrow && !trashed ? [on.edit] : []
+  const edit: OverflowMenuItem[] = [
+    ...(on.edit && on.narrow && !trashed ? [on.edit] : []),
+    ...(on.narrow && !trashed ? (on.workingCopy ?? []) : []),
+  ]
   const links: OverflowMenuItem[] = []
   if (live) {
     if (on.newTabHref) links.push({ label: 'Open in new tab', href: on.newTabHref, external: true })

@@ -11,6 +11,7 @@ import {
   type SendContext,
 } from '../chat/stream'
 import { approvalCard } from '../chat/transcriptReducer'
+import { userBlocks } from '../chat/userBlocks'
 
 export type AskAnswerStatus = 'starting' | 'working' | 'writing' | 'done' | 'failed'
 
@@ -74,7 +75,7 @@ export function answersFrom(chatId: string, messages: readonly HistoryMessage[])
     const content = typeof message.content === 'string' ? message.content : ''
     if (message.role === 'user') {
       if (open?.text) out.push(open)
-      open = finished(content, '', chatId, message.turn_id ?? null)
+      open = finished(userBlocks(content).question, '', chatId, message.turn_id ?? null)
     } else if (message.role === 'assistant' && open) {
       open.text = open.text ? `${open.text}\n\n${content}` : content
       open.turnId = open.turnId ?? message.turn_id ?? null

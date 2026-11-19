@@ -100,7 +100,7 @@ import { offerItems } from './offer'
 import type { NoteItem } from '../../patterns'
 import { ReadingNow, cursorItems, usePresence } from './presence'
 import { AGNES_PANEL, useAgnesPanel, type AgnesPassage } from './agnesPanel'
-import { AnswerEdits, WorkingCopyTools, useWorkingCopy } from './workingCopy'
+import { AnswerEdits, useWorkingCopy, useWorkingCopyTools } from './workingCopy'
 
 const RAIL_HOLD_QUERY = '(max-width: 1599px)'
 
@@ -635,7 +635,18 @@ export function useArtifactViewer(
   const clearAgnesPassage = useCallback(() => setAgnesPassage(null), [])
   const agnesOn = bootstrap.switches?.artifact_agnes_panel === true && !!viewer?.ask_url && !trashed
   const wc = useWorkingCopy(api, id, agnesOn && manage)
-  const [diffFrom, setDiffFrom] = useState<number | null>(null)
+  const wcTools = useWorkingCopyTools({
+    copy: trashed ? null : wc.copy,
+    client: wc.client,
+    brand,
+    onPublished: (version) => {
+      setPicked(null)
+      setShownHead(version)
+      void refresh()
+    },
+    onDiscarded: () => void refresh(),
+    onStale: () => void wc.query.refetch(),
+  })
   const [diffShown, setDiffShown] = useState(true)
   const agnes = useAgnesPanel(api, {
     id,
@@ -653,10 +664,7 @@ export function useArtifactViewer(
         copy={wc.copy}
         client={wc.client}
         brand={brand}
-        onRestored={() => {
-          setDiffFrom(null)
-          void wc.query.refetch()
-        }}
+        onRestored={() => void wc.query.refetch()}
       />
     ),
     onTurnDone: ({ turnId }) => {
@@ -664,13 +672,13 @@ export function useArtifactViewer(
       void wc.query.refetch().then((result) => {
         const turn = result.data?.turns.find((t) => t.turn_id === turnId)
         if (!turn) return
-        setDiffFrom(turn.before_revision)
         setDiffShown(true)
         setPicked(null)
       })
     },
   })
   const agnesOnRef = useRef(agnes.on)
+  const copyShownRef = useRef(false)
   agnesOnRef.current = agnes.on
   const openAgnes = () => {
     if (narrow) setPhoneContents(false)
@@ -897,8 +905,8 @@ export function useArtifactViewer(
         postToFrame({ type: 'pub-anchors', anchors: anchorsRef.current })
         postToFrame({
           type: 'pub-config',
-          comment: mayComment.current === true,
-          link: passageRef.current !== null,
+          comment: mayComment.current === true && !copyShownRef.current,
+          link: passageRef.current !== null && !copyShownRef.current,
           ask: askLabelRef.current,
         })
         if (pendingReveal.current) {
@@ -908,7 +916,8 @@ export function useArtifactViewer(
         }
       } else if (msg.type === 'pub-comment') {
         const exact = typeof msg.exact === 'string' ? msg.exact.trim() : ''
-        if (!exact || exact.length > 2000 || mayComment.current !== true) return
+        if (!exact || exact.length > 2000 || mayComment.current !== true || copyShownRef.current)
+          return
         setPassage({
           exact,
           prefix: typeof msg.prefix === 'string' ? msg.prefix.slice(-64) : '',
@@ -937,7 +946,8 @@ export function useArtifactViewer(
           if (agnesOnRef.current && msg.page == null) setAgnesPassage(selected)
           return
         }
-        if (panelNow.current !== 'comments' || mayComment.current !== true) return
+        if (panelNow.current !== 'comments' || mayComment.current !== true || copyShownRef.current)
+          return
         selectPassage.current(selected)
       } else if (msg.type === 'pub-passage-link') {
         const target = passageRef.current
@@ -1330,6 +1340,7 @@ export function useArtifactViewer(
     },
   }
   const copyShown = !!wc.copy && !onPage && picked === null && !comparing && !trashed
+  copyShownRef.current = copyShown
   const allPanels: ViewerPanel[] = [
     {
       value: 'comments',
@@ -1495,23 +1506,7 @@ export function useArtifactViewer(
       ) : undefined,
       tools: trashed ? undefined : (
         <>
-          {wc.copy && (
-            <WorkingCopyTools
-              copy={wc.copy}
-              client={wc.client}
-              brand={brand}
-              onPublished={(version) => {
-                setDiffFrom(null)
-                setPicked(null)
-                setShownHead(version)
-                void refresh()
-              }}
-              onDiscarded={() => {
-                setDiffFrom(null)
-                void refresh()
-              }}
-            />
-          )}
+          {wcTools.node}
           {a.viewer?.edit && (
             <EditTool
               edit={a.viewer.edit}
@@ -1588,13 +1583,16 @@ export function useArtifactViewer(
           a.viewer?.may_start_chat && !a.viewer.ask_url && !onPage && !trashed && a.share_id
             ? `/chat?artifact=${encodeURIComponent(a.share_id)}`
             : null,
+        workingCopy: wcTools.menu,
         edit: a.viewer?.edit
-          ? editHref(a.viewer.edit, id)
-            ? { label: editLabel(a.viewer.edit, brand), href: editHref(a.viewer.edit, id)! }
-            : {
-                label: editLabel(a.viewer.edit, brand),
-                onSelect: a.viewer.edit.state === 'final' ? reopenToEdit : startEdit,
-              }
+          ? a.viewer.edit.state === 'edit' && a.viewer.edit.route === 'agnes' && agnes.on
+            ? { label: editLabel(a.viewer.edit, brand), onSelect: openAgnes }
+            : editHref(a.viewer.edit, id)
+              ? { label: editLabel(a.viewer.edit, brand), href: editHref(a.viewer.edit, id)! }
+              : {
+                  label: editLabel(a.viewer.edit, brand),
+                  onSelect: a.viewer.edit.state === 'final' ? reopenToEdit : startEdit,
+                }
           : undefined,
         settings: () => setSettings(at(a.viewer?.level, 'manage') ? 'pd-sheet' : 'pd-details'),
         offer:
@@ -1679,13 +1677,10 @@ export function useArtifactViewer(
                       (a.data_mode ?? 'none') !== 'none'
                         ? 'Live data charts don’t show in this preview.'
                         : undefined,
-                    action:
-                      diffFrom !== null
-                        ? {
-                            label: diffShown ? 'Hide changes' : 'Show changes',
-                            onClick: () => setDiffShown((v) => !v),
-                          }
-                        : undefined,
+                    action: {
+                      label: diffShown ? 'Hide changes' : 'Show changes',
+                      onClick: () => setDiffShown((v) => !v),
+                    },
                   },
                 ]
               : []),
@@ -1762,12 +1757,12 @@ export function useArtifactViewer(
           bare
           title={`${a.title || 'Untitled artifact'}, your unpublished changes`}
           seed={a.id}
-          loadKey={`wc:${wc.copy.id}:${wc.copy.revision}:${diffShown ? (diffFrom ?? '') : ''}:${reloadTick}`}
+          loadKey={`wc:${wc.copy.id}:${wc.copy.revision}:${diffShown ? 'changes' : ''}:${reloadTick}`}
           load={() => {
             const copy = wc.copy
             if (!copy) return Promise.resolve(null)
             return wc.client
-              .previewUrl(copy.id, copy.revision, diffShown ? diffFrom : null)
+              .previewUrl(copy.id, copy.revision, diffShown ? 0 : null)
               .catch(() => null)
           }}
         />

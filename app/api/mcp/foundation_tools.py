@@ -18513,7 +18513,9 @@ def register_foundation_tools(
         working_copy=true lists the caller's own working copy at its current
         revision instead (version is ignored; the answer's version is the one
         the copy started from and working_copy_revision its revision); its
-        span ids are what artifact_edit to="working_copy" accepts.
+        span ids are what artifact_edit to="working_copy" accepts. Before the
+        first edit there is no copy yet, so it lists the head version with
+        working_copy_revision 0.
         Mirrors GET /api/artifacts/{id}/versions/{version}/outline.
         """
         resolved = await _artifact_id(artifact_id)

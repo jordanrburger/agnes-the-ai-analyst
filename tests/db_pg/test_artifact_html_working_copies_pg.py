@@ -201,6 +201,31 @@ def test_the_routes_edit_read_publish_and_a_publish_retry_returns_the_same_versi
     assert _one("SELECT count(*) FROM artifact_versions WHERE artifact_id = :a AND state = 'live'", a=aid) == 2
 
 
+def test_a_first_edit_reads_the_head_through_the_copy_outline_and_its_undo_returns_to_the_start(env):
+    c, tok = env
+    aid = _create(c, tok)
+    url = f"/api/artifacts/{aid}"
+
+    before = c.get(f"{url}/versions/1/outline", params={"working_copy": "true"}, headers=tok)
+    span = next(s["id"] for s in before.json()["data"] if "4.1M" in s["text"])
+    edited = c.post(
+        f"{url}/edits",
+        json={
+            "base_version": 1,
+            "ops": [{"op": "replace_text", "span": span, "new": "EMEA total: 4.3M"}],
+            "idempotency_key": "first-1",
+            "to": "working_copy",
+        },
+        headers=tok,
+    )
+    undone = c.post(f"{url}/working-copy/restore", json={"revision": 0, "expected_revision": 1}, headers=tok)
+
+    assert (before.status_code, before.json()["working_copy_revision"]) == (200, 0)
+    assert edited.status_code == 200
+    assert undone.status_code == 200 and undone.json()["working_copy_revision"] == 2
+    assert _copies().get(actor=OWNER, artifact_id=aid, content=True)["content"]["html"] == HTML
+
+
 def test_the_routes_answer_404_to_a_person_without_a_copy_and_when_the_switch_is_off(env, seeded_app_both, monkeypatch):
     c, tok = env
     aid = _create(c, tok)

@@ -196,7 +196,7 @@ class WorkingCopyPublishResult(BaseModel):
 
 
 class WorkingCopyRestoreRequest(BaseModel):
-    revision: int = Field(ge=1)
+    revision: int = Field(ge=0)
     expected_revision: int = Field(ge=1)
 
 
@@ -439,7 +439,8 @@ def version_outline(
     `working_copy=true` outlines the caller's own working copy at its current revision instead (`number` is
     ignored; the answer's `version` is the version the copy started from and `working_copy_revision` its
     revision); the span ids belong to that revision's page and `POST .../edits` with `to: "working_copy"`
-    accepts them. `404 working_copy_not_found` when the caller has none, `404 artifact_agnes_panel_disabled`
+    accepts them. While the caller has none yet it lists the head version with `working_copy_revision` 0, whose span
+    ids the first `to: "working_copy"` edit accepts. `404 artifact_agnes_panel_disabled`
     while the working-copy switch is off.
     """
     from src.artifacts.artifact_edit import ArtifactEditor

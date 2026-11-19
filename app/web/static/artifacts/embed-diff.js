@@ -22,10 +22,13 @@
  * throws: a highlight is a hint, never a reason for the preview to break.
  *
  * INLINE MODE. When the island also carries "removed" (the owner's working
- * copy preview), each block with removed words gets a leading
- * <del data-agnes-chrome> holding them, beside the tinted block. The words
- * are inserted with textContent; the <del> nodes are dropped and rebuilt on
- * every pass so they never leak into the text the keys are matched against.
+ * copy preview), each block lists its word changes as {old, new, before}.
+ * The new words are wrapped in a tinted <span data-agnes-chrome> and the old
+ * ones are struck through in a <del data-agnes-chrome> right before them,
+ * found by the words just before the change; a change that cannot be found
+ * falls back to a leading <del> and a tinted block. The words are inserted
+ * with textContent; both kinds of node are undone and rebuilt on every pass
+ * so they never leak into the text the keys are matched against.
  *
  * Colours use the var(--x, fallback) form (the raw-hex design guard).
  */
@@ -41,7 +44,11 @@
     " box-shadow: inset 3px 0 0 var(--agnes-diff-new, #16a34a) !important; }\n" +
     ".agnes-diff-mark-old { background: rgba(239,68,68,.14) !important;" +
     " box-shadow: inset 3px 0 0 var(--agnes-diff-old, #dc2626) !important; }\n" +
-    ".agnes-diff-del { text-decoration: line-through !important; margin-right: .4em; font-weight: inherit; }\n" +
+    ".agnes-diff-del { text-decoration: line-through !important; margin-right: .25em; font-weight: inherit;" +
+    " color: inherit; background: rgba(239,68,68,.14) !important; border-radius: 2px; }\n" +
+    ".agnes-diff-gap { margin-left: .25em; }\n" +
+    ".agnes-diff-word { background: rgba(34,197,94,.28) !important; border-radius: 2px; }\n" +
+    ".agnes-diff-mark-line { box-shadow: inset 3px 0 0 var(--agnes-diff-new, #16a34a) !important; }\n" +
     ".agnes-diff-focus { outline: 2px solid var(--agnes-diff-focus, #2563eb) !important; outline-offset: 2px; }\n" +
     ".agnes-diff-pill { position: fixed; right: 1rem; bottom: 1rem; z-index: 2147483000;" +
     " display: flex; align-items: center; gap: .35rem; padding: .3rem .6rem; border-radius: 999px;" +
@@ -76,7 +83,13 @@
     if (raw && typeof raw === "object" && !Array.isArray(raw)) {
       var names = Object.keys(raw);
       for (var j = 0; j < names.length; j++) {
-        if (typeof raw[names[j]] === "string") removed[names[j]] = raw[names[j]];
+        var items = Array.isArray(raw[names[j]]) ? raw[names[j]] : [];
+        var changes = [];
+        for (var c = 0; c < items.length; c++) {
+          var item = items[c] || {};
+          changes.push({ old: String(item.old || ""), new: String(item.new || ""), before: String(item.before || "") });
+        }
+        if (changes.length) removed[names[j]] = changes;
       }
     }
     return { side: data.side === "old" ? "old" : "new", keys: keys, removed: removed };
@@ -96,10 +109,78 @@
     return state.pill && state.pill.contains(el);
   }
 
-  function mark() {
-    var cls = MARK + "-" + state.diff.side;
+  function unmark() {
     var stale = document.querySelectorAll("del[data-agnes-chrome]");
     for (var s = 0; s < stale.length; s++) stale[s].parentNode.removeChild(stale[s]);
+    var words = document.querySelectorAll("span[data-agnes-chrome]");
+    for (var w = 0; w < words.length; w++) {
+      var parent = words[w].parentNode;
+      while (words[w].firstChild) parent.insertBefore(words[w].firstChild, words[w]);
+      parent.removeChild(words[w]);
+      parent.normalize();
+    }
+  }
+
+  function textMap(el) {
+    var walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    var text = "";
+    var map = [];
+    var node;
+    while ((node = walker.nextNode())) {
+      if (node.parentNode && node.parentNode.closest && node.parentNode.closest("del[data-agnes-chrome], [data-pub-chip]")) continue;
+      var data = node.data;
+      for (var i = 0; i < data.length; i++) {
+        var ch = data.charAt(i);
+        if (/[\u200B\u200C\u200D\u2060\uFEFF]/.test(ch)) continue;
+        if (/\s/.test(ch)) {
+          if (!text.length || text.charAt(text.length - 1) === " ") continue;
+          ch = " ";
+        }
+        text += ch;
+        map.push([node, i]);
+      }
+    }
+    return { text: text, map: map };
+  }
+
+  function strike(words, gap) {
+    var del = document.createElement("del");
+    del.className = gap ? "agnes-diff-del agnes-diff-gap" : "agnes-diff-del";
+    del.setAttribute("data-agnes-chrome", "");
+    del.textContent = words;
+    return del;
+  }
+
+  function placeInline(el, change) {
+    var needle = change.before ? change.before + (change.new ? " " + change.new : "") : change.new;
+    if (!needle) return false;
+    var found = textMap(el);
+    var at = found.text.indexOf(needle);
+    if (at < 0) return false;
+    var range = document.createRange();
+    if (!change.new) {
+      var last = found.map[at + needle.length - 1];
+      range.setStart(last[0], last[1] + 1);
+      range.collapse(true);
+      if (change.old) range.insertNode(strike(change.old, true));
+      return true;
+    }
+    var from = found.map[at + needle.length - change.new.length];
+    var to = found.map[at + needle.length - 1];
+    range.setStart(from[0], from[1]);
+    range.setEnd(to[0], to[1] + 1);
+    var span = document.createElement("span");
+    span.className = "agnes-diff-word";
+    span.setAttribute("data-agnes-chrome", "");
+    span.appendChild(range.extractContents());
+    range.insertNode(span);
+    if (change.old) span.parentNode.insertBefore(strike(change.old), span);
+    return true;
+  }
+
+  function mark() {
+    var cls = MARK + "-" + state.diff.side;
+    unmark();
     var nodes = document.querySelectorAll(BLOCKS);
     var marked = [];
     var inserts = [];
@@ -109,7 +190,7 @@
       var key = truncate(normalize(el.textContent));
       if (key && state.diff.removed[key]) inserts.push([el, state.diff.removed[key]]);
       if (key && (state.diff.keys[key] || state.diff.removed[key])) {
-        if (state.diff.keys[key]) el.classList.add(cls);
+        if (state.diff.keys[key] && !state.diff.removed[key]) el.classList.add(cls);
         // Count only the outermost marked block: a <p> inside a marked <li>
         // is the same change, not a second one.
         var outer = true;
@@ -123,11 +204,22 @@
       }
     }
     for (var k = 0; k < inserts.length; k++) {
-      var del = document.createElement("del");
-      del.className = "agnes-diff-del " + MARK + "-old";
-      del.setAttribute("data-agnes-chrome", "");
-      del.textContent = inserts[k][1];
-      inserts[k][0].insertBefore(del, inserts[k][0].firstChild);
+      var block = inserts[k][0];
+      var changes = inserts[k][1];
+      var inline = true;
+      for (var m = 0; m < changes.length; m++) {
+        var placed = false;
+        try {
+          placed = placeInline(block, changes[m]);
+        } catch (e) {
+          placed = false;
+        }
+        if (!placed) {
+          inline = false;
+          if (changes[m].old) block.insertBefore(strike(changes[m].old), block.firstChild);
+        }
+      }
+      block.classList.add(inline ? MARK + "-line" : cls);
     }
     state.marked = marked;
   }

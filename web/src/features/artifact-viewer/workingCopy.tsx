@@ -5,7 +5,7 @@ import type { ApiClient } from '../../api/client'
 import { humanError } from '../../api/errorMessages'
 import { ApiError } from '../../api/errors'
 import type { components } from '../../api/schema'
-import { ConfirmAction, StatusMark } from '../../patterns'
+import { ConfirmAction, StatusMark, type OverflowMenuItem } from '../../patterns'
 import { pluralize } from '../../patterns/pluralize'
 import { toast } from '../../patterns/toast'
 import type { AskAnswer } from '../ask-dock/useAskThread'
@@ -74,30 +74,36 @@ export function useWorkingCopy(api: ApiClient, id: string, enabled: boolean) {
 
 export const nextVersion = (copy: WorkingCopy) => (copy.head_version ?? copy.base_version) + 1
 
-export function WorkingCopyTools({
+export interface WorkingCopyToolsProps {
+  copy: WorkingCopy | null
+  client: WorkingCopyApi
+  brand: string
+  onPublished: (version: number) => void
+  onDiscarded: () => void
+  onStale: () => void
+}
+
+export function useWorkingCopyTools({
   copy,
   client,
   brand,
   onPublished,
   onDiscarded,
-}: {
-  copy: WorkingCopy
-  client: WorkingCopyApi
-  brand: string
-  onPublished: (version: number) => void
-  onDiscarded: () => void
-}) {
+  onStale,
+}: WorkingCopyToolsProps) {
   const [confirm, setConfirm] = useState<'discard' | 'stale' | null>(null)
   const publish = useMutation({
-    mutationFn: (overwrite: boolean) => client.publish(copy.revision, overwrite),
+    mutationFn: (overwrite: boolean) => client.publish(copy?.revision ?? 0, overwrite),
     onSuccess: (result) => {
       setConfirm(null)
       toast.success(`Published as v${result.published_version}`)
       onPublished(result.published_version)
     },
     onError: (error) => {
-      if (errorCode(error) === 'working_copy_stale') setConfirm('stale')
-      else toast.error(humanError(error))
+      if (errorCode(error) === 'working_copy_stale') {
+        setConfirm('stale')
+        onStale()
+      } else toast.error(humanError(error))
     },
   })
   const discard = useMutation({
@@ -109,9 +115,11 @@ export function WorkingCopyTools({
     },
     onError: (error) => toast.error(humanError(error)),
   })
+  if (!copy) return { node: null, menu: [] }
   const head = copy.head_version ?? copy.base_version
   const changes = copy.turns.length || copy.revisions.length
-  return (
+  const publishLabel = `Publish v${nextVersion(copy)}`
+  const node = (
     <>
       <StatusMark tone="unpublished" />
       <Button type="button" variant="invisible" size="small" onClick={() => setConfirm('discard')}>
@@ -123,7 +131,7 @@ export function WorkingCopyTools({
         isLoading={publish.isPending}
         onClick={() => publish.mutate(false)}
       >
-        {`Publish v${nextVersion(copy)}`}
+        {publishLabel}
       </Button>
       <ConfirmAction
         open={confirm === 'discard'}
@@ -156,6 +164,15 @@ export function WorkingCopyTools({
       </ConfirmAction>
     </>
   )
+  const menu: OverflowMenuItem[] = [
+    { label: publishLabel, onSelect: () => publish.mutate(false), disabled: publish.isPending },
+    { label: 'Discard unpublished changes', onSelect: () => setConfirm('discard') },
+  ]
+  return { node, menu }
+}
+
+export function WorkingCopyTools(props: WorkingCopyToolsProps & { copy: WorkingCopy }) {
+  return useWorkingCopyTools(props).node
 }
 
 export function undoneBy(copy: WorkingCopy, turn: WorkingCopyTurn): boolean {

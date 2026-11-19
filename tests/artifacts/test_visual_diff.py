@@ -74,18 +74,32 @@ def test_garbage_input_never_raises():
         (
             "<p>Revenue grew ten percent</p>",
             "<p>Revenue fell sharply ten percent</p>",
-            {"Revenue grew ten percent": "fell sharply"},
+            {"Revenue grew ten percent": [{"old": "fell sharply", "new": "grew", "before": "Revenue"}]},
         ),
-        ("<p>kept</p><p>tail</p>", "<p>kept</p><p>gone block</p><p>tail</p>", {"tail": "gone block"}),
-        ("<p>a</p><p>b</p>", "<p>a</p><p>b</p><p>cut at end</p>", {"b": "cut at end"}),
+        (
+            "<p>kept</p><p>tail</p>",
+            "<p>kept</p><p>gone block</p><p>tail</p>",
+            {"tail": [{"old": "gone block", "new": "", "before": ""}]},
+        ),
+        (
+            "<p>a</p><p>b</p>",
+            "<p>a</p><p>b</p><p>cut at end</p>",
+            {"b": [{"old": "cut at end", "new": "", "before": ""}]},
+        ),
         ("<p>same</p>", "<p>same</p>", {}),
         (
             "<p>same " + "n" * 2100 + "</p>",
             "<p>same " + "o" * 2100 + "</p>",
-            {("same " + "n" * 2100)[:MAX_KEY_CHARS]: "same " + "o" * 1995},
+            {("same " + "n" * 2100)[:MAX_KEY_CHARS]: [{"old": "same " + "o" * 1995, "new": "", "before": ""}]},
         ),
     ],
-    ids=["replaced-words", "deleted-block", "deleted-at-end", "unchanged", "oversize-block-falls-back-whole"],
+    ids=[
+        "replaced-words",
+        "deleted-block",
+        "deleted-at-end",
+        "unchanged",
+        "oversize-block-falls-back-whole",
+    ],
 )
 def test_removed_words_follow_the_diff_opcodes(new, old, expected):
     assert removed_words(new, old) == expected

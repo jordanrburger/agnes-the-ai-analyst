@@ -97,6 +97,7 @@ it('publishes over a newer version only when asked to', async () => {
       brand="Agnes"
       onPublished={onPublished}
       onDiscarded={vi.fn()}
+      onStale={vi.fn()}
     />,
   )
   fireEvent.click(screen.getByRole('button', { name: 'Publish v5' }))

@@ -4122,10 +4122,10 @@ def _html_working_copy_preview(request: Request, working_copy_id: str, redeemed:
     plan = _embed_plan(
         request, artifacts_repo().get(copy["artifact_id"]), mode=embed_support.FRAMED, parent_origin=parent
     )
-    page = after["html"]
+    page = b"".join(_with_head_snippet(iter([after["html"].encode("utf-8")]), b"", paper=True)).decode("utf-8")
     if before is not None:
         page += _diff_island(after["html"], before["html"], revision > (vs or 0), inline=True).decode("utf-8")
-    page += plan.tail.decode("utf-8")
+    page += plan.tail.decode("utf-8") + "\n" + pages.review_helper_script_tag(parent)
     response = Response(content=page, media_type="text/html; charset=utf-8")
     apply_content_headers(response, asset_origin=asset_origin_for(request), google_frames=plan.google_frames)
     apply_embed_headers(
