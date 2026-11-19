@@ -818,20 +818,23 @@ Sizes: S is up to half a day, M one to two days, L three to four days. Tasks
 Roughly two weeks for one developer, or about one week with tasks 4–10 in
 parallel after 1–3.
 
-## 10. Open questions for the owner
+## 10. Decisions by the owner (Zdeněk Šrotýř, 19 Nov 2026)
 
-1. **The `never` list:** confirm that the authority graph, accounts, secrets
-   and sign-in, instance configuration and switches, audit trail and bulk
-   deletes stay impossible from a chat even with approval.
-2. **Scope of v1:** hold every other admin-route write (recommended,
-   "admin everywhere"), or start from a short allowlist? Hold ownership
-   transfers in v1 or later?
-3. **Expiry:** the same five minutes as the in-chat approval card
-   (`chat.approval_timeout_seconds`), or longer, so a person away from the
-   screen can still run it after the turn has ended?
-4. **Outside-content warning:** in v1, show "This chat read content from
-   outside Agnes in this turn" on the card when the turn used web fetch,
-   search, a connector or a mailbox tool?
-5. **Same-origin data apps:** should `chat_admin_writes` refuse to turn on
-   while `data_apps.allow_same_origin` is on, since the browser session is
-   then shared with app code?
+The design is approved for building. The open questions were answered as
+follows, and they bind the build:
+
+1. **The `never` list is confirmed in full.** The authority graph, accounts,
+   secrets and sign-in, instance configuration and switches (this feature's
+   own included), the audit trail, bulk deletes, and everything `never` by
+   construction stay impossible from a chat, even with approval.
+2. **Scope of v1:** hold every other admin-route write. Ownership transfers
+   come later, not in v1, so they are `never` in v1 with a note to revisit.
+3. **Expiry:** the existing five minutes (`chat.approval_timeout_seconds`).
+4. **Outside-content warning:** yes, in v1. The card shows "This chat read
+   content from outside Agnes in this turn" when the turn used web fetch,
+   search, a connector or a mailbox tool.
+5. **Same-origin data apps:** `chat_admin_writes` refuses to turn on while
+   `data_apps.allow_same_origin` is on. The setting change answers with a
+   plain reason, and a request held while both are on is refused.
+
+Kai engine chats stay out of scope ("Kai zatím neřešíme").
