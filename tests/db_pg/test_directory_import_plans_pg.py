@@ -343,6 +343,22 @@ def test_imports_a_revert_discarded_read_superseded_until_the_revert_is_reverted
     assert client.get(f"{BASE}/hr/imports/{ids['fourth']}", headers=admin).json()["status"] == "superseded"
 
 
+def test_a_settings_change_makes_an_open_plan_stale_and_a_root_unit_correction_is_a_change(
+    tmp_path, monkeypatch, pg_engine
+):
+    client, admin = _client(tmp_path, monkeypatch, pg_engine)
+    assert client.put(f"{BASE}/hr", json={"generated_at": OLD, "rows": _rows(3)}, headers=admin).status_code == 200
+    open_plan = _plan(client, admin, rows=_rows(3, unit="Ops")).json()
+    assert client.patch(f"{BASE}/hr", json={"stale_after_hours": 48}, headers=admin).status_code == 200
+    stale = _apply(client, admin, open_plan["plan_id"])
+    assert (stale.status_code, stale.json()["detail"]["error"]) == (409, "import_plan_stale")
+
+    explicit = [{"email": f"p{i}@example.com", "unit_path": ["Sales"], "title": f"T{i}"} for i in range(3)]
+    corrected = _plan(client, admin, rows=explicit).json()
+    assert corrected["no_change"] is False
+    assert corrected["summary"]["changed"] == 3
+
+
 def test_reverting_a_removal_derives_the_people_at_the_restored_rank(tmp_path, monkeypatch, pg_engine):
     from src.repositories import directory_repo
 
