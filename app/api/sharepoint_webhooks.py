@@ -52,6 +52,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from starlette.background import BackgroundTask
+from starlette.requests import ClientDisconnect
 
 from app.auth.access import require_sharepoint_enabled
 from connectors.sharepoint import change_scope
@@ -159,7 +160,11 @@ async def receive_sharepoint_webhook(connection_id: str, request: Request) -> Re
         # effects (Graph's own contract: echo verbatim within 10s).
         return PlainTextResponse(validation_token, status_code=200)
 
-    body = await _read_bounded_body(request)
+    try:
+        body = await _read_bounded_body(request)
+    except ClientDisconnect:
+        logger.warning("sharepoint webhook: the sender closed the connection before the body was read")
+        return Response(status_code=499)
 
     try:
         payload = json.loads(body) if body else {}

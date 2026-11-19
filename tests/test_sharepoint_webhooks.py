@@ -277,6 +277,22 @@ class TestNotificationDelivery:
         r = seeded_app["client"].post(f"{BASE}/{conn_id}", json=huge_payload)
         assert r.status_code == 413
 
+    def test_a_sender_that_hangs_up_before_the_body_is_read_gets_a_warning_not_an_error(
+        self, seeded_app, monkeypatch, caplog
+    ):
+        from starlette.requests import ClientDisconnect
+
+        async def hung_up(_request):
+            raise ClientDisconnect()
+
+        monkeypatch.setattr("app.api.sharepoint_webhooks._read_bounded_body", hung_up)
+        conn_id, secret = self._connection_with_secret(seeded_app)
+        with caplog.at_level("WARNING", logger="app.api.sharepoint_webhooks"):
+            r = seeded_app["client"].post(f"{BASE}/{conn_id}", json={"value": [{"clientState": secret}]})
+        assert r.status_code == 499
+        assert [rec.levelname for rec in caplog.records if rec.name == "app.api.sharepoint_webhooks"] == ["WARNING"]
+        assert conn_id not in caplog.text
+
     def test_secret_rotation_invalidates_the_old_clientstate(self, seeded_app, monkeypatch):
         self._stub_extraction_deps(monkeypatch)
         monkeypatch.setattr("app.instance_config.get_value", _config_get_value(_ENABLED_EXTRACTION_CONFIG))
