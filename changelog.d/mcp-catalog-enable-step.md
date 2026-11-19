@@ -1,0 +1,4 @@
+### Changed
+- **Connecting an MCP server from the catalog is now Connect, then Enable.** After Connect, one step picks who gets the server (Everyone by default) and whether write tools are allowed (off by default). A server that signs people in with OAuth says it is enabled and that people connect from My connections, with its tools appearing when the first person signs in; other servers report the tools found. The tool-by-tool and per-group steps are gone from the panel, and tuning single tools stays on the source page.
+- **Catalog servers whose address differs per customer ask for the missing value before Connect**, such as an account name, and show a mistake next to that field.
+- **An MCP source's page shows Member Access**: the groups it is enabled for and whether write tools are allowed, with Edit.

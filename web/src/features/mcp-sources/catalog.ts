@@ -69,3 +69,38 @@ export const AUTH_LABELS: Record<string, string> = {
 export function authLabel(authType: string): string {
   return AUTH_LABELS[authType] ?? authType
 }
+
+export function endpointParams(entry: CatalogEntry) {
+  return entry.endpoint_params ?? []
+}
+
+export function resolveEndpoint(entry: CatalogEntry, values: Record<string, string>): string {
+  return endpointParams(entry).reduce(
+    (url, param) => url.split(`{${param.key}}`).join((values[param.key] ?? '').trim()),
+    entry.endpoint,
+  )
+}
+
+export function paramErrors(
+  entry: CatalogEntry,
+  values: Record<string, string>,
+): Record<string, string> {
+  const errors: Record<string, string> = {}
+  for (const param of endpointParams(entry)) {
+    const value = (values[param.key] ?? '').trim()
+    if (!value) errors[param.key] = `Enter ${param.label.toLowerCase()}.`
+    else if (/[\s/?#@\\]/.test(value)) {
+      errors[param.key] = `${param.label} can't contain spaces or slashes.`
+    }
+  }
+  if (Object.keys(errors).length > 0) return errors
+  try {
+    const url = new URL(resolveEndpoint(entry, values))
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error('scheme')
+  } catch {
+    const first = endpointParams(entry)[0]
+    if (first)
+      errors[first.key] = `That doesn't make a valid address. Check ${first.label.toLowerCase()}.`
+  }
+  return errors
+}

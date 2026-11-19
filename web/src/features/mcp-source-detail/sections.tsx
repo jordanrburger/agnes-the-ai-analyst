@@ -6,6 +6,7 @@ import {
   FactList,
   IndexBody,
   Note,
+  ResourceChip,
   RowActions,
   StatusMark,
   type Column,
@@ -34,6 +35,7 @@ import {
   isOauth,
   isPerUser,
   lastCheckLines,
+  MEMBER_ACCESS_OFF,
   myConnectionState,
   myConnectionText,
   oauthClientSecretText,
@@ -42,6 +44,7 @@ import {
   statusNotes,
   toolCountText,
   vaultStatus,
+  writesText,
 } from './copy'
 import { initialValues, validateExposedName, validateSchedule } from './tools'
 import { instructionsSection, type InstructionsContext } from './instructions'
@@ -143,7 +146,14 @@ export function asideSections(source: MCPSourceDetail): DetailSection[] {
   ]
 }
 
+export interface MemberAccessView {
+  enabled: boolean
+  groups: { id: string; name: string }[]
+  allowWrites: boolean
+}
+
 export interface SourceSectionsContext {
+  memberAccess: MemberAccessView | null
   form: (section: FormSection) => ReactNode
   onSetSecret: (values: FormValues) => Promise<unknown>
   oauth: {
@@ -172,6 +182,32 @@ export interface SourceSectionsContext {
     onMaterialize: (tool: MCPToolSummary) => void
     onDelete: (tool: MCPToolSummary) => void
     busyToolId: string | null
+  }
+}
+
+function memberAccessSection(source: MCPSourceDetail, view: MemberAccessView): DetailSection {
+  return {
+    id: 'member-access',
+    title: 'Member Access',
+    actions: (
+      <RowActions
+        actions={[
+          { label: 'Edit', href: `/admin/mcp-sources/${encodeURIComponent(source.id)}/edit` },
+        ]}
+      />
+    ),
+    body: view.enabled ? (
+      <>
+        <div className="tw:flex tw:flex-wrap tw:gap-2">
+          {view.groups.map((group) => (
+            <ResourceChip key={group.id} kind="group" name={group.name} size="sm" />
+          ))}
+        </div>
+        <Muted>{writesText(view.allowWrites)}</Muted>
+      </>
+    ) : (
+      <Muted>{MEMBER_ACCESS_OFF}</Muted>
+    ),
   }
 }
 
@@ -698,6 +734,7 @@ export function mainSections(source: MCPSourceDetail, ctx: SourceSectionsContext
   if (showsPerUserCoverage(source)) sections.push(coverageSection(source))
   if (isOauth(source)) sections.push(oauthSection(source, ctx))
   if (isPerUser(source)) sections.push(myConnectionSection(source, ctx))
+  if (ctx.memberAccess) sections.push(memberAccessSection(source, ctx.memberAccess))
   sections.push(discoverSection(source, ctx), registeredToolsSection(source, ctx))
   if (listerCandidates(source.tools).length > 0) sections.push(linkedAppsSection(source))
   if (source.instructions) {

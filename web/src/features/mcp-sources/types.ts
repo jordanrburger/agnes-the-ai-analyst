@@ -3,7 +3,16 @@ import type { components } from '../../api/schema'
 export type MCPSource = components['schemas']['MCPSourceSummary']
 export type UpdateMCPSourceRequest = components['schemas']['UpdateMCPSourceRequest']
 export type CreateMCPSourceRequest = components['schemas']['CreateMCPSourceRequest']
-export type CatalogEntry = components['schemas']['MCPCatalogEntryResponse']
+export interface EndpointParam {
+  key: string
+  label: string
+  placeholder?: string | null
+  help?: string | null
+}
+export type CatalogEntry = components['schemas']['MCPCatalogEntryResponse'] & {
+  endpoint_params?: EndpointParam[] | null
+}
+export type MemberAccessResult = components['schemas']['MemberAccessResult']
 export type OAuthClientConfigRequest = components['schemas']['OAuthClientConfigRequest']
 export type MCPOAuthClient = components['schemas']['MCPOAuthClient']
 export type Group = components['schemas']['GroupResponse']
