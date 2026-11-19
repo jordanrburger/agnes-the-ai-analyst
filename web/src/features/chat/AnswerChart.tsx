@@ -3,7 +3,7 @@ import { AreaChart, BarChart, LineChart, PieChart } from '@keboola/design/charts
 import { ChartColumn, ChartLine, ChartPie, Copy, Download } from '@keboola/design/icons'
 import { memo } from 'react'
 import { ChatCaption, ChatFigure } from '../../patterns'
-import { formatNumber } from '../../patterns/numberFormat'
+import { formatNumber, formatPercent } from '../../patterns/numberFormat'
 import { pluralize } from '../../patterns/pluralize'
 import { copyText } from '../../patterns/useCopy'
 import { downloadText } from './AnswerDataTable'
@@ -15,7 +15,7 @@ const HEIGHT = 260
 
 const formatterOf = (unit: AnswerChartSpec['unit']) => (value: number) =>
   unit === 'percent'
-    ? `${formatNumber(value, { digits: 1 })}%`
+    ? formatPercent(value / 100, { digits: 1 })
     : formatNumber(value, { compact: Math.abs(value) >= 10_000, digits: 1 })
 
 const ICONS = {

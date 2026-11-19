@@ -258,7 +258,7 @@ export const AssistantMessage = ({
         }
       />
     ) : null
-  if (!shows) return null
+  if (!shows && apps.length === 0) return null
   return (
     <ChatAnswerFrame latest={latest} after={suggestions}>
       <MessageBubble
