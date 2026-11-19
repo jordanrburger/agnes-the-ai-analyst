@@ -4095,7 +4095,34 @@ SWITCHES: tuple[Switch, ...] = (
             "and `directory_unit`). Off: every directory route answers `409 directory_disabled`, the two "
             "MCP tools are hidden, and the Activity center leaderboard takes its teams from groups even "
             "when `instance.activity_leaderboard_teams` is `directory`; rows already imported stay "
-            "stored. Postgres only. Read on every request."
+            "stored. These routes are also available while the `people` switch is on. Postgres only. Read on every request."
+        ),
+    ),
+    Switch(
+        name="people",
+        purpose="rollout",
+        issue=6806,
+        introduced="2026-11-07",
+        config_keys=("features", "people"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The whole org structure in one switch. The People section: `/people` opening on the reporting lines, "
+            "`/people/list` to find a colleague by name, title, unit or responsibility, a person's card, the units "
+            "as a list or a tree of people and agents, and `/admin/directory`. Adds `GET /api/directory/people|units`, "
+            "Job Descriptions (`/api/directory/me/job-description`, `agnes directory job-description`, the MCP tool "
+            "`directory_job_description_set`), an agent's place (parent agent, unit, backup) through Settings Changes, "
+            "correction reports and orphaned agents for admins, Capabilities and Help Records (`/api/v1/help-records`, "
+            "`agnes help-records`, the MCP tools `record_help`, `help_records_list` and `help_record_decide`; helped "
+            "counts on cards unless `capabilities.help_counts` is false), and the routes for IdP Directory sync "
+            "(locked until the scheduled sync is released: there is no setting for it yet and they answer `409 directory_sync_unavailable`). While it is on, every route the "
+            "`directory` switch gates is available too, so one switch is enough. Off: those routes answer "
+            "`409 people_disabled`, the MCP tools are hidden, nothing is read from any provider, and rows already "
+            "stored stay stored. Postgres only. Read on every request."
         ),
     ),
     Switch(
@@ -7073,6 +7100,27 @@ SWITCHES: tuple[Switch, ...] = (
             "audience is skipped until it can; an item whose drafting returned no check is not tried again until "
             "it is revised. Drafting counts toward check_daily_budget_usd. Off: as before, an item without a "
             "check is never re-checked. Postgres only. Read on every re-check tick."
+        ),
+    ),
+    Switch(
+        name="okta_groups_upfront",
+        purpose="rollout",
+        issue=7804,
+        introduced="2026-11-19",
+        config_keys=("features", "okta_groups_upfront"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The Okta group source in group mode creates every group its prefix finds as soon as it lists them, "
+            "with no members yet, so access can be granted to a group before any of its members has signed in. "
+            "Members join it on their next group sync as before. It runs once per group listing, at most every "
+            "15 minutes per process, during the group sync of any signed-in person; it deletes nothing and leaves "
+            "existing groups as they are. Off: a group appears only when the first of its members is synced. "
+            "Read on every group listing."
         ),
     ),
 )

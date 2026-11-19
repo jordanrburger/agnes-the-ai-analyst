@@ -4525,6 +4525,16 @@ FIELDS: dict[str, _Field] = {
         "person's card or one unit from the CLI and MCP. Off, the leaderboard takes its teams from groups.",
         "control": "toggle",
     },
+    "features.people": {
+        "label": "People section",
+        "area": "privacy",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "One switch for the whole org structure: lets everyone find a colleague, open their card, browse "
+        "the units and write their own Job Description, lets admins apply correction reports, lets agents record "
+        "whom they helped, and opens the Directory too.",
+        "control": "toggle",
+    },
     "features.open_counts": {
         "label": "Count opens of artifacts and apps",
         "area": "privacy",
@@ -5159,6 +5169,16 @@ FIELDS: dict[str, _Field] = {
         "help": "Lets admins set up Google Workspace group sync in the Group sync card or with the CLI, "
         "store a service-account key for instances off GCP, and clears the groups of a person deleted from "
         "Workspace. Off by default: group sync keeps running from the environment variables.",
+        "control": "toggle",
+    },
+    "features.okta_groups_upfront": {
+        "label": "Create Okta groups before their members sign in",
+        "area": "access",
+        "group": "Group sync",
+        "tier": "advanced",
+        "help": "With Okta reading memberships per group, every group the prefix finds is created right away, "
+        "with no members yet, so it can be given access before anyone from it signs in. Members join on their "
+        "next group sync. Off by default: a group appears when its first member is synced.",
         "control": "toggle",
     },
     "features.inline_agent_output": {
@@ -8516,6 +8536,8 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
         ("data_source.snowflake.private_key_env", "data_source.snowflake.private_key_passphrase_env"),
         {"key": "data_source.snowflake.auth_type", "values": ["key_pair"]},
     ),
+    (("capabilities.",), {"key": "features.people", "values": [True]}),
+    (("people.hidden_groups",), {"key": "features.people", "values": [True]}),
 ]
 
 

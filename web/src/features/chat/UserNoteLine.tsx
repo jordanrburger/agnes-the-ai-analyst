@@ -1,6 +1,9 @@
-import { Button, ButtonInline, ChatNotice, Textarea } from '@keboola/design'
+import { Button, ButtonInline, Textarea } from '@keboola/design'
+import { BrainIcon } from '@keboola/design/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
+import { ChangedWords, MarginNote, MarkBadge } from '../../patterns'
+import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { AppLink } from '../../patterns/AppLink'
 import { PromoteNoteDialog, type PromotionDraftResult } from '../user-memory/PromoteNoteDialog'
 import { errorStatus, type ChatApi, type MemoryRow } from './api'
@@ -279,48 +282,70 @@ export const UserNoteLine = ({ note, client }: { note: UserNote; client: ChatApi
 
   const suffix = state === 'saved' || state === 'remembered' ? '' : ' Check it before saving.'
   const flags = flagLines(current.flagKinds, suffix)
-  const buttons = controls()
+  const buttons = controls().reverse()
+  const settled = COLLAPSED.has(state) || state === 'remembered' || state === 'saved'
+  const buttonRow = buttons.length > 0 && (
+    <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">{buttons}</div>
+  )
+  const label = COLLAPSED.has(state)
+    ? 'Memory'
+    : state === 'remembered' || state === 'saved'
+      ? 'Remembered about you'
+      : noteHeading(current, editingActive)
   return (
-    <ChatNotice tone="info">
-      <div className="tw:flex tw:flex-col tw:gap-2">
-        {COLLAPSED.has(state) ? (
-          <span role="status">{outcomeCopy(state, current, noUndo)}</span>
-        ) : state === 'remembered' ? (
-          <span>
-            <strong>Remembered: </strong>
-            {current.content}
+    <MarginNote
+      mark={
+        <MarkBadge mark={<AgentAvatar seed={current.agentId} size={24} />} badge={<BrainIcon />} />
+      }
+      label={label}
+      settled={settled}
+      reveal={settled && state !== 'dismissed' && current.reloaded}
+      actions={settled && buttonRow ? buttonRow : undefined}
+    >
+      {COLLAPSED.has(state) ? (
+        <span role="status">{outcomeCopy(state, current, noUndo)}</span>
+      ) : state === 'editing' ? (
+        <Textarea
+          aria-label="Note text"
+          maxLength={MAX_NOTE}
+          value={draft}
+          onValueChange={setDraft}
+          disabled={busy}
+        />
+      ) : (
+        <span>
+          {oldText && !editingActive ? (
+            <ChangedWords before={oldText} after={current.content} />
+          ) : (
+            current.content
+          )}
+        </span>
+      )}
+      {(state === 'remembered' || state === 'proposal' || state === 'editing') &&
+        current.origin === 'observed' &&
+        current.reason && (
+          <span className="tw:text-sm tw:text-muted-foreground">{current.reason}</span>
+        )}
+      {(state === 'saved' ||
+        state === 'remembered' ||
+        state === 'proposal' ||
+        state === 'editing') &&
+        flags.map((line) => (
+          <span key={line} className="tw:text-sm">
+            {line}
           </span>
-        ) : (
-          <>
-            <strong>{noteHeading(current, editingActive)}</strong>
-            {oldText && !editingActive && <span className="tw:line-through">{oldText}</span>}
-            {state === 'editing' ? (
-              <Textarea
-                aria-label="Note text"
-                maxLength={MAX_NOTE}
-                value={draft}
-                onValueChange={setDraft}
-                disabled={busy}
-              />
-            ) : (
-              <span>{current.content}</span>
-            )}
-          </>
-        )}
-        {(state === 'remembered' || state === 'proposal' || state === 'editing') &&
-          current.origin === 'observed' &&
-          current.reason && <span className="tw:text-muted-foreground">{current.reason}</span>}
-        {(state === 'saved' ||
-          state === 'remembered' ||
-          state === 'proposal' ||
-          state === 'editing') &&
-          flags.map((line) => <span key={line}>{line}</span>)}
-        {state === 'saved' && <AppLink href="/settings/memory">See all notes</AppLink>}
-        {buttons.length > 0 && (
-          <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">{buttons}</div>
-        )}
-        {error && <span role="status">{error}</span>}
-      </div>
+        ))}
+      {state === 'saved' && (
+        <AppLink href="/settings/memory" className="tw:text-sm">
+          See all notes
+        </AppLink>
+      )}
+      {!settled && buttonRow}
+      {error && (
+        <span role="status" className="tw:text-sm">
+          {error}
+        </span>
+      )}
       {promoting && !COLLAPSED.has(state) && (
         <PromoteNoteDialog
           noteId={current.id}
@@ -336,6 +361,6 @@ export const UserNoteLine = ({ note, client }: { note: UserNote; client: ChatApi
           onSubmit={sendSuggestion}
         />
       )}
-    </ChatNotice>
+    </MarginNote>
   )
 }

@@ -27681,6 +27681,7 @@ export interface components {
             agents: components["schemas"]["AgentHandoffChainAgent"][];
             chain_id: string;
             status: string;
+            steps: components["schemas"]["AgentHandoffChainStep"][];
             stoppable: boolean;
         };
         AgentHandoffChainAgent: {
@@ -27688,11 +27689,19 @@ export interface components {
             name: string;
             openable: boolean;
         };
+        AgentHandoffChainStep: {
+            status: string;
+            to_agent_id?: string | null;
+        };
         AgentHandoffPermission: {
             from_agent: string;
+            from_agent_id?: string | null;
+            from_agent_owner?: string | null;
+            goal?: string | null;
             other_owner?: string | null;
             state: string;
             to_agent: string;
+            to_agent_id?: string | null;
         };
         AgentIndexCounts: {
             knowledge: number;
@@ -31171,6 +31180,7 @@ export interface components {
             handoff_id: string;
             status: string;
             to_agent: string;
+            to_agent_id?: string | null;
         };
         ChangesOut: {
             channel_id: string;

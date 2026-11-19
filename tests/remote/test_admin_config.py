@@ -65,6 +65,7 @@ EXCLUDED_FROM_SWEEP = {
     "microsoft_group_sync": "an auth surface, not toggled on a shared instance",
     "sso_group_sync": "an auth surface, not toggled on a shared instance",
     "google_group_source": "an auth surface, not toggled on a shared instance",
+    "okta_groups_upfront": "needs a live Okta tenant; covered by the Okta group source tests",
     "data_sync_cancel": "turning it on lets the sweep's admin persona stop a data sync running on the shared instance",
     "sharepoint_scope_load": "its surfaces act on a SharePoint connection, and the shared instance has none",
     "sharepoint_site_registration": "its surfaces act on a SharePoint connection, and the shared instance has none",
@@ -460,6 +461,10 @@ SWEEP: dict[str, SweptFlag] = {
                 off_code="service_accounts_v2_disabled",
             ),
         ),
+    ),
+    "people": SweptFlag(
+        ("features", "people"),
+        (StatusProbe("analyst_a", "/api/directory/units", (409,), (200,), off_code="people_disabled"),),
     ),
     "home_dashboard": SweptFlag(
         ("features", "home_dashboard_enabled"),
