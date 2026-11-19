@@ -143,7 +143,7 @@ from connectors.sharepoint.facts_model import model as _model
 from connectors.sharepoint.facts_transport import default_transport, pass_resolves_to_batch
 from connectors.sharepoint import facts_coverage as coverage, facts_second_pass as second_pass
 from connectors.sharepoint import facts_empty_reply as empty_reply, facts_table_parts as table_parts
-from connectors.sharepoint.facts_ontology import gate_report, ontology_vocabulary, render_ontology
+from connectors.sharepoint.facts_ontology import attribute_detail_on, gate_report, ontology_vocabulary, render_ontology
 from connectors.sharepoint.facts_prompt import build_system_prompt as build_system_prompt, system_prompt_in_force
 from connectors.sharepoint.facts_quotes import node_key as _node_key
 from connectors.sharepoint.facts_retry import failed_identities as _failed_identities
@@ -4758,7 +4758,7 @@ def run_facts_extraction(
             "(or import one with scripts/ontology/import_ontology.py) before running the "
             "extraction pass. Extracting against no schema produces facts nothing can read."
         )
-    ontology_text = render_ontology(ontology_models)
+    ontology_text = render_ontology(ontology_models, attribute_detail=attribute_detail_on())
     if not doc_ids and not reread:
         clear_pass_skipped(connection)
 

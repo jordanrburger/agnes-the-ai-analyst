@@ -256,6 +256,14 @@ them, while the browser pages still show an admin everything.
   document** (2 by default) and **Table re-asks per pass** (200 by default) cap
   how many are made, and the run's report counts table parts asked again and
   re-asks skipped by the cap.
+- **Attribute types and allowed values** in Instance settings (off by default)
+  shows extraction each attribute of your ontology with its type, its allowed
+  values and its description, instead of its name alone, so attributes that
+  differ only in their values are no longer confused. An attribute can take
+  its values from a named list under the ontology's `controlled_vocabularies`
+  with `vocab: <name>`. A value outside the list is still kept, and the run's
+  report counts it per attribute under off-vocabulary values. Documents
+  already read get the longer prompt only when you read them again.
 - **Coverage manifest** in Instance settings (off by default) records, for each
   document extraction reads, what it said that no kept fact holds: table rows
   no fact ties, and amounts, ids and person names no fact holds. It stores

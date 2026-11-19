@@ -51,6 +51,14 @@ _Avoid_: Attrs, property, field
 An Attribute the Ontology marks with `identity`, so it can show that two names are one Entity: an identifier unique to one Entity of the type (a SKU, a project code), another name a Document states (a former name), or a person's name. Never an Attribute that points at another Entity, such as a customer id.
 _Avoid_: Key, unique field, match key
 
+**Allowed Values**:
+The fixed list of values an Attribute takes, set in the Ontology either on the Attribute (`enum`) or as a named Controlled Vocabulary it refers to (`vocab`). A Claim with another value is kept and counted as off-vocabulary, never dropped.
+_Avoid_: Enum (outside the ontology file), picklist, domain
+
+**Controlled Vocabulary**:
+A named list of Allowed Values in the Ontology's `controlled_vocabularies` block, shared by every Attribute that names it with `vocab`.
+_Avoid_: Code list, lookup table, taxonomy
+
 **Attribute Conflict**:
 Claims a caller may read, dated the same and most recent, that give different values for one Attribute. Seen per caller: a caller who can read only one side sees a single value.
 _Avoid_: Contradiction, conflict (unqualified)

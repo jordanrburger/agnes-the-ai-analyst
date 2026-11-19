@@ -20,6 +20,7 @@ from src.db import SYSTEM_ADMIN_GROUP
 from src.llm_provision import LlmProvisionBody, LlmProvisionResult
 from src.ops_export.provision import repo_dependency as ops_export_repo_dependency
 from src.ops_export.schemas import OpsExportSetupBody, OpsExportSetupResult
+from src.password_policy import PASSWORD_TOO_SHORT_MESSAGE, password_too_short
 from src.repositories import (
     audit_repo,
     user_group_members_repo,
@@ -215,6 +216,8 @@ async def bootstrap(
             ),
         )
 
+    if body.password and password_too_short(body.password):
+        raise HTTPException(status_code=400, detail=PASSWORD_TOO_SHORT_MESSAGE)
     password_hash = PasswordHasher().hash(body.password) if body.password else None
 
     # If a matching user already exists (e.g. seed), update it; else create fresh.

@@ -277,6 +277,7 @@ SWEEP: dict[str, SweptFlag] = {
     "extraction_facts_table_reask": SweptFlag(
         ("extraction", "facts", "table_reask_enabled"), inert_while_off=("extraction_facts_table_parts",)
     ),
+    "extraction_facts_attribute_detail": SweptFlag(("extraction", "facts", "attribute_detail_enabled")),
     "mcp_query_param_token": SweptFlag(
         ("mcp", "allow_query_param_token"),
         (ReasonProbe("anonymous", "/api/mcp/sse?token={slug_prefix}bogus", "no_token"),),
