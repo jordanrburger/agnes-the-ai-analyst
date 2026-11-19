@@ -549,6 +549,17 @@ SCENARIOS: dict[str, list[dict]] = {
         _text("```"),
         {"type": "finish"},
     ],
+    "canthelp": [
+        _text("I can't see payroll data, so I can't tell you what each person earns.\n\n"),
+        _text("```next_actions\n"),
+        _text("- Show headcount by team instead\n"),
+        _text("- Ask an admin to connect payroll\n"),
+        _text("```\n\n"),
+        _text("```sources\n"),
+        _text("cant_help: payroll isn't connected, so salaries aren't something I can look up\n"),
+        _text("```"),
+        {"type": "finish"},
+    ],
     "querytext": [
         _text("Pulling revenue by region.\n\n"),
         _tool_call(
@@ -866,6 +877,13 @@ SCENARIOS: dict[str, list[dict]] = {
         _text("## Conclusion\n\nAugust was the weakest month; September is recovering.\n"),
         {"type": "finish"},
     ],
+    "charts": [
+        _text("Revenue grew in every region:\n\n```flint\n{\"data\": {\"values\": [{\"month\": \"Jun\", \"region\": \"CZ\", \"revenue\": 80}, {\"month\": \"Jun\", \"region\": \"DE\", \"revenue\": 60}, {\"month\": \"Jun\", \"region\": \"US\", \"revenue\": 40}, {\"month\": \"Jul\", \"region\": \"CZ\", \"revenue\": 95}, {\"month\": \"Jul\", \"region\": \"DE\", \"revenue\": 70}, {\"month\": \"Jul\", \"region\": \"US\", \"revenue\": 38}, {\"month\": \"Aug\", \"region\": \"CZ\", \"revenue\": 88}, {\"month\": \"Aug\", \"region\": \"DE\", \"revenue\": 74}, {\"month\": \"Aug\", \"region\": \"US\", \"revenue\": 45}, {\"month\": \"Sep\", \"region\": \"CZ\", \"revenue\": 110}, {\"month\": \"Sep\", \"region\": \"DE\", \"revenue\": 81}, {\"month\": \"Sep\", \"region\": \"US\", \"revenue\": 52}]}, \"semantic_types\": {\"month\": \"Month\", \"region\": \"Category\", \"revenue\": \"Amount\"}, \"chart_spec\": {\"chartType\": \"Line Chart\", \"title\": \"Revenue by region\", \"encodings\": {\"x\": {\"field\": \"month\"}, \"y\": {\"field\": \"revenue\"}, \"color\": {\"field\": \"region\"}}}}\n```\n\n"),
+        _text("Renewals are a steady third of deals:\n\n```flint\n{\"data\": {\"values\": [{\"quarter\": \"Q1\", \"segment\": \"New\", \"deals\": 12}, {\"quarter\": \"Q1\", \"segment\": \"Renewal\", \"deals\": 7}, {\"quarter\": \"Q2\", \"segment\": \"New\", \"deals\": 15}, {\"quarter\": \"Q2\", \"segment\": \"Renewal\", \"deals\": 9}, {\"quarter\": \"Q3\", \"segment\": \"New\", \"deals\": 18}, {\"quarter\": \"Q3\", \"segment\": \"Renewal\", \"deals\": 11}]}, \"semantic_types\": {\"deals\": \"Count\"}, \"chart_spec\": {\"chartType\": \"Stacked Bar Chart\", \"title\": \"Deals won by quarter\", \"encodings\": {\"x\": {\"field\": \"quarter\"}, \"y\": {\"field\": \"deals\"}, \"color\": {\"field\": \"segment\"}}}}\n```\n\n"),
+        _text("Most data sits in Snowflake:\n\n```flint\n{\"data\": {\"values\": [{\"engine\": \"Snowflake\", \"share\": 62}, {\"engine\": \"BigQuery\", \"share\": 25}, {\"engine\": \"Postgres\", \"share\": 13}]}, \"semantic_types\": {\"share\": \"Percentage\"}, \"chart_spec\": {\"chartType\": \"Pie Chart\", \"title\": \"Storage by engine\", \"encodings\": {\"size\": {\"field\": \"share\"}, \"color\": {\"field\": \"engine\"}}}}\n```\n\n"),
+        _text("CZ leads and is still growing."),
+        {"type": "finish"},
+    ],
     "flintchart": [
         _text("Revenue per month held up until August:\n\n```flint\n"),
         _text('{"data": {"values": [{"month": "Jul", "revenue": 120}, {"month": "Aug", "revenue": 90}, '),
@@ -1106,13 +1124,19 @@ SCENARIOS: dict[str, list[dict]] = {
         {"type": "finish"},
     ],
     "default": [
-        _text("You said something I have no script for, so here is the default turn. "),
+        _text("I don't have a scripted answer for that, so here is the default turn. "),
         _tool_call("call_d", "server_info", {}),
         _tool_output("call_d", _mcp_envelope({"authenticated": True, "health": {"status": "ok"}})),
+        _text("\n\nPick a scripted answer to see how it looks:\n\n"),
         _text(
-            "\n\nTry `interleaved`, `wall`, `table`, `fail`, `approval`, `askuser`, `error`, `markdown`, "
-            "`tabular`, `onenumber`, `nextactions`, `builder`, `propose`, `preview`, `deliverable`, `longanswer`, `manysteps`, "
-            "`remember`, `remember-replace`, `remember-observed`, `criticalcard`, `slackcard`, `describedbash`, `agnesdelete`, `connectedjob` or `pong`."
+            "```next_actions\n"
+            "- charts: show me revenue charts\n"
+            "- querytext: revenue by region\n"
+            "- findfiles: prior SOWs for technology diligence\n"
+            "- approval: clean up the scratch folder\n"
+            "- notconnected: what are my open Linear issues?\n"
+            "- askuser: build me a churn report\n"
+            "```\n"
         ),
         {"type": "finish"},
     ],

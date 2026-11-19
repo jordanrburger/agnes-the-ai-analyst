@@ -779,3 +779,18 @@ button.chat-agent-chip:focus-visible {
   height: 11px;
   fill: currentColor;
 }
+
+:root[data-look='next'] .chat-answer-frame [data-answer-text] div:has(> [class~='tw:group/zoom']) {
+  border-color: var(--ds-border);
+  border-radius: var(--ds-radius-card, 12px);
+  background: var(--ds-surface);
+}
+
+:root[data-look='next']
+  .chat-answer-frame
+  [data-answer-text]
+  [class~='tw:group/zoom']
+  svg.marks
+  > rect.background {
+  fill: transparent;
+}

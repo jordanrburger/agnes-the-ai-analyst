@@ -45,6 +45,23 @@ export function ChatKeyNumber({
   )
 }
 
+export function ChatFigure({
+  label,
+  caption,
+  children,
+}: {
+  label: string
+  caption: ReactNode
+  children: ReactNode
+}) {
+  return (
+    <figure className="chat-figure" aria-label={label}>
+      {caption}
+      <div className="chat-figure__body">{children}</div>
+    </figure>
+  )
+}
+
 export type ChatThingTone = 'doc' | 'pdf' | 'slides' | 'sheet' | 'app'
 
 export interface ChatThingItem {

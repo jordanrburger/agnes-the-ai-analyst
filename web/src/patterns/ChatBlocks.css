@@ -55,6 +55,22 @@
   background: var(--ds-surface);
 }
 
+.chat-figure {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-card, 12px);
+  background: var(--ds-surface);
+}
+
+.chat-figure__body {
+  min-width: 0;
+  padding: 4px 16px 14px 8px;
+}
+
 .chat-key__value {
   padding: 0 16px 14px;
   color: var(--ds-text-primary);

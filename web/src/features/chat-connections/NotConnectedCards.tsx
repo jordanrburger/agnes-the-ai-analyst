@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { Button } from '@keboola/design'
-import { ChatCard, ChatCardActions, ChatCardHead, LogoOrMonogram } from '../../patterns'
+import { ChatCard, ChatCardHead } from '../../patterns'
+import { McpIcon } from '../mcp-sources/McpIcon'
 import type { ToolPart } from '../chat/model'
 import { notConnectedTarget, type ConnectTarget } from '../chat/toolText'
 import { connectionCardKey, type ChatConnectionsClient } from './api'
@@ -9,24 +10,29 @@ import { ConnectionOfferCard } from './ConnectionOfferCard'
 const signInHref = (sourceId: string, sessionId: string) =>
   `/api/mcp/sources/${encodeURIComponent(sourceId)}/oauth/authorize?origin=chat&session=${encodeURIComponent(sessionId)}`
 
+const logoSlug = (target: ConnectTarget) =>
+  target.sourceId.includes('.')
+    ? target.label.toLowerCase().replace(/[^a-z0-9]+/g, '-')
+    : target.sourceId
+
 const Fallback = ({ target, sessionId }: { target: ConnectTarget; sessionId?: string }) => (
   <ChatCard label={`Connection: ${target.label}`}>
     <ChatCardHead
-      mark={<LogoOrMonogram name={target.label} seed={target.sourceId} size={28} />}
+      mark={<McpIcon slug={logoSlug(target)} name={target.label} size={32} />}
       title={`Connect ${target.label} to continue`}
       sub={`Agnes needs your ${target.label} account for this step.`}
+      status={
+        <Button
+          variant="secondary"
+          size="small"
+          onClick={() =>
+            window.location.assign(sessionId ? signInHref(target.sourceId, sessionId) : target.href)
+          }
+        >
+          Connect
+        </Button>
+      }
     />
-    <ChatCardActions>
-      <Button
-        variant="secondary"
-        size="small"
-        onClick={() =>
-          window.location.assign(sessionId ? signInHref(target.sourceId, sessionId) : target.href)
-        }
-      >
-        Connect {target.label}
-      </Button>
-    </ChatCardActions>
   </ChatCard>
 )
 

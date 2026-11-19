@@ -1964,6 +1964,7 @@ export const ChatPage = ({
             suggest={suggest}
             citations={{ onOpen: citationPane.open }}
             paneErrored={appPreview.paneErrored}
+            onOpenApp={appPreview.open}
             runCards={runCards.views}
             onRunDetails={openRunFacts}
             pinToHome={pinToHome ? pinHome : undefined}

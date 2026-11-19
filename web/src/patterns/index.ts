@@ -570,6 +570,7 @@ export {
 } from './ChatThread'
 export {
   ChatCaption,
+  ChatFigure,
   ChatKeyNumber,
   ChatThingList,
   type ChatThingItem,

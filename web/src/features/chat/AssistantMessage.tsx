@@ -15,6 +15,8 @@ import { AnswerProvenance } from './AnswerProvenance'
 import { answerShows } from './answerShows'
 import type { Citations } from './citation'
 import { DataAppNotes } from './DataAppNotes'
+import { DataAppRows, type OpenDataApp } from './DataAppRows'
+import { dataAppsOf } from './dataApp'
 import { linkArtifactIds } from './sources'
 import { AnswerMarkdown } from './AnswerMarkdown'
 import { AnswerCardBody } from './AnswerCardBody'
@@ -103,6 +105,7 @@ export const AssistantMessage = ({
   fileChips,
   citations,
   paneErrored,
+  onOpenApp,
   pinToHome,
   onRunDetails,
   onBadAnswer,
@@ -127,6 +130,7 @@ export const AssistantMessage = ({
   fileChips: FileChipsContext | undefined
   citations: Citations | undefined
   paneErrored: ReadonlySet<string>
+  onOpenApp?: OpenDataApp
   pinToHome: PinToHome | undefined
   onRunDetails?: () => void
   onBadAnswer?: SendBadAnswer
@@ -178,6 +182,7 @@ export const AssistantMessage = ({
   const chipFiles =
     fileChips && !live ? chipFilesOf(message.files, fileChips.delivered[message.id]) : []
   const claims = live ? [] : (message.sources?.claims ?? [])
+  const apps = next && !live ? dataAppsOf(message.parts) : []
   const card = cardOf(message)
   const cardSegment = card
     ? segments.reduce((last, segment, index) => (segment.kind === 'text' ? index : last), -1)
@@ -468,7 +473,10 @@ export const AssistantMessage = ({
                 : []
             })}
           {fileChips && chipFiles.length > 0 && <FileChips files={chipFiles} context={fileChips} />}
-          {!live && <DataAppNotes parts={message.parts} paneErrored={paneErrored} />}
+          {apps.length > 0 && <DataAppRows apps={apps} onOpen={onOpenApp} />}
+          {!live && (
+            <DataAppNotes parts={message.parts} paneErrored={paneErrored} credentials={!next} />
+          )}
           {!next && provenance}
           {decisionHandlers.memory &&
             !live &&
