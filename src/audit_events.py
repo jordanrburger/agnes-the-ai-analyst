@@ -492,6 +492,14 @@ CATALOG: dict[str, AuditEvent] = {
         "A person cleared a conversation's context with /clear: its sandbox started afresh without the earlier messages.",
     ),
     "chat.session_killed": AuditEvent("chat.session_killed", "mutation", "A chat session was force-killed."),
+    "chat.start.refused": AuditEvent(
+        "chat.start.refused",
+        "system",
+        "Chat's start-up refused to start for lack of a Claude credential, so it starts only after a restart once that changes.",
+    ),
+    "chat.start.allowed": AuditEvent(
+        "chat.start.allowed", "system", "Chat's start-up Claude credential gate let chat through."
+    ),
     "chat.session_segment_renewed": AuditEvent(
         "chat.session_segment_renewed",
         "mutation",
@@ -4670,6 +4678,16 @@ CATALOG: dict[str, AuditEvent] = {
         "artifact.guest.sign_out",
         "auth",
         "A guest signed out of their guest session on the artifacts host.",
+    ),
+    "artifact.reader_draft.save": AuditEvent(
+        "artifact.reader_draft.save",
+        "mutation",
+        "A reader's unsent answers to an artifact form were kept on the server for them: counts only, never the text.",
+    ),
+    "artifact.reader_draft.discard": AuditEvent(
+        "artifact.reader_draft.discard",
+        "mutation",
+        "A reader removed their unsent answers to an artifact form for one version from the server.",
     ),
     "artifact.guest.invite": AuditEvent(
         "artifact.guest.invite",
