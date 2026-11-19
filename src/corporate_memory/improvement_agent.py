@@ -799,9 +799,11 @@ class _Run:
         domain_ids = _domain_ids(decision, signal)
         scope = _proposed_scope(decision, self._author_scope(signal))
         candidates = self._combine_candidates(ranked, domain_ids, scope) if domain_ids else []
-        remaining = self.deadline - time.monotonic()
-        if not candidates or remaining < MIN_CALL_SECONDS:
+        if not candidates:
             return False
+        remaining = self.deadline - time.monotonic()
+        if remaining < MIN_CALL_SECONDS:
+            raise _Stop
         try:
             combination = judge_combination(
                 self.extractor,

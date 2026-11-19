@@ -494,8 +494,8 @@ def test_inside_a_tick_the_call_gets_what_is_left_of_it(tmp_path):
 
 def test_a_nearly_spent_tick_does_not_start_the_call(tmp_path):
     """Below the floor the LLM is not even asked: the raise leaves the session
-    unprocessed for the next tick instead of starting a call the tick cuts.
-    20s is what the cut calls typically had left."""
+    unprocessed for the next tick instead of paying for a call that cannot
+    finish."""
     import time
 
     from connectors.llm.exceptions import LLMTimeoutError

@@ -211,11 +211,6 @@ def _is_transient(exc: BaseException) -> bool:
 
 TICK_BUDGET_SECONDS = 240
 
-#: Below this many remaining seconds, a conversation is not even started —
-#: too little of the tick budget is left for a round trip to realistically
-#: finish, so starting one would just occupy a worker thread until the
-#: provider itself times out. Treated exactly like running out of budget
-#: entirely: the record is left for the next tick, never marked failed.
 MIN_CALL_TIMEOUT_SECONDS = 5.0
 
 #: A watermark-less first run walks every conversation ever held — mirrors
@@ -731,7 +726,7 @@ def run_session_facets(payload: dict) -> dict:
         ``connectors/llm/base.py::StructuredExtractor.extract_json``), so a
         call already in flight is cut by the provider client's own timeout
         at our deadline instead of running to the provider's worst case.
-        Below ``MIN_CALL_TIMEOUT_SECONDS`` remaining, a call is not even
+        Below ``MIN_CALL_BUDGET_S`` remaining, a call is not even
         started — too little budget is left for a round trip to
         realistically finish, so starting one would just occupy a worker
         thread until the provider itself times out. Either way (budget

@@ -38,7 +38,7 @@ from src.session_analysis.record import (
 )
 from src.session_analysis.signals import PERSONAL_KIND, KnowledgeSignalRef, parse_knowledge_signals
 
-MAX_RESPONSE_TOKENS = 16000
+MAX_RESPONSE_TOKENS = 9600
 MIN_CALL_BUDGET_S = 30.0
 
 
