@@ -189,15 +189,15 @@ def mint_pat(
     without a second token pipeline. Callers are responsible for their own
     authorization gate and audit call; this function only mints.
     """
+    if len(payload.name.strip()) > TOKEN_NAME_MAX_LENGTH:
+        raise HTTPException(status_code=422, detail=f"name must be at most {TOKEN_NAME_MAX_LENGTH} characters")
     if not is_plain_text(payload.name):
         raise HTTPException(
             status_code=422,
             detail="name must be plain text: no line breaks, tabs, control or invisible formatting characters",
         )
-    if not payload.name.strip():
+    if not payload.name.replace("\u200d", "").strip():
         raise HTTPException(status_code=400, detail="name is required")
-    if len(payload.name.strip()) > TOKEN_NAME_MAX_LENGTH:
-        raise HTTPException(status_code=422, detail=f"name must be at most {TOKEN_NAME_MAX_LENGTH} characters")
     if payload.surface not in ("all", "stack"):
         raise HTTPException(status_code=400, detail="surface must be 'all' or 'stack'")
     if payload.expires_in_days is None and payload.ttl_seconds is None and payload.scope != TELEMETRY_SCOPE:

@@ -3,7 +3,7 @@
 import tempfile
 import pytest
 
-from app.api.tokens import TOKEN_NAME_MAX_LENGTH, server_token_name
+from app.api.tokens import server_token_name
 
 
 @pytest.fixture
@@ -738,7 +738,7 @@ def _create_named(seeded_app, name):
 @pytest.mark.parametrize(
     "name",
     [
-        "x" * (TOKEN_NAME_MAX_LENGTH + 1),
+        "x" * 201,
         "invoice\u202egnp.exe",
         "laptop\u2066admin\u2069",
         "first line\nsecond line",
@@ -760,7 +760,7 @@ def test_a_token_name_that_is_too_long_or_not_plain_text_is_refused(seeded_app, 
 
 
 def test_a_plain_name_at_the_bound_is_accepted(seeded_app):
-    name = "\U0001f469\u200d\U0001f4bb " + "y" * (TOKEN_NAME_MAX_LENGTH - 4)
+    name = "\U0001f469\u200d\U0001f4bb " + "y" * 196
 
     resp = _create_named(seeded_app, f"  {name}  ")
 
@@ -771,5 +771,11 @@ def test_a_plain_name_at_the_bound_is_accepted(seeded_app):
 def test_a_server_built_name_from_an_admin_chosen_label_is_made_plain_and_bounded():
     name = server_token_name("SharePoint site registration: sales\u202e\nteam" + "z" * 500)
 
-    assert len(name) == TOKEN_NAME_MAX_LENGTH
+    assert len(name) == 200
     assert name.startswith("SharePoint site registration: sales team")
+
+
+def test_a_name_of_only_zero_width_joiners_is_refused_as_blank(seeded_app):
+    resp = _create_named(seeded_app, "\u200d\u200d ")
+
+    assert resp.status_code == 400, resp.text
