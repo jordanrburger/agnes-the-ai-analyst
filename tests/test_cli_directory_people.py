@@ -110,3 +110,11 @@ def test_a_person_who_is_not_active_carries_a_label_in_every_view_and_json_keeps
     assert "No longer active" in _run(monkeypatch, "api_get", Reply(200, lines), ["reporting-lines"]).output
     raw = json.loads(_run(monkeypatch, "api_get", Reply(200, quiet), ["person", "--json"]).output)
     assert raw["status"] == "not_reported" and raw["not_reported_by"] == "Okta"
+
+
+def test_a_unit_answered_without_the_people_section_lists_its_members(monkeypatch):
+    unit = {"unit": "Eng", "unit_path": ["Eng"], "sub_units": [], "member_count": 1, "members": [_CARD]}
+    result = _run(monkeypatch, "api_get", Reply(200, unit), ["unit", "Eng"])
+    assert result.exit_code == 0, result.output
+    assert "1 directly in it" in result.output
+    assert "Ann" in result.output
