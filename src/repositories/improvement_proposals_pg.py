@@ -467,6 +467,13 @@ class ImprovementProposalsPgRepository:
                     )
                     held.pop(row["evidence_key"], None)
                     held[new_key] = {"id": row["id"], "withdrawn": False}
+                elif holder["withdrawn"] and earlier_ends and row["conversation_end"] != conversation_end:
+                    conn.execute(
+                        sa.update(evidence).where(evidence.c.id == row["id"]).values(withdrawn_at=sa.func.now())
+                    )
+                    held[row["evidence_key"]]["withdrawn"] = True
+                    out["withdrawn"].append(row)
+                    continue
                 else:
                     conn.execute(
                         sa.update(evidence).where(evidence.c.id == row["id"]).values(withdrawn_at=sa.func.now())

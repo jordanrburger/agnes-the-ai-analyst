@@ -551,16 +551,17 @@ a new statement instead of being folded silently into the old evidence. A
 re-pointed row moves to the new end. A row whose quote is still in the
 conversation is kept while `memory_keep_quoted_evidence` is on, and any other
 row is withdrawn, with the same audit rows. Withdrawn evidence is never
-restored by a later capture on its own. The one exception is the duplicate
-rule above: when a re-pointed row lands on wording a withdrawn row of the same
-proposal already holds, that row takes the re-pointed row's place, so support
-stays as it was. The evidence table does not record why a row was
-withdrawn, so a lesson that one capture missed with its quote gone, and a
-later capture finds again word for word, stays without that evidence, and the
-agent, which skips statements already recorded as evidence, does not propose
-it again. With `memory_keep_quoted_evidence` on, a lesson whose quote is still
-in the conversation is kept rather than withdrawn, so it does not reach this
-case.
+restored by a later capture. Unlike the duplicate rule above for a re-read of
+the same end, a row from an earlier end whose new wording a withdrawn row of
+the same proposal already holds is withdrawn like an unmatched row, and the
+withdrawn row stays withdrawn. The evidence table does not record why a row
+was withdrawn, so a capture cannot tell a row a person withdrew from one a
+capture did. The known gap: that lesson, like one a capture missed with its
+quote gone and a later capture finds again word for word, stays without
+evidence from that conversation, and the agent, which skips statements already
+recorded as evidence, does not propose it again. With
+`memory_keep_quoted_evidence` on, a lesson whose quote is still in the
+conversation is kept rather than withdrawn, so it does not reach this case.
 
 A kept row can still meet a later signal from the same conversation that the
 agent attaches to the same proposal as the same lesson under new wording. When

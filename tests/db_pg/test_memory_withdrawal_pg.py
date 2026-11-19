@@ -1104,6 +1104,26 @@ def test_a_later_capture_repoints_only_the_same_wording_and_leaves_a_same_subjec
     assert normalise_statement(RELEASE_LATER) not in handled
 
 
+def test_a_later_capture_never_revives_a_withdrawn_row_its_new_wording_lands_on(store, monkeypatch):
+    from datetime import timedelta
+
+    _earlier_captures_on(monkeypatch)
+    proposals, _ = store
+    first, second = T0, T0 + timedelta(hours=1)
+    _analyst_capture([_signal_row(0, "fiscal year", FISCAL)], end=first)
+    confirmed = {**_analyst_evidence(FISCAL, end=first, quote=FISCAL.lower()), "confirmed_by_user": True}
+    proposal = proposals.create(action="create", subject="fiscal", payload=_payload(FISCAL), evidence=[confirmed])
+    proposals.withdraw_evidence_rows(source="analyst", thread_id="a1", statement=FISCAL)
+    proposals.add_evidence(proposal["id"], [_analyst_evidence(FISCAL, end=first, quote=FISCAL.lower())])
+
+    _analyst_capture([{**_signal_row(0, "fiscal year", FISCAL), "confirmed_by_user": True}], end=second)
+
+    evidence = proposals.get(proposal["id"], reader=MemoryReader.organisation())["evidence"]
+    assert len(evidence) == 2
+    assert all(e["withdrawn_at"] is not None for e in evidence)
+    assert proposals.unbacked_evidence(limit=10, reader=MemoryReader.organisation())["count"] == 0
+
+
 def test_a_later_capture_withdraws_lost_evidence_and_leaves_other_proposals_from_the_thread_alone(store, monkeypatch):
     from datetime import timedelta
 
