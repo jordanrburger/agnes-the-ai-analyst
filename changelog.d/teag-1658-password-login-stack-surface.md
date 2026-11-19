@@ -4,5 +4,7 @@
   an admin who signed in with a password could read other people's private
   artifacts from the CLI, which the browser sign-in's token cannot. An admin
   who needs the full surface in a workspace still runs `agnes init --as-admin`
-  or imports a full-surface token with `agnes auth import-token`. Tokens stored
-  before this change keep their surface until they expire or you sign in again.
+  or imports a full-surface token with `agnes auth import-token`. A token stored
+  before this change stays full-surface until it expires; signing in again does
+  not revoke it, so run `agnes auth logout` first or revoke it under **Personal
+  access tokens** in [API & CLI](/settings/api).
