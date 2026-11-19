@@ -543,7 +543,7 @@ class HeadUpdate(BaseModel):
 # collection (no artifact_id yet)
 # ---------------------------------------------------------------------------
 ListView = Literal["mine", "shared", "all", "instance"]
-ListSort = Literal["updated", "created", "opens", "title", "relevance"]
+ListSort = Literal["updated", "created", "opens", "title", "relevance", "spaces_first"]
 ORIGIN_PATTERN = r"^[a-z][a-z0-9_]{0,31}$"
 
 
@@ -761,6 +761,8 @@ def list_artifacts(
     scope = pub_access.restricted_principal_scope(user)
     searching = bool(q and q.strip())
     sort = sort or ("relevance" if searching else "updated")
+    if sort == "spaces_first" and not _spaces_on():
+        sort = "updated"
     semantic = semantic_search.applies(q, sort)
     if searching and not semantic and svc.repo.has_stale_index():
         enqueue_index()
@@ -1381,7 +1383,7 @@ def _viewer_sharing(pub: dict, svc: Any, manage: bool) -> dict | None:
         return {"level": "everyone"}
     if not groups and not people:
         return {"level": "private"}
-    return {"level": "groups", "groups": [str(g["name"]) for g in groups], "people": people if manage else 0}
+    return {"level": "groups", "groups": [str(g["name"]) for g in groups], "people": people if manage else None}
 
 
 def _viewer_systems(pub: dict, head: dict | None, user: Any) -> dict:
@@ -1505,7 +1507,15 @@ def update_artifact_settings(
         resource=pub["id"],
         params={**fields, **({"end_changes": end_changes} if end_changes else {})},
     )
+    if "instance_audience" in fields:
+        _reconcile_access_requests(pub["id"])
     return updated
+
+
+def _reconcile_access_requests(artifact_id: str) -> None:
+    from src.artifacts.access_requests import reconcile_open_notices
+
+    reconcile_open_notices(artifact_id=artifact_id)
 
 
 @router.put("/{artifact_id}/visibility", response_model=ArtifactOut, response_model_exclude_unset=True)
@@ -1539,6 +1549,7 @@ def set_visibility(
             **({"end_changes": end_changes} if end_changes else {}),
         },
     )
+    _reconcile_access_requests(pub["id"])
     return updated
 
 
@@ -1748,6 +1759,50 @@ def get_version(number: int, ctx: Any = Depends(_require_read), svc: Any = Depen
     if version is None:
         raise _translate(NotFound(f"no such version: v{number}"))
     return _hide_properties_when_off(version)
+
+
+@router.get(
+    "/{artifact_id}/markdown",
+    response_class=Response,
+    responses={200: {"content": {"text/markdown": {}}}},
+)
+def export_markdown(
+    version: int | None = Query(default=None, ge=1, le=MAX_INT4),
+    ctx: Any = Depends(_require_read),
+    svc: Any = Depends(_service),
+) -> Response:
+    """Download one live version as Markdown from the app, without a reader-host sign-in.
+
+    The author's own Markdown when it was kept, else a conversion; the head version when
+    ``version`` is omitted. Same body, filename and hourly export counter as the reader
+    host's ``/p/{share_id}/export/markdown``, charged to the caller. A version still held by the security
+    check is refused to readers, as everywhere else.
+    """
+    from fastapi.responses import PlainTextResponse
+
+    from src.artifacts import page_links
+    from src.artifacts.code_review import as_seen_at
+    from src.artifacts.errors import NotFound
+
+    user, pub, level = ctx
+    seen = as_seen_at(pub, level)
+    held = seen.get("head_version") != pub.get("head_version")
+    if version is None:
+        version = seen.get("head_version")
+    if version is None or (held and version > int(seen["head_version"])):
+        raise _translate(NotFound("no such version"))
+    if (svc.repo.get_version(pub["id"], version) or {}).get("state") != "live":
+        raise _translate(NotFound(f"no such version: v{version}"))
+    try:
+        filename, content_type, body, kind = svc.export_markdown(pub["id"], version, client_key=human_id(user))
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+    if kind == "original":
+        body = page_links.rewrite_for_reader(body, seen, svc)
+    response = PlainTextResponse(body, media_type=content_type)
+    response.headers["content-disposition"] = f'attachment; filename="{filename}"'
+    response.headers["x-artifact-markdown-source"] = kind
+    return response
 
 
 @router.patch(

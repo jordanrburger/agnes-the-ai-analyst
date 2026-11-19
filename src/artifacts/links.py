@@ -140,7 +140,12 @@ def referenced_artifact_ids(repo: Any, *texts: str | None, imported: bool = Fals
                 continue
             seen.add(token)
             checked += 1
-            target = repo.get(token) if kind == "id" else repo.get_by_share_id(token)
+            if kind == "id":
+                target = repo.get(token)
+            elif kind == "words":
+                target = repo.get_by_link_words(token)
+            else:
+                target = repo.get_by_share_id(token)
             if target is not None and target["id"] not in found:
                 found.append(target["id"])
     return found

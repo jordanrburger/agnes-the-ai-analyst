@@ -39,10 +39,10 @@ describe('SettingsChangeCard', () => {
       )
       fireEvent.click(
         await screen.findByRole('button', {
-          name: action === 'confirm' ? 'Apply change' : 'Decline',
+          name: action === 'confirm' ? /^Apply/ : 'Decline',
         }),
       )
-      await waitFor(() => expect(screen.queryByRole('button', { name: 'Apply change' })).toBeNull())
+      await waitFor(() => expect(screen.queryByRole('button', { name: /^Apply/ })).toBeNull())
       expect(screen.queryByRole('button', { name: 'Decline' })).toBeNull()
     },
   )

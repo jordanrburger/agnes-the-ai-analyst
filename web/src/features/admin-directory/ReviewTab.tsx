@@ -179,14 +179,16 @@ export function DifferencesSection({
         body={{
           columns: DIFFERENCE_COLUMNS,
           rowKey: differenceKey,
-          rowActions: peopleOn
+          ...(peopleOn
             ? {
-                label: (row: DirectoryDifference) => `Actions for ${row.email}`,
-                menu: (row: DirectoryDifference) => [
-                  { label: 'Aliases and account', onSelect: () => setOpened(row) },
-                ],
+                rowActions: {
+                  label: (row: DirectoryDifference) => `Actions for ${row.email}`,
+                  menu: (row: DirectoryDifference) => [
+                    { label: 'Aliases and account', onSelect: () => setOpened(row) },
+                  ],
+                },
               }
-            : undefined,
+            : {}),
           messages: {
             loading: 'Loading differences…',
             empty: '',

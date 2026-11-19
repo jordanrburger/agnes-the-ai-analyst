@@ -90,7 +90,7 @@ def add_directory_source(
     body: DirectorySourceCreate, user: dict = Depends(require_admin), _g: None = Depends(_gate)
 ) -> DirectorySourceConfig:
     """Add a SCIM endpoint (`scim`) as a directory source: an identity provider or an HR system's service pushes people to it over SCIM 2.0. The settings are written to `directory.sources.<name>` in the instance configuration, read on every call. A SCIM source goes last in the source order; reorder with `PATCH /sources/{source}`. Issue its bearer token with `POST /sources/{source}/scim-token`. `422 directory_source_invalid` names the field to fix; `409 directory_source_exists` for a name that is taken. While the directory is switched off on the instance it answers `409 directory_disabled`."""
-    values = body.model_dump(exclude={"name"}, exclude_none=True)
+    values = body.model_dump(exclude={"name", "rank"}, exclude_none=True)
     source_admin.create_source(body.name, values)
     if body.rank is not None:
         source_admin.update_source(body.name, body.rank)

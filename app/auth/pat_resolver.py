@@ -445,6 +445,7 @@ def _job_run_refused(payload: Mapping[str, Any]) -> bool:
         return True
     return run is None or run["status"] != "running" or run["app_slug"] != scope[len(DATA_APP_SERVICE_SCOPE_PREFIX) :]
 
+
 # The API surface a hosted data app may reach.
 #
 # Split into exact paths, subtrees, and (below) regex patterns ON PURPOSE.
@@ -575,11 +576,6 @@ def resolve_token_to_user(
     ``app.api.data_apps._mint_git_credential``) is accepted. Every caller
     defaults to ``False`` (fail closed) except ``app/api/data_apps_git.py``,
     the one surface that credential is meant to authenticate.
-
-    ``allow_directory_scim_scope`` is the same fail-closed gate for the
-    ``directory-scim:<source>`` scope minted by the admin route that issues a
-    SCIM token; only ``app/api/scim.py`` passes ``True``, so that token
-    authenticates the SCIM endpoint and nothing else.
 
     ``allow_data_app_preview_scope`` is the same fail-closed gate for a
     ``data-app-preview:<slug>`` scope (minted by

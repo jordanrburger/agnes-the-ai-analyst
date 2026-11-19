@@ -31,7 +31,7 @@ function requesterName(request: AccessRequestDetail): string {
 function outcome(request: AccessRequestDetail): string {
   const name = requesterName(request)
   if (request.status === 'approved')
-    return `Shared with ${name} as ${requestRoleLabel(request.granted_level)}.`
+    return `Approved. ${name} can open it as ${requestRoleLabel(request.granted_level)}.`
   if (request.status === 'declined')
     return `The request was declined. ${name} was told once, without your name.`
   if (request.status === 'resolved') return `${name} already had access, so nothing was changed.`
@@ -63,7 +63,7 @@ export function useAccessDecisionPage({
           ? 'Request declined'
           : result.status === 'resolved'
             ? 'They already had access'
-            : `Shared as ${requestRoleLabel(result.granted_level)}`,
+            : `Approved as ${requestRoleLabel(result.granted_level)}`,
       )
       void queryClient.invalidateQueries({ queryKey: KEYS.accessRequest(requestId) })
       if (query.data) {
@@ -86,7 +86,7 @@ export function useAccessDecisionPage({
       disabledReason={decide.isPending ? 'Wait until the answer is saved.' : undefined}
       onClick={() => decide.mutate('approve')}
     >
-      Share as {requestRoleLabel(level)}
+      Approve
     </Button>
   )
   const decline = (
@@ -145,7 +145,7 @@ export function useAccessDecisionPage({
       request.status === 'pending'
         ? {
             id: 'answer',
-            title: 'Share',
+            title: 'Answer',
             description: 'Nothing changes until you choose. Their other access stays as it is.',
             body: (
               <div className="tw:flex tw:flex-col tw:gap-4 tw:text-sm">

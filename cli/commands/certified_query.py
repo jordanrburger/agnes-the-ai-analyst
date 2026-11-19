@@ -94,7 +94,7 @@ def show_query(
     query_id: str = typer.Argument(..., help="Query id or slug"),
     as_json: bool = typer.Option(False, "--json", help="Print the full query as JSON"),
 ):
-    """Show a certified query: its SQL, parameters, definition hash and certification."""
+    """Show a certified query: SQL, parameters, inputs, hash and certification."""
     resp = api_get(f"/api/certified-queries/{_ref(query_id)}")
     if resp.status_code != 200:
         _fail(resp)
@@ -116,6 +116,9 @@ def show_query(
         typer.echo(f"Daily check:     {check['health']}{reason}, last run {check.get('last_check_at') or 'never'}")
     typer.echo("Parameters:")
     typer.echo(json_lib.dumps(data["parameters"], indent=2))
+    if data.get("inputs"):
+        typer.echo("Inputs:")
+        typer.echo(json_lib.dumps(data["inputs"], indent=2))
     typer.echo("SQL:")
     typer.echo(data["sql"])
 
@@ -127,6 +130,9 @@ def create_query(
     question: str = typer.Option(..., "--question", help="The business question the query answers"),
     sql_file: Path = typer.Option(..., "--sql-file", help="File holding the SELECT with $name placeholders"),
     params_file: Path | None = typer.Option(None, "--params-file", help="JSON file holding the parameter list"),
+    inputs_file: Path | None = typer.Option(
+        None, "--inputs-file", help="JSON file holding the list of MCP inputs the SQL reads by name"
+    ),
     metric_id: str | None = typer.Option(None, "--metric-id", help="Metric this query belongs to"),
 ):
     """Create a certified query. It starts uncertified and without an owner."""
@@ -136,6 +142,7 @@ def create_query(
         "question": question,
         "sql": _read_text(sql_file, "the SQL file"),
         "parameters": _read_json(params_file, "the parameters file") if params_file else [],
+        "inputs": _read_json(inputs_file, "the inputs file") if inputs_file else [],
     }
     if metric_id:
         body["metric_id"] = metric_id
@@ -153,6 +160,9 @@ def update_query(
     question: str | None = typer.Option(None, "--question"),
     sql_file: Path | None = typer.Option(None, "--sql-file"),
     params_file: Path | None = typer.Option(None, "--params-file"),
+    inputs_file: Path | None = typer.Option(
+        None, "--inputs-file", help="JSON file holding the list of MCP inputs; [] removes them"
+    ),
     metric_id: str | None = typer.Option(None, "--metric-id"),
     clear_metric_id: bool = typer.Option(False, "--clear-metric-id", help="Detach the query from its metric"),
 ):
@@ -169,6 +179,8 @@ def update_query(
         body["sql"] = _read_text(sql_file, "the SQL file")
     if params_file is not None:
         body["parameters"] = _read_json(params_file, "the parameters file")
+    if inputs_file is not None:
+        body["inputs"] = _read_json(inputs_file, "the inputs file")
     if metric_id is not None:
         body["metric_id"] = metric_id
     if clear_metric_id:

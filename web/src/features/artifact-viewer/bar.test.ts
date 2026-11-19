@@ -12,7 +12,6 @@ const handlers = (over: Partial<MenuHandlers> = {}): MenuHandlers => ({
   narrow: false,
   brand: 'Agnes',
   copy: vi.fn(),
-  watch: vi.fn(),
   settings: vi.fn(),
   rename: vi.fn(),
   rotate: vi.fn(),
@@ -72,7 +71,7 @@ describe('offer ownership menu item', () => {
       { level: 'owner' } as never,
       handlers({ offer: { open, review: vi.fn(), waiting: false } }),
     )
-    const item = items.find((i) => i.label === 'Offer ownership…')
+    const item = items.find((i) => i.label === 'Make owner…')
     item?.onSelect?.()
     expect(open).toHaveBeenCalled()
   })
@@ -85,7 +84,7 @@ describe('offer ownership menu item', () => {
       { level: 'owner' } as never,
       handlers({ offer: { open, review, waiting: true } }),
     )
-    expect(labels(items)).not.toContain('Offer ownership…')
+    expect(labels(items)).not.toContain('Make owner…')
     const item = items.find((i) => i.label === 'Ownership offer waiting…')
     expect(item?.disabled).toBeFalsy()
     item?.onSelect?.()
@@ -95,7 +94,7 @@ describe('offer ownership menu item', () => {
 
   it('stays out of the menu without a handler or in the trash', () => {
     const none = labels(viewerMenu(artifact, { level: 'owner' } as never, handlers()))
-    expect(none).not.toContain('Offer ownership…')
+    expect(none).not.toContain('Make owner…')
     const trashed = labels(
       viewerMenu(
         { ...artifact, status: 'trashed' } as ArtifactView,
@@ -103,7 +102,7 @@ describe('offer ownership menu item', () => {
         handlers({ offer: { open: vi.fn(), review: vi.fn(), waiting: false } }),
       ),
     )
-    expect(trashed).not.toContain('Offer ownership…')
+    expect(trashed).not.toContain('Make owner…')
   })
 })
 
@@ -168,6 +167,38 @@ describe('reader menu parity', () => {
     expect(reader.filter((l) => names.includes(l))).toEqual([])
     const manager = labels(viewerMenu(hidden, { level: 'manage' } as never, on()))
     expect(manager.filter((l) => names.includes(l))).toEqual(names)
+  })
+})
+
+describe('copying the artifact link', () => {
+  const readable = {
+    ...artifact,
+    title: 'Q2 report',
+    share_url: 'https://agnes.example.com/a/brisk-otter-lunar-plaza',
+  } as ArtifactView
+
+  it('copies the readable link with the title, and only the address on request', () => {
+    const menu = handlers({ shownUrl: `${artifact.url}/` })
+    const items = viewerMenu(readable, { level: 'read' } as never, menu)
+    items.find((i) => i.label === 'Copy link')?.onSelect?.()
+    expect(menu.copy).toHaveBeenCalledWith(readable.share_url, 'Link', 'Q2 report')
+    items.find((i) => i.label === 'Copy address only')?.onSelect?.()
+    expect(menu.copy).toHaveBeenLastCalledWith(readable.share_url, 'Address')
+  })
+
+  it('keeps the reader link of a Page or version, without a title', () => {
+    const shown = `${artifact.url}/v/2`
+    const menu = handlers({ shownUrl: shown })
+    const items = viewerMenu(readable, { level: 'read' } as never, menu)
+    items.find((i) => i.label === 'Copy link')?.onSelect?.()
+    expect(menu.copy).toHaveBeenCalledWith(shown, 'Link')
+  })
+
+  it('falls back to the reader link before the first published version', () => {
+    const menu = handlers()
+    const items = viewerMenu({ ...artifact, title: 'Draft' } as ArtifactView, null, menu)
+    items.find((i) => i.label === 'Copy link')?.onSelect?.()
+    expect(menu.copy).toHaveBeenCalledWith(artifact.url, 'Link', 'Draft')
   })
 })
 

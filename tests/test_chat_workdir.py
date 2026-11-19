@@ -702,16 +702,6 @@ class TestTurningTheFeatureBackOnRestoresTheSkill:
         assert (ws / ".claude" / "skills" / "agnes-data-apps-extras" / "SKILL.md").read_text(encoding="utf-8") == "x"
 
 
-# ---------------------------------------------------------------------------
-# Marketplace delivery (#1552) — the workspace half of
-# `chat.bootstrap_marketplace`. The server writes the caller's filtered
-# marketplace as a directory here and enables the plugins for the project; the
-# runner then installs from that directory OFFLINE inside the sandbox. What
-# reaches the agent is real plugins — skills, agents, commands, hooks, MCP
-# servers — not just skills.
-# ---------------------------------------------------------------------------
-
-
 def _fake_export(names: "list[str]", *, boom: bool = False):
     """Stand-in for `app/chat/marketplace_payload.export_marketplace_tree` —
     the injected seam. Writes a minimal but real marketplace layout so the

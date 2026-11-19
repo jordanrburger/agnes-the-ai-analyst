@@ -235,7 +235,10 @@ class FakeArtifactsRepo:
 
     def rotate_share_id(self, artifact_id: str) -> str:
         new_id = self._new_id("shr_")
-        self._pubs[artifact_id]["share_id"] = new_id
+        row = self._pubs[artifact_id]
+        row["share_id"] = new_id
+        row["share_generation"] = int(row.get("share_generation") or 0) + 1
+        row["password_epoch"] = int(row.get("password_epoch") or 0) + 1
         return new_id
 
     def delete_in(self, conn, artifact_id: str) -> list[str]:
@@ -461,6 +464,7 @@ class FakeCommentsRepo:
         page_id=None,
         before_insert=None,
         link_assets=None,
+        with_thread=None,
     ) -> dict:
         thread_id = self._new_id("pct_")
         row = {

@@ -67,7 +67,6 @@ from src.issue_participants import (
     EVENT_SKIPPED,
     MAX_PARTICIPANTS,
     may_see,
-    participants_on,
 )
 from src.issue_responders import ResponderScope
 from src.issue_triage import (
@@ -850,7 +849,6 @@ class IssueReportsPgRepository:
         resolved_by: str,
         version: int,
         default_responder: Responder,
-        allow_withdraw: bool,
         cap: int = MAX_PARTICIPANTS,
     ) -> MarkedDuplicate:
         if issue_id == original_id:
@@ -907,7 +905,7 @@ class IssueReportsPgRepository:
             )
             withdraws = key is not None and not released
             on_tracker = current["responder_kind"] == "support_tracker"
-            if withdraws and not (allow_withdraw and on_tracker):
+            if withdraws and not on_tracker:
                 raise DuplicateRefused(REFUSED_WITHDRAW)
             end_hold(conn, issue_id, outcome=OUTCOME_STAFF, route=False)
             target = (
@@ -1646,9 +1644,9 @@ class IssueReportsPgRepository:
             if triage is not None:
                 write_initial_triage(conn, issue_id, triage)
             if requests_threads(source_surface=source_surface, page_url=page_url):
-                from src.repositories import issue_connectors_repo
+                from src.repositories.issue_connectors_pg import request_threads as request_connector_threads
 
-                issue_connectors_repo().request_threads(conn, issue_id)
+                request_connector_threads(conn, issue_id)
             if in_transaction is not None:
                 in_transaction(conn, issue_id)
         if triage is not None and triage.state == "waiting":
@@ -2228,7 +2226,7 @@ class IssueReportsPgRepository:
                     "current": current,
                     "declined": False,
                 }
-                if participants is not None and released_key is not None and participants_on():
+                if participants is not None and released_key is not None:
                     outcome["skipped_participants"], outcome["participants_added"] = self._apply_tracker_participants(
                         conn, issue_id, str(released_key), participants
                     )
@@ -2635,7 +2633,6 @@ class IssueReportsPgRepository:
         size_bytes: int,
         stored_path: str,
         max_uploads: int,
-        replies_on_closed: bool = False,
     ) -> dict[str, Any] | None:
         """Record one uploaded file, or ``None`` when the comment is full.
 
@@ -2675,7 +2672,7 @@ class IssueReportsPgRepository:
             if report and not takes_replies(
                 closed=report["external_replies_closed"],
                 external_key=report["external_key"],
-                follow_up=replies_on_closed,
+                follow_up=True,
             ):
                 raise IssueRepliesClosed(issue_id)
             locked = conn.execute(

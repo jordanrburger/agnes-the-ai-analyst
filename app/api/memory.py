@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 
 from app.auth.access import can_access, can_access_session, require_admin
 from app.auth.super_admin import require_super_admin
-from app.auth.dependencies import _get_db, get_current_user
+from app.auth.dependencies import _get_db, get_current_user, require_person_credential
 from app.auth.session_principal import PRINCIPAL_TYPES
 from app.cursor import MAX_OFFSET
 from src.audit_helpers import identity_for_audit, log_safe
@@ -326,6 +326,11 @@ class QuestionAsksHealthOut(BaseModel):
         description="Inbox asks closed in the last 7 days without an answer from the person asked: left for 7 days, "
         "or settled by someone else first.",
     )
+    escalated: int = Field(
+        0,
+        description="Inbox asks a curator passed to the domain's Decision Owners as a Decision Request in the last "
+        "7 days, while `memory_business_owner_routing` is on.",
+    )
 
 
 class PipelineOut(BaseModel):
@@ -500,6 +505,42 @@ class ImpactOut(BaseModel):
 
 def _iso_value(value: object) -> object:
     return value.isoformat() if isinstance(value, datetime) else value
+
+
+class OwnerDigestItemOut(BaseModel):
+    kind: Literal["question", "proposal", "decision_request"] = Field(
+        description="An open knowledge question you were asked, a memory proposal you may decide, or a Decision "
+        "Request for a domain you hold decision rights on."
+    )
+    item_id: str
+    title: str
+    people: int = Field(description="How many people asked or support it.")
+    since: datetime | None = Field(None, description="When it was first asked or proposed.")
+    url: str = Field(description="Where to open it.")
+    passed_on: bool = Field(description="A curator asked the Decision Owners to decide it.")
+    reason: str | None = Field(None, description="The curator's reason, when passed on.")
+
+
+class OwnerDigestOut(BaseModel):
+    data: list[OwnerDigestItemOut]
+    has_more: bool = Field(False, description="Always false: the whole list is returned.")
+    next_cursor: str | None = Field(None, description="Always null: the whole list is returned.")
+
+
+@router.get("/owner-digest", response_model=OwnerDigestOut)
+def get_my_owner_digest(user: dict = Depends(require_person_credential)) -> OwnerDigestOut:
+    """What waits on you as an owner of a memory domain, passed-on items first, then the most asked and the oldest:
+    the open questions you were asked, the memory proposals you may decide and the open Decision Requests for the
+    domains you hold decision rights on. The same list as your Owner digest notification, read now. Only your own
+    items; `404 not_found` while business-owner routing (`memory_business_owner_routing`) is off."""
+    from src.corporate_memory.owner_digest import waiting_for
+    from src.corporate_memory.question_routing import owners_on
+
+    if not owners_on():
+        raise HTTPException(status_code=404, detail={"error": "not_found"})
+    return OwnerDigestOut(
+        data=[OwnerDigestItemOut.model_validate(item, from_attributes=True) for item in waiting_for(str(user["id"]))]
+    )
 
 
 @router.get("/pipeline", response_model=PipelineOut)

@@ -69,7 +69,7 @@ export function DescriptionDialog({
       }
     >
       <FormGroup>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <div className="tw:flex tw:items-center tw:gap-1.5">
           <Label htmlFor="app-description-text">Description (Markdown)</Label>
           <InfoTip label="How Markdown works here">
             Write plain text or Markdown: **bold**, *italic*, [a link](https://example.com), and

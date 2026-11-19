@@ -20,6 +20,7 @@ export type PanelSpec =
   | { name: 'capability_proposal'; capabilityId: string }
   | { name: 'correction_confirm'; correctionId: string }
   | { name: 'question_ask'; askId: string }
+  | { name: 'owner_digest' }
 
 type PanelItem = Pick<NotificationItem, 'kind' | 'url' | 'target_id'> &
   Partial<Pick<NotificationItem, 'target_type' | 'body'>>
@@ -94,6 +95,9 @@ export function panelFor(item: PanelItem): PanelSpec | null {
   }
   if (item.kind === 'artifact_ownership_offer' && item.target_type === OWNERSHIP_TRANSFER_TARGET) {
     return { name: 'ownership_offer', transferId: artifactId }
+  }
+  if (item.kind === 'memory_owner_digest') {
+    return { name: 'owner_digest' }
   }
   if (item.kind === 'memory_question_ask' && item.target_type === QUESTION_ASK_TARGET) {
     return { name: 'question_ask', askId: artifactId }

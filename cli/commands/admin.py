@@ -8,6 +8,8 @@ from cli.client import api_delete, api_get, api_patch, api_post, api_put, error_
 from cli.commands.admin_activity import activity_app
 from cli.commands.admin_agents import admin_agents_app
 from cli.commands.admin_ai_key import admin_ai_key_app
+from cli.commands.admin_sensitivity_key import admin_sensitivity_key_app
+from cli.commands.session_ratings import sensitivity_backfill
 from cli.commands.admin_analytics import analytics_app as admin_analytics_app
 from cli.commands.admin_artifact_guests import admin_artifact_guests_app
 from cli.commands.admin_artifacts import admin_artifacts_app
@@ -258,6 +260,17 @@ admin_app.add_typer(
     rich_help_panel=_SECTION_AI,
 )
 admin_app.add_typer(
+    admin_sensitivity_key_app,
+    name="sensitivity-key",
+    help="Manage the session sensitivity provider's token, kept in the server's vault.",
+    rich_help_panel=_SECTION_AI,
+)
+admin_app.command(
+    "sensitivity-backfill",
+    help="Rate the sessions that ended in a date range, after showing the estimated cost.",
+    rich_help_panel=_SECTION_AI,
+)(sensitivity_backfill)
+admin_app.add_typer(
     admin_support_secret_app,
     name="support-secret",
     help="Set the shared secrets for mirroring issue reports to a support tracker.\n\nWrite-only; the values are kept in the server's vault.",
@@ -444,6 +457,8 @@ def add_user(
     Without --invite nothing is sent. The person can still sign in with Google,
     Microsoft or SSO if their email domain is allowed there; for password
     sign-in, issue the setup link later with `agnes admin reset-password <email>`.
+    An email outside the instance's sign-in domains is refused here: an admin
+    confirms that account on the People page of the web UI.
     New users join the Everyone group — to make them admin, add them to the
     Admin group separately:
 
@@ -453,6 +468,7 @@ def add_user(
         "/api/users",
         json={"email": email, "name": name or email.split("@")[0], "send_invite": invite},
     )
+    _exit_on_web_only_refusal(resp)
     if resp.status_code != 201:
         _fail_account(resp)
 
@@ -1877,6 +1893,17 @@ def _resolve_user_id(ref: str) -> str:
     raise typer.Exit(1)
 
 
+def _exit_on_web_only_refusal(resp) -> None:
+    if resp.status_code != 403:
+        return
+    from cli.error_render import credential_refusal_text
+
+    refusal = credential_refusal_text(error_detail_object(resp), "/admin/users")
+    if refusal:
+        typer.echo(f"Failed: {refusal}", err=True)
+        raise typer.Exit(1)
+
+
 def _print_user_result(resp, ok_msg: str) -> None:
     if resp.status_code in (200, 204):
         typer.echo(ok_msg)
@@ -1969,9 +1996,13 @@ def deactivate(
 
 @admin_app.command("activate", rich_help_panel=_SECTION_USERS)
 def activate(user_ref: str = typer.Argument(..., help="User id or email")):
-    """Re-activate a deactivated user."""
+    """Re-activate a deactivated user.
+
+    An account whose email is outside the instance's sign-in domains is
+    refused here: an admin activates it on the People page of the web UI."""
     uid = _resolve_user_id(user_ref)
     resp = api_post(f"/api/users/{uid}/activate")
+    _exit_on_web_only_refusal(resp)
     _print_user_result(resp, f"Activated {user_ref}")
 
 

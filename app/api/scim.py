@@ -1,13 +1,3 @@
-"""SCIM 2.0 server for a SCIM directory source, under ``/scim/v2``.
-
-An identity provider pushes people to Agnes with a bearer token that an admin
-issued for one source (scope ``directory-scim:<source>``); the source comes from
-the token, so the URL carries no source name. The token authenticates nothing
-else: the generic resolver refuses its scope on every other surface. Requests
-and bodies are untrusted input. Writes go through the same per-source row store
-as imports and HR systems, so source order, admin edits and Review apply.
-"""
-
 from __future__ import annotations
 
 import logging
@@ -110,9 +100,14 @@ async def _json(request: Request) -> Any:
     declared = request.headers.get("content-length")
     if declared and declared.isdigit() and int(declared) > MAX_BODY_BYTES:
         raise ScimError(413, "The body is too large.", "tooMany")
-    raw = await request.body()
-    if len(raw) > MAX_BODY_BYTES:
-        raise ScimError(413, "The body is too large.", "tooMany")
+    chunks: list[bytes] = []
+    size = 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > MAX_BODY_BYTES:
+            raise ScimError(413, "The body is too large.", "tooMany")
+        chunks.append(chunk)
+    raw = b"".join(chunks)
     import json
 
     try:

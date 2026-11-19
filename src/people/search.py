@@ -159,6 +159,7 @@ def search(
             agent_count[a["owner_user_id"]] = agent_count.get(a["owner_user_id"], 0) + 1
 
     hidden = hidden_people()
+    departed = directory.departed_emails()
     from src.people.agent_units import inside_any, split_by_lead_visibility, unit_records
 
     visible_records, hidden_units = split_by_lead_visibility(unit_records(), caller_id, admin=admin)
@@ -166,7 +167,7 @@ def search(
     stale = not_reported_by_email(sorted(set(attributes) | set(accounts)))
     rows: list[dict[str, Any]] = []
     for email in sorted(set(attributes) | set(accounts)):
-        if email in hidden:
+        if email in hidden or email in departed:
             continue
         attrs = attributes.get(email)
         account = known.get(email)

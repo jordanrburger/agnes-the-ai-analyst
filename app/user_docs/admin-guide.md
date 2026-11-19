@@ -111,18 +111,14 @@ three kinds of table:
   or server-only table.
 
 A Keboola **Whole table (Storage API export)** (`materialized`) is exported
-by Keboola to parquet on every sync, which stays fast for tables of tens of
+by Keboola and written to a local parquet file each time it is refreshed, which stays fast for tables of tens of
 millions of rows; the Add source flow and the Register panel pick it by
 default. **Direct extract
 (extension)** (`local`) is for incremental, partitioned and filtered tables; a
 plain full refresh there reads the table row by row through the DuckDB Keboola
 extension, so registering a large table that way returns a warning. The row
 count that triggers it is the `Warn when a large Keboola table is registered as
-Direct extract` setting on [Instance settings](/admin/server-config). With the
-`Read Keboola Direct extract tables through the Storage API export` setting on,
-a Direct extract full refresh uses the export as well, so there is no warning,
-and a full-refresh table with a bucket and no row filters registered through the
-API or `agnes admin register-table` without a query mode becomes a Whole table.
+Direct extract` setting on [Instance settings](/admin/server-config); 0 turns the warning off.
 
 The day settings of an incremental or partitioned table have ranges: the
 incremental window from 0 days, the first-sync history from 1 to 36500 days
@@ -147,14 +143,16 @@ to remove it, delete the file from its collection and the table goes with it.
 
 When a sync takes too long or uses too much memory, for example after you
 registered a very large table, open [Sync](/admin/sync) and choose **Cancel
-sync** while it shows **Syncing**. From a terminal, `agnes admin sync-cancel`
-does the same. The server notices the cancel within about two minutes with the
+sync**, which the page shows while a sync is queued or running. From a
+terminal, `agnes admin sync-cancel JOB_ID` cancels that one sync; without a
+job id it cancels every queued or running sync. The server notices the cancel within about two minutes with the
 default settings; a run that finishes before then is kept. A Keboola extraction
 is then stopped; a materialized query, custom connector or table profile that
 is already running finishes first, and the rest of the run is skipped. Tables
 the run had not reached keep the data of their last finished sync, and the
 stopped extraction's temporary database, download folders and half-written
-table files are removed. One exception: when a sync of every table
+table files are removed (if another sync already holds the extract at that
+moment, that sync clears the temporary database instead). One exception: when a sync of every table
 on an instance with several Keboola connections is cancelled after the first
 connection finished, the tables of the later connections are missing from the
 catalog until the next sync brings them back, as after a sync that timed out.
@@ -166,9 +164,6 @@ server is the exception: it runs whenever any table in the `local` query mode
 is due, so stop it in its own configuration. Switching a large table to the
 `materialized` query mode with a narrower query makes each sync smaller, but
 it still runs on its own schedule.
-
-The **Cancel sync** action needs the `Cancel a running data sync` setting on
-[Instance settings](/admin/server-config).
 
 ### Retire a table that another one replaces
 
@@ -263,6 +258,16 @@ sign-in, with no password to set, when SSO applies to their address, when Google
 or Microsoft sign-in is on and their domain is on the instance's allowed list,
 or when password sign-in is off. Otherwise, it asks them to set a password.
 
+When the instance has a list of sign-in domains and the address is outside it,
+[People](/admin/users) asks you to confirm before the account is created, and
+says how that person will be able to sign in. Only an admin signed in to the web
+confirms it: `agnes admin add-user`, a personal access token and an agent
+acting for you are refused and pointed here, so nobody outside your
+organization gets an account without a person deciding it. Activating a
+deactivated account outside those domains works the same way: you do it on
+People, and `agnes admin activate` is refused. An instance with no sign-in
+domains set asks for no confirmation.
+
 People on those domains who have no password cannot give themselves one: **First
 Time? Sign Up** takes them to sign-in, and **Forgot Password?** sends them no link.
 Anyone who already has a password keeps it. If Google or Microsoft refuses someone
@@ -271,6 +276,12 @@ who should get in, and password sign-in is on, choose **Send reset link** on
 account managed through Google groups or an address that SSO applies to, so fix
 their access at the identity provider instead. A reset link you sent before this
 change has to be sent again.
+
+A reset link you send stays valid for 24 hours or until it is used, and it
+cancels any earlier reset or sign-in link for that person. On an
+instance that keeps its state in Postgres, a reset someone asks for with
+**Forgot Password?** sends a link of its own and does not cancel yours; the
+first of the two links the person uses sets the password and cancels the other.
 
 Every account joins the **Everyone** group automatically. Everything else
 reaches a person only through the groups they belong to.
@@ -400,7 +411,12 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   tools to people. **+ Connect an MCP server** opens a builder: describe the
   server in the conversation on the left and it fills in the configuration on
   the right, which you can also edit by hand — **Connection**,
-  **Authentication**, **Tools** and **Access**. **Check connection** reads the
+  **Authentication**, **Tools** and **Access**. Name a service from the
+  catalog ("connect Notion") or paste its address and the builder fills in the
+  transport, address, sign-in method and name from the catalog without asking.
+  A service that signs each person in needs no check: choose the groups under
+  **Access** (everyone when none) and register it, and people connect
+  themselves. **Check connection** reads the
   tools the server offers; read-only tools arrive on, tools that write or are
   not marked arrive off. Groups you add get the read-only tools you turned on;
   tools that write stay admin-only until you allow them per tool on the source
@@ -430,13 +446,34 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   URIs in Google Cloud, and enable the service's MCP API in the same project.
   Without Google sign-in you enter a client from your own Google Cloud
   project by hand, with the scopes filled in.
-  To let groups use a server without choosing its tools first, give it
-  **Member Access** with `agnes admin mcp source member-access set <source>
-  --group <group id>` (or `--group everyone` for every person): people in those
-  groups see it under Settings › Connections
-  and can sign in straight away, and the first person to connect makes its
-  tools available to everyone in the groups. Tools that change data are
-  included only with `--allow-writes`.
+  **Connect an MCP server** also opens a catalog of known servers. Pick one
+  and press **Connect**: Agnes adds the source (asking first for any value
+  its address needs, such as an account name, and for a token if it uses one),
+  then **Enable** asks who gets it. The groups start as **Everyone** and
+  **Allow write tools** starts off, so people get the tools that only read.
+  When you press **Enable**, a server that uses a shared token or none is
+  read for its tools right away and the result says how many were found. A
+  server that signs each person in with OAuth says "Enabled for <groups>":
+  people connect from **My connections** with their own account, and its
+  tools appear when the first person signs in. Tools that change data are
+  included only if you turned on **Allow write tools**. To tune single tools,
+  open the source from the last step. The source's page shows **Member
+  Access**, the groups it is enabled for and whether writes are allowed, with
+  **Edit** to change them. From the command line, `agnes admin mcp source
+  member-access set <source> --group <group id>` (or `--group everyone`)
+  does the same, with `--allow-writes` for tools that change data.
+
+  Some catalog servers have an address that differs for each customer:
+  Salesforce (your My Domain, in a production or a developer org), Snowflake
+  (account, database, schema and server name) and Databricks on AWS (your
+  workspace). Their catalog card asks for those parts instead of a fixed
+  address, and each part must be a single name: no `https://`, slash, `?`, `#`,
+  `@` or spaces, and for a host part no dots. A source created this way shows
+  the catalog's name and logo like any other. Salesforce and Snowflake do not
+  register an OAuth client automatically: create the client in your own
+  Salesforce org (an External Client App) or Snowflake account (a security
+  integration) and enter it on the source page.
+
   Each source shows its **Last check** on [MCP sources](/admin/mcp-sources),
   on its own page and in `agnes admin mcp source list` / `show`: whether the
   latest real call to it got through, how long ago that was, and the last
@@ -814,7 +851,7 @@ needs a region that serves it; the built-in Haiku default is Haiku 5.5, which
 `eu` serves. A key matches every snapshot of the model, and the change applies to the next
 call. To remove a mapping, send `null` for it through the API.
 
-With the **vertex_request_labels** switch on, Vertex calls carry billing
+Claude calls and Gemini generation calls on Vertex carry billing
 labels: `agnes_instance` (the instance's name: **Instance slug** under
 **AI → AI provider**, else the product events name, else the host of the
 public URL), `agnes_hostname` (the
@@ -876,22 +913,28 @@ pinned to another model also needs this model listed in
 Chat can also run through an LLM gateway your organization runs, such as a
 LiteLLM proxy, so nothing goes to the AI company directly. Whoever runs the
 server first allows the gateway's address. Then, under **Chat → Advanced
-settings** in [Instance settings](/admin/server-config), turn on **Chat through
-your LLM gateway**, pick **Your LLM gateway** under **Where chat's model calls
-go**, enter the **LLM gateway address** and save (`agnes admin config apply`
+settings** in [Instance settings](/admin/server-config), pick **Your LLM
+gateway** under **Where chat's model calls go**, enter the **LLM gateway address** and save (`agnes admin config apply`
 sets the same `chat.llm.provider` and `chat.llm.gateway.base_url`). A gateway
 your instance does not use yet receives
 customer data, so {{ brand }} asks you to confirm it as a new subprocessor
 before it saves. Then add the gateway's key on the **Chat key** card under
 **Connections** in the Chat area, which shows a row for it as soon as the
 gateway is saved, or with `agnes admin ai-key set --chat-gateway`; the key is
-never shown again. Chat moves to the gateway when {{ brand }} restarts, so add
+never shown again. Chat moves to the gateway from its next message, so add
 the key first; from then on chats, their titles and **Test chat** go there,
 with the gateway's own key. The card reads **Uses your LLM gateway** once
-the switch, the address and the key are in place, and says what to do for each
-one that is missing. The gateway must answer to the Claude model names chat
-uses. With the switch off, chat on a gateway stops working rather than going to
-the AI company.
+the address and the key are in place, and says what to do for each one that is
+missing. The gateway must answer to the Claude model names chat uses.
+
+If your gateway also serves the other AI calls, add it once as a named provider
+instead (**Other compatible service**) and turn on **Also speaks the Anthropic
+format** with its Anthropic address, the part before `/v1/messages`. Its card
+then offers **Send chat's Claude calls here**, which sets chat to the gateway
+and uses that provider's own key, so there is no second address or key to keep.
+The action needs **Chat through your LLM gateway** on; chat moves from its
+next message. While chat uses the provider, you can't remove it or
+clear its Anthropic address until you send chat's Claude calls elsewhere.
 
 Each chat's agent works in its own chat sandbox. A sandbox the chat is not
 using is paused and kept, so the next message resumes it where it left off,
@@ -935,8 +978,8 @@ calls go to the main provider with its key, or in its Google Cloud project, and
 the chat key stays stored but is no longer used. After that, the main
 provider's card says it is used by {{ brand }}'s own AI calls and chat's Claude
 calls, and there is no separate card for chat. **Give chat its own provider…**
-on the main provider's card switches back to Anthropic with the chat key. Both
-apply after {{ brand }} restarts; use the banner at the top of the page. The
+on the main provider's card switches back to Anthropic with the chat key; add
+the chat key first if none is stored. Both apply from chat's next message. The
 action is unavailable, and says why, when the main provider can't run chat:
 it is not Anthropic or Google Cloud (Vertex AI), it has no key or project yet,
 or the server signs chat in to Anthropic in a way that can't use it. While chat
@@ -978,8 +1021,7 @@ Under the list, the area says which model does what:
 On the Copilot engine the rest of chat's model settings are in the **Chat
 models** group under **Advanced settings**: the model for agent runs, the
 three models **Automatic** picks from (for simple messages, harder work and
-the hardest work), the reasoning efforts, **Model choice in chat** with
-**Models people can choose**, and **Chat on models from other providers**.
+the hardest work), the reasoning efforts and **Models people can choose**.
 They moved there from **Server & operations**. Every picker offers only the models chat can run
 now. A model that needs a switch that is off shows greyed out with the switch
 to turn on, and a saved model that no provider serves any more stays shown as
@@ -987,8 +1029,8 @@ the current value until you pick another. The area's summary at the top names
 what {{ brand }}'s own work runs on and what chat runs on.
 
 Chat does not need a Claude provider on the Copilot engine. Connect an OpenAI
-or OpenAI-compatible provider as a named provider, turn on **Chat on models
-from other providers**, and pick its models for **Model for chat** and
+or OpenAI-compatible provider as a named provider, turn on **Route AI calls by
+task**, and pick its models for **Model for chat** and
 **Model for agent runs** (or leave either on **Automatic** and pick its models
 for the three models **Automatic** picks from). Chat then starts without an
 Anthropic key, and the **Chat key** card says no key is needed. While chat has
@@ -1059,7 +1101,7 @@ ignored:
   removed. A named provider your instance does not use yet receives customer
   data, so {{ brand }} asks you to confirm it as a new subprocessor before it
   saves. A gateway's address must also be allowed by whoever runs the server;
-  until it is, the save is refused. When **Chat on models from other providers** is on,
+  until it is, the save is refused. With **Route AI calls by task** on,
   an agent on the Copilot chat engine can also run on a model from an OpenAI
   or OpenAI-compatible named provider, or on a model that is not Claude from a
   Google Cloud (Vertex) one, which needs no key: set that model as the agent's
@@ -1518,6 +1560,11 @@ is off nothing is measured. It needs a Postgres-backed instance.
   shown as raw events; click a row to filter by it. Long results are paged,
   newest first, up to the first 50,000 events; narrow the filters to reach
   older ones. The Cost tile follows only the window and the user filter.
+  **MCP clients** counts the tool calls made over MCP in the window by the
+  client that made them (Claude Code, Cursor, a Claude connector), with how
+  many failed and how many people made them; a call recorded without a
+  client name shows as Unknown. The same counts:
+  `agnes admin telemetry mcp-clients`.
 - [Analyst sessions](/admin/sessions): Claude Code and web chat
   transcripts, with cost and outcome, to review how people actually use
   {{ brand }}. The User, Model and Tag filters have a search box: type

@@ -4,6 +4,7 @@ from typing import Any
 
 from src.corporate_memory.check_scoring import got_worse
 from src.corporate_memory.scope import ALL, widens
+from src.repositories.improvement_proposals_pg import PASSED_TO_OWNERS_KEY
 
 AUTO_ACTIONS = frozenset({"create", "update"})
 OWNER_ACTIONS = frozenset({"resolve_conflict", "update"})
@@ -129,6 +130,8 @@ def policy_decision(
         return "review"
     payload = proposal.get("payload") or {}
     if payload.get("admin_only") is True:
+        return "review"
+    if payload.get(PASSED_TO_OWNERS_KEY):
         return "review"
     if payload.get(DEFINED_TERMS_KEY):
         return "review"

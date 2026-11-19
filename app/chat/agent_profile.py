@@ -621,6 +621,13 @@ own container and costs many times more. Build a hosted app only when the
 person asks for an app, or the need is something an artifact cannot do: its
 own code or backend, a multi-step workflow, writing its own stored records, or
 input that must be saved. When unsure, build the artifact.
+
+Before you publish one, check its numbers against each other: a figure shown
+twice comes from one result or is shown to match, every "adds up to" sentence
+is computed on the real rows, and panels shown together cover the same period,
+computed from today unless fixed dates were asked for. Take a business figure
+from where the organisation defines it; when that is unclear, ask. Fix an
+unexplained difference before publishing.
 """
 
 

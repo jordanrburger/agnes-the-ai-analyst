@@ -209,6 +209,7 @@ def test_every_non_blocking_scenario_completes_a_turn(stub_env, monkeypatch):
             "criticalcard",
             "slackcard",
             "describedbash",
+            "longcommand",
             "agnesdelete",
             "connectedjob",
             "planexit",
@@ -246,6 +247,14 @@ def test_tabular_scenario_streams_the_table_head_across_deltas(stub_env):
     # both ("a tabular table") silently gets the tool-result shape instead.
     assert stub_env._pick_scenario("show me a tabular table please") is stub_env.SCENARIOS["tabular"]
     assert stub_env._pick_scenario("table") is stub_env.SCENARIOS["table"]
+
+
+def test_canthelp_scenario_carries_a_cant_help_reason(stub_env):
+    from app.chat.cant_help import parse_cant_help
+
+    deltas = [e["delta"] for e in stub_env.SCENARIOS["canthelp"] if e.get("type") == "text-delta"]
+    assert parse_cant_help("".join(deltas)) == ("Payroll isn't connected, so salaries aren't something I can look up")
+    assert stub_env._pick_scenario("canthelp") is stub_env.SCENARIOS["canthelp"]
 
 
 def test_stub_does_not_squat_the_real_engine_service_name():

@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from app.auth.group_sources import okta_config
-from app.auth.group_sources.apply import admin_report_from_member_groups
+from app.auth.group_sources.apply import admin_report_from_member_groups, owned_ensure
 from app.auth.group_sources.okta_client import GROUPS_SCOPE, OktaClient, OktaNotFound, OktaUnavailable
 from app.auth.group_sources.okta_config import OktaConfig
 from app.auth.group_sources.group_labels import OKTA_ADDED_BY as ADDED_BY
@@ -21,6 +22,9 @@ from app.auth.group_sources.types import (
 
 SOURCE = "okta_sync"
 GONE_STATUSES = frozenset({"SUSPENDED", "DEPROVISIONED"})
+LISTED_GROUPS_SWITCH = "okta_groups_upfront"
+
+logger = logging.getLogger(__name__)
 
 _lock = threading.Lock()
 _factory: Callable[[str, str, str], OktaClient] | None = None
@@ -212,6 +216,26 @@ def _group_data(cfg: OktaConfig, client: OktaClient, *, force: bool = False) -> 
         return rows
 
 
+def _create_listed_groups(rows: list[tuple[str, _GroupData]]) -> None:
+    from app.switches import switch_value
+
+    if switch_value(LISTED_GROUPS_SWITCH) is not True:
+        return
+    with _lock:
+        listed_at = _listing.get("at")
+        if listed_at is None or _listing.get("created_at") == listed_at:
+            return
+        _listing["created_at"] = listed_at
+    ensure = owned_ensure(SOURCE, ADDED_BY)
+    for gid, data in rows:
+        if not data.loaded:
+            continue
+        try:
+            ensure(ExternalGroup(key=f"okta:{gid}", label=data.name or gid))
+        except Exception:
+            logger.warning("okta: listed group %s could not be created", gid, exc_info=True)
+
+
 def _held_groups(user_id: str) -> dict[str, str]:
     from src.repositories import user_group_members_repo
 
@@ -236,6 +260,7 @@ def _fetch_from_groups(cfg: OktaConfig, signing_key: str, user_id: str, email: s
         rows = _group_data(cfg, _client(cfg, signing_key))
     except OktaUnavailable as exc:
         return Unavailable(exc.code)
+    _create_listed_groups(rows)
     repo = group_sync_state_repo()
     state = repo.get(user_id, SOURCE) or {}
     bound_id = state.get("external_id") if state.get("external_tenant") == cfg.domain else None

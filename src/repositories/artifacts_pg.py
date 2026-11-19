@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import time
+import unicodedata
 from collections.abc import Callable, Collection, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -31,7 +32,7 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
-from src.artifacts import ids, original_dates
+from src.artifacts import ids, link_words, original_dates
 from src.artifacts.grants import GrantDiff
 from src.artifacts.ids import prefixed
 from src.repositories import artifact_access_ends_pg as _ends
@@ -48,10 +49,13 @@ _PUB_COLS_BASE = (
     "remote_allowed, readership_enabled, share_generation, data_generation, public_snapshot_allowed, expires_at, "
     "presentation, open_as, expiry_reminder_days, expiry_remind_editors, expiry_reminder_agent_id, expiry_revision, "
     "chat_enabled, chat_agent_id, chat_suggested_questions, live_cursors, cover_key, cover_sha256, cover_updated_at, "
-    "original_created_at, original_updated_at, last_edited_at, origin, imported_from, content_kind, created_at, updated_at"
+    "original_created_at, original_updated_at, last_edited_at, origin, imported_from, content_kind, link_words, "
+    "created_at, updated_at"
 )
 
-_PUB_COLS = f"{_PUB_COLS_BASE}, {_ends.ended_columns('id')}"
+_PUB_COLS = (
+    f"{_PUB_COLS_BASE}, {_ends.ended_columns('id')}, {original_dates.CONTENT_EDITED_ROW_SQL} AS content_edited_at"
+)
 
 _REFERENCED_KEYS_SQL = (
     "SELECT cover_key AS k FROM artifact_versions WHERE cover_key IS NOT NULL "
@@ -147,17 +151,19 @@ _PUB_COLS_P = ", ".join(f"p.{c.strip()}" for c in _PUB_COLS_BASE.split(",")) + f
 #: Sort keys of :meth:`ArtifactsPgRepository.list_view`. ``opens`` sorts on
 #: the VISIBLE count, so an artifact whose readership the caller may not see
 #: sorts last rather than leaking its rank.
-_LIST_SORT_KEYS = ("updated", "created", "title", "opens", "relevance")
+_LIST_SORT_KEYS = ("updated", "created", "title", "opens", "relevance", "spaces_first")
+_IS_SPACE = "EXISTS (SELECT 1 FROM artifact_spaces sp WHERE sp.artifact_id = p.id)"
 
 
 def _list_sort(sort: str) -> str:
-    updated = original_dates.updated_sql()
+    updated = original_dates.content_updated_sql()
     return {
         "updated": f"{updated} DESC",
         "created": f"{original_dates.created_sql()} DESC",
         "title": "lower(p.title) ASC",
         "opens": f"opens_total DESC NULLS LAST, {updated} DESC",
         "relevance": f"search_rank DESC, {updated} DESC",
+        "spaces_first": f"{_IS_SPACE} DESC, {updated} DESC",
     }[sort]
 
 
@@ -194,6 +200,24 @@ class ReservationLost(LookupError):
 def _escape_like(value: str) -> str:
     """Make ``value`` a literal inside an ``ILIKE ... ESCAPE '\\'`` pattern."""
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _fold(text: str) -> str:
+    return "".join(ch for ch in unicodedata.normalize("NFD", text) if not unicodedata.combining(ch))
+
+
+def _accent_map() -> tuple[str, str]:
+    letters = [(ch, _fold(ch)) for ch in map(chr, range(0xC0, 0x250))]
+    folded = [(ch, base) for ch, base in letters if len(base) == 1 and base != ch]
+    return "".join(ch for ch, _ in folded), "".join(base for _, base in folded)
+
+
+_ACCENTED, _UNACCENTED = _accent_map()
+_FOLD_TABLE = str.maketrans(_ACCENTED, _UNACCENTED)
+
+
+def _folded(column: str) -> str:
+    return f"translate({column}, :acc, :unacc)"
 
 
 #: Ordering for "the strongest level these groups give me".
@@ -1258,7 +1282,7 @@ class ArtifactsPgRepository:
             search_join = _SEARCH_JOIN
             rank_col = (
                 f"COALESCE(ts_rank(si.tsv, {_search_tsquery('qraw')}), 0) "
-                f"+ CASE WHEN p.title ILIKE :q ESCAPE '\\' THEN {_TITLE_MATCH_RANK} ELSE 0 END AS search_rank,"
+                f"+ CASE WHEN {_folded('p.title')} ILIKE :q ESCAPE '\\' THEN {_TITLE_MATCH_RANK} ELSE 0 END AS search_rank,"
             )
         via_group_grant = _resource_grant_reach("g", include_everyone)
         via_everyone_instance = (
@@ -1319,6 +1343,7 @@ class ArtifactsPgRepository:
                    hv.source_type AS head_source_type,
                    hv.cover_key AS head_cover_key,
                    hv.cover_sha256 AS head_cover_sha256,
+                   {original_dates.CONTENT_EDITED_SQL} AS content_edited_at,
                    {_VERIFIABLE_NUMBERS_SQL} AS verifiable_numbers,
                    ag.name AS created_by_agent_name,
                    {_ACCESS_LABEL} AS access_label,
@@ -1412,8 +1437,8 @@ class ArtifactsPgRepository:
               {_SEARCH_JOIN}
              WHERE {where}
              ORDER BY COALESCE(ts_rank(si.tsv, {_search_tsquery("qraw")}), 0)
-                      + CASE WHEN p.title ILIKE :q ESCAPE '\\' THEN {_TITLE_MATCH_RANK} ELSE 0 END DESC,
-                      {original_dates.updated_sql()} DESC, p.id
+                      + CASE WHEN {_folded("p.title")} ILIKE :q ESCAPE '\\' THEN {_TITLE_MATCH_RANK} ELSE 0 END DESC,
+                      {original_dates.content_updated_sql()} DESC, p.id
              LIMIT :limit
         """
         params["limit"] = max(1, min(int(limit), 1000))
@@ -1857,8 +1882,7 @@ class ArtifactsPgRepository:
             )
             params["space"] = space
         if is_space is not None:
-            exists = "EXISTS (SELECT 1 FROM artifact_spaces sp WHERE sp.artifact_id = p.id)"
-            where += f" AND {exists}" if is_space else f" AND NOT {exists}"
+            where += f" AND {_IS_SPACE}" if is_space else f" AND NOT {_IS_SPACE}"
         if artifact_ids is not None:
             where += " AND p.id = ANY(:artifact_ids)"
             params["artifact_ids"] = list(artifact_ids)
@@ -1875,19 +1899,21 @@ class ArtifactsPgRepository:
         if q and q.strip():
             tag_match = (
                 "OR EXISTS (SELECT 1 FROM artifact_user_tags ut "
-                "WHERE ut.user_id = :uid AND ut.artifact_id = p.id AND ut.tag ILIKE :q ESCAPE '\\') "
+                f"WHERE ut.user_id = :uid AND ut.artifact_id = p.id AND {_folded('ut.tag')} ILIKE :q ESCAPE '\\') "
                 if personal
                 else ""
             )
             where += (
-                " AND (p.title ILIKE :q ESCAPE '\\' OR u.name ILIKE :q ESCAPE '\\' "
-                f"OR u.email ILIKE :q ESCAPE '\\' {tag_match}"
-                "OR hv.summary ILIKE :q ESCAPE '\\' OR EXISTS (SELECT 1 FROM "
+                f" AND ({_folded('p.title')} ILIKE :q ESCAPE '\\' OR {_folded('u.name')} ILIKE :q ESCAPE '\\' "
+                f"OR {_folded('u.email')} ILIKE :q ESCAPE '\\' {tag_match}"
+                f"OR {_folded('hv.summary')} ILIKE :q ESCAPE '\\' OR EXISTS (SELECT 1 FROM "
                 "jsonb_array_elements_text(COALESCE(hv.keywords, '[]'::jsonb)) AS kw(k) "
-                "WHERE kw.k ILIKE :q ESCAPE '\\') "
+                f"WHERE {_folded('kw.k')} ILIKE :q ESCAPE '\\') "
                 f"OR si.tsv @@ {_search_tsquery('qraw')})"
             )
-            params["q"] = f"%{_escape_like(q.strip())}%"
+            params["q"] = f"%{_escape_like(q.strip().translate(_FOLD_TABLE))}%"
+            params["acc"] = _ACCENTED
+            params["unacc"] = _UNACCENTED
             params["qraw"] = q.strip()
         return where, params, personal
 
@@ -1976,19 +2002,71 @@ class ArtifactsPgRepository:
 
     def rotate_share_id(self, artifact_id: str) -> str:
         """Burn the public URL and mint a new one. Returns the new share id."""
-        share_id = ids.new_id()
         with self._engine.begin() as conn:
-            # The generation moves in the SAME statement: rotation exists to
-            # cut off everyone holding the old URL, and a data token minted
-            # under it would otherwise keep answering for up to 15 minutes.
+            return self.rotate_share_id_in(conn, artifact_id)
+
+    def rotate_share_id_in(self, conn: Connection, artifact_id: str) -> str:
+        share_id = ids.new_id()
+        current = (
             conn.execute(
-                sa.text(
-                    "UPDATE artifacts SET share_id = :s, share_generation = share_generation + 1, "
-                    "updated_at = current_timestamp WHERE id = :id"
-                ),
-                {"s": share_id, "id": artifact_id},
+                sa.text("SELECT link_words, head_version FROM artifacts WHERE id = :id FOR UPDATE"),
+                {"id": artifact_id},
             )
+            .mappings()
+            .first()
+        )
+        conn.execute(
+            sa.text(
+                "UPDATE artifacts SET share_id = :s, share_generation = share_generation + 1, "
+                "password_epoch = password_epoch + 1, updated_at = current_timestamp WHERE id = :id"
+            ),
+            {"s": share_id, "id": artifact_id},
+        )
+        if current is not None and (current["link_words"] is not None or current["head_version"] is not None):
+            self._replace_link_words(conn, artifact_id, current["link_words"])
         return share_id
+
+    def get_by_link_words(self, words: str) -> dict[str, Any] | None:
+        return self._one("link_words = :v", words)
+
+    def ensure_link_words_in(self, conn: Connection, artifact_id: str) -> str:
+        current = conn.execute(
+            sa.text("SELECT link_words FROM artifacts WHERE id = :id FOR UPDATE"), {"id": artifact_id}
+        ).scalar_one()
+        if current is not None:
+            return str(current)
+        return self._replace_link_words(conn, artifact_id, None)
+
+    def _replace_link_words(self, conn: Connection, artifact_id: str, old: str | None) -> str:
+        words = self._issue_link_words(conn, artifact_id)
+        conn.execute(sa.text("UPDATE artifacts SET link_words = :w WHERE id = :id"), {"w": words, "id": artifact_id})
+        if old is not None:
+            self._retire_link_words(conn, artifact_id, old)
+        return words
+
+    @staticmethod
+    def _issue_link_words(conn: Connection, artifact_id: str) -> str:
+        for _ in range(32):
+            words = conn.execute(
+                sa.text(
+                    "INSERT INTO artifact_link_words (words, artifact_id) VALUES (:w, :id) "
+                    "ON CONFLICT (words) DO NOTHING RETURNING words"
+                ),
+                {"w": link_words.new_words(), "id": artifact_id},
+            ).scalar_one_or_none()
+            if words is not None:
+                return str(words)
+        raise RuntimeError("could not draw unused link words")
+
+    @staticmethod
+    def _retire_link_words(conn: Connection, artifact_id: str, words: str | None = None) -> None:
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_link_words SET retired_at = current_timestamp "
+                "WHERE artifact_id = :id AND retired_at IS NULL" + ("" if words is None else " AND words = :w")
+            ),
+            {"id": artifact_id, "w": words},
+        )
 
     def set_data_settings(
         self, artifact_id: str, *, guard: Callable[[Connection], None] | None = None, **fields: Any
@@ -2197,6 +2275,7 @@ class ArtifactsPgRepository:
             ).scalars()
         )
         conn.execute(sa.text("DELETE FROM artifacts WHERE id = :id"), {"id": artifact_id})
+        self._retire_link_words(conn, artifact_id)
         return keys
 
     # -- versions ------------------------------------------------------
@@ -2772,6 +2851,7 @@ class ArtifactsPgRepository:
             if live:
                 self._mirror_head_refs(conn, artifact_id, int(pub["head_version"]))
                 self.sync_metric_usage(conn, artifact_id)
+                self.ensure_link_words_in(conn, artifact_id)
                 return int(pub["head_version"])
         latest = conn.execute(
             sa.text("SELECT max(number) FROM artifact_versions WHERE artifact_id = :id AND state = 'live'"),
@@ -2792,6 +2872,8 @@ class ArtifactsPgRepository:
         )
         self._mirror_head_refs(conn, artifact_id, latest)
         self.sync_metric_usage(conn, artifact_id)
+        if latest is not None:
+            self.ensure_link_words_in(conn, artifact_id)
         return int(latest) if latest is not None else None
 
     @staticmethod
@@ -4201,7 +4283,7 @@ class ArtifactsPgRepository:
                 conn.execute(
                     sa.text(
                         f"SELECT {_PUB_COLS} FROM artifacts p WHERE ({where}) AND p.import_state IS NULL "
-                        f"ORDER BY {original_dates.updated_sql()} DESC, p.id LIMIT :limit"
+                        f"ORDER BY {original_dates.content_updated_sql(original_dates.CONTENT_EDITED_ROW_SQL)} DESC, p.id LIMIT :limit"
                     ),
                     {**params, "limit": max(1, min(int(limit), 1000))},
                 )
