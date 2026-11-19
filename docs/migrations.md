@@ -992,7 +992,7 @@ These run on every PR and protect against the most dangerous mistakes:
 ## The People and Directory downgrade stash
 
 Rolling back to `0586_session_analysis_snapshots`, or to any revision between it and
-`0612_agent_responsibilities`, keeps what people and admins wrote. Each of these
+`0613_agent_responsibilities`, keeps what people and admins wrote. Each of these
 downgrades copies every row and value it drops or rewrites into the table
 `directory_downgrade_stash (field, key, value jsonb)`, and the matching upgrade
 restores them with the same ids:
@@ -1008,9 +1008,9 @@ restores them with the same ids:
 - `0609`: HR and SCIM sources with their headers, their source rows, unmatched
   records, SCIM resources, webhook events, vendor identities and the people only
   those sources held;
-- `0611`: the managers' confirmations of corrections (`confirmed_by`,
+- `0612`: the managers' confirmations of corrections (`confirmed_by`,
   `confirmed_at`);
-- `0612`: the agents' approved Responsibilities, with who proposed and who
+- `0613`: the agents' approved Responsibilities, with who proposed and who
   approved each line.
 
 References such as `directory_admin_edits.report_id` and

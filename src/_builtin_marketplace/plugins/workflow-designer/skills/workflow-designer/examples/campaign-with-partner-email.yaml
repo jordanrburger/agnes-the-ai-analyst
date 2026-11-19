@@ -66,11 +66,11 @@ do:
                     - save_brief:
                         call: artifact.update
                         input: {artifact: $bindings.brief, markdown: $draft.output.brief}
-                        approval: none
+                        approval: person($bindings.owner)
                     - hand_off:
                         call: slack.post_message
                         input: {channel: $bindings.channel, text: $draft.output.brief}
-                        approval: agent($bindings.reviewer) or person($bindings.owner)
+                        approval: [agent($bindings.reviewer), person($bindings.owner)]
                         dedupe_by: $run.input.campaign_id
             - branch_call:
                 human: $bindings.owner
@@ -79,7 +79,7 @@ do:
             - follow_up:
                 call: jira.create_issue
                 input: {project: $bindings.tracker, summary: "Campaign follow-up", description: $branch_call.output.answer}
-                approval: none
+                approval: person($bindings.owner)
                 dedupe_by: $run.input.campaign_id
             - mail:
                 call: email.send
