@@ -49,6 +49,7 @@ import logging
 import secrets
 import time
 import uuid
+from datetime import datetime
 from urllib.parse import quote, urlparse
 
 from mcp.server.auth.provider import (
@@ -322,10 +323,24 @@ def _active_subject(subject: str | None) -> dict | None:
     return user
 
 
-def _subject_may_connect(client_id: str, subject: str | None) -> bool:
+def _signed_in_subject(subject: str | None, issued_at: datetime | float | None) -> dict | None:
+    from app.auth.pat_resolver import session_revoked
+
+    user = _active_subject(subject)
+    if user is None or session_revoked(user, issued_at):
+        return None
+    return user
+
+
+def _subject_may_connect(client_id: str, subject: str | None, token: str) -> bool:
     if client_id in _BROKER_CLIENT_IDS and subject and subject.startswith(AGENT_SESSION_SUBJECT_PREFIX):
         return True
-    return _active_subject(subject) is not None
+    from app.auth.jwt import verify_token
+
+    payload = verify_token(token)
+    if payload is None:
+        return False
+    return _signed_in_subject(subject, payload.get("iat")) is not None
 
 
 def _verified_access_token(token: str) -> AccessToken | None:
@@ -335,7 +350,7 @@ def _verified_access_token(token: str) -> AccessToken | None:
     if row is None:
         return _access_token_from_pat(token)
     access = _live_access_token(token, row)
-    if access is None or not _subject_may_connect(access.client_id, access.subject):
+    if access is None or not _subject_may_connect(access.client_id, access.subject, token):
         return None
     return access
 
@@ -632,6 +647,8 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
             return None
         exp = row.get("expires_at")
         if exp is not None and exp < int(time.time()):
+            return None
+        if await run_in_threadpool(_signed_in_subject, row.get("subject"), row.get("created_at")) is None:
             return None
         return RefreshToken(
             # RAW token, not row["token"] (the stored digest): the SDK passes it
