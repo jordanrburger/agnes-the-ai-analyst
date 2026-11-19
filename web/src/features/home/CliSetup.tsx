@@ -8,11 +8,11 @@ import type { HomeApi } from './api'
 import { ClaudeCodeInstall } from './ClaudeCodeInstall'
 import { Callout, Code, Keys, OsCommand, OsTabs, StepMarker, useOs } from './parts'
 
-const MASK = '••••••••••••••••••••'
+export const MASK = '••••••••••••••••••••'
 const AUTO_FLAGS =
   'claude --permission-mode auto --allowedTools "Bash(agnes:*)" "Bash(agnes *)" "Bash(uv tool install:*)"'
 
-function tokenCommand(os: 'unix' | 'windows', token: string, launch: boolean) {
+export function tokenCommand(os: 'unix' | 'windows', token: string, launch: boolean) {
   if (os === 'unix') {
     const save = `umask 077 && mkdir -p ~/.agnes && printf '%s' '${token}' > ~/.agnes/token`
     return launch ? `${save} && ${AUTO_FLAGS}` : save
@@ -21,7 +21,7 @@ function tokenCommand(os: 'unix' | 'windows', token: string, launch: boolean) {
   return launch ? `${save}; if ($?) { ${AUTO_FLAGS} }` : save
 }
 
-function tokenName() {
+export function tokenName() {
   const now = new Date()
   const pad = (n: number) => String(n).padStart(2, '0')
   return `Claude Code — ${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`
@@ -144,7 +144,23 @@ function ClaudeCodePrerequisite({
         <ButtonInline>Don't have Claude Code yet? Set it up first (adds ~5 min)</ButtonInline>
       </Collapsible.Trigger>
       <Collapsible.Content>
-        <div className="tw:mt-4 tw:flex tw:flex-col tw:gap-4 tw:text-sm">
+        <div className="tw:mt-4">
+          <ClaudeCodeInstallGuide brandShort={brandShort} workspaceDir={workspaceDir} />
+        </div>
+      </Collapsible.Content>
+    </Collapsible>
+  )
+}
+
+export function ClaudeCodeInstallGuide({
+  brandShort,
+  workspaceDir,
+}: {
+  brandShort: string
+  workspaceDir: string
+}) {
+  return (
+<div className="tw:flex tw:flex-col tw:gap-4 tw:text-sm">
           <h3 className="tw:m-0 tw:text-base tw:font-semibold tw:text-foreground">
             Install Claude Code
           </h3>
@@ -183,21 +199,29 @@ function ClaudeCodePrerequisite({
             Leave this terminal open and carry on with step 1 below.
           </Callout>
         </div>
-      </Collapsible.Content>
-    </Collapsible>
   )
 }
 
 function RestrictedInstall({ cliProfileName }: { cliProfileName: string }) {
-  const { os } = useOs()
-  const origin = window.location.origin
   return (
     <Collapsible>
       <Collapsible.Trigger asChild>
         <ButtonInline>Or install the CLI by hand on a restricted machine</ButtonInline>
       </Collapsible.Trigger>
       <Collapsible.Content>
-        <div className="tw:mt-3 tw:flex tw:flex-col tw:gap-3 tw:text-sm">
+        <div className="tw:mt-3">
+          <RestrictedInstallGuide cliProfileName={cliProfileName} />
+        </div>
+      </Collapsible.Content>
+    </Collapsible>
+  )
+}
+
+export function RestrictedInstallGuide({ cliProfileName }: { cliProfileName: string }) {
+  const { os } = useOs()
+  const origin = window.location.origin
+  return (
+<div className="tw:flex tw:flex-col tw:gap-3 tw:text-sm">
           {os === 'unix' ? (
             <>
               <CopyValue label="Command" value={`curl -fsSL ${origin}/cli/install.sh | bash`} />
@@ -222,8 +246,6 @@ function RestrictedInstall({ cliProfileName }: { cliProfileName: string }) {
             Add <Code>~/.local/bin</Code> to your <Code>PATH</Code>.
           </Callout>
         </div>
-      </Collapsible.Content>
-    </Collapsible>
   )
 }
 
@@ -449,7 +471,7 @@ function ScriptStep({
   )
 }
 
-function RevealDialog({
+export function RevealDialog({
   text,
   pasteTarget,
   onClose,

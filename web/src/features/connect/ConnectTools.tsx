@@ -11,12 +11,13 @@ import {
 import { AppLink } from '../../patterns/AppLink'
 import { Segmented } from '../../patterns/Segmented'
 import type { HomeAgent, HomeApi, HomePage } from '../home/api'
-import { CliSetup } from '../home/CliSetup'
 import { guideSteps } from '../home/ConnectGuide'
 import { MacosApp } from '../home/MacosApp'
+import { OsProvider } from '../home/parts'
 import { serverKey } from '../home/serverKey'
 import { selectionFor, otherTools, type ToolChoice, type ToolSelection } from './tools'
-import { Troubleshooting } from './Troubleshooting'
+import { TerminalAllowNote, TerminalSetup } from './TerminalSetup'
+import { TerminalTroubleshooting, Troubleshooting } from './Troubleshooting'
 
 const PROMPTS = [
   'Summarise the latest documents shared with me',
@@ -149,6 +150,24 @@ function TerminalMock({ serverName }: { serverName: string }) {
   )
 }
 
+function ClaudeReadyMock() {
+  return (
+    <SetupPreview
+      title="What you'll see"
+      frame="Terminal"
+      caption="When Claude shows its > prompt, go to step 2."
+    >
+      <SetupMockTerminal
+        lines={[
+          { text: 'Welcome to Claude Code' },
+          { text: 'What can I help you with?' },
+          { text: '', tone: 'prompt' },
+        ]}
+      />
+    </SetupPreview>
+  )
+}
+
 export interface ConnectBodyProps {
   client: HomeApi
   data: HomePage
@@ -191,7 +210,15 @@ export function ConnectBody({
 
   const trouble = (
     <>
-      {choice === 'terminal' ? null : (
+      {choice === 'terminal' ? (
+        <TerminalTroubleshooting
+          brandShort={brandShort}
+          workspaceDir={data.workspace_dir}
+          cliProfileName={data.cli_profile_name}
+          automode={data.automode}
+          extra={<TerminalAllowNote brandShort={brandShort} />}
+        />
+      ) : (
         <Troubleshooting
           brand={brand}
           url={url}
@@ -210,31 +237,33 @@ export function ConnectBody({
       {choice === 'claude-code' ? (
         <TerminalMock serverName={serverKey(brandShort || brand)} />
       ) : null}
-      {choice === 'terminal' ? null : <SetupPrompts title="Then try asking" prompts={PROMPTS} />}
+      {choice === 'terminal' ? <ClaudeReadyMock /> : null}
+      <SetupPrompts title="Then try asking" prompts={PROMPTS} />
     </>
   )
 
   const main =
     choice === 'terminal' ? (
-      <div className="setup-card tw:flex tw:flex-col tw:gap-8">
-        <CliSetup
+      <OsProvider>
+        <TerminalSetup
           client={client}
           brandShort={brandShort}
           workspaceDir={data.workspace_dir}
           automode={data.automode}
           setupScript={data.setup_script}
-          cliProfileName={data.cli_profile_name}
           onboarded={data.onboarded}
           onMarkOnboarded={markOnboarded}
         />
         {data.macos_app_download ? (
-          <MacosApp
-            client={client}
-            brandShort={brandShort}
-            connectUrl={data.macos_app_connect_url}
-          />
+          <div className="setup-card">
+            <MacosApp
+              client={client}
+              brandShort={brandShort}
+              connectUrl={data.macos_app_connect_url}
+            />
+          </div>
         ) : null}
-      </div>
+      </OsProvider>
     ) : (
       <>
         {choice === 'other' && pickedOther ? (
