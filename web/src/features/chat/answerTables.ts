@@ -116,7 +116,7 @@ const delimited = (table: AnswerTable, separator: string, quote: (cell: string) 
 const FORMULA = /^[=+\-@\t\r]/
 
 const inert = (cell: string) =>
-  FORMULA.test(cell) && !/^-?\d+(\.\d+)?$/.test(cell) ? `'${cell}` : cell
+  FORMULA.test(cell) && !/^[-+]?(\d+(\.\d*)?|\.\d+)(e[-+]?\d+)?$/i.test(cell) ? `'${cell}` : cell
 
 const csvCell = (raw: string) => {
   const cell = inert(raw)

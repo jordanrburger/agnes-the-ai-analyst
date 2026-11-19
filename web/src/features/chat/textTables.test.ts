@@ -32,21 +32,31 @@ describe('textTableOf', () => {
     expect(textTableOf(text)?.rows).toEqual([{ id: 'a', rows: 137 }])
   })
 
-  it('keeps a row with a blank cell as its own record', () => {
+  it('keeps a light box table row with a blank cell as its own record', () => {
     const text = [
-      '┏━━━━━━━━━━━┳━━━━━━━┓',
-      '┃ client    ┃ total ┃',
-      '┡━━━━━━━━━━━╇━━━━━━━┩',
+      '┌───────────┬───────┐',
+      '│ client    │ total │',
+      '├───────────┼───────┤',
       '│ Acme Corp │ 1,200 │',
       '│ Holdings  │       │',
-      '│ Globex    │ 800   │',
       '└───────────┴───────┘',
     ].join('\n')
     expect(textTableOf(text)?.rows).toEqual([
       { client: 'Acme Corp', total: 1200 },
       { client: 'Holdings', total: '' },
-      { client: 'Globex', total: 800 },
     ])
+  })
+
+  it('leaves a rich table with blank cells as console text, since a wrapped cell looks the same', () => {
+    const text = [
+      '┏━━━━━━━━━━━┳━━━━━━━┓',
+      '┃ client    ┃ total ┃',
+      '┡━━━━━━━━━━━╇━━━━━━━┩',
+      '│ Northwind │ 1,200 │',
+      '│ Holdings  │       │',
+      '└───────────┴───────┘',
+    ].join('\n')
+    expect(textTableOf(text)).toBeNull()
   })
 
   it('never gives two columns the same name', () => {

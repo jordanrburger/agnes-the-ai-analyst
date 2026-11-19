@@ -79,6 +79,8 @@ const boxTable = (text: string): TextTable | null => {
     if (width === 1 && ROWS_FOOTER.test(row[0] ?? '')) continue
     rows.push(row)
   }
+  const wraps = /[┃┏]/.test(text)
+  if (wraps && rows.some((row) => row.some((cell) => cell === ''))) return null
   const typed = rows[0]?.every((cell) => TYPE_WORD.test(cell)) ?? false
   const data = typed ? rows.slice(1) : rows
   if (data.length === 0) return null

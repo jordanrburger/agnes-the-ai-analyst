@@ -102,10 +102,13 @@ describe('spreadsheet exports', () => {
       rows: [
         { name: '=HYPERLINK("x")', delta: -5 },
         { name: '@SUM(A1)', delta: '-3.5' },
+        { name: 'tiny', delta: -1e-7 },
       ],
       truncated: false,
     }
-    expect(tableCsv(table)).toBe('name,delta\n"\'=HYPERLINK(""x"")",-5\n\'@SUM(A1),-3.5')
+    expect(tableCsv(table)).toBe(
+      'name,delta\n"\'=HYPERLINK(""x"")",-5\n\'@SUM(A1),-3.5\ntiny,-1e-7',
+    )
     expect(tableTsv(table).split('\n')[1]).toBe('\'=HYPERLINK("x")\t-5')
   })
 })
