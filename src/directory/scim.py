@@ -207,12 +207,12 @@ def _set_attribute(raw: dict[str, Any], path: str, value: Any, *, remove: bool) 
         raw["displayName" if attr == "displayname" else "title"] = None if remove else _text(value, attr)
     elif attr == "name":
         if sub:
-            key = {"givenname": "givenName", "familyname": "familyName", "formatted": "formatted"}.get(sub)
-            if key:
+            name_key = {"givenname": "givenName", "familyname": "familyName", "formatted": "formatted"}.get(sub)
+            if name_key:
                 if remove or not value:
-                    raw["name"].pop(key, None)
+                    raw["name"].pop(name_key, None)
                 else:
-                    raw["name"][key] = _text(value, f"name.{sub}")
+                    raw["name"][name_key] = _text(value, f"name.{sub}")
         else:
             raw["name"] = {} if remove else _name(value)
     elif attr == "emails":

@@ -124,8 +124,9 @@ def map_headers(headers: list[str], columns: dict[str, str | None] | None) -> tu
     mapping: dict[str, str] = {}
     for header in headers:
         key = header_key(header)
-        if explicit.get(key) is not None:
-            mapping[header] = explicit[key]
+        mapped = explicit.get(key)
+        if mapped is not None:
+            mapping[header] = mapped
     claimed = set(mapping.values())
     for header in headers:
         if header in mapping or (header_key(header) in explicit and explicit[header_key(header)] is None):
