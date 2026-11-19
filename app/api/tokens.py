@@ -87,7 +87,7 @@ class CreateTelemetryTokenRequest(BaseModel):
             if asked:
                 raise ValueError(
                     f"A telemetry token takes device only, not {' or '.join(asked)}; it does not expire "
-                    "and ends when revoked (agnes telemetry disable)"
+                    "and ends when revoked (DELETE /auth/tokens/{token_id} or the token page)"
                 )
         return data
 

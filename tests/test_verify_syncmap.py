@@ -627,6 +627,13 @@ def test_openapi_open_object_refresh_still_needs_regeneration():
     )
 
 
+def test_openapi_closed_enum_refresh_still_needs_regeneration():
+    def enum(**closed: object) -> str:
+        return _snapshot(components={"schemas": {"Kind": {"type": "string", "enum": ["a", "b"], **closed}}})
+
+    assert check_openapi_spa_types(["tests/snapshots/openapi.json"], enum(), enum(additionalProperties=False))
+
+
 def _described_snapshot(description: str) -> str:
     schema = {"type": "object", "properties": {"flag": {"type": "boolean", "description": description}}}
     return _snapshot(components={"schemas": {"Thing": schema}})
