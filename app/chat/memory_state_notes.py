@@ -78,7 +78,7 @@ def current_states(chat_id: str, agent_id: str, written: dict[str, tuple[State, 
             states[note_id] = (DELETED, told[1], told[2], False)
             continue
         status = row.get("status")
-        if status == "archived" and _replaced_in_chat(note_id, written):
+        if status == "archived" and _replaced_in_chat(note_id, written, rows):
             status = REPLACED
         elif status not in (ACTIVE, PENDING, SUGGESTED):
             status = REMOVED
@@ -91,8 +91,14 @@ def current_states(chat_id: str, agent_id: str, written: dict[str, tuple[State, 
     return states
 
 
-def _replaced_in_chat(note_id: str, written: dict[str, tuple[State, str | None]]) -> bool:
-    return any(replaces == note_id for _told, replaces in written.values())
+def _replaced_in_chat(
+    note_id: str, written: dict[str, tuple[State, str | None]], rows: dict[str, dict[str, Any] | None]
+) -> bool:
+    archived_at = (rows.get(note_id) or {}).get("archived_at")
+    return archived_at is not None and any(
+        replaces == note_id and (rows.get(other) or {}).get("activated_at") == archived_at
+        for other, (_told, replaces) in written.items()
+    )
 
 
 def unsaid(current: dict[str, State], told: dict[str, State]) -> list[tuple[str, State, State]]:
