@@ -3882,24 +3882,6 @@ FIELDS: dict[str, _Field] = {
         "assigned to their group on My reports. Set the rubric with agnes admin issue rubric set. Off by default.",
         "control": "toggle",
     },
-    "features.issue_connectors": {
-        "label": "Issue Connectors",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "Lets an admin register a program that carries issue reports between this instance and a chat or "
-        "ticketing tool, with `agnes admin issue connector create`. Off by default.",
-        "control": "toggle",
-    },
-    "features.issue_answer_first": {
-        "label": "Automated answers",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "With Issue Connectors and triage on, a triaged report waits for the answer-first connector before it "
-        "reaches its responder, set with `agnes admin issue connector update <name> --answers-first`. Off by default.",
-        "control": "toggle",
-    },
     "issue_answer_first.thanks_phrases": {
         "label": "Thanks that resolve an automated answer",
         "area": "integrations",

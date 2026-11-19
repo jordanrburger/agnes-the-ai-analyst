@@ -269,6 +269,10 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "graph_repo() is PG-only (A3 ratchet) -- DuckDB has no implementation "
         "to resolve; see src/repositories/graph_pg.py"
     ),
+    "GET /api/admin/issue-connectors": (
+        "issue_connectors_repo() is PG-only (A3 ratchet) -- DuckDB answers the typed 501; see "
+        "src/repositories/issue_connectors_pg.py"
+    ),
     "GET /api/admin/service-accounts": (
         "list_service_accounts() reads users.kind, a PG-only column (issue "
         "#1534, A3 ratchet) -- DuckDB has no implementation; see "
