@@ -438,20 +438,20 @@ class AgentTasksPgRepository:
             ).all()
         return {str(r.run_id) for r in rows}
 
-    def delivered_results(self, run_ids: Iterable[str]) -> dict[str, str]:
+    def delivered_results(self, run_ids: Iterable[str]) -> dict[str, tuple[str, str]]:
         ids = [r for r in run_ids if r]
         if not ids:
             return {}
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT tr.run_id, m.content FROM agent_task_runs tr "
+                    "SELECT tr.run_id, m.session_id, m.content FROM agent_task_runs tr "
                     "JOIN chat_messages m ON m.id = CAST(tr.yield_receipt AS jsonb) ->> 'message_id' "
                     "WHERE tr.run_id IN :ids AND tr.yield_kind = 'deliver' AND tr.yielded_at IS NOT NULL"
                 ).bindparams(sa.bindparam("ids", expanding=True)),
                 {"ids": ids},
             ).all()
-        return {str(r.run_id): str(r.content) for r in rows if r.content}
+        return {str(r.run_id): (str(r.session_id), str(r.content)) for r in rows if r.content}
 
     def task_for_run(self, run_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:

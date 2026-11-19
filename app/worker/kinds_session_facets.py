@@ -513,16 +513,24 @@ def with_run_ends(records: list[ConversationRecord]) -> list[ConversationRecord]
         delivered = agent_tasks_repo().delivered_results(delivering.values()) if delivering else {}
     except RequiresPostgresBackend:
         return records
-    return [
-        replace(
-            record,
-            run_end_reason=ends[record.thread_id],
-            delivered_result=delivered.get(delivering.get(record.thread_id, "")),
+    deliveries = {thread: delivered[run_id] for thread, run_id in delivering.items() if run_id in delivered}
+    topics = _chat_readiness([topic for topic, _text in deliveries.values()]) if deliveries else {}
+    out = []
+    for record in records:
+        if record.thread_id not in runs:
+            out.append(record)
+            continue
+        topic, text = deliveries.get(record.thread_id, (None, None))
+        readiness = topics.get(topic, "wait") if topic else None
+        out.append(
+            replace(
+                record,
+                run_end_reason=ends[record.thread_id],
+                delivered_result=text if readiness == "ready" else None,
+                delivery_readiness=readiness,
+            )
         )
-        if record.thread_id in runs
-        else record
-        for record in records
-    ]
+    return out
 
 
 def with_unattended(records: list[ConversationRecord]) -> list[ConversationRecord]:
@@ -737,6 +745,9 @@ def run_session_facets(payload: dict) -> dict:
     cached = facets_repo.get_cache_keys("chat", [r.thread_id for r in page])
     candidates = [r for r in page if not already_extracted(cached.get(r.thread_id), r.conversation_end, version)]
     readiness = _chat_readiness([r.thread_id for r in candidates])
+    for r in candidates:
+        if r.delivery_readiness == "wait" and readiness.get(r.thread_id) == "ready":
+            readiness[r.thread_id] = "wait"
     unrated = sum(1 for state in readiness.values() if state == "wait")
     held = sum(1 for state in readiness.values() if state == "never")
     candidates = [r for r in candidates if readiness.get(r.thread_id) == "ready"]

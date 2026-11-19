@@ -777,6 +777,14 @@ that failed after delivering does not end as `completed`, gets no delivered text
 and is decided by Rule 4 (`run_end`), and a run cut off before it delivered has
 no receipt, so neither changes.
 
+The delivered text lives in the topic, a conversation of its own that session
+sensitivity rates separately, so it is read only once that topic is cleared: its
+analysis readiness (`chat_analysis_readiness`) is `ready`. While the topic is unrated
+the run waits like an unrated conversation, so it is not extracted, and cached,
+without its result; a topic held as restricted or erased gives the run no delivered
+text. A long result goes through the same shortening as any final answer, so the
+message that started the run and the result's ending both stay in the transcript.
+
 Only delivered task runs see different input, so this came without a prompt
 version change. The worker records when it first ran with it
 (`session_facets:delivered_result` in `export_watermarks`), and the per-conversation

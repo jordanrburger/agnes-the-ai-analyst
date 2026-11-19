@@ -721,17 +721,60 @@ def _facet_verdict(world, run_id):
 
 def test_session_analysis_judges_a_delivered_task_run_by_its_delivered_result(world):
     from src.agent_tasks.commands import deliver_result
+    from src.session_analysis.prompt import transcript_for_extraction
 
     run_id, _task = _hold(world)
-    deliver_result(run_id=run_id, content="Acme stays on the Pro plan until March.")
+    deliver_result(run_id=run_id, content="Acme stays on the Pro plan. " + "Detail. " * 3000 + "Renewal is in March.")
     _close_with_engine_error(world, run_id)
 
     record, prompt, verdict = _facet_verdict(world, run_id)
 
     assert record.run_end_reason == "completed"
-    assert "Acme stays on the Pro plan until March." in prompt.split("BEGIN TRANSCRIPT", 1)[1]
     assert "delivered its result" in prompt.split("BEGIN TRANSCRIPT", 1)[0]
+    for signals, personal in ((False, False), (True, False), (True, True)):
+        transcript, _ = transcript_for_extraction(record, knowledge_signals=signals, personal_signals=personal)
+        assert "Look at every customer" in transcript and "Renewal is in March." in transcript
     assert (verdict.task_succeeded, verdict.success_signal_source) == (True, "llm_verdict")
+
+
+def test_session_analysis_reads_a_delivered_result_only_once_its_topic_is_cleared(world, monkeypatch):
+    from app import instance_config
+    from src.agent_tasks.commands import deliver_result
+    from src.repositories import session_classification_repo
+    from src.session_sensitivity.events import chat_message_events, chat_messages
+    from src.session_sensitivity.policy import SensitivityConfig
+
+    run_id, task = _hold(world)
+    deliver_result(run_id=run_id, content="Acme stays on the Pro plan until March.")
+    _close_with_engine_error(world, run_id)
+    topic = _scalar(world, "SELECT topic_session_id FROM agent_tasks WHERE id = :t", t=task["task_id"])
+    monkeypatch.setattr(instance_config, "get_session_sensitivity_config", lambda: SensitivityConfig())
+
+    def rate(decision):
+        events = chat_message_events(chat_messages(topic))
+        session_classification_repo().save_rating(
+            "chat",
+            topic,
+            user_id=OWNER_ID,
+            provider="p",
+            status="ok",
+            error=None,
+            categories={},
+            extras={},
+            versions={},
+            checked=[(event.key, event.sha256) for event in events],
+            checked_chars=0,
+            decision=decision,
+            last_event_at=None,
+            chunks=[],
+            content_seen_at=datetime.now(UTC),
+        )
+        record, prompt, _verdict = _facet_verdict(world, run_id)
+        return record.delivery_readiness, record.delivered_result, "Acme stays" in prompt
+
+    assert rate("pending") == ("wait", None, False)
+    assert rate("restrict") == ("never", None, False)
+    assert rate("normal") == ("ready", "Acme stays on the Pro plan until March.", True)
 
 
 def test_session_analysis_still_fails_a_task_run_that_failed_after_delivering(world):
