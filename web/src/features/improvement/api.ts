@@ -14,7 +14,12 @@ import type {
   ItemListParams,
   ItemPage,
   Impact,
+  Improvements,
   OpenQuestion,
+  OpenQuestionDetail,
+  QuestionDraft,
+  QuestionResolution,
+  QuestionResolutionBody,
   SourceGap,
   SourceGapPage,
   SourceGapStatus,
@@ -178,6 +183,27 @@ export function improvementApi(api: ApiClient) {
           body: { answer },
         }),
       ),
+    questionDetail: (id: string): Promise<OpenQuestionDetail> =>
+      unwrap(
+        api.GET('/api/memory/open-questions/{question_id}', {
+          params: { path: { question_id: id } },
+        }),
+      ),
+    draftQuestionAnswer: (id: string): Promise<QuestionDraft> =>
+      unwrap(
+        api.POST('/api/memory/open-questions/{question_id}/draft', {
+          params: { path: { question_id: id } },
+        }),
+      ),
+    resolveQuestion: (id: string, body: QuestionResolutionBody): Promise<QuestionResolution> =>
+      unwrap(
+        api.POST('/api/memory/open-questions/{question_id}/resolution', {
+          params: { path: { question_id: id } },
+          body,
+        }),
+      ),
+    improvements: (since: string): Promise<Improvements> =>
+      unwrap(api.GET('/api/memory/improvements', { params: { query: { since } } })),
     dismissQuestion: (id: string, note: string | null): Promise<OpenQuestion> =>
       unwrap(
         api.PUT('/api/memory/open-questions/{question_id}/dismissal', {

@@ -5567,6 +5567,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/session-analysis/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_history_api_admin_session_analysis_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/session-analysis/prompt-disclosure": {
         parameters: {
             query?: never;
@@ -5593,6 +5609,70 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["run_now_api_admin_session_analysis_run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/session-analysis/snapshots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_snapshots_api_admin_session_analysis_snapshots_get"];
+        put?: never;
+        post: operations["create_snapshot_api_admin_session_analysis_snapshots_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/session-analysis/snapshots/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["compare_snapshots_api_admin_session_analysis_snapshots_compare_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/session-analysis/snapshots/{snapshot_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_snapshot_api_admin_session_analysis_snapshots__snapshot_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/session-analysis/snapshots/{snapshot_id}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["export_snapshot_api_admin_session_analysis_snapshots__snapshot_id__download_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -16351,6 +16431,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/memory/improvements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_memory_improvements_api_memory_improvements_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/memory/items": {
         parameters: {
             query?: never;
@@ -16521,6 +16617,38 @@ export interface paths {
         get?: never;
         put: operations["set_memory_open_question_domain_api_memory_open_questions__question_id__domain_put"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/memory/open-questions/{question_id}/draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["draft_memory_open_question_answer_api_memory_open_questions__question_id__draft_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/memory/open-questions/{question_id}/resolution": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["resolve_memory_open_question_api_memory_open_questions__question_id__resolution_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -16935,6 +17063,38 @@ export interface paths {
             cookie?: never;
         };
         get: operations["memory_use_report_api_memory_use_report_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/memory/use-report/judge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["start_memory_use_judge_api_memory_use_report_judge_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/memory/use-report/judge/{job_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_memory_use_judge_run_api_memory_use_report_judge__job_id__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -31424,6 +31584,7 @@ export interface components {
             artifacts: components["schemas"]["ArtifactsPageData"];
             media_upload: components["schemas"]["MediaUpload"];
             merge_follow_ups: boolean;
+            message_max_chars: number;
             pin_to_home: boolean;
             question_offers: boolean;
             quick_choices: boolean;
@@ -37200,6 +37361,41 @@ export interface components {
             skipped: string[];
             upgraded?: string[];
         };
+        ImprovedDecisionOut: {
+            confirmed_at: string | null;
+            decided_by_name: string | null;
+            decision_id: string;
+            domain_name: string | null;
+            statement: string;
+            status: string;
+            title: string;
+        };
+        ImprovedItemOut: {
+            decided_at: string | null;
+            proposal_id: string;
+            statement: string | null;
+            subject: string;
+            target_kind: string;
+        };
+        ImprovedQuestionOut: {
+            closed_at: string;
+            conversations: number;
+            decision_title: string | null;
+            people: number;
+            question_id: string;
+            reopened: boolean;
+            status: string;
+            subject: string;
+        };
+        ImprovementsOut: {
+            decisions: components["schemas"]["ImprovedDecisionOut"][];
+            items: components["schemas"]["ImprovedItemOut"][];
+            markdown: string;
+            questions: components["schemas"]["ImprovedQuestionOut"][];
+            questions_not_listed: number;
+            since: string;
+            until: string;
+        };
         InboxStatus: {
             failed: {
                 [key: string]: number;
@@ -39844,10 +40040,10 @@ export interface components {
             curated_domain_ids?: string[] | null;
             curator: boolean;
             curator_routing?: boolean | null;
-            curator_tools?: boolean | null;
             data_requests?: boolean | null;
-            five_tabs?: boolean | null;
+            metric_notes?: boolean | null;
             metric_owner: boolean;
+            question_decide?: boolean | null;
             questions?: boolean | null;
             review_status?: boolean | null;
             skill_proposals?: boolean | null;
@@ -41045,6 +41241,17 @@ export interface components {
         OpenQuestionAnswerIn: {
             answer: string;
         };
+        OpenQuestionAskerOut: {
+            first_asked_at: string;
+            last_asked_at: string;
+            name: string;
+            times: number;
+            user_id: string;
+        };
+        OpenQuestionAskersOut: {
+            named: components["schemas"]["OpenQuestionAskerOut"][];
+            others: number;
+        };
         OpenQuestionConversationOut: {
             conversation_end: string | null;
             prompt_version: number;
@@ -41054,6 +41261,7 @@ export interface components {
             topic_name: string | null;
         };
         OpenQuestionDetailOut: {
+            askers?: components["schemas"]["OpenQuestionAskersOut"] | null;
             conversations: components["schemas"]["OpenQuestionConversationOut"][];
             paraphrase_group: components["schemas"]["OpenQuestionGroupOut"];
             question: components["schemas"]["OpenQuestionOut"];
@@ -41072,6 +41280,12 @@ export interface components {
             domain_id: string;
             name: string;
             owners: components["schemas"]["OpenQuestionOwnerOut"][];
+        };
+        OpenQuestionDraftOut: {
+            answer: string | null;
+            destination: ("memory" | "decision" | "metric") | null;
+            failure?: ("no_model" | "model_failed" | "nothing_drafted") | null;
+            reason: string | null;
         };
         OpenQuestionGapOut: {
             gap_id: string;
@@ -41125,6 +41339,19 @@ export interface components {
         OpenQuestionOwnerOut: {
             name: string;
             user_id: string;
+        };
+        OpenQuestionResolutionIn: {
+            metric_address?: string | null;
+            target: "memory" | "decision" | "metric";
+            text: string;
+            title?: string | null;
+        };
+        OpenQuestionResolutionOut: {
+            decision_id: string | null;
+            notified: number;
+            proposal_id: string | null;
+            question: components["schemas"]["OpenQuestionOut"];
+            target: "memory" | "decision" | "metric";
         };
         OpenQuestionSampleOut: {
             conversation_end: string | null;
@@ -45340,6 +45567,13 @@ export interface components {
             roles: string[];
             supervised: boolean;
         };
+        SessionAnalysisAdoptionChange: {
+            after: components["schemas"]["SessionAnalysisSnapshotCounts"];
+            before: components["schemas"]["SessionAnalysisSnapshotCounts"];
+            conversations_change: number;
+            people_change: number;
+            success_rate_change: number | null;
+        };
         SessionAnalysisAudit: {
             contradictions: number;
             days: number;
@@ -45358,6 +45592,94 @@ export interface components {
             href: string;
             source: string;
             thread_id: string;
+        };
+        SessionAnalysisHistory: {
+            launch: components["schemas"]["SessionAnalysisHistoryLaunch"];
+            min_rate_count: number;
+            range: "4w" | "3m" | "launch" | "all";
+            since: string;
+            totals: components["schemas"]["SessionAnalysisHistoryTotals"];
+            until: string;
+            weeks: components["schemas"]["SessionAnalysisHistoryWeek"][];
+        };
+        SessionAnalysisHistoryLaunch: {
+            date: string | null;
+            source: ("admin_set" | "first_conversation") | null;
+        };
+        SessionAnalysisHistoryTotals: {
+            conversations: number;
+            people: number;
+            small_sample: boolean;
+            succeeded: number;
+            success_rate: number | null;
+        };
+        SessionAnalysisHistoryWeek: {
+            conversations: number;
+            people: number;
+            since: string;
+            small_sample: boolean;
+            succeeded: number;
+            success_rate: number | null;
+            until: string;
+        };
+        SessionAnalysisSnapshot: {
+            as_of: string;
+            backdated: boolean;
+            id: string;
+            label: string | null;
+            payload: components["schemas"]["SessionAnalysisSnapshotPayload"];
+            since: string | null;
+            taken_at: string;
+        };
+        SessionAnalysisSnapshotComparison: {
+            adoption: components["schemas"]["SessionAnalysisAdoptionChange"];
+            after: components["schemas"]["SessionAnalysisSnapshotSummary"];
+            before: components["schemas"]["SessionAnalysisSnapshotSummary"];
+            themes: components["schemas"]["SessionAnalysisThemeChange"][];
+        };
+        SessionAnalysisSnapshotCounts: {
+            conversations: number;
+            people: number;
+            small_sample: boolean;
+            succeeded: number;
+            success_rate: number | null;
+        };
+        SessionAnalysisSnapshotCreate: {
+            as_of?: string | null;
+            label?: string | null;
+        };
+        SessionAnalysisSnapshotList: {
+            next_offset: number | null;
+            snapshots: components["schemas"]["SessionAnalysisSnapshotSummary"][];
+        };
+        SessionAnalysisSnapshotPayload: {
+            adoption: components["schemas"]["SessionAnalysisSnapshotCounts"];
+            as_of: string;
+            launch: components["schemas"]["SessionAnalysisHistoryLaunch"];
+            min_rate_count: number;
+            recent: components["schemas"]["SessionAnalysisSnapshotCounts"];
+            recent_since: string;
+            since: string | null;
+            themes: components["schemas"]["SessionAnalysisSnapshotTheme"][];
+            version: number;
+        };
+        SessionAnalysisSnapshotSummary: {
+            as_of: string;
+            backdated: boolean;
+            id: string;
+            label: string | null;
+            since: string | null;
+            taken_at: string;
+        };
+        SessionAnalysisSnapshotTheme: {
+            conversations: number;
+            name: string | null;
+            people: number;
+            recent: components["schemas"]["SessionAnalysisSnapshotCounts"];
+            small_sample: boolean;
+            succeeded: number;
+            success_rate: number | null;
+            theme_id: string;
         };
         SessionAnalysisStatus: {
             analyzed_count: number;
@@ -45397,6 +45719,16 @@ export interface components {
             technical_failures: number;
             total: number;
             verdict_only: number;
+        };
+        SessionAnalysisThemeChange: {
+            after: components["schemas"]["SessionAnalysisSnapshotCounts"] | null;
+            before: components["schemas"]["SessionAnalysisSnapshotCounts"] | null;
+            conversations_change: number | null;
+            name: string | null;
+            people_change: number | null;
+            status: "new" | "both" | "gone";
+            success_rate_change: number | null;
+            theme_id: string;
         };
         SessionAnnotation: {
             created_at?: string | null;
@@ -47851,6 +48183,7 @@ export interface components {
         TaxonomyTrendPoint: {
             conversations: number;
             since: string;
+            small_sample: boolean;
             success_rate: number | null;
             until: string;
         };
@@ -48981,6 +49314,40 @@ export interface components {
             description: string;
             prompt: string;
             title: string;
+        };
+        UseJudgeBody: {
+            confirm: boolean;
+            days: number;
+            max_usd: number;
+        };
+        UseJudgeEstimateOut: {
+            calls: number;
+            conversations: number;
+            days: number;
+            estimated_usd_ceiling: number;
+            fits_cap: boolean;
+            max_usd: number;
+            model: string;
+            pairs: number;
+        };
+        UseJudgeRunOut: {
+            created_at: string | null;
+            days: number | null;
+            error: string | null;
+            finished_at: string | null;
+            job_id: string;
+            max_usd: number | null;
+            result: {
+                [key: string]: unknown;
+            } | null;
+            started_at: string | null;
+            status: string;
+        };
+        UseJudgeStartedOut: {
+            deduped: boolean;
+            estimate: components["schemas"]["UseJudgeEstimateOut"];
+            job_id: string | null;
+            started: boolean;
         };
         UseReportCandidatesOut: {
             either: number;
@@ -69411,6 +69778,49 @@ export interface operations {
             };
         };
     };
+    get_history_api_admin_session_analysis_history_get: {
+        parameters: {
+            query?: {
+                range?: "4w" | "3m" | "launch" | "all";
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionAnalysisHistory"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     prompt_disclosure_api_admin_session_analysis_prompt_disclosure_get: {
         parameters: {
             query?: never;
@@ -69471,6 +69881,229 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RunResult"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_snapshots_api_admin_session_analysis_snapshots_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionAnalysisSnapshotList"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_snapshot_api_admin_session_analysis_snapshots_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["SessionAnalysisSnapshotCreate"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionAnalysisSnapshot"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    compare_snapshots_api_admin_session_analysis_snapshots_compare_get: {
+        parameters: {
+            query: {
+                before: string;
+                after: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionAnalysisSnapshotComparison"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_snapshot_api_admin_session_analysis_snapshots__snapshot_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                snapshot_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionAnalysisSnapshot"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_snapshot_api_admin_session_analysis_snapshots__snapshot_id__download_get: {
+        parameters: {
+            query?: {
+                format?: "markdown" | "csv";
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                snapshot_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": unknown;
+                    "text/markdown": unknown;
+                    "text/plain": string;
                 };
             };
             401: {
@@ -69588,6 +70221,7 @@ export interface operations {
             query?: {
                 days?: number;
                 trend?: boolean;
+                trend_range?: "4w" | "3m" | "launch" | "all";
             };
             header?: {
                 authorization?: string | null;
@@ -105349,6 +105983,50 @@ export interface operations {
             };
         };
     };
+    get_memory_improvements_api_memory_improvements_get: {
+        parameters: {
+            query?: {
+                since?: string | null;
+                until?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImprovementsOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_memory_items_api_memory_items_get: {
         parameters: {
             query?: {
@@ -105867,6 +106545,96 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OpenQuestionOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    draft_memory_open_question_answer_api_memory_open_questions__question_id__draft_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenQuestionDraftOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resolve_memory_open_question_api_memory_open_questions__question_id__resolution_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpenQuestionResolutionIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenQuestionResolutionOut"];
                 };
             };
             401: {
@@ -107159,6 +107927,100 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UseReportOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_memory_use_judge_api_memory_use_report_judge_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UseJudgeBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UseJudgeStartedOut"];
+                };
+            };
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_memory_use_judge_run_api_memory_use_report_judge__job_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UseJudgeRunOut"];
                 };
             };
             401: {

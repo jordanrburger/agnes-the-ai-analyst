@@ -3140,7 +3140,19 @@ chat:
   reports apart from its completion tokens, as Vertex AI does, are counted as
   output. The call counts in the turn's usage and the agent's budgets.
 - **Context window.** The Copilot runtime assumes 128,000 prompt tokens for a
-  model it does not know and compacts the conversation before that.
+  model it does not know and compacts the conversation before that. For a
+  Claude model whose window Agnes knows (`src/llm_context_windows.py`, the
+  table the LLM routing warnings use) the session's provider gets that window
+  as `max_prompt_tokens`; Copilot ignores a `ModelLimitsOverride` for a BYOK
+  provider, so the provider setting is the one that takes effect.
+- **A full context.** A Copilot turn ends with `context_exhausted` in its end
+  detail, and the chat gets an `error` frame of kind `context_exhausted`, when
+  the turn fails after Copilot reported a static context larger than the
+  budget (`session.warning` `compaction_static_context_blocked`), a prompt over
+  the budget (`session.usage_info` with `currentTokens` above `tokenLimit`) or
+  the provider's "prompt is too long" (`model.call_failure`). The Claude
+  harness sends the same frame for its own "prompt is too long" result, and
+  the web chat explains it without a Try again.
 - **Rollout.** The sandbox image must be of the same release as the server: an
   older image refuses the turn. With the switch off, a turn of an agent that
   pins a model that is not Claude fails to start (the agent API answers
