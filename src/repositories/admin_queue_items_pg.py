@@ -152,7 +152,10 @@ _QUEUES: dict[str, _Queue] = {
         item_id="p.id",
         since="COALESCE(p.created_at, 'epoch'::timestamptz)",
         waiting=f"p.target_kind = 'data_request' AND p.status IN {_OPEN_PROPOSAL_STATUSES}",
-        display="p.subject AS what, p.support_distinct_users AS people",
+        display="p.subject AS what, p.support_distinct_users AS people, "
+        "(SELECT h FROM cant_answer_reports r CROSS JOIN LATERAL jsonb_array_elements(r.sources) h "
+        "WHERE r.destination_kind = 'data_request' AND r.destination_id = p.id AND h ->> 'kind' = 'user_hint' "
+        "ORDER BY r.created_at, r.id LIMIT 1) AS source_hint",
         state=f"p.status AS state, {_actor('p.decided_by')} AS actor, {_actor_id('p.decided_by')} AS actor_id",
     ),
     "directory_corrections": _Queue(

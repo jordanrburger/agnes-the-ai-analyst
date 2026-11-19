@@ -3148,3 +3148,15 @@ def test_facts_from_the_sections_mark_an_empty_reply_document_done(pg_env, empty
     assert report["docs_extracted"] == 1
     assert _claim_quotes() == ["rollout began in March"]
     assert load_state(CONNECTION_ID)["docs"]["cf_1"]["status"] == "done"
+
+
+def test_the_daily_spend_cap_is_fifty_dollars_unless_an_amount_is_saved(pg_env, monkeypatch):
+    import app.instance_config as ic
+    from connectors.sharepoint.facts_pass_limits import facts_spend_cap_state
+
+    monkeypatch.setattr(ic, "_instance_config", {"extraction": {"facts": {}}})
+    state = facts_spend_cap_state()
+    assert (state["status"], state["cap_usd"], state["spent_usd"]) == ("under_cap", 50.0, 0.0)
+
+    monkeypatch.setattr(ic, "_instance_config", {"extraction": {"facts": {"daily_spend_cap_usd": 0}}})
+    assert facts_spend_cap_state()["status"] == "no_cap_set"

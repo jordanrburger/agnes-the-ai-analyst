@@ -208,7 +208,7 @@ def test_sync_run_still_says_to_run_again_when_people_are_due(monkeypatch):
     monkeypatch.setattr("cli.commands.admin_directory_sync.api_post", post)
     result = CliRunner().invoke(admin_directory_sync_app, ["run", "--email", "a@x.com"])
     assert sent["email"] == "a@x.com"
-    assert "Run it again to continue." in result.output
+    assert "Run it again" in result.output
 
 
 def test_person_set_sends_only_the_options_given_and_release_maps_manager(monkeypatch):

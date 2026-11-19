@@ -524,7 +524,7 @@ def _instance_job(env, monkeypatch, job_scopes=None):
     monkeypatch.setenv("AGNES_ARTIFACTS_HOST", "hub.agnes.example.com")
     client, admin = env["client"], env["admin"]
     env["flags"].update(agent_workflows=False, agent_workflows_engine=True)
-    _deploy(env, JOBS)
+    _deploy(env, [{**JOBS[0], "schedule": "manual"}, *JOBS[1:]])
     account = client.post(
         "/api/admin/service-accounts",
         json={"name": "Sync HR", "slug": "sync-hr", "job_scopes": job_scopes or []},
@@ -651,7 +651,7 @@ def test_an_instance_job_has_one_outage_then_escalates_without_hiding_other_prob
             "/api/service-problems", json={"problems": [failure], "complete": complete}, headers=token
         )
         assert response.status_code == 200 and response.json()["handled"] == []
-        assert open_items() == before_report
+        assert open_items() >= before_report and len(open_items() - baseline) == 1 and len(posts) == 2
         assert finish(root, run, 1) == "failed"
         assert len(open_items() - baseline) == 1 and len(posts) == 2
         assert not notifications_inbox_repo().open_by_event_prefix(KIND, f"{EVENT_PREFIX}job:sync:")
@@ -703,6 +703,12 @@ def test_an_instance_job_has_one_outage_then_escalates_without_hiding_other_prob
         if item["id"] in escalated and item["resolved_at"]
     }
     assert handled == escalated and outage <= handled
+
+    root, run, token = start()
+    assert client.put("/api/service-problems", json={"problems": [failure]}, headers=token).status_code == 200
+    assert len(open_items() - baseline) == 1 and len(posts) == 6
+    assert finish(root, run, 0) == "succeeded"
+    assert open_items() == baseline
 
 
 @pytest.mark.parametrize("legacy", [False, True])

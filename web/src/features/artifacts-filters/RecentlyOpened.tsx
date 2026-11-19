@@ -1,4 +1,4 @@
-import { Button, FormGroup, NumberInput } from '@keboola/design'
+import { Button, FormGroup, SearchInput } from '@keboola/design'
 import { Lock, XIcon } from '@keboola/design/icons'
 import {
   useInfiniteQuery,
@@ -7,7 +7,7 @@ import {
   useQueryClient,
   type InfiniteData,
 } from '@tanstack/react-query'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { humanError } from '../../api/errorMessages'
 import {
   ConfirmAction,
@@ -15,9 +15,10 @@ import {
   IconButton,
   ListRow,
   LoadMore,
+  Segmented,
   StateView,
-  type OverflowMenuItem,
 } from '../../patterns'
+import { matchesAllTerms } from '../../patterns/quickFilter'
 import { Timestamp } from '../../patterns/Timestamp'
 import { pluralize } from '../../patterns/pluralize'
 import { toast } from '../../patterns/toast'
@@ -30,12 +31,20 @@ import {
 } from './recentApi'
 
 const NO_ACCESS = 'You no longer have access'
+const NO_ACCESS_HINT = 'Shows again if someone shares it with you.'
 const DAY_MS = 86_400_000
+const RETENTION_FIELD = 'recent-history-retention'
 
 type HistoryData = InfiniteData<RecentArtifactsPage, string | undefined>
 
 function rowTitle(row: RecentArtifact): string {
-  return (row.accessible ? row.title : row.title_seen) || 'Untitled artifact'
+  return row.accessible ? row.title || 'Untitled artifact' : NO_ACCESS
+}
+
+export function matchesHistory(row: RecentArtifact, query: string): boolean {
+  if (!query.trim()) return true
+  if (!row.accessible) return false
+  return matchesAllTerms([rowTitle(row), row.owner_name ?? ''], query)
 }
 
 function RecentRow({
@@ -57,7 +66,7 @@ function RecentRow({
     <IconButton
       variant="invisible"
       size="icon"
-      label={`Remove “${title}” from history`}
+      label={row.accessible ? `Remove “${title}” from history` : 'Remove from history'}
       tooltip="Remove from history"
       disabled={removing}
       onClick={() => onRemove(row)}
@@ -74,9 +83,10 @@ function RecentRow({
         mark={<Lock aria-hidden size={16} />}
         title={title}
         tooltip={title}
-        sub={NO_ACCESS}
+        sub={NO_ACCESS_HINT}
         meta={meta}
         action={action}
+        actionReveal="hover"
       />
     )
   if (!href)
@@ -88,6 +98,7 @@ function RecentRow({
         sub={row.owner_name ?? undefined}
         meta={meta}
         action={action}
+        actionReveal="hover"
       />
     )
   return (
@@ -99,101 +110,113 @@ function RecentRow({
       sub={row.owner_name ?? undefined}
       meta={meta}
       action={action}
+      actionReveal="hover"
     />
   )
 }
 
-function retentionHelp(settings: RecentSettings): string {
-  const kept = `Kept for ${pluralize(settings.effective_retention_days, 'day')}`
-  const server = pluralize(settings.server_retention_days, 'day')
-  const now =
-    settings.user_retention_days === null
-      ? `${kept}, this instance’s default.`
-      : `${kept}, your choice. This instance keeps up to ${server}.`
-  const note = settings.note ? ` ${settings.note}` : ''
-  return `${now} A shorter time deletes older entries straight away.${note}`
+const PRESET_DAYS = [7, 30, 90]
+
+export function retentionChoices(settings: RecentSettings): number[] {
+  const max = settings.server_retention_days
+  const days = new Set(PRESET_DAYS.filter((d) => d <= max))
+  days.add(max)
+  if (settings.user_retention_days !== null && settings.user_retention_days <= max)
+    days.add(settings.user_retention_days)
+  return [...days].sort((a, b) => a - b)
 }
 
 function HistorySettingsDialog({
   settings,
   saving,
   error,
+  hasHistory,
   onSave,
+  onClear,
   onClose,
 }: {
   settings: RecentSettings
   saving: boolean
   error?: string
+  hasHistory: boolean
   onSave: (days: number | null) => void
+  onClear: () => void
   onClose: () => void
 }) {
-  const [days, setDays] = useState<number | null>(settings.effective_retention_days)
   const max = settings.server_retention_days
-  const valid = days !== null && Number.isInteger(days) && days >= 1 && days <= max
-  const changed = days !== settings.user_retention_days
-  const problem = !valid ? `Choose a whole number of days from 1 to ${max}.` : error
+  const [days, setDays] = useState<number>(Math.min(settings.effective_retention_days, max))
+  const chosen = days === max ? null : days
+  const changed = chosen !== settings.user_retention_days
   return (
     <DialogShell
       open
       title="History settings"
       body="Choose how many days your Recently opened history keeps an artifact."
-      dirty={changed && days !== settings.effective_retention_days}
+      dirty={changed}
+      initialFocusId={RETENTION_FIELD}
       onDismiss={saving ? () => undefined : onClose}
       actions={
         <>
+          <Button
+            type="button"
+            variant="invisible"
+            className="tw:mr-auto"
+            disabled={saving || !hasHistory}
+            disabledReason={saving || hasHistory ? undefined : 'Your history is already empty.'}
+            onClick={onClear}
+          >
+            Clear history…
+          </Button>
           <Button type="button" variant="invisible" disabled={saving} onClick={onClose}>
             Cancel
           </Button>
-          {settings.user_retention_days !== null && (
-            <Button
-              type="button"
-              variant="secondary"
-              disabled={saving}
-              onClick={() => onSave(null)}
-            >
-              Follow server default
-            </Button>
-          )}
           <Button
             type="button"
-            disabled={saving || !valid || !changed}
-            disabledReason={
-              saving
-                ? undefined
-                : !valid
-                  ? `Choose 1 to ${pluralize(max, 'day')}.`
-                  : !changed
-                    ? 'This is already your setting.'
-                    : undefined
-            }
-            onClick={() => days !== null && onSave(days)}
+            disabled={saving || !changed}
+            disabledReason={saving || changed ? undefined : 'This is already your setting.'}
+            onClick={() => onSave(chosen)}
           >
             {saving ? 'Saving…' : 'Save'}
           </Button>
         </>
       }
     >
-      <FormGroup state={problem ? 'error' : undefined}>
-        <NumberInput
+      <FormGroup state={error ? 'error' : undefined}>
+        <Segmented
+          type="single"
+          size="small"
           aria-label="Days to keep your history"
-          min={1}
-          max={max}
-          step={1}
-          value={days}
+          value={String(days)}
           disabled={saving}
-          onValueChange={(next) => setDays(next === null ? null : Math.round(next))}
-        />
-        <FormGroup.Help>{retentionHelp(settings)}</FormGroup.Help>
-        {problem && <FormGroup.Error>{problem}</FormGroup.Error>}
+          onValueChange={(next: string) => next && setDays(Number(next))}
+        >
+          {retentionChoices(settings).map((d) => (
+            <Segmented.Item key={d} id={d === days ? RETENTION_FIELD : undefined} value={String(d)}>
+              {d === max ? `${pluralize(d, 'day')} (default)` : pluralize(d, 'day')}
+            </Segmented.Item>
+          ))}
+        </Segmented>
+        <FormGroup.Help>{`${pluralize(max, 'day')} is the longest your admin allows.`}</FormGroup.Help>
+        {error && <FormGroup.Error>{error}</FormGroup.Error>}
       </FormGroup>
     </DialogShell>
   )
 }
 
+export interface RecentlyOpenedParts {
+  toolbar: ReactNode
+  search: ReactNode
+  actions: ReactNode
+  view: ReactNode
+  count: number | undefined
+}
+
 export function useRecentlyOpened(
   api: RecentApi,
   active: boolean,
-): { menu: OverflowMenuItem[]; view: ReactNode } {
+  query: string,
+  setQuery: (next: string) => void,
+): RecentlyOpenedParts {
   const queryClient = useQueryClient()
   const history = useInfiniteQuery({
     queryKey: RECENT_KEYS.list,
@@ -225,6 +248,7 @@ export function useRecentlyOpened(
     )
     await queryClient.invalidateQueries({ queryKey: RECENT_KEYS.list })
   }
+  const [cleared, setCleared] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const [editing, setEditing] = useState(false)
   const [removing, setRemoving] = useState<ReadonlySet<string>>(new Set())
@@ -234,7 +258,9 @@ export function useRecentlyOpened(
     meta: { errorShownInline: true },
     onSuccess: () => {
       setConfirming(false)
-      toast.success('Cleared your Recently opened history')
+      setCleared(true)
+      setQuery('')
+      toast.success('History cleared')
       return settle(() => false)
     },
   })
@@ -242,7 +268,11 @@ export function useRecentlyOpened(
     mutationFn: (row: RecentArtifact) => api.remove(row.artifact_id),
     onMutate: (row) => setRemoving((prev) => new Set(prev).add(row.artifact_id)),
     onSuccess: (_data, row) => {
-      toast.success(`Removed “${rowTitle(row)}” from your history`)
+      toast.success(
+        row.accessible
+          ? `Removed “${rowTitle(row)}” from your history`
+          : 'Removed from your history',
+      )
       return settle((other) => other.artifact_id !== row.artifact_id)
     },
     onError: (error) => toast.error(humanError(error)),
@@ -261,44 +291,65 @@ export function useRecentlyOpened(
       queryClient.setQueryData(RECENT_KEYS.settings, saved)
       setEditing(false)
       toast.success(
-        saved.user_retention_days === null
-          ? `Your history now follows this instance’s ${pluralize(saved.server_retention_days, 'day')}`
-          : `Your history is now kept for ${pluralize(saved.effective_retention_days, 'day')}`,
+        `Your history is now kept for ${pluralize(saved.effective_retention_days, 'day')}`,
       )
       const cutoff = Date.now() - saved.effective_retention_days * DAY_MS
       return settle((row) => Date.parse(row.last_opened_at) >= cutoff)
     },
   })
   const rows = history.data?.pages.flatMap((page) => page.items) ?? []
+  const shown = rows.filter((row) => matchesHistory(row, query))
+  const searching = query.trim() !== ''
+  const { hasNextPage, isFetching, isFetchNextPageError, fetchNextPage } = history
+  useEffect(() => {
+    if (active && searching && hasNextPage && !isFetching && !isFetchNextPageError)
+      void fetchNextPage()
+  }, [active, searching, hasNextPage, isFetching, isFetchNextPageError, fetchNextPage])
   const empty = history.isSuccess && rows.length === 0
   const changing = clear.isPending || retention.isPending || removing.size > 0
-  const menu: OverflowMenuItem[] = [
-    {
-      label: 'History settings…',
-      disabled: !settings.data,
-      disabledReason: settings.isError
-        ? 'Your history settings could not be loaded. Reload the page.'
-        : 'Your history settings are still loading.',
-      onSelect: () => {
+  const count = !history.isSuccess || history.hasNextPage ? undefined : rows.length
+  const searchInput = (
+    <SearchInput
+      className="fbar__search-input"
+      role="searchbox"
+      aria-label="Find in history"
+      placeholder="Find in history"
+      autoComplete="off"
+      value={query}
+      disableDebounce
+      allowClear
+      disabled={empty}
+      onValueChange={setQuery}
+    />
+  )
+  const actions = (
+    <Button
+      type="button"
+      variant="secondary"
+      disabled={!settings.data}
+      disabledReason={
+        settings.data
+          ? undefined
+          : settings.isError
+            ? 'Your history settings could not be loaded. Reload the page.'
+            : 'Your history settings are still loading.'
+      }
+      onClick={() => {
         retention.reset()
         setEditing(true)
-      },
-    },
-    ...(rows.length > 0 || clear.isPending
-      ? [
-          {
-            label: 'Clear history…',
-            danger: true,
-            disabled: clear.isPending,
-            disabledReason: 'Your history is being cleared.',
-            onSelect: () => {
-              clear.reset()
-              setConfirming(true)
-            },
-          },
-        ]
-      : []),
-  ]
+      }}
+    >
+      History settings
+    </Button>
+  )
+  const toolbar = (
+    <>
+      <div className="fbar__search" role="search" style={{ flexBasis: 180 }}>
+        {searchInput}
+      </div>
+      <span className="fbar__end">{actions}</span>
+    </>
+  )
   const view = (
     <>
       {history.isPending ? (
@@ -319,29 +370,54 @@ export function useRecentlyOpened(
           }
         />
       ) : empty ? (
-        <StateView
-          size="page"
-          state="empty"
-          title="Nothing opened yet"
-          message="Artifacts you open in the browser show up here, newest first. Only you see this list."
-        />
+        cleared ? (
+          <StateView
+            size="page"
+            state="empty"
+            title="History cleared"
+            message="Artifacts you open from now on show up here, newest first."
+          />
+        ) : (
+          <StateView
+            size="page"
+            state="empty"
+            title="Nothing opened yet"
+            message="Artifacts you open in the browser show up here, newest first. Only you see this list."
+          />
+        )
       ) : (
         <>
-          <div role="list" aria-label="Recently opened artifacts">
-            {rows.map((row) => (
-              <div role="listitem" key={row.artifact_id}>
-                <RecentRow
-                  row={row}
-                  removing={removing.has(row.artifact_id)}
-                  onRemove={(target) => {
-                    if (removing.has(target.artifact_id)) return
-                    if (target.accessible) remove.mutate(target)
-                    else setForgetting(target)
-                  }}
-                />
-              </div>
-            ))}
-          </div>
+          {shown.length === 0 ? (
+            <StateView
+              state="nothing_found"
+              message={
+                history.hasNextPage
+                  ? `Nothing loaded matches “${query.trim()}”. Load more to look further back.`
+                  : `Nothing in your history matches “${query.trim()}”.`
+              }
+              action={
+                <Button type="button" variant="secondary" size="small" onClick={() => setQuery('')}>
+                  Clear search
+                </Button>
+              }
+            />
+          ) : (
+            <div role="list" aria-label="Recently opened artifacts">
+              {shown.map((row) => (
+                <div role="listitem" key={row.artifact_id}>
+                  <RecentRow
+                    row={row}
+                    removing={removing.has(row.artifact_id)}
+                    onRemove={(target) => {
+                      if (removing.has(target.artifact_id)) return
+                      if (target.accessible) remove.mutate(target)
+                      else setForgetting(target)
+                    }}
+                  />
+                </div>
+              ))}
+            </div>
+          )}
           <LoadMore
             hasMore={history.hasNextPage}
             busy={history.isFetching || changing}
@@ -356,13 +432,19 @@ export function useRecentlyOpened(
           settings={settings.data}
           saving={retention.isPending}
           error={retention.error ? humanError(retention.error) : undefined}
+          hasHistory={rows.length > 0}
           onSave={(days) => retention.mutate(days)}
+          onClear={() => {
+            setEditing(false)
+            if (!clear.isPending) clear.reset()
+            setConfirming(true)
+          }}
           onClose={() => setEditing(false)}
         />
       ) : null}
       <ConfirmAction
         open={forgetting !== null}
-        title={forgetting ? `Remove “${rowTitle(forgetting)}” from your history?` : ''}
+        title="Remove this artifact from your history?"
         body="You no longer have access to this artifact, so you cannot open it to bring it back to this list. The artifact itself is not touched."
         confirmLabel="Remove"
         busy={false}
@@ -374,8 +456,8 @@ export function useRecentlyOpened(
       />
       <ConfirmAction
         open={confirming}
-        title="Clear your Recently opened history?"
-        body="Every artifact goes off this list at once. This cannot be undone; the artifacts themselves are not touched."
+        title="Clear your history?"
+        body="Recently opened empties. The artifacts themselves don’t change."
         confirmLabel="Clear history"
         busyLabel="Clearing…"
         busy={clear.isPending}
@@ -387,5 +469,5 @@ export function useRecentlyOpened(
       />
     </>
   )
-  return { menu, view }
+  return { toolbar, search: searchInput, actions, view, count }
 }
