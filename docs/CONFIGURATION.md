@@ -1201,16 +1201,26 @@ add up to more than 1 GiB (TOAST and indexes not counted) and logs the
 is a sequential scan of that day's partition, which on a busy instance can run
 into these limits: build the index rather than raising the limits. Check with
 `select indexrelid::regclass, indisvalid from pg_index where indrelid =
-'telemetry_batches'::regclass`. Not listed: run the statement the migration
-logged. Listed but not valid: some day partitions have no index attached to it.
-List them with `select c.inhrelid::regclass from pg_inherits c where c.inhparent =
-'telemetry_batches'::regclass and not exists (select 1 from pg_inherits i join
-pg_index x on x.indexrelid = i.inhrelid where i.inhparent =
-'ix_telemetry_batches_session_refs'::regclass and x.indrelid = c.inhrelid)`; for
-each, create `create index on <partition> using gin (session_refs) where
-session_refs is not null` (the same partial index as the parent), attach it with
-`alter index ix_telemetry_batches_session_refs attach partition <index>`, and
-check `indisvalid` again.
+'telemetry_batches'::regclass`.
+
+The statement migration 0369 logs builds the index on every partition in one
+go and blocks telemetry inserts while it runs, so run it only in a maintenance
+window. To build it while telemetry keeps arriving, create the parent alone with
+`create index if not exists ix_telemetry_batches_session_refs on only
+telemetry_batches using gin (session_refs) where session_refs is not null`; it
+stays not valid until every partition has its index attached. Then list the
+partitions with no attached index: `select c.inhrelid::regclass from pg_inherits
+c where c.inhparent = 'telemetry_batches'::regclass and not exists (select 1
+from pg_inherits i join pg_index x on x.indexrelid = i.inhrelid where
+i.inhparent = 'ix_telemetry_batches_session_refs'::regclass and x.indrelid =
+c.inhrelid)`. For each, reuse a valid `gin (session_refs) where session_refs is
+not null` index already on that partition (from an earlier, interrupted run),
+or build one outside a transaction with `create index concurrently
+<partition>_session_refs_idx on <partition> using gin (session_refs) where
+session_refs is not null`; attach it with `alter index
+ix_telemetry_batches_session_refs attach partition <partition>_session_refs_idx`.
+When the list is empty, `indisvalid` of the parent is true. The same steps
+repair a parent that is listed but not valid.
 
 ---
 
