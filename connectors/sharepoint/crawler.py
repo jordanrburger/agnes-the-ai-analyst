@@ -3567,7 +3567,7 @@ class _Ingestor:
                 from src.repositories import corpus_files_repo
 
                 row = corpus_files_repo().get(file_id)
-                raise failure_class.ingest_rejected(filename, (row or {}).get("processing_detail"))
+                raise failure_class.IngestRejected(filename, (row or {}).get("processing_detail"))
         return file_id, not existed
 
     @_within_item_db_bound

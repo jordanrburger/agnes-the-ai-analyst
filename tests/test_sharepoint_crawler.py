@@ -11118,7 +11118,7 @@ class TestIngestorDatabaseBound:
         def cancelled() -> Exception:
             if rejected_by_ingest_file:
                 reason = "ingest_error: (psycopg.errors.QueryCanceled) canceling statement due to statement timeout"
-                return failure_class.ingest_rejected("Book.md", {"reason": reason, "database_bound": True})
+                return failure_class.IngestRejected("Book.md", {"reason": reason, "database_bound": True})
             return sa.exc.OperationalError("UPDATE corpus_files", {}, _Cancelled("canceling statement"))
 
         class _BlockedIngestor(FakeIngestor):
