@@ -392,9 +392,11 @@ A change that asks shows a card in the chat. It says in one sentence what will h
 
 Only you can answer a card, in your own browser. The chat cannot answer it for you. If the request changes before you answer, you are asked to look again.
 
+While a card waits, the chat waits with it. If you answer after the chat has stopped waiting, it says the change is still waiting and checks again later; it never reports a change as done before you chose **Run it**. From the command line, `agnes chat admin-change wait <id>` waits for the same answer.
+
 ### What you see when the chat acts alone
 
-Every change a chat makes at once is shown. You get a row in the conversation that says what changed, one notification for each turn that made changes, and an entry in **Admin changes by your chats**. Each one is also in the audit log, with the chat marked as the channel.
+Every change a chat makes at once is shown. You get a row in the conversation that says what changed, one notification for each turn that made changes, and an entry in [Admin changes by your chats](/me/admin-changes). That list also shows the changes that waited for you, each with a link to its conversation. Each one is also in the audit log, with the chat marked as the channel.
 
 ### What never works from a chat
 
