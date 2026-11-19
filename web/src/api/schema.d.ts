@@ -35469,9 +35469,10 @@ export interface components {
             providers: components["schemas"]["DirectorySyncProvider"][];
         };
         DirectoryUnit: {
-            direct_member_count: number;
-            direct_members: components["schemas"]["DirectoryPersonCard"][];
+            direct_member_count?: number | null;
+            direct_members?: components["schemas"]["DirectoryPersonCard"][];
             member_count: number;
+            members?: components["schemas"]["DirectoryPersonCard"][];
             sub_units: string[];
             unit: string;
             unit_path: string[];
