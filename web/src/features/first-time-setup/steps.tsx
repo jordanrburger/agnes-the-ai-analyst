@@ -64,7 +64,7 @@ export function AdminStep({
 
 export function checkAdmin({ email, password }: AdminFields): string | null {
   if (!email.trim()) return 'Enter the admin email address.'
-  if (password.trim().length < 8)
+  if (Array.from(password.trim()).length < 8)
     return 'The password needs at least 8 characters, not counting spaces at the start or end.'
   return null
 }
