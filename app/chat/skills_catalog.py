@@ -33,13 +33,6 @@ as ``{"name": "project-scope-probe", …}``. The owning plugin shows up in the
 description, never in the command token, so this module must NOT prefix a
 marketplace skill with its plugin name — doing so is exactly what would make
 the menu insert an unknown command.
-
-**Delivery** (:func:`marketplace_delivery`) is the other half of the contract:
-a marketplace skill is only invokable if something actually put it in the
-agent's project scope. Agnes materializes the skill directories server-side —
-into the per-user chat workspace for docker (``app/chat/workdir.py``), into
-the workspace tarball for kai-agent (``app/api/kai.py``) — from this module's
-own walk, so all three surfaces name the same set.
 """
 
 from __future__ import annotations
@@ -254,12 +247,6 @@ def merged_skills(
     delivery: str = DELIVERY_PLUGIN,
 ) -> list[dict]:
     """Merge bundled + marketplace skills into one deterministic list.
-
-    ``delivery`` is :func:`marketplace_delivery`'s answer for the running
-    configuration. It defaults to :data:`DELIVERY_PLUGIN`. Skill
-    names are identical under both delivering modes (a plugin's skill is
-    exposed bare, same as a project skill), so only :func:`list_marketplace_commands`
-    actually branches on it.
 
     Marketplace entries win name clashes against bundled ones (more
     user-specific). Either source failing to list is logged as a warning

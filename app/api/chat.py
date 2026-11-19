@@ -3071,13 +3071,6 @@ async def delete_session_permanently(
 
 
 def _chat_config_for_delivery(request: Request):
-    """The chat config the delivery gate must be resolved against.
-
-    ``app.main`` always sets ``app.state.chat_config`` (chat-enabled or not), so
-    the state read is the normal path. The fallback re-reads the same overlay
-    file it loads from, so a harness that mounts this router without app state
-    still resolves the provider and harness the way the delivering side will.
-    """
     cfg = getattr(request.app.state, "chat_config", None)
     if cfg is not None:
         return cfg

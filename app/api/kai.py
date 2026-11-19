@@ -1757,14 +1757,6 @@ def _marketplace_components(
 ) -> tuple[dict[str, Path], dict[str, Any], dict[str, Any]]:
     """``(files, hooks, mcp_servers)`` from the caller's stack, or all empty.
 
-    This is the kai-agent half of marketplace delivery, and it is
-    deliberately a different SHAPE from the sibling providers'. They get the
-    marketplace as a directory and let the sandbox's own CLI install real
-    plugins (``app/chat/marketplace_payload.export_marketplace_tree`` +
-    ``app/chat/runner.py::_register_workspace_marketplace``). That is impossible
-    here: a plugin install writes state into the CLI's HOME registry, and Agnes
-    never enters this provider's sandbox — this tarball IS its project scope.
-
     So the plugins are flattened into project-scope files instead:
     ``.claude/skills/``, ``.claude/agents/``, ``.claude/commands/``, plus merged
     ``hooks`` and ``mcpServers`` blocks. Every component type still reaches the
