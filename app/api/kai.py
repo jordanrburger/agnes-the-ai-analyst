@@ -1757,7 +1757,7 @@ def _marketplace_components(
 ) -> tuple[dict[str, Path], dict[str, Any], dict[str, Any]]:
     """``(files, hooks, mcp_servers)`` from the caller's stack, or all empty.
 
-    This is the kai-agent half of ``chat.bootstrap_marketplace``, and it is
+    This is the kai-agent half of marketplace delivery, and it is
     deliberately a different SHAPE from the sibling providers'. They get the
     marketplace as a directory and let the sandbox's own CLI install real
     plugins (``app/chat/marketplace_payload.export_marketplace_tree`` +
@@ -1780,24 +1780,8 @@ def _marketplace_components(
     if owner is None:
         return empty
     try:
-        from app.chat.config import load_chat_config
         from app.chat.marketplace_payload import materialize_plugin_components
-        from app.chat.skills_catalog import DELIVERY_NONE, marketplace_delivery
-        from app.secrets import _state_dir
 
-        # Gated on delivery being enabled AT ALL, not on the provider being
-        # `kai-agent`: this route exists to serve the engine, so if it is being
-        # called the engine is in play, and the flattened shape is the only one
-        # it can receive. Reading the provider here would ALSO refuse the
-        # content on an instance whose `chat.provider` still says `docker` while
-        # the engine is configured — a distinction the caller has already
-        # settled by fetching this.
-        #
-        # The overlay file is the same one `app/main.py` boots the chat runtime
-        # from — not `switch_value()`, which would answer from the static base
-        # config the running chat config never reads (see `Switch.runtime_view`).
-        if marketplace_delivery(load_chat_config(_state_dir() / "instance.yaml")) == DELIVERY_NONE:
-            return empty
         return materialize_plugin_components(conn, owner)
     except Exception:
         logger.warning("kai workspace: marketplace unavailable, shipping template only", exc_info=True)
@@ -1808,13 +1792,8 @@ def _marketplace_plugin_roots(conn: Any, owner: dict[str, Any] | None) -> Plugin
     if owner is None:
         return None
     try:
-        from app.chat.config import load_chat_config
         from app.chat.marketplace_payload import materialize_plugin_roots
-        from app.chat.skills_catalog import DELIVERY_NONE, marketplace_delivery
-        from app.secrets import _state_dir
 
-        if marketplace_delivery(load_chat_config(_state_dir() / "instance.yaml")) == DELIVERY_NONE:
-            return None
         return materialize_plugin_roots(conn, owner)
     except Exception:
         logger.warning("kai workspace: plugin roots unavailable, shipping flattened components only", exc_info=True)

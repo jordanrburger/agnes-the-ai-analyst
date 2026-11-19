@@ -986,7 +986,7 @@ choice. It does not cover:
   on analysts' machines and can read their local transcripts. Admins keep
   managing marketplaces and the workspace template.
 - **Marketplace plugins and the workspace prompt delivered into server-side
-  chat sandboxes** (`chat_bootstrap_marketplace`, `app/chat/workspace_prompt.py`),
+  chat sandboxes** (`app/chat/skills_catalog.py`, `app/chat/workspace_prompt.py`),
   which can instruct an in-Agnes agent to copy a conversation somewhere an admin
   reads it. Prompt text held in server configuration (`instance.custom_preamble`
   and the like) is a super-admin setting.
