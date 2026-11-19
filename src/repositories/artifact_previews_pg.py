@@ -17,7 +17,7 @@ _COLUMNS = (
 PENDING = ("queued", "running")
 REQUEUEABLE_SQL = (
     "(pv.status IN ('deleted', 'cancelled', 'superseded') "
-    "OR (pv.status = 'skipped' AND COALESCE(pv.outcome, '') <> 'skipped_mcp_data'))"
+    "OR (pv.status = 'skipped' AND COALESCE(pv.outcome, '') NOT IN ('skipped_mcp_data', 'skipped_time_bound_data')))"
 )
 
 RENDERED_LATERAL_SQL = """
@@ -223,7 +223,7 @@ class ArtifactPreviewsPgRepository:
                 "dm": str(authority["data_mode"]),
                 "di": authority.get("data_identity_user_id"),
                 "dp": bool(authority["public_snapshot_allowed"]),
-                "dt": json.dumps(list(authority.get("data_tables") or [])),
+                "dt": json.dumps(dict(authority.get("data_tables") or {})),
                 "qh": authority.get("queries_hash"),
             },
         )

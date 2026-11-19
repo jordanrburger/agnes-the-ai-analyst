@@ -2759,9 +2759,10 @@ read, in order:
    `public_snapshot_allowed` for `shared` data; anyone else gets the generated
    card. The data authority must still be the one the picture was taken under
    (data generation, mode, backing account, public snapshot), and for `shared`
-   data none of the tables the pictured version reads may have a time-dependent
-   access rule now (one batched read of the table rules per request; an error or
-   a table that is gone serves the generated card). While the head version's
+   data every table the pictured version reads must still have the access rule
+   it had at capture, and none may have a time-dependent rule (one batched read
+   of the table rules per request; an error, a changed rule or a table that is
+   gone serves the generated card). While the head version's
    row is queued or running the previous version's screenshot is shown, but only
    when both versions have the same `queries_hash`; after `failed` none is. `GET
    /api/artifacts/{id}/cover` serves it with `private, no-cache`.

@@ -140,23 +140,24 @@ def _reader_origin() -> tuple[str, str]:
 
 def capture_authority(artifact: dict, number: int) -> tuple[dict[str, Any], str | None]:
     from src.artifacts.live_data import live_data_service
-    from src.artifacts.previews import authority_of, time_bound_tables
+    from src.artifacts.previews import authority_of, table_policies, time_bound_tables
     from src.artifacts.service import service
     from src.repositories import artifacts_repo
 
     authority = authority_of(artifact)
     version = artifacts_repo().get_version(str(artifact["id"]), number) or {}
     authority["queries_hash"] = version.get("queries_hash")
-    authority["data_tables"] = []
+    authority["data_tables"] = {}
     if authority["data_mode"] != "shared":
         return authority, None
     manifest = service()._inherited_queries(version)
     if manifest is None:
         return authority, None
     tables = live_data_service().manifest_tables(manifest)
-    if tables is None or time_bound_tables(tables):
+    policies = table_policies(tables) if tables is not None else None
+    if policies is None or time_bound_tables(policies):
         return authority, "skipped_time_bound_data"
-    authority["data_tables"] = tables
+    authority["data_tables"] = policies
     return authority, None
 
 

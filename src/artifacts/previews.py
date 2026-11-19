@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 from collections.abc import Mapping
 from typing import Any
@@ -33,13 +35,17 @@ def available() -> bool:
         return False
 
 
-def enqueue_after_publish(artifact_id: str, number: int | None) -> None:
-    if number is None:
-        return
+def enqueue_after_publish(artifact_id: str, number: int | None = None) -> None:
     try:
         from app.render.settings import previews_enabled
 
         if not available() or not previews_enabled():
+            return
+        if number is None:
+            from src.repositories import artifacts_repo
+
+            number = (artifacts_repo().get(str(artifact_id)) or {}).get("head_version")
+        if number is None:
             return
         if _repo().enqueue(str(artifact_id), int(number), NEW_VERSION):
             from app.render import previews as preview_worker
@@ -112,29 +118,60 @@ def authority_matches(captured: Mapping[str, Any] | None, artifact: Mapping[str,
     )
 
 
-def _table_rules() -> dict[str, Any] | None:
+def policy_hash(table: Mapping[str, Any]) -> str:
+    payload = json.dumps(
+        [
+            table.get("access_policy_sql"),
+            str(table.get("access_policy_updated_at") or ""),
+            table.get("enforcement_mode"),
+            table.get("where_filters"),
+        ],
+        default=str,
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:32]
+
+
+def _table_rules() -> dict[str, tuple[Any, str]] | None:
     try:
         from src.repositories import table_registry_repo
 
-        return {str(r.get("id") or ""): r.get("access_policy_sql") for r in table_registry_repo().list_all()}
+        return {
+            str(r.get("id") or ""): (r.get("access_policy_sql"), policy_hash(r))
+            for r in table_registry_repo().list_all()
+        }
     except Exception:
         log.warning("artifact previews: could not read table access rules", exc_info=True)
         return None
 
 
+def _current_rules() -> dict[str, tuple[Any, str]] | None:
+    from src.request_memo import memoized
+
+    return memoized(("artifact_preview_table_rules",), _table_rules)
+
+
+def table_policies(tables: list[str]) -> dict[str, str] | None:
+    rules = _current_rules()
+    if rules is None or any(str(t) not in rules for t in tables):
+        return None
+    return {str(t): rules[str(t)][1] for t in tables}
+
+
 def time_bound_tables(tables: Any) -> bool:
-    if not isinstance(tables, list):
+    if not isinstance(tables, dict):
         return True
     if not tables:
         return False
     from src.access_policy_time import time_dependent
-    from src.request_memo import memoized
 
-    rules = memoized(("artifact_preview_table_rules",), _table_rules)
+    rules = _current_rules()
     if rules is None:
         return True
     try:
-        return any(str(t) not in rules or time_dependent(rules[str(t)]) for t in tables)
+        return any(
+            str(t) not in rules or rules[str(t)][1] != digest or time_dependent(rules[str(t)][0])
+            for t, digest in tables.items()
+        )
     except Exception:
         log.warning("artifact previews: could not evaluate table access rules", exc_info=True)
         return True

@@ -1222,7 +1222,7 @@ class ArtifactsService:
             if head == number:
                 thumbs.refresh(artifact_id)
             enqueue_index(artifact_id)
-            previews.enqueue_after_publish(artifact_id, (self.repo.get(artifact_id) or {}).get("head_version"))
+            previews.enqueue_after_publish(artifact_id)
             self._request_code_review(artifact_id)
             if queries is not None:
                 self._enqueue_first_certified_checks(queries)

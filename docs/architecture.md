@@ -1897,11 +1897,15 @@ records it; on any change the file is deleted and the row closes
 `discarded_changed`. The row, the grant and the stored picture are bound to the
 data authority read before the render (`data_generation`, `data_mode`,
 `data_identity_user_id`, `public_snapshot_allowed`), and the row stores the
-version's `queries_hash` and the tables its manifest reads; completion discards
-the picture when any of them moved. A `shared` artifact whose manifest reads a
+version's `queries_hash` and the tables its manifest reads, each with a hash of
+its access rule (`access_policy_sql`, its update time, `enforcement_mode` and
+`where_filters`); completion discards the picture when any of them moved. A `shared` artifact whose manifest reads a
 table with a time-dependent access rule (one that compares with
 `current_timestamp`), or a table that cannot be resolved, is never photographed
-(`skipped_time_bound_data`), checked again in the completion transaction. A completed picture retires the artifact's older rendered
+(`skipped_time_bound_data`), checked again in the completion transaction; such a
+row is not queued again until a new version is published. Pictures of rows that
+are `done` count as referenced for the object-store reconcile and the deletion
+outbox. A completed picture retires the artifact's older rendered
 pictures. When apps-runner is unreachable, rows go back to the queue without
 spending a try and the worker waits a minute.
 

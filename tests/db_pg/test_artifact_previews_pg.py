@@ -107,6 +107,9 @@ def test_a_published_version_is_queued_photographed_and_becomes_the_card(state_b
 
     status, key = _rows(row["id"])[1]
     assert status == "done" and key.startswith(f"artifacts/{row['id']}/v1/rendered-")
+    from src.repositories import artifacts_repo
+
+    assert artifacts_repo().referenced_among([key]) == {key}
     assert _cover_source(seeded_app_both, row["id"]) == "rendered"
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     listed = c.get("/api/artifacts", headers=tok).json()
@@ -150,6 +153,9 @@ def test_a_password_deletes_every_agnes_picture_and_cancels_the_queue(state_back
 
     assert _rows(row["id"]) == {1: ("deleted", key), 2: ("cancelled", None)}
     assert _artifacts_env.get_bytes(key) is None
+    from src.repositories import artifacts_repo
+
+    assert artifacts_repo().referenced_among([key]) == set()
     assert _cover_source(seeded_app_both, row["id"]) == "generated"
 
 
@@ -202,17 +208,29 @@ def test_a_picture_belongs_to_the_data_authority_it_was_taken_under(state_backen
     assert _cover_source(seeded_app_both, row["id"]) == "generated"
 
 
+_EU = "region = 'EU'"
+_TIME_BOUND = "region = 'EU' AND valid_until > CURRENT_TIMESTAMP"
+
+
+def _hash_of(sql):
+    from src.artifacts.previews import policy_hash
+
+    return policy_hash({"access_policy_sql": sql})
+
+
 @pytest.mark.parametrize(
     ("tables", "rules", "shown"),
     [
-        (["t_sales"], {"t_sales": None}, True),
-        (["t_sales"], {"t_sales": "region = 'EU' AND valid_until > CURRENT_TIMESTAMP"}, False),
-        (["t_gone"], {"t_sales": None}, False),
+        ({"t_sales": _hash_of(_EU)}, {"t_sales": _EU}, True),
+        ({"t_sales": _hash_of(_EU)}, {"t_sales": "region = 'EU' AND tier = 'gold'"}, False),
+        ({"t_sales": _hash_of(_TIME_BOUND)}, {"t_sales": _TIME_BOUND}, False),
+        ({"t_gone": _hash_of(None)}, {"t_sales": None}, False),
+        (["t_sales"], {"t_sales": None}, False),
         (None, {"t_sales": None}, False),
-        (["t_sales"], RuntimeError("registry down"), False),
+        ({"t_sales": _hash_of(None)}, RuntimeError("registry down"), False),
     ],
 )
-def test_shared_pictures_show_only_while_no_pictured_table_has_a_time_bound_rule(monkeypatch, tables, rules, shown):
+def test_shared_pictures_show_only_while_each_pictured_table_keeps_its_untimed_rule(monkeypatch, tables, rules, shown):
     from src.artifacts import previews
     from src.request_memo import request_memo
 
@@ -233,7 +251,7 @@ def test_shared_pictures_show_only_while_no_pictured_table_has_a_time_bound_rule
     with request_memo():
         for _card in range(3):
             assert previews.rendered_visible(artifact, audience=previews.MEMBER, captured=captured) is shown
-    assert len(reads) == (0 if tables is None else 1)
+    assert len(reads) == (1 if isinstance(tables, dict) else 0)
 
 
 def test_a_shared_artifact_reading_a_time_bound_table_is_never_photographed(monkeypatch):
@@ -254,6 +272,7 @@ def test_a_shared_artifact_reading_a_time_bound_table_is_never_photographed(monk
         def manifest_tables(self, manifest):
             return ["t_sales"]
 
+    monkeypatch.setattr("src.artifacts.previews.table_policies", lambda tables: {"t_sales": "p1"})
     monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _Artifacts())
     monkeypatch.setattr("src.artifacts.service.service", lambda: _Service())
     monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: _Live())
@@ -262,7 +281,7 @@ def test_a_shared_artifact_reading_a_time_bound_table_is_never_photographed(monk
 
     monkeypatch.setattr("src.artifacts.previews.time_bound_tables", lambda tables: False)
     authority, skip = previews.capture_authority(artifact, 1)
-    assert skip is None and authority["data_tables"] == ["t_sales"] and authority["queries_hash"] == "qh1"
+    assert skip is None and authority["data_tables"] == {"t_sales": "p1"} and authority["queries_hash"] == "qh1"
 
 
 @pytest.mark.pg_only
@@ -296,9 +315,44 @@ def test_a_stored_thumbnail_of_a_screenshot_reruns_the_data_check_per_request(ge
         "preview_cover_key": "k.jpg",
         "preview_cover_sha256": "h",
         **{f"preview_{k}": v for k, v in previews.authority_of({"data_generation": 2}).items()},
-        "preview_data_tables": [],
+        "preview_data_tables": {},
     }
 
     assert thumbs.viewer_may_see(None, artifact, "author", level="read")
     assert thumbs.viewer_may_see(None, artifact, "rendered", level="read") is (generation == 2)
     assert not thumbs.viewer_may_see(None, artifact, "rendered", level=None)
+
+
+@pytest.mark.pg_only
+def test_a_time_bound_skip_waits_for_the_next_version(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    from src.repositories import artifact_previews_repo, artifacts_repo
+
+    row = _create(seeded_app_both)
+    with artifacts_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_previews SET status = 'skipped', outcome = 'skipped_time_bound_data' "
+                "WHERE artifact_id = :a"
+            ),
+            {"a": row["id"]},
+        )
+
+    assert not artifact_previews_repo().enqueue(row["id"], 1, "backfill")
+    assert row["id"] not in {c["artifact_id"] for c in artifact_previews_repo().missing_heads(limit=50, recent_s=3600)}
+    _publish(seeded_app_both, row["id"], 1)
+    assert _rows(row["id"])[2] == ("queued", None)
+
+
+def test_a_failing_read_after_the_publish_never_fails_it(monkeypatch):
+    from src.artifacts import previews
+
+    class _Broken:
+        def get(self, artifact_id):
+            raise RuntimeError("database gone")
+
+    monkeypatch.setattr(previews, "available", lambda: True)
+    monkeypatch.setattr("app.render.settings.previews_enabled", lambda: True)
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _Broken())
+
+    previews.enqueue_after_publish("a1")
