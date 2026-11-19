@@ -27,3 +27,7 @@ hidden there; other values are shown as the agent sent them, and a very long cal
 
 Choose **Allow** to let the agent go ahead, or **Deny** to stop it. Nothing happens until you
 answer.
+
+## When your chat wants to change something as an admin
+
+If you are an admin and your instance lets your chat make admin changes, a change that needs your OK shows a different card. It says what will happen, the category, and why it asks, and it has two buttons: **Run it** and **Don't run**. A card for an admin change expires after five minutes. Details are in [Admin guide: people, groups and access](/documentation/admin-access#what-your-chat-may-do-with-your-admin-rights).
