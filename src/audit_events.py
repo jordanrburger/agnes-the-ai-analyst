@@ -5376,11 +5376,57 @@ CATALOG: dict[str, AuditEvent] = {
     "directory.import": AuditEvent(
         "directory.import", "mutation", "An admin replaced what one source knows about where people sit."
     ),
+    "directory.import_dry_run": AuditEvent(
+        "directory.import_dry_run",
+        "read",
+        "An admin previewed what importing a file would add and remove for one source; nothing was written.",
+    ),
+    "directory.source_remove": AuditEvent(
+        "directory.source_remove", "mutation", "An admin removed an imported source and the people it held."
+    ),
     "directory.sources_read": AuditEvent("directory.sources_read", "read", "An admin read the directory's sources."),
     "directory.person_read": AuditEvent(
         "directory.person_read", "read", "Someone read a person's place in the directory."
     ),
     "directory.unit_read": AuditEvent("directory.unit_read", "read", "Someone read a unit of the directory."),
+    "directory.sync_apply": AuditEvent(
+        "directory.sync_apply",
+        "mutation",
+        "Directory sync changed a person's unit, manager or title from their identity provider.",
+    ),
+    "directory.sync_status_read": AuditEvent(
+        "directory.sync_status_read", "read", "An admin read the state of directory sync per identity provider."
+    ),
+    "directory.sync_run": AuditEvent(
+        "directory.sync_run",
+        "mutation",
+        "An admin ran directory sync now for one identity provider or all of them.",
+    ),
+    "directory.people_read": AuditEvent(
+        "directory.people_read", "read", "Someone searched the People section for colleagues and agents."
+    ),
+    "directory.units_read": AuditEvent("directory.units_read", "read", "Someone read the tree of units."),
+    "directory.reporting_lines_read": AuditEvent(
+        "directory.reporting_lines_read", "read", "Someone read a part of the reporting lines tree."
+    ),
+    "directory.job_description_read": AuditEvent(
+        "directory.job_description_read", "read", "Someone read their own Job Description."
+    ),
+    "directory.job_description_update": AuditEvent(
+        "directory.job_description_update", "mutation", "Someone replaced their own Job Description."
+    ),
+    "directory.correction_report": AuditEvent(
+        "directory.correction_report", "mutation", "A person reported that the directory has someone's place wrong."
+    ),
+    "directory.correction_decide": AuditEvent(
+        "directory.correction_decide", "mutation", "An admin applied or declined a directory correction report."
+    ),
+    "directory.corrections_read": AuditEvent(
+        "directory.corrections_read", "read", "An admin read the directory correction reports."
+    ),
+    "directory.orphans_read": AuditEvent(
+        "directory.orphans_read", "read", "An admin read the agents whose owner was deactivated."
+    ),
     "group_source.config_update": AuditEvent(
         "group_source.config_update", "mutation", "A group source's settings were changed."
     ),
@@ -5637,6 +5683,43 @@ CATALOG: dict[str, AuditEvent] = {
         "user.service_account_read",
         "read",
         "An admin read one service account's detail: its owner group, groups, rights and tokens.",
+    ),
+    "help_record.record": AuditEvent(
+        "help_record.record", "mutation", "An agent recorded that it helped the person it runs for."
+    ),
+    "help_record.decide": AuditEvent(
+        "help_record.decide", "mutation", "A party to a Help Record confirmed, declined or hid it."
+    ),
+    "help_record.list_read": AuditEvent(
+        "help_record.list_read", "read", "Someone read the Help Records they are a party to."
+    ),
+    "capability.list_read": AuditEvent(
+        "capability.list_read", "read", "Someone searched the Capabilities of people and agents they may see."
+    ),
+    "capability.mine_read": AuditEvent(
+        "capability.mine_read", "read", "Someone read their own and their agents' Capabilities."
+    ),
+    "capability.declare": AuditEvent(
+        "capability.declare", "mutation", "A person declared a Capability for themself or one of their agents."
+    ),
+    "capability.update": AuditEvent(
+        "capability.update", "mutation", "A holder edited a Capability or accepted a proposed one."
+    ),
+    "capability.retire": AuditEvent(
+        "capability.retire", "mutation", "A holder retired a Capability or dismissed a proposed one."
+    ),
+    "capability_evidence.read": AuditEvent(
+        "capability_evidence.read", "read", "Someone read a piece of work done for them that Agnes asks them about."
+    ),
+    "capability_evidence.confirm": AuditEvent(
+        "capability_evidence.confirm",
+        "mutation",
+        "Someone confirmed that a piece of work done for them helped, counting toward the holder's Capability.",
+    ),
+    "capability_evidence.decline": AuditEvent(
+        "capability_evidence.decline",
+        "mutation",
+        "Someone said a piece of work done for them did not really help; it counts nothing and is not asked again.",
     ),
     "computer.create": AuditEvent("computer.create", "mutation", "A computer was created for a person."),
     "render.request": AuditEvent(

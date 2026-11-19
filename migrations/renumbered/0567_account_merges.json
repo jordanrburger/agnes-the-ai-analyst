@@ -19,7 +19,14 @@
     "0583_tool_admin_read_only",
     "0584_usage_lookup_idx",
     "0585_claim_values",
-    "0586_session_analysis_snapshots"
+    "0586_session_analysis_snapshots",
+    "0587_people_section",
+    "0588_agent_units_capabilities",
+    "0589_directory_sync",
+    "0590_agent_contact_backup_only",
+    "0591_users_lower_email_index",
+    "0592_capability_evidence_asks",
+    "0593_directory_names"
   ],
-  "stamp": "0587_account_merges"
+  "stamp": "0594_account_merges"
 }

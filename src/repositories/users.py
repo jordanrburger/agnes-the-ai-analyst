@@ -203,6 +203,29 @@ class UserRepository:
         ).fetchall()
         return [d for d in (self._row_to_dict(r) for r in rows) if d is not None]
 
+    def active_person_emails(self) -> List[str]:
+        """Distinct normalized emails of the active accounts a person signs in as."""
+        from src.service_accounts import is_person
+
+        found: set[str] = set()
+        for u in self.list_all():
+            email = (u.get("email") or "").strip().lower()
+            if email and u.get("deactivated_at") is None and u.get("active") is not False and is_person(u):
+                found.add(email)
+        return sorted(found)
+
+    def list_by_emails_ci(self, emails: List[str]) -> List[Dict[str, Any]]:
+        """Every row whose email matches any of ``emails`` case-insensitively,
+        oldest first: ``list_by_email_ci`` for many addresses in one query."""
+        wanted = sorted({(e or "").strip().lower() for e in emails if e and e.strip()})
+        if not wanted:
+            return []
+        rows = self.conn.execute(
+            "SELECT * FROM users WHERE list_contains(?, lower(email)) ORDER BY created_at NULLS LAST, id",
+            [wanted],
+        ).fetchall()
+        return [d for d in (self._row_to_dict(r) for r in rows) if d is not None]
+
     def list_case_variant_duplicates(self) -> List[Dict[str, Any]]:
         """Every address held by more than one account, grouped.
 
