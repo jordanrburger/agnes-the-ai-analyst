@@ -543,11 +543,18 @@ def run_data_app_jobs_due(payload: dict | None = None) -> dict[str, Any]:
     allowed = starts_allowed()
     reaped = reap_runs(now, touched) if allowed or data_app_jobs_repo().running_runs() else {}
     started = len(start_due_runs(now)) if allowed else 0
-    report_job_problems(sorted(touched), ended=set().union(*touched.values()))
+    waiting = data_app_jobs_repo().runs_ended_since_app_change(
+        now - ANNOUNCE_WITHIN, PROBLEM_STATUSES, skip_trigger_prefix=grammar.WORKFLOW_TRIGGER_PREFIX
+    )
+    retry = {run["id"] for run in waiting}
+    report_job_problems(sorted(touched), ended=set().union(*touched.values()), retry=retry)
+    quiet = sorted({run["app_id"] for run in waiting} - touched.keys())
+    report_job_problems(quiet, retry=retry, waiting_only=True)
     return {"reaped": reaped, "started": started}
 
 
 PROBLEM_STATUSES = frozenset({grammar.FAILED, grammar.TIMED_OUT, grammar.LOST})
+ANNOUNCE_WITHIN = timedelta(hours=1)
 
 
 def problem_source(slug: str) -> str:
@@ -563,22 +570,43 @@ def instance_workflow_job_run_ids(run_ids: list[str]) -> set[str]:
     return data_app_jobs_repo().instance_job_run_ids(run_ids, owner) if owner else set()
 
 
-def report_job_problems(app_ids: list[str], *, ended: Collection[str] = ()) -> None:
+def report_job_problems(
+    app_ids: list[str], *, ended: Collection[str] = (), retry: Collection[str] = (), waiting_only: bool = False
+) -> None:
     for app_id in app_ids:
         try:
             row = data_apps_repo().get(app_id)
             if row is None:
                 continue
-            _report_app(row, ended)
+            _report_app(row, ended, retry=retry, waiting_only=waiting_only)
         except Exception:
             logger.warning("could not report job problems of app %s", app_id, exc_info=True)
 
 
-def _report_app(row: dict, ended: Collection[str] = ()) -> None:
+def _unannounced(slug: str, waiting: list[tuple[str, dict]]) -> set[str]:
+    from app.services.service_problems import KIND, event_key
+    from src.repositories import notifications_inbox_repo
+
+    if not waiting:
+        return set()
+    keys = {name: event_key(problem_source(slug), name) for name, _ in waiting}
+    latest = notifications_inbox_repo().latest_by_event_key(KIND, list(keys.values()))
+    unannounced = set()
+    for name, run in waiting:
+        seen = latest.get(keys[name])
+        if seen is None or not (seen["open"] or _aware(seen["created_at"]) >= _aware(run["finished_at"])):
+            unannounced.add(name)
+    return unannounced
+
+
+def _report_app(
+    row: dict, ended: Collection[str] = (), *, retry: Collection[str] = (), waiting_only: bool = False
+) -> None:
     from app.services.service_problems import Problem
 
     if service_account_of(row) is None:
-        _report(row["slug"], row.get("name") or row["slug"], [])
+        if not waiting_only:
+            _report(row["slug"], row.get("name") or row["slug"], [])
         return
     repo = data_app_jobs_repo()
     names = {job["name"] for job in repo.list_jobs(row["id"])}
@@ -591,11 +619,14 @@ def _report_app(row: dict, ended: Collection[str] = ()) -> None:
         for (_, name), run in sorted(last.items())
         if name in names and run["status"] in PROBLEM_STATUSES and str(run["id"]) not in delegated
     ]
+    waiting = [(name, run) for name, run in failing if str(run["id"]) in retry]
+    announce = {name for name, run in failing if str(run["id"]) in ended} | _unannounced(row["slug"], waiting)
+    if waiting_only and not announce:
+        return
     problems = [
         Problem(key=name, title=f"Job {name} {run['status'].replace('_', ' ')}", body=run.get("summary") or None)
         for name, run in failing
     ]
-    announce = {name for name, run in failing if str(run["id"]) in ended}
     _report(row["slug"], row.get("name") or row["slug"], problems, announce)
 
 

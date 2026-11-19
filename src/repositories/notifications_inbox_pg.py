@@ -253,6 +253,24 @@ class NotificationsInboxPgRepository:
             )
         return [dict(r) for r in rows]
 
+    def latest_by_event_key(self, kind: str, event_keys: Sequence[str]) -> dict[str, dict[str, Any]]:
+        if not event_keys:
+            return {}
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT event_key, bool_or(resolved_at IS NULL) AS open, max(created_at) AS created_at "
+                        "FROM notifications WHERE kind = :kind AND event_key = ANY(CAST(:keys AS text[])) "
+                        "GROUP BY event_key"
+                    ),
+                    {"kind": kind, "keys": list(event_keys)},
+                )
+                .mappings()
+                .all()
+            )
+        return {str(r["event_key"]): {"open": bool(r["open"]), "created_at": r["created_at"]} for r in rows}
+
     def open_by_event_suffix(self, kind: str, prefix: str, suffix: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = (
