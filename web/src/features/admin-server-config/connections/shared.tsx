@@ -75,7 +75,7 @@ export function WriteControls({ children }: { children: ReactNode }) {
   return (
     <>
       <p className="settings__hint">{READ_ONLY_REASON}</p>
-      <fieldset disabled style={{ border: 0, margin: 0, padding: 0, minInlineSize: 0 }}>
+      <fieldset disabled className="tw:border-0 tw:m-0 tw:p-0 tw:min-w-0">
         {children}
       </fieldset>
     </>

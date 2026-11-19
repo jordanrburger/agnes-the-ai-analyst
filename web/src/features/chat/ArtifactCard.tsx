@@ -44,8 +44,7 @@ export const ArtifactCard = ({
   return (
     <section
       aria-label={`Artifact ${artifact.title}`}
-      className="tw:overflow-hidden tw:border tw:border-border tw:bg-card"
-      style={{ borderRadius: 'var(--ds-radius-card)' }}
+      className="tw:overflow-hidden tw:border tw:border-border tw:bg-card tw:rounded-card"
     >
       {artifact.created && live && (
         <ArtifactPreviewFrame

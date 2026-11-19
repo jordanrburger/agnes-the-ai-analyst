@@ -95,10 +95,7 @@ export function ReportFooter({
 }) {
   if (!report) return null
   return (
-    <p
-      className="tw:m-0 tw:flex tw:flex-wrap tw:items-center tw:text-sm tw:text-muted-foreground"
-      style={{ columnGap: 4 }}
-    >
+    <p className="tw:m-0 tw:flex tw:flex-wrap tw:items-center tw:text-sm tw:text-muted-foreground tw:gap-x-1.5">
       <span>Something wrong or missing?</span>
       <Button type="button" variant="invisible" size="small" onClick={() => report(target)}>
         {REPORT_LABEL}

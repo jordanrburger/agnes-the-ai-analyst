@@ -78,7 +78,7 @@ function Unchanged({ blocks }: { blocks: string[] }) {
   return (
     <>
       <Blocks blocks={blocks.slice(0, KEEP_AT_EDGES)} />
-      <div style={{ margin: '0 0 12px' }}>
+      <div className="tw:m-0 tw:mb-3">
         <ButtonInline color="muted" onClick={() => setOpen(true)}>
           Show {hidden} unchanged {pluralWord(hidden, 'block')}
         </ButtonInline>
@@ -90,7 +90,7 @@ function Unchanged({ blocks }: { blocks: string[] }) {
 
 export function VisualDiff({ rows }: { rows: BlockRow[] }) {
   return (
-    <div style={{ color: 'var(--ds-text-primary)' }}>
+    <div className="tw:text-foreground">
       {rows.map((row, index) =>
         row.kind === 'same' ? (
           <Unchanged key={index} blocks={row.blocks} />
@@ -133,7 +133,7 @@ export function CodeDiff({ hunks }: { hunks: CodeHunk[] }) {
       }}
     >
       {hunks.map((hunk, index) => (
-        <div key={index} style={{ margin: '0 0 12px' }}>
+        <div key={index} className="tw:m-0 tw:mb-3">
           <div style={{ color: 'var(--ds-text-muted)' }}>{hunk.header}</div>
           {hunk.lines.map((line, at) => {
             const style =
@@ -176,8 +176,8 @@ export function PartsPicker({
   onAll: (takeNew: boolean) => void
 }) {
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      <div style={{ display: 'flex', gap: 16, alignItems: 'center' }}>
+    <div className="tw:flex tw:flex-col tw:gap-4">
+      <div className="tw:flex tw:gap-4 tw:items-center">
         <span style={{ fontSize: 13, color: 'var(--ds-text-secondary)' }}>
           {taken.size} of {changes.length} taken from the newest version
         </span>
@@ -201,8 +201,8 @@ export function PartsPicker({
               gap: 10,
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-              <strong style={{ fontSize: 14 }}>
+            <div className="tw:flex tw:items-center tw:gap-3 tw:flex-wrap">
+              <strong className="tw:text-sm">
                 Change {index + 1} of {changes.length}
               </strong>
               <Segmented

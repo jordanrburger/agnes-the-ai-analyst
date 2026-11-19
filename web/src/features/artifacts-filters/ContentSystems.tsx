@@ -83,8 +83,7 @@ export function ContentSystemCard({
               event.preventDefault()
               onSelect()
             }}
-            className="tw:rounded tw:text-foreground tw:focus-visible:outline-none tw:focus-visible:ring-2 tw:focus-visible:ring-ring/50"
-            style={{ textDecoration: 'none' }}
+            className="tw:rounded tw:text-foreground tw:focus-visible:outline-none tw:focus-visible:ring-2 tw:focus-visible:ring-ring/50 tw:no-underline"
           >
             {row.title}
           </AppLink>
@@ -495,7 +494,7 @@ export function AddContentSystemPanel({
     >
       <div className="tw:flex tw:flex-col tw:gap-4">
         <AgentPrompt prompt={CONTENT_SYSTEM_PROMPT} />
-        <div className="tw:flex tw:flex-col tw:gap-2" style={{ paddingTop: 8 }}>
+        <div className="tw:flex tw:flex-col tw:gap-2 tw:pt-2">
           <h3 className="tw:text-sm tw:font-semibold" style={{ color: T.text, margin: 0 }}>
             How it works
           </h3>

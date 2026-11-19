@@ -83,8 +83,7 @@ export function SourceCredentialSignIn({
         )}
         <p
           role="status"
-          style={{ minHeight: 18 }}
-          className={`tw:text-sm ${status.error ? 'tw:text-destructive' : 'tw:text-muted-foreground'}`}
+          className={`tw:text-sm ${status.error ? 'tw:text-destructive' : 'tw:text-muted-foreground'} tw:min-h-5`}
         >
           {status.text}
         </p>

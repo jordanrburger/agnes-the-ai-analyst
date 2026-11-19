@@ -87,8 +87,8 @@ function WaitingRow({
     if (showCost) onGrow()
   }, [showCost, onGrow])
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+    <div className="tw:flex tw:flex-col tw:gap-1">
+      <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
         <ThinkingIndicator label="Agnes is working on it" />
         <span aria-hidden="true" style={{ fontSize: 12, color: 'var(--ds-text-muted)' }}>
           · {seconds} s
@@ -115,7 +115,7 @@ function WaitingRow({
 
 function SentComment({ comment }: { comment: { body: string; truncated: boolean } }) {
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+    <div className="tw:flex tw:flex-col tw:gap-1">
       <Label>
         Comment sent to Agnes{comment.truncated ? ' (shortened to 2,000 characters)' : ''}
       </Label>
@@ -182,7 +182,7 @@ export function CommentFocus({
           {ref.quote}
         </span>
       )}
-      <span style={{ fontSize: 13, overflowWrap: 'anywhere' }}>{ref.body}</span>
+      <span className="tw:text-[13px] tw:leading-[18px] tw:wrap-anywhere">{ref.body}</span>
       <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginLeft: -12 }}>
         <Button type="button" variant="invisible" size="small" onClick={() => link.show(id)}>
           Back to comment
@@ -269,7 +269,7 @@ function DiagramCard({ diagram, live }: { diagram: DiagramProposal; live: boolea
         opacity: live ? 1 : 0.7,
       }}
     >
-      <span style={{ fontSize: 13, fontWeight: 600, overflowWrap: 'anywhere' }}>
+      <span className="tw:text-[13px] tw:leading-[18px] tw:font-semibold tw:wrap-anywhere">
         {diagram.caption}
       </span>
       <img
@@ -299,7 +299,7 @@ function ProposalActions({
   onReject: () => void
 }) {
   return (
-    <div style={{ display: 'flex', gap: 8 }}>
+    <div className="tw:flex tw:gap-2">
       {live ? (
         <Button type="button" variant="primary" size="small" onClick={onAccept}>
           Accept
@@ -383,12 +383,12 @@ function DiffText({ before, after }: { before: string; after: string }) {
 function RowDetail({ row, editor }: { row: EditRow; editor: Editor }) {
   const where = (label: string, value: string | null) =>
     value === null ? null : (
-      <span style={{ fontSize: 13 }}>
+      <span className="tw:text-[13px] tw:leading-[18px]">
         <strong>{label}:</strong> {value}
       </span>
     )
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
+    <div className="tw:flex tw:flex-col tw:gap-2">
       {row.kind === 'replace' && <DiffText before={row.before ?? ''} after={row.added ?? ''} />}
       {row.kind === 'delete' && (
         <del
@@ -453,10 +453,7 @@ function Turn({
 }) {
   const settled = entry.proposal !== null && entry.outcome ? OUTCOME_TEXT[entry.outcome] : undefined
   return (
-    <div
-      data-testid="assistant-turn"
-      style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}
-    >
+    <div data-testid="assistant-turn" className="tw:flex tw:flex-col tw:gap-2">
       {entry.instruction && <MessageBubble variant="user">{entry.instruction}</MessageBubble>}
       {entry.comment && <SentComment comment={entry.comment} />}
       {entry.reply && <MessageBubble variant="assistant">{entry.reply}</MessageBubble>}
@@ -476,7 +473,7 @@ function Turn({
       )}
       {settled && <Note tone="neutral">{settled}</Note>}
       {entry.stored === true && entry.proposal !== null && entry.outcome === 'open' && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <div className="tw:flex tw:items-center tw:gap-2 tw:flex-wrap">
           <Note tone="neutral">
             Not applied. The proposal cannot be accepted after the editor was closed.
           </Note>
@@ -690,26 +687,14 @@ export function AssistantPanel({
           const el = event.currentTarget
           stuck.current = el.scrollHeight - el.scrollTop - el.clientHeight <= STICK_PX
         }}
-        style={{
-          flex: '1 1 0',
-          minHeight: 0,
-          overflowY: 'auto',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 'var(--space-3)',
-        }}
+        className="tw:flex-1 tw:min-h-0 tw:overflow-y-auto tw:flex tw:flex-col tw:gap-3"
       >
         <div
           data-testid="assistant-conversation-content"
-          style={{
-            marginTop: 'auto',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 'var(--space-3)',
-          }}
+          className="tw:mt-auto tw:flex tw:flex-col tw:gap-3"
         >
           {(state.transcript.length > 0 || pending) && (
-            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+            <div className="tw:flex tw:justify-end">
               <Button
                 type="button"
                 variant="invisible"
@@ -724,7 +709,7 @@ export function AssistantPanel({
             <ThinkingIndicator label="Loading the conversation" />
           )}
           {state.chatStatus === 'failed' && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <div className="tw:flex tw:items-center tw:gap-2 tw:flex-wrap">
               <Note tone="warn">Could not load the conversation.</Note>
               <Button
                 type="button"
@@ -856,7 +841,7 @@ export function AssistantPanel({
                   ))}
                 </div>
               )}
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <div className="tw:flex tw:gap-2 tw:flex-wrap">
                 {rewriteState === 'edited' ? (
                   <Button
                     type="button"
@@ -977,7 +962,7 @@ export function AssistantPanel({
                 <Note tone="warn">The document changed, so these changes no longer fit.</Note>
               )}
               {state.applyNote && <Note tone="warn">{state.applyNote}</Note>}
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <div className="tw:flex tw:gap-2 tw:flex-wrap">
                 {state.canApply && editOpen ? (
                   <Button
                     type="button"
@@ -1019,7 +1004,7 @@ export function AssistantPanel({
 
           {state.phase === 'slides' && state.slides && (
             <>
-              <span style={{ fontSize: 13 }}>
+              <span className="tw:text-[13px] tw:leading-[18px]">
                 Agnes marked {pluralize(state.slides.breaks, 'page break')} in the document, which
                 makes {state.slides.slides} slides. Accepting also switches the page to Slides.
               </span>
@@ -1110,7 +1095,7 @@ export function AssistantPanel({
           background: 'var(--ds-surface)',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
+        <div className="tw:flex tw:items-center tw:gap-1 tw:min-w-0">
           <span
             data-testid="assistant-context"
             title={contextLine}

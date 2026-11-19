@@ -239,8 +239,7 @@ export function DesignSystemCard({
               event.preventDefault()
               onSelect()
             }}
-            className="tw:rounded tw:text-foreground tw:focus-visible:outline-none tw:focus-visible:ring-2 tw:focus-visible:ring-ring/50"
-            style={{ textDecoration: 'none' }}
+            className="tw:rounded tw:text-foreground tw:focus-visible:outline-none tw:focus-visible:ring-2 tw:focus-visible:ring-ring/50 tw:no-underline"
           >
             {row.name || row.slug}
           </AppLink>
@@ -527,7 +526,7 @@ export function NewDesignSystemPanel({
     >
       <div className="tw:flex tw:flex-col tw:gap-4">
         <AgentPrompt prompt={DESIGN_SYSTEM_PROMPT} />
-        <div className="tw:flex tw:flex-col tw:gap-1" style={{ paddingTop: 8 }}>
+        <div className="tw:flex tw:flex-col tw:gap-1 tw:pt-2">
           <h3 className="tw:text-sm tw:font-semibold" style={{ color: T.text, margin: 0 }}>
             Or create an empty one
           </h3>

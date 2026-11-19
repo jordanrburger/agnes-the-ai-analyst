@@ -214,7 +214,7 @@ export function ConnectionSignIn({
             <>
               {source.can_act && (
                 <>
-                  <div className="tw:flex-1" style={{ minWidth: 200 }}>
+                  <div className="tw:flex-1 tw:min-w-[200px]">
                     <PasswordInput
                       value={token}
                       onValueChange={setToken}
@@ -261,8 +261,7 @@ export function ConnectionSignIn({
         )}
         <p
           role="status"
-          style={{ minHeight: 18 }}
-          className={`tw:text-sm ${status.tone ? STATUS_CLASS[status.tone] : 'tw:text-muted-foreground'}`}
+          className={`tw:text-sm ${status.tone ? STATUS_CLASS[status.tone] : 'tw:text-muted-foreground'} tw:min-h-5`}
         >
           {status.text}
         </p>

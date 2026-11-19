@@ -2373,9 +2373,8 @@ export function ArtifactsFiltersPage({
               subtitle={
                 headerSearch && !activeView?.description && !spaceTitle ? undefined : (
                   <span
-                    className="tw:line-clamp-2"
+                    className="tw:line-clamp-2 tw:wrap-anywhere"
                     title={activeView?.description}
-                    style={{ overflowWrap: 'anywhere' }}
                   >
                     {spaceTitle ? 'Artifacts in this space you can open.' : placeLede}
                   </span>

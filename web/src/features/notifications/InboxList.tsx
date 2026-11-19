@@ -456,7 +456,7 @@ function ClassicInboxRow({
           radius={8}
           dimmed={handled}
         />
-        <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0, paddingLeft: 12 }}>
+        <span className="tw:flex tw:flex-col tw:min-w-0 tw:pl-3">
           <span
             style={{
               display: 'flex',
@@ -485,7 +485,7 @@ function ClassicInboxRow({
               </span>
             ) : null}
           </span>
-          <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+          <span className="tw:flex tw:items-center tw:gap-2 tw:min-w-0">
             <span
               style={{
                 flex: '1 1 auto',
@@ -521,7 +521,7 @@ function ClassicInboxRow({
         </div>
       )}
       {showMore && (
-        <span style={{ position: 'absolute', top: 6, right: 12 }}>
+        <span className="tw:absolute tw:top-1 tw:right-3">
           <Button
             type="button"
             variant="invisible"
@@ -600,7 +600,7 @@ function ClassicBacklogRow({
           radius={8}
           badge={count === null ? undefined : `+${cappedCount(count)}`}
         />
-        <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0, paddingLeft: 12 }}>
+        <span className="tw:flex tw:flex-col tw:min-w-0 tw:pl-3">
           <span
             style={{
               fontSize: 13,
@@ -612,7 +612,7 @@ function ClassicBacklogRow({
           >
             {olderLabel(group.key, count)}
           </span>
-          <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+          <span className="tw:flex tw:items-center tw:gap-2 tw:min-w-0">
             <span
               style={{
                 flex: '1 1 auto',
@@ -673,7 +673,7 @@ function BacklogRow({
   const href = useRowHref(search, backlog.id)
   const count = backlogCount(backlog)
   return (
-    <div style={{ padding: '0 18px' }}>
+    <div className="tw:py-0 tw:px-4">
       <ListRow
         href={href}
         ref={(el) => rowRef(backlog.id, el)}
@@ -856,7 +856,7 @@ export function InboxList({
                     data-inbox-lead={row.href}
                     tabIndex={-1}
                     ref={(el) => rowRef(row.key, el)}
-                    style={{ padding: '0 18px' }}
+                    className="tw:py-0 tw:px-4"
                   >
                     <ResolveRow leaving={leaving?.has(row.key)}>{row.node}</ResolveRow>
                   </li>
