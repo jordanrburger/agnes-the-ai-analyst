@@ -46,7 +46,48 @@ CURRENT_SIGNAL_SQL = (
 _HEALTH_SIGNAL_KINDS = tuple(sorted(ORGANISATION_KINDS))
 
 
+_EFFECTIVE_SQL = (
+    "CASE WHEN sc.owner_restricted AND coalesce(sc.override_decision, sc.decision) = 'normal' THEN 'restrict' "
+    "ELSE coalesce(sc.override_decision, sc.decision) END"
+)
+
+
+_CHECKED_SQL = "sc.rated_at IS NOT NULL AND sc.content_seen_at IS NOT NULL AND sc.error_mark IS NOT TRUE"
+
+
+def _sensitivity_gate_active() -> bool:
+    from app.instance_config import get_session_sensitivity_config
+
+    return get_session_sensitivity_config() is not None
+
+
+def not_held_sql(alias: str) -> str:
+    if not _sensitivity_gate_active():
+        return "TRUE"
+    cleared = (
+        f"SELECT 1 FROM session_classification sc WHERE sc.source = {alias}.source AND sc.thread_id = {alias}.thread_id"
+    )
+    channel = (
+        f"({alias}.source = 'chat' AND EXISTS (SELECT 1 FROM chat_sessions ch WHERE ch.id = {alias}.thread_id "
+        "AND ch.channel_thread_id IS NOT NULL))"
+    )
+    return (
+        f"({alias}.source NOT IN ('analyst', 'chat') OR {channel} "
+        f"OR EXISTS ({cleared} AND {_EFFECTIVE_SQL} = 'normal' AND {_CHECKED_SQL}))"
+    )
+
+
 def not_private_sql(alias: str) -> str:
+    return not_held_sql(alias) + " AND " + not_private_only_sql(alias)
+
+
+def session_content_visible_sql(alias: str) -> str:
+    if not _sensitivity_gate_active():
+        return "TRUE"
+    return f"({alias}.source IS NULL OR {not_held_sql(alias)})"
+
+
+def not_private_only_sql(alias: str) -> str:
     return (
         f"NOT EXISTS (SELECT 1 FROM chat_sessions cs WHERE {alias}.source = 'chat' AND cs.id = {alias}.thread_id "
         "AND cs.private_since IS NOT NULL) AND NOT EXISTS (SELECT 1 FROM private_client_sessions pc "
@@ -85,6 +126,7 @@ WindowOn = Literal["conversation_end", "conversation_start"]
 def _window_conversations(window_on: WindowOn = "conversation_end") -> str:
     return (
         "SELECT f.source, f.thread_id, f.user_id, f.task_succeeded, f.is_technical_failure, f.turn_count, "
+        "f.conversation_start, "
         "nullif(btrim(f.failure_type), '') AS failure_type, p.run_id, p.cluster_id, p.topic_id, p.category_id, "
         "p.theme_id, "
         "EXISTS (SELECT 1 FROM memory_item_usage u WHERE u.source = f.source AND u.thread_id = f.thread_id) "
@@ -153,6 +195,16 @@ def _unplaced_health_sql(window_on: WindowOn) -> sa.TextClause:
         + _HEALTH_COLUMNS
         + "FROM (SELECT 1) one LEFT JOIN health h ON TRUE LEFT JOIN failure_mix fm ON TRUE "
         "LEFT JOIN signal_mix sm ON TRUE"
+    )
+
+
+def _weekly_trend_sql(path_column: str) -> sa.TextClause:
+    return sa.text(
+        f"SELECT w.{path_column} AS node_id, "
+        "CAST(floor(extract(epoch FROM (w.conversation_start - CAST(:since AS timestamptz))) / 604800) AS integer) "
+        "AS bucket, count(*) AS conversations, count(*) FILTER (WHERE w.task_succeeded) AS succeeded "
+        f"FROM ({_window_conversations('conversation_start')}) w WHERE w.{path_column} IS NOT NULL "
+        "GROUP BY 1, 2"
     )
 
 
@@ -535,6 +587,18 @@ class SessionTaxonomyPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(_health_sql(path_column, window_on), params).mappings().all()
         return [_node_health(dict(row)) for row in rows]
+
+    def node_weekly_trend(self, *, level: str, since: datetime, until: datetime) -> dict[str, dict[int, dict[str, int]]]:
+        path_column = HEALTH_LEVELS[level]
+        trends: dict[str, dict[int, dict[str, int]]] = {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(_weekly_trend_sql(path_column), {"since": since, "until": until}).mappings()
+            for row in rows:
+                trends.setdefault(row["node_id"], {})[int(row["bucket"])] = {
+                    "conversations": int(row["conversations"]),
+                    "succeeded": int(row["succeeded"]),
+                }
+        return trends
 
     def unplaced_health(
         self, *, since: datetime, until: datetime, window_on: WindowOn = "conversation_end"

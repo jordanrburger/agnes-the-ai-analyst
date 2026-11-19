@@ -165,7 +165,9 @@ from src.models.graph_merge import (
 from src.models.facts_llm_cache import FactsLlmCache
 from src.models.google_chat import GoogleChatBinding
 from src.models.google_group_sync_state import GoogleGroupSyncState
-from src.models.directory import OrgSource, UserOrgAttributes
+from src.models.directory import DirectorySyncRow, OrgSource, UserOrgAttributes
+from src.models.people import DirectoryCorrection, HelpRecord, JobDescription
+from src.models.people import AgentUnit, Capability, CapabilityEvidence, CapabilityEvidenceAsk
 from src.models.source_access import (
     BigQueryEnforcementEpoch,
     MaterializedResultBases,
@@ -301,7 +303,14 @@ from src.models.semantic_feedback import SemanticFeedback, SemanticFeedbackOccur
 from src.models.semantic_health_mutes import SemanticHealthMute
 from src.models.session_annotations import SessionAnnotation
 from src.models.session_facets import SessionFacet
+from src.models.session_classification import (
+    SessionClassification,
+    SessionClassificationHistory,
+    SessionSensitivityState,
+)
+from src.models.session_classification_chunk import SessionClassificationChunk
 from src.models.session_failure_issues import SessionFailureIssue, SessionFailureIssueConversation
+from src.models.session_analysis_snapshots import SessionAnalysisSnapshot
 from src.models.session_saved_views import SessionSavedView
 from src.models.session_taxonomy import SessionTaxonomyEvent, SessionTaxonomyNode
 from src.models.session_topic_findings import SessionTopicFinding
@@ -603,6 +612,7 @@ __all__ = [
     "GlossaryTerm",
     "GoogleGroupSyncState",
     "OrgSource",
+    "DirectorySyncRow",
     "OtlpInboxRow",
     "UserOrgAttributes",
     "BigQueryEnforcementEpoch",
@@ -726,10 +736,15 @@ __all__ = [
     "SemanticSource",
     "SessionAnnotation",
     "SessionFacet",
+    "SessionClassification",
+    "SessionClassificationChunk",
+    "SessionClassificationHistory",
+    "SessionSensitivityState",
     "SessionFailureIssue",
     "SessionFailureIssueConversation",
     "SessionFacetEmbedding",
     "SessionProcessorState",
+    "SessionAnalysisSnapshot",
     "SessionSavedView",
     "UiPreviewFeedback",
     "SessionTaxonomyEvent",
@@ -810,4 +825,11 @@ __all__ = [
     "GoogleChatBinding",
     "TeamsBindingCode",
     "TeamsThread",
+    "JobDescription",
+    "HelpRecord",
+    "DirectoryCorrection",
+    "AgentUnit",
+    "Capability",
+    "CapabilityEvidence",
+    "CapabilityEvidenceAsk",
 ]

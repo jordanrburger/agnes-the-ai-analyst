@@ -2617,6 +2617,12 @@ def _run_artifacts_expiry_reminders(payload: dict) -> dict:
     return run_expiry_reminders(payload)
 
 
+def _run_capability_evidence(payload: dict) -> dict:
+    from app.worker.kinds_capability_evidence import run_capability_evidence
+
+    return run_capability_evidence(payload)
+
+
 def _run_computers_idle_sweep(payload: dict) -> dict:
     from app.worker.kinds_computers_sweep import run_computers_idle_sweep
 
@@ -2853,6 +2859,12 @@ def _run_jobs_prune(payload: dict) -> dict:
     from app.worker.kinds_jobs_prune import run_jobs_prune
 
     return run_jobs_prune(payload)
+
+
+def _run_session_sensitivity(payload: dict) -> Any:
+    from app.worker.kinds_session_sensitivity import run_session_sensitivity
+
+    return run_session_sensitivity(payload)
 
 
 def _run_product_events_prune(payload: dict) -> dict:
@@ -3456,6 +3468,15 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="capability-evidence",
+            handler=_run_capability_evidence,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
             name="computers-idle-sweep",
             handler=_run_computers_idle_sweep,
             lane=LIGHT_LANE,
@@ -3793,6 +3814,17 @@ def register_all_kinds() -> None:
             handler=_run_jobs_prune,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    from app.worker.kinds_session_sensitivity import LEASE_SECONDS as SESSION_SENSITIVITY_LEASE_S
+
+    register_kind(
+        JobKind(
+            name="session-sensitivity-rate",
+            handler=_run_session_sensitivity,
+            lane=LIGHT_LANE,
+            lease_seconds=SESSION_SENSITIVITY_LEASE_S,
             retry_in_seconds=None,
         )
     )

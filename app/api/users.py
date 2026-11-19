@@ -574,6 +574,7 @@ async def update_user(
             _reconcile_requester_notices(user_id)
             _cancel_ownership_offers(user_id)
             revoke_account_credentials(user_id)
+            _clear_backups(user_id)
             _drop_reader_drafts(user_id)
         if "active" in updates:
             _sync_owned_agent_declines(user_id)
@@ -589,6 +590,20 @@ def _sync_owned_agent_declines(user_id: str) -> None:
             sync_owner_declines(str(agent["id"]))
     except Exception:
         logger.warning("users: could not sync agent decline notices for %s", user_id, exc_info=True)
+
+
+def _clear_backups(user_id: str) -> None:
+    from src.repositories import agent_questions_repo, use_pg
+
+    if not use_pg():
+        return
+    try:
+        agent_ids = agent_questions_repo().clear_backups_of_user(user_id)
+    except Exception:
+        logger.warning("users: could not clear %s as a backup", user_id, exc_info=True)
+        return
+    if agent_ids:
+        logger.info("users: %s is no longer the backup of %d agents", user_id, len(agent_ids))
 
 
 def _drop_reader_drafts(user_id: str) -> None:

@@ -19,6 +19,23 @@ export const cardTitle = (card: ConnectionCard): string => {
   }
 }
 
+export const cardState = (card: ConnectionCard): string => {
+  switch (card.kind) {
+    case 'connect':
+      return 'Not connected'
+    case 'attach':
+    case 'ready':
+    case 'not_in_agent':
+      return 'Connected'
+    case 'request_access':
+      return 'Needs an admin’s OK'
+    case 'requested':
+      return 'Access requested'
+    case 'not_registered':
+      return 'Not set up'
+  }
+}
+
 export const cardDetail = (card: ConnectionCard): string => {
   switch (card.kind) {
     case 'connect':

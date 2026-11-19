@@ -119,7 +119,9 @@ export const AssistantMessage = ({
   const next = useLookNext()
   const live = message.streaming === true
   const provenance = live ? null : <AnswerProvenance message={message} citations={citations} />
-  const segments = segmentsOf(message.parts)
+  const segments = segmentsOf(message.parts).filter(
+    (segment) => !(message.agentHandoff?.permission && segment.kind === 'text'),
+  )
   const steps = segments.flatMap((segment) => (segment.kind === 'steps' ? segment.parts : []))
   const recovered = segments.every(
     (segment, index) =>
@@ -185,7 +187,10 @@ export const AssistantMessage = ({
         collapseAfterPx={live ? (next ? Number.POSITIVE_INFINITY : undefined) : COLLAPSE_AFTER_PX}
         footer={provenance && next ? provenance : undefined}
         actions={
-          live || failed || message.id.startsWith('local-') ? undefined : (
+          live ||
+          failed ||
+          message.id.startsWith('local-') ||
+          message.agentHandoff?.permission ? undefined : (
             <AnswerFooter
               createdAt={message.createdAt}
               copyText={copyText}
@@ -367,7 +372,11 @@ export const AssistantMessage = ({
               <UserNoteLine key={note.id} note={note} client={decisionHandlers.client} />
             ))}
           {message.agentQuestion && (
-            <AgentQuestionCard question={message.agentQuestion} client={decisionHandlers.client} />
+            <AgentQuestionCard
+              question={message.agentQuestion}
+              client={decisionHandlers.client}
+              identity={identity}
+            />
           )}
           {message.agentHandoff?.permission && (
             <HandoffPermissionCard

@@ -224,8 +224,9 @@ there is usually another route.
 
 When {{ brand }} needs a decision from you, it can ask up to four questions in
 one card. Pick an option for each, or several where the question allows it,
-or type your own answer. If you skip the questions, {{ brand }} carries on
-with its best judgment. If nobody answers for a long time, it stops and waits
+or type your own answer. If you skip one question and answer the others,
+{{ brand }} is told which one you skipped. If you skip the questions, {{ brand }}
+carries on with its best judgment. If nobody answers for a long time, it stops and waits
 for your reply.
 
 ### When {{ brand }} asks for permission
@@ -837,4 +838,8 @@ web chat; {{ brand }} posts a link to continue there when that happens.
 
 ## Long messages
 
-One message can contain up to 100,000 characters by default. Longer messages are refused with a message-too-long notice and are not added to the conversation. Upload large documents as files instead. Your admin can change this limit in [Instance settings](/admin/server-config), under `chat.max_message_chars`; the next message uses the updated limit without a restart. The same limit applies when you send from Slack or use the agent API.
+One message can contain up to 100,000 characters by default. Past the limit the message box says how long the message is and does not send it; shorten it, or attach the long text as a file instead. A message the server still refuses is not added to the conversation: the chat shows why and puts the text back in the message box. Your admin can change this limit in [Instance settings](/admin/server-config), under `chat.max_message_chars`; the next message uses the updated limit without a restart. The same limit applies when you send from Slack or use the agent API.
+
+## When a conversation is too long
+
+Every AI model reads a conversation up to a fixed size, its context window. When a conversation, together with the files and instructions that come with it, no longer fits, the answer stops and the chat says so instead of offering Try again, which would fail the same way. Start a new chat to keep going. If you attached or pasted a lot of text, attach less or upload it as a file.

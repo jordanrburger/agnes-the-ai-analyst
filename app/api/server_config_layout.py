@@ -368,14 +368,6 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
         "essential": 11,
     },
-    "chat.bootstrap_marketplace": {
-        "label": "Use people's installed skills in chat",
-        "area": "chat",
-        "group": "Chat",
-        "tier": "advanced",
-        "help": "Skills people added from the Store show up in chat's / menu.",
-        "control": "toggle",
-    },
     "chat.llm.provider": {
         "label": "Where chat's model calls go",
         "area": "chat",
@@ -2071,6 +2063,23 @@ FIELDS: dict[str, _Field] = {
         "Theme, Topic and text search on Conversations. Off by default; while off, "
         "the taxonomy CLI commands and the agent tool refuse as well.",
     },
+    "session_analysis.launch_date": {
+        "label": "Launch date",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "The day this instance went live, as YYYY-MM-DD. The success history's "
+        "Since launch range and new snapshots start here. Leave empty to start at the "
+        "first analysed conversation.",
+    },
+    "session_analysis.snapshots.enabled": {
+        "label": "Save session analysis snapshots",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Lets admins save a dated snapshot of adoption and success by Theme, "
+        "compare two of them and export one as Markdown or CSV. Off by default.",
+    },
     "session_analysis.correct_refusal.model": {
         "label": "Model for finding correct refusals",
         "area": "knowledge",
@@ -2119,6 +2128,204 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "Most conversations a report's admin panel lists, newest first. 1 to 200.",
+        "hidden": "tuning",
+    },
+    "session_analysis.sensitivity.enabled": {
+        "label": "Rate sessions for sensitive content",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Rates each session for confidential, work-unrelated and personal data, and restricts or erases the ones that look risky. Off by default.",
+    },
+    "session_analysis.sensitivity.provider": {
+        "label": "Who rates sessions",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Built-in rates on this instance's own model; HTTP calls an outside rating service.",
+    },
+    "session_analysis.sensitivity.http.url": {
+        "label": "Rating service address",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Address the rating request is posted to (https, or http for a host on your network). Its host "
+        "must be on the LLM egress allowlist.",
+    },
+    "session_analysis.sensitivity.http.timeout_s": {
+        "label": "Rating service timeout (seconds)",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Seconds one request may take. 1 to 600.",
+        "hidden": "tuning",
+    },
+    "session_analysis.sensitivity.http.retries": {
+        "label": "Rating service retries",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Retries on 429, 5xx and network errors, with backoff. 0 to 10.",
+        "hidden": "tuning",
+    },
+    "session_analysis.sensitivity.actions.mnpi": {
+        "label": "What happens to confidential company information",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Restrict hides the session from other people; erase also removes its content after the session ends and the hold passes; record only stores the rating; off ignores the category.",
+        "hidden": "tuning",
+    },
+    "session_analysis.sensitivity.actions.personal": {
+        "label": "What happens to content unrelated to work",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Restrict hides the session from other people; erase also removes its content after the session ends and the hold passes; record only stores the rating; off ignores the category.",
+        "hidden": "tuning",
+    },
+    "session_analysis.sensitivity.actions.pii_high": {
+        "label": "What happens to high-risk personal data",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Restrict hides the session from other people; erase also removes its content after the session ends and the hold passes; record only stores the rating; off ignores the category.",
+        "hidden": "tuning",
+    },
+    "session_analysis.sensitivity.erase_hold_days": {
+        "label": "Days before an erased session's content is removed",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Days after the session ends. 1 to 3650.",
+        "hidden": "tuning",
+    },
+    "session_analysis.sensitivity.owner_reads_restricted": {
+        "label": "People in a restricted session still read it",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "On by default.",
+        "hidden": "tuning",
+    },
+    "session_analysis.sensitivity.triggers.seal_chars": {
+        "label": "Unrated characters that make a session due",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Also the size of each rated piece. 1000 to 200000.",
+        "hidden": "tuning",
+    },
+    "session_analysis.sensitivity.triggers.tail_after_minutes": {
+        "label": "Minutes before a short unrated tail is rated",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "1 to 10080.",
+        "hidden": "tuning",
+    },
+    "session_analysis.sensitivity.triggers.quiet_minutes": {
+        "label": "Minutes of quiet after which a session counts as ended",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "1 to 10080.",
+        "hidden": "tuning",
+    },
+    "session_analysis.sensitivity.triggers.min_tail_chars": {
+        "label": "Smallest unrated tail rated on the time trigger",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "0 to 200000.",
+        "hidden": "tuning",
+    },
+    "session_analysis.sensitivity.error_after_attempts": {
+        "label": "Failed ratings before a session gets an error mark",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "After that only a super admin reads it. 1 to 1000.",
+        "hidden": "tuning",
+    },
+    "session_analysis.sensitivity.builtin.questions_version": {
+        "label": "Version of the built-in questions",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Raise it after changing a question: raising the version re-asks pieces of sessions that are rated from now on; to re-rate stored sessions, run a backfill for their date range. 1 to 1000000.",
+        "hidden": "tuning",
+    },
+    "session_analysis.sensitivity.builtin.categories.mnpi.question": {
+        "label": "Built-in question for confidential company information",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "What the model is asked about each piece. Leave blank for the shipped wording.",
+        "hidden": "tuning",
+    },
+    "session_analysis.sensitivity.builtin.categories.mnpi.threshold": {
+        "label": "Score at which confidential company information applies",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "A score from 0 to 100.",
+        "hidden": "tuning",
+    },
+    "session_analysis.sensitivity.builtin.categories.mnpi.aggregate": {
+        "label": "How pieces add up for confidential company information",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Highest piece, or the percent of text in pieces scoring 50 or more.",
+        "hidden": "tuning",
+    },
+    "session_analysis.sensitivity.builtin.categories.personal.question": {
+        "label": "Built-in question for content unrelated to work",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "What the model is asked about each piece. Leave blank for the shipped wording.",
+        "hidden": "tuning",
+    },
+    "session_analysis.sensitivity.builtin.categories.personal.threshold": {
+        "label": "Score at which content unrelated to work applies",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "A score from 0 to 100.",
+        "hidden": "tuning",
+    },
+    "session_analysis.sensitivity.builtin.categories.personal.aggregate": {
+        "label": "How pieces add up for content unrelated to work",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Highest piece, or the percent of text in pieces scoring 50 or more.",
+        "hidden": "tuning",
+    },
+    "session_analysis.sensitivity.builtin.categories.pii_high.question": {
+        "label": "Built-in question for high-risk personal data",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "What the model is asked about each piece. Leave blank for the shipped wording.",
+        "hidden": "tuning",
+    },
+    "session_analysis.sensitivity.builtin.categories.pii_high.threshold": {
+        "label": "Score at which high-risk personal data applies",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "A score from 0 to 100.",
+        "hidden": "tuning",
+    },
+    "session_analysis.sensitivity.builtin.categories.pii_high.aggregate": {
+        "label": "How pieces add up for high-risk personal data",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Highest piece, or the percent of text in pieces scoring 50 or more.",
         "hidden": "tuning",
     },
     "session_analysis.findings.window_days": {
@@ -2793,6 +3000,15 @@ FIELDS: dict[str, _Field] = {
         "unit": "seconds",
         "help": "A running crawl is shown as stalled when its last checkpoint is older than this many seconds.",
     },
+    "extraction.retry_replay_budget_s": {
+        "label": "Failed-file replay time limit",
+        "area": "server",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "The longest one SharePoint sync run spends retrying files that failed before it reads new changes, "
+        "60 to 86400 seconds. Retries resume with the files tried longest ago on the next run.",
+    },
     "extraction.crawl_overdue_alert_hours": {
         "label": "Alert when a crawl is overdue by",
         "area": "server",
@@ -3252,6 +3468,15 @@ FIELDS: dict[str, _Field] = {
         "group": "Optional pages",
         "tier": "advanced",
         "help": "Metric approvals, the Metrics catalog and verified numbers in Artifacts. Off by default.",
+        "control": "toggle",
+    },
+    "features.certified_query_mcp_inputs": {
+        "label": "MCP inputs in certified queries",
+        "area": "knowledge",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "A certified query may declare read-only MCP tool calls as named inputs its SQL reads. "
+        "They are checked and stored but not run yet. Needs metric governance. Off by default.",
         "control": "toggle",
     },
     "features.agnes_features": {
@@ -4318,6 +4543,52 @@ FIELDS: dict[str, _Field] = {
         "person's card or one unit from the CLI and MCP. Off, the leaderboard takes its teams from groups.",
         "control": "toggle",
     },
+    "features.people": {
+        "label": "People section",
+        "area": "privacy",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "One switch for the whole org structure: lets everyone find a colleague, open their card, browse "
+        "the units and write their own Job Description, lets admins apply correction reports, lets agents record "
+        "whom they helped, and opens the Directory too.",
+        "control": "toggle",
+    },
+    "capabilities.help_counts": {
+        "label": "Show helped counts on cards",
+        "area": "privacy",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Off hides how many people someone helped on every card. The Help Records stay.",
+        "control": "toggle",
+    },
+    "capabilities.propose_after": {
+        "label": "Evidence before a Capability is proposed",
+        "area": "privacy",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "How many confirmed pieces of work in one Conversation Topic before Agnes proposes a Capability "
+        "to the person or agent who did them.",
+        "unit": "pieces of evidence",
+        "control": "number",
+    },
+    "capabilities.stale_after_days": {
+        "label": "Days before a Capability goes stale",
+        "area": "privacy",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Days without new confirmed evidence before a Capability shows as stale. Twice that and it retires.",
+        "unit": "days",
+        "control": "number",
+    },
+    "people.hidden_groups": {
+        "label": "Groups left out of the People section",
+        "area": "privacy",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Members of these groups, external guests for example, are not listed or found by others. "
+        "Their own card tells them.",
+        "control": "chips",
+    },
     "features.open_counts": {
         "label": "Count opens of artifacts and apps",
         "area": "privacy",
@@ -4776,7 +5047,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Corporate memory",
         "tier": "advanced",
         "help": "Knowledge naming an agreed metric or glossary term waits for a person, is not proposed to everyone, "
-        "and is offered to the metric's owner as a suggested change. Off by default.",
+        "and is offered to the metric's owner as a suggested change. On by default.",
         "control": "toggle",
     },
     "features.memory_keep_quoted_evidence": {
@@ -4795,7 +5066,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Corporate memory",
         "tier": "advanced",
         "help": "New knowledge from a member of a listed group reaches only that group. Only a person can widen it. "
-        "Off by default.",
+        "On by default.",
         "control": "toggle",
     },
     "features.memory_team_hint_scope": {
@@ -4826,33 +5097,6 @@ FIELDS: dict[str, _Field] = {
         "help": "For example one group per company in a group of companies. Someone in several of them waits "
         "for a person to choose; someone in none stays organization-wide, and admins are told.",
         "control": "checks",
-    },
-    "features.memory_curator_tools": {
-        "label": "Curator review tools",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "Curators get an Inbox item per domain they curate, Improvement in the main navigation, their "
-        "domains' open questions read-only, and can co-sign proposals that name two domains. On by default.",
-        "control": "toggle",
-    },
-    "features.improvement_five_tabs": {
-        "label": "Show Improvement in five tabs",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "Conflicts becomes a view of Review, and Loop health and Impact become one Health & impact "
-        "page. On by default. Off: the seven tabs.",
-        "control": "toggle",
-    },
-    "features.improvement_review_counts": {
-        "label": "Review filters and counts cover every proposal",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "The Review page filters and counts every proposal on the server, not only the loaded page, and "
-        "the Review tab, Overview, Inbox and Improvement badge show the same waiting number.",
-        "control": "toggle",
     },
     "features.memory_check_recovery": {
         "label": "Recover memory checks that wait for ever",
@@ -4979,6 +5223,16 @@ FIELDS: dict[str, _Field] = {
         "help": "Lets admins set up Google Workspace group sync in the Group sync card or with the CLI, "
         "store a service-account key for instances off GCP, and clears the groups of a person deleted from "
         "Workspace. Off by default: group sync keeps running from the environment variables.",
+        "control": "toggle",
+    },
+    "features.okta_groups_upfront": {
+        "label": "Create Okta groups before their members sign in",
+        "area": "access",
+        "group": "Group sync",
+        "tier": "advanced",
+        "help": "With Okta reading memberships per group, every group the prefix finds is created right away, "
+        "with no members yet, so it can be given access before anyone from it signs in. Members join on their "
+        "next group sync. Off by default: a group appears when its first member is synced.",
         "control": "toggle",
     },
     "features.inline_agent_output": {
@@ -8156,6 +8410,15 @@ FIELDS: dict[str, _Field] = {
         "finished answer with Answer and Not me. Once per conversation, three times a week at most.",
         "control": "toggle",
     },
+    "corporate_memory_v2.question_decide": {
+        "label": "Decide open questions in place",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Show who asked an open question, draft an answer with Agnes, approve it as a memory item, a decision "
+        "or a metric note in one step, tell the people who asked, and export the Improvement Summary for a period.",
+        "control": "toggle",
+    },
     "corporate_memory_v2.impact_honest_numbers": {
         "label": "Honest numbers on Health & impact",
         "area": "knowledge",
@@ -8194,15 +8457,6 @@ FIELDS: dict[str, _Field] = {
         "help": "Turn on GET /api/memory/use-report and agnes admin memory use-report: per approved item, the "
         "conversations it was loaded into, searched for and cited in, the context it cost, and conversations where "
         "it may have applied but was neither loaded nor cited.",
-        "control": "toggle",
-    },
-    "features.memory_decision_effects": {
-        "label": "Show what memory decisions do",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "The approve dialog shows who an item will reach and what it retires, edited text is approved "
-        "as Approve without checks, and retired items say who retired them and why. On by default.",
         "control": "toggle",
     },
     "corporate_memory_v2.check_daily_budget_usd": {
@@ -8336,6 +8590,8 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
         ("data_source.snowflake.private_key_env", "data_source.snowflake.private_key_passphrase_env"),
         {"key": "data_source.snowflake.auth_type", "values": ["key_pair"]},
     ),
+    (("capabilities.",), {"key": "features.people", "values": [True]}),
+    (("people.hidden_groups",), {"key": "features.people", "values": [True]}),
 ]
 
 

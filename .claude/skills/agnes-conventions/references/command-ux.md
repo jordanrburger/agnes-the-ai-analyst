@@ -54,6 +54,11 @@ work — that is worse than not having the flag.
 | `agnes chat sessions model <chat_id>` | the models an admin allows people to choose and a conversation's choice are server app-state, never pulled locally; the list ends with `source: server`. |
 | `agnes marketplace skill read` | a skill is read from the marketplace clones on the server under the caller's access, never from a local copy; the instructions go to stdout and `source: server` with the plugin goes to stderr. |
 | `agnes app alerts [show] <slug>` and `agnes app alerts log <slug>` | an app's alert settings, destinations and delivery log are server app-state, never pulled locally; text output ends with `source: server`. |
+| `agnes directory person\|unit\|units\|search\|capabilities` | the directory is imported by an admin and its people, units, Responsibilities and Capabilities are server app-state, never pulled locally; text output ends with `source: server`. |
+| `agnes directory reporting-lines` | the reporting lines are built on the server from the imported directory, the accounts and the agents the caller may see, never pulled locally; text output ends with `source: server`. |
+| `agnes help-records list` | Help Records are server app-state, never pulled locally; text output ends with `source: server`. |
+| `agnes capabilities list\|evidence` and `agnes directory job-description show` | Capabilities, the work awaiting confirmation and a Job Description are server app-state, never pulled locally; text output ends with `source: server`. |
+| `agnes admin directory corrections\|orphans` and `agnes admin directory sync status` | correction reports, orphaned agents and directory sync state are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes app labels` | the caller's private labels on apps are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes artifact list` | artifacts, their readership and the caller's tags are server app-state, never pulled locally; output ends with `source: server`. |
 | `agnes artifact knowledge` | the bundle is assembled on the server from an artifact's versions, decisions, comments and links, all server app-state never pulled locally; text output ends with `source: server`. |
@@ -74,6 +79,7 @@ work — that is worse than not having the flag.
 | `agnes admin wallet catalog status\|refresh` | the catalog copy and its sync state are server app-state and the refresh is a server job; `status` ends with `source: server`. |
 | `agnes admin memory questions show` | open knowledge questions, their history and their paraphrase groups are corporate memory app-state on the server, never pulled locally; text output ends with `source: server`. |
 | `agnes admin memory gaps list` | source gaps, their status, domain and linked questions are corporate memory app-state on the server, never pulled locally; text output ends with `source: server`. |
+| `agnes admin memory improvements` | the Improvement Summary is built from company decisions, memory proposals and open questions, all corporate memory app-state on the server, never pulled locally; text output ends with `source: server`. |
 | `agnes admin memory use-report` | memory usage rows, session analysis facets and the chat answers it reads are app-state on the server, never pulled locally; text output ends with `source: server`. |
 | `agnes admin memory use-judge\|use-judge-result` | the judge is a server job over memory usage, session analysis facets and chat answers, and its result is that job's app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes app jobs list\|runs\|show` | an app's jobs and their runs are server app-state, never pulled locally; text output ends with `source: server`. |
@@ -90,6 +96,7 @@ work — that is worse than not having the flag.
 | `agnes knowledge-repo shared [search\|read]` | notes other people share with you live only in their owners' repositories in Agnes, never on your computer; every hit is labelled with its owner's repository and who else it is shared with; text output ends with `source: server`. |
 | `agnes admin wallet overview\|purchases\|purchase\|reconciliation\|ledger\|exposure\|mandates\|mandate show\|funding-users\|people\|agents\|allowance list\|merchants\|trend\|top\|notice show\|notice-settings` | Agent Wallet records, ledger and controls are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes admin session-analysis status` | the schedule, the analysed rows and the waiting sessions are server app-state, never pulled locally; text output ends with `source: server`. |
+| `agnes admin session-analysis history` and `snapshots list\|show\|compare\|export` | the analysed conversations and the saved snapshots are server app-state, never pulled locally; text output ends with `source: server` (export writes the file and nothing else). |
 | `agnes admin graph merges` | past Knowledge Graph merges are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes admin graph organisations review` | the Entity List review is computed on the server from the graph and the list table, never pulled locally; text output ends with `source: server`. |
 | `agnes admin telemetry shadow-runs` | shadow runs and their judge verdicts are recorded by the server's own background runs as server app-state, never pulled locally; text output ends with `source: server`. |

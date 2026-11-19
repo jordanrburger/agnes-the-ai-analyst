@@ -473,6 +473,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "semantic_model_get",
         "semantic_model_search",
         "server_info",
+        "session_ratings",
         "skill_read",
         "skills",
         "source_credentials_status",
@@ -529,6 +530,13 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "workflow_validate",
         "my_schedules_list",
         "my_settings_get",
+        "capabilities_list",
+        "directory_job_description",
+        "directory_search",
+        "directory_units",
+        "directory_reporting_lines",
+        "find_capability",
+        "help_records_list",
     }
 )
 
@@ -2310,6 +2318,25 @@ def question_timeout_message(seconds: float) -> str:
     )
 
 
+QUESTION_SKIPPED_ANSWER = "(skipped: the user chose not to answer this question)"
+
+
+def answers_with_skipped(questions, answers: dict[str, str]) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for item in questions if isinstance(questions, list) else []:
+        text = item.get("question") if isinstance(item, dict) else None
+        if not isinstance(text, str) or not text.strip():
+            continue
+        out[text] = answers.get(text[:_MAX_QUESTION_KEY_CHARS], QUESTION_SKIPPED_ANSWER)
+    asked = {key[:_MAX_QUESTION_KEY_CHARS] for key in out}
+    for key, value in answers.items():
+        if len(out) >= _MAX_QUESTION_ANSWERS:
+            break
+        if key not in asked:
+            out[key] = value
+    return out
+
+
 def clean_question_answers(raw) -> dict[str, str]:
     """Coerce an inbound answers payload to a bounded str→str dict.
 
@@ -2480,7 +2507,7 @@ class QuestionGate:
                     "answers": outcome,
                 }
             )
-            return ("answered", outcome)
+            return ("answered", answers_with_skipped(questions, outcome))
         decision = "timeout" if outcome == "__timeout__" else (UNATTENDED if outcome == UNATTENDED else "dismissed")
         if self.stop_signal is not None:
             # A dismissal is a click, so it clears the count like an answer;
@@ -4313,6 +4340,9 @@ def _max_turns_from_env() -> int | None:
 
 _TERMINAL_TASK_STATUSES = frozenset({"completed", "failed", "stopped", "killed"})
 _PROMPT_TOO_LONG_MARKER = "prompt is too long"
+CONTEXT_EXHAUSTED_MESSAGE = (
+    "This conversation no longer fits in the model's context window. Start a new chat, or attach less."
+)
 
 
 def _str_or_none(value) -> str | None:
@@ -4323,12 +4353,23 @@ def _int_or_none(value) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
-def _context_exhausted(stop_reason: str | None, errors) -> bool:
+def _context_exhausted(stop_reason: str | None, errors, result=None, is_error=None) -> bool:
     if stop_reason == "model_context_window_exceeded":
+        return True
+    if is_error is True and isinstance(result, str) and _PROMPT_TOO_LONG_MARKER in result.lower():
         return True
     if isinstance(errors, list | tuple):
         return any(isinstance(e, str) and _PROMPT_TOO_LONG_MARKER in e.lower() for e in errors)
     return False
+
+
+def _result_context_exhausted(msg) -> bool:
+    return _context_exhausted(
+        _str_or_none(getattr(msg, "stop_reason", None)),
+        getattr(msg, "errors", None),
+        getattr(msg, "result", None),
+        getattr(msg, "is_error", None),
+    )
 
 
 class RunFacts:
@@ -4408,7 +4449,7 @@ class RunFacts:
             "num_turns": _int_or_none(getattr(msg, "num_turns", None)),
             "is_error": getattr(msg, "is_error", None) if isinstance(getattr(msg, "is_error", None), bool) else None,
             "api_error_status": _int_or_none(getattr(msg, "api_error_status", None)),
-            "context_exhausted": _context_exhausted(stop_reason, getattr(msg, "errors", None)),
+            "context_exhausted": _result_context_exhausted(msg),
         }
 
     def emit_end(self, *, crashed: bool = False, stream_broken: bool = False) -> None:
@@ -5432,6 +5473,10 @@ async def _consume_turn(
         if isinstance(msg, AssistantMessage):
             for block in msg.content:
                 if isinstance(block, TextBlock):
+                    if getattr(msg, "error", None) is not None and block.text.strip().lower().startswith(
+                        _PROMPT_TOO_LONG_MARKER
+                    ):
+                        continue
                     if not streamed_pieces:
                         _emit({"type": "token", "text": block.text})
                     collected_text.append(block.text)
@@ -5528,6 +5573,8 @@ async def _consume_turn(
             # boundaries into mid-word runs ("…znovu:Z MCP pull…" in the
             # persisted history). Deltas keep "" — they are sub-block
             # fragments of one segment.
+            if _result_context_exhausted(msg):
+                _emit({"type": "error", "kind": "context_exhausted", "message": CONTEXT_EXHAUSTED_MESSAGE})
             _settle_answer()
             answered = True
     if budget_hit and not stream_abandoned:

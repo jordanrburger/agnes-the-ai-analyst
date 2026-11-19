@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import os
 
 import pytest
@@ -218,12 +219,17 @@ def _routes() -> set[str]:
     return {f"{method.upper()} {path}" for path, ops in spec["paths"].items() for method in ops}
 
 
-def _cli_resolves(command: str) -> bool:
+@functools.cache
+def _cli_tree():
     from typer.main import get_command
 
     from cli.main import app
 
-    node = get_command(app)
+    return get_command(app)
+
+
+def _cli_resolves(command: str) -> bool:
+    node = _cli_tree()
     for token in command.split(" "):
         children = getattr(node, "commands", None)
         if not children or token not in children:

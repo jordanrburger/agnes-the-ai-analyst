@@ -102,13 +102,12 @@ structure (a type, a guard in CI) before it becomes another rule —
     name — review · [`agnes-domain-language`](.claude/skills/agnes-domain-language/SKILL.md).
 18. **AI attribution** is the `Co-Authored-By` trailer and the Claude Code PR
     footer, nothing else — review · [`CONTRIBUTING.md`](CONTRIBUTING.md#commits-and-attribution).
-19. **New features ship behind a rollout switch.** A change a user, admin or agent can newly
-    see or use, or that changes an existing capability, is gated by a `Switch` with
-    `purpose="rollout"`, `default=False`, an `issue` and an `introduced` date, decided before
-    the first line is written, so it reaches every instance only once it has proven itself —
-    `tests/test_switches.py` (registry fields), backlog lint F5, review (whether the feature
-    is gated) · [`CONTRIBUTING.md`](CONTRIBUTING.md#new-features-ship-behind-a-rollout-switch),
-    [`docs/feature-flags.md`](docs/feature-flags.md#lifecycle-of-a-feature-switch).
+19. **A verified feature ships enabled unless it needs a switch:** a rollout switch for staged
+    enablement, which starts off with its issue and introduction date, or a default-on kill
+    switch for rapid shutdown. One switch covers the capability's surfaces —
+    `tests/test_switches.py` (registry fields), review (operational reason and coverage) ·
+    [rollout decisions](CONTRIBUTING.md#when-a-feature-needs-a-rollout-switch),
+    [switch lifecycle](docs/feature-flags.md#lifecycle-of-a-feature-switch).
 20. **Images come only from private registries** — review ·
     [`container-images.md`](docs/container-images.md).
 
@@ -194,6 +193,13 @@ Parallel sessions: [`CONTRIBUTING.md`](CONTRIBUTING.md#parallel-worktrees).
 Running the app locally: [`docs/local-development.md`](docs/local-development.md).
 
 ## Landing a PR
+
+Deliver one task in one PR per repository. Combine parallel work before verifying
+the requested scenario through its real entry point. Use a local run when it
+faithfully exercises the behavior and an authorized test deployment for evidence
+that depends on that environment. Fix failures in the same PR. Split delivery
+only when the next step requires deploying and verifying the prior one, and name
+that dependency. See the [development workflow](CONTRIBUTING.md#dev-workflow).
 
 Ready, not draft, once the change, its changelog fragment and your lane are
 done and the person you work for wants it shipped (unsure: draft, and ask);

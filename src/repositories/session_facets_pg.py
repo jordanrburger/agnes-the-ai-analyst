@@ -27,7 +27,12 @@ from src.models.rbac import User
 from src.models.session_facets import SessionFacet
 from src.models.session_taxonomy import SessionTaxonomyNode
 from src.models.session_topics import SessionTopic, SessionTopicAssignment
-from src.repositories.session_taxonomy_pg import CURRENT_SIGNAL_SQL, not_private_sql, started_by_sql
+from src.repositories.session_taxonomy_pg import (
+    CURRENT_SIGNAL_SQL,
+    not_private_only_sql,
+    not_private_sql,
+    started_by_sql,
+)
 from src.session_analysis.record import MULTI_TURN_MIN_TURNS
 
 _DELETE_CHUNK = 1000
@@ -701,6 +706,67 @@ class SessionFacetsPgRepository:
                 ],
             }
 
+    def _history_terms(self, since: datetime | None, until: datetime) -> list[Any]:
+        table = SessionFacet.__table__
+        terms = [
+            table.c.conversation_start.isnot(None),
+            table.c.conversation_start < until,
+            table.c.is_probe.is_(False),
+            table.c.correct_refusal.isnot(True),
+            _not_private(),
+        ]
+        if since is not None:
+            terms.append(table.c.conversation_start >= since)
+        return terms
+
+    def first_conversation_start(self) -> datetime | None:
+        table = SessionFacet.__table__
+        stmt = sa.select(sa.func.min(table.c.conversation_start)).where(
+            table.c.conversation_start.isnot(None),
+            table.c.is_probe.is_(False),
+            table.c.correct_refusal.isnot(True),
+            _not_private(),
+        )
+        with self._engine.connect() as conn:
+            return conn.execute(stmt).scalar()
+
+    def adoption(self, *, since: datetime | None, until: datetime) -> dict[str, int]:
+        table = SessionFacet.__table__
+        stmt = sa.select(
+            sa.func.count().label("conversations"),
+            sa.func.count(sa.distinct(table.c.user_id)).label("people"),
+            sa.func.count().filter(table.c.task_succeeded.is_(True)).label("succeeded"),
+        ).where(*self._history_terms(since, until))
+        with self._engine.connect() as conn:
+            row = conn.execute(stmt).one()
+        return {"conversations": int(row.conversations), "people": int(row.people), "succeeded": int(row.succeeded)}
+
+    def weekly_history(self, *, since: datetime, until: datetime) -> dict[int, dict[str, int]]:
+        table = SessionFacet.__table__
+        bucket = sa.cast(
+            sa.func.floor(sa.extract("epoch", table.c.conversation_start - sa.literal(since)) / 604800),
+            sa.Integer,
+        ).label("bucket")
+        stmt = (
+            sa.select(
+                bucket,
+                sa.func.count().label("conversations"),
+                sa.func.count(sa.distinct(table.c.user_id)).label("people"),
+                sa.func.count().filter(table.c.task_succeeded.is_(True)).label("succeeded"),
+            )
+            .where(*self._history_terms(since, until))
+            .group_by(bucket)
+        )
+        with self._engine.connect() as conn:
+            return {
+                int(r.bucket): {
+                    "conversations": int(r.conversations),
+                    "people": int(r.people),
+                    "succeeded": int(r.succeeded),
+                }
+                for r in conn.execute(stmt)
+            }
+
     def daily_trend(
         self,
         since: datetime,
@@ -975,6 +1041,7 @@ class SessionFacetsPgRepository:
         signal: str | None = None,
         memory_reached: bool = False,
         correct_refusal: bool | None = None,
+        include_held: bool = False,
     ) -> list[Any]:
         """The WHERE terms shared by `list_facets` and `count_facets`.
 
@@ -982,7 +1049,9 @@ class SessionFacetsPgRepository:
         rows is worse than one with no count at all.
         """
         table = SessionFacet.__table__
-        terms: list[Any] = [_not_private()]
+        terms: list[Any] = [
+            sa.text(not_private_only_sql(SessionFacet.__tablename__)) if include_held else _not_private()
+        ]
         if thread_id:
             terms.append(table.c.thread_id == thread_id)
         terms.extend(_audience_terms(started_by, user_id, agent_id))
@@ -1061,6 +1130,7 @@ class SessionFacetsPgRepository:
         signal: str | None = None,
         memory_reached: bool = False,
         correct_refusal: bool | None = None,
+        include_held: bool = False,
     ) -> list[dict[str, Any]]:
         """One page of rows, newest conversation first.
 
@@ -1097,6 +1167,7 @@ class SessionFacetsPgRepository:
             signal=signal,
             memory_reached=memory_reached,
             correct_refusal=correct_refusal,
+            include_held=include_held,
         ):
             stmt = stmt.where(term)
         stmt = (
