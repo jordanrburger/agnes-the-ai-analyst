@@ -10,6 +10,7 @@ import {
   ArtifactFrame,
   AskAgnesButton,
   copyText,
+  copyTitledLink,
   ConfirmAction,
   StateView,
   useNarrow,
@@ -632,8 +633,9 @@ export function useArtifactViewer(
     },
   })
 
-  const copy = (text: string, what: string) => {
-    void copyText(text, { copied: `${what} copied` })
+  const copy = (text: string, what: string, title?: string | null) => {
+    if (title === undefined) void copyText(text, { copied: `${what} copied` })
+    else void copyTitledLink(text, title, { copied: `${what} copied` })
   }
 
   const showingRow = versionRows?.find((v) => v.number === showing)

@@ -70,7 +70,7 @@ export interface RowContext {
   onCheck: (row: ArtifactRowData, checked: boolean) => void
   detailsHref: (row: ArtifactRowData, hash?: string) => string
   onWatch: (row: ArtifactRowData) => void
-  onCopyLink: (row: ArtifactRowData) => void
+  onCopyLink: (row: ArtifactRowData, addressOnly?: boolean) => void
   onSetStatus: (row: ArtifactRowData, status: 'final' | 'draft') => void
   onTrash: (row: ArtifactRowData) => void
   onRestore: (row: ArtifactRowData) => void
@@ -812,9 +812,18 @@ export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext })
           </AppLink>
         </DropdownMenu.Item>
         {(app || row.url) && !trashed && (
-          <DropdownMenu.Item onSelect={() => ctx.onCopyLink(app ? { ...row, url: app.url } : row)}>
-            Copy link
-          </DropdownMenu.Item>
+          <>
+            <DropdownMenu.Item
+              onSelect={() => ctx.onCopyLink(app ? { ...row, url: app.url } : row)}
+            >
+              Copy link
+            </DropdownMenu.Item>
+            <DropdownMenu.Item
+              onSelect={() => ctx.onCopyLink(app ? { ...row, url: app.url } : row, true)}
+            >
+              Copy address only
+            </DropdownMenu.Item>
+          </>
         )}
         {!trashed && (!app || row.my_tags != null) && (
           <DropdownMenu.Item asChild>
