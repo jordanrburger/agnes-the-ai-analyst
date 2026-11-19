@@ -450,7 +450,7 @@ class CloneConnectionBody(BaseModel):
     credential references, site/host discovery bookkeeping) is copied from
     the source (see :func:`clone_connection`)."""
 
-    name: str = Field(..., min_length=1)
+    name: str
 
 
 class ConsolidateTargetSpec(BaseModel):
