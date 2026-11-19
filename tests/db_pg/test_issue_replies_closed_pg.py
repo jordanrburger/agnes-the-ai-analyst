@@ -208,7 +208,7 @@ class TestTheRepositoryIsTheGuard:
 
         app, c, row = env
         comment = add_comment(c, row["id"], app["analyst_token"], "a file follows")
-        _close(c, row["id"])
+        _close(c, row["id"], issue_key=None)
         with pytest.raises(IssueRepliesClosed):
             repo().create_upload(
                 upload_id="a" * 32,

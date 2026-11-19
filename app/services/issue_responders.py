@@ -337,7 +337,7 @@ def staff_view(row: Mapping[str, Any], user: Any, *, is_admin: bool) -> dict[str
         rubric, row, triage.get("responder_id"), current_kind=triage.get("responder_kind"), retry_tracker=refused
     )
     relinks = any(r.kind == "support_tracker" for r in reassign_to) and (
-        repo.latest_release(str(row["id"])) is not None or refused
+        refused or repo.latest_release(str(row["id"])) is not None
     )
     return {
         "marks_duplicate": _marks_duplicate(repo, row, triage, relink),

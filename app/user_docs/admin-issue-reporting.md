@@ -69,8 +69,8 @@ and when.
 A reply from the support team lands in the report's conversation, on
 [My reports](/me/issues) for the reporter and on
 [Issue reports](/admin/issues) for admins. An instance the support team's
-tracker cannot reach pulls their replies every few minutes; the **Support
-mirror** card shows the last pull and its error. Coordinators also see the
+tracker cannot reach pulls their replies every few minutes once your operator
+sets it to pull; the **Support mirror** card shows the last pull and its error. Coordinators also see the
 reports the support team holds, under
 [**Assigned to my teams**](/me/issues?scope=assigned), and can reply to them.
 

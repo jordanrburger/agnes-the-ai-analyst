@@ -52,7 +52,7 @@ from app.auth.dependencies import get_current_user
 from app.auth.super_admin import can_read_transcripts, holds_right
 from app.file_response import DisconnectAwareFileResponse
 from app.resource_types import ResourceType
-from app.services.admin_queue_notify import refreshes_admin_queue, request_linked_report_refresh
+from app.services.admin_queue_notify import refreshes_admin_queue, request_refresh
 from app.services.issue_file_links import (
     LINK_PATH_PREFIX,
     SCREENSHOT_LINK_PATH_PREFIX,
@@ -747,7 +747,7 @@ def _create_upload(repo: Any, **fields: Any) -> dict | None:
     from src.repositories.issue_reports_pg import IssueMarkedDuplicate, IssueRepliesClosed
 
     try:
-        return repo.create_upload(replies_on_closed=True, **fields)
+        return repo.create_upload(**fields)
     except IssueRepliesClosed as closed:
         (upload_dir(fields["issue_id"]) / fields["upload_id"]).unlink(missing_ok=True)
         if isinstance(closed, IssueMarkedDuplicate):
@@ -3008,8 +3008,6 @@ async def mark_assigned_awaiting_reporter(
 
 
 _TRACKER_REFUSALS: dict[str, str] = {
-    REFUSED_DECLINED: "Support declined #{n}, so it is not sent to them again.",
-    REFUSED_WITHDRAWN: "#{n} was withdrawn from support, so it is not sent to them again.",
     REFUSED_RESTRICTED: "#{n} was filed from a page that needs a right, so it does not leave this instance.",
     REFUSED_TRACKER_UNAVAILABLE: (
         "This instance does not send #{n} to the support tracker: the tracker is not configured, or the report "
@@ -3032,8 +3030,8 @@ _REASSIGN_REFUSALS: dict[str, tuple[str, str | None]] = {
         ),
         "Ask support to decline it on the ticket: a declined report comes back to the coordinators.",
     ),
-    REFUSED_WITHDRAWN: (_TRACKER_REFUSALS[REFUSED_WITHDRAWN], None),
-    REFUSED_DECLINED: (_TRACKER_REFUSALS[REFUSED_DECLINED], None),
+    REFUSED_WITHDRAWN: ("#{n} was withdrawn from support but is still with the support tracker.", None),
+    REFUSED_DECLINED: ("Support declined #{n} but it is still with the support tracker.", None),
     REFUSED_WITHDRAW_PENDING: (_TRACKER_REFUSALS[REFUSED_WITHDRAW_PENDING], None),
     REFUSED_RELINK_PENDING: (
         "#{n} is being sent to support again. Reassign it once support has answered.",
@@ -3067,8 +3065,8 @@ async def reassign_issue(
     `409 restricted_report` (a report this instance withholds from outside services cannot go to the support
     tracker), `409 tracker_unavailable` (no tracker configured, or a report filed before the cutover),
     `409 declined_by_support` (support declined it) and `409 withdrawn_from_support` (it was withdrawn from support),
-    both when the report is still with the support tracker, `409 responder_cannot_see` (a report filed from a page that needs a right, moved to a team
-    where nobody holds it),
+    both when the report is still with the support tracker, `409 responder_cannot_see` (a report filed from a page
+    that needs a right, moved to a team where nobody holds it),
     `409 not_triaged`, `409 report_resolved`, `409 same_responder`. Needs responder queues on (`404 not_found`).
     """
     from src.issue_triage import ReassignRefused
@@ -3174,8 +3172,8 @@ _DUPLICATE_REFUSALS: dict[str, tuple[str, str | None]] = {
     ),
     REFUSED_WITHDRAW: (
         (
-            "#{n} is with the support tracker on a ticket, so marking it a duplicate withdraws it there, which "
-            "cannot be done for this report here."
+            "#{n} is linked to a support tracker ticket but is not with the support tracker, so it cannot be "
+            "withdrawn from here."
         ),
         "Ask support to close the ticket. Withdrawing needs the report with the support tracker.",
     ),
@@ -3208,8 +3206,9 @@ async def mark_duplicate(
     responders and admins can), `404 issue_not_found` (either report), `409 same_report`,
     `409 original_is_duplicate` (mark it a duplicate of that report's original instead), `409 has_duplicates` (other
     reports are tracked in it: mark the original a duplicate of it instead), `409 original_resolved`,
-    `409 withdraw_not_available` (it is linked to a ticket but not with the support tracker), `409 relink_pending`, `409 not_triaged`, `409 report_resolved`. Needs responder queues, participants and
-    duplicates on (`404 not_found`).
+    `409 withdraw_not_available` (it is linked to a ticket but not with the support tracker), `409 relink_pending`,
+    `409 not_triaged`, `409 report_resolved`. Needs responder queues, participants and duplicates on
+    (`404 not_found`).
     """
     from src.issue_duplicates import DuplicateRefused, duplicates_on
 
@@ -3373,5 +3372,5 @@ async def unlink_external(
         resource=row["id"],
         params={"external_key": done["cleared_external_key"], "reason": reason},
     )
-    await run_in_threadpool(request_linked_report_refresh)
+    await run_in_threadpool(request_refresh)
     return done

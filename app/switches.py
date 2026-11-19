@@ -935,7 +935,7 @@ SWITCHES: tuple[Switch, ...] = (
             "them without being an admin, and gets a Needs you item when one is assigned to the group. A "
             "reassign names another responder and a reason, is refused when the report changed since it was "
             "read, and sends a report reassigned to the support tracker there; moving a report the support "
-            "tracker already holds is refused. A resolve is refused the same way when the report changed since "
+            "tracker holds elsewhere withdraws it. A resolve is refused the same way when the report changed since "
             "it was read. The responder history, with each resolve and reopen and the name of whoever declined "
             "a report in the support tracker, is shown to responders and admins only. "
             "Off, or with issue triage or its rubric off: only admins work other people's reports, as before. "

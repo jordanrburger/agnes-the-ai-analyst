@@ -846,13 +846,6 @@ def refresh_waiting_counts() -> None:
     request_refresh()
 
 
-def request_linked_report_refresh() -> None:
-    from src.repositories import use_pg
-
-    if use_pg():
-        request_refresh()
-
-
 def refreshes_admin_queue(func: _F) -> _F:
     if inspect.iscoroutinefunction(func):
 

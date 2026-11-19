@@ -765,9 +765,9 @@ def _deliver_withdraw(issue_id: str, pending: dict[str, Any] | None = None) -> b
             resource=issue_id,
             params={"external_key": key, "outcome": outcome},
         )
-        from app.services.admin_queue_notify import request_linked_report_refresh
+        from app.services.admin_queue_notify import request_refresh
 
-        request_linked_report_refresh()
+        request_refresh()
         return True
     if result.permanent_error:
         triage.mark_withdraw_error(issue_id, key, error=result.permanent_error)
@@ -811,9 +811,9 @@ def _deliver_relink(issue_id: str, pending: dict[str, Any] | None = None) -> boo
             resource=issue_id,
             params={"from_key": from_key, "external_key": answered_key},
         )
-        from app.services.admin_queue_notify import request_linked_report_refresh
+        from app.services.admin_queue_notify import request_refresh
 
-        request_linked_report_refresh()
+        request_refresh()
         return True
     if result.permanent_error:
         triage.mark_relink_error(issue_id, from_key, error=result.permanent_error)
@@ -1123,10 +1123,10 @@ def _deliver_report(issue_id: str) -> bool:
             resource=issue_id,
             params={"external_key": result.external_id},
         )
-        from app.services.admin_queue_notify import request_linked_report_refresh
+        from app.services.admin_queue_notify import request_refresh
         from app.services.issue_reply_notify import NO_LONGER_WAITING, clear_awaiting
 
-        request_linked_report_refresh()
+        request_refresh()
         clear_awaiting(issue_id, NO_LONGER_WAITING)
         return True
     if result.permanent_error:

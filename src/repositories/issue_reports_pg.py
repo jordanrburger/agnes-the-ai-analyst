@@ -2634,7 +2634,6 @@ class IssueReportsPgRepository:
         size_bytes: int,
         stored_path: str,
         max_uploads: int,
-        replies_on_closed: bool = False,
     ) -> dict[str, Any] | None:
         """Record one uploaded file, or ``None`` when the comment is full.
 
@@ -2674,7 +2673,7 @@ class IssueReportsPgRepository:
             if report and not takes_replies(
                 closed=report["external_replies_closed"],
                 external_key=report["external_key"],
-                follow_up=replies_on_closed,
+                follow_up=True,
             ):
                 raise IssueRepliesClosed(issue_id)
             locked = conn.execute(

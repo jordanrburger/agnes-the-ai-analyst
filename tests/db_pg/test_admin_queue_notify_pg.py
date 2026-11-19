@@ -1017,10 +1017,3 @@ def test_open_questions_count_every_undecided_or_reopened_question_past_the_list
     ask(next(q.subject for q in decided if q.status != "open"), "t-new")
     assert count_open_questions() == 2
     assert count_open_questions() == len(list_open_questions(include_decided=False, limit=50))
-
-
-def test_a_tracker_link_asks_for_a_refresh(env):
-    calls = []
-    env.monkeypatch.setattr(aqn, "request_refresh", lambda: calls.append(1))
-    aqn.request_linked_report_refresh()
-    assert calls == [1]
