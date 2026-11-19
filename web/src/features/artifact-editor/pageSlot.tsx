@@ -31,7 +31,11 @@ const WIDTH_LABEL: Record<WidthChoice, string> = { normal: 'Normal', wide: 'Wide
 function Row({ id, label, children }: { id: string; label: string; children: ReactNode }) {
   return (
     <div className="tw:flex tw:flex-col tw:gap-1.5">
-      <span id={id} className="tw:text-sm tw:font-medium tw:text-foreground">
+      <span
+        id={id}
+        className="tw:text-sm tw:font-medium"
+        style={{ color: 'var(--ds-text-primary)' }}
+      >
         {label}
       </span>
       {children}

@@ -521,7 +521,7 @@ function ClassicInboxRow({
         </div>
       )}
       {showMore && (
-        <span className="tw:absolute tw:top-1 tw:right-3">
+        <span style={{ position: 'absolute', top: 6, right: 12 }}>
           <Button
             type="button"
             variant="invisible"
@@ -673,7 +673,7 @@ function BacklogRow({
   const href = useRowHref(search, backlog.id)
   const count = backlogCount(backlog)
   return (
-    <div className="tw:py-0 tw:px-4">
+    <div style={{ padding: '0 18px' }}>
       <ListRow
         href={href}
         ref={(el) => rowRef(backlog.id, el)}
@@ -856,7 +856,7 @@ export function InboxList({
                     data-inbox-lead={row.href}
                     tabIndex={-1}
                     ref={(el) => rowRef(row.key, el)}
-                    className="tw:py-0 tw:px-4"
+                    style={{ padding: '0 18px' }}
                   >
                     <ResolveRow leaving={leaving?.has(row.key)}>{row.node}</ResolveRow>
                   </li>

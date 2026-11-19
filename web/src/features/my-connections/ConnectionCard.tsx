@@ -261,7 +261,8 @@ export function ConnectionSignIn({
         )}
         <p
           role="status"
-          className={`tw:text-sm ${status.tone ? STATUS_CLASS[status.tone] : 'tw:text-muted-foreground'} tw:min-h-5`}
+          style={{ minHeight: 18 }}
+          className={`tw:text-sm ${status.tone ? STATUS_CLASS[status.tone] : 'tw:text-muted-foreground'}`}
         >
           {status.text}
         </p>

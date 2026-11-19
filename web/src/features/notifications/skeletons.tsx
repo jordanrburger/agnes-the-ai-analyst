@@ -29,7 +29,16 @@ export function ListSkeleton({ phone = false }: { phone?: boolean }) {
           <div style={{ width: 28, height: 28, borderRadius: 8, overflow: 'hidden' }}>
             <Skeleton height="xl" />
           </div>
-          <div className="tw:flex tw:flex-col tw:gap-2 tw:min-w-0 tw:pl-3 tw:pt-0.5">
+          <div
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 8,
+              minWidth: 0,
+              paddingLeft: 12,
+              paddingTop: 3,
+            }}
+          >
             <Bar width={`${72 - (index % 3) * 10}%`} />
             <div className="tw:flex tw:items-center tw:gap-2">
               <div style={{ flex: '1 1 auto' }}>

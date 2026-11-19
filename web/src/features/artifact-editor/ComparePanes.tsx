@@ -90,7 +90,7 @@ function Unchanged({ blocks }: { blocks: string[] }) {
 
 export function VisualDiff({ rows }: { rows: BlockRow[] }) {
   return (
-    <div className="tw:text-foreground">
+    <div style={{ color: 'var(--ds-text-primary)' }}>
       {rows.map((row, index) =>
         row.kind === 'same' ? (
           <Unchanged key={index} blocks={row.blocks} />
@@ -202,7 +202,7 @@ export function PartsPicker({
             }}
           >
             <div className="tw:flex tw:items-center tw:gap-3 tw:flex-wrap">
-              <strong className="tw:text-sm">
+              <strong style={{ fontSize: 14 }}>
                 Change {index + 1} of {changes.length}
               </strong>
               <Segmented

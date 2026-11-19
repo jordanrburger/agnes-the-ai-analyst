@@ -160,7 +160,7 @@ export function AppDetailsPanel({
   return (
     <SidePanel open={row !== null} onOpenChange={(next) => !next && onClose()} title="App details">
       {row && (
-        <div className="tw:flex tw:flex-col tw:gap-6 tw:pb-6">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 22, paddingBottom: 24 }}>
           <div className="tw:flex tw:items-center tw:justify-end tw:gap-1">
             {canManage && hosted && (
               <Button type="button" variant="secondary" onClick={() => onShare(row)}>

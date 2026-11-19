@@ -182,7 +182,7 @@ export function CommentFocus({
           {ref.quote}
         </span>
       )}
-      <span className="tw:text-[13px] tw:leading-[18px] tw:wrap-anywhere">{ref.body}</span>
+      <span style={{ fontSize: 13, overflowWrap: 'anywhere' }}>{ref.body}</span>
       <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginLeft: -12 }}>
         <Button type="button" variant="invisible" size="small" onClick={() => link.show(id)}>
           Back to comment
@@ -269,7 +269,7 @@ function DiagramCard({ diagram, live }: { diagram: DiagramProposal; live: boolea
         opacity: live ? 1 : 0.7,
       }}
     >
-      <span className="tw:text-[13px] tw:leading-[18px] tw:font-semibold tw:wrap-anywhere">
+      <span style={{ fontSize: 13, fontWeight: 600, overflowWrap: 'anywhere' }}>
         {diagram.caption}
       </span>
       <img
@@ -383,7 +383,7 @@ function DiffText({ before, after }: { before: string; after: string }) {
 function RowDetail({ row, editor }: { row: EditRow; editor: Editor }) {
   const where = (label: string, value: string | null) =>
     value === null ? null : (
-      <span className="tw:text-[13px] tw:leading-[18px]">
+      <span style={{ fontSize: 13 }}>
         <strong>{label}:</strong> {value}
       </span>
     )
@@ -687,7 +687,14 @@ export function AssistantPanel({
           const el = event.currentTarget
           stuck.current = el.scrollHeight - el.scrollTop - el.clientHeight <= STICK_PX
         }}
-        className="tw:flex-1 tw:min-h-0 tw:overflow-y-auto tw:flex tw:flex-col tw:gap-3"
+        style={{
+          flex: '1 1 0',
+          minHeight: 0,
+          overflowY: 'auto',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 'var(--space-3)',
+        }}
       >
         <div
           data-testid="assistant-conversation-content"
@@ -1004,7 +1011,7 @@ export function AssistantPanel({
 
           {state.phase === 'slides' && state.slides && (
             <>
-              <span className="tw:text-[13px] tw:leading-[18px]">
+              <span style={{ fontSize: 13 }}>
                 Agnes marked {pluralize(state.slides.breaks, 'page break')} in the document, which
                 makes {state.slides.slides} slides. Accepting also switches the page to Slides.
               </span>

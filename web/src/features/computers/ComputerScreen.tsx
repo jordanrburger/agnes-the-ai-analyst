@@ -151,7 +151,7 @@ export function ComputerScreen({
         src={src}
         title={shown ? `Screen of ${screenName(shown.display)}` : `Screen of ${computer.name}`}
         sandbox="allow-scripts allow-same-origin"
-        className="tw:aspect-video tw:w-full tw:border-0"
+        style={{ aspectRatio: '16 / 9', width: '100%', border: 0 }}
       />
     </>
   )

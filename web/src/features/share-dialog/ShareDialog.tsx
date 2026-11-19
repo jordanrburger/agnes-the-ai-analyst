@@ -1053,7 +1053,10 @@ function ShareRow({
         {r.kind === 'locked' ? <Lock size={16} /> : <Users size={16} />}
       </span>
       <span className="tw:flex tw:min-w-0 tw:flex-col tw:gap-0.5">
-        <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-x-2 tw:gap-y-1 tw:min-h-5">
+        <span
+          className="tw:flex tw:flex-wrap tw:items-center tw:gap-x-2 tw:gap-y-1"
+          style={{ minHeight: 22 }}
+        >
           <span
             className="tw:text-sm tw:font-semibold"
             style={{

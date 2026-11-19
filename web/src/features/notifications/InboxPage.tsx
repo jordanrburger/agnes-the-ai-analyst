@@ -833,7 +833,7 @@ export function InboxPage({
         }
         rowBelow={(item) =>
           resolve.answering === item.id ? (
-            <div className="tw:py-0 tw:px-4">
+            <div style={{ padding: '0 18px' }}>
               <InlineAnswer
                 label={`Answer: ${item.title}`}
                 busy={resolve.busy.has(item.id)}
@@ -901,7 +901,7 @@ export function InboxPage({
         phone={phone}
       />
       {types.length > 0 && (
-        <div className="tw:py-2 tw:px-4">
+        <div style={{ padding: '8px 18px' }}>
           <FacetChips
             facets={[TYPE_FACET]}
             selection={selection}

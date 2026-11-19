@@ -1271,7 +1271,7 @@ function WhoSeesWhat({ app, ctx }: { app: DataAppDetail; ctx: AsideContext }) {
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">
       <Block title="Who can open it" icon={<Users aria-hidden size={14} />}>
-        <strong className="tw:text-sm">{reachText(app, ctx.instanceName)}</strong>
+        <strong style={{ fontSize: 14 }}>{reachText(app, ctx.instanceName)}</strong>
         {ctx.canManage && ctx.openShare && (
           <span>
             <ButtonInline type="button" onClick={ctx.openShare}>
@@ -1282,12 +1282,14 @@ function WhoSeesWhat({ app, ctx }: { app: DataAppDetail; ctx: AsideContext }) {
       </Block>
       {ctx.canManage && collaboratorNames.length > 0 && (
         <Block title="Who can change it" icon={<Users aria-hidden size={14} />}>
-          <span className="tw:text-sm tw:wrap-anywhere">{collaboratorNames.join(', ')}</span>
+          <span style={{ fontSize: 14, overflowWrap: 'anywhere' }}>
+            {collaboratorNames.join(', ')}
+          </span>
         </Block>
       )}
       {hosted && (
         <Block title="Data" icon={<Database aria-hidden size={14} />}>
-          <strong className="tw:text-sm">{GRANTS_WORDS[identityKind(app.data_identity)]}</strong>
+          <strong style={{ fontSize: 14 }}>{GRANTS_WORDS[identityKind(app.data_identity)]}</strong>
           {canChangeIdentity ? (
             <InfoTip label="What does this mean?">
               {IDENTITY_COPY[identityKind(app.data_identity)].long}

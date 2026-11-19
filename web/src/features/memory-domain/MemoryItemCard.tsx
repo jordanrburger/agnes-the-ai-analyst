@@ -11,7 +11,8 @@ export interface MemoryItemCardProps {
 export const MemoryItemCard = ({ item, marks, footer }: MemoryItemCardProps) => (
   <article
     data-item-id={item.id}
-    className="tw:flex tw:flex-col tw:gap-2 tw:border tw:border-border tw:p-4 tw:rounded-card"
+    className="tw:flex tw:flex-col tw:gap-2 tw:border tw:border-border tw:p-4"
+    style={{ borderRadius: 'var(--ds-radius-card)' }}
   >
     <header className="tw:flex tw:items-start tw:gap-3">
       <h3 className="tw:m-0 tw:flex-1 tw:text-base tw:font-semibold">{item.title || 'Untitled'}</h3>

@@ -83,7 +83,8 @@ export function ContentSystemCard({
               event.preventDefault()
               onSelect()
             }}
-            className="tw:rounded tw:text-foreground tw:focus-visible:outline-none tw:focus-visible:ring-2 tw:focus-visible:ring-ring/50 tw:no-underline"
+            className="tw:rounded tw:text-foreground tw:focus-visible:outline-none tw:focus-visible:ring-2 tw:focus-visible:ring-ring/50"
+            style={{ textDecoration: 'none' }}
           >
             {row.title}
           </AppLink>
