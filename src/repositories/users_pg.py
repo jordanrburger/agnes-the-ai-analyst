@@ -432,7 +432,7 @@ class UsersPgRepository:
             conn.execute(
                 sa.text(
                     "UPDATE users SET admin_reset_token = :token, admin_reset_token_created = :created, "
-                    "updated_at = :now WHERE id = :user_id"
+                    "reset_token = NULL, reset_token_created = NULL, updated_at = :now WHERE id = :user_id"
                 ),
                 {"token": token, "created": created, "now": datetime.now(UTC), "user_id": user_id},
             )

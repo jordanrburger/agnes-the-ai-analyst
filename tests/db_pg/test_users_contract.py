@@ -495,6 +495,7 @@ def test_an_admin_issued_reset_token_is_consumed_by_the_password_reset_cas(users
     now = datetime.now(timezone.utc)
     _seed_reset_token(repo, created=now)
     repo.issue_admin_reset_token("user-1", "atok", now)
+    assert repo.get_by_id("user-1")["reset_token"] != "rtok"
     won = repo.consume_password_reset_token(
         email="u@example.com",
         token="atok",

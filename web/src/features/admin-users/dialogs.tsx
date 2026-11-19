@@ -89,8 +89,9 @@ export function SetPasswordDialog({
           value={password}
           onValueChange={setPassword}
           autoComplete="new-password"
+          aria-describedby="set-password-help"
         />
-        <FormGroup.Help>{`At least ${MIN_PASSWORD_LENGTH} characters, not counting spaces at the start or end.`}</FormGroup.Help>
+        <FormGroup.Help id="set-password-help">{`At least ${MIN_PASSWORD_LENGTH} characters, not counting spaces at the start or end.`}</FormGroup.Help>
       </FormGroup>
     </FormDialog>
   )
