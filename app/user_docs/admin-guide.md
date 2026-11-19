@@ -399,7 +399,12 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   tools to people. **+ Connect an MCP server** opens a builder: describe the
   server in the conversation on the left and it fills in the configuration on
   the right, which you can also edit by hand — **Connection**,
-  **Authentication**, **Tools** and **Access**. **Check connection** reads the
+  **Authentication**, **Tools** and **Access**. Name a service from the
+  catalog ("connect Notion") or paste its address and the builder fills in the
+  transport, address, sign-in method and name from the catalog without asking.
+  A service that signs each person in needs no check: choose the groups under
+  **Access** (everyone when none) and register it, and people connect
+  themselves. **Check connection** reads the
   tools the server offers; read-only tools arrive on, tools that write or are
   not marked arrive off. Groups you add get the read-only tools you turned on;
   tools that write stay admin-only until you allow them per tool on the source
@@ -429,13 +434,34 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   URIs in Google Cloud, and enable the service's MCP API in the same project.
   Without Google sign-in you enter a client from your own Google Cloud
   project by hand, with the scopes filled in.
-  To let groups use a server without choosing its tools first, give it
-  **Member Access** with `agnes admin mcp source member-access set <source>
-  --group <group id>` (or `--group everyone` for every person): people in those
-  groups see it under Settings › Connections
-  and can sign in straight away, and the first person to connect makes its
-  tools available to everyone in the groups. Tools that change data are
-  included only with `--allow-writes`.
+  **Connect an MCP server** also opens a catalog of known servers. Pick one
+  and press **Connect**: Agnes adds the source (asking first for any value
+  its address needs, such as an account name, and for a token if it uses one),
+  then **Enable** asks who gets it. The groups start as **Everyone** and
+  **Allow write tools** starts off, so people get the tools that only read.
+  When you press **Enable**, a server that uses a shared token or none is
+  read for its tools right away and the result says how many were found. A
+  server that signs each person in with OAuth says "Enabled for <groups>":
+  people connect from **My connections** with their own account, and its
+  tools appear when the first person signs in. Tools that change data are
+  included only if you turned on **Allow write tools**. To tune single tools,
+  open the source from the last step. The source's page shows **Member
+  Access**, the groups it is enabled for and whether writes are allowed, with
+  **Edit** to change them. From the command line, `agnes admin mcp source
+  member-access set <source> --group <group id>` (or `--group everyone`)
+  does the same, with `--allow-writes` for tools that change data.
+
+  Some catalog servers have an address that differs for each customer:
+  Salesforce (your My Domain, in a production or a developer org), Snowflake
+  (account, database, schema and server name) and Databricks on AWS (your
+  workspace). Their catalog card asks for those parts instead of a fixed
+  address, and each part must be a single name: no `https://`, slash, `?`, `#`,
+  `@` or spaces, and for a host part no dots. A source created this way shows
+  the catalog's name and logo like any other. Salesforce and Snowflake do not
+  register an OAuth client automatically: create the client in your own
+  Salesforce org (an External Client App) or Snowflake account (a security
+  integration) and enter it on the source page.
+
   Each source shows its **Last check** on [MCP sources](/admin/mcp-sources),
   on its own page and in `agnes admin mcp source list` / `show`: whether the
   latest real call to it got through, how long ago that was, and the last

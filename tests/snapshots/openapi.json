@@ -86305,6 +86305,34 @@
         "title": "LookLock",
         "type": "object"
       },
+      "MCPCatalogEndpointParam": {
+        "properties": {
+          "help": {
+            "title": "Help",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "placeholder": {
+            "title": "Placeholder",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "placeholder",
+          "help"
+        ],
+        "title": "MCPCatalogEndpointParam",
+        "type": "object"
+      },
       "MCPCatalogEntryResponse": {
         "description": "One catalog entry (``src/mcp_catalog_data.json``) merged with live\nconnection state \u2014 the shape ``GET /mcp-catalog`` returns per entry.",
         "properties": {
@@ -86353,6 +86381,14 @@
           "endpoint": {
             "title": "Endpoint",
             "type": "string"
+          },
+          "endpoint_params": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/MCPCatalogEndpointParam"
+            },
+            "title": "Endpoint Params",
+            "type": "array"
           },
           "has_icon": {
             "title": "Has Icon",

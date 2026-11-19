@@ -8,6 +8,7 @@ import type {
   Group,
   MCPSource,
   MCPSourceGrantResult,
+  MemberAccessResult,
   MCPOAuthClient,
   MCPSourceIntrospection,
   OAuthClientConfigRequest,
@@ -172,6 +173,17 @@ export function mcpSourcesApi(api: ApiClient) {
             body: { group_id },
           }),
         ),
+      ),
+    enable: (
+      source_id: string,
+      group_ids: string[],
+      allow_writes: boolean,
+    ): Promise<MemberAccessResult> =>
+      unwrap(
+        api.PUT('/api/admin/mcp-sources/{source_id}/member-access', {
+          params: { path: { source_id } },
+          body: { group_ids, allow_writes },
+        }),
       ),
     registerOAuthClient: (source_id: string): Promise<MCPOAuthClient> =>
       unwrap(
