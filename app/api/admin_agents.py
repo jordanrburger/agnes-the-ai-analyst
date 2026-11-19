@@ -339,15 +339,7 @@ def _transfer(agent_id: str, *, from_user_id: str, to_user_id: str, slug: str) -
     if not use_pg():
         moved = agents_repo().transfer_owner(agent_id, from_user_id=from_user_id, to_user_id=to_user_id, slug=slug)
         return {"parent": None, "children": []} if moved else None
-    from src.people.place import inherited_units_of_children
-
-    return agent_place_repo().transfer_owner(
-        agent_id,
-        from_user_id=from_user_id,
-        to_user_id=to_user_id,
-        slug=slug,
-        child_units=inherited_units_of_children(agent_id),
-    )
+    return agent_place_repo().transfer_owner(agent_id, from_user_id=from_user_id, to_user_id=to_user_id, slug=slug)
 
 
 @router.post("/{agent_id}/transfer-ownership", response_model=AdminAgentTransferred)
@@ -368,8 +360,8 @@ def admin_transfer_agent(
     deactivated person, and the current owner. The agents that sat under it
     stay with their owner and no longer sit under it, and each stays in the
     unit it was in: a unit it followed from this agent becomes its own, and
-    one that sat in an agent-led unit, which it leaves, takes the directory
-    unit that unit sits in; they are listed in ``detached_agents``. The agent itself no longer
+    one that sat in an agent-led unit, which it leaves, keeps the unit that
+    agent-led unit sits in; they are listed in ``detached_agents``. The agent itself no longer
     sits under the agent it sat under, named in ``detached_from``, and takes
     its place from the new owner: it sits in the new owner's unit, leads no
     agent-led unit and has no backup until the new owner names one. The
