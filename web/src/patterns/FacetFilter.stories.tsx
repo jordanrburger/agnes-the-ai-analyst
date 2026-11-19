@@ -158,6 +158,27 @@ export const Disabled: Story = {
   args: { disabled: true },
 }
 
+export const LoadingOptions: Story = {
+  args: { loading: true },
+  play: async ({ canvasElement }) => {
+    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Filter' }))
+    const menu = within(document.body).getByRole('menu')
+    await expect(menu).toHaveAttribute('aria-busy', 'true')
+    await expect(within(menu).getByRole('status')).toHaveTextContent('Loading filter options…')
+  },
+}
+
+export const RetryOptions: Story = {
+  args: { onOptionsRetry: fn() },
+  play: async ({ args, canvasElement }) => {
+    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Filter' }))
+    const menu = within(document.body).getByRole('menu')
+    await expect(within(menu).getByText('Filter options couldn’t be loaded.')).toBeVisible()
+    await userEvent.click(within(menu).getByRole('button', { name: 'Try again' }))
+    await expect(args.onOptionsRetry).toHaveBeenCalledOnce()
+  },
+}
+
 export const MenuOpen: Story = {
   play: async () => {
     const body = within(document.body)
