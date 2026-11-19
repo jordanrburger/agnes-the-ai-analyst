@@ -20,7 +20,7 @@ TRANSPORT_PATHS = frozenset({"/api/mcp/http", "/api/mcp/http/mcp"})
 MESSAGES_SUFFIX = "/messages"
 MEMO_SECONDS = 300.0
 MEMO_MAX_ENTRIES = 4096
-_REMEMBERED: dict[str, float] = {}
+_REMEMBERED: dict[str, tuple[str, float]] = {}
 
 
 class McpClientNameCapture:
@@ -99,9 +99,9 @@ def _client_capture(scope: Scope, messages: list[Message]) -> Callable[[], None]
         version = _text(info.get("version"))
         if not bearer or not (name or user_agent):
             return None
-        if initialize:
-            return partial(_remember, bearer, name, version, user_agent)
         memo = _memo_key(bearer, name, version, user_agent)
+        if initialize:
+            return partial(_remember, bearer, name, version, user_agent, memo=memo)
         if _recently_remembered(memo):
             return None
         return partial(_remember, bearer, name, version, user_agent, fallback_only=name is None, memo=memo)
@@ -110,20 +110,25 @@ def _client_capture(scope: Scope, messages: list[Message]) -> Callable[[], None]
         return None
 
 
-def _memo_key(bearer: str, name: str | None, version: str | None, user_agent: str | None) -> str:
-    parts = (bearer, name or "", version or "", user_agent or "")
-    return hashlib.sha256("\0".join(parts).encode("utf-8")).hexdigest()
+def _memo_key(bearer: str, name: str | None, version: str | None, user_agent: str | None) -> tuple[str, str]:
+    client = "\0".join((name or "", version or "", user_agent or ""))
+    return (
+        hashlib.sha256(bearer.encode("utf-8")).hexdigest(),
+        hashlib.sha256(client.encode("utf-8")).hexdigest(),
+    )
 
 
-def _recently_remembered(memo: str) -> bool:
-    seen = _REMEMBERED.get(memo)
-    return seen is not None and time.monotonic() - seen < MEMO_SECONDS
+def _recently_remembered(memo: tuple[str, str]) -> bool:
+    token, client = memo
+    last = _REMEMBERED.get(token)
+    return last is not None and last[0] == client and time.monotonic() - last[1] < MEMO_SECONDS
 
 
-def _mark_remembered(memo: str) -> None:
-    if len(_REMEMBERED) >= MEMO_MAX_ENTRIES:
+def _mark_remembered(memo: tuple[str, str]) -> None:
+    token, client = memo
+    if token not in _REMEMBERED and len(_REMEMBERED) >= MEMO_MAX_ENTRIES:
         _REMEMBERED.clear()
-    _REMEMBERED[memo] = time.monotonic()
+    _REMEMBERED[token] = (client, time.monotonic())
 
 
 def _first_header(headers: Any, name: bytes) -> str:
@@ -151,7 +156,7 @@ def _remember(
     user_agent: str | None,
     *,
     fallback_only: bool = False,
-    memo: str | None = None,
+    memo: tuple[str, str] | None = None,
 ) -> None:
     from app.auth.pat_resolver import resolve_token_to_user
     from src.product_events import client_names
