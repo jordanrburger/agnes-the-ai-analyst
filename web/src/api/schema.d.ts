@@ -5695,6 +5695,102 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/session-analysis/sensitivity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["sensitivity_report_api_admin_session_analysis_sensitivity_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/session-analysis/sensitivity/backfill": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["backfill_api_admin_session_analysis_sensitivity_backfill_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/session-analysis/sensitivity/backfill/estimate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["backfill_estimate_api_admin_session_analysis_sensitivity_backfill_estimate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/session-analysis/sensitivity/provider-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["provider_key_status_api_admin_session_analysis_sensitivity_provider_key_get"];
+        put: operations["set_provider_key_api_admin_session_analysis_sensitivity_provider_key_put"];
+        post?: never;
+        delete: operations["remove_provider_key_api_admin_session_analysis_sensitivity_provider_key_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/session-analysis/sensitivity/ratings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["all_ratings_api_admin_session_analysis_sensitivity_ratings_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/session-analysis/sensitivity/{source}/{thread_id}/override": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["set_override_api_admin_session_analysis_sensitivity__source___thread_id__override_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/session-analysis/snapshots": {
         parameters: {
             query?: never;
@@ -16351,6 +16447,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/sessions/ratings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["own_ratings_api_me_sessions_ratings_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/setup-code": {
         parameters: {
             query?: never;
@@ -19512,6 +19624,22 @@ export interface paths {
         };
         get?: never;
         put: operations["mark_session_private_api_upload_private_sessions__session_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/upload/restricted-sessions/{session_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["mark_session_restricted_api_upload_restricted_sessions__session_id__put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -28213,6 +28341,7 @@ export interface components {
         };
         AgentRunTranscriptOut: {
             complete: boolean;
+            content_hidden_after?: string | null;
             history: "exact" | "ambiguous" | "missing";
             messages: components["schemas"]["RunTranscriptMessageOut"][];
             messages_truncated: boolean;
@@ -30612,6 +30741,20 @@ export interface components {
             model_priced: boolean;
             per_conversation_usd: number;
         };
+        BackfillEstimateOut: {
+            chunks_estimate: number;
+            estimated_usd?: number | null;
+            provider: string;
+            sessions: number;
+        };
+        BackfillResult: {
+            job_id?: string | null;
+            status: "enqueued" | "already_queued";
+        };
+        BackfillWindow: {
+            from: string;
+            to: string;
+        };
         Backlink: {
             canonical_id: string;
             kind: "home" | "page";
@@ -31196,6 +31339,10 @@ export interface components {
             tokens: number;
             tool_errors: number;
             total: number;
+        };
+        CategoryScore: {
+            decision: string;
+            score?: number | null;
         };
         CertificationRequest: {
             certified_query_id?: string | null;
@@ -37563,6 +37710,23 @@ export interface components {
             loss_measured: boolean;
             state: "refusing" | "missing_events" | "near_limit" | "ok";
         };
+        HeldSession: {
+            categories: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
+            classified_at?: string | null;
+            decision: string;
+            override_at?: string | null;
+            override_by?: string | null;
+            override_decision?: string | null;
+            owner_restricted: boolean;
+            purged_at?: string | null;
+            source: string;
+            thread_id: string;
+            user_id?: string | null;
+        };
         HelpRecordDecision: {
             capability_id?: string | null;
             decision: "confirm" | "decline" | "hide";
@@ -42042,6 +42206,14 @@ export interface components {
             text: string;
             truncated: boolean;
         };
+        OverrideBody: {
+            decision?: ("normal" | "restrict" | "erase") | null;
+        };
+        OverrideResult: {
+            override_decision?: string | null;
+            source: string;
+            thread_id: string;
+        };
         OverviewDelivery: {
             auto_people: number;
             cutoff_days: number;
@@ -43567,6 +43739,27 @@ export interface components {
         RateRequest: {
             vote: number;
         };
+        RatingOut: {
+            categories: {
+                [key: string]: components["schemas"]["CategoryScore"];
+            };
+            decision: string;
+            provider?: string | null;
+            rated_at?: string | null;
+            source: string;
+            status: string;
+            thread_id: string;
+            user_id?: string | null;
+            versions: {
+                [key: string]: unknown;
+            };
+        };
+        RatingsPage: {
+            limit: number;
+            offset: number;
+            rows: components["schemas"]["RatingOut"][];
+            total: number;
+        };
         ReachActor: {
             name: string;
         };
@@ -44483,6 +44676,15 @@ export interface components {
             pending: components["schemas"]["PendingRestart"][];
             reason?: string | null;
         };
+        RestrictedSessionBody: {
+            restricted: boolean;
+            source: "analyst" | "chat";
+        };
+        RestrictedSessionResponse: {
+            restricted: boolean;
+            session_id: string;
+            source: "analyst" | "chat";
+        };
         ResumeAgentResponse: {
             agent_id: string;
             paused: boolean;
@@ -45328,6 +45530,13 @@ export interface components {
             output_tokens?: number | null;
             primary_model?: string | null;
             processed: boolean;
+            rated_at?: string | null;
+            restrictable: boolean;
+            restricted_by_you: boolean;
+            scores: {
+                [key: string]: components["schemas"]["CategoryScore"];
+            };
+            sensitivity?: string | null;
             session_file: string;
             session_id?: string | null;
             started_at?: string | null;
@@ -45342,6 +45551,7 @@ export interface components {
             limit: number;
             offset: number;
             rows: components["schemas"]["SelfSessionRow"][];
+            sensitivity_enabled: boolean;
             total: number;
         };
         SelfSyncResponse: {
@@ -45984,6 +46194,26 @@ export interface components {
             new_senders: number;
             sent: number;
         };
+        SensitivityProviderKeyBody: {
+            value: string;
+        };
+        SensitivityProviderKeyStatus: {
+            configured: boolean;
+            set: boolean;
+        };
+        SensitivityReport: {
+            can_override: boolean;
+            counts: {
+                [key: string]: number;
+            };
+            days: number;
+            enabled: boolean;
+            held: components["schemas"]["HeldSession"][];
+            overridden: number;
+            purged: number;
+            thresholds_version?: number | null;
+            unclassified: number;
+        };
         SentimentRow: {
             total: number;
             user_sentiment: string | null;
@@ -46291,6 +46521,7 @@ export interface components {
             max_conversations_per_run: number | null;
             model: string;
             oldest_waiting_at?: string | null;
+            sensitivity_enabled: boolean;
             skipped_unchanged_7d?: number | null;
             waiting_count?: number | null;
         };
@@ -46576,6 +46807,7 @@ export interface components {
             cache_creation_tokens?: number | null;
             cache_read_tokens?: number | null;
             client?: string | null;
+            content_hidden: boolean;
             cost_basis?: string | null;
             cost_models?: components["schemas"]["SessionCostModel"][] | null;
             cost_usd?: number | null;
@@ -46594,6 +46826,7 @@ export interface components {
             output_tokens?: number | null;
             priced_as?: string | null;
             primary_model?: string | null;
+            sensitivity?: string | null;
             session_dir: string;
             session_file?: string | null;
             session_id?: string | null;
@@ -49254,6 +49487,7 @@ export interface components {
             verified: boolean;
         };
         TranscriptResponse: {
+            content_hidden_after?: string | null;
             counts: components["schemas"]["TranscriptCounts"];
             events: (components["schemas"]["TranscriptTextEvent"] | components["schemas"]["TranscriptToolUseEvent"] | components["schemas"]["TranscriptToolResultEvent"])[];
             freshness?: components["schemas"]["TranscriptFreshness"] | null;
@@ -70763,6 +70997,354 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RunResult"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    sensitivity_report_api_admin_session_analysis_sensitivity_get: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SensitivityReport"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    backfill_api_admin_session_analysis_sensitivity_backfill_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BackfillWindow"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackfillResult"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    backfill_estimate_api_admin_session_analysis_sensitivity_backfill_estimate_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BackfillWindow"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackfillEstimateOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    provider_key_status_api_admin_session_analysis_sensitivity_provider_key_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SensitivityProviderKeyStatus"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_provider_key_api_admin_session_analysis_sensitivity_provider_key_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SensitivityProviderKeyBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_provider_key_api_admin_session_analysis_sensitivity_provider_key_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    all_ratings_api_admin_session_analysis_sensitivity_ratings_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RatingsPage"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_override_api_admin_session_analysis_sensitivity__source___thread_id__override_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source: string;
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OverrideBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OverrideResult"];
                 };
             };
             401: {
@@ -106590,6 +107172,50 @@ export interface operations {
             };
         };
     };
+    own_ratings_api_me_sessions_ratings_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RatingsPage"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     post_setup_code_api_me_setup_code_post: {
         parameters: {
             query?: never;
@@ -116003,6 +116629,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PrivateSessionResponse"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mark_session_restricted_api_upload_restricted_sessions__session_id__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RestrictedSessionBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RestrictedSessionResponse"];
                 };
             };
             401: {

@@ -43,6 +43,12 @@ export function quickViewOf(f: SessionsFilters): string | null {
   return hit?.id ?? null
 }
 
+const HELD_LABELS: Record<string, string> = {
+  restrict: 'Restricted',
+  erase: 'To be erased',
+  pending: 'Not checked yet',
+}
+
 const SINGLE_KEYS = ['username', 'model', 'source', 'outcome', 'review', 'tag', 'rating'] as const
 export const OUTCOME_KEYS = ['outcome'] as const
 export const ANNOTATION_KEYS = ['review', 'tag', 'rating'] as const
@@ -242,6 +248,14 @@ export function sessionColumns(opts: {
               {' '}
               <Badge variant="pill" color="amber-inverse">
                 {r.identity}
+              </Badge>
+            </>
+          )}
+          {r.sensitivity && (
+            <>
+              {' '}
+              <Badge variant="pill" color="purple-inverse">
+                {HELD_LABELS[r.sensitivity] ?? 'Held back'}
               </Badge>
             </>
           )}
