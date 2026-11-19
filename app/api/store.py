@@ -3892,6 +3892,9 @@ async def create_entity(
         photo_rel = await _save_photo(photo, entity_id) if photo else None
         doc_rels = await _save_docs(docs, entity_id)
 
+        conflicting = repo.get_by_owner_and_name(user["id"], final_name, exclude_archived=True)
+        if conflicting:
+            raise _owner_name_conflict(conflicting)
         if _suffixed_already_taken(suffixed, exclude_archived=True):
             raise HTTPException(status_code=409, detail="conflict_global_suffix")
         try:
@@ -4510,8 +4513,7 @@ async def _update_entity_locked(
         if file is None:
             # Metadata-only rename — flip live now.
             try:
-                await run_in_threadpool(
-                    _rename_baked_tree,
+                _rename_baked_tree(
                     type_=entity["type"],
                     plugin_dir=_plugin_dir(entity_id),
                     old_suffix=old_suffix,
@@ -5967,7 +5969,7 @@ def _build_bundle_zip(
 
 
 @router.get("/bundle.zip")
-def export_bundle(
+async def export_bundle(
     type: str | None = Query(None, description="skill | agent | plugin"),
     category: str | None = Query(None),
     search: str | None = Query(None),
@@ -5984,6 +5986,30 @@ def export_bundle(
     Filters mirror the listing endpoint so a backup workflow can scope by
     type/owner if needed.
     """
+    async with _bundle_export_lock:
+        return await run_in_threadpool(
+            _export_bundle_sync,
+            type=type,
+            category=category,
+            search=search,
+            owner=owner,
+            user=user,
+            conn=conn,
+        )
+
+
+_bundle_export_lock = asyncio.Lock()
+
+
+def _export_bundle_sync(
+    *,
+    type: str | None,
+    category: str | None,
+    search: str | None,
+    owner: str | None,
+    user: dict,
+    conn: duckdb.DuckDBPyConnection,
+) -> Response:
     if type and type not in _VALID_TYPES:
         raise HTTPException(status_code=400, detail="invalid_type")
     # `owner=me` magic value resolves to the caller's user id — used by
@@ -6221,7 +6247,7 @@ def _import_one_entry(
 
 
 @router.post("/import-bundle", response_model=ImportBundleResponse)
-def import_bundle(
+async def import_bundle(
     file: UploadFile = File(...),
     mode: str = Form("merge"),
     user: dict = Depends(require_admin),
@@ -6244,11 +6270,11 @@ def import_bundle(
     if mode not in {"merge", "replace", "skip"}:
         raise HTTPException(status_code=400, detail="invalid_mode")
 
-    with _import_bundle_lock:
-        return _import_bundle_locked(file, mode, user, conn)
+    async with _bundle_import_lock:
+        return await run_in_threadpool(_import_bundle_locked, file, mode, user, conn)
 
 
-_import_bundle_lock = threading.Lock()
+_bundle_import_lock = asyncio.Lock()
 
 
 def _import_bundle_locked(
