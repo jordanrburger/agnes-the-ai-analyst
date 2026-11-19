@@ -11,7 +11,6 @@ export type ChatTarget = 'main' | 'own'
 
 export const CHAT_PROVIDER = 'chat.llm.provider'
 export const CHAT_GATEWAY_PROVIDER = 'chat.llm.gateway.provider'
-export const CHAT_GATEWAY_SWITCH = 'features.chat_llm_gateway_enabled'
 
 export const ROUTING_SWITCH = 'features.llm_model_routing_enabled'
 export const RUNTIME_SWITCH = 'features.inprocess_llm_runtime_enabled'

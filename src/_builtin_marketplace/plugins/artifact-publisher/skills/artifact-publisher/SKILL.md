@@ -754,6 +754,13 @@ the screenshots and read the findings.
   who gets it.
 - Never call an artifact done because a render succeeded; describe what the
   screenshots and findings show, and say when no render ran.
+- Never publish an empty page, placeholder text or an unfinished panel:
+  read the HTML you are about to send. Loading, empty and error states of
+  live data are fine; made-up values are not.
+- Before you publish a page with numbers, check that they agree: a figure
+  shown twice matches, every "adds up to" sentence holds on the real rows,
+  and panels shown together cover the same period (`artifact-live-data`,
+  "Check that the numbers agree").
 
 ## When a call fails
 

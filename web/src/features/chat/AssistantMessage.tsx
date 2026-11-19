@@ -1,3 +1,5 @@
+import { Fragment, useMemo } from 'react'
+import { formatNumber } from '../../patterns/numberFormat'
 import { MessageBubble } from '@keboola/design'
 import { ChatAnswerFrame, ChatProcess, ChatSuggestions, useLookNext } from '../../patterns'
 import { HandoffChainLine } from '../agent-handoffs/HandoffChainLine'
@@ -13,6 +15,8 @@ import { AnswerProvenance } from './AnswerProvenance'
 import { answerShows } from './answerShows'
 import type { Citations } from './citation'
 import { DataAppNotes } from './DataAppNotes'
+import { DataAppRows, type OpenDataApp } from './DataAppRows'
+import { dataAppsOf } from './dataApp'
 import { linkArtifactIds } from './sources'
 import { AnswerMarkdown } from './AnswerMarkdown'
 import { AnswerCardBody } from './AnswerCardBody'
@@ -37,11 +41,21 @@ import { SetupChoices } from './SetupChoices'
 import { setupChoicesOf } from './setupAnswers'
 import type { ChatConnectionsClient } from '../chat-connections/api'
 import { ConnectionOfferCard } from '../chat-connections/ConnectionOfferCard'
+import { NotConnectedCards } from '../chat-connections/NotConnectedCards'
 import { connectionCardOf } from '../chat-connections/connectionCardResult'
 import type { ArtifactsApi } from './artifactsApi'
 import { DecisionView, type DecisionHandlers } from './DecisionView'
 import type { ChatMessage, DecisionCard } from './model'
+import { AnswerDataTable } from './AnswerDataTable'
+import { DocumentResults } from './DocumentResults'
+import { documentLinks } from './foundDocuments'
+import { tableMarkdown } from './toolText'
+import { ANSWER_COMPONENTS } from './AnswerLink'
+import { answerExtras, type AnswerExtra } from './answerTables'
+import { KeyNumberCard } from './KeyNumberCard'
+import { pinCandidates, tileTitle } from './pinHome'
 import { nextActionsOf } from './nextActions'
+import { resolveBlanks } from './placeholders'
 import { messageText, segmentsOf } from './segments'
 import { StepRun } from './StepRun'
 import { TimedOutApprovalCard } from './TimedOutApprovalCard'
@@ -69,6 +83,8 @@ export interface Suggest {
   onSendAction?: (text: string, turnId: string | null) => void
 }
 
+const QUESTION_TOOL = /(^|__)AskUserQuestion$/
+
 export const AssistantMessage = ({
   message,
   identity,
@@ -85,9 +101,11 @@ export const AssistantMessage = ({
   settingsChanges,
   conversationalAgents,
   chatConnections,
+  chatId,
   fileChips,
   citations,
   paneErrored,
+  onOpenApp,
   pinToHome,
   onRunDetails,
   onBadAnswer,
@@ -108,9 +126,11 @@ export const AssistantMessage = ({
   settingsChanges?: SettingsChangesClient
   conversationalAgents?: ConversationalAgentsClient
   chatConnections?: ChatConnectionsClient
+  chatId?: string
   fileChips: FileChipsContext | undefined
   citations: Citations | undefined
   paneErrored: ReadonlySet<string>
+  onOpenApp?: OpenDataApp
   pinToHome: PinToHome | undefined
   onRunDetails?: () => void
   onBadAnswer?: SendBadAnswer
@@ -122,7 +142,37 @@ export const AssistantMessage = ({
   const segments = segmentsOf(message.parts).filter(
     (segment) => !(message.agentHandoff?.permission && segment.kind === 'text'),
   )
+  const extras = useMemo(
+    () =>
+      !next || live || message.id.startsWith('local-')
+        ? new Map<string, AnswerExtra[]>()
+        : answerExtras(
+            segmentsOf(message.parts).flatMap((segment) =>
+              segment.kind === 'steps' ? [segment] : [],
+            ),
+            messageText(message.parts),
+          ),
+    [next, live, message.id, message.parts],
+  )
   const steps = segments.flatMap((segment) => (segment.kind === 'steps' ? segment.parts : []))
+  const settledCards = segments.flatMap((segment) => {
+    const card = segment.kind === 'decision' ? decisions[segment.requestId] : undefined
+    return card && card.decision !== null ? [card] : []
+  })
+  const recorded = new Set(
+    settledCards.flatMap((card) =>
+      card.kind === 'approval' &&
+      card.toolUseId &&
+      card.decision !== 'allow' &&
+      card.decision !== 'allow_session'
+        ? [card.toolUseId]
+        : [],
+    ),
+  )
+  const asked = settledCards.some((card) => card.kind === 'question')
+  const processSteps = steps.filter(
+    (part) => !recorded.has(part.tool_use_id) && !(asked && QUESTION_TOOL.test(part.tool)),
+  )
   const recovered = segments.every(
     (segment, index) =>
       segment.kind !== 'steps' ||
@@ -137,6 +187,7 @@ export const AssistantMessage = ({
   const chipFiles =
     fileChips && !live ? chipFilesOf(message.files, fileChips.delivered[message.id]) : []
   const claims = live ? [] : (message.sources?.claims ?? [])
+  const apps = next && !live ? dataAppsOf(message.parts) : []
   const card = cardOf(message)
   const cardSegment = card
     ? segments.reduce((last, segment, index) => (segment.kind === 'text' ? index : last), -1)
@@ -148,7 +199,27 @@ export const AssistantMessage = ({
           question,
         )
       : null
-  const copyText = live ? '' : stripTrailerFences(messageText(message.parts)).trim()
+  const keyNumberSql = [...extras.values()]
+    .flat()
+    .flatMap((extra) =>
+      extra.kind === 'number' ? pinCandidates([extra.part], question).map((c) => c.sql) : [],
+    )
+  const copyText = live
+    ? ''
+    : segments
+        .flatMap((segment) => {
+          if (segment.kind === 'text') return [stripTrailerFences(segment.text).trim()]
+          if (segment.kind !== 'steps') return []
+          return (extras.get(segment.key) ?? []).map((extra) =>
+            extra.kind === 'documents'
+              ? documentLinks(extra.documents)
+              : extra.kind === 'table'
+                ? tableMarkdown(extra.table.columns, extra.table.rows)
+                : `${formatNumber(extra.value)} ${tileTitle(extra.column, question).toLowerCase()} (${extra.source.toLowerCase()})`,
+          )
+        })
+        .filter(Boolean)
+        .join('\n\n')
   const setup = suggest && latest && !live ? setupChoicesOf(messageText(message.parts)) : []
   const cantHelp = decisionHandlers.quickChoices && !live ? message.sources?.cant_help : undefined
   const suggestions =
@@ -171,14 +242,23 @@ export const AssistantMessage = ({
           suggest.onSend ? suggest.onSend(text) : suggest.onPick(text, message.turnId ?? null)
         }
       />
-    ) : suggest && actions.length > 0 ? (
+    ) : suggest && actions.length > 0 && !live ? (
       <ChatSuggestions
         items={actions}
-        disabled={suggest.disabled || live}
-        onPick={(text) => suggest.onPick(text, message.turnId ?? null)}
+        disabled={suggest.disabled}
+        onPick={(text) =>
+          next && suggest.onSendAction && !resolveBlanks(text)
+            ? suggest.onSendAction(text, message.turnId ?? null)
+            : suggest.onPick(text, message.turnId ?? null)
+        }
+        onEdit={
+          next && suggest.onSendAction
+            ? (text) => suggest.onPick(text, message.turnId ?? null)
+            : undefined
+        }
       />
     ) : null
-  if (!shows) return null
+  if (!shows && apps.length === 0) return null
   return (
     <ChatAnswerFrame latest={latest} after={suggestions}>
       <MessageBubble
@@ -201,7 +281,9 @@ export const AssistantMessage = ({
               onFeedback={onFeedback}
               onAskAgain={onAskAgain}
               pinToHome={
-                pinToHome && pinCandidate ? { candidate: pinCandidate, pin: pinToHome } : undefined
+                pinToHome && pinCandidate && !keyNumberSql.includes(pinCandidate.sql)
+                  ? { candidate: pinCandidate, pin: pinToHome }
+                  : undefined
               }
               onBadAnswer={onBadAnswer}
               canFix={canFix}
@@ -211,11 +293,12 @@ export const AssistantMessage = ({
         }
       >
         <div className="tw:flex tw:flex-col tw:gap-3">
-          {steps.length > 0 && !message.id.startsWith('local-') && (
+          {processSteps.length > 0 && !message.id.startsWith('local-') && (
             <ChatProcess>
-              <StepRun parts={steps} live={live} recovered={recovered} />
+              <StepRun parts={processSteps} live={live} recovered={recovered} failed={failed} />
             </ChatProcess>
           )}
+          {!live && <NotConnectedCards parts={steps} sessionId={chatId} client={chatConnections} />}
           {segments.map((segment, index) => {
             if (segment.kind === 'decision') {
               const card = decisions[segment.requestId]
@@ -233,7 +316,39 @@ export const AssistantMessage = ({
                 <DecisionView key={segment.key} card={card} handlers={decisionHandlers} />
               ) : null
             }
-            if (segment.kind === 'steps') return null
+            if (segment.kind === 'steps') {
+              const shown = extras.get(segment.key)
+              if (!shown) return null
+              return (
+                <Fragment key={segment.key}>
+                  {shown.map((extra) => {
+                    if (extra.kind === 'documents')
+                      return <DocumentResults key={extra.key} documents={extra.documents} />
+                    if (extra.kind === 'table')
+                      return (
+                        <AnswerDataTable
+                          key={extra.key}
+                          table={extra.table}
+                          name={extra.name}
+                          title={extra.title}
+                        />
+                      )
+                    const candidate = pinToHome
+                      ? pinCandidates([extra.part], question)[0]
+                      : undefined
+                    return (
+                      <KeyNumberCard
+                        key={extra.key}
+                        value={extra.value}
+                        title={tileTitle(extra.column, question)}
+                        source={extra.source}
+                        pin={pinToHome && candidate ? { candidate, pin: pinToHome } : undefined}
+                      />
+                    )
+                  })}
+                </Fragment>
+              )
+            }
             if (card && index === cardSegment) {
               return (
                 <AnswerCardBody
@@ -258,6 +373,7 @@ export const AssistantMessage = ({
                   }
                   streaming={live && index === segments.length - 1}
                   rawSvg
+                  components={ANSWER_COMPONENTS}
                 />
               </div>
             )
@@ -364,7 +480,10 @@ export const AssistantMessage = ({
                 : []
             })}
           {fileChips && chipFiles.length > 0 && <FileChips files={chipFiles} context={fileChips} />}
-          {!live && <DataAppNotes parts={message.parts} paneErrored={paneErrored} />}
+          {apps.length > 0 && <DataAppRows apps={apps} onOpen={onOpenApp} />}
+          {!live && (
+            <DataAppNotes parts={message.parts} paneErrored={paneErrored} credentials={!next} />
+          )}
           {!next && provenance}
           {decisionHandlers.memory &&
             !live &&

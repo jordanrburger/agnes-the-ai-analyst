@@ -178,7 +178,6 @@ def test_slack_sink_rich_reply_streams_then_settles_into_a_card(monkeypatch):
         updates.append(blocks)
         return True
 
-    monkeypatch.setattr(sink_mod, "_rich_replies_on", lambda: True)
     monkeypatch.setattr(sink_mod, "_LIVE_FIRST_POST_SECONDS", 0.0)
     monkeypatch.setattr(sink_mod, "post_thread_reply_with_blocks", fake_post)
     monkeypatch.setattr(sink_mod, "update_message", fake_update)

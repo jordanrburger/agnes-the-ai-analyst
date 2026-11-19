@@ -145,7 +145,7 @@ from src.models.artifacts import (
     COMMENT_STATUSES,
     HEAD_MODES,
 )
-from src.password_policy import MIN_PASSWORD_LEN
+from src.password_policy import MIN_PASSWORD_LEN, password_too_short
 from src.product_events import emit as product_events
 from src.repositories.artifacts_pg import ReservationLost
 
@@ -3014,7 +3014,6 @@ class ArtifactsService:
         """
         if queries is None:
             return None
-        from src.artifacts import reader_params
         from src.artifacts.certified_entries import pin_entry as pin_certified
         from src.artifacts.mcp_fetch_admission import PUBLISH_GATE
         from src.artifacts.verified_metrics import pin_entry
@@ -3026,7 +3025,6 @@ class ArtifactsService:
             catalog=table_registry_repo(),
             metric_pinner=pin_entry,
             certified_pinner=pin_certified,
-            parameters_gate=reader_params.require_enabled,
             fetch_gate=PUBLISH_GATE,
         )
 
@@ -5248,7 +5246,7 @@ class ArtifactsService:
             # arriving from a form is a mistake, and silently un-protecting a
             # document is not the forgiving interpretation of it.
             raise InvalidContent("the password must not be empty", hint="send null to remove the password")
-        if len(password.strip()) < MIN_PASSWORD_LEN:
+        if password_too_short(password):
             raise InvalidContent(
                 f"the password must be at least {MIN_PASSWORD_LEN} characters",
                 hint="choose a longer password, or remove the password",

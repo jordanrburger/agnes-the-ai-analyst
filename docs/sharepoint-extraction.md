@@ -1302,6 +1302,46 @@ The read-only coverage replay estimates the re-ask rate of a corpus before
 the switch is turned on: `python -m scripts.eval.coverage_check replay
 --table-reask` adds a `table_reask_dry_run` block to its summary.
 
+### Attribute types and allowed values
+
+The ontology block of the prompt used to list a type's attributes by name
+only (`attrs: priority, channel, resolution`), so attributes that differ
+only in their allowed values looked alike to the model. With the
+`extraction_facts_attribute_detail` switch on (off by default,
+`extraction.facts.attribute_detail_enabled`, read on every pass), each
+attribute gets its own line with its type, its allowed values and its
+description:
+
+```
+  - ticket: A support request
+      attrs:
+        - priority (string; one of: low | medium | high | urgent): Priority set by the support desk
+        - channel (string; one of: email | phone | chat | portal)
+```
+
+- The type is the attribute's datatype, or the ontology's own type name when
+  it has no datatype equivalent. The allowed values are the attribute's
+  `enum`, or the list its `vocab: <name>` names under the ontology's
+  `controlled_vocabularies` (the importer copies that list onto the
+  attribute). The description is the attribute's own `description`, which
+  the importer now keeps.
+- A vocabulary shown at an attribute leaves the "conventions and rules"
+  block, so its values are not sent twice; a vocabulary no attribute names
+  stays there.
+- A relationship type's attributes get the same lines under it. An
+  attribute the ontology marks `list: true` reads `tags (list of string, as
+  a JSON array)`, which asks the model for a JSON array.
+- The builder's dry run uses the same per-attribute line.
+- At ingest each attribute value outside its allowed values is kept and
+  counted under `facts_off_vocabulary` in the run report, keyed
+  `Type.attribute`; a JSON-array value is counted element by element.
+  Matching ignores case and surrounding whitespace.
+
+Switching it changes the prompt fingerprint. New and changed documents get
+the new prompt; documents already done are read again only by a run an
+admin starts. With the switch off the prompt and its fingerprint are the
+same as before, byte for byte.
+
 ### Coverage manifest
 
 Nothing used to record what a document said that extraction didn't keep. A

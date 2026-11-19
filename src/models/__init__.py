@@ -51,6 +51,7 @@ from src.models.artifact_guests import (
     ArtifactGuestInvite,
 )
 from src.models.artifact_ownership_transfers import ArtifactOwnershipTransfer
+from src.models.artifact_reader_drafts import ArtifactReaderDraft
 from src.models.artifact_sheets import ArtifactSheetDraft, ArtifactSheetDraftChange
 from src.models.artifacts import (
     Artifact,
@@ -520,6 +521,7 @@ __all__ = [
     "ArtifactUserTag",
     "ArtifactVersion",
     "ArtifactWorkingCopy",
+    "ArtifactReaderDraft",
     "ArtifactSheetDraft",
     "ArtifactSheetDraftChange",
     "ArtifactWatch",

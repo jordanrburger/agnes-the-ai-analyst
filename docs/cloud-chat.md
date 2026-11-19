@@ -181,7 +181,7 @@ settings:
 
 ## Teams chat
 
-With the `teams_bot` switch on and the bot set up (`/documentation/admin-teams`),
+With the bot set up (`/documentation/admin-teams`),
 a linked Teams user writes to the bot in their personal chat and `/api/teams/messages`
 runs it like a Slack DM: the same chat access check, message limits and audit
 (`teams.message`). A person has one active `teams_dm` session; sending `new` kills
@@ -2891,8 +2891,8 @@ approximation it is on the first-party API.
 
 `chat.llm.provider: gateway` forwards chat traffic to an Anthropic-compatible
 endpoint the instance's owner runs (a LiteLLM proxy, a corporate AI gateway)
-instead of Anthropic or Vertex. It is behind the `chat_llm_gateway` rollout
-switch and replaces `LLM_DISPATCHER_URL`:
+instead of Anthropic or Vertex. Selecting it is the opt-in, and it replaces
+`LLM_DISPATCHER_URL`:
 
 ```yaml
 chat:
@@ -2909,7 +2909,7 @@ chat:
   `chat/llm_gateway/api_key`, sent as `Authorization: Bearer` and `x-api-key`)
   and refuses every other path with `404 gateway_path_not_supported`. The
   sandbox never sees the key or the address.
-- **No fallback:** with the switch off, no key, or the host off
+- **No fallback:** with no key, or the host off
   `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, the broker answers `503` with a code
   naming the cause, and nothing goes to Anthropic. Model pinning, budgets and
   the `llm_calls` ledger (upstream `gateway`) work as on the other upstreams.
@@ -3025,13 +3025,12 @@ checks. The settings say a change applies from the next message.
 On the Copilot engine (`chat.provider: docker`, `chat.harness: copilot`) a
 conversation can run on a model that is not Claude, with no translating
 gateway: an agent that pins such a model, or every conversation with no pinned
-model once the instance names one. It is behind the `copilot_model_providers`
-rollout switch and needs `llm_model_routing`, which manages named providers:
+model once the instance names one. It needs `llm_model_routing`, which manages
+named providers:
 
 ```yaml
 features:
   llm_model_routing_enabled: true
-  copilot_model_providers: true
 ai:
   providers:
     local:
@@ -3195,7 +3194,7 @@ chat:
 - **Saving the model for conversations with no pinned model.** A save is
   refused when it would leave `chat.copilot.conversation.model` or
   `chat.copilot.work.model` on a named provider's model that chat cannot use:
-  with `copilot_model_providers` or `llm_model_routing` off
+  with `llm_model_routing` off
   (`copilot_model_providers_required`), with `inprocess_llm_runtime` off
   while the model comes from an `openai` provider (the same code), on a model
   no provider lists, or with tiers that mix Claude and named providers'
@@ -3214,8 +3213,7 @@ list of AI providers: `chat.copilot.conversation.model` is **Model for chat**
 among the essentials, with *Automatic* as its first option (any Claude model,
 so automatic model tiers choose), and the rest sit in the **Chat models**
 group (**Model for agent runs**, the three tiers, the efforts,
-`chat.copilot.choice.models`, `copilot_model_providers`,
-`copilot_model_choice`). The options come from `chat_models` in
+`chat.copilot.choice.models`). The options come from `chat_models` in
 `app/api/server_config_ai_providers.py`, returned as `ai_chat` by
 `GET /api/admin/server-config/overview`: the Claude models the engine serves
 and each named provider's model, with a reason in place of the ones a save
@@ -3237,8 +3235,7 @@ Claude only when all of these hold:
 
 - the engine is Copilot (`chat.provider: docker`, `chat.harness: copilot`);
   `kai-agent` and `claude-code` always need Claude;
-- `ai_settings_redesign`, `copilot_model_providers` and `llm_model_routing`
-  are on;
+- `ai_settings_redesign` and `llm_model_routing` are on;
 - every model chat picks without a person choosing it is a named provider's
   model that can run now (`chat_model_block`, so an `openai` provider also
   needs `inprocess_llm_runtime`): `chat.copilot.conversation.model` and
@@ -3303,12 +3300,10 @@ off, start-up, saves and pickers behave as before.
 
 ## A person's model choice (Copilot engine)
 
-Behind the `copilot_model_choice` rollout switch a person holds one of their
-web conversations to a model an admin allowed:
+On the Copilot engine a person holds one of their web conversations to a model
+an admin allowed:
 
 ```yaml
-features:
-  copilot_model_choice: true
 chat:
   copilot:
     choice:
@@ -3340,15 +3335,15 @@ chat:
 - **What can be chosen is what can run.** A model of an `openai` named
   provider is offered only while `inprocess_llm_runtime` is on, and a save
   that lists one with that switch off, or any named provider's model with
-  `copilot_model_providers` or `llm_model_routing` off, is refused
+  `llm_model_routing` off, is refused
   (`copilot_model_providers_required`).
 - **Refusals.** Setting a model: `409 model_choice_unavailable` while the
-  switch is off, nothing is listed, or the conversation is not a web
+  Copilot engine is off, nothing is listed, or the conversation is not a web
   conversation with an agent; `422 model_not_allowed` for a model that is
   not listed. Clearing is accepted in all of those. A change and a clear
   both answer `409 turn_in_progress` while a reply is running, because the
   broker would refuse the rest of that reply.
-- **A stored choice that no longer applies** (the switch turned off, the
+- **A stored choice that no longer applies** (the Copilot engine turned off, the
   model taken off the list) is ignored, not refused: the conversation runs as
   if none were set, and the list reports `model: null`.
 - **The cache.** A provider keeps a conversation's prefix cached for a few

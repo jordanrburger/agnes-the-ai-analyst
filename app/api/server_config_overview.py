@@ -366,7 +366,7 @@ def _chat_enabled(merged: dict[str, Any]) -> tuple[bool, SimpleNamespace]:
     return enabled, cfg
 
 
-_GATEWAY_READINESS = ("chat_llm_gateway_switch", "chat_gateway_base_url", "chat_gateway_api_key")
+_GATEWAY_READINESS = ("chat_gateway_base_url", "chat_gateway_api_key")
 
 
 def _chat_main_refusal(cfg: SimpleNamespace) -> str | None:
@@ -1258,7 +1258,7 @@ _CONNECTION_CHANGED_BY: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "setting-ai-api-key": (("ai.key.update|ai",), ("ai.",)),
     "card-chat-section": (
         ("chat.secrets.update", "ai.key.update|chat.llm.gateway"),
-        ("chat.provider", "chat.llm.", "features.chat_llm_gateway_enabled"),
+        ("chat.provider", "chat.llm."),
     ),
     "card-source-keboola": (
         (

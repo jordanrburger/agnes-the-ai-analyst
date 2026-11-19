@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { HistoryMessage, ToolPart } from './model'
-import { runFooter, runLabel } from './steps'
+import { groupFooter, runLabel } from './steps'
 import { TimedOutApprovalCard } from './TimedOutApprovalCard'
 import { historyToMessage } from './transcriptReducer'
 import { ASK_AGAIN_LABEL, timedOutFromHistory } from './timedOutApproval'
@@ -75,6 +75,6 @@ describe('timed-out approval card', () => {
     if (part?.type !== 'tool') throw new Error('no tool part')
     const steps: ToolPart[] = [part]
     expect(runLabel(steps, false, 0, false)).not.toMatch(/fail|error/i)
-    expect(runFooter(steps, false, false)).toBeNull()
+    expect(groupFooter(steps, false)).toBeNull()
   })
 })

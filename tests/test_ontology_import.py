@@ -181,3 +181,33 @@ def test_cli_posts_to_server(monkeypatch, capsys):
     assert headers["Authorization"] == "Bearer secret-token"
     assert "document" in payload
     assert "Imported semantic model" in captured.out
+
+
+def test_attribute_descriptions_and_vocabulary_refs_survive_the_round_trip():
+    import json
+
+    source = {
+        "name": "support desk",
+        "controlled_vocabularies": {"ticket_priority": {"values": ["low", "high"]}},
+        "node_types": {
+            "ticket": {
+                "attrs": {
+                    "priority": {"type": "string", "vocab": "ticket_priority", "description": " Set by the desk "},
+                    "channel": {"type": "string", "vocab": "missing_list"},
+                    "status": {"type": "string", "vocab": "ticket_priority", "enum": ["open", "closed"]},
+                }
+            }
+        },
+    }
+    document_text, report = translate_ontology(source)
+    assert validate_document(document_text).ok
+    fields = {f["name"]: f for f in yaml.safe_load(document_text)["semantic_model"][0]["datasets"][0]["fields"]}
+
+    assert fields["priority"]["description"] == "Set by the desk"
+    priority = json.loads(fields["priority"]["custom_extensions"][0]["data"])
+    assert priority["enum"] == ["low", "high"] and priority["vocab"] == "ticket_priority"
+    assert "enum" not in json.loads(fields["channel"]["custom_extensions"][0]["data"])
+    assert report.unresolved_vocabulary_refs == ["ticket.channel -> missing_list"]
+    status = json.loads(fields["status"]["custom_extensions"][0]["data"])
+    assert status["enum"] == ["open", "closed"] and "vocab" not in status
+    assert "controlled_vocabularies" in report.ai_context_keys
