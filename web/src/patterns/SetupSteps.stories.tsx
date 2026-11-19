@@ -33,7 +33,7 @@ const steps = [
   },
   {
     id: 'check',
-    title: 'Check it works',
+    title: 'Ask your first question',
     body: (
       <>
         <p>In a new chat with Example turned on, ask:</p>
@@ -73,8 +73,13 @@ export const WithAside: Story = {
       main={<SetupSteps steps={steps} label="Set up Example in Claude" />}
       aside={
         <>
-          <SetupPreview title="Where to click" caption="In Claude: Customize › Connectors">
+          <SetupPreview
+            title="What you'll see"
+            frame="Claude · Customize › Connectors"
+            caption="Click Connect next to Example."
+          >
             <SetupMockRows
+              action="Connect"
               rows={[
                 { id: 'drive', icon: <PlugIcon size={14} />, label: 'Drive', status: 'Connected' },
                 {
@@ -87,7 +92,7 @@ export const WithAside: Story = {
               ]}
             />
           </SetupPreview>
-          <SetupPreview title="In the terminal">
+          <SetupPreview title="What you'll see" frame="Claude Code">
             <SetupMockTerminal
               lines={[
                 { text: '/mcp', tone: 'prompt' },
@@ -97,7 +102,7 @@ export const WithAside: Story = {
             />
           </SetupPreview>
           <SetupPrompts
-            title="Once you're connected, ask"
+            title="Then try asking"
             prompts={['What can you see for me?', 'Which of my numbers changed this week?']}
           />
         </>

@@ -1,15 +1,39 @@
 import type { ReactNode } from 'react'
-import { CollapsibleList } from '../../patterns'
+import { CollapsibleList, SetupCopyChip } from '../../patterns'
+import { adminRequest } from '../home/ConnectGuide'
 import { AppLink } from '../../patterns/AppLink'
 
-export type TroubleTopic = 'permission' | 'signin'
+export type TroubleTopic = 'admin' | 'permission' | 'signin'
 
 function detail(children: ReactNode) {
   return <div className="tw:flex tw:flex-col tw:gap-2 tw:text-sm">{children}</div>
 }
 
-export function Troubleshooting({ brand, topics }: { brand: string; topics: TroubleTopic[] }) {
+export function Troubleshooting({
+  brand,
+  url,
+  topics,
+}: {
+  brand: string
+  url: string
+  topics: TroubleTopic[]
+}) {
   const items = [
+    topics.includes('admin')
+      ? {
+          id: 'admin',
+          summary: 'Add custom connector is greyed out',
+          detail: detail(
+            <>
+              <p className="tw:m-0">
+                On a Claude Team or Enterprise plan only an owner can add connectors, and one owner
+                adding {brand} covers everyone. Send your Claude admin this request.
+              </p>
+              <SetupCopyChip label="the request for your admin" value={adminRequest(brand, url)} />
+            </>,
+          ),
+        }
+      : null,
     topics.includes('permission')
       ? {
           id: 'permission',

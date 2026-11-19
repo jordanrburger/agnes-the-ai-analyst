@@ -1,4 +1,4 @@
-import { CheckIcon, CopyIcon, MessageCircleIcon } from '@keboola/design/icons'
+import { CheckIcon, CopyIcon, MousePointer2Icon } from '@keboola/design/icons'
 import type { ReactNode } from 'react'
 import { copyText } from './useCopy'
 import './SetupSteps.css'
@@ -20,6 +20,7 @@ export interface SetupStepsProps {
 }
 
 function resolved(steps: SetupStep[]): SetupStepStatus[] {
+  if (steps.every((step) => step.status === undefined)) return steps.map(() => 'todo')
   const statuses = steps.map((step) => step.status ?? 'todo')
   if (statuses.includes('active')) return statuses
   const first = statuses.findIndex((status) => status !== 'done')
@@ -66,17 +67,18 @@ export function SetupCopyChip({
   mono?: boolean
 }) {
   return (
-    <button
-      type="button"
-      className="setup-chip"
-      data-mono={mono || undefined}
-      aria-label={`Copy ${label}`}
-      title={`Copy ${label}`}
-      onClick={() => void copyText(value)}
-    >
-      <span className="setup-chip__text">{value}</span>
-      <CopyIcon size={14} aria-hidden />
-    </button>
+    <div className="setup-copy" data-mono={mono || undefined}>
+      <span className="setup-copy__text">{value}</span>
+      <button
+        type="button"
+        className="setup-copy__button"
+        aria-label={`Copy ${label}`}
+        onClick={() => void copyText(value)}
+      >
+        <CopyIcon size={14} aria-hidden />
+        <span>Copy</span>
+      </button>
+    </div>
   )
 }
 
@@ -109,19 +111,31 @@ export function SetupLayout({
 
 export function SetupPreview({
   title,
+  frame,
   caption,
   children,
 }: {
   title: string
+  frame: string
   caption?: string
   children: ReactNode
 }) {
   return (
-    <section className="setup-preview" aria-label={title}>
-      <h3 className="setup-preview__title">{title}</h3>
-      <div className="setup-preview__stage">{children}</div>
+    <figure className="setup-preview">
+      <figcaption className="setup-preview__title">{title}</figcaption>
+      <div className="setup-window" aria-hidden="true">
+        <div className="setup-window__bar">
+          <span className="setup-window__dots">
+            <i />
+            <i />
+            <i />
+          </span>
+          <span className="setup-window__name">{frame}</span>
+        </div>
+        <div className="setup-window__body">{children}</div>
+      </div>
       {caption ? <p className="setup-preview__caption">{caption}</p> : null}
-    </section>
+    </figure>
   )
 }
 
@@ -133,17 +147,21 @@ export interface SetupMockRow {
   highlight?: boolean
 }
 
-export function SetupMockRows({ rows }: { rows: SetupMockRow[] }) {
+export function SetupMockRows({ rows, action }: { rows: SetupMockRow[]; action: string }) {
   return (
     <ul className="setup-mock">
       {rows.map((row) => (
         <li key={row.id} className="setup-mock__row" data-highlight={row.highlight || undefined}>
-          <span className="setup-mock__icon" aria-hidden="true">
-            {row.icon}
-          </span>
+          <span className="setup-mock__icon">{row.icon}</span>
           <span className="setup-mock__label">{row.label}</span>
-          <span className="setup-mock__status">{row.status}</span>
-          {row.highlight ? <span className="setup-mock__pill">Connect</span> : null}
+          {row.highlight ? (
+            <span className="setup-mock__action">
+              {action}
+              <MousePointer2Icon size={16} className="setup-mock__cursor" />
+            </span>
+          ) : (
+            <span className="setup-mock__status">{row.status}</span>
+          )}
         </li>
       ))}
     </ul>
@@ -157,7 +175,7 @@ export interface SetupMockLine {
 
 export function SetupMockTerminal({ lines }: { lines: SetupMockLine[] }) {
   return (
-    <div className="setup-terminal" role="img" aria-label="Terminal example">
+    <div className="setup-terminal">
       {lines.map((line) => (
         <div key={line.text} className="setup-terminal__line" data-tone={line.tone}>
           {line.text}
@@ -170,12 +188,11 @@ export function SetupMockTerminal({ lines }: { lines: SetupMockLine[] }) {
 export function SetupPrompts({ title, prompts }: { title: string; prompts: string[] }) {
   return (
     <section className="setup-prompts" aria-label={title}>
-      <h3 className="setup-prompts__title">{title}</h3>
+      <h3 className="setup-preview__title">{title}</h3>
       <ul className="setup-prompts__list">
         {prompts.map((prompt) => (
           <li key={prompt} className="setup-prompts__item">
-            <MessageCircleIcon size={16} aria-hidden />
-            <span>{prompt}</span>
+            “{prompt}”
           </li>
         ))}
       </ul>

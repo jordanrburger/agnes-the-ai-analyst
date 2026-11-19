@@ -29,9 +29,11 @@ describe('SetupSteps', () => {
     expect(items[1]).toHaveAttribute('data-status', 'active')
   })
 
-  it('marks the first step active without any status', () => {
+  it('keeps every marker neutral without any status', () => {
     const { container } = render(<SetupSteps steps={steps} label="x" />)
-    expect(container.querySelector('.setup-steps__step')).toHaveAttribute('data-status', 'active')
+    const items = container.querySelectorAll('.setup-steps__step')
+    expect(items[0]).toHaveAttribute('data-status', 'todo')
+    expect(items[1]).toHaveAttribute('data-status', 'todo')
   })
 })
 
@@ -58,9 +60,10 @@ describe('SetupLayout', () => {
 })
 
 describe('SetupMockRows', () => {
-  it('offers a Connect pill on the highlighted row only', () => {
+  it('shows the action on the highlighted row only', () => {
     render(
       <SetupMockRows
+        action="Connect"
         rows={[
           { id: 'a', icon: null, label: 'A', status: 'Connected' },
           { id: 'b', icon: null, label: 'B', status: 'Custom', highlight: true },

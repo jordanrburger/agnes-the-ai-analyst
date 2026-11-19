@@ -1,6 +1,6 @@
-import { Button, ButtonInline, Collapsible } from '@keboola/design'
+import { Button } from '@keboola/design'
 import type { ReactNode } from 'react'
-import { CopyValue, SetupCopyChip, SetupHint } from '../../patterns'
+import { CopyValue, SetupCopyChip } from '../../patterns'
 import { AppLink } from '../../patterns/AppLink'
 import { Callout, Code } from './parts'
 import { CODEX_SERVER_KEY, serverKey, verifyQuestion } from './serverKey'
@@ -40,10 +40,6 @@ function TeamPlanNote({ brand, url }: { brand: string; url: string }) {
 
 const CLAUDE_CONNECTORS_URL = 'https://claude.ai/customize/connectors'
 
-export function claudeAddUrl(brand: string, url: string) {
-  return `${CLAUDE_CONNECTORS_URL}?modal=add-custom-connector&connectorName=${encodeURIComponent(brand)}&connectorUrl=${encodeURIComponent(url)}`
-}
-
 function ExternalButton({
   href,
   variant,
@@ -64,35 +60,14 @@ function ExternalButton({
   )
 }
 
-export function AdminRequestFold({ brand, url }: { brand: string; url: string }) {
-  return (
-    <Collapsible>
-      <Collapsible.Trigger asChild>
-        <ButtonInline>On a Team or Enterprise plan?</ButtonInline>
-      </Collapsible.Trigger>
-      <Collapsible.Content>
-        <div className="tw:mt-2 tw:flex tw:flex-col tw:gap-2">
-          <p className="tw:m-0">
-            Only a workspace owner can add a custom connector, so <strong>Add to Claude</strong> may
-            be greyed out for you. Check the Connectors list first, since one owner adding it once
-            covers the whole workspace. Still not there? Send your Claude admin this request.
-          </p>
-          <CopyValue label="Copy request for your admin" value={adminRequest(brand, url)} />
-        </div>
-      </Collapsible.Content>
-    </Collapsible>
-  )
-}
-
-const VERIFY_SUCCESS = (brand: string) =>
-  `If ${brand} answers with the data and documents you can reach, you're set.`
+const VERIFY_SUCCESS = "If it answers with your data and documents, you're set."
 
 function Verify({ brand, where }: { brand: string; where: string }) {
   return (
     <>
       <p className="tw:m-0">{where}</p>
       <SetupCopyChip label="the question" value={verifyQuestion(brand)} />
-      <SetupHint>{VERIFY_SUCCESS(brand)}</SetupHint>
+      <p className="tw:m-0 tw:text-sm">{VERIFY_SUCCESS}</p>
     </>
   )
 }
@@ -103,18 +78,17 @@ export function guideSteps(
   url: string,
   brandShort?: string,
 ): GuideStep[] {
-  const verifyTitle = 'Check it works'
+  const verifyTitle = 'Ask your first question'
   const key = serverKey(brandShort || brand)
   const codexKey = CODEX_SERVER_KEY
   switch (id) {
     case 'claude':
       return [
         {
-          title: `Connect ${brand} in Claude`,
+          title: 'Open Connectors in Claude',
           body: (
             <p>
-              Open <strong>Claude › Customize › Connectors</strong> and click{' '}
-              <strong>Connect</strong> next to {brand}.
+              Find <strong>{brand}</strong> in the list and click <strong>Connect</strong>.
             </p>
           ),
           actions: (
@@ -124,41 +98,36 @@ export function guideSteps(
           ),
           extra: (
             <>
-              <p className="tw:flex tw:flex-wrap tw:items-center tw:gap-x-2 tw:gap-y-2">
-                <span>Don't see it?</span>
-                <ExternalButton href={claudeAddUrl(brand, url)} variant="secondary" small>
-                  Add to Claude
-                </ExternalButton>
-                <span>or copy the connector URL</span>
-                <SetupCopyChip label="connector URL" mono value={url} />
+              <p>
+                Not in the list? Click <strong>Add custom connector</strong>, name it {brand} and
+                paste this URL.
               </p>
-              <AdminRequestFold brand={brand} url={url} />
+              <SetupCopyChip label="connector URL" mono value={url} />
             </>
           ),
         },
         {
-          title: 'Sign in, then choose Always allow',
+          title: 'Sign in and allow',
           body: (
-            <>
-              <p>
-                Claude opens the {brand} sign-in. Use your usual account and click{' '}
-                <strong>Allow</strong>.
-              </p>
-              <p>
-                The first time Claude uses {brand} in a chat, choose <strong>Always allow</strong>{' '}
-                so it stops asking.
-              </p>
-            </>
+            <p>
+              Claude opens the {brand} sign-in. Use your work account, then click{' '}
+              <strong>Allow</strong>.
+            </p>
           ),
         },
         {
-          title: 'Check it works',
+          title: 'Ask your first question',
           body: (
             <>
-              <p>In a new chat with {brand} turned on, ask:</p>
+              <p>In a new Claude chat, ask:</p>
               <SetupCopyChip label="the question" value={verifyQuestion(brand)} />
-              <SetupHint>{VERIFY_SUCCESS(brand)}</SetupHint>
             </>
+          ),
+          extra: (
+            <p>
+              If it answers with your data and documents, you're set. When Claude asks to use{' '}
+              {brand}, pick <strong>Always allow</strong>.
+            </p>
           ),
         },
       ]
@@ -166,39 +135,33 @@ export function guideSteps(
       return [
         {
           title: 'Add the server',
-          body: (
-            <>
-              <p className="tw:m-0">Needs Claude Code installed. Run this once in a terminal:</p>
-              <CopyValue
-                label="Command"
-                value={`claude mcp add --scope user --transport http ${key} ${url}`}
-              />
-              <p className="tw:m-0 tw:text-muted-foreground">
-                The server appears in a new Claude Code session, not in the one you run the command
-                in. Already connected Claude on the web with the same account? Then {brand} is
-                already available in Claude Code — no need to run the command.
-              </p>
-            </>
+          body: <p>Run this once in a terminal.</p>,
+          actions: (
+            <SetupCopyChip
+              label="the command"
+              mono
+              value={`claude mcp add --scope user --transport http ${key} ${url}`}
+            />
+          ),
+          extra: (
+            <p>
+              Already connected {brand} in Claude on the web with the same account? Skip this, it's
+              already in Claude Code.
+            </p>
           ),
         },
         {
           title: 'Sign in',
           body: (
-            <ol className="tw:m-0 tw:pl-5">
-              <li>Start a new Claude Code session.</li>
-              <li>
-                Run <Code>/mcp</Code> in Claude Code.
-              </li>
-              <li>
-                Choose <strong>{key}</strong> and select <strong>Authenticate</strong>.
-              </li>
-              <li>Approve access in your browser after signing in to {brand}.</li>
-            </ol>
+            <p>
+              Start a new Claude Code session, run <Code>/mcp</Code>, choose{' '}
+              <strong>{key}</strong> and pick <strong>Authenticate</strong>.
+            </p>
           ),
         },
         {
-          title: verifyTitle,
-          body: <Verify brand={brand} where="Once you've authenticated, ask your assistant:" />,
+          title: 'Ask your first question',
+          body: <Verify brand={brand} where="In that session, ask:" />,
         },
       ]
     case 'codex':
@@ -206,45 +169,38 @@ export function guideSteps(
         {
           title: 'Add the server',
           body: (
-            <>
-              <p className="tw:m-0">
-                Requires the Codex CLI (<Code>npm i -g @openai/codex</Code>). Run this once in a
-                terminal; Codex opens your browser to sign in to {brand}. One setup covers the Codex
-                CLI, the Codex app and the IDE extension.
-              </p>
-              <CopyValue label="Command" value={`codex mcp add ${codexKey} --url ${url}`} />
-            </>
+            <p>
+              Run this once in a terminal. Codex opens your browser to sign in to {brand}.
+            </p>
+          ),
+          actions: (
+            <SetupCopyChip label="the command" mono value={`codex mcp add ${codexKey} --url ${url}`} />
+          ),
+          extra: (
+            <p>
+              Needs the Codex CLI (<Code>npm i -g @openai/codex</Code>). One setup covers the CLI,
+              the app and the IDE extension.
+            </p>
           ),
         },
         {
           title: 'Sign in',
-          body: (
-            <>
-              <p className="tw:m-0">
-                If the browser did not open, or you need to sign in again later, run:
-              </p>
-              <CopyValue label="Command" value={`codex mcp login ${codexKey}`} />
-              <p className="tw:m-0">
-                Start a new Codex session to pick the server up. <Code>codex mcp list</Code> shows
-                that <strong>{codexKey}</strong> is configured.
-              </p>
-            </>
+          body: <p>Start a new Codex session. If the browser didn't open, run:</p>,
+          actions: (
+            <SetupCopyChip label="the command" mono value={`codex mcp login ${codexKey}`} />
           ),
         },
         {
           title: verifyTitle,
-          body: (
-            <>
-              <Verify brand={brand} where="Once you've authenticated, ask Codex:" />
-              <p className="tw:m-0">
-                This connects the server tools only. For data on your laptop, your skills and
-                session sync, follow{' '}
-                <AppLink href="/documentation/using-agnes-from-codex">
-                  Using {brand} from Codex
-                </AppLink>
-                ; that setup takes this server over.
-              </p>
-            </>
+          body: <Verify brand={brand} where="Ask Codex:" />,
+          extra: (
+            <p>
+              For data on your laptop and your skills, see{' '}
+              <AppLink href="/documentation/using-agnes-from-codex">
+                Using {brand} from Codex
+              </AppLink>
+              .
+            </p>
           ),
         },
       ]
@@ -254,32 +210,25 @@ export function guideSteps(
         {
           title: 'Add the server',
           body: (
-            <>
-              <p className="tw:m-0">
-                Requires a recent Cursor build with MCP support. Create or edit{' '}
-                <Code>.cursor/mcp.json</Code> (per project) or <Code>~/.cursor/mcp.json</Code>{' '}
-                (global):
-              </p>
-              <CopyValue label=".cursor/mcp.json" value={json} />
-            </>
+            <p>
+              Add this to <Code>~/.cursor/mcp.json</Code>, or to <Code>.cursor/mcp.json</Code> for
+              one project.
+            </p>
           ),
+          actions: <SetupCopyChip label="the config" mono value={json} />,
         },
         {
           title: 'Sign in',
           body: (
-            <ol className="tw:m-0 tw:pl-5">
-              <li>
-                Open <strong>Settings → MCP</strong>; the <strong>{key}</strong> server appears in
-                the list.
-              </li>
-              <li>Click the sign-in action next to it — a browser opens for the {brand} login.</li>
-              <li>Approve access; the tools become available in Agent and Composer.</li>
-            </ol>
+            <p>
+              Open <strong>Settings › MCP</strong>, click sign in next to <strong>{key}</strong> and
+              approve access in the browser.
+            </p>
           ),
         },
         {
           title: verifyTitle,
-          body: <Verify brand={brand} where="In Agent or Composer, ask:" />,
+          body: <Verify brand={brand} where="In Agent mode, ask:" />,
         },
       ]
     }
@@ -289,32 +238,19 @@ export function guideSteps(
         {
           title: 'Add the server',
           body: (
-            <>
-              <p className="tw:m-0">
-                Requires VS Code 1.101+ with the GitHub Copilot Chat extension. Either run{' '}
-                <strong>MCP: Add Server</strong> from the Command Palette, choose{' '}
-                <strong>HTTP</strong>, paste the connector URL and name it <strong>{key}</strong>;
-                or commit this to the workspace:
-              </p>
-              <CopyValue label=".vscode/mcp.json" value={json} />
-            </>
+            <p>
+              Add this to <Code>.vscode/mcp.json</Code>. Needs VS Code 1.101+ with Copilot Chat.
+            </p>
           ),
+          actions: <SetupCopyChip label="the config" mono value={json} />,
         },
         {
           title: 'Sign in',
           body: (
-            <ol className="tw:m-0 tw:pl-5">
-              <li>
-                Sign in to {brand} in the browser and click <strong>Allow</strong>.
-              </li>
-              <li>
-                Open <strong>Copilot Chat</strong> and switch the mode selector to{' '}
-                <strong>Agent</strong>.
-              </li>
-              <li>
-                Click the tools icon and enable <strong>{key}</strong>.
-              </li>
-            </ol>
+            <p>
+              Sign in to {brand} in the browser and click <strong>Allow</strong>. Then in Copilot
+              Chat switch to <strong>Agent</strong> and turn on <strong>{key}</strong> under tools.
+            </p>
           ),
         },
         {
@@ -400,30 +336,20 @@ export function guideSteps(
         {
           title: 'Add the connector',
           body: (
-            <>
-              <ol className="tw:m-0 tw:pl-5">
-                <li>
-                  Open the connector settings and add a <strong>custom connector</strong> (needs a
-                  plan that supports custom connectors).
-                </li>
-                <li>Paste the connector URL.</li>
-              </ol>
-              <CopyValue label="Connector URL" value={url} />
-            </>
+            <p>
+              In ChatGPT's connector settings, add a <strong>custom connector</strong> with this
+              URL. Your plan needs to support custom connectors.
+            </p>
           ),
+          actions: <SetupCopyChip label="connector URL" mono value={url} />,
         },
         {
           title: 'Sign in',
-          body: (
-            <ol className="tw:m-0 tw:pl-5">
-              <li>ChatGPT opens the browser for sign-in.</li>
-              <li>Approve the consent screen to finish.</li>
-            </ol>
-          ),
+          body: <p>ChatGPT opens the {brand} sign-in. Approve access to finish.</p>,
         },
         {
           title: verifyTitle,
-          body: <Verify brand={brand} where="Ask the assistant:" />,
+          body: <Verify brand={brand} where="In a new chat, ask:" />,
         },
       ]
     default:

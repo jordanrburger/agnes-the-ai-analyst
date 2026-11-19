@@ -19,9 +19,9 @@ import { selectionFor, otherTools, type ToolChoice, type ToolSelection } from '.
 import { Troubleshooting } from './Troubleshooting'
 
 const PROMPTS = [
-  'What can you see for me?',
   'Summarise the latest documents shared with me',
   'Which of my numbers changed this week?',
+  'What do we know about this client?',
 ]
 
 const CHOICE_NOTE: Record<ToolChoice, string> = {
@@ -114,22 +114,16 @@ export function ConnectChoice({
 
 function ConnectorsMock({ brand }: { brand: string }) {
   return (
-    <SetupPreview title="Where to click" caption="In Claude: Customize › Connectors">
+    <SetupPreview
+      title="What you'll see"
+      frame="Claude · Customize › Connectors"
+      caption={`Click Connect next to ${brand}.`}
+    >
       <SetupMockRows
+        action="Connect"
         rows={[
-          {
-            id: 'drive',
-            icon: <PlugIcon size={14} />,
-            label: 'Google Drive',
-            status: 'Connected',
-          },
-          {
-            id: 'brand',
-            icon: <SparklesIcon size={14} />,
-            label: brand,
-            status: 'Custom',
-            highlight: true,
-          },
+          { id: 'drive', icon: <PlugIcon size={14} />, label: 'Google Drive', status: 'Connected' },
+          { id: 'brand', icon: <SparklesIcon size={14} />, label: brand, status: '', highlight: true },
           { id: 'calendar', icon: <PlugIcon size={14} />, label: 'Calendar', status: 'Connected' },
         ]}
       />
@@ -139,7 +133,11 @@ function ConnectorsMock({ brand }: { brand: string }) {
 
 function TerminalMock({ serverName }: { serverName: string }) {
   return (
-    <SetupPreview title="Where to look" caption="In Claude Code, in a new session">
+    <SetupPreview
+      title="What you'll see"
+      frame="Claude Code"
+      caption={`Choose ${serverName}, then Authenticate.`}
+    >
       <SetupMockTerminal
         lines={[
           { text: '/mcp', tone: 'prompt' },
@@ -196,7 +194,8 @@ export function ConnectBody({
       {choice === 'terminal' ? null : (
         <Troubleshooting
           brand={brand}
-          topics={choice === 'claude' ? ['permission', 'signin'] : ['signin']}
+          url={url}
+          topics={choice === 'claude' ? ['admin', 'permission', 'signin'] : ['signin']}
         />
       )}
       <p className="tw:m-0">
@@ -211,7 +210,7 @@ export function ConnectBody({
       {choice === 'claude-code' ? (
         <TerminalMock serverName={serverKey(brandShort || brand)} />
       ) : null}
-      <SetupPrompts title="Once you're connected, ask" prompts={PROMPTS} />
+      {choice === 'terminal' ? null : <SetupPrompts title="Then try asking" prompts={PROMPTS} />}
     </>
   )
 
@@ -242,6 +241,7 @@ export function ConnectBody({
           <Segmented
             type="single"
             size="small"
+            className="setup-subtools"
             aria-label="Choose another tool"
             value={pickedOther.id}
             onValueChange={(value: string) => value && onPickOther(value)}
