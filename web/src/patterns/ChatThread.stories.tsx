@@ -18,6 +18,7 @@ import {
   ChatAnswerActions,
   ChatAnswerFrame,
   ChatCardEyebrow,
+  ChatDataTable,
   ChatFootPanel,
   ChatFootHover,
   ChatFootToggle,
@@ -132,6 +133,36 @@ export const Suggestions: Story = {
         </Button>
       </ChatAnswerActions>
     </ChatAnswerFrame>
+  ),
+}
+
+export const DataTable: Story = {
+  args: { title: '', chip: null },
+  render: () => (
+    <div style={{ maxWidth: 720 }}>
+      <ChatDataTable
+        columns={[
+          { key: 'country', label: 'Country' },
+          { key: 'sessions', label: 'Sessions', numeric: true },
+        ]}
+        rows={[
+          ['CZ', '1,204'],
+          ['DE', '998'],
+          ['US', '542'],
+        ]}
+        caption={
+          <>
+            <span className="chat-data__title">Web sessions</span>
+            <span>3 rows</span>
+          </>
+        }
+        actions={
+          <Button variant="invisible" size="icon-xs" aria-label="Copy table">
+            <Copy aria-hidden />
+          </Button>
+        }
+      />
+    </div>
   ),
 }
 

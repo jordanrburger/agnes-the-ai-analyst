@@ -28,7 +28,8 @@ export const KeyNumberCard = ({
           variant="invisible"
           size="small"
           className="chat-key-number__pin"
-          disabled={pinned || pinning}
+          disabled={pinning}
+          disabledReason={pinned ? 'Already pinned to Home' : undefined}
           onClick={() => pinNow(pin)}
         >
           <Pin aria-hidden size={13} />
