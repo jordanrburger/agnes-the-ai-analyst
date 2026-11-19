@@ -105,7 +105,7 @@ def test_gateway_and_api_reverse_proxy_rules_untouched():
     assert "reverse_proxy api1:8000 api2:8000" in text
     api_blocks = [text[i : text.index("\n\t}", i)] for i in range(len(text)) if text.startswith("reverse_proxy api1:8000 api2:8000 {", i)]
     assert len(api_blocks) == 2
-    assert all("lb_policy least_conn" in block for block in api_blocks)
+    assert all("lb_policy least_conn" in [line.strip() for line in block.splitlines()] for block in api_blocks)
 
 
 def _reader_block() -> str:

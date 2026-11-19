@@ -616,7 +616,7 @@ grep -qF "docker compose up -d --no-deps api3" "$transcript" \
     && fail "C2: api3 must never be recreated once api2's recreate failed"
 grep -q -E -- "docker compose up -d( --scale [^ ]+)*$" "$transcript" \
     && fail "C2: the converging up -d must not run after an aborted rollout"
-grep -qF "docker compose up -d --no-deps api2" "$transcript" \
+grep -qx "docker compose up -d --no-deps api2" "$transcript" \
     || fail "C2: the api2 recreate must have been attempted"
 grep -q "docker compose up -d --no-deps api2 exited non-zero" "$transcript" \
     || fail "C2: the abort must name the replica whose recreate failed"
@@ -636,8 +636,11 @@ TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
     WEBHOOK_URL="" \
     PATH="$fake_bin:$PATH" \
     bash "$sandboxed" || fail "C2: the retry tick must finish the rollout"
-grep -qF "docker compose up -d --no-deps api3" "$transcript" \
-    || fail "C2: the next tick must resume the unfinished rollout even with no image or config drift left"
+l_api3_ready=$(grep -n -F -- "docker compose exec -T api3 curl" "$transcript" | tail -1 | cut -d: -f1)
+l_retry_converge=$(grep -n -E -- "^docker compose up -d( --scale [^ ]+)*$" "$transcript" | tail -1 | cut -d: -f1)
+[ -n "$l_api3_ready" ] || fail "C2: the next tick must resume the unfinished rollout even with no image or config drift left"
+[ -n "$l_retry_converge" ] && [ "$l_api3_ready" -lt "$l_retry_converge" ] \
+    || fail "C2: the resumed rollout must converge the remaining services after api3 is ready"
 [ -e "$tmp/opt/agnes/.agnes-rollout-pending" ] \
     && fail "C2: the resumed rollout must clear the marker once it completes"
 echo "OK: C2 — a failed replica recreate aborts before readiness polling and convergence, and the next tick resumes it"
