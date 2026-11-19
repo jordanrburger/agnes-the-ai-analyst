@@ -965,6 +965,50 @@ def test_a_guest_choosing_the_reader_keeps_that_choice_for_the_page(client, doc)
     assert chose.headers.get("cache-control") == "no-store"
 
 
+def test_only_a_guest_commenter_chrome_keeps_drafts_and_only_with_form_responses_and_guests_on(client, doc):
+    share = str(doc["doc"]["share_id"])
+    artifact_id = str(doc["doc"]["id"])
+    guest = _signed_in_guest(client, doc, "ada@example.org", level="contribute")
+    page = client.get(f"/p/{share}", headers=NAVIGATE)
+    assert page.status_code == 200, page.text[:300]
+    reader = f'data-draft-reader="g:{guest["id"]}"'
+    assert page.text.count(reader) == 2
+    assert 'data-draft-page=""' in page.text
+    assert 'id="gr-draft"' in page.text
+    assert "/_static/guest-drafts.js" in page.text
+    version = re.search(r'data-draft-version="(\d+)"', page.text).group(1)
+    frame_src = unescape(_marked(page, 'id="gr-frame"', "src"))
+    assert f"v={version}&" in frame_src and "latest=1" in frame_src
+    frame = client.get(frame_src)
+    assert f'data-version="{version}"' in frame.text and f'data-share="{share}"' in frame.text
+    load = re.search(r'data-draft-load="([0-9a-f]{32})"', page.text).group(1)
+    assert f"dl={load}" in frame_src
+    assert f'data-draft-load="{load}"' in frame.text
+    for bad in ("", "&dl=NOTHEX", "&dl=" + "a" * 31):
+        other = client.get(f"/p/{share}/guest/frame?v={version}{bad}").text
+        assert 'data-form-responses="1"' in other and "data-draft-load" not in other
+
+    guest = _signed_in_guest(client, doc, "ada@example.org", level="read")
+    page = client.get(f"/p/{share}", headers=NAVIGATE)
+    assert page.text.count(f'data-draft-reader="g:{guest["id"]}"') == 1
+    assert 'id="gr-draft"' not in page.text
+    assert "/_static/guest-drafts.js" in page.text
+
+    guest = _signed_in_guest(client, doc, "ada@example.org", level="contribute")
+    doc["svc"].update_settings(actor=doc["owner"], artifact_id=artifact_id, form_responses=False)
+    off = client.get(f"/p/{share}", headers=NAVIGATE).text
+    assert off.count(f'data-draft-reader="g:{guest["id"]}"') == 1
+    assert "data-draft-version" not in off and 'id="gr-draft"' not in off
+    assert "/_static/guest-drafts.js" in off
+    review = client.get(f"/p/{share}/review", headers=NAVIGATE).text
+    assert f'data-draft-reader="g:{guest["id"]}"' in review and "/_static/guest-drafts.js" in review
+    assert 'data-form-responses="1"' not in client.get(f"/p/{share}/guest/frame").text
+
+    doc["svc"].update_settings(actor=doc["owner"], artifact_id=artifact_id, form_responses=True)
+    doc["on"] = False
+    assert "data-draft-reader" not in client.get(f"/p/{share}", headers=NAVIGATE).text
+
+
 _WATCH = re.compile(r'<script src="/_static/version-watch\.js"[^>]*>')
 
 
