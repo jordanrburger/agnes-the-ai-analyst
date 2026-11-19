@@ -95,12 +95,13 @@ function Home({
   const agents = unit.agents ?? []
   const coverage = unit.coverage ?? []
   const owned = unit.owned ?? []
+  const directMembers = unit.direct_members ?? []
   const hiddenOwned = unit.owned_hidden_count ?? 0
   const operations = unit.operations
   const median = answerTime(operations?.median_answer_seconds)
   const lines = useShowMore(responsibilities, FIRST)
   const gaps = useShowMore(coverage, FIRST)
-  const members = useShowMore(unit.direct_members, FIRST)
+  const members = useShowMore(directMembers, FIRST)
   const unitAgents = useShowMore(agents, FIRST)
   const items = useShowMore(owned, FIRST)
   const unlisted = Math.max((unit.responsibility_count ?? 0) - responsibilities.length, 0)
@@ -186,7 +187,7 @@ function Home({
         )}
         <ShowMoreRow {...gaps} singular="more gap" />
       </SidePanelSection>
-      {(unit.sub_units.length > 0 || unit.direct_members.length > 0 || agents.length > 0) && (
+      {(unit.sub_units.length > 0 || directMembers.length > 0 || agents.length > 0) && (
         <SidePanelSection title="People and agents">
           {unit.sub_units.map((sub) => (
             <ListRow

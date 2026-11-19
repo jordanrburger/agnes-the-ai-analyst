@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Collection
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -80,10 +81,18 @@ def _named(holder: dict[str, Any]) -> dict[str, Any]:
     return holder
 
 
-def _is_holder(row: dict[str, Any], caller_id: str, agent_owners: dict[str, str | None]) -> bool:
+def _is_holder(
+    row: dict[str, Any],
+    caller_id: str,
+    agent_owners: dict[str, str | None],
+    own_agents: Collection[str] | None = None,
+) -> bool:
     if row.get("holder_kind") == "person":
         return row.get("holder_id") == caller_id
-    return bool(caller_id) and agent_owners.get(row.get("holder_id") or "") == caller_id
+    holder_id = row.get("holder_id") or ""
+    if own_agents is not None and holder_id not in own_agents:
+        return False
+    return bool(caller_id) and agent_owners.get(holder_id) == caller_id
 
 
 def may_see(
@@ -93,9 +102,10 @@ def may_see(
     visible_agents: set[str],
     agent_owners: dict[str, str | None] | None = None,
     hidden: dict[str, str] | None = None,
+    own_agents: Collection[str] | None = None,
 ) -> bool:
     owners = agent_owners or {}
-    if _is_holder(row, caller_id, owners):
+    if _is_holder(row, caller_id, owners, own_agents):
         return True
     if row.get("state") in HOLDER_ONLY_STATES:
         return False
@@ -106,7 +116,9 @@ def may_see(
     return False
 
 
-def outputs(rows: list[dict[str, Any]], caller_id: str) -> list[dict[str, Any]]:
+def outputs(
+    rows: list[dict[str, Any]], caller_id: str, own_agents: Collection[str] | None = None
+) -> list[dict[str, Any]]:
     if not rows:
         return []
     agent_ids = sorted({r["holder_id"] for r in rows if r.get("holder_kind") == "agent"})
@@ -120,7 +132,7 @@ def outputs(rows: list[dict[str, Any]], caller_id: str) -> list[dict[str, Any]]:
     owners = {aid: a.get("owner_user_id") for aid, a in live_agents.items()}
     since = datetime.now(UTC) - timedelta(days=LOOKBACK_DAYS)
     confirmations = capability_evidence_repo().confirmations([r["id"] for r in rows], since)
-    mine_topics = {r["topic_id"] for r in rows if r.get("topic_id") and _is_holder(r, caller_id, owners)}
+    mine_topics = {r["topic_id"] for r in rows if r.get("topic_id") and _is_holder(r, caller_id, owners, own_agents)}
     topic_names: dict[str, str | None] = {}
     if mine_topics:
         topic_names = {
@@ -139,7 +151,7 @@ def outputs(rows: list[dict[str, Any]], caller_id: str) -> list[dict[str, Any]]:
                 holder = _agent_holder(agent, users.get(agent.get("owner_user_id") or "") or {})
         if holder is None:
             continue
-        mine = _is_holder(r, caller_id, owners)
+        mine = _is_holder(r, caller_id, owners, own_agents)
         found = confirmations.get(r["id"]) or {}
         topic_id = r.get("topic_id")
         out.append(
@@ -265,6 +277,7 @@ def find(
     limit: int,
     offset: int,
     visible_agents: set[str] | None = None,
+    own_agents: Collection[str] | None = None,
 ) -> dict[str, Any]:
     caller_id = str(caller.get("id") or "")
     response: dict[str, Any] = {"items": [], "total": 0, "limit": limit, "offset": offset}
@@ -279,9 +292,13 @@ def find(
         rows = [r for r in rows if r["holder_kind"] == "agent" and r["holder_id"] == agent_id]
     owners = _owners(rows, visible)
     hidden = hidden_people()
-    seen = [r for r in rows if may_see(r, caller_id, visible_agents=visible, agent_owners=owners, hidden=hidden)]
+    seen = [
+        r
+        for r in rows
+        if may_see(r, caller_id, visible_agents=visible, agent_owners=owners, hidden=hidden, own_agents=own_agents)
+    ]
     wanted = terms(q)
-    found = [o for o in outputs(seen, caller_id) if matches(o, wanted)]
+    found = [o for o in outputs(seen, caller_id, own_agents) if matches(o, wanted)]
     candidates = [o["holder"]["accountable"].get("email") for o in found] + [caller.get("email")]
     emails = sorted({e for e in (normalize_email(c) for c in candidates) if e})
     paths = placed_units(directory_repo().attributes_by_email(emails), emails) if emails else {}
