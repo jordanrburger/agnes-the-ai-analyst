@@ -2183,6 +2183,31 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="memory_reconcile_earlier_captures",
+        purpose="rollout",
+        issue=7853,
+        introduced="2026-11-19",
+        config_keys=("features", "memory_reconcile_earlier_captures"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "When a conversation that kept going is captured again with a later end, its earlier capture's proposal "
+            "evidence is reconciled like a re-read of the same end, except that it is re-pointed only to a new signal "
+            "with the same wording (never by subject alone, so a correction reaches the agent): moved to the new end, "
+            "kept while `memory_keep_quoted_evidence` is on and its quote is still in the conversation, otherwise "
+            "withdrawn, with `memory.evidence_superseded` in the audit log. Withdrawn evidence is never restored: a row "
+            "from an earlier end whose new wording a withdrawn row of the same proposal holds is withdrawn too. "
+            "When the agent attaches signal evidence from that conversation to the same proposal, "
+            "evidence from it kept by its quote is withdrawn with the same audit action, so one conversation leaves "
+            "one row. Off: evidence from an earlier capture stays as it was. Needs `corporate_memory_v2` on. Read on "
+            "each capture and each time evidence is attached."
+        ),
+    ),
+    Switch(
         name="memory_defined_term_guard",
         purpose="rollout",
         issue=3839,
