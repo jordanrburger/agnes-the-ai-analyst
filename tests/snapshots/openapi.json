@@ -90270,7 +90270,7 @@
             "type": "array"
           },
           "conflict_items": {
-            "description": "For a `resolve_conflict` proposal, the items involved: its target first, then the items it retires, each with its current title, or `null` for an item the reviewer may not see. Empty for any other action, and while the `improvement_five_tabs` switch is off.",
+            "description": "For a `resolve_conflict` proposal, the items involved: its target first, then the items it retires, each with its current title, or `null` for an item the reviewer may not see. Empty for any other action.",
             "items": {
               "$ref": "#/components/schemas/ConflictItemOut"
             },
@@ -90783,7 +90783,7 @@
             "type": "array"
           },
           "conflict_items": {
-            "description": "For a `resolve_conflict` proposal, the items involved: its target first, then the items it retires, each with its current title, or `null` for an item the reviewer may not see. Empty for any other action, and while the `improvement_five_tabs` switch is off.",
+            "description": "For a `resolve_conflict` proposal, the items involved: its target first, then the items it retires, each with its current title, or `null` for an item the reviewer may not see. Empty for any other action.",
             "items": {
               "$ref": "#/components/schemas/ConflictItemOut"
             },
@@ -91528,17 +91528,6 @@
             ],
             "title": "Curator Routing"
           },
-          "curator_tools": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Curator Tools"
-          },
           "data_requests": {
             "anyOf": [
               {
@@ -91549,17 +91538,6 @@
               }
             ],
             "title": "Data Requests"
-          },
-          "five_tabs": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Five Tabs"
           },
           "metric_notes": {
             "anyOf": [
@@ -251306,7 +251284,7 @@
     },
     "/api/memory/curated-questions": {
       "get": {
-        "description": "The open knowledge questions in the domains you curate, for reading: an admin who may read conversation\ntranscripts sees every question that has a domain, any other caller only the domains their curation grants name\n(curators already read their domains' conversation evidence). Same rows as `GET /api/memory/open-questions` without the conversations they came from (`samples` is\nempty) and without merge suggestions; answering, dismissing and every other change stay admin-only. A question\nwith no domain set by an admin is not listed (a suggested domain does not count unless question asks are on and\nit clears the confidence bar, `domain_confident`), and while curator routing is\non an entry that is not a question is left out. Needs curator review tools on (`404 not_found` otherwise) and a curation grant\n(`403 not_a_curator`).",
+        "description": "The open knowledge questions in the domains you curate, for reading: an admin who may read conversation\ntranscripts sees every question that has a domain, any other caller only the domains their curation grants name\n(curators already read their domains' conversation evidence). Same rows as `GET /api/memory/open-questions` without the conversations they came from (`samples` is\nempty) and without merge suggestions; answering, dismissing and every other change stay admin-only. A question\nwith no domain set by an admin is not listed (a suggested domain does not count unless question asks are on and\nit clears the confidence bar, `domain_confident`), and while curator routing is\non an entry that is not a question is left out. Needs a curation grant (`403 not_a_curator`).",
         "operationId": "list_curated_open_questions_api_memory_curated_questions_get",
         "parameters": [
           {
@@ -253272,7 +253250,7 @@
     },
     "/api/memory/proposals/{proposal_id}/cosign": {
       "put": {
-        "description": "Co-sign a memory proposal for one of its domains: \"Looks right for Sales\". Domain curators only.\n\nFor a proposal that names several domains when no one curates all of them, so an admin decides it. A curator\nof one of those domains records that it looks right for that domain; the proposal lists it in `cosigns`\n(one per domain, a later co-sign for the same domain replaces the earlier one) and the admin still approves\nor rejects. Needs curator review tools on (`404 not_found`). `403 not_a_curator` for a domain the caller\ndoes not curate or the proposal does not name, `409 proposal_not_open` once it is decided, and\n`409 curator_decides` when the caller may decide it themselves, and `409 proposal_changed` when its statement or\ndomains changed meanwhile; an admin decides instead of co-signing (`409 admin_decides`). A co-sign is tied to\nthe statement it approved: once the statement is edited or merged, or the domain is dropped, it is no longer\nlisted.",
+        "description": "Co-sign a memory proposal for one of its domains: \"Looks right for Sales\". Domain curators only.\n\nFor a proposal that names several domains when no one curates all of them, so an admin decides it. A curator\nof one of those domains records that it looks right for that domain; the proposal lists it in `cosigns`\n(one per domain, a later co-sign for the same domain replaces the earlier one) and the admin still approves\nor rejects. `403 not_a_curator` for a domain the caller\ndoes not curate or the proposal does not name, `409 proposal_not_open` once it is decided, and\n`409 curator_decides` when the caller may decide it themselves, and `409 proposal_changed` when its statement or\ndomains changed meanwhile; an admin decides instead of co-signing (`409 admin_decides`). A co-sign is tied to\nthe statement it approved: once the statement is edited or merged, or the domain is dropped, it is no longer\nlisted.",
         "operationId": "cosign_memory_proposal_api_memory_proposals__proposal_id__cosign_put",
         "parameters": [
           {
@@ -254048,7 +254026,7 @@
     },
     "/api/memory/reach": {
       "get": {
-        "description": "Who an item with this scope and these domains would reach, as `shared_with` says it on proposals and items.\n\nAdmins, or a curator of every domain asked about (`403 not_a_curator` otherwise). Used by the Approve dialog before a decision while memory decision effects are on;\n`404` while they are off. `reaches_almost_no_one` is true when the scope names a group that cannot read the\ndomains.",
+        "description": "Who an item with this scope and these domains would reach, as `shared_with` says it on proposals and items.\n\nAdmins, or a curator of every domain asked about (`403 not_a_curator` otherwise). Used by the Approve dialog before a decision.\n`reaches_almost_no_one` is true when the scope names a group that cannot read the\ndomains.",
         "operationId": "preview_memory_reach_api_memory_reach_get",
         "parameters": [
           {

@@ -1175,7 +1175,7 @@ Four keys under `corporate_memory_v2`, read on every call:
 - `check_parallel_attempts` (default `4`, `1` to `16`) — how many attempts of one
   proposal's evaluation run at the same time, each in its own chat session. `1`
   runs them one after another.
-- `check_early_stop` (default `false`, the `memory_check_early_stop` switch) — end an
+- `check_early_stop` (default `true`, the `memory_check_early_stop` switch) — end an
   evaluation as soon as the proposal can no longer be verified. After every
   attempt the runner takes the best lift the unfinished runs could still produce
   (every open run of the candidate arm passes, every open run of the baseline arm
@@ -1473,7 +1473,7 @@ strip (nav label "Improvement", under Library in the admin sidebar):
 | Loop health | `/admin/improvement/health` | admins | Whether each job of the loop runs, what memory costs, the signals arriving and how reviewers judged each kind; see *Loop health and Impact* below. |
 | Impact | `/admin/improvement/impact` | admins | Spec §10 criterion 7: proposals created and approved, the share verified, items delivered, and conversations an item reached beside ones none reached, per Conversation Theme, Category and Topic. |
 
-Unless the `improvement_five_tabs` switch is off (TEAG-956) the strip is five tabs:
+The strip is five tabs (TEAG-956):
 Review, Corporate memory, Open questions, Source gaps and Health & impact.
 Conflicts is Review filtered on the Resolve conflict action, with an Items
 involved column from the proposal's `conflict_items`; Health & impact is

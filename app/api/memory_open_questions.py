@@ -12,7 +12,7 @@ from app.auth.dependencies import require_person_credential
 from app.auth.super_admin import can_read_transcripts, require_transcript_access
 from app.services.admin_queue_notify import refreshes_admin_queue
 from src.audit_helpers import log_safe
-from src.corporate_memory.curation import curated_domain_ids, curator_tools_on, explicit_curated_domain_ids
+from src.corporate_memory.curation import curated_domain_ids, explicit_curated_domain_ids
 from src.corporate_memory.curator_routing import routing_on
 from src.corporate_memory.open_questions import (
     OpenQuestion,
@@ -196,7 +196,7 @@ def _domains(questions: list[OpenQuestion]) -> dict[str, OpenQuestionDomainOut]:
             continue
         routing = owners_for(domain_id)
         owner_ids = routing.user_ids if routing.source == SOURCE_DECISION_DOMAIN else []
-        curator_ids = curators_of(domain_id) if curator_tools_on() else []
+        curator_ids = curators_of(domain_id)
         info = users_repo().get_info_by_ids([*owner_ids, *curator_ids])
         domains[domain_id] = OpenQuestionDomainOut(
             domain_id=domain_id,
@@ -639,11 +639,8 @@ def list_curated_open_questions(
     empty) and without merge suggestions; answering, dismissing and every other change stay admin-only. A question
     with no domain set by an admin is not listed (a suggested domain does not count unless question asks are on and
     it clears the confidence bar, `domain_confident`), and while curator routing is
-    on an entry that is not a question is left out. Needs curator review tools on (`404 not_found` otherwise) and a curation grant
-    (`403 not_a_curator`).
+    on an entry that is not a question is left out. Needs a curation grant (`403 not_a_curator`).
     """
-    if not curator_tools_on():
-        raise HTTPException(status_code=404, detail={"error": "not_found"})
     curated = curated_domain_ids(user) if can_read_transcripts(user["id"]) else explicit_curated_domain_ids(user)
     if curated is not None and not curated:
         raise HTTPException(status_code=403, detail={"error": "not_a_curator"})

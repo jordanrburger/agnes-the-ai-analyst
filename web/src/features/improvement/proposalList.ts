@@ -92,27 +92,6 @@ export async function fetchKind(
   }
 }
 
-export async function fetchProposalsPage(
-  client: ImprovementApi,
-  status: Status,
-  cursors: KindCursors,
-  query?: string,
-): Promise<ProposalsPage> {
-  const pages = await Promise.all(
-    KINDS.flatMap((kind) => {
-      const cursor = cursors[kind]
-      return cursor === undefined ? [] : [fetchKind(client, kind, status, cursor, query)]
-    }),
-  )
-  const next: KindCursors = {}
-  for (const page of pages) if (page.next !== null) next[page.kind] = page.next
-  return {
-    rows: pages.flatMap((page) => page.rows).sort(queueOrder),
-    counts: sumCounts(pages.map((page) => page.counts)),
-    next: Object.keys(next).length > 0 ? next : null,
-  }
-}
-
 export function mergePages(pages: readonly ProposalsPage[] | undefined): ProposalSummary[] {
   const byId = new Map<string, ProposalSummary>()
   for (const page of pages ?? []) for (const row of page.rows) byId.set(row.id, row)

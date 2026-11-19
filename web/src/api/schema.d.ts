@@ -39788,9 +39788,7 @@ export interface components {
             curated_domain_ids?: string[] | null;
             curator: boolean;
             curator_routing?: boolean | null;
-            curator_tools?: boolean | null;
             data_requests?: boolean | null;
-            five_tabs?: boolean | null;
             metric_notes?: boolean | null;
             metric_owner: boolean;
             question_decide?: boolean | null;

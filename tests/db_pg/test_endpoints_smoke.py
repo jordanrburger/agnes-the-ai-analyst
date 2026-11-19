@@ -1178,26 +1178,18 @@ class TestMemoryReviewSmoke:
         else:
             assert [r.status_code for r in responses] == [404] * 4, [r.text for r in responses]
 
-    def test_merge_is_off_until_switched_on(self, seeded_app_both):
-        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
-        if seeded_app_both["backend"] == "duckdb":
-            pytest.skip("the memory review API answers the typed 501 on DuckDB (test_lists)")
-        body = {"other_id": "prop_y", "statement": "s", "expected_statement": "s", "expected_other_statement": "s"}
-        r = c.post("/api/memory/proposals/prop_x/merge", json=body, headers=h)
-        assert r.status_code == 404, r.text
-        assert r.json()["detail"] == {"error": "proposal_merge_disabled"}
-
-    def test_reach_preview_answers_404_when_switched_off(self, seeded_app_both, monkeypatch):
+    def test_merge_answers_404_when_switched_off(self, seeded_app_both, monkeypatch):
         from app import switches
 
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
         if seeded_app_both["backend"] == "duckdb":
             pytest.skip("the memory review API answers the typed 501 on DuckDB (test_lists)")
         real = switches.switch_value
-        monkeypatch.setattr(switches, "switch_value", lambda name: name != "memory_decision_effects" and real(name))
-        r = c.get("/api/memory/reach", params={"scope": "all"}, headers=h)
+        monkeypatch.setattr(switches, "switch_value", lambda name: name != "memory_proposal_merge" and real(name))
+        body = {"other_id": "prop_y", "statement": "s", "expected_statement": "s", "expected_other_statement": "s"}
+        r = c.post("/api/memory/proposals/prop_x/merge", json=body, headers=h)
         assert r.status_code == 404, r.text
-        assert r.json()["detail"] == {"error": "memory_decision_effects_disabled"}
+        assert r.json()["detail"] == {"error": "proposal_merge_disabled"}
 
     def test_requires_a_curator(self, seeded_app_both):
         c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
@@ -1206,21 +1198,6 @@ class TestMemoryReviewSmoke:
         r = c.get("/api/memory/proposals", headers=h)
         assert r.status_code == 403, r.text
         assert r.json()["detail"] == {"error": "not_a_curator"}
-
-    def test_curator_tools_answer_404_when_switched_off(self, seeded_app_both, monkeypatch):
-        from app import switches
-
-        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
-        if seeded_app_both["backend"] == "duckdb":
-            pytest.skip("the memory review API answers the typed 501 on DuckDB (test_lists)")
-        real = switches.switch_value
-        monkeypatch.setattr(switches, "switch_value", lambda name: name != "memory_curator_tools" and real(name))
-        responses = [
-            c.get("/api/memory/curated-questions", headers=h),
-            c.put("/api/memory/proposals/prop_x/cosign", json={"domain_id": "md_x"}, headers=h),
-        ]
-        assert [r.status_code for r in responses] == [404, 404], [r.text for r in responses]
-        assert {r.json()["detail"]["error"] for r in responses} == {"not_found"}
 
 
 class TestMemoryLoopReadsSmoke:
