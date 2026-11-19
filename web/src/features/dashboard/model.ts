@@ -448,6 +448,7 @@ export const NEEDS_ID = 'home-needs-you'
 export const TODAY_ID = 'home-today'
 export const TASKS_ID = 'home-tasks'
 export const NUMBERS_ID = 'home-numbers'
+export const STAGE_BRIEF_ID = 'home-stage-brief'
 export type TodayState = 'done' | 'failed' | 'running' | 'next' | 'needs-you'
 
 export interface TodayRun {

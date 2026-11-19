@@ -1,10 +1,11 @@
 import { Button } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import type { ApiClient } from '../../api/client'
 import { AppLink, ListRow, Timestamp } from '../../patterns'
 import { formatNumber } from '../../patterns/numberFormat'
-import { pluralize } from '../../patterns/pluralize'
+import { pluralize, pluralWord } from '../../patterns/pluralize'
 import { LandingList, LandingSection } from '../../patterns/LandingPage'
 import { InlineAnswer, ResolveRow } from '../../patterns/Resolve'
 import { SectionFailed } from '../../patterns/SectionEmpty'
@@ -17,6 +18,7 @@ import { bodyParts } from '../notifications/panels/panelFor'
 import { NotificationResolve } from '../notifications/ResolveActions'
 import { inlineKind, useInboxResolve, type InboxResolve } from '../notifications/useInboxResolve'
 import { upcomingItems, type DayGroup, type DayItem } from './dayModel'
+import { NUMBERS_ID, STAGE_BRIEF_ID } from './model'
 import { taskFact } from './rowFacts'
 import { LoadingRows, NeedItemRow } from './YourDay'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
@@ -27,6 +29,7 @@ import { lastShape, useRememberShape, useSettledHeight } from './lastShape'
 export const NEEDS_SHOWN = 6
 export const COMING_SHOWN = 3
 export const UP_NEXT_ID = 'home-up-next'
+export const COMING_ID = 'home-coming'
 
 export type Tier = 'needs' | 'coming' | 'info'
 
@@ -799,6 +802,66 @@ export function Triage({
   )
 }
 
+export function StageBrief() {
+  const { pending, asked, coming } = useTriage()
+  const [slot, setSlot] = useState<HTMLElement | null>(null)
+  useEffect(() => setSlot(document.getElementById(STAGE_BRIEF_ID)), [])
+  if (!slot) return null
+  const flagged = asked.filter(isFinding).length
+  const facts = [
+    {
+      key: 'numbers',
+      href: `#${NUMBERS_ID}`,
+      count: flagged,
+      label: pluralWord(flagged, 'number needs', 'numbers need') + ' attention',
+      none: 'No numbers flagged',
+      alert: flagged > 0,
+    },
+    {
+      key: 'needs',
+      href: `#${UP_NEXT_ID}`,
+      count: asked.length,
+      label: pluralWord(asked.length, 'thing needs', 'things need') + ' you',
+      none: 'Nothing needs you',
+      alert: false,
+    },
+    {
+      key: 'coming',
+      href: `#${COMING_ID}`,
+      count: coming.length,
+      label: 'coming up',
+      none: 'Nothing coming up',
+      alert: false,
+    },
+  ]
+  return createPortal(
+    <ul className="stage-brief" aria-label="Today at a glance" aria-busy={pending || undefined}>
+      {facts.map((fact) => (
+        <li key={fact.key}>
+          <AppLink
+            className="stage-brief__fact"
+            href={fact.href}
+            data-pending={pending || undefined}
+          >
+            {fact.alert && <span className="stage-brief__dot" aria-hidden="true" />}
+            {pending || fact.count > 0 ? (
+              <>
+                <span className="stage-brief__count">
+                  {pending ? '–' : formatNumber(fact.count)}
+                </span>
+                {fact.label}
+              </>
+            ) : (
+              fact.none
+            )}
+          </AppLink>
+        </li>
+      ))}
+    </ul>,
+    slot,
+  )
+}
+
 export function NeedsYou({
   newcomer = false,
   brand = 'Agnes',
@@ -888,6 +951,7 @@ export function UpNext() {
   return (
     <div className="up-next-tiers" data-triage="" ref={stable.ref} style={stable.style}>
       <LandingSection
+        id={COMING_ID}
         title="Coming up"
         count={pending ? undefined : coming.length}
         aside={coming.length > COMING_SHOWN ? seeAll('coming') : undefined}

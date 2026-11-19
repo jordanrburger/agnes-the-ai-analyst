@@ -12,7 +12,7 @@ import {
   useHomeSummary,
 } from '../features/dashboard/HomePage'
 import { DEFAULT_LAYOUT, useHomeLayout, type HomeLayout } from '../features/dashboard/homeLayout'
-import { firstName, greeting } from '../features/dashboard/model'
+import { STAGE_BRIEF_ID, firstName, greeting } from '../features/dashboard/model'
 import { MonitoringHome } from '../features/dashboard/MonitoringHome'
 import { LandingPage } from '../patterns/LandingPage'
 import { formatTimestamp } from '../patterns/timeFormat'
@@ -115,7 +115,9 @@ function DashboardRoute() {
       variant={column ? 'column' : undefined}
       eyebrow={column ? formatTimestamp(now, { mode: 'absolute', dateOnly: true }) : undefined}
       lead={
-        column ? undefined : (
+        column ? (
+          <div id={STAGE_BRIEF_ID} className="stage-brief-slot" />
+        ) : (
           <DayLead client={client} home={home} layout={layout} userId={bootstrap.user.id ?? ''} />
         )
       }

@@ -29,7 +29,7 @@ import { toast } from '../../patterns/toast'
 import { movedOrder, movedSentence, urgentSections, useUrgentDay, type MovedUp } from './urgent'
 import { ConnectGroupTile, NeedsYouCard, TasksCard, TodayCard } from './YourDay'
 import { DayPanelProvider } from './DayPanel'
-import { NeedsYou, Triage, UpNext } from './UpNext'
+import { NeedsYou, StageBrief, Triage, UpNext } from './UpNext'
 import { DoneForYou } from './DoneForYou'
 import { connectionGroup, withFeed, withMentions, type DayGroup } from './dayModel'
 import { useNeedsYou } from './needsYouSource'
@@ -870,8 +870,9 @@ export function HomeColumn({
     triage: on('triage') ? <UpNext /> : null,
     pickup: on('pickup') ? <PickUp client={client} /> : null,
   }
+  const staged = !editing && !!blocks.numbers
   const items = columnOrder(layout).flatMap((key) => {
-    const node = blocks[key]
+    const node = staged && key === 'numbers' ? null : blocks[key]
     return node ? [{ key, label: sectionLabel(key), width: 'full' as const, node }] : []
   })
   const hidden = COLUMN_SECTIONS.filter(
@@ -890,6 +891,8 @@ export function HomeColumn({
         onRetryMeetings={home.retryMeetings}
         onRetryTasks={home.retryTasks}
       >
+        <StageBrief />
+        {staged && <div className="home-stage-numbers">{blocks.numbers}</div>}
         {!editing && <NeedsYou newcomer={newcomer} brand={brand} />}
         {items.length > 0 || editing ? (
           <LandingArrange
