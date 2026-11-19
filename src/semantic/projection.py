@@ -932,6 +932,13 @@ _METRIC_CREATE_DEFAULTS = {
 def _metric_row_unchanged(stored: dict | None, row: dict) -> bool:
     if stored is None:
         return False
+    stored = dict(stored)
+    for key in ("validation", "sql_variants"):
+        if isinstance(stored.get(key), str):
+            try:
+                stored[key] = json.loads(stored[key])
+            except ValueError:
+                return False
     return all(stored.get(key) == value for key, value in {**_METRIC_CREATE_DEFAULTS, **row}.items())
 
 
@@ -940,7 +947,7 @@ def _column_row_unchanged(stored: dict | None, column: dict, column_source: str,
         return False
     return (
         (stored.get("source") or "") == column_source
-        and (stored.get("source_ref") or "") == (source_ref or "")
+        and ("source_ref" not in stored or (stored.get("source_ref") or "") == (source_ref or ""))
         and stored.get("confidence") == "manual"
         and stored.get("basetype") == column.get("datatype")
         and stored.get("description") == column.get("description")
