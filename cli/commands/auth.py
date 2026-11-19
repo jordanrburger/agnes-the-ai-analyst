@@ -120,8 +120,9 @@ def _store_personal_token(session_token: str, email: str) -> None:
     resp = api_post(
         "/auth/tokens",
         json={
-            "name": f"Agnes CLI ({socket.gethostname()})"[:80],
+            "name": f"Agnes CLI ({''.join(ch for ch in socket.gethostname() if ch.isprintable())})"[:80],
             "expires_in_days": _PASSWORD_LOGIN_TOKEN_DAYS,
+            "surface": "stack",
         },
         headers={"Authorization": f"Bearer {session_token}"},
     )

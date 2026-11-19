@@ -4877,6 +4877,16 @@ button.resource-chip:active {
   text-decoration: line-through;
 }
 
+.pattern-code__line[data-diff='added'] .pattern-code__word {
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--ds-accent-success-line) 40%, transparent);
+}
+
+.pattern-code__line[data-diff='removed'] .pattern-code__word {
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--ds-accent-danger-line) 40%, transparent);
+}
+
 .pattern-code__pre code {
   padding: 0;
   border: 0;
@@ -7476,12 +7486,14 @@ button.resource-chip:active {
   right: 2px;
   transform: translateY(-50%);
   opacity: 0;
+  pointer-events: none;
 }
 
 .list-row[data-action-reveal]:hover .list-row__action,
 .list-row[data-action-reveal]:focus-within .list-row__action,
 .list-row[data-action-reveal] .list-row__action:has([data-state='open']) {
   opacity: 1;
+  pointer-events: auto;
 }
 
 .list-row[data-action-reveal]:not([data-size='large']):is(:hover, :focus-within) .list-row__end,
@@ -7493,6 +7505,7 @@ button.resource-chip:active {
 @media (hover: none) {
   .list-row[data-action-reveal] .list-row__action {
     opacity: 1;
+    pointer-events: auto;
   }
 
   .list-row[data-action-reveal]:not([data-size='large']) {
@@ -7911,7 +7924,7 @@ button.resource-chip:active {
 .side-panel--docked__footer {
   flex: none;
   margin-top: var(--space-4);
-  padding: var(--space-3) 0 0;
+  padding: var(--space-3) 0 var(--space-4);
   border-top: 1px solid var(--ds-border);
   background: var(--ds-surface);
 }

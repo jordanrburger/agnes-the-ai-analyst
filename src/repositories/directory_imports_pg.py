@@ -148,30 +148,51 @@ def _flag(alias: str) -> str:
 
 
 def superseded_imports(conn: sa.Connection, source: str) -> dict[str, dict[str, Any]]:
-    """The applied imports of `source` that a later applied revert discarded, each with the revert that did.
+    """The applied imports of `source` that the active chain of reverts discarded, each with the revert that did.
 
-    An applied import Y is superseded while a revert R of an older import X is applied, not reverted itself and
-    not a no-change revert, and Y was applied after X and before R. Reverting R brings Y back in force.
+    Replays the applied history in order. An import joins the set in force; a revert restores the set that was in
+    force before the import it reverts, so reverting a revert brings back what that revert had discarded.
     """
-    found = (
+    events = (
         conn.execute(
             sa.text(
-                f"""SELECT DISTINCT ON (y.id) y.id, r.id AS by_id, r.summary ->> 'reverts_import' AS undone
-                    FROM directory_imports y
-                    JOIN directory_imports r
-                      ON r.source = y.source AND r.status = 'applied' AND NOT ({_flag("r")})
-                     AND r.summary ->> 'reverts_applied_at' IS NOT NULL
-                     AND CAST(r.summary ->> 'reverts_applied_at' AS timestamptz) < y.applied_at
-                     AND y.applied_at < r.applied_at
-                    WHERE y.source = :source AND y.status = 'applied' AND NOT ({_flag("y")})
-                    ORDER BY y.id, r.applied_at, r.id"""
+                f"""SELECT i.id, i.status, i.applied_at, i.reverts, i.summary ->> 'reverts_import' AS undone,
+                           CAST(i.summary ->> 'reverts_applied_at' AS timestamptz) AS undone_at
+                    FROM directory_imports i
+                    WHERE i.source = :source AND i.status IN ('applied','reverted') AND i.applied_at IS NOT NULL
+                      AND NOT ({_flag("i")})
+                    ORDER BY i.applied_at, i.id"""
             ),
             {"source": source},
         )
         .mappings()
         .all()
     )
-    return {r["id"]: {"superseded_by": r["by_id"], "superseded_reverts": r["undone"]} for r in found}
+    applied_at = {e["id"]: e["applied_at"] for e in events}
+    before: dict[str, frozenset[str]] = {}
+    force: frozenset[str] = frozenset()
+    discarded: dict[str, dict[str, Any]] = {}
+    for e in events:
+        before[e["id"]] = force
+        if e["reverts"] is None and e["undone"] is None and e["undone_at"] is None:
+            force = force | {e["id"]}
+            continue
+        if e["reverts"] in before:
+            restored = before[e["reverts"]]
+        elif e["undone_at"] is not None:
+            restored = frozenset(i for i in force if applied_at[i] < e["undone_at"])
+        else:
+            restored = force
+        for gone in force - restored:
+            discarded[gone] = {"superseded_by": e["id"], "superseded_reverts": e["undone"]}
+        for back in restored - force:
+            discarded.pop(back, None)
+        force = restored | {e["id"]}
+    return {i: found for i, found in discarded.items() if i not in force and _is_applied(events, i)}
+
+
+def _is_applied(events: list[Any], import_id: str) -> bool:
+    return any(e["id"] == import_id and e["status"] == "applied" for e in events)
 
 
 def _read_state(conn: sa.Connection, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:

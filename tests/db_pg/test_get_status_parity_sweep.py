@@ -131,15 +131,15 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "typed 501 on DuckDB, see app/api/admin_directory.py"
     ),
     "GET /api/admin/directory/differences": (
-        "directory_repo() is PG-only (0594_directory_source_rows, A3 ratchet); the gate dependency answers the "
+        "directory_repo() is PG-only (0606_directory_source_rows, A3 ratchet); the gate dependency answers the "
         "typed 501 on DuckDB, see app/api/admin_directory.py"
     ),
     "GET /api/admin/directory/unmatched": (
-        "directory_repo() is PG-only (0596_directory_identity_sync, A3 ratchet); the gate dependency answers the "
+        "directory_repo() is PG-only (0608_directory_identity_sync, A3 ratchet); the gate dependency answers the "
         "typed 501 on DuckDB, see app/api/admin_directory.py"
     ),
     "GET /api/admin/directory/departed": (
-        "directory_repo() is PG-only (0596_directory_identity_sync, A3 ratchet); the gate dependency answers the "
+        "directory_repo() is PG-only (0608_directory_identity_sync, A3 ratchet); the gate dependency answers the "
         "typed 501 on DuckDB, see app/api/admin_directory.py"
     ),
     "GET /api/directory/person": (
@@ -207,6 +207,10 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "the entry. The 501 is deliberate rather than a graceful empty listing: answering 200 "
         "with every agent in editor mode would fill the admin card with Bind buttons for a "
         "feature that cannot work on this backend."
+    ),
+    "GET /api/admin/session-analysis/sensitivity": (
+        "session_classification_repo() is PG-only (0595_session_classification, A3 ratchet) -- DuckDB has no "
+        "implementation to resolve; see src/repositories/session_classification_pg.py"
     ),
     "GET /api/admin/session-analysis/summary": (
         "session_facets_repo() is PG-only (0122_session_facets, A3 ratchet) -- DuckDB has no "
@@ -276,6 +280,10 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "GET /api/graph/corrections": (
         "graph_repo() is PG-only (A3 ratchet) -- DuckDB has no implementation "
         "to resolve; see src/repositories/graph_pg.py"
+    ),
+    "GET /api/admin/issue-connectors": (
+        "issue_connectors_repo() is PG-only (A3 ratchet) -- DuckDB answers the typed 501; see "
+        "src/repositories/issue_connectors_pg.py"
     ),
     "GET /api/admin/service-accounts": (
         "list_service_accounts() reads users.kind, a PG-only column (issue "
@@ -381,12 +389,9 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "GET /api/issues/mine": ("a reporter's own issues read `issue_reports`, a PG-only table (issue reporting step 1)"),
     "GET /api/admin/issues": ("the issue queue reads `issue_reports`, a PG-only table (issue reporting step 1)"),
     "GET /api/issues/assigned": (
-        "the responder queue reads `issue_reports`, a PG-only table; Postgres answers 404 while responder queues are off"
+        "the responder queue reads `issue_reports`, a PG-only table; Postgres answers 404 while triage or its rubric is off"
     ),
-    "GET /api/issues/shared": (
-        "the reports shared with the caller read `issue_participants`, a PG-only table; Postgres answers 404 while "
-        "participants are off"
-    ),
+    "GET /api/issues/shared": ("the reports shared with the caller read `issue_participants`, a PG-only table"),
     # LLM observability read surfaces (design 2026-09-08 §3.4/§3.5) —
     # parameter-free (every query param has a default) and each resolves a
     # PG-only repo as a FastAPI dependency before its own body runs.

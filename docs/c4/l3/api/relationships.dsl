@@ -152,6 +152,7 @@ apiCatalog -> appState "Registry, metric definitions, glossary terms, column met
 apiCatalog -> apiPolicies "Policy-substituted sample, scan, profile and effective schema" "in-process"
 apiCatalog -> apiSourceAccess "BigQuery enforcement mode, passthrough refusals and statement admission" "in-process"
 apiCatalog -> wkProfiler "Re-profiles a table on demand" "in-process"
+apiCatalog -> apiMcpSources "Certify and the daily certified query check fetch a query's MCP inputs as its owner through the reader-only passthrough service and the fetch engine" "in-process"
 
 apiManifest -> wkRuntime "Queues data-refresh" "job queue"
 apiManifest -> apiLibraryModels "Which packages are in the caller's stack" "in-process"
@@ -350,7 +351,7 @@ apiArtifactsReader -> apiArtifactKnowledgeSpaces "Reads current curation and bou
 apiArtifactsReader -> apiPatResolver "Resolves the PAT a CLI or agent reader presents; checks PAT expiry and session revocation" "in-process"
 apiArtifactsReader -> objectStore "Streams head documents and, by byte range, stored assets" "S3"
 apiArtifactsReader -> coordination "Reader-session end markers, view-as epochs and the spending of embed, preview and live-cursor ticket codes" "in-process or Redis"
-apiArtifactsReader -> appState "Artifacts, comments, shares, reader sessions, the asset references of each revision, a public-link reader's visit reports, a reader's live-cursor choice, guest invitations and sign-in challenges, and the guest sign-in key in the vault" "SQL"
+apiArtifactsReader -> appState "Artifacts, comments, shares, reader sessions, the asset references of each revision, a public-link reader's visit reports, a reader's live-cursor choice, guest invitations and sign-in challenges, a reader's unsent form answers and the receipts of the answers they sent, and the guest sign-in key in the vault" "SQL"
 apiArtifactsReader -> smtpRelay "Guest sign-in codes and links" "SMTP"
 apiArtifactsReader -> apiProductEvents "Records product events" "in-process"
 
@@ -571,6 +572,8 @@ apiWeb -> cliSharedContracts "Client capability table" "in-process"
 apiWeb -> appState "Page data" "SQL"
 apiWeb -> apiMarketplaceApi "Store page visibility gate, covers and owner display" "in-process"
 apiWeb -> apiArtifactsService "Artifact list, detail and content-system pages" "in-process"
+apiWeb -> coordination "Readable-link slowdown buckets" "in-process or Redis"
+apiWeb -> apiArtifactsReader "Link-preview tags and the anonymous-read rule for a readable link" "in-process"
 apiWeb -> cdnjs "/admin/prompts links the CodeMirror editor the browser loads" "HTTPS"
 
 apiChatClient -> gwChatApi "Chat WebSocket with last_seq; chat REST; per-user status stream" "WebSocket, HTTPS"

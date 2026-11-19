@@ -125,6 +125,7 @@ class ConversationExportRepoBundle:
     users: Any
     content_mode: str
     anonymizer: Callable[[str], str] | None = None
+    message_view: Callable[[str, list[Any]], tuple[list[Any], dict[str, Any]]] | None = None
     #: Cache of email -> resolved user_id, filled in as sessions are
     #: processed (a page rarely spans more than a handful of distinct
     #: owners, so this reduces the resolution from O(sessions) calls to
@@ -736,6 +737,18 @@ def _routed_export_calls(repo: Any, session_id: str, messages: list[dict], calls
     return {**calls, "routed_cost_complete": complete}
 
 
+def _shown_feedback(rows: list[Any], hidden: dict[str, Any]) -> list[Any]:
+    if not hidden:
+        return rows
+    return [{**row, "comment": None} for row in rows]
+
+
+def _viewed(bundle: ConversationExportRepoBundle, session_id: str, rows: list[Any]) -> tuple[list[Any], dict[str, Any]]:
+    if bundle.message_view is None:
+        return rows, {}
+    return bundle.message_view(session_id, list(rows))
+
+
 def iter_conversations(
     repo_bundle: ConversationExportRepoBundle,
     *,
@@ -810,7 +823,8 @@ def iter_conversations(
             "agent_id": row.get("agent_id"),
             "user_id": _resolve_user_id(repo_bundle, row.get("user_email")),
         }
-        messages = _messages_to_dicts(messages_by_session.get(sid, []))
+        shown, hidden = _viewed(repo_bundle, sid, messages_by_session.get(sid, []))
+        messages = _messages_to_dicts(shown)
         calls = None
         if sid in totals_by_session:
             calls = {**totals_by_session[sid], **statuses_by_session.get(sid, {})}
@@ -819,14 +833,14 @@ def iter_conversations(
             session_view,
             messages,
             calls,
-            feedback_by_session.get(sid, []),
+            _shown_feedback(feedback_by_session.get(sid, []), hidden),
             memories_by_session.get(sid, []),
             content_mode=repo_bundle.content_mode,
             anonymizer=repo_bundle.anonymizer,
             owner_email=row.get("user_email"),
             author_id_of=authors,
         )
-        records.append(record)
+        records.append({**record, **hidden})
     return records, next_cursor, keys
 
 
@@ -897,7 +911,8 @@ def records_for_session_ids(
             "agent_id": getattr(session, "agent_id", None),
             "user_id": _resolve_user_id(repo_bundle, getattr(session, "user_email", None)),
         }
-        messages = _messages_to_dicts(messages_by_session.get(sid, []))
+        shown, hidden = _viewed(repo_bundle, sid, messages_by_session.get(sid, []))
+        messages = _messages_to_dicts(shown)
         calls = None
         if sid in totals_by_session:
             calls = {**totals_by_session[sid], **statuses_by_session.get(sid, {})}
@@ -906,14 +921,14 @@ def records_for_session_ids(
             session_view,
             messages,
             calls,
-            feedback_by_session.get(sid, []),
+            _shown_feedback(feedback_by_session.get(sid, []), hidden),
             memories_by_session.get(sid, []),
             content_mode=repo_bundle.content_mode,
             anonymizer=repo_bundle.anonymizer,
             owner_email=getattr(session, "user_email", None),
             author_id_of=authors,
         )
-        records.append(record)
+        records.append({**record, **hidden})
     return records
 
 

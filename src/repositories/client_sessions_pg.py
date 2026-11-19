@@ -15,6 +15,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.engine import Connection, Engine
 
 from src.repositories.usage_turns_pg import delete_turns_in
+from src.session_telemetry.clients import STORED_CLIENTS
 from src.session_telemetry.events import SessionEvent
 from src.sql_ident import quote_ident
 
@@ -1220,7 +1221,7 @@ class ClientSessionsPgRepository:
                     "select client_session_id, owner_user_id from client_sessions "
                     "where client = any(:clients) and client_session_id = any(:ids)"
                 ),
-                {"clients": ["claude_code", "codex"], "ids": ids},
+                {"clients": list(STORED_CLIENTS), "ids": ids},
             ).all()
         owners: dict[str, set[str | None]] = {}
         for client_session_id, owner in rows:

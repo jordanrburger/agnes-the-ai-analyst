@@ -92,12 +92,12 @@ def test_provision_is_idempotent_reports_restart_only_for_chat_and_keeps_an_admi
     assert get_value("ai", "model") == "claude-sonnet-5-5"
 
 
-def test_request_labels_turn_on_the_label_switch(client):
+def test_request_labels_are_saved_without_a_label_switch(client):
     body = {**BODY, "request_labels": {"agnes_instance": "llm-test-b"}}
-    assert _post(client, body).json() == {"changed": True, "restart_required": True}
+    assert _post(client, body).json() == {"changed": True, "restart_required": False}
     reset_cache()
     assert get_value("ai", "vertex", "request_labels") == {"agnes_instance": "llm-test-b"}
-    assert get_value("features", "vertex_request_labels") is True
+    assert get_value("features", "vertex_request_labels") is None
     assert _post(client, body).json() == {"changed": False, "restart_required": False}
     assert _post(client, {**BODY, "request_labels": {"team": "x"}}).status_code == 200
     overflow = _post(client, {**BODY, "request_labels": {f"k{i}": "v" for i in range(27)}})
@@ -109,14 +109,24 @@ def test_request_labels_turn_on_the_label_switch(client):
     assert _post(client, fleet).json() == {"changed": False, "restart_required": False}
 
 
-def test_instance_slug_alone_turns_the_label_switch_on(client):
+def test_instance_slug_alone_is_saved_and_a_leftover_switch_key_never_counts_as_a_change(client):
+    import os
+    from pathlib import Path
+
+    import yaml
+
     assert _post(client, {**BODY, "instance_slug": "llm-test-a"}).json()["changed"] is True
     reset_cache()
     assert get_value("instance", "slug") == "llm-test-a"
-    assert get_value("features", "vertex_request_labels") is True
+    overlay = Path(os.environ["DATA_DIR"]) / "state" / "instance.yaml"
+    stored = yaml.safe_load(overlay.read_text())
+    stored.setdefault("features", {})["vertex_request_labels"] = False
+    overlay.write_text(yaml.safe_dump(stored))
+    reset_cache()
     assert get_value("ai", "vertex", "request_labels") is None
     for body in (
         {**BODY, "instance_slug": "llm-test-a"},
         {**BODY, "instance_slug": "llm-test-a", "request_labels": {}},
     ):
         assert _post(client, body).json() == {"changed": False, "restart_required": False}
+        assert yaml.safe_load(overlay.read_text())["features"]["vertex_request_labels"] is False

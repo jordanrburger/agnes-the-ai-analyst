@@ -269,8 +269,6 @@ class LiveDataService:
         from app.instance_config import get_metric_governance_enabled
 
         if query.parameters:
-            if not reader_params.enabled():
-                return {}
             declared = reader_params.projection(query)
             return {"parameters": declared} if declared is not None else {}
         if not get_metric_governance_enabled():

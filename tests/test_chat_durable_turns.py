@@ -247,6 +247,7 @@ def test_final_answer_metadata_distinguishes_user_stop_from_interruption_and_lat
         live.handle.emit({"type": "done"})
         assert await _wait_until(lambda: fake.turn(session.id, "t1")["exec_state"] == "ended")
         if reason is None:
+            assert await _wait_until(lambda: "t1" not in live.turns_undone)
             assert await mgr.cancel(session.id, expected_turn_id="t1") == "turn_changed"
         turn = dict(fake.turn(session.id, "t1"))
         recorded = live.last_turn_outcome

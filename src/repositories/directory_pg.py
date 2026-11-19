@@ -918,6 +918,7 @@ class DirectoryPgRepository:
                     assignments.append(f"{name} = :{name}")
                     params[name] = value
             if assignments:
+                assignments.append("version = version + 1")
                 conn.execute(sa.text(f"UPDATE org_sources SET {', '.join(assignments)} WHERE source = :source"), params)
         return True
 

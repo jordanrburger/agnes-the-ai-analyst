@@ -237,11 +237,11 @@ def _erase_agent_lessons_from(user_id: str) -> int:
     return erase_agent_lessons_from(user_id)
 
 
-def purge_session_analysis(thread_ids: Sequence[str]) -> PurgeReport:
+def purge_session_analysis(thread_ids: Sequence[str], source: str = ANALYST_SOURCE) -> PurgeReport:
     from src.repositories import improvement_proposals_repo, memory_signals_repo, session_facets_repo
 
     report = PurgeReport()
-    keys = [(ANALYST_SOURCE, thread_id) for thread_id in dict.fromkeys(thread_ids) if thread_id]
+    keys = [(source, thread_id) for thread_id in dict.fromkeys(thread_ids) if thread_id]
     if not keys:
         return report
     report.facets += _attempt(report, "session_facets", lambda: session_facets_repo().delete_threads(keys))
@@ -251,6 +251,29 @@ def purge_session_analysis(thread_ids: Sequence[str]) -> PurgeReport:
         "improvement_proposal_evidence",
         lambda: improvement_proposals_repo().delete_evidence_for_threads(keys),
     )
+    return report
+
+
+def withdraw_held_signals(thread_ids: Sequence[str], source: str = ANALYST_SOURCE) -> PurgeReport:
+    from src.repositories import improvement_proposals_repo, memory_signals_repo
+
+    report = PurgeReport()
+    keys = [(source, thread_id) for thread_id in dict.fromkeys(thread_ids) if thread_id]
+    if not keys:
+        return report
+    report.memory_signals += _attempt(report, "memory_signals", lambda: memory_signals_repo().delete_threads(keys))
+    report.proposal_evidence += _attempt(
+        report,
+        "improvement_proposal_evidence",
+        lambda: improvement_proposals_repo().delete_evidence_for_threads(keys),
+    )
+    return report
+
+
+def purge_transcript_files(session_files: Sequence[str]) -> PurgeReport:
+    report = PurgeReport()
+    for key in dict.fromkeys(key for key in session_files if key):
+        report.transcript_files += _attempt(report, "transcript_files", lambda key=key: _unlink_transcript(key))
     return report
 
 

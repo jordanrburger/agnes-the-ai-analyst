@@ -7,7 +7,7 @@ every pull request) and for humans. The project conventions live in
 check on every diff and what counts as a violation.
 
 Report every violation in sections 1-6 and 8-9 below as a **bug**, with the `file:line`
-of the added line (for section 9, cite the PR body's `Ticket` section).
+of the added line (for missing scenario evidence in section 6, cite the PR's validation section, and for section 9 its ticket section).
 Each one blocks the merge. Section 7 is advice: post it as a
 suggestion, never as a bug. For code findings, judge only lines the pull
 request adds or changes — never flag code the diff does not touch.
@@ -178,7 +178,7 @@ code is not precedent
 | A setting | `get_value(...)` (`app/instance_config.py`) inside the function, declared in `app/api/admin.py` `_KNOWN_FIELDS` | `os.environ`, a module-level constant, an `lru_cache` |
 | A secret | `system_secrets_repo().get("<feature>/<name>")` + a write-only admin endpoint | an environment variable, Secret Manager, `instance.yaml` |
 | An on/off/mode knob | a `Switch` in `app/switches.py` `SWITCHES` | a `get_value`/environment pair |
-| Gating a new feature | a rollout `Switch` (`purpose="rollout"`, `default=False`, `issue`, `introduced`) read with `switch_value` | a feature reachable with no switch, a `get_value` pair, a switch with no `issue` |
+| Staged enablement or an emergency off control for a feature | a `Switch` read with `switch_value` on every entry point: `purpose="rollout"` (`default=False`, `issue`, `introduced`) or `purpose="kill"` (default on) | a `get_value` pair, a rollout switch with no `issue`, a second switch for the same decision |
 | An MCP tool | `app/api/mcp/foundation_tools.py` + `FOUNDATION_TOOL_NAMES` | a tool added to one transport module |
 | A change to a page still on Jinja | extend `base_page.html` or `base_ds.html`, `--ds-*` tokens | `base.html`, a raw `#hex`, `var(--primary)`, a brand-new Jinja page (a new page is React, decision D1) |
 | A React SPA page (`web/`) | a `web/src/patterns/` archetype with its slots filled from the catalogue (`web/src/patterns/README.md`); a list toolbar of view tabs, search, one Filter menu and one Display menu (D22), on an `IndexPage` that supplies the frame, table, group rows, quiet row actions, details panel and dialogs (D31); header actions as at most one `secondaryAction`, the `primaryAction` (one New menu when several things can be created), then the ⋯ `menu` | a one-off layout component next to the route, a `@keboola/design` import in a route file, a feature-built filter bar, table frame, details drawer, dialog chrome or name cell (D31), an `IndexPage` sections list for kinds that share columns, a `Modal`/`Sheet`/`AlertModal`/`FullScreenModal` import in a feature or route, a new `bespoke.json` route, a `Select` used as a list filter, stat cards or a segmented control that pick records, a sort `Select` or clickable column headers, an action in the toolbar, a row of more than two visible header buttons or the free-form header `actions` slot, a new page stylesheet (decision D17), a new global file under `app/web/static/css\|js/` |
@@ -211,31 +211,43 @@ this rule. Rules: [`docs/c4/README.md`](docs/c4/README.md).
   those, as advisory;
 - `docs/c4/MODEL.md` and `docs/c4/DIAGRAMS.md`, which are generated.
 
-## 6. New features ship behind a rollout switch
+## 6. Verified feature delivery and operational switches
 
-**Rule.** A new feature (as `CLAUDE.md` defines it: something a user, admin or
-agent can newly see or use, or a changed behaviour of an existing capability;
-not a bug or security fix, copy, refactor, tooling, test or docs change, nor
-an additive low-risk improvement whose PR description says why it needs no
-switch) is gated by a `Switch` in `app/switches.py` with `purpose="rollout"`,
-`default=False`, an `issue` and an `introduced` date, and its code path is
-unreachable while the switch is off. When in doubt, it is a feature.
-Full text: [`CONTRIBUTING.md` → "New features ship behind a rollout switch"](CONTRIBUTING.md#new-features-ship-behind-a-rollout-switch).
+**Rule.** A behavior change is verified on the integrated candidate before it
+merges, and a verified feature ships enabled unless it needs a switch: a
+rollout switch for staged enablement, a default-on kill switch for a rapid
+shutdown independent of a deployment. A new outbound destination, a data
+export, a paid external call and a surface reachable without sign-in always
+have an operator off control. One task is one PR, review fixes included; a
+second PR needs the first one deployed and verified. Full text:
+[`CONTRIBUTING.md` → Dev workflow](CONTRIBUTING.md#dev-workflow) and
+[When a feature needs a rollout switch](CONTRIBUTING.md#when-a-feature-needs-a-rollout-switch).
 
 **Flag:**
 
-- a new route, page record, CLI command, MCP tool, agent behaviour, integration
-  or user-visible background job whose code path is reachable with no rollout
-  switch, and no existing switch the PR names as its gate;
-- a new rollout switch that is `default=True` without `default_on_since`, or
-  that has no `issue` or no `introduced`;
-- a switch that gates the feature only in the UI while the API, CLI or MCP path
-  stays reachable.
+- a behavior change whose validation section does not show the requested
+  scenario run on this candidate: name the unverified behavior and cite the
+  validation section. A faithful local run is enough; ask for a test
+  deployment only for behavior that depends on the deployment environment;
+- a change that sends instance data to a new outbound destination, exports
+  data, adds a paid external call or opens a surface reachable without sign-in,
+  and that an operator cannot turn off without a deployment: no kill or
+  rollout switch on the path, and no configuration without which it does not
+  run. The fleet telemetry export is exempt (`CONTRIBUTING.md` → *Telemetry
+  export*);
+- a change that needs staged enablement or rapid independent shutdown and whose
+  control is missing or leaves an API, CLI, MCP, UI or background path
+  reachable;
+- a new rollout or kill switch with neither operational need, or a second
+  control for surfaces governed by the same rollout decision;
+- a new rollout switch that has no `issue` or no `introduced`, starts enabled,
+  or lacks its registry, documentation or sweep entry.
 
-**Do not flag:** a bug fix, security fix, copy change, refactor, CI or tooling
-change, test, documentation, or a performance change with no behaviour change;
-a PR that flips an existing switch to `default=True` or deletes a switch past
-its window, which is the lifecycle working as designed.
+**Do not flag:** missing scenario evidence on a change with no behavior to
+observe (documentation, a refactor, CI or tooling, tests); a permanent
+configuration switch for a durable per-instance setting, which section 4
+covers; a PR that flips an existing switch to `default=True` or deletes a
+switch past its window, which is the lifecycle working as designed.
 
 ## 7. Tests are the exception, not the default
 

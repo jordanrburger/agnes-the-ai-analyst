@@ -224,8 +224,9 @@ there is usually another route.
 
 When {{ brand }} needs a decision from you, it can ask up to four questions in
 one card. Pick an option for each, or several where the question allows it,
-or type your own answer. If you skip the questions, {{ brand }} carries on
-with its best judgment. If nobody answers for a long time, it stops and waits
+or type your own answer. If you skip one question and answer the others,
+{{ brand }} is told which one you skipped. If you skip the questions, {{ brand }}
+carries on with its best judgment. If nobody answers for a long time, it stops and waits
 for your reply.
 
 ### When {{ brand }} asks for permission
@@ -475,7 +476,7 @@ backoff, not a fixed delay.
 
 ### An answer with one number
 
-Where your administrator has turned on the answer card, an answer whose result is one number shows it as a card: the answer in one sentence, the number as a tile with its period and how it changed against the comparison, the bullets that explain it, and **Based on**: the period, the comparison, each filter and when the data was last refreshed. A filter the agent chose on its own judgment, rather than one your question asked for, gets its own chip ("{{ brand }} chose: …"), so you can see what to correct. Where it came from stays in the **Sources** row, and a bullet that rests on one source ends in a link to it; select it to read that source beside the conversation. A table, a breakdown, a trend or an answer without a figure stays ordinary text. Microsoft Teams shows the same card, and so does Slack where rich replies are turned on.
+Where your administrator has turned on the answer card, an answer whose result is one number shows it as a card: the answer in one sentence, the number as a tile with its period and how it changed against the comparison, the bullets that explain it, and **Based on**: the period, the comparison, each filter and when the data was last refreshed. A filter the agent chose on its own judgment, rather than one your question asked for, gets its own chip ("{{ brand }} chose: …"), so you can see what to correct. Where it came from stays in the **Sources** row, and a bullet that rests on one source ends in a link to it; select it to read that source beside the conversation. A table, a breakdown, a trend or an answer without a figure stays ordinary text. Microsoft Teams shows the same card, and so does Slack.
 
 ### What the answer rests on
 
@@ -492,10 +493,12 @@ An answer that cites nothing shows no row, unless it shows a table, a chart or a
 Every answer keeps a quiet row of actions in view:
 
 - **Copy** copies the answer.
+- The thumbs tell {{ brand }} whether the answer helped. **Ask again** stays on the latest answer.
 - **Save as artifact** opens the new artifact form with the answer, titled with your question.
 - **Make it an agent** opens the agent builder with your question as the brief.
 - **Pin to Home** appears when the answer is a single number from a query; see [Home](/documentation/home).
-- The thumbs tell {{ brand }} whether the answer helped. **Ask again** stays on the latest answer.
+
+With the new look, Copy, the thumbs, Ask again and the answer's time stay in the row, and **Save as artifact**, **Make it an agent**, **Pin to Home** and **Run details** move into the **⋯** menu at its end. A single number shown as a key number has its own Pin to Home in its header.
 
 ### Pointing at a table, artifact or person
 
@@ -792,7 +795,7 @@ questions there too:
 
 ### Answers as cards in Slack
 
-Where your admin turned on rich replies in Slack, an answer arrives as a
+In Slack, an answer arrives as a
 card instead of plain text, and it fills in while {{ brand }} writes it:
 
 - Headings, bold text and links look the way they do on the web.

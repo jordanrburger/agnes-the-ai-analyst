@@ -373,7 +373,7 @@ def user_for_claims(claims: dict[str, Any], cfg: EdgeIdentityConfig) -> dict[str
 
 def mint_edge_token(user: dict[str, Any]) -> str:
     from app.auth.jwt import create_access_token
-    from app.auth.pat_resolver import ADMIN_GATE_CLOSED_CLAIM
+    from app.auth.pat_resolver import ADMIN_GATE_CLOSED_CLAIM, session_revoked
     from app.auth.public_url import mcp_issuer_url
     from src.repositories import oauth_clients_repo
 
@@ -387,6 +387,7 @@ def mint_edge_token(user: dict[str, Any]) -> str:
         if (
             cached
             and cached[1] - TOKEN_REFRESH_MARGIN_SECONDS > now
+            and not session_revoked(user, cached[1] - TOKEN_TTL_SECONDS)
             and oauth_clients_repo().get_access_token(cached[0]) is not None
         ):
             return cached[0]

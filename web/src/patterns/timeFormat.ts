@@ -56,6 +56,22 @@ export function formatAbsolute(value: TimestampInput, options: { dateOnly?: bool
   return absoluteFormat.format(date)
 }
 
+const dayFormat = new Intl.DateTimeFormat(undefined, {
+  weekday: 'short',
+  day: 'numeric',
+  month: 'short',
+})
+const dayYearFormat = new Intl.DateTimeFormat(undefined, {
+  weekday: 'short',
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+})
+
+export function formatDay(day: Date, now: Date = new Date()) {
+  return (day.getFullYear() === now.getFullYear() ? dayFormat : dayYearFormat).format(day)
+}
+
 export function formatRelative(value: TimestampInput, now: Date = new Date()) {
   const date = parseTimestamp(value)
   if (!date) return ''

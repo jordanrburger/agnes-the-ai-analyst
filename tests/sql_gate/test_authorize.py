@@ -266,3 +266,19 @@ def test_unattached_engine_alias_goes_to_the_engine_decision():
     assert refusal.code == "kbc_path_not_registered"
     assert seen == [("kbc", "in.c-main", "orders")]
     assert refusal_to_http(refusal).detail == {"reason": "kbc_path_not_registered"}
+
+
+def test_an_input_resolves_only_as_a_bare_name_and_never_shadows_a_relation():
+    from dataclasses import replace
+
+    with_input = replace(VIEW, input_names=frozenset({"crm_mrr"}))
+    principal = _principal()
+    joined = check_sql(
+        "SELECT * FROM orders o JOIN crm_mrr c ON c.month = o.month", view=with_input, principal=principal
+    )
+    assert isinstance(joined, ParsedSql)
+    for sql in ("SELECT * FROM main.crm_mrr", "SELECT * FROM temp.main.crm_mrr", "SELECT * FROM server.main.crm_mrr"):
+        assert isinstance(check_sql(sql, view=with_input, principal=principal), Refusal)
+    assert check_sql("SELECT * FROM crm_mrr", view=VIEW, principal=principal).code == "sql_reference_not_allowed"
+    shadowing = check_sql("SELECT 1", view=replace(VIEW, input_names=frozenset({"orders"})), principal=principal)
+    assert (shadowing.code, shadowing.status, shadowing.subject) == ("input_name_collision", 422, "orders")
