@@ -535,6 +535,39 @@ def test_resumed_session_moves_the_erase(pg_engine_at_head, monkeypatch):
     assert abs(row["erase_due_at"] - expected) < timedelta(seconds=1)
 
 
+def test_an_erase_override_waits_for_a_rated_resumed_session_to_go_quiet(pg_engine_at_head, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from app import instance_config
+    from src import session_sensitivity_purge as purge
+    from src.session_sensitivity.policy import SensitivityConfig
+
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    config = SensitivityConfig()
+    now = datetime.now(UTC)
+    ended = now - timedelta(days=9)
+    _rate(repo, "active", "normal", last_event_at=ended, content_seen_at=ended)
+    repo.set_override("analyst", "active", "erase", "admin", erase_after=timedelta(days=7))
+    repo.set_erase_due("analyst", "active", now - timedelta(minutes=1))
+    _insert_store_session(pg_engine_at_head, "active", now - timedelta(minutes=5))
+    _rate(repo, "active", "normal", last_event_at=now - timedelta(minutes=5), content_seen_at=now)
+    erased = []
+
+    def fake_purge_one(thread_id, user_id, failed):
+        erased.append(thread_id)
+        return True
+
+    monkeypatch.setattr(purge, "_purge_one", fake_purge_one)
+    monkeypatch.setattr(instance_config, "get_session_sensitivity_config", lambda: config)
+    monkeypatch.setattr("src.repositories.session_classification_repo", lambda: repo)
+    assert purge.purge_not_saved(7, now=now)["deferred"] == 1
+    assert erased == []
+    assert repo.get("analyst", "active")["erase_due_at"] < now
+    later = now + timedelta(minutes=config.quiet_minutes)
+    assert purge.purge_not_saved(7, now=later)["purged"] == 1
+    assert erased == ["active"]
+
+
 def test_unseen_row_with_old_activity_is_erased(pg_engine_at_head, monkeypatch):
     from datetime import UTC, datetime, timedelta
 

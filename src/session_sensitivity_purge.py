@@ -105,7 +105,8 @@ def purge_not_saved(hold_days: int, *, now: datetime | None = None) -> dict[str,
         repo = session_classification_repo()
     except RequiresPostgresBackend:
         return result
-    delay = erase_delay(get_session_sensitivity_config() or SensitivityConfig(erase_hold_days=hold_days))
+    config = get_session_sensitivity_config() or SensitivityConfig(erase_hold_days=hold_days)
+    delay = erase_delay(config)
     now = now or datetime.now(UTC)
     after = None
     while True:
@@ -119,7 +120,8 @@ def purge_not_saved(hold_days: int, *, now: datetime | None = None) -> dict[str,
                 current = repo.get(source, thread_id)
                 if not _still_due(current, now):
                     continue
-                if _resumed(repo, current, delay, now):
+                live = repo.latest_activity(source, thread_id)
+                if _resumed(repo, current, live, delay, now) or _running(live, config.quiet_minutes, now):
                     result["deferred"] += 1
                     continue
                 if erase(thread_id, current["user_id"], result["failed"]):
@@ -138,9 +140,8 @@ def _still_due(current: dict[str, Any] | None, now: datetime) -> bool:
     return (current.get("override_decision") or current.get("decision")) == "erase" and due is not None and due <= now
 
 
-def _resumed(repo: Any, current: dict[str, Any], delay: timedelta, now: datetime) -> bool:
+def _resumed(repo: Any, current: dict[str, Any], live: datetime | None, delay: timedelta, now: datetime) -> bool:
     baseline = current["content_seen_at"] or current["rated_at"] or current["classified_at"]
-    live = repo.latest_activity(current["source"], current["thread_id"])
     if live is None or baseline is None or live <= baseline:
         return False
     moved = live + delay

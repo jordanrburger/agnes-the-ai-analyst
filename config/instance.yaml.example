@@ -516,32 +516,31 @@ auth:
 #                          # applies and the tighter of the two wins.
 #   max_concurrent: 8      # in-flight LLM calls — chat corpus only; the
 #                          # analyst corpus is walked one session at a time
-#   sensitivity:              # rate each session per category (rollout switch
-#     enabled: false          # session_sensitivity; off by default; needs session_analysis on)
-#     provider: builtin       # builtin (this instance's model) | http (an outside rating service)
-#     http:                   # bearer token: `agnes admin sensitivity-key set` (vault)
-#       url: ""               # HTTPS; the host must be on the LLM egress allowlist
+#   sensitivity:
+#     enabled: false
+#     provider: builtin
+#     http:
+#       url: ""
 #       timeout_s: 120
-#       retries: 5            # on 429, 5xx and network errors, with backoff
-#     actions:                # what a category rated yes does; overrides these defaults
-#       mnpi: restrict        # restrict | erase | record (stored only) | off (ignored); unlisted -> restrict
+#       retries: 5
+#     actions:
+#       mnpi: restrict
 #       personal: erase
 #       pii_high: erase
-#     erase_hold_days: 7      # days after the session ends before erased content is removed
+#     erase_hold_days: 7
 #     owner_reads_restricted: true
 #     triggers:
-#       seal_chars: 8000      # unrated characters that make a session due; also the piece size
+#       seal_chars: 8000
 #       tail_after_minutes: 60
-#       quiet_minutes: 30     # quiet this long = the session ended
+#       quiet_minutes: 30
 #       min_tail_chars: 500
 #     error_after_attempts: 24
 #     builtin:
-#       questions_version: 1  # raise it after changing a question; re-asks sessions rated from now on, backfill re-rates stored ones
-#       categories:           # score 0-100; max = highest piece, share = % of text in pieces scoring >= 50
+#       questions_version: 1  # raise it after changing a question
+#       categories:
 #         mnpi: {threshold: 70, aggregate: max}
 #         personal: {threshold: 30, aggregate: share}
 #         pii_high: {threshold: 90, aggregate: max}
-#         # each category also takes `question:` (blank keeps the shipped wording)
 #   clustering:               # leaf topics over facet embeddings (increment 2)
 #     enabled: true
 #     target_topic_size: 20
