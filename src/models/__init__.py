@@ -83,6 +83,7 @@ from src.models.artifacts import (
 )
 from src.models.audit import AuditLog
 from src.models.chat import ChatMessage, ChatSession, UserWorkdir
+from src.models.chat_admin_changes import ChatAdminChange, ChatOutsideContent, ChatOutsideValue
 from src.models.chat_channels import (
     ChatChannel,
     ChatChannelArtifactGrant,
@@ -521,9 +522,12 @@ __all__ = [
     "PersonalAgentSetting",
     "AuditLog",
     "BqMetadataCache",
+    "ChatAdminChange",
     "ChatBrokerTicket",
     "ChatMessage",
     "ChatMessageFeedback",
+    "ChatOutsideContent",
+    "ChatOutsideValue",
     "ChatSession",
     "ChatOwner",
     "ChatTurn",
