@@ -1023,10 +1023,12 @@ class MemorySignalsPgRepository:
         include_direct: bool = False,
         reader: MemoryReader,
     ) -> list[dict[str, Any]]:
+        from src.repositories.session_taxonomy_pg import session_content_visible_sql
+
         table = self._table
         stmt = (
             sa.select(table)
-            .where(reader.signal_clause(table))
+            .where(reader.signal_clause(table), sa.text(session_content_visible_sql(table.name)))
             .order_by(table.c.created_at.desc(), table.c.id)
             .limit(limit)
         )
@@ -1038,10 +1040,12 @@ class MemorySignalsPgRepository:
             return [_decode(dict(r._mapping)) for r in conn.execute(stmt)]
 
     def counts_by_kind(self, *, prompt_version: int | None = None, include_direct: bool = False, reader: MemoryReader) -> dict[str, int]:
+        from src.repositories.session_taxonomy_pg import session_content_visible_sql
+
         table = self._table
         stmt = (
             sa.select(table.c.signal_kind, sa.func.count())
-            .where(reader.signal_clause(table))
+            .where(reader.signal_clause(table), sa.text(session_content_visible_sql(table.name)))
             .group_by(table.c.signal_kind)
         )
         if prompt_version is not None:

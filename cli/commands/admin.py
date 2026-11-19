@@ -8,6 +8,8 @@ from cli.client import api_delete, api_get, api_patch, api_post, api_put, error_
 from cli.commands.admin_activity import activity_app
 from cli.commands.admin_agents import admin_agents_app
 from cli.commands.admin_ai_key import admin_ai_key_app
+from cli.commands.admin_sensitivity_key import admin_sensitivity_key_app
+from cli.commands.session_ratings import sensitivity_backfill
 from cli.commands.admin_analytics import analytics_app as admin_analytics_app
 from cli.commands.admin_artifact_guests import admin_artifact_guests_app
 from cli.commands.admin_artifacts import admin_artifacts_app
@@ -257,6 +259,17 @@ admin_app.add_typer(
     help="Manage the AI features' key, kept in the server's vault.",
     rich_help_panel=_SECTION_AI,
 )
+admin_app.add_typer(
+    admin_sensitivity_key_app,
+    name="sensitivity-key",
+    help="Manage the session sensitivity provider's token, kept in the server's vault.",
+    rich_help_panel=_SECTION_AI,
+)
+admin_app.command(
+    "sensitivity-backfill",
+    help="Rate the sessions that ended in a date range, after showing the estimated cost.",
+    rich_help_panel=_SECTION_AI,
+)(sensitivity_backfill)
 admin_app.add_typer(
     admin_support_secret_app,
     name="support-secret",

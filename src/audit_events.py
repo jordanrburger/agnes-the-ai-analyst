@@ -270,6 +270,35 @@ CATALOG: dict[str, AuditEvent] = {
         "session-analysis Audit view. Cataloged like session_analysis.run: it "
         "spends money (one LLM call) and overwrites the conversation's stored verdict.",
     ),
+    "session_analysis.sensitivity_override": AuditEvent(
+        "session_analysis.sensitivity_override",
+        "mutation",
+        "A super admin set or cleared the decision on one session's sensitivity classification, "
+        "which replaces the model's decision for who can read the session.",
+    ),
+    "session_analysis.sensitivity_backfill": AuditEvent(
+        "session_analysis.sensitivity_backfill",
+        "system",
+        "A super admin queued sensitivity rating for the sessions that ended in a date range. "
+        "Cataloged because it can spend money (one model call per chunk with the built-in provider).",
+    ),
+    "session_analysis.sensitivity_rating.list_view": AuditEvent(
+        "session_analysis.sensitivity_rating.list_view",
+        "read",
+        "A super admin listed every session's sensitivity rating with its scores.",
+    ),
+    "session.restricted_by_owner": AuditEvent(
+        "session.restricted_by_owner",
+        "mutation",
+        "A person held one of their own analyst sessions back as restricted, or released that hold. "
+        "It only adds to the model's decision.",
+    ),
+    "session_analysis.restricted_read": AuditEvent(
+        "session_analysis.restricted_read",
+        "read",
+        "A super admin or an admin with super admin mode off opened or downloaded the transcript of a session "
+        "held back as restricted or not saved, which is not their own session.",
+    ),
     "session_analysis.capture.run": AuditEvent(
         "session_analysis.capture.run",
         "system",
@@ -453,6 +482,16 @@ CATALOG: dict[str, AuditEvent] = {
     "chat.secrets.update": AuditEvent("chat.secrets.update", "mutation", "A chat sandbox's secrets were updated."),
     "ai.key.update": AuditEvent(
         "ai.key.update", "mutation", "The AI key saved from the admin page was set or removed."
+    ),
+    "sensitivity.provider_key.update": AuditEvent(
+        "sensitivity.provider_key.update",
+        "mutation",
+        "The session sensitivity HTTP provider's token was set or removed.",
+    ),
+    "sensitivity.provider_key.read": AuditEvent(
+        "sensitivity.provider_key.read",
+        "read",
+        "Whether the session sensitivity HTTP provider's token is saved was read.",
     ),
     "ai.key.read": AuditEvent("ai.key.read", "read", "Whether an AI key is saved from the admin page was read."),
     "chat.context_cleared": AuditEvent(

@@ -1496,7 +1496,7 @@ def test_an_old_thumb_with_no_row_stops_holding_the_cursor(monkeypatch):
 
 
 def test_a_matching_verdict_still_advances_the_freshness_stamp(monkeypatch):
-    """"Same verdict" is not the same as "same feedback".
+    """ "Same verdict" is not the same as "same feedback".
 
     A stored thumbs-down carries stamp 10:00. An extraction snapshots a
     temporary thumbs-up at 10:05 and stalls. The user reverts to thumbs-down
@@ -1523,9 +1523,7 @@ def test_a_matching_verdict_still_advances_the_freshness_stamp(monkeypatch):
         feedback_seen_at=datetime.fromisoformat("2026-09-01T10:00:00+00:00"),
     )
     marks.feedback.updated = [("c1", _feedback_at(0))]
-    marks.feedback.by_session = {
-        "c1": [{"verdict": "down", "updated_at": "2026-09-01T10:10:00+00:00"}]
-    }
+    marks.feedback.by_session = {"c1": [{"verdict": "down", "updated_at": "2026-09-01T10:10:00+00:00"}]}
 
     out = run_session_facets({})
 
@@ -1560,3 +1558,20 @@ def test_a_fully_current_row_is_still_not_rewritten(monkeypatch):
 
     assert out["feedback_refreshed"] == 0
     assert facets.rows["c1"]["extracted_at"] == original
+
+
+def test_an_unrated_chat_gets_no_facets_while_the_switch_is_on(monkeypatch):
+    from types import SimpleNamespace
+
+    import app.worker.kinds_session_facets as mod
+    from app import instance_config
+    from app.auth import session_sensitivity as gate
+    from src.session_sensitivity.policy import SensitivityConfig
+
+    facets, marks = _enable(monkeypatch, mod)
+    monkeypatch.setattr(instance_config, "get_session_sensitivity_config", lambda: SensitivityConfig())
+    repo = SimpleNamespace(get=lambda source, thread_id: None, unratable_chats=lambda ids: set())
+    monkeypatch.setattr(gate, "session_classification_repo", lambda: repo)
+    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: _page(2))
+    out = run_session_facets({})
+    assert (out["processed"], out["waiting_for_rating"], facets.rows, marks.value) == (0, 2, {}, None)

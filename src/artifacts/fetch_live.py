@@ -882,5 +882,7 @@ def manifest_fetches(manifest: Any) -> list[dict[str, Any]]:
             entry["paging"] = dict(fetch.paging)
         if fetch.missing_rows_are_empty:
             entry["missing_rows_are_empty"] = True
+        if fetch.key_column is not None:
+            entry["key_column"] = fetch.key_column
         out.append(entry)
     return out

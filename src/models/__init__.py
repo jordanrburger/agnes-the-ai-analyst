@@ -304,6 +304,12 @@ from src.models.semantic_feedback import SemanticFeedback, SemanticFeedbackOccur
 from src.models.semantic_health_mutes import SemanticHealthMute
 from src.models.session_annotations import SessionAnnotation
 from src.models.session_facets import SessionFacet
+from src.models.session_classification import (
+    SessionClassification,
+    SessionClassificationHistory,
+    SessionSensitivityState,
+)
+from src.models.session_classification_chunk import SessionClassificationChunk
 from src.models.session_failure_issues import SessionFailureIssue, SessionFailureIssueConversation
 from src.models.session_analysis_snapshots import SessionAnalysisSnapshot
 from src.models.session_saved_views import SessionSavedView
@@ -732,6 +738,10 @@ __all__ = [
     "SemanticSource",
     "SessionAnnotation",
     "SessionFacet",
+    "SessionClassification",
+    "SessionClassificationChunk",
+    "SessionClassificationHistory",
+    "SessionSensitivityState",
     "SessionFailureIssue",
     "SessionFailureIssueConversation",
     "SessionFacetEmbedding",
