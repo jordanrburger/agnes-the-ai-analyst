@@ -119,17 +119,52 @@ calls with the same MCP session id, client and user until an idle gap.
 - **Credential + client name + user agent + idle gap:** this is the only key
   available. How well it works depends on the client:
 
-| Situation | What grouping produces | Severity |
-|---|---|---|
-| One person, one chat at a time, breaks between chats longer than the gap | right | — |
-| Two parallel chats in one client (two claude.ai tabs, two Cursor chats, two Claude Code windows on one PAT) | one merged session, calls interleaved | high: common for heavy users |
-| A long-lived connector reused across conversations (claude.ai, Desktop, Cowork: one OAuth registration per user) | back-to-back conversations become one session. Any gap value is a guess | high |
-| One conversation with a long pause (person reads a result, comes back after 40 min) | split in two | medium |
-| A conversation that uses no Agnes tool for a while | invisible to Agnes; looks like a pause | medium |
-| Reconnects, token refresh, `--resume`, app restart | harmless with an idle-gap key (no connection id is used). With the older protocol's MCP session id it would split | low |
-| Claude Desktop, claude.ai and the phone app on one connector registration | merged: all show as the same credential | medium |
-| Several people sharing one PAT or service account | merged across people | high, but rare |
-| Agnes's own chat sandbox and agent runs | must be **excluded**: already the `chat` corpus (`chat_session_id` claim) | must handle |
+| Situation | What grouping produces | Severity | Status |
+|---|---|---|---|
+| One person, one chat at a time, breaks between chats longer than the gap | right | — | inferred |
+| Two Claude Code sessions in parallel on one PAT | one merged session, calls interleaved. The two processes send identical headers and `_meta` apart from the random per-call `toolUseId`, and on the current protocol no session id | high | **verified, Claude Code 2.1.326**: two `claude -p` runs sent identical request headers and no session id |
+| Two parallel chats in one Claude Desktop window, or two claude.ai tabs | one merged session, calls interleaved (see below) | high: common for heavy users | inferred from code and vendor docs; **not verified on the wire** |
+| Two parallel Cursor chats | one merged session on the MCP side; Cursor's hooks would separate them by `conversation_id` | high | inferred from vendor docs |
+| A long-lived connector reused across conversations (claude.ai, Desktop, Cowork: one OAuth registration per user) | back-to-back conversations become one session. Any gap value is a guess | high | inferred from code (credential key `oauth:<client_id>:<user>`) |
+| One conversation with a long pause (person reads a result, comes back after 40 min) | split in two | medium | inferred |
+| A conversation that uses no Agnes tool for a while | invisible to Agnes; looks like a pause | medium | inferred |
+| Reconnects, token refresh, `--resume`, app restart | harmless with an idle-gap key (no connection id is used). With the older protocol's MCP session id it would split | low | **verified, Claude Code 2.1.326**: `--resume` kept the conversation id and got a new MCP session id |
+| Claude Desktop, claude.ai and the phone app on one connector registration | merged: all show as the same credential | medium | inferred from vendor docs (connectors are per account, brokered from Anthropic's cloud) |
+| Several people sharing one PAT or service account | merged across people | high, but rare | inferred from code |
+| Agnes's own chat sandbox and agent runs | must be **excluded**: already the `chat` corpus (`chat_session_id` claim) | must handle | code |
+
+### Two parallel chats in one Claude Desktop window
+
+This case decides whether the idle-gap idea works for Claude Desktop, and it
+could not be measured here. Anthropic's docs say a custom connector is called
+from Anthropic's cloud, not from the user's machine. A connector pointed at a
+`localhost` capture server therefore can't be reached, and a public tunnel to
+this machine was out of scope without Jordan's OK. So no Desktop connector test
+was run; that is a finding in itself.
+
+From the code and the docs, both chats reach Agnes as stateless `tools/call`
+POSTs:
+
+- the same OAuth access token, so the same credential key
+  `oauth:<client_id>:<user>`;
+- the same user agent, Anthropic's backend client;
+- the same client name;
+- no `mcp-session-id`, because Agnes issues none.
+
+The calls of the two chats interleave in time, and nothing Agnes records or
+receives separates them. An idle-gap grouping would therefore merge the two
+chats, and Matyáš's idea does not work for Desktop or claude.ai unless
+Anthropic's client sends something per conversation.
+
+That is the one unknown. It would show up as:
+
+- a per-conversation value in `_meta` or in a header, which a capture on a
+  deployed test instance would reveal;
+- or a different `mcp-session-id` per chat, if Agnes were stateful.
+
+Settling it needs a capture endpoint reachable from Anthropic's cloud (a test
+deployment, or a tunnel Jordan approves), with Jordan running two chats side by
+side.
 
 Claude Code is the exception with a reliable key: `claudecode/toolUseId` joins
 each MCP call to the Claude Code session that made it, *when that session also
@@ -167,7 +202,7 @@ corpora.
 | Client | OTLP | Hooks | Transcript upload | What it would add |
 |---|---|---|---|---|
 | **Claude Code** (CLI, Code tab) | yes, ingested today (`claude-code`, `claude-code-desktop`) | yes: SessionStart and others; `agnes-hooks` exists | yes: `agnes push` | the full session. MCP calls join to it by `tool_use_id` |
-| **Cowork** | **yes.** Org admin: Organization settings → Data and privacy → Monitoring. Fields: endpoint, `http/json` or `http/protobuf`, headers (bearer), resource attributes. `service.name = cowork`; `session.id`, `prompt.id`, `user.email`, `tool_use_id`; MCP calls as `tool_result` and `tool_decision` with `mcp_server_name` and `mcp_tool_name`. Content capture is off by default and set per device (`otlpContentCapture`: `userPrompts`, `assistantResponses`, `toolDetails`). Team and Enterprise plans, Claude desktop ≥ 1.1.4173 | not documented | no | a full Cowork session through the existing ingest. **Agnes drops it today:** the ingest only accepts Claude Code and Codex service names (`src/session_telemetry/claude_code.py::SERVICES`) |
+| **Cowork** | **yes.** Org admin: Organization settings → Data and privacy → Monitoring. Fields: endpoint, `http/json` or `http/protobuf`, headers (bearer), resource attributes. `service.name = cowork`; `session.id`, `prompt.id`, `user.email`, `tool_use_id`; MCP calls as `tool_result` and `tool_decision` with `mcp_server_name` and `mcp_tool_name`. Content capture is off by default and set per device (`otlpContentCapture`: `userPrompts`, `assistantResponses`, `toolDetails`). Team and Enterprise plans, Claude desktop ≥ 1.1.4173 | not documented | no | a full Cowork session through the existing ingest. **Agnes drops it today:** the ingest only accepts Claude Code's service names, `claude-code` and `claude-code-desktop` (`src/session_telemetry/claude_code.py::SERVICES`), and Codex's. `cowork` is neither |
 | **Cursor** | no native export | **yes:** user or project `hooks.json`. Every event has `conversation_id` (stable per chat), `generation_id` (per prompt), `user_email`, `model`, `transcript_path`. `beforeSubmitPrompt` has the prompt, `afterAgentResponse` the answer, `afterMCPExecution` the tool name, input, `result_json` and duration, plus `sessionStart`, `sessionEnd` and `stop`. Reported gaps: prompt and response hooks are missing in CLI and headless mode, and the identity block is sometimes empty on tool events. A hook config already exists on this laptop, but loading was not verified | `transcript_path` points to a local transcript | a conversation-shaped transcript through a hook, similar to `agnes-hooks` for Codex |
 | **Claude Desktop chat, claude.ai chat** | no (Cowork monitoring explicitly excludes non-Cowork chat) | no | no (export is per account, manual) | nothing. MCP tool calls are all Agnes will ever see |
 | Codex | yes (ingested) | yes | yes | already covered |
@@ -251,9 +286,12 @@ Code calls are not counted twice.
 
    This confirms §1.3, fills in the claude.ai, Desktop, Cowork and Cursor cells
    of §1.2, and sizes the idle gap.
-2. Does Anthropic's connector client keep one MCP connection per conversation?
-   It would show if Agnes issued an `mcp-session-id`. That needs a stateful test
-   endpoint reachable from Anthropic's cloud: a deployed test instance, not a
-   laptop.
+2. Does Anthropic's connector client send anything per conversation, such as a
+   `_meta` value, a header, or one `mcp-session-id` per chat if Agnes issued
+   one? This decides Matyáš's idea for Desktop and claude.ai (§2). It needs a
+   capture endpoint reachable from Anthropic's cloud (a deployed test instance,
+   or a tunnel Jordan approves), and two chats run side by side. The local
+   capture logs mask `Authorization` and cookie headers and stay in the
+   session scratchpad.
 3. A real Cowork export (slice 1's acceptance test) needs a Team or Enterprise
    Claude org whose admin points monitoring at a test collector.
