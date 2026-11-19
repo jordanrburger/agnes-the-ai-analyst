@@ -1,4 +1,5 @@
 import ast
+import functools
 import re
 from pathlib import Path
 
@@ -320,14 +321,20 @@ def _scan_source(source: str, relative_file: str) -> set[tuple[str, str, str]]:
     return collector.sites
 
 
-def _collect_sites() -> set[tuple[str, str, str]]:
+_SCAN_NEEDLES = ("bigquery", *sorted(CALL_SYMBOLS))
+
+
+@functools.cache
+def _collect_sites() -> frozenset[tuple[str, str, str]]:
     sites: set[tuple[str, str, str]] = set()
     for root in SCAN_ROOTS:
         for path in sorted((REPO_ROOT / root).rglob("*.py")):
             if _is_test_file(path):
                 continue
-            sites |= _scan_source(path.read_text(encoding="utf-8"), path.relative_to(REPO_ROOT).as_posix())
-    return sites
+            source = path.read_text(encoding="utf-8")
+            if any(needle in source for needle in _SCAN_NEEDLES):
+                sites |= _scan_source(source, path.relative_to(REPO_ROOT).as_posix())
+    return frozenset(sites)
 
 
 def test_no_new_service_identity_bigquery_transport():
@@ -413,7 +420,10 @@ def test_every_delegated_read_names_its_chat_session_explicitly():
     callers = []
     for root in SCAN_ROOTS:
         for path in (REPO_ROOT / root).rglob("*.py"):
-            tree = ast.parse(path.read_text(encoding="utf-8"))
+            source = path.read_text(encoding="utf-8")
+            if "user_bq_access" not in source:
+                continue
+            tree = ast.parse(source)
             for call in _calls_named(tree, "user_bq_access"):
                 callers.append((str(path.relative_to(REPO_ROOT)), call))
     assert callers
