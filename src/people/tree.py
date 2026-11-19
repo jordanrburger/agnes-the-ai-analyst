@@ -366,7 +366,7 @@ def _operations(graph: _Graph) -> set[str]:
     for user_id, count in received.items():
         info = infos.get(user_id)
         email = normalize_email((info or {}).get("email"))
-        if info and info.get("active") and email and PERSON + email in graph.ids:
+        if info and email and PERSON + email in graph.ids:
             graph.operations[PERSON + email] = graph.operations.get(PERSON + email, 0) + count
     return set(graph.operations)
 

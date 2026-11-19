@@ -1846,6 +1846,19 @@ class TestUnitHomeAndLenses:
         assert home["owned"] == [] and home["owned_hidden_count"] == 0
         assert "of a unit failed" not in caplog.text
 
+        import sqlalchemy as sa
+
+        with pg_engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO agent_question_hops (question_id, seq, user_id, role, handed_at) "
+                    "VALUES ('q_open', 0, 'petra1', 'owner', now())"
+                )
+            )
+            conn.execute(sa.text("UPDATE agent_questions SET addressee_user_id = 'analyst1' WHERE id = 'q_open'"))
+        handed = client.get(self.UNIT, params={"name": "Finance / Treasury"}, headers=_auth(petra)).json()
+        assert handed["operations"]["questions"] == 2
+
     def test_the_unit_home_is_absent_while_people_is_off(self, tmp_path, monkeypatch, pg_engine):
         client, _admin, analyst = self._world(tmp_path, monkeypatch, pg_engine)
         _set_people_switches(tmp_path, people=False)

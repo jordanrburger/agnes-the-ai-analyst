@@ -386,6 +386,7 @@ def get_directory_unit(
                 _caller(user),
                 admin=sees_private_agents(user),
                 agents_visible=isinstance(user, dict),
+                subject=user,
             )
         )
     log_safe(
