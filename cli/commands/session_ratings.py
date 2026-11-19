@@ -39,9 +39,9 @@ def ratings(
     offset: int = typer.Option(0, "--offset", min=0),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    """List rated sessions with their scores, decision, rating date, provider and versions.
+    """List rated sessions with their scores, decisions and rating dates.
 
-    Your own sessions by default (`GET /api/me/sessions/ratings`); `--all` lists every session
+    Each row also names the provider and versions. Your own sessions by default (`GET /api/me/sessions/ratings`); `--all` lists every session
     (`GET /api/admin/session-analysis/sensitivity/ratings`, super admin only). Server-only: the
     ratings live on the server. Output ends with `source: server`.
     """

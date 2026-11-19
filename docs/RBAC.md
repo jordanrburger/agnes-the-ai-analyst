@@ -107,13 +107,19 @@ table for the visibility half, and forks in two for the row half:
   `agnes_turns`, `agnes_llm_calls`, `agnes_audit` or the issue tables);
   principals get 403 on it and service accounts and system identities read
   only their own sessions in it ([`feature-flags.md`](feature-flags.md)).
-- **Sensitive sessions.** When session analysis decides a session is `restricted` or
-  `not_saved` (switch `session_sensitivity`), only a super admin (super admin mode
-  on) and the person who ran it read its messages in the admin session viewer,
-  downloads, search and the extraction view; other admins see the row and its label.
-  With super admin mode off nobody but the owner reads them, and nobody can change a
-  decision, so a sensitive session never falls back to every admin.
-  See [`session-analysis.md`](session-analysis.md#session-sensitivity).
+- **Sensitive sessions.** While the `session_sensitivity` switch is on, a rated
+  session (analyst sessions and chats) is read by people other than its
+  participants only under its decision: `normal` up to its checked part, by
+  whoever could read it before; `restrict` and `erase` (until erased) and an
+  error-marked session only by a super admin with super admin mode on; a session
+  not rated yet by nobody else. The person who ran an analyst session reads it
+  unless `owner_reads_restricted` is off and it is held; a chat's participants
+  (owner, people who joined or wrote in it, the owner and starter of an agent
+  run in it) always read it. With super admin mode off nobody but the
+  participants reads a held session, and nobody can change a decision, so a
+  sensitive session never falls back to every admin. Other admins see the row
+  and its label, never the scores. See
+  [`session-analysis.md`](session-analysis.md#session-sensitivity).
 - **Which rows, `agnes_audit`** = the whole table for a person on a
   full-surface credential who holds the audit log right, and their own rows
   for everyone else. With super admin mode off the right is the admin role,

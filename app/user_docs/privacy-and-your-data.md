@@ -113,20 +113,40 @@ fingerprint; which tools it used, and its usage, stay. See
 
 #### When your administrator turns on sensitivity checks
 
-If your administrator turns on sensitivity checks, {{ brand }} also rates each
-session you upload or send as telemetry for material non-public information, for
-content unrelated to work, and for bulk or high-risk personal data. A session rated
-as sensitive stays listed, but only you and a super admin can read its messages.
-Other administrators cannot read it.
-A session rated as unrelated to work is erased from the server after a hold period
-that your administrator sets, 7 days by default. You can always mark a session
-private yourself, and it is never rated afterwards.
+If your administrator turns on sensitivity checks, {{ brand }} rates each of
+your Claude Code and Codex sessions, and each of your conversations in {{ brand }}
+(web chat, Slack or Teams messages, API conversations and agent runs), for
+confidential company information, for content unrelated to work, and for
+high-risk personal data. The rating is done either by the instance's own AI model
+or by a rating service your organization runs; your administrator chooses which.
+
+What changes for you:
+
+- **You keep reading your own conversations.** You always read your own
+  sessions, and every chat you took part in. Your administrator can choose
+  that a session rated as sensitive is hidden from its owner too.
+- **Other people read less.** Until a conversation is rated, nobody else reads
+  it, administrators included. Once it is rated as fine, people who could read
+  it before read the part that was rated; newer messages appear after the next
+  rating. A conversation rated as sensitive is readable only by a super admin.
+  A conversation rated as unrelated to work or as holding high-risk personal
+  data is also erased from the server after it ends and a hold period that your
+  administrator sets, 7 days by default; how much you used {{ brand }} stays.
+- **Your earlier sessions stay closed.** Sessions you ran before the checks were
+  turned on are not shown to other people unless an administrator has them
+  rated. Your earlier chats are rated, with their history, when you write in
+  them again.
+- **Rating failures never open anything.** If rating fails, the conversation
+  stays as closed as it was until a rating succeeds.
+
+Collaborative channel threads are not rated and are shared as before. You can
+always mark a session private yourself, and it is never rated afterwards.
 
 You can see how each of your sessions was rated: the Sessions table of
 [your activity](/me/activity?view=sessions) shows the scores and when the session
-was rated, and `agnes sessions ratings` lists the same for all your rated sessions.
-Other administrators see only that a session is restricted or not checked yet, never
-its scores.
+was rated, and `agnes sessions ratings` lists the same for all your rated sessions
+and chats. Other administrators see only whether a conversation is restricted, to
+be erased or not checked yet, never its scores.
 
 #### When your workspace's export policy is off
 

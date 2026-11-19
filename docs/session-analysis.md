@@ -1477,96 +1477,170 @@ reach the support tracker from every instance.
 
 ## Session sensitivity
 
-With the rollout switch `session_sensitivity` on (and `session_analysis` on), the
-facet call for an analyst or telemetry session also returns, per configured
-category, a probability from 0 to 1 and a reason of at most 160 characters. There
-is no second model call. The shipped categories are `mnpi`, `personal` and
-`pii_high`; each has a definition, an action (`restricted` or `not_saved`) and a
-threshold under `session_analysis.sensitivity.categories`.
+With the rollout switch `session_sensitivity` on (and `session_analysis` on, on
+the Postgres backend), every session is rated for sensitive content by the
+instance's **provider** and kept from people who must not read it. Agnes owns the
+rules (who reads what, erase, audit, failure handling); the provider only rates.
+For an auditor: [`session-sensitivity-audit.md`](session-sensitivity-audit.md).
+For an organization building its own provider:
+[`session-sensitivity-provider-contract.md`](session-sensitivity-provider-contract.md).
 
-The decision is `not_saved` when a `not_saved` category scores at or above its
-threshold, else `restricted` when a `restricted` category does, else `normal`. A
-missing category score, or a session with no score, is `restricted`. The result is
-stored in `session_classification` (Postgres-only) with the thresholds version
-(`session_analysis.sensitivity.thresholds_version`), model and prompt version.
-A changed threshold or action re-decides every stored session from its stored
-scores, with no model call, on the next daily retention sweep (trail
-`session_not_saved`, before its erasure step) or at once with
-`POST /api/admin/run-retention-prune`; each re-decided row takes the current
-`thresholds_version`. Sessions already erased, sessions with no scores (probes, an
-owner's own restriction) and super admin overrides are left as they are. A changed
-definition needs new scores: it does not re-score by itself. The prompt version
-rises by 100 while scoring is on, so sessions analysed before it was turned on are
-analysed once more, at the normal run cadence.
+**Sources.** `analyst`: Claude Code and Codex sessions, uploaded or sent as live
+telemetry. `chat`: web chat, Slack and Teams direct messages and threads, API
+conversations and agent runs, private chats included. Collaborative channel
+threads are not rated and read as before; Telegram stores no conversations.
+An analyst session is rated when its first event is on or after the day rating
+started (the first rating run with the switch on, recorded once in
+`session_sensitivity_state`); earlier ones stay closed to other people unless a
+super admin backfills them. A chat is rated, its whole history included, once it
+has a message on or after that day, also when it started earlier. A chat whose
+owner email matches no account is never rated and stays closed to everyone but
+its participants. An analyst session marked private, or attributed to more than
+one account, is not rated.
 
-| Decision | Who reads the session's messages | What happens to the content |
+**Providers.** `session_analysis.sensitivity.provider` is `builtin` (default) or
+`http`. The built-in provider cuts the session into chunks of up to
+`triggers.seal_chars` characters, asks the model configured for session analysis
+(`session_analysis.model`, through the LLM routing of workload `session_analysis`,
+purpose `sensitivity`) one question per category per chunk, and caches each
+chunk's answer by its text hash, model and `builtin.questions_version`, so
+re-rating a growing session costs only its new chunks. Its categories are
+`mnpi` (highest chunk score, threshold 70), `personal` (share of text in chunks
+scoring 50 or more, threshold 30) and `pii_high` (highest chunk score, threshold
+90); question, threshold and aggregate are configurable per category under
+`builtin.categories`. The HTTP provider posts the session to `http.url` under
+contract version 1 with the bearer token of the vault row
+`session_analysis/sensitivity/provider_token` (`agnes admin sensitivity-key
+status|set|clear`, `/api/admin/session-analysis/sensitivity/provider-key`); its
+host must be on `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`.
+
+**When.** The job `session-sensitivity-rate` runs every 10 minutes, one at a time,
+at most 500 sessions in an 8-minute budget. A session is due when its unrated
+text reaches `triggers.seal_chars` (8,000), when its oldest unrated event is older
+than `triggers.tail_after_minutes` (60) and the unrated text is at least
+`triggers.min_tail_chars` (500), when it has been quiet for
+`triggers.quiet_minutes` (30), or at once when an event it was rated on changed.
+
+**Decision.** `pending` (not rated yet), `normal`, `restrict` or `erase`. A `yes`
+on a category whose action (`session_analysis.sensitivity.actions.<category>`)
+is `erase` gives `erase`; otherwise a `yes` on a `restrict` category, or on a
+category with no action, gives `restrict`; otherwise `normal`. `record` stores
+the answer without effect, `off` also stops requiring the category. Shipped
+actions: `personal` and `pii_high` erase, `mnpi` restricts. A rating that lacks a
+category whose action is not `off` is an error. A running session never moves
+to a less strict decision; once it is quiet and fully rated, the last rating's
+decision stands. A changed action re-decides stored ratings on the next run; a
+changed built-in threshold or aggregate re-decides built-in ratings from their
+stored chunk scores on the next daily retention sweep (trail
+`session_not_saved`), or at once with `POST /api/admin/run-retention-prune`.
+
+**Who reads what.** In this order:
+
+| # | Situation | Who reads the content |
 |---|---|---|
-| `normal` | Everyone who could before | nothing |
-| `restricted` | A super admin (super admin mode on) and the person who ran the session; with super admin mode off, only that person | kept |
-| `not_saved` | Same as `restricted` until it is erased | erased after `session_analysis.sensitivity.not_saved_hold_days` (default 7) through the private-session path: messages and tool results in the uploaded transcript and raw telemetry batches, facets, memory signals and proposal evidence; usage counts stay, as for a private session; trail `session_not_saved` of the daily retention sweep. The sweep covers every row owned by someone, in pages, so a session that cannot be erased now is retried on the next sweep without holding up the others. It keeps running while scoring is switched off, so erasures already decided are finished. A not-saved override starts its own hold period |
+| 1 | Switch off | Everyone who could before |
+| 2 | A participant of a chat (its owner, people who joined or wrote in it, the owner and starter of an agent run in it) | The participant, in full |
+| 3 | The person who ran an analyst session | That person, in full, unless the decision is `restrict` or `erase` and `owner_reads_restricted` is off |
+| 4 | Error mark | A super admin (super admin mode on) |
+| 5 | Never rated (`pending`) | Nobody else, super admins included: `403 transcript_pending` |
+| 6 | `restrict`, or `erase` until erased | A super admin (super admin mode on), the whole session; with super admin mode off nobody else (`403 transcript_restricted`) |
+| 7 | `normal` | Everyone who could before, but only the checked part |
 
-Restricted enforcement covers the admin session viewer and download
-(`/api/admin/sessions/...`), the per-user session downloads, session search, and the
-extraction view and re-extraction of session analysis. The sessions list keeps the
-row, adds `sensitivity` (`restricted`, `not_saved`, or `pending` while it has no decision yet; the list shows it as a badge beside the source) and, for a viewer who cannot read it,
-`content_hidden: true`. The session is left out of the facet, topic and taxonomy
-aggregates. Chat conversations are not scored.
+The **checked part** is the run of events from the start that the last
+successful rating covered and that are unchanged since (each event's key and
+hash are stored with the rating). A reader other than a participant gets exactly
+the rated texts up to the first changed or unrated event; images and other
+never-rated content are hidden. The admin transcript reports where it stops with
+`content_hidden_after`, a download with the `X-Content-Hidden-After` header. The
+rules cover the admin session viewer and downloads (`/api/admin/sessions/...`),
+the per-user downloads, session search, the extraction view and re-extraction of
+session analysis, the conversation corpus pull (`content_hidden` /
+`content_hidden_after` on a record) and push sink, an agent run's transcript and
+its prompt, summary, outcome and headline (shown to a non-participant only when
+the chat is shown in full), feedback comments, memory signals and proposal
+evidence. The admin live tail of another person's chat answers 403
+`transcript_pending` while the switch is on, because live content is never rated.
+Session lists keep the row and add `sensitivity` (`pending`, `normal`,
+`restrict`, `erase` or `error`, a badge beside the source) and, for a reader who
+cannot read it, `content_hidden: true`. Session analysis (facets, topics,
+taxonomy, memory capture, the push sink) uses only sessions decided `normal`
+whose checked part is the whole session; an unrated one waits.
 
-With super admin mode off, every admin counts as a super admin, so `restricted`
-hides a session from other people but not from admins. Turn super admin mode on
-for the rule to bind admins.
+**Errors.** A failed round keeps the previous rating and its checked part, and is
+retried after 10 minutes, doubling up to 6 hours. After
+`error_after_attempts` (24) failures in a row the session gets an error mark and
+is retried once a day. A success clears it. Nothing becomes readable through a
+failure.
 
-`GET /api/admin/session-analysis/sensitivity?days=` returns the counts per decision,
-how many decisions were overridden or purged, how many analysed sessions are still
-unclassified, and the 100 most recent restricted or not-saved sessions with their owner and decision, plus the scores and reasons for a viewer who can read restricted sessions.
-`PUT /api/admin/session-analysis/sensitivity/analyst/{thread_id}/override` (super
-admin only, audited as `session_analysis.sensitivity_override`) sets or clears
-(`{"decision": null}`) the decision that applies instead of the model's. Both are
-reached from the Sensitivity view of the Session analysis page (`?view=sensitivity`).
+**Erase.** An `erase` session is erased by the daily retention sweep (trail
+`session_not_saved`) once it has been quiet for `quiet_minutes` and
+`erase_hold_days` (7) have passed. The sweep first re-reads the session's latest
+activity and moves the erase when it continued. An analyst session goes through
+the private-session path (store events, uploaded transcript files, raw telemetry
+batches); a chat keeps its message rows with role, time and token usage, its
+session row, agent run metadata and usage, while its message text and title are
+replaced by a placeholder, its agent runs lose their prompt, summary and outcome,
+and its turn outputs, uploads and `chat-<id>.jsonl` export are deleted. Both lose
+their facets, memory signals and proposal evidence, and the rating loses the
+provider's chunk details and extras; scores, decisions, versions, chunk hashes and
+sizes stay, with `purged_at` set. An analyst session that continues after it was
+erased stays private (owner only) and is not rated again. The sweep keeps running
+while the switch is off for sessions already decided `erase`, and retries a session
+whose erase failed on the next sweep.
 
-Ratings and backfill (super admin mode on; an ordinary admin gets 403):
-`GET /api/admin/session-analysis/sensitivity/ratings` lists every rating with its scores,
-decision, rating date, provider and versions (the Ratings table of the Sensitivity view,
-`agnes sessions ratings --all`), audited as `session_analysis.sensitivity_rating.list_view`.
-A person reads their own with `GET /api/me/sessions/ratings` (`agnes sessions ratings`, MCP
-`session_ratings`), and `/me/activity` shows the scores and rating date in its Sessions table
-(`GET /api/me/stats/sessions` adds `scores` and `rated_at`). Chunk details and provider extras
-are never returned. The Rate earlier sessions button of the Sensitivity view and `agnes admin
-sensitivity-backfill --from --to` rate sessions whose conversation ended in a range of at
-most 366 days: `POST .../sensitivity/backfill/estimate` reports the sessions that need a
-rating, the chunks (from the average of stored ratings) and the cost for the built-in provider
-(`null` for the HTTP provider); `POST .../sensitivity/backfill` queues the
-`session-sensitivity-rate` job with the window, one per window, audited as
-`session_analysis.sensitivity_backfill`. A backfill job that finds a rating run holding the
-lock waits five minutes and tries again; a scheduled run skips. One pass rates at most 500
-sessions within its time budget; a pass that stops early and rated or failed at least one session
-queues the next pass for the same range 30 seconds later, so the job continues by itself until
-nothing in the range is due. A pass that handles nothing ends it.
+**Held sessions.** When a session becomes `restrict` or `erase` (a rating, an
+override or its owner's restriction), the memory signals and proposal evidence
+already captured from it are deleted, and they are not recreated when it is
+released until the session next changes; its facets stay, filtered from every
+aggregate while it is held.
 
-While scoring is on, an analyst session with no stored decision yet (not analysed,
-the provider failed or refused) is restricted like a restricted one until it is analysed; its owner can
-still read it. Restricted and not-saved sessions are also left out of the facet aggregates, the
-topic and taxonomy views and the memory signals, which are captured only from
-sessions whose decision is `normal`. When a super admin (or an admin with super
-admin mode off) opens or downloads the transcript of a restricted session that is not
-their own, that read is audited as `session_analysis.restricted_read`.
+**Reports, overrides and ratings.** `GET /api/admin/session-analysis/sensitivity?days=`
+(Transcript access) returns the counts per decision, how many decisions were
+overridden or erased, how many analysed sessions have no rating yet, and the 100
+most recent `restrict` and `erase` sessions with owner and decision, plus the
+scores for a super admin. `PUT /api/admin/session-analysis/sensitivity/{source}/{thread_id}/override`
+(`source` `analyst` or `chat`; super admin with super admin mode on; audited as
+`session_analysis.sensitivity_override`) sets `normal`, `restrict` or `erase`, or
+clears it with `{"decision": null}`; an `erase` override starts its own quiet time
+and hold. Both are on the Sensitivity view of the Session analysis page
+(`?view=sensitivity`). A person reads their own ratings with
+`GET /api/me/sessions/ratings` (`agnes sessions ratings`, MCP `session_ratings`;
+refused while viewing as someone), and `/me/activity` shows the scores and rating
+date in its Sessions table (`GET /api/me/stats/sessions` adds `scores` and
+`rated_at`). A super admin lists every rating with
+`GET /api/admin/session-analysis/sensitivity/ratings` (the Ratings table of the
+Sensitivity view, `agnes sessions ratings --all`), audited as
+`session_analysis.sensitivity_rating.list_view`. Chunk details and provider extras
+are never returned; ordinary admins see only the decision label.
 
-A person can restrict one of their own sessions with the Restrict button in the Sessions table of
-`/me/activity` (`GET /api/me/stats/sessions` adds `sensitivity`, `restricted_by_you`, `restrictable` and `sensitivity_enabled`) or with
-`agnes restrict-session` (`--session <id>`, default the running Claude Code or Codex session; `--release` undoes it), which calls `PUT /api/upload/restricted-sessions/{session_id}` (`{"restricted": true}`; `false`
-releases it). The restriction only adds to the decision: it never lowers the model's or a
-super admin's. The route needs only a signed-in caller because it acts on the
-caller's own sessions: the repository refuses a session attributed to someone else
-and the answer is 404. It answers 404 `session_sensitivity_disabled` while the
-`session_sensitivity` switch is off, and it is audited as `session.restricted_by_owner`.
-Removing a restriction from a session that never had a decision returns it to "no decision
-yet", which stays restricted until the model scores it. To erase a session instead,
-use `agnes mark-private`.
+**Owner restriction.** A person can restrict one of their own analyst sessions with
+the Restrict button in the Sessions table of `/me/activity` or with
+`agnes restrict-session` (`--session <id>`, default the running Claude Code or
+Codex session; `--release` undoes it), which calls
+`PUT /api/upload/restricted-sessions/{session_id}` (`{"restricted": true}`;
+`false` releases it). It only adds to the decision, needs only a signed-in caller
+because the repository refuses a session attributed to someone else (404), answers
+404 `session_sensitivity_disabled` while the switch is off, and is audited as
+`session.restricted_by_owner`. To erase a session instead, use `agnes mark-private`.
 
-When a session becomes restricted or not saved (the model's decision, a super admin's override or
-its owner's restriction), the memory signals and proposal evidence already captured from it
-are deleted, and they are not recreated when it is released until the session next changes; its facets stay, filtered from every aggregate while it is held.
-A `not_saved` session whose owner is unknown, or whose stored copy belongs to someone else, cannot be erased by the sweep; the view does not offer Do not save for a session with no owner.
+**Backfill.** The Rate earlier sessions button of the Sensitivity view and
+`agnes admin sensitivity-backfill --from --to [--yes]` rate sessions whose
+conversation ended in a range of at most 366 days (super admin, super admin mode
+on). `POST /api/admin/session-analysis/sensitivity/backfill/estimate` (also MCP
+`admin_session_sensitivity_backfill_estimate`) reports the sessions that need a
+rating, the chunks (from the average of stored ratings) and the cost for the
+built-in provider (`null` for the HTTP provider); the count includes sessions
+waiting in error backoff. `POST /api/admin/session-analysis/sensitivity/backfill`
+queues `session-sensitivity-rate` with the window, one job per window, audited as
+`session_analysis.sensitivity_backfill`. A backfill pass that meets a running
+rating waits five minutes; a pass that stops early (500 sessions or its time
+budget) after rating or failing at least one session queues the next pass 30
+seconds later, until nothing in the range is due.
+
+**Switch off.** Everything reads as before the feature: no rating, no hiding, no
+live-tail refusal, and the ratings and backfill routes answer 404
+`session_sensitivity_disabled`. Stored ratings stay; an erase already due still
+runs.
 
 ## Known limitations
 

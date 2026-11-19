@@ -1105,19 +1105,19 @@ A chat session no other person can join, drive or receive results from, made so 
 _Avoid_: Private chat (Agnes uses that for nothing), incognito, Conversation without memory (a different choice, made by the person)
 
 **Sensitive Session**:
-An uploaded or telemetry session that session analysis scored above a category's threshold (shipped categories: MNPI, personal, high-risk personal data). Its decision is Restricted or Not Saved. A Restricted session stays listed with its label, but only a Super admin and the person who ran it read its messages. A Not Saved session has its content erased after a hold period. A super admin can replace the decision for one session, and the person who ran it can restrict it themselves (Restrict) but never lower a decision made by the model or a Super admin. A session with no decision yet is Restricted until it is analysed. This is not a Private Session, which the person or a read of their own notes makes.
-_Avoid_: Flagged session, classified session
+A Claude Code or Codex session, or a chat, whose Sensitivity Rating said yes to a category the instance acts on (shipped categories: MNPI, personal, high-risk personal data). Its decision is Restrict or Erase. A Restricted session stays listed with its label, but besides its participants only a Super admin reads its messages. An Erase session is restricted the same way until its content is erased, after the session has ended and a hold period has passed; its usage and its rating stay. A session not rated yet is read by nobody but its participants. A super admin can replace the decision for one session, and the person who ran it can restrict it themselves (Restrict) but never lower a decision made from a rating or by a Super admin. This is not a Private Session, which the person or a read of their own notes makes.
+_Avoid_: Flagged session, classified session, Not saved (use Erase)
 
 **Checked Part**:
-The part of an uploaded or telemetry session that its last sensitivity rating covered, whatever the decision: from the first event up to the first event that has changed since or was never rated. While session sensitivity is on, anyone but the person who ran the session reads only this part, as the rated text alone; the rest, and anything that is never rated (such as images), is hidden or shown as a placeholder. Session analysis uses a session only when it is Normal and its checked part is the whole session.
+The part of a session or chat that its last Sensitivity Rating covered, whatever the decision: from the first event up to the first event that has changed since or was never rated. While session sensitivity is on, anyone but the session's participants reads only this part, as the rated text alone; the rest, and anything that is never rated (such as images), is hidden or shown as a placeholder. Session analysis uses a session only when it is Normal and its checked part is the whole session.
 _Avoid_: Rated prefix, checked extent, visible part
 
 **Sensitivity Provider**:
-What rates a session's sensitivity for Agnes: the built-in provider, which asks the instance's own model about each chunk of the session, or an HTTP provider the organization runs. A provider only scores; Agnes turns the scores into the decision and enforces it.
+What rates a session's sensitivity for Agnes: the built-in provider, which asks the instance's own model about each chunk of the session, or an HTTP provider, a service the organization runs and Agnes calls under a versioned contract. A provider only rates; Agnes turns the rating into the decision, enforces it and erases.
 _Avoid_: Classifier, scorer, sensitivity engine
 
 **Sensitivity Rating**:
-One Sensitivity Provider's answer for one session: a score and a yes or no per category, when it was rated, by which provider, and the versions it was made with. The decision follows from it. The person who ran the session and a Super admin see the scores; other admins see only whether the session is Restricted or not checked yet. A Super admin can rate earlier sessions, those whose conversation ended in a date range of at most a year, after seeing how many there are and the estimated cost.
+One Sensitivity Provider's answer for one session: a score and a yes or no per category, how far into the session it reaches, when it was rated, by which provider, and the versions it was made with. The decision (Normal, Restrict or Erase) follows from it; a session without one is not checked yet. A failed rating never opens anything: the previous rating stands, and a session that keeps failing is left to a Super admin alone. The person who ran the session and a Super admin see the scores; other admins see only the decision. A Super admin can rate earlier sessions, those whose conversation ended in a date range of at most a year, after seeing how many there are and the estimated cost.
 _Avoid_: Classification, verdict, backfill (for rating earlier sessions)
 
 ## Agent Wallet

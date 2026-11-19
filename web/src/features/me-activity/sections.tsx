@@ -624,7 +624,7 @@ function sessionTools(row: SelfSessionRow): number {
 
 const RESTRICTION_LABELS: Record<string, string> = {
   restrict: 'Restricted',
-  erase: 'Not saved',
+  erase: 'To be erased',
   pending: 'Not checked yet',
 }
 

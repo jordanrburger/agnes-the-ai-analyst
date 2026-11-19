@@ -45,7 +45,7 @@ import type { PageContext } from './sections'
 const DECISION_LABELS: Record<string, string> = {
   normal: 'Normal',
   restrict: 'Restricted',
-  erase: 'Not saved',
+  erase: 'To be erased',
   pending: 'Not checked yet',
 }
 
@@ -64,7 +64,7 @@ const OVERRIDE_CHOICES: { value: ChoiceValue; title: string; description: string
   },
   {
     value: 'erase',
-    title: 'Do not save',
+    title: 'Erase',
     description: 'It is erased after the hold period. This cannot be undone once it runs.',
   },
   {
@@ -91,7 +91,7 @@ export function sensitivityTiles(report: SensitivityReport): KpiTile[] {
       footnote: 'Visible only to the owner and a super admin',
     },
     {
-      label: 'Not saved',
+      label: 'To be erased',
       value: fmtN(report.counts.erase ?? 0),
       footnote: `${fmtN(report.purged)} already erased`,
     },
@@ -216,7 +216,7 @@ function HeldTable({ client, report }: { client: SessionAnalysisApi; report: Sen
         tableClassName="ds-table"
         messages={{
           loading: 'Loading held sessions…',
-          empty: 'No session is restricted or marked not saved in this window.',
+          empty: 'No session is restricted or set to be erased in this window.',
           failed: 'Failed to load held sessions.',
         }}
       />
@@ -434,7 +434,7 @@ export function sensitivitySections(ctx: PageContext): DetailSection[] {
       actions:
         report?.enabled && report.can_override ? <BackfillAction client={client} /> : undefined,
       meta: report
-        ? `Last ${report.days} days — analyst sessions restricted or marked not saved.`
+        ? `Last ${report.days} days — sessions and chats restricted or set to be erased.`
         : undefined,
       body: sensitivity.isPending ? (
         <StateView state="loading" message="Loading session sensitivity…" />
@@ -447,8 +447,7 @@ export function sensitivitySections(ctx: PageContext): DetailSection[] {
       ) : !report?.enabled ? (
         <Note tone="neutral">
           Sensitive sessions are not being checked. Turn on the Session sensitivity switch in
-          Instance settings to score each analysed session and restrict confidential or personal
-          ones.
+          Instance settings to rate each session and chat and restrict or erase the sensitive ones.
         </Note>
       ) : (
         <KpiTiles label="Session sensitivity" tiles={sensitivityTiles(report)} columns={4} />
@@ -458,7 +457,7 @@ export function sensitivitySections(ctx: PageContext): DetailSection[] {
       ? [
           {
             id: 'held',
-            title: 'Restricted and not saved sessions',
+            title: 'Restricted sessions and sessions to be erased',
             meta: report?.can_override
               ? 'Release, restrict or erase a session on a super admin’s say-so.'
               : 'Only a super admin can change a decision.',

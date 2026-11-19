@@ -2091,11 +2091,11 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Session sensitivity scoring. On: the session analysis call also scores each analysed session per "
-            "category (shipped: mnpi, personal, pii_high) and stores the scores with a decision (normal, restrict "
-            "or erase) and the thresholds version it was made with. Sessions analysed with it on are re-analysed "
-            "once so they get scores. Off by default: it adds output to every analysis call. Needs `session_analysis` "
-            "on. Turning it off stops new scoring and keeps the stored scores."
+            "Session sensitivity. On: the instance's provider (built-in, or an HTTP provider the organization runs) "
+            "rates every analyst session and chat, and other people read a session only as its decision allows: "
+            "nothing before it is rated, the rated part of a normal one, a restrict or erase one only as a super admin; "
+            "an erase one is erased after it ends and a hold. Needs `session_analysis` on. Off: everything reads as "
+            "before; stored ratings stay and an erase already due still runs."
         ),
     ),
     Switch(
