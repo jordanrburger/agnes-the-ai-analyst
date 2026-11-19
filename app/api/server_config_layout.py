@@ -4973,6 +4973,16 @@ FIELDS: dict[str, _Field] = {
         "Workspace. Off by default: group sync keeps running from the environment variables.",
         "control": "toggle",
     },
+    "features.okta_groups_upfront": {
+        "label": "Create Okta groups before their members sign in",
+        "area": "access",
+        "group": "Group sync",
+        "tier": "advanced",
+        "help": "With Okta reading memberships per group, every group the prefix finds is created right away, "
+        "with no members yet, so it can be given access before anyone from it signs in. Members join on their "
+        "next group sync. Off by default: a group appears when its first member is synced.",
+        "control": "toggle",
+    },
     "features.inline_agent_output": {
         "label": "Agent work in the main chat",
         "area": "chat",
