@@ -69,14 +69,14 @@ export function canPreview(row: ArtifactRowData): boolean {
 }
 
 export type CoverFields = {
-  cover_source?: 'author' | 'extracted' | 'generated'
+  cover_source?: 'author' | 'extracted' | 'rendered' | 'generated'
   cover_url?: string
 }
 
 export function coverImageUrl(row: ArtifactRowData): string | null {
   const { cover_source, cover_url } = row as ArtifactRowData & CoverFields
   if (!cover_url) return null
-  return cover_source === 'author' || cover_source === 'extracted' ? cover_url : null
+  return cover_source && cover_source !== 'generated' ? cover_url : null
 }
 
 export function isDocument(row: ArtifactRowData): boolean {

@@ -184,7 +184,7 @@ export function SpaceHome({
 
 function coverOf(item: SpaceIndex['groups'][number]['items'][number], thumb: string | null) {
   if (thumb) return { cover: thumb }
-  return item.cover_url && (item.cover_source === 'author' || item.cover_source === 'extracted')
+  return item.cover_url && item.cover_source && item.cover_source !== 'generated'
     ? coverUrls(item.id)
     : { cover: null }
 }

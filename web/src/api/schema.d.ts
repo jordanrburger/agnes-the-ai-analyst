@@ -29323,7 +29323,7 @@ export interface components {
             nodes: components["schemas"]["ArtifactContextNode"][];
         };
         ArtifactCover: {
-            cover_source: "author" | "extracted" | "generated";
+            cover_source: "author" | "extracted" | "rendered" | "generated";
             cover_url: string;
         };
         ArtifactCreate: {
@@ -29594,7 +29594,7 @@ export interface components {
             comments_visible?: boolean | null;
             content_kind: "document" | "sheet";
             content_system_ref?: string | null;
-            cover_source?: ("author" | "extracted" | "generated") | null;
+            cover_source?: ("author" | "extracted" | "rendered" | "generated") | null;
             cover_url?: string | null;
             created_at?: string | null;
             created_by_agent_id?: string | null;
@@ -30040,7 +30040,7 @@ export interface components {
             comments_visible?: boolean | null;
             content_kind: "document" | "sheet";
             content_system_ref?: string | null;
-            cover_source?: ("author" | "extracted" | "generated") | null;
+            cover_source?: ("author" | "extracted" | "rendered" | "generated") | null;
             cover_url?: string | null;
             created_at?: string | null;
             created_by_agent_id?: string | null;
@@ -48706,7 +48706,7 @@ export interface components {
             label: string | null;
         };
         SpaceIndexItem: {
-            cover_source?: ("author" | "extracted" | "generated") | null;
+            cover_source?: ("author" | "extracted" | "rendered" | "generated") | null;
             cover_url?: string | null;
             group_label?: string | null;
             id: string;

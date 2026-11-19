@@ -666,7 +666,8 @@ export const PICKUP_SHOWN = 4
 
 const ownCover = (artifact: RecentArtifact) =>
   artifact.cover_url &&
-  (artifact.cover_source === 'author' || artifact.cover_source === 'extracted')
+  artifact.cover_source &&
+  artifact.cover_source !== 'generated'
     ? artifact.cover_url
     : null
 
