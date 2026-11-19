@@ -1,11 +1,54 @@
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, List, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
+
+from src.facts.ontology_attrs import (
+    LIST_KEY,
+    VOCAB_REF_KEY,
+    agnes_extension,
+    attribute_vocabularies,
+    count_off_vocabulary,
+    field_type_label,
+    format_attribute,
+    vocabulary_line_prefixes,
+)
 
 NODE_TYPE_SOURCE = "ontology_node_type:"
 
 
-def render_ontology(models: Sequence[Dict[str, Any]]) -> str:
+def _attribute_line(name: Any, type_label: Any, spec: Dict[str, Any], description: Any, inlined: Set[str]) -> str:
+    allowed = spec.get("enum")
+    if isinstance(allowed, list) and allowed and spec.get(VOCAB_REF_KEY):
+        inlined.add(str(spec[VOCAB_REF_KEY]))
+    return "        - " + format_attribute(name, type_label, allowed, description, is_list=spec.get(LIST_KEY) is True)
+
+
+def _attribute_lines(fields: Sequence[Any], inlined: Set[str]) -> List[str]:
+    lines: List[str] = []
+    for field in fields:
+        if not isinstance(field, dict) or not field.get("name"):
+            continue
+        extension = agnes_extension(field)
+        lines.append(
+            _attribute_line(
+                field["name"], field_type_label(field, extension), extension, field.get("description"), inlined
+            )
+        )
+    return lines
+
+
+def _edge_attribute_lines(rel: Dict[str, Any], inlined: Set[str]) -> List[str]:
+    edge_attrs = agnes_extension(rel).get("edge_attrs")
+    if not isinstance(edge_attrs, dict):
+        return []
+    lines: List[str] = []
+    for name, spec in edge_attrs.items():
+        spec = spec if isinstance(spec, dict) else {}
+        lines.append(_attribute_line(name, spec.get("type"), spec, spec.get("description"), inlined))
+    return lines
+
+
+def render_ontology(models: Sequence[Dict[str, Any]], *, attribute_detail: bool = False) -> str:
     """The ontology as the prompt sees it: entity types with their
     attributes, relationship types with their endpoints, and any guidance
     the translation folded into ``ai_context``.
@@ -18,6 +61,7 @@ def render_ontology(models: Sequence[Dict[str, Any]]) -> str:
     lines: List[str] = []
     for entry in models:
         model = entry["model"]
+        inlined: Set[str] = set()
         lines.append(f"# ontology: {model.get('name') or entry.get('name') or 'ontology'}")
         lines.append("")
         lines.append("entity types:")
@@ -29,6 +73,12 @@ def render_ontology(models: Sequence[Dict[str, Any]]) -> str:
             name = dataset.get("name")
             description = (dataset.get("description") or "").strip()
             lines.append(f"  - {name}" + (f": {description}" if description else ""))
+            if attribute_detail:
+                attr_lines = _attribute_lines(dataset.get("fields") or [], inlined)
+                if attr_lines:
+                    lines.append("      attrs:")
+                    lines.extend(attr_lines)
+                continue
             attrs = [f.get("name") for f in (dataset.get("fields") or []) if isinstance(f, dict) and f.get("name")]
             if attrs:
                 lines.append(f"      attrs: {', '.join(str(a) for a in attrs)}")
@@ -44,13 +94,21 @@ def render_ontology(models: Sequence[Dict[str, Any]]) -> str:
                 if note:
                     line += f" — {note}"
                 lines.append(line)
+                if attribute_detail:
+                    attr_lines = _edge_attribute_lines(rel, inlined)
+                    if attr_lines:
+                        lines.append("      attrs:")
+                        lines.extend(attr_lines)
         instructions = ((model.get("ai_context") or {}) if isinstance(model.get("ai_context"), dict) else {}).get(
             "instructions"
         )
         if instructions:
             lines.append("")
             lines.append("conventions and rules:")
+            skip = vocabulary_line_prefixes(sorted(inlined))
             for raw_line in str(instructions).splitlines():
+                if skip and raw_line.startswith(skip):
+                    continue
                 lines.append(f"  {raw_line}")
         lines.append("")
     return "\n".join(lines).strip()
@@ -98,3 +156,41 @@ def drop_off_ontology(result: Any, vocabulary: Tuple[Set[str], Set[str]]) -> int
     result.nodes[:] = nodes
     result.edges[:] = edges
     return dropped
+
+
+def attribute_detail_on() -> bool:
+    from connectors.sharepoint.facts_prompt import attribute_detail_enabled
+
+    return attribute_detail_enabled()
+
+
+class _GateReport:
+    @staticmethod
+    def start(report: Any, ontology_models: Optional[List[Dict[str, Any]]]) -> None:
+        report.facts_dropped_off_ontology = 0
+        armed = attribute_detail_on()
+        report.facts_off_vocabulary = {} if armed else None
+        report.attribute_vocabularies = (
+            attribute_vocabularies(ontology_models) if armed and ontology_models is not None else None
+        )
+
+    @staticmethod
+    def fold(report: Any, result: Any, load_models: Callable[[], List[Dict[str, Any]]]) -> None:
+        report.facts_dropped_off_ontology += drop_off_ontology(result, vocabulary_for(report, load_models))
+        if report.facts_off_vocabulary is None:
+            return
+        if report.attribute_vocabularies is None:
+            report.attribute_vocabularies = attribute_vocabularies(load_models())
+        counts = count_off_vocabulary([*result.nodes, *result.edges], report.attribute_vocabularies)
+        for key, count in counts.items():
+            report.facts_off_vocabulary[key] = report.facts_off_vocabulary.get(key, 0) + count
+
+    @staticmethod
+    def render(report: Any) -> Dict[str, Any]:
+        out: Dict[str, Any] = {"facts_dropped_off_ontology": report.facts_dropped_off_ontology}
+        if report.facts_off_vocabulary is not None:
+            out["facts_off_vocabulary"] = dict(sorted(report.facts_off_vocabulary.items()))
+        return out
+
+
+gate_report = _GateReport()

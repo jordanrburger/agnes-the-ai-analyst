@@ -50,6 +50,7 @@ from typing import Any
 from urllib.parse import quote, urlencode, urlsplit
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, WebSocket, WebSocketException
+from fastapi import Path as FastAPIPath
 from fastapi.responses import (
     FileResponse,
     HTMLResponse,
@@ -2947,6 +2948,11 @@ def _guest_reader(
     head = pub.get("head_version")
     if head is None or not (get_artifact_viewer_enabled() or ctx.guest is not None):
         return None
+    draft_reader = _draft_reader(ctx) if _may_comment_now(ctx) else ""
+    resumed = None
+    if number is None and not page_id and draft_reader and request.query_params.get("latest") != "1":
+        resumed = _resume_draft_version(ctx, draft_reader, int(head))
+        number = resumed
     share = quote(ctx.share_id, safe="")
     frame_query: dict[str, str] = {}
     page_title: str | None = None
@@ -2970,7 +2976,6 @@ def _guest_reader(
         if viewer_links.screen_from(request.query_params):
             frame_query["refresh"] = "auto"
     frame_query.update(viewer_links.tags_from(request.query_params))
-    draft_reader = _draft_reader(ctx) if _may_comment_now(ctx) else ""
     draft_load = secrets.token_hex(16) if draft_reader else ""
     if draft_load:
         frame_query["dl"] = draft_load
@@ -3036,6 +3041,7 @@ def _guest_reader(
         draft_reader=draft_reader,
         draft_load=draft_load,
         draft_page=page_id or "",
+        resumed=resumed is not None,
     )
     response = HTMLResponse(page)
     apply_chrome_headers(response)
@@ -3866,6 +3872,19 @@ def _forms_only_tail(ctx: ReaderContext, number: int, *, draft_load: str = "") -
         str(ctx.artifact["share_id"]), "", form_responses=True, version=int(number), draft_load=draft_load
     )
     return ("\n" + tag).encode("utf-8")
+
+
+def _resume_draft_version(ctx: ReaderContext, draft_reader: str, head: int) -> int | None:
+    from src.artifacts import reader_drafts
+
+    if not reader_drafts.available():
+        return None
+    kind, _sep, reader_id = draft_reader.partition(":")
+    try:
+        return reader_drafts.resume_version(ctx.artifact_id, reader_drafts.Reader(kind=kind, id=reader_id), head)
+    except Exception:
+        log.warning("reader drafts: could not look up the version to resume for %s", ctx.artifact_id, exc_info=True)
+        return None
 
 
 def _reader_identity(ctx: ReaderContext) -> str:
@@ -4990,6 +5009,142 @@ async def create_form_response(request: Request, ctx: ReaderContext = _READ) -> 
     return response
 
 
+def _draft_owner(ctx: ReaderContext, claimed: str | None) -> Any:
+    from src.artifacts import reader_drafts
+    from src.artifacts.errors import QuotaExceeded
+    from src.artifacts.guests import guests_enabled
+
+    if not guests_enabled():
+        raise NotFound("not found")
+    if ctx.actor is None and ctx.guest is None:
+        raise ArtifactError("sign_in_required", 403, "sign in to keep answers for your account")
+    if ctx.read_only:
+        raise view_as_read_only_error()
+    if ctx.guest is None and (ctx.binding or {}).get("sb") != "cookie":
+        raise ArtifactError("browser_session_required", 403, "kept answers are only for the reader's own browser")
+    if not ctx.artifact.get("form_responses"):
+        raise ArtifactError("form_responses_disabled", 409, "this artifact does not accept form responses")
+    _require_comment_gate(ctx)
+    kind, _sep, reader_id = _draft_reader(ctx).partition(":")
+    if kind not in ("g", "u") or not reader_id:
+        raise ArtifactError("sign_in_required", 403, "sign in to keep answers for your account")
+    owner = reader_drafts.Reader(kind=kind, id=reader_id)
+    if claimed != owner.key:
+        raise ArtifactError("reader_mismatch", 409, "this page was opened by another reader; reload it")
+    if not _under_limit(reader_drafts.RATE_LIMIT, "artifact-reader-drafts", owner.key, ctx.artifact_id):
+        raise QuotaExceeded("too many requests to keep answers; try again in a minute")
+    return owner
+
+
+async def _draft_body(request: Request) -> dict:
+    from src.artifacts import reader_drafts
+
+    media_type = (request.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
+    if media_type != "application/json":
+        raise ArtifactError("unsupported_media_type", 415, "the body must be sent as application/json")
+    declared = request.headers.get("content-length") or ""
+    if declared.isdigit() and int(declared) > reader_drafts.BODY_BYTES:
+        raise ArtifactError("draft_too_large", 413, "the request is too large")
+    body = bytearray()
+    async for chunk in request.stream():
+        body.extend(chunk)
+        if len(body) > reader_drafts.BODY_BYTES:
+            raise ArtifactError("draft_too_large", 413, "the request is too large")
+    try:
+        payload = json.loads(bytes(body))
+    except ValueError as exc:
+        raise ArtifactError("invalid_body", 400, "a JSON object body is required") from exc
+    if not isinstance(payload, dict):
+        raise ArtifactError("invalid_body", 400, "a JSON object body is required")
+    return payload
+
+
+def _audit_draft(ctx: ReaderContext, action: str, version: int, page: str, **extra: Any) -> None:
+    guest = {"guest_id": ctx.guest.guest_id} if ctx.guest is not None else {}
+    log_safe(
+        user_id=(ctx.actor or {}).get("id"),
+        action=action,
+        resource=f"artifact:{ctx.share_id}",
+        params={"version": int(version), "page": page or None, **extra, **guest, "surface": "reader_host"},
+    )
+
+
+@router.get("/p/{share_id}/drafts", dependencies=[Depends(_require_host_scope)])
+def list_reader_drafts(
+    request: Request,
+    cursor: str | None = Query(default=None, max_length=160),
+    limit: int = Query(default=50, ge=1, le=100),
+    ctx: ReaderContext = _READ,
+) -> Response:
+    """The versions and pages where this reader has unsent form answers kept on the server:
+    ``{"data": [{"version", "page", "fields", "updated_at"}], "has_more", "next_cursor"}``.
+    Counts only, never the answers; only the signed-in reader's own."""
+    from src.artifacts import reader_drafts
+
+    owner = _draft_owner(ctx, request.headers.get(reader_drafts.READER_HEADER))
+    return _data_json(reader_drafts.unsent(ctx.artifact_id, owner, cursor=cursor, limit=limit))
+
+
+@router.get("/p/{share_id}/drafts/{version}", dependencies=[Depends(_require_host_scope)])
+def get_reader_draft(
+    request: Request,
+    version: int = FastAPIPath(ge=1, le=1_000_000_000),
+    page: str = Query(default="", max_length=128),
+    ctx: ReaderContext = _READ,
+) -> Response:
+    """This reader's unsent form answers for one live version (and page):
+    ``{"version", "page", "fields": {key: {"v", "rev", "at", "deleted"}}, "updated_at"}``."""
+    from src.artifacts import reader_drafts
+
+    owner = _draft_owner(ctx, request.headers.get(reader_drafts.READER_HEADER))
+    return _data_json(reader_drafts.load(ctx.artifact_id, version, reader_drafts.page_key(page), owner))
+
+
+@router.put("/p/{share_id}/drafts/{version}", dependencies=[Depends(_require_host_scope)])
+async def put_reader_draft(
+    request: Request,
+    version: int = FastAPIPath(ge=1, le=1_000_000_000),
+    page: str = Query(default="", max_length=128),
+    ctx: ReaderContext = _READ,
+) -> Response:
+    """Keep changed form answers for this reader: ``{"fields": {key: {"v", "rev", "at", "deleted"}}}``.
+
+    Each field sent replaces the kept one, so the copy sent last wins. Answers
+    ``{"acked": {key: rev}}`` with the revision stored for each field sent."""
+    from src.artifacts import reader_drafts
+
+    owner = await asyncio.to_thread(_draft_owner, ctx, request.headers.get(reader_drafts.READER_HEADER))
+    key = reader_drafts.page_key(page)
+    changes = reader_drafts.parse_changes(await _draft_body(request))
+
+    def _save() -> dict:
+        return reader_drafts.save(ctx.artifact_id, version, key, owner, changes, guest=ctx.guest)
+
+    result = await asyncio.to_thread(_save)
+    _audit_draft(ctx, "artifact.reader_draft.save", version, key, kept=len(result["acked"]))
+    return _data_json(result)
+
+
+@router.delete("/p/{share_id}/drafts/{version}", dependencies=[Depends(_require_host_scope)])
+def delete_reader_draft(
+    request: Request,
+    version: int = FastAPIPath(ge=1, le=1_000_000_000),
+    page: str = Query(default="", max_length=128),
+    ctx: ReaderContext = _READ,
+) -> Response:
+    """Remove this reader's unsent form answers for one version (and page) from the server."""
+    from src.artifacts import reader_drafts
+
+    owner = _draft_owner(ctx, request.headers.get(reader_drafts.READER_HEADER))
+    key = reader_drafts.page_key(page)
+    removed = reader_drafts.discard(ctx.artifact_id, version, key, owner, guest=ctx.guest)
+    _audit_draft(ctx, "artifact.reader_draft.discard", version, key, removed=removed)
+    response = Response(status_code=204)
+    apply_chrome_headers(response)
+    response.headers["cache-control"] = "private, no-store"
+    return response
+
+
 # ---------------------------------------------------------------------------
 # comments (same service methods as the main API)
 # ---------------------------------------------------------------------------
@@ -5438,9 +5593,6 @@ def data_manifest(ctx: DataContext = _DATA_READ, live=_LIVE) -> Response:
             entry["auto_refresh_due"] = False
     manifest["held"] = hold
     manifest["numbers"] = verifiable_numbers_capability(ctx.artifact, signed_in=ctx.user is not None)
-    from src.artifacts import reader_params
-
-    manifest["reader_parameters"] = reader_params.enabled()
     return _data_json(manifest)
 
 

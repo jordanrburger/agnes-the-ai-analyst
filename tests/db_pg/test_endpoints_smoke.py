@@ -156,7 +156,7 @@ class TestAiProviderKeySmoke:
         ("flag", "path"),
         [
             ("llm_model_routing_enabled", "/api/admin/ai/providers/gw/key"),
-            ("chat_llm_gateway_enabled", "/api/admin/ai/chat-gateway/key"),
+            (None, "/api/admin/ai/chat-gateway/key"),
         ],
     )
     def test_round_trip_never_echoes_the_value(self, seeded_app_both, monkeypatch, flag, path):
@@ -168,9 +168,10 @@ class TestAiProviderKeySmoke:
         _reset_ephemeral_key_for_tests()
         try:
             c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
-            assert c.get(path, headers=h).status_code == 404
-            switch_on = {"sections": {"features": {flag: True}}}
-            assert c.post("/api/admin/server-config", json=switch_on, headers=h).status_code == 200
+            if flag is not None:
+                assert c.get(path, headers=h).status_code == 404
+                switch_on = {"sections": {"features": {flag: True}}}
+                assert c.post("/api/admin/server-config", json=switch_on, headers=h).status_code == 200
             assert c.put(path, json={"value": "sk-gw-sensitive-value"}, headers=h).status_code == 204
             r = c.get(path, headers=h)
             assert r.status_code == 200, r.text
@@ -298,7 +299,13 @@ class TestArtifactViewerStateSmoke:
         progress = c.get(f"{base}/data-progress", params={"version": 1}, headers=h)
         assert progress.status_code == 200 and progress.json() == {"state": "idle"}
         roster = c.get(f"{base}/presence", params={"version": 1}, headers=h)
-        assert roster.status_code == 200 and set(roster.json()) == {"enabled", "visibility", "count", "people", "head_version"}
+        assert roster.status_code == 200 and set(roster.json()) == {
+            "enabled",
+            "visibility",
+            "count",
+            "people",
+            "head_version",
+        }
         choice = c.put("/api/me/artifact-live-cursors", json={"visibility": "hidden"}, headers=h)
         assert choice.status_code == 200 and choice.json() == {"visibility": "hidden"}
 
@@ -415,15 +422,12 @@ class TestVoiceSecretsSmoke:
 
 
 class TestTeamsSecretsSmoke:
-    def test_round_trip_behind_the_switch(self, seeded_app_both, monkeypatch):
+    def test_round_trip(self, seeded_app_both, monkeypatch):
         from cryptography.fernet import Fernet
 
         from app.secrets_vault import _reset_ephemeral_key_for_tests
 
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
-        assert c.get("/api/admin/teams-secrets", headers=h).status_code == 404
-        switch_on = {"sections": {"teams": {"enabled": True}}}
-        assert c.post("/api/admin/server-config", json=switch_on, headers=h).status_code == 200
         monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
         _reset_ephemeral_key_for_tests()
         try:
@@ -501,12 +505,6 @@ class TestGoogleChatSmoke:
 class TestTeamsBindSmoke:
     def test_link_round_trip(self, seeded_app_both):
         c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
-        assert c.post("/api/teams/bind/preview", json={"code": "x"}, headers=h).status_code == 404
-        switch_on = {"sections": {"teams": {"enabled": True}}}
-        assert (
-            c.post("/api/admin/server-config", json=switch_on, headers=_admin_headers(seeded_app_both)).status_code
-            == 200
-        )
         if seeded_app_both["backend"] == "duckdb":
             for path in ("/api/teams/bind/preview", "/api/teams/bind"):
                 r = c.post(path, json={"code": "x"}, headers=h)
@@ -567,9 +565,6 @@ class TestTeamsMessagesSmoke:
 
         c, admin = seeded_app_both["client"], _admin_headers(seeded_app_both)
         path = "/api/teams/messages"
-        assert c.post(path, json=self._activity()).status_code == 404
-        on = {"sections": {"teams": {"enabled": True}}}
-        assert c.post("/api/admin/server-config", json=on, headers=admin).status_code == 200
         assert c.post(path, json=self._activity()).status_code == 503
         ids = {"sections": {"teams": {"app_id": self.APP_ID, "tenant_id": self.TENANT_ID}}}
         assert c.post("/api/admin/server-config", json=ids, headers=admin).status_code == 200
@@ -732,6 +727,50 @@ class TestApprovalLevelSmoke:
         assert c.put("/api/me/preferences/approval-level", json={"level": "yolo"}, headers=h).status_code == 422
         missing = c.put("/api/me/preferences/approval-level/agents/nope", json={"level": "everything"}, headers=h)
         assert missing.status_code == 404
+
+
+class TestPeopleAndCapabilitiesSmoke:
+    def test_round_trip(self, seeded_app_both):
+        c, admin, analyst = (
+            seeded_app_both["client"],
+            _admin_headers(seeded_app_both),
+            _analyst_headers(seeded_app_both),
+        )
+        switches = {"sections": {"features": {"people": True}}}
+        assert c.post("/api/admin/server-config", json=switches, headers=admin).status_code == 200
+        reads = {
+            "people": c.get("/api/directory/people", params={"q": "analyst"}, headers=analyst),
+            "units": c.get("/api/directory/units", headers=analyst),
+            "lines": c.get("/api/directory/reporting-lines", headers=analyst),
+            "job": c.get("/api/directory/me/job-description", headers=analyst),
+            "help": c.get("/api/v1/help-records", headers=analyst),
+            "find": c.get("/api/directory/capabilities", params={"q": "refund"}, headers=analyst),
+            "mine": c.get("/api/directory/me/capabilities", headers=analyst),
+            "evidence": c.get("/api/v1/capability-evidence/unknown", headers=analyst),
+            "corrections": c.get("/api/admin/directory/corrections", headers=admin),
+            "orphans": c.get("/api/admin/directory/orphans", headers=admin),
+        }
+        if seeded_app_both["backend"] == "duckdb":
+            for r in reads.values():
+                assert r.status_code == 501, r.text
+            return
+        for name in ("people", "units", "lines", "job", "help", "find", "mine", "corrections", "orphans"):
+            assert reads[name].status_code == 200, (name, reads[name].text)
+        assert isinstance(reads["people"].json()["data"], list)
+        assert isinstance(reads["units"].json()["units"], list)
+        assert isinstance(reads["lines"].json()["nodes"], list)
+        assert reads["evidence"].status_code == 404
+        assert reads["evidence"].json()["detail"]["error"] == "capability_evidence_not_found"
+        job = {"text": "I answer for refunds.", "responsibilities": [{"text": "Refunds"}]}
+        assert c.put("/api/directory/me/job-description", json=job, headers=analyst).status_code == 200
+        declared = c.post("/api/directory/me/capabilities", json={"name": "Refund disputes"}, headers=analyst)
+        assert declared.status_code == 201, declared.text
+        assert declared.json()["state"] == "declared"
+        found = c.get("/api/directory/capabilities", params={"q": "refund"}, headers=analyst).json()["data"]
+        assert [item["name"] for item in found] == ["Refund disputes"]
+        retired = c.delete(f"/api/directory/me/capabilities/{declared.json()['id']}", headers=analyst)
+        assert retired.status_code == 200 and retired.json()["state"] == "retired"
+        assert c.get("/api/v1/help-records", headers=analyst).json()["data"] == []
 
 
 class TestAgentComputerSmoke:
@@ -1229,7 +1268,10 @@ class TestMemoryLoopReadsSmoke:
 
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
         body = {"days": 30, "max_usd": 2}
-        assert c.post("/api/memory/use-report/judge", json=body, headers=_analyst_headers(seeded_app_both)).status_code == 403
+        assert (
+            c.post("/api/memory/use-report/judge", json=body, headers=_analyst_headers(seeded_app_both)).status_code
+            == 403
+        )
         assert c.post("/api/memory/use-report/judge", json=body, headers=h).status_code == 404
         assert c.get("/api/memory/use-report/judge/job_x", headers=h).status_code == 404
         real = switches.switch_value
@@ -1333,12 +1375,30 @@ class TestMemoryQuestionAsksSmoke:
             c.post(f"{base}/ask_x/answer", json={"answer": "yes"}, headers=h),
             c.post(f"{base}/ask_x/not-me", headers=h),
             c.post(f"{base}/ask_x/dismissal", json={}, headers=h),
+            c.post(f"{base}/ask_x/decision-owners", json={"reason": "a partner call"}, headers=h),
         ]
         if seeded_app_both["backend"] == "duckdb":
-            assert [r.status_code for r in responses] == [501] * 5, [r.text for r in responses]
+            assert [r.status_code for r in responses] == [501] * 6, [r.text for r in responses]
             return
-        assert [r.status_code for r in responses] == [200, 404, 404, 404, 404], [r.text for r in responses]
+        assert [r.status_code for r in responses] == [200, 404, 404, 404, 404, 404], [r.text for r in responses]
         assert responses[0].json() == {"asks": []}
+
+
+class TestMemoryOwnerDigestSmoke:
+    def test_the_route_answers_on_both_backends(self, seeded_app_both, monkeypatch):
+        from src.corporate_memory import question_routing
+
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        assert c.get("/api/memory/owner-digest", headers=h).status_code == 404
+        monkeypatch.setattr(question_routing, "owners_on", lambda: True)
+        response = c.get("/api/memory/owner-digest", headers=h)
+        if seeded_app_both["backend"] == "duckdb":
+            assert response.status_code == 501, response.text
+            return
+        assert (response.status_code, response.json()) == (
+            200,
+            {"data": [], "has_more": False, "next_cursor": None},
+        ), response.text
 
 
 class TestMemorySourceGapsSmoke:
@@ -2461,15 +2521,8 @@ class TestSyncSmoke:
         assert r.status_code in (200, 202)
         assert r.json().get("job_id")
 
-    def test_sync_cancel(self, seeded_app_both, monkeypatch):
-        from app import switches
-
+    def test_sync_cancel(self, seeded_app_both):
         c = seeded_app_both["client"]
-        assert c.post("/api/sync/cancel", headers=_admin_headers(seeded_app_both)).status_code == 404
-        original = switches.switch_value
-        monkeypatch.setattr(
-            switches, "switch_value", lambda name: True if name == "data_sync_cancel" else original(name)
-        )
         triggered = c.post("/api/sync/trigger", headers=_admin_headers(seeded_app_both))
         job_id = triggered.json().get("job_id") or triggered.json()["detail"]["job_id"]
         refused = c.post("/api/sync/cancel", json={"job_id": job_id}, headers=_analyst_headers(seeded_app_both))
@@ -4423,7 +4476,6 @@ class TestAdminDashboardSmoke:
         invalidate_cache()
 
 
-
 # ---------------------------------------------------------------------------
 # Reports (marketplace usage digest)
 # ---------------------------------------------------------------------------
@@ -6299,6 +6351,44 @@ class TestSemanticLayerSmoke:
         assert {s["id"]: s["status"] for s in body["sources"]}[source_id] == "ok"
 
         assert c.delete(f"/api/admin/semantic-sources/{source_id}", headers=h).status_code == 204
+
+
+class TestSessionSensitivitySmoke:
+    @staticmethod
+    def _on(env, monkeypatch):
+        from app.api import admin_session_sensitivity, me_session_ratings
+        from src.session_sensitivity.policy import SensitivityConfig
+
+        for module in (admin_session_sensitivity, me_session_ratings):
+            monkeypatch.setattr(module, "get_session_sensitivity_config", lambda: SensitivityConfig())
+        monkeypatch.setattr(admin_session_sensitivity, "actor_reaches_restricted", lambda actor, conn=None: True)
+        return env["client"], {"Authorization": f"Bearer {env['admin_token']}"}
+
+    @staticmethod
+    def _pg_or_501(env, r):
+        if env["backend"] == "duckdb":
+            assert r.status_code == 501, r.text
+            return None
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    def test_ratings_serve_on_pg_and_fail_clean_on_duckdb(self, seeded_app_both, monkeypatch):
+        client, headers = self._on(seeded_app_both, monkeypatch)
+        for path in ("/api/me/sessions/ratings", "/api/admin/session-analysis/sensitivity/ratings"):
+            body = self._pg_or_501(seeded_app_both, client.get(path, headers=headers))
+            if body is not None:
+                assert body["rows"] == []
+
+    def test_backfill_serves_on_pg_and_fails_clean_on_duckdb(self, seeded_app_both, monkeypatch):
+        client, headers = self._on(seeded_app_both, monkeypatch)
+        window = {"from": "2026-01-01T00:00:00Z", "to": "2026-02-01T00:00:00Z"}
+        base = "/api/admin/session-analysis/sensitivity/backfill"
+        estimate = self._pg_or_501(seeded_app_both, client.post(f"{base}/estimate", json=window, headers=headers))
+        if estimate is not None:
+            assert estimate["sessions"] == 0
+        run = self._pg_or_501(seeded_app_both, client.post(base, json=window, headers=headers))
+        if run is not None:
+            assert run["status"] == "enqueued"
 
 
 class TestSessionAnalysisSmoke:

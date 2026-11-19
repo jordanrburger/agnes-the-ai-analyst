@@ -2081,7 +2081,9 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
     routing_reason = request.headers.get(REASON_HEADER)
     if fast_conversation and (not is_messages_post or routing_tier is not None or routing_reason is not None):
         raise HTTPException(status_code=403, detail={"code": "copilot_fast_request_invalid"})
-    chat_cfg = getattr(request.app.state, "chat_config", None)
+    from app.chat.llm_main import live_config
+
+    chat_cfg = await asyncio.to_thread(live_config, getattr(request.app.state, "chat_config", None))
     # Vertex mode (chat.llm.provider: vertex): the sandbox CLI runs in native
     # Vertex gateway mode and sends Vertex-shaped model paths; Messages-format
     # clients (the kai-agent engine) keep sending /v1/messages and get
@@ -2091,6 +2093,14 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
     vertex_mode = getattr(chat_cfg, "llm_provider", "anthropic") == "vertex"
     gateway_mode = getattr(chat_cfg, "llm_provider", "anthropic") == "gateway"
     vertex_target = parse_vertex_path(normalized_upstream_path) if vertex_mode else None
+    if not vertex_mode and parse_vertex_path(normalized_upstream_path) is not None:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "chat_provider_changed",
+                "message": "Chat's AI provider changed after this conversation started. Start a new conversation.",
+            },
+        )
     if gateway_mode and not (is_messages_post or is_count_tokens_post):
         log_safe(
             action="broker_path_rejected",
@@ -2229,7 +2239,7 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
     #   workload_identity      → Authorization: Bearer <short-lived federated
     #                            token> + the oauth beta header OAuth-style
     #                            tokens require; NO static key exists.
-    llm_auth = getattr(getattr(request.app.state, "chat_config", None), "llm_auth", "api_key")
+    llm_auth = getattr(chat_cfg, "llm_auth", "api_key")
     wif_mode = (
         llm_auth == "workload_identity"
         and not use_dispatcher

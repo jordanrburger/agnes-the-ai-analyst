@@ -9,7 +9,7 @@ from typing import Optional, List
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.auth.access import require_admin
 from app.auth.dependencies import (
@@ -71,8 +71,25 @@ MAX_ACTIVE_TELEMETRY_TOKENS = 20
 TELEMETRY_NAME_PREFIX = "telemetry \u00b7 "
 
 
+_TOKEN_LIFETIME_FIELDS = ("expires_in_days", "ttl_seconds")
+
+
 class CreateTelemetryTokenRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     device: str = Field(min_length=1, max_length=60, pattern=r"^[ -~]+$")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _refuse_a_lifetime(cls, data):
+        if isinstance(data, dict):
+            asked = [field for field in _TOKEN_LIFETIME_FIELDS if field in data]
+            if asked:
+                raise ValueError(
+                    f"A telemetry token takes device only, not {' or '.join(asked)}; it does not expire "
+                    "and ends when revoked (DELETE /auth/tokens/{token_id} or the token page)"
+                )
+        return data
 
     @field_validator("device", mode="before")
     @classmethod
@@ -387,11 +404,20 @@ async def revoke_token(
 async def admin_list_tokens(
     limit: int = Query(default=1000, ge=1, le=10000),
     offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
+    user_id: Optional[str] = Query(default=None, min_length=1, max_length=256),
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    rows = access_token_repo().list_all_with_user(limit=limit, offset=offset)
-    log_safe(user_id=user["id"], action="token.list", resource="token:admin_all", params={"scope": "admin_all"})
+    rows = access_token_repo().list_all_with_user(limit=limit, offset=offset, user_id=user_id)
+    if user_id is None:
+        log_safe(user_id=user["id"], action="token.list", resource="token:admin_all", params={"scope": "admin_all"})
+    else:
+        log_safe(
+            user_id=user["id"],
+            action="token.list",
+            resource=f"user:{user_id}",
+            params={"scope": "admin_user", "owner_id": user_id},
+        )
     return [_row_to_admin_item(r) for r in rows]
 
 

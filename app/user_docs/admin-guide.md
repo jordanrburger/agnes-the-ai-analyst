@@ -147,14 +147,16 @@ to remove it, delete the file from its collection and the table goes with it.
 
 When a sync takes too long or uses too much memory, for example after you
 registered a very large table, open [Sync](/admin/sync) and choose **Cancel
-sync** while it shows **Syncing**. From a terminal, `agnes admin sync-cancel`
-does the same. The server notices the cancel within about two minutes with the
+sync**, which the page shows while a sync is queued or running. From a
+terminal, `agnes admin sync-cancel JOB_ID` cancels that one sync; without a
+job id it cancels every queued or running sync. The server notices the cancel within about two minutes with the
 default settings; a run that finishes before then is kept. A Keboola extraction
 is then stopped; a materialized query, custom connector or table profile that
 is already running finishes first, and the rest of the run is skipped. Tables
 the run had not reached keep the data of their last finished sync, and the
 stopped extraction's temporary database, download folders and half-written
-table files are removed. One exception: when a sync of every table
+table files are removed (if another sync already holds the extract at that
+moment, that sync clears the temporary database instead). One exception: when a sync of every table
 on an instance with several Keboola connections is cancelled after the first
 connection finished, the tables of the later connections are missing from the
 catalog until the next sync brings them back, as after a sync that timed out.
@@ -166,9 +168,6 @@ server is the exception: it runs whenever any table in the `local` query mode
 is due, so stop it in its own configuration. Switching a large table to the
 `materialized` query mode with a narrower query makes each sync smaller, but
 it still runs on its own schedule.
-
-The **Cancel sync** action needs the `Cancel a running data sync` setting on
-[Instance settings](/admin/server-config).
 
 ### Retire a table that another one replaces
 
@@ -274,6 +273,11 @@ change has to be sent again.
 
 Every account joins the **Everyone** group automatically. Everything else
 reaches a person only through the groups they belong to.
+
+Who reports to whom and which unit each person is in come from the directory,
+an import an admin loads from the HR system and refreshes by hand. It describes
+the organization and grants nothing. How to import it, check it and keep it
+current: [Admin guide: the directory](/documentation/admin-directory).
 
 ## 6. Add metrics and definitions
 
@@ -871,22 +875,28 @@ pinned to another model also needs this model listed in
 Chat can also run through an LLM gateway your organization runs, such as a
 LiteLLM proxy, so nothing goes to the AI company directly. Whoever runs the
 server first allows the gateway's address. Then, under **Chat → Advanced
-settings** in [Instance settings](/admin/server-config), turn on **Chat through
-your LLM gateway**, pick **Your LLM gateway** under **Where chat's model calls
-go**, enter the **LLM gateway address** and save (`agnes admin config apply`
+settings** in [Instance settings](/admin/server-config), pick **Your LLM
+gateway** under **Where chat's model calls go**, enter the **LLM gateway address** and save (`agnes admin config apply`
 sets the same `chat.llm.provider` and `chat.llm.gateway.base_url`). A gateway
 your instance does not use yet receives
 customer data, so {{ brand }} asks you to confirm it as a new subprocessor
 before it saves. Then add the gateway's key on the **Chat key** card under
 **Connections** in the Chat area, which shows a row for it as soon as the
 gateway is saved, or with `agnes admin ai-key set --chat-gateway`; the key is
-never shown again. Chat moves to the gateway when {{ brand }} restarts, so add
+never shown again. Chat moves to the gateway from its next message, so add
 the key first; from then on chats, their titles and **Test chat** go there,
 with the gateway's own key. The card reads **Uses your LLM gateway** once
-the switch, the address and the key are in place, and says what to do for each
-one that is missing. The gateway must answer to the Claude model names chat
-uses. With the switch off, chat on a gateway stops working rather than going to
-the AI company.
+the address and the key are in place, and says what to do for each one that is
+missing. The gateway must answer to the Claude model names chat uses.
+
+If your gateway also serves the other AI calls, add it once as a named provider
+instead (**Other compatible service**) and turn on **Also speaks the Anthropic
+format** with its Anthropic address, the part before `/v1/messages`. Its card
+then offers **Send chat's Claude calls here**, which sets chat to the gateway
+and uses that provider's own key, so there is no second address or key to keep.
+The action needs **Chat through your LLM gateway** on; chat moves from its
+next message. While chat uses the provider, you can't remove it or
+clear its Anthropic address until you send chat's Claude calls elsewhere.
 
 Each chat's agent works in its own chat sandbox. A sandbox the chat is not
 using is paused and kept, so the next message resumes it where it left off,
@@ -930,8 +940,8 @@ calls go to the main provider with its key, or in its Google Cloud project, and
 the chat key stays stored but is no longer used. After that, the main
 provider's card says it is used by {{ brand }}'s own AI calls and chat's Claude
 calls, and there is no separate card for chat. **Give chat its own provider…**
-on the main provider's card switches back to Anthropic with the chat key. Both
-apply after {{ brand }} restarts; use the banner at the top of the page. The
+on the main provider's card switches back to Anthropic with the chat key; add
+the chat key first if none is stored. Both apply from chat's next message. The
 action is unavailable, and says why, when the main provider can't run chat:
 it is not Anthropic or Google Cloud (Vertex AI), it has no key or project yet,
 or the server signs chat in to Anthropic in a way that can't use it. While chat
@@ -973,8 +983,7 @@ Under the list, the area says which model does what:
 On the Copilot engine the rest of chat's model settings are in the **Chat
 models** group under **Advanced settings**: the model for agent runs, the
 three models **Automatic** picks from (for simple messages, harder work and
-the hardest work), the reasoning efforts, **Model choice in chat** with
-**Models people can choose**, and **Chat on models from other providers**.
+the hardest work), the reasoning efforts and **Models people can choose**.
 They moved there from **Server & operations**. Every picker offers only the models chat can run
 now. A model that needs a switch that is off shows greyed out with the switch
 to turn on, and a saved model that no provider serves any more stays shown as
@@ -982,8 +991,8 @@ the current value until you pick another. The area's summary at the top names
 what {{ brand }}'s own work runs on and what chat runs on.
 
 Chat does not need a Claude provider on the Copilot engine. Connect an OpenAI
-or OpenAI-compatible provider as a named provider, turn on **Chat on models
-from other providers**, and pick its models for **Model for chat** and
+or OpenAI-compatible provider as a named provider, turn on **Route AI calls by
+task**, and pick its models for **Model for chat** and
 **Model for agent runs** (or leave either on **Automatic** and pick its models
 for the three models **Automatic** picks from). Chat then starts without an
 Anthropic key, and the **Chat key** card says no key is needed. While chat has
@@ -1054,7 +1063,7 @@ ignored:
   removed. A named provider your instance does not use yet receives customer
   data, so {{ brand }} asks you to confirm it as a new subprocessor before it
   saves. A gateway's address must also be allowed by whoever runs the server;
-  until it is, the save is refused. When **Chat on models from other providers** is on,
+  until it is, the save is refused. With **Route AI calls by task** on,
   an agent on the Copilot chat engine can also run on a model from an OpenAI
   or OpenAI-compatible named provider, or on a model that is not Claude from a
   Google Cloud (Vertex) one, which needs no key: set that model as the agent's

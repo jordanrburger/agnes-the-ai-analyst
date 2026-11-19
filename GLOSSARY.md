@@ -51,6 +51,14 @@ _Avoid_: Attrs, property, field
 An Attribute the Ontology marks with `identity`, so it can show that two names are one Entity: an identifier unique to one Entity of the type (a SKU, a project code), another name a Document states (a former name), or a person's name. Never an Attribute that points at another Entity, such as a customer id.
 _Avoid_: Key, unique field, match key
 
+**Allowed Values**:
+The fixed list of values an Attribute takes, set in the Ontology either on the Attribute (`enum`) or as a named Controlled Vocabulary it refers to (`vocab`). A Claim with another value is kept and counted as off-vocabulary, never dropped.
+_Avoid_: Enum (outside the ontology file), picklist, domain
+
+**Controlled Vocabulary**:
+A named list of Allowed Values in the Ontology's `controlled_vocabularies` block, shared by every Attribute that names it with `vocab`.
+_Avoid_: Code list, lookup table, taxonomy
+
 **Attribute Conflict**:
 Claims a caller may read, dated the same and most recent, that give different values for one Attribute. Seen per caller: a caller who can read only one side sees a single value.
 _Avoid_: Contradiction, conflict (unqualified)
@@ -174,6 +182,10 @@ _Avoid_: Facts pass, run, job
 **Table Part**:
 One part of a long table in a Document, read by its own Claim Extraction call: a run of the table's rows, preceded by the Document's opening text and the table's header row. The Claims of every Table Part belong to the one Document.
 _Avoid_: Chunk, slice, page, batch
+
+**Table Re-ask**:
+One more Claim Extraction call for a Table Part whose reply tied fewer than half of the rows that can state a fact, rows whose table header names a relationship's two entity types or an entity type and one of its attributes. A table short enough to read whole counts as one Table Part. Capped per Document and per Claim Extraction Pass.
+_Avoid_: Retry, second pass, gap fill
 
 **Coverage Manifest**:
 What one Claim Extraction of a Document left unkept: the table rows no kept Claim ties, and the amounts, ids and person names no kept Claim holds, recorded as character offsets and counts, never as text.
@@ -634,9 +646,17 @@ _Avoid_: Row scope, data slice
 A call an Artifact's live data makes to a read-only tool of a connected MCP source, as each reader with that reader's own sign-in, whose rows become one table that the report's queries over fetches read. Only tools an admin approved for reports may be fetched, only in a report where each reader sees their own data, and the fetched rows are never shared with another reader. "Fetch" is the short form inside Artifacts.
 _Avoid_: Connector query, tool query, MCP query, sync
 
+**Certified query input**:
+A call to a read-only tool of a connected MCP source that a certified query declares next to its SQL, written like an Artifact fetch, whose rows become a named table the query's SQL reads by that name. Its arguments may take the query's parameters. It is part of what is certified, so changing it makes the certification stale. It runs as the person whose identity the query runs under, with that person's own sign-in, when the query is certified and in its daily check, and its rows are readable only by that run. A run uses an input only when its whole answer arrived; otherwise the run fails with an error that names the input. "Input" is the short form inside certified queries.
+_Avoid_: Fetch (inside certified queries), connector query, tool query, MCP query, data source
+
 **Fetch completeness**:
 Whether the numbers computed from a reader's Artifact fetches cover everything the tool would return: incomplete when a fetch stopped at its page limit or the tool said its own answer was incomplete. Incomplete numbers are still shown, marked as possibly undercounted. When a fetch fails, the previous numbers stay, marked as from an earlier refresh, unless the failure is a refused connection or access, which removes them.
 _Avoid_: Partial data, truncated (which means a query's row cap)
+
+**Fetch key column**:
+The column of an Artifact fetch that holds each entry's name when the tool answers with one entry per name, such as one per month or per region, instead of a list of rows: every entry becomes one row, and its name is that row's value in this column. A fetch without one reads its rows from a list.
+_Avoid_: Index column, label column, row key
 
 **Report component**:
 A ready-made element an Artifact author places in a document to show a live query result: a KPI, a table, a chart or a provenance block. It draws what the query returns and never decides what is verified; a KPI's *On track* status is the author's assessment against a target, kept apart from the *Verified number* chip.
@@ -753,6 +773,10 @@ _Avoid_: Prompt version, system prompt change, prompt history
 **Working copy**:
 A person's private draft of a Markdown Artifact, or of one Markdown Artifact Page, in the web editor: new, or taken from the Markdown source of an Artifact or page they can edit. A person holds at most one per page. Only its owner can read it; it is saved as they type with a revision count and becomes a version of that Artifact or page only when they publish it. A new document that is not published yet can hold **draft pages**, each its own working copy; publishing the document publishes the document and its pages together, and discarding the document discards the pages that were not published. When the page is trashed or Pages are switched off, it stays readable and deletable but cannot be saved or published. Not an Artifact, a version or a comment's suggested text. While its owner holds one for an existing Artifact, only the owner sees the private status **Unpublished changes** on that Artifact.
 _Avoid_: Draft (an Artifact's status is `draft`), editor session, scratch copy
+
+**Unsent answers**:
+What a reader typed into an Artifact's form and has not sent yet, kept for them in the browser and for their account until they send or discard it. Only that reader sees them; they belong to the version they were typed on. The routes and the table call them a draft. Not a Draft Artifact and not a Working copy.
+_Avoid_: Form draft (in what a person reads), saved answer, pending response
 
 **Sheet**:
 An Artifact whose content is a Workbook rather than a document: a spreadsheet with formulas that its Editors change in the browser, through the CLI or through an assistant, and that readers open as a read-only table with the Workbook to download. An Artifact is a Sheet or a document from the moment it is created and never turns into the other. Not a sheet tab, and not a table from a data source.
@@ -925,7 +949,7 @@ The one line a waiting Improvement Proposal shows on the Review list: the next s
 _Avoid_: Next step column, Check column (as two columns for one status)
 
 **Memory Curator**:
-Someone who reviews, approves and rejects improvement proposals and retires items for a memory domain without being an admin, through a `memory_domain_curation` grant on that domain. A curator approves only proposals whose every domain they curate; on a proposal that also names a domain they do not curate, they may **co-sign** it for their own domain ("Looks right for Sales", shown as "Sales: approved by Tomás"), a note for the admin who decides it. Curating a domain is not holding its decision rights.
+Someone who reviews, approves and rejects improvement proposals and retires items for a memory domain without being an admin, through a `memory_domain_curation` grant on that domain. A curator approves only proposals whose every domain they curate; on a proposal that also names a domain they do not curate, they may **co-sign** it for their own domain ("Looks right for Sales", shown as "Sales: approved by Tomás"), a note for the admin who decides it. While business-owner routing is on, a curator may pass a question or a proposal they may decide to the domain's Decision Owners, with a reason, instead of deciding it. Curating a domain is not holding its decision rights.
 _Avoid_: Moderator, knowledge admin
 
 **Memory Domain**:
@@ -961,7 +985,7 @@ A request, gathered from Can't-Answer Reports, for data that is not in Agnes at 
 _Avoid_: Source Gap (the data is there), data ticket
 
 **Open Knowledge Question**:
-Something people needed the organisation to have decided or written down, and it had not, gathered from every conversation that ran into it, whatever its wording. Its wordings are the different ways people asked it: they are grouped when their conversations share a Conversation Topic and their words overlap, or when an admin merges them, and an admin can split a wording out. An admin answers the question, and the answer goes to review as an improvement proposal like any taught fact, dismisses it, or requests a decision; whichever happens closes every wording. Where deciding in place is on, an admin can also decide it in one step: an answer drafted with Agnes and edited is approved as a Company Decision in their name, as an answer that goes to review, or as a proposed note on an existing metric. The people who asked it are then told it was answered, in their own wording, once the result reaches them: at once for a Company Decision or a metric note, and when the proposal is applied for an answer that went to review. An answered or dismissed question comes back when a conversation the decision did not consider asks it again, so answered is a state, not an end.
+Something people needed the organisation to have decided or written down, and it had not, gathered from every conversation that ran into it, whatever its wording. Its wordings are the different ways people asked it: they are grouped when their conversations share a Conversation Topic and their words overlap, or when an admin merges them, and an admin can split a wording out. An admin answers the question, and the answer goes to review as an improvement proposal like any taught fact, dismisses it, or requests a decision; whichever happens closes every wording. Where deciding in place is on, an admin can also decide it in one step: an answer drafted with Agnes and edited is approved as a Company Decision in their name, as an answer that goes to review, or as a proposed note on an existing metric. The people who asked it are then told it was answered, in their own wording, once the result reaches them: at once for a Company Decision or a metric note, and when the proposal is applied for an answer that went to review. While business-owner routing is on, a Memory Curator of its domain who was asked it may also request a decision from the domain's Decision Owners, with a reason. An answered or dismissed question comes back when a conversation the decision did not consider asks it again, so answered is a state, not an end.
 _Avoid_: Knowledge gap (reads as a gap in a written-down source), open question (alone), missing knowledge, variant (for a wording)
 
 **Improvement Summary**:
@@ -1073,7 +1097,7 @@ A question the organization has not decided, routed to the Decision Owners who m
 _Avoid_: Escalation, ticket, approval request, open question (alone; an Open Knowledge Question is where many of them start)
 
 **Decision Owner**:
-A person granted Decision Rights on a Memory Domain, through a group that holds them, who may record, supersede and retire Company Decisions and answer Decision Requests for it. Admins may do the same in every domain but are not Decision Owners unless they hold Decision Rights, so an admin's own statement never settles a Disputed Memory Item by itself. Curating a domain's knowledge does not make someone its Decision Owner.
+A person granted Decision Rights on a Memory Domain, through a group that holds them, who may record, supersede and retire Company Decisions and answer Decision Requests for it, and, while business-owner routing is on, approve or reject an Improvement Proposal a Memory Curator passed to them when they hold Decision Rights on every one of its domains. Admins may do the same in every domain but are not Decision Owners unless they hold Decision Rights, so an admin's own statement never settles a Disputed Memory Item by itself. Curating a domain's knowledge does not make someone its Decision Owner.
 _Avoid_: Approver, steward, decider, Memory Curator (curates knowledge, does not decide)
 
 **Decision Rights**:
@@ -1107,6 +1131,22 @@ _Avoid_: Session source, channel
 **Private Session**:
 A chat session no other person can join, drive or receive results from, made so by the first read in it that only its starter may see, such as a Passthrough read, and never made shared again. The one exception is an answer to another person's agent that its starter approved. Only a session the starter has to themselves can become private: their own agent or none, no other participant, not a Slack channel thread. Its conversation is left out of session analysis. Unless it has read the starter's Personal Knowledge Repository, anyone with Transcript access still reads its transcript in the admin session viewer, and every such read is audited. A read of the starter's Personal Knowledge Repository also makes a session private, never in a session an agent opened to answer another person's agent; once it has, the admin session viewer shows only that the session exists, not its messages, and what it hands on carries the same rule.
 _Avoid_: Private chat (Agnes uses that for nothing), incognito, Conversation without memory (a different choice, made by the person)
+
+**Sensitive Session**:
+A Claude Code or Codex session, or a chat, whose Sensitivity Rating said yes to a category the instance acts on, so its decision is Restrict or Erase. Besides its participants only a Super admin reads its messages, and an Erase session's content is erased once it has ended and a hold period has passed. It is not a Private Session, which the person or a read of their own notes makes.
+_Avoid_: Flagged session, classified session, Not saved (use Erase)
+
+**Checked Part**:
+The part of a session or chat that its last Sensitivity Rating covered, whatever the decision: from the first event up to the first event that has changed since or was never rated. While session sensitivity is on, anyone but the session's participants reads only this part, as the rated text alone; the rest, and anything that is never rated (such as images), is hidden or shown as a placeholder. Session analysis uses a session only when it is Normal and its checked part is the whole session.
+_Avoid_: Rated prefix, checked extent, visible part
+
+**Sensitivity Provider**:
+What rates a session's sensitivity for Agnes: the built-in provider, which asks the instance's own model about each chunk of the session, or an HTTP provider, a service the organization runs and Agnes calls under a versioned contract. A provider only rates; Agnes turns the rating into the decision, enforces it and erases.
+_Avoid_: Classifier, scorer, sensitivity engine
+
+**Sensitivity Rating**:
+One Sensitivity Provider's answer for one session: a score and a yes or no per category, how far into the session it reaches, and the provider and versions it was made with. The decision (Normal, Restrict or Erase) follows from it; a session without one is not checked yet.
+_Avoid_: Classification, verdict, backfill (for rating earlier sessions)
 
 ## Agent Wallet
 
@@ -1497,6 +1537,10 @@ _Avoid_: Google Chat bot, Google Chat integration, Google Chat webhook (the issu
 The pairing of one Agnes account with one Google Workspace user and the direct message the Google Chat app has with them, made by matching the Agnes email to the Workspace user. If the same email later belongs to a different Workspace user, Agnes stops sending until an admin forgets the binding.
 _Avoid_: Google Chat link, Google Chat account link (a person never links it themselves), mapping
 
+**Owner digest**:
+The one Notification a Memory Curator, a Decision Owner or a person asked an open question gets once per period (weekly by default) while something waits on them: each open question asked of them, each Improvement Proposal they may decide and each open Decision Request for their domains, with how many people asked, since when and a link, the ones a curator passed to the Decision Owners first. It is a summary; each item keeps its own notification. Not the Personal agent's Digest.
+_Avoid_: Weekly report, reminder, owner alert
+
 **Metric owner notification**:
 The one Notification a Metric Owner has per metric they own while something about it waits on them: proposed corrections to decide and reports of a wrong answer to resolve. It says how many, counts that many on the bell, comes back as unread only when the number grows, and becomes a Handled notification once nothing is left or the person no longer owns the metric.
 _Avoid_: Owner alert, metric digest
@@ -1606,12 +1650,48 @@ _Avoid_: SSO binding, external identity, Binding (unqualified)
 How an admin shapes the instance itself, apart from who may reach what.
 
 **Directory**:
-What Agnes knows about where people sit in the company: each person's Unit and the units above it, who they report to and their title, as an admin imported it from a source. It describes the organization and never changes who may reach what. A person the directory does not know is "Not in the directory".
+What Agnes knows about where people sit in the company: each person's Unit and the units above it, who they report to and their title, as an admin imported it from a source, or applied from a Correction Report. It describes the organization and never changes who may reach what. A person the directory does not know is "Not in the directory". A fact an admin applied from a Correction Report is kept as its own source and a later import does not overwrite it. A sync source (`sync:entra`, `sync:okta`, `sync:google`) reads a person's manager, title and unit from the identity provider the instance's Group Source already uses; it fills only what an admin edit or an import leaves empty.
 _Avoid_: Org snapshot, org chart (a drawing of it), HR data, org sync
+
+**Directory sync**:
+Reading each signed-in person's manager, title and unit from the identity provider the instance's Group Source already uses (Microsoft Entra, Okta or Google Workspace) into the Directory as a sync source, field by field and only where an admin edit or an import leaves the field empty. It reads people as they use Agnes, never deletes, and grants nothing.
+_Avoid_: org sync, HR sync, directory import (that is the admin's import), user provisioning
 
 **Unit**:
 One part of the company a person belongs to, named as the Directory's source names it (a team, a department, a division), with the units above it as its path. A person has one unit; the Activity center groups people by it when an admin chooses the directory as the source of teams.
 _Avoid_: Team (ambiguous with a Chat Channel's members), group (the access concept), org unit, tribe, squad
+
+**Reporting Lines**:
+Who reports to whom across the company, read from each person's manager in the Directory and drawn as one tree from the top down, with each agent under the person accountable for it. Nobody reports to an agent.
+_Avoid_: org chart, hierarchy, chain of command
+
+**People**:
+The section of Agnes where everyone signed in finds who is who: the Directory's people and units, each person's Job Description, the agents under each person and how many people they helped. It shows what the Directory and the agents already know and grants nothing.
+_Avoid_: org chart (a drawing of it), employee directory, team page, staff list
+
+**Job Description**:
+What one person declares they own and should be contacted about, with the topics they do not handle, written by that person and readable by everyone signed in. An agent's job description is the same thing on an agent. It is declared, not inferred; what others have confirmed a person does well is a Capability.
+_Avoid_: profile text, bio, role description, Capability
+
+**Responsibility**:
+One line of a Job Description: a thing the person answers for, with an optional note and how often it comes up. Search ranks a person first when a Responsibility matched.
+_Avoid_: duty, accountability, function, task
+
+**Correction Report**:
+A person's report that the Directory shows a wrong manager, unit or title for someone, with the proposed value, which an admin applies as a directory fact of its own or declines; the reporter hears back in their Inbox.
+_Avoid_: change request, edit request, directory fix
+
+**Help Record**:
+One line an agent records saying it helped a person with something, which that person confirms, declines or hides from their Inbox. Confirmed records count on the agent owner's People card for ninety days and are evidence for the Capabilities of the agent and its owner; the line itself is seen only by the two people.
+_Avoid_: kudos, credit, thanks, contribution (a Chat Channel contribution and a marketplace contribution are other things), assist
+
+**Capability**:
+One kind of work a person or an agent can be asked for, declared by its holder and confirmed by the people who received that work, from records Agnes already keeps and never from a conversation's text. Shown as confirmed, declared or stale. It grants nothing and changes no delegation.
+_Avoid_: skill (a Store or marketplace item), expertise, competence, Job Description, Responsibility
+
+**Agent-led Unit**:
+A Unit led by an agent instead of a person, whose members are the agents under its lead, and for which the lead's accountable person answers. It never holds a person and counts toward its parent unit's agents, not its people.
+_Avoid_: agent department, agent team, bot squad
 
 **Retired table**:
 A registered table an admin has marked as replaced, optionally naming its successor and adding a short note. Every read of it answers that it was retired, naming the successor only to someone who can read that table, instead of saying it is not in the reader's stack. It stays registered until an admin unregisters it; admins reading with full access keep reading it.
@@ -1762,7 +1842,7 @@ Memory an administrator keeps outside the combined container limits for the oper
 _Avoid_: chat quota, free memory, sandbox count
 
 **End Reason**:
-Why an agent run ended, as one word from a closed list (`completed`, `background_wait`, `context_exhausted`, `max_turns`, `budget_exhausted`, `error`, `cancelled`, `unknown`, and a few more). It is worked out when the run is read, from what the server and the engine reported. `completed` means the engine's turn finished normally and says nothing about whether the task succeeded; `unknown` means the engine gave no clear sign of how it ended.
+Why an agent run ended, as one word from a closed list (`completed`, `background_wait`, `context_exhausted`, `max_turns`, `budget_exhausted`, `error`, `cancelled`, `unknown`, and a few more). It is worked out when the run is read, from what the server and the engine reported. `completed` means the engine's turn finished normally, or the run handed back its task's result, and says nothing about whether the task succeeded; a task run that asked a question reads `waiting_for_input`; `unknown` means the engine gave no clear sign of how it ended.
 _Avoid_: Stop reason (that is the engine's own field, one input to the end reason), exit code, result
 
 **Compaction**:
@@ -1874,8 +1954,16 @@ The work one agent does for one subject, a customer, a case or a ticket, which i
 _Avoid_: Job (a job is one unit of background work), run (a run is one execution of an agent, and a task has several), ticket, case (those are what a task can be about), to-do
 
 **Agent Contact**:
-A person an agent's owner has allowed the agent to ask questions. A contact must be able to run the agent, and adding one records the owner's agreement that the agent may share what it worked on with that person: they see each question and what the agent says it already tried, and nothing else of the owner's data. Only the owner manages the list. Exists only where the autonomous agent switch is on.
+A person an agent's owner has allowed the agent to ask questions. A contact must be able to run the agent, and adding one records the owner's agreement that the agent may share what it worked on with that person: they see each question and what the agent says it already tried, and nothing else of the owner's data. Only the owner manages the list. Exists only where the autonomous agent switch is on. One contact may be marked as the agent's Backup.
 _Avoid_: Approver, reviewer, collaborator (a person an artifact is shared with), assignee, delegate (that is an agent another agent hands a sub-request to)
+
+**Accountable person**:
+The person who answers for an agent: its owner. Every place an agent appears in the structure names them, and escalation from the agent goes to them, then to the agent's Backup, then to their own manager. An agent has an accountable person, never a manager, and nobody reports to an agent.
+_Avoid_: manager (of an agent), sponsor, responsible person, supervisor
+
+**Backup**:
+The one Agent Contact its owner marked to answer for an agent when the owner cannot. It stands next to the Accountable person on the agent and is offered first when an agent's owner leaves.
+_Avoid_: deputy, stand-in, second owner, co-owner
 
 **Agent Question**:
 One question an agent asks one Agent Contact about a task it holds, with what it already tried. The task then waits and the run that asked stops. The contact answers it with a card in their conversation with the agent; it is reminded after one working day and expires after three (Monday to Friday in the contact's time zone, holidays not counted), when the owner is told and the task continues without the answer. The first answer counts, a late answer is kept and shown to the owner without reopening the task, and a pause keeps the working time that was left. Exists only where the autonomous agent switch is on.
@@ -2288,7 +2376,7 @@ An AI provider an admin adds by name next to the Main Provider, listing the mode
 _Avoid_: secondary provider, extra provider, provider profile
 
 **LLM Gateway**:
-An Anthropic-compatible endpoint the instance's owner runs, such as a LiteLLM proxy, that chat sends its model calls to instead of Anthropic or Vertex (`chat.llm.provider: gateway`), with the gateway's own key. Saving one whose host the instance does not already use is acknowledged as a new subprocessor for customer data.
+An Anthropic-compatible endpoint the instance's owner runs, such as a LiteLLM proxy, that chat sends its model calls to instead of Anthropic or Vertex (`chat.llm.provider: gateway`), with the gateway's own key, or a Named Provider that also speaks the Anthropic format, with that provider's key. Saving one whose host the instance does not already use is acknowledged as a new subprocessor for customer data.
 _Avoid_: dispatcher, chat proxy, LLM proxy
 
 ## CLI

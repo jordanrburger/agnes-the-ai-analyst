@@ -104,6 +104,23 @@ def test_the_device_is_validated(seeded_app):
         assert r.status_code == 422
 
 
+@pytest.mark.parametrize(
+    "extra, named",
+    [
+        ({"ttl_seconds": 3600}, "ttl_seconds"),
+        ({"expires_in_days": 1}, "expires_in_days"),
+        ({"expires_in_days": None}, "expires_in_days"),
+        ({"lifetime": "1h"}, "lifetime"),
+    ],
+)
+def test_a_requested_lifetime_is_refused_and_mints_nothing(seeded_app, extra, named):
+    h = _bearer(seeded_app["analyst_token"])
+    r = seeded_app["client"].post("/auth/tokens/telemetry", json={"device": "laptop", **extra}, headers=h)
+    assert r.status_code == 422, r.text
+    assert named in r.text
+    assert not [t for t in access_token_repo().list_for_user("analyst1") if t["name"] == "telemetry · laptop"]
+
+
 def test_the_device_name_is_stripped(seeded_app):
     h = _bearer(seeded_app["analyst_token"])
     r = seeded_app["client"].post("/auth/tokens/telemetry", json={"device": "  laptop  "}, headers=h)

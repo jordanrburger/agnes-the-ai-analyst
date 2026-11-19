@@ -17,7 +17,6 @@ from app.chat.copilot_policy import (
 
 logger = logging.getLogger(__name__)
 
-SWITCH = "copilot_model_providers"
 PROVIDER_EFFORTS = frozenset({"low", "medium", "high"})
 EFFORT_FIELD = "reasoning_effort"
 WIRE_BY_KIND = {
@@ -54,12 +53,11 @@ class ChatProviderTarget:
 
 def enabled() -> bool:
     try:
-        from app.switches import switch_value
         from connectors.llm.routing import routing_enabled
 
-        return bool(switch_value(SWITCH)) and routing_enabled()
+        return bool(routing_enabled())
     except Exception:
-        logger.warning("could not read the %s switch, treating it as off", SWITCH, exc_info=True)
+        logger.warning("could not read model routing, treating it as off", exc_info=True)
         return False
 
 
@@ -112,7 +110,7 @@ class ClaudeNeed:
 NEEDS_CLAUDE_ENGINE = "engine"
 NEEDS_CLAUDE_SWITCH = "switch_off"
 NEEDS_CLAUDE_MODEL = "claude_model"
-CLAUDE_FREE_SWITCHES = ("ai_settings_redesign", SWITCH, "llm_model_routing")
+CLAUDE_FREE_SWITCHES = ("ai_settings_redesign", "llm_model_routing")
 
 
 def _model_of(node: object, default: str) -> str:
@@ -337,7 +335,7 @@ def resolve(model: str) -> ChatProviderTarget:
     if not enabled():
         raise ChatProviderUnavailable(
             "copilot_model_providers_disabled",
-            f"the {SWITCH} switch or model routing is off",
+            "model routing is off",
         )
     ai_config = _ai_config()
     served = provider_models(ai_config).get(model)

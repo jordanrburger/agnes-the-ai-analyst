@@ -186,13 +186,23 @@ def _memory_question_reader_visible(user: dict[str, Any]) -> bool:
 
     if _reads_transcripts_as_admin(user):
         return True
-    return bool(explicit_curated_domain_ids(user))
+    return bool(explicit_curated_domain_ids(user)) or _decision_owner_reads_questions(user)
+
+
+def _decision_owner_reads_questions(user: dict[str, Any]) -> bool:
+    from src.company_decisions.rights import owned_domain_ids
+    from src.corporate_memory.question_routing import owners_on
+
+    if not owners_on():
+        return False
+    owned = owned_domain_ids(user)
+    return owned is not None and bool(owned)
 
 
 def _memory_proposal_reviewer_visible(user: dict[str, Any]) -> bool:
     from src.corporate_memory.curation import metric_owner_scope
 
-    return _memory_reviewer_visible(user) or bool(metric_owner_scope(user))
+    return _memory_reviewer_visible(user) or bool(metric_owner_scope(user)) or _decision_owner_reads_questions(user)
 
 
 def _artifacts_available() -> bool:
@@ -307,10 +317,16 @@ def _agent_handoff_chains_available() -> bool:
     return get_agent_profiles_enabled() and chains_enabled()
 
 
-def _teams_bot_enabled() -> bool:
-    from services.teams_bot.config import teams_enabled
+def _people_enabled() -> bool:
+    from src.people.switch import people_enabled
 
-    return teams_enabled()
+    return people_enabled()
+
+
+def _directory_enabled() -> bool:
+    from src.directory.resolve import directory_enabled
+
+    return directory_enabled()
 
 
 def _data_app_jobs_enabled() -> bool:
@@ -358,8 +374,9 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "data_app_jobs": _data_app_jobs_enabled,
     "open_counts": _open_counts_enabled,
     "issue_triage": _issue_triage_enabled,
-    "teams_bot": _teams_bot_enabled,
     "debug": _debug_enabled,
+    "people": _people_enabled,
+    "directory": _directory_enabled,
 }
 REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
     "chat": _chat_page_available,
@@ -369,7 +386,6 @@ REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
 }
 NOT_FOUND_GUARDS: Final = frozenset(
     {
-        "teams_bot",
         "knowledge",
         "knowledge_decisions",
         "agnes_features",
@@ -1492,6 +1508,26 @@ def _memory_item_denied(item_id: str, user: dict[str, Any]) -> str | None:
     return None if row is not None and sees_domains(curated_domain_ids(user), row["domain_ids"]) else "not_a_curator"
 
 
+def _directory_person_exists(email: str, user: dict[str, Any]) -> bool:
+    from src.directory import resolve
+    from src.repositories import RequiresPostgresBackend
+
+    try:
+        found = resolve.person(email)
+        if found is None:
+            return False
+        from src.people.hidden import hidden_people, is_hidden
+        from src.people.switch import people_enabled
+
+        if people_enabled() and is_hidden(found, hidden_people()):
+            from src.user_identity import normalize_email
+
+            return normalize_email(user.get("email")) == normalize_email(found.get("email"))
+        return True
+    except RequiresPostgresBackend:
+        return False
+
+
 ENTITIES: dict[str, EntityLookup] = {
     "server_config_area": EntityLookup(exists=_server_config_area_exists, not_found="area_not_found"),
     "studio_domain": EntityLookup(exists=_studio_domain_exists, not_found="unknown studio domain"),
@@ -1597,6 +1633,7 @@ ENTITIES: dict[str, EntityLookup] = {
     "session_transcript": EntityLookup(
         exists=lambda value, user: False, not_found="session_not_found", exists_params=_session_transcript_exists
     ),
+    "directory_person": EntityLookup(exists=_directory_person_exists, not_found="directory_person_not_found"),
 }
 
 
@@ -2258,6 +2295,10 @@ def _memory_review_roles(user: dict[str, Any]) -> dict[str, Any]:
         roles["data_requests"] = True
     if _corporate_memory_available() and switch_value("memory_curator_routing"):
         roles["curator_routing"] = True
+    if _corporate_memory_available() and switch_value("memory_business_owner_routing"):
+        roles["business_owner_routing"] = True
+        if _decision_owner_reads_questions(user):
+            roles["decision_owner"] = True
     if _corporate_memory_available() and switch_value("memory_question_decide"):
         from src.semantic.effective import annotations_enabled
 

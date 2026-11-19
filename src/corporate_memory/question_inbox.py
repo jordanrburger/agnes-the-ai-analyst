@@ -31,6 +31,7 @@ from src.corporate_memory.question_routing import (
     candidates,
     metric_owners_for,
     metric_ref,
+    owners_on,
     teachers_for,
 )
 from src.repositories import memory_question_asks_repo
@@ -45,6 +46,8 @@ LOOKALIKES_SHOWN = 6
 OUTCOME_EXPIRED = "expired"
 OUTCOME_ANSWERED = "answered"
 OUTCOME_DISMISSED = "dismissed"
+OUTCOME_ESCALATED = "escalated"
+PASSED_TO_OWNERS = "You asked the Decision Owners"
 SAME_PERSON = {
     OUTCOME_ANSWERED: "You answered this with a question like it",
     OUTCOME_DISMISSED: "You dismissed this with a question like it",
@@ -66,6 +69,7 @@ class RoutingContext:
     curator_passes: dict[str, set[str]] = field(default_factory=dict)
     users: dict[str, dict[str, Any] | None] = field(default_factory=dict)
     eligible: dict[str, frozenset[str]] = field(default_factory=dict)
+    decision_owners_by_domain: dict[str, list[str]] | None = None
 
     def suggestion_dropped(self, question: OpenQuestion) -> bool:
         domain_id = question.suggested_domain_id
@@ -89,6 +93,13 @@ class RoutingContext:
             curators=self.curators_by_domain.get(domain_id, []) if domain_id else [],
             admins=self.admins,
             askers=question.asker_ids,
+            decision_owners=(
+                None
+                if self.decision_owners_by_domain is None
+                else self.decision_owners_by_domain.get(domain_id, [])
+                if domain_id
+                else []
+            ),
         )
 
     def user(self, user_id: str) -> dict[str, Any] | None:
@@ -141,6 +152,14 @@ def _curators_by_domain() -> dict[str, list[str]]:
     return by_domain
 
 
+def _decision_owners_by_domain() -> dict[str, list[str]] | None:
+    if not owners_on():
+        return None
+    from src.company_decisions.routing import owners_by_domain
+
+    return owners_by_domain()
+
+
 def load_context(groups: list[OpenQuestion]) -> RoutingContext:
     from app.notifications import admin_recipients
     from src.corporate_memory.scope import MemoryReader
@@ -153,6 +172,7 @@ def load_context(groups: list[OpenQuestion]) -> RoutingContext:
         admins=sorted(str(r["id"]) for r in admin_recipients()),
         groups=groups,
         curator_passes=memory_question_asks_repo().curator_passes(channel=INBOX),
+        decision_owners_by_domain=_decision_owners_by_domain(),
     )
 
 
@@ -331,7 +351,7 @@ def run_asks(now: datetime | None = None) -> dict[str, int]:
         expired = expire(now)
         groups = routed_open_groups()
         expired += close_settled_elsewhere(groups)
-        pending = asked_question_keys()
+        pending = asked_question_keys() | passed_to_owners()
         waiting = ask_order([q for q in groups if askable(q) and not pending & set(q.member_keys)])
         context = load_context(groups)
         covered = _covered_inline(groups, context)
@@ -344,6 +364,75 @@ def run_asks(now: datetime | None = None) -> dict[str, int]:
                 asked += 1
                 covered |= _inline_for(str(row["user_id"]), question, groups, context)
     return {"asked": asked, "expired": expired, "skipped": 0}
+
+
+def passed_to_owners() -> set[str]:
+    if not owners_on():
+        return set()
+    from app.instance_config import get_company_decisions_enabled
+    from src.repositories import decision_requests_repo
+
+    return decision_requests_repo().passed_question_keys() if get_company_decisions_enabled() else set()
+
+
+def _domain_context(groups: list[OpenQuestion]) -> RoutingContext:
+    return RoutingContext(
+        metrics=[],
+        teachers_by_topic={},
+        curators_by_domain=_curators_by_domain(),
+        admins=[],
+        groups=groups,
+        curator_passes=memory_question_asks_repo().curator_passes(channel=INBOX),
+    )
+
+
+def curated_domain_of(user_id: str, question: OpenQuestion, groups: list[OpenQuestion]) -> str | None:
+    context = _domain_context(groups)
+    domain_id = context.domain_for(question)
+    if domain_id is None or user_id not in context.curators_by_domain.get(domain_id, []):
+        return None
+    return domain_id
+
+
+def may_pass_on(user: Mapping[str, Any], row: Mapping[str, Any], question: OpenQuestion | None) -> bool:
+    from app.instance_config import get_company_decisions_enabled
+
+    if question is None or row["outcome"] is not None or not owners_on() or not get_company_decisions_enabled():
+        return False
+    return curated_domain_of(str(user["id"]), question, routed_open_groups()) is not None
+
+
+def pass_on(ask_id: str, *, user: Mapping[str, Any], reason: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    from app.instance_config import get_company_decisions_enabled
+    from src.company_decisions.errors import DecisionError
+    from src.company_decisions.requests import caller_for, pass_question_on
+
+    user_id = str(user["id"])
+    row = _own_open_ask(ask_id, user_id)
+    if not owners_on() or not get_company_decisions_enabled():
+        raise OpenQuestionError("not_found", 404)
+    if row["outcome"] is not None:
+        raise OpenQuestionError("ask_settled", 409)
+    if not _meant_for(user, row):
+        raise OpenQuestionError("ask_not_found", 404)
+    groups = routed_open_groups()
+    question = _group_for(str(row["question_id"]), groups)
+    if question is None:
+        raise OpenQuestionError("ask_not_found", 404)
+    domain_id = curated_domain_of(user_id, question, groups)
+    if domain_id is None:
+        raise OpenQuestionError("not_a_curator", 403)
+    try:
+        request, _outcome = pass_question_on(
+            caller_for(dict(user), person_credential=True, via="web"), question.question_id, domain_id, reason
+        )
+    except DecisionError as exc:
+        raise OpenQuestionError(exc.code, exc.status) from exc
+    settled = memory_question_asks_repo().settle(ask_id, user_id=user_id, outcome=OUTCOME_ESCALATED)
+    if settled is None:
+        raise OpenQuestionError("ask_settled", 409)
+    _resolve(ask_id, PASSED_TO_OWNERS, by_user_id=user_id)
+    return settled, request
 
 
 def _own_open_ask(ask_id: str, user_id: str) -> dict[str, Any]:

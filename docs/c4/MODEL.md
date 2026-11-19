@@ -34,6 +34,7 @@ Source-available, self-hosted AI harness: governed data access, agent profiles w
   - → `vertex` Google Vertex AI — Sends prompts, keyless
   - → `openaiCompat` OpenAI-compatible endpoint — Sends prompts to a configured base URL
   - → `searchModels` Search model server — Embeds artifact sections and search queries; re-ranks search results
+  - → `sensitivityProvider` Sensitivity provider — Sends conversations to be rated for sensitivity
   - → `geminiApi` Google Gemini API — Sends prompts with the AI key
   - → `openaiApi` OpenAI API — Sends prompts with the AI key
   - → `llmDispatcher` LLM dispatcher — Optionally forwards model calls
@@ -146,6 +147,7 @@ Shared page building blocks (index, detail and form pages, dialogs, facet filter
   - ← `spaCatalog` Catalog, connections and docs pages — Page patterns [in-process]
   - ← `spaArtifacts` Artifacts pages — Page patterns [in-process]
   - ← `spaPersonal` Personal pages — Page patterns [in-process]
+  - ← `spaPeople` People pages — Page patterns [in-process]
 
 #### Pages
 
@@ -240,6 +242,17 @@ The /workflows list and the /workflows/{id} page: the saved definition drawn in 
 - Uses:
   - → `apiWorkflows` Workflows API — Workflows, their versions, readiness, activation, consents, deputies and handover [HTTPS]
   - → `apiArtifacts` Artifacts API — Searches people to name as deputy or new owner [HTTPS]
+  - → `spaPatterns` Page patterns — Page patterns [in-process]
+
+##### People pages — `spaPeople`
+
+*Component · React*
+
+The /people route family behind the people guard: the people index with search, views and the unit tree, /people/units, and a person's page with their facts, Job Description, agents and what else they own, where the caller edits their own Job Description and reports a correction. The admin queue links Correction Reports to /admin/directory.
+
+- Uses:
+  - → `apiPeople` People API — People search, the unit tree, Reporting Lines a branch at a time, the caller's Job Description and Correction Reports [HTTPS]
+  - → `apiDirectory` Directory API — A person's and a Unit's page [HTTPS]
   - → `spaPatterns` Page patterns — Page patterns [in-process]
 
 ##### Personal pages — `spaPersonal`
@@ -347,6 +360,8 @@ instance.yaml (the static file plus the admin-writable overlay, re-read when its
   - ← `apiNotify` Notifications and operator mirrors — Support intake URL, secret and cutover settings [in-process]
   - ← `apiWalletApi` Agent wallet API — Wallet signing key and RPC URL [in-process]
   - ← `apiSharepointAccess` SharePoint read scope — Reads sharepoint.read_model on every call [in-process]
+  - ← `apiDirectory` Directory API — The directory switch [in-process]
+  - ← `apiPeople` People API — The people switch, people.hidden_groups, capabilities.help_counts, capabilities.propose_after and capabilities.stale_after_days [in-process]
   - ← `wkProductEventsJobs` Product-event jobs — The switch, the settings and the receiver's vault secrets [in-process]
   - ← `wkOpsExport` Ops export job — The switch, the settings and the Storage token in the vault [in-process]
   - ← `wkMirror` Object store and distribution mirror — Distribution bucket and signed-URL mode [in-process]
@@ -457,10 +472,25 @@ Mirrors identity-provider groups into user_group_members one source at a time: G
   - → `entra` Microsoft Entra ID — transitiveMemberOf with the sign-in token or app-only client credentials [Microsoft Graph]
   - → `oidcIdp` OIDC identity provider — Okta users and groups [HTTPS]
   - → `appState` App state — Source-owned groups, memberships and sync snapshots [SQL]
+  - → `apiDirectorySync` Directory sync — Runs the directory read on the same staleness check [in-process]
 - Used by:
   - ← `apiAuthProviders` Sign-in providers — Applies identity-provider groups on the sign-in callback [in-process]
   - ← `apiPatResolver` Caller resolution — Schedules a group resync when stale [in-process]
   - ← `apiAccess` Access gates — Self-heals a denial with a group resync [in-process]
+
+##### Directory sync — `apiDirectorySync`
+
+*Component · Python*
+
+Behind the people switch and locked until the scheduled sync is released: three more SourceSpecs on the group resync's per-request staleness check (sources directory_sync:entra, :okta and :google), readers for Graph /users/{id} with $expand=manager, the Okta Users API and the Admin SDK users.get with the credentials and clients the Group Sources already hold. Each provider's report is kept in directory_sync_rows and merged per field into the visible Directory row with the fixed precedence admin edit, then import, then sync; a provider that stops reporting someone leaves a stale row that keeps filling, and a refused permission is recorded as the missing scope on the source. Admin status and run under /api/admin/directory/sync. Postgres-only.
+
+- Uses:
+  - → `entra` Microsoft Entra ID — User profile and manager [Microsoft Graph]
+  - → `oidcIdp` OIDC identity provider — Okta user profile [HTTPS]
+  - → `googleWorkspace` Google Workspace — Directory users.get [HTTPS]
+  - → `appState` App state — directory_sync_rows, user_org_attributes and org_sources [SQL]
+- Used by:
+  - ← `apiGroupSync` Identity-provider group sync — Runs the directory read on the same staleness check [in-process]
 
 ##### Caller resolution — `apiPatResolver`
 
@@ -526,6 +556,7 @@ Table-grain checks (can_access_table, get_accessible_tables): restricted princip
   - ← `apiSqlGate` SQL gate — Shared refusal message for a table outside the stack [in-process]
   - ← `apiArtifactsLiveData` Artifacts live data — Re-checks the viewer's table access on every serve [in-process]
   - ← `apiLibraryModels` Library read models — Table RBAC [in-process]
+  - ← `apiPeople` People API — Which agents, metric tables and decision domains the caller can reach [in-process]
   - ← `gwGrounding` Answer grounding and suggestions — Accessible tables for the data overview [in-process]
   - ← `wkCrawler` SharePoint crawler — One naming rule for mirrored Entra groups [in-process]
 
@@ -553,6 +584,48 @@ Groups, members and resource grants admin, /api/users, personal access tokens, s
   - ← `cliAdminData` Admin commands for data, access and the instance — Groups, grants, users, SSO and service accounts [HTTPS]
   - ← `spaAdminData` Admin pages for data, sources, agents and tokens — Tokens and groups [HTTPS]
   - ← `spaAdminStore` Admin pages for the store and marketplaces — Share requests and grants [HTTPS]
+
+#### Directory and People
+
+##### Directory API — `apiDirectory`
+
+*Component · FastAPI*
+
+Where people sit in the company: /api/directory/person and /api/directory/unit for everyone signed in, and /api/admin/directory/sources, where an admin imports every person one source knows (Unit and the units above it, manager, title), replacing what that source imported before, and lists the sources. src/directory/resolve.py turns the rows into a person or a Unit and names each account's Unit for the Activity center. A row an admin applied from a Correction Report has source admin, and no import overwrites or deletes it. It describes the organization and never changes who may reach what. Behind the directory switch; Postgres-only.
+
+- Uses:
+  - → `appState` App state — org_sources and user_org_attributes; reads users [SQL]
+  - → `apiConfig` Runtime configuration, switches and secrets — The directory switch [in-process]
+  - → `apiPeople` People API — While the people switch is on, enriches a person with their Job Description, agents, help counts and what else they own, and hides a hidden person from everyone else [in-process]
+- Used by:
+  - ← `apiPeople` People API — Where people sit, their managers and Units, and whether a Unit path exists; an applied Correction Report becomes an admin row [in-process]
+  - ← `apiOnboarding` Onboarding and self-service API — Groups the Activity center leaderboard by Unit when the directory is the source of teams [in-process]
+  - ← `apiMcp` MCP server — directory_person and directory_unit, listed only while the directory switch is on [HTTP]
+  - ← `cliKnowledge` Knowledge, semantics and sources commands — agnes directory person and unit [HTTPS]
+  - ← `cliAdminData` Admin commands for data, access and the instance — agnes admin directory import and sources [HTTPS]
+  - ← `spaPeople` People pages — A person's and a Unit's page [HTTPS]
+
+##### People API — `apiPeople`
+
+*Component · FastAPI*
+
+The People section (src/people), behind the people switch, which also opens the directory, with its Capabilities part: search over people by name (the account's, else the directory's), title, Unit path and Responsibility in the everyone, my_unit and leads views, the unit tree, the Reporting Lines tree served a branch at a time (a start, a depth and a focus person's chain, with each node's direct and total counts) and the caller's own Job Description under /api/directory; the person card the Directory API returns, enriched with the person's agents (another person sees only ready agents they can reach), each agent's Unit (its own, its parent agent's or its owner's), the owner, backup and manager to escalate to, its check-before and review settings in plain words, and what else the person owns (metrics, decision and curated domains the caller can reach); Correction Reports a person files (10 in 24 hours), which an admin applies as a directory row of source admin or declines; Help Records under /api/v1/help-records, which only an agent records, for the person driving the session and never its owner (20 an hour per person, 3 per session), which only the helped person confirms or declines and either of the two hides, a confirmed one counting on the owner's card for 90 days; and the admin list of agents whose owner was deactivated, with the backup and the former owner's manager as who could take each over. Members of the people.hidden_groups never appear. Agent-led Units: a unit led by an agent, keyed by its lead, whose members are the agents under it, drawn under the lead's own unit and counted in its parent's agents. Capabilities under /api/directory/capabilities and /api/v1/capability-evidence: declared by the holder, confirmed by receivers of work from evidence read from existing records (never a conversation's text), and ranked first in search and in who can help with. Validates and applies an agent's parent agent, Unit, backup and led unit for a Settings Change. It shows what the Directory and the agents already know and grants nothing. Postgres-only.
+
+- Uses:
+  - → `apiDirectory` Directory API — Where people sit, their managers and Units, and whether a Unit path exists; an applied Correction Report becomes an admin row [in-process]
+  - → `appState` App state — job_descriptions, help_records, directory_corrections, agent_units, capabilities and capability_evidence; agents.parent_agent_id, agents.unit_path and agent_contacts.is_backup; reads users, agents, group members and grants [SQL]
+  - → `apiConfig` Runtime configuration, switches and secrets — The people switch, people.hidden_groups, capabilities.help_counts, capabilities.propose_after and capabilities.stale_after_days [in-process]
+  - → `apiGrants` Grant resolution — Which agents, metric tables and decision domains the caller can reach [in-process]
+  - → `apiNotify` Notifications and operator mirrors — A help_record Needs-you item for the helped person and a directory_correction_decided update for the reporter, resolved once decided [in-process]
+  - → `wkRuntime` Job runtime — A Correction Report and its decision queue admin-queue-notifications [job queue]
+- Used by:
+  - ← `apiDirectory` Directory API — While the people switch is on, enriches a person with their Job Description, agents, help counts and what else they own, and hides a hidden person from everyone else [in-process]
+  - ← `apiAgentsApi` Agent profiles API — A Settings Change of an agent's parent agent, Unit, backup or led unit (leads_unit) is validated and applied there [in-process]
+  - ← `apiWeb` Web pages — The people route guard and whether a /people/{id} page exists [in-process]
+  - ← `apiMcp` MCP server — directory_search, directory_units, directory_reporting_lines, directory_job_description, \_set and directory_correction_report while the people switch is on; record_help, help_records_list, help_record_decide, find_capability, capabilities_list, capability_declare and capability_confirm while the capabilities switch is on [HTTP]
+  - ← `cliKnowledge` Knowledge, semantics and sources commands — agnes directory search, units, reporting-lines, job-description and correction; agnes help-records list, decide and record [HTTPS]
+  - ← `cliAdminData` Admin commands for data, access and the instance — agnes admin directory corrections, decide and orphans [HTTPS]
+  - ← `spaPeople` People pages — People search, the unit tree, Reporting Lines a branch at a time, the caller's Job Description and Correction Reports [HTTPS]
 
 #### App state
 
@@ -737,7 +810,7 @@ Per connection and table BigQuery enforcement: service reads with the connection
 
 *Component · FastAPI, Arrow*
 
-/api/catalog profiles, /api/v2 catalog, schema, sample and scan (the snapshot path, Arrow IPC), metrics CRUD with owners and contract-bound approvals (Postgres-only), certified queries whose parameterised SELECT is certified against a reference result run as the query's owner and certification requests with votes and an admin queue (Postgres-only), column-metadata CRUD, a read-only glossary (written only by the semantic projection), and the scheduled BigQuery metadata refresh. where_validator.py is the single predicate perimeter before BigQuery; the v2 quota is per process, so caps multiply per replica.
+/api/catalog profiles, /api/v2 catalog, schema, sample and scan (the snapshot path, Arrow IPC), metrics CRUD with owners and contract-bound approvals (Postgres-only), certified queries whose parameterised SELECT, joined with the rows of declared MCP tool inputs fetched as the owner, is certified against a reference result run as the query's owner and checked daily and certification requests with votes and an admin queue (Postgres-only), column-metadata CRUD, a read-only glossary (written only by the semantic projection), and the scheduled BigQuery metadata refresh. where_validator.py is the single predicate perimeter before BigQuery; the v2 quota is per process, so caps multiply per replica.
 
 - Uses:
   - → `apiQuery` Query API — Reuses the query guards and quota for sample and scan [in-process]
@@ -751,6 +824,7 @@ Per connection and table BigQuery enforcement: service reads with the connection
   - → `apiPolicies` Table access policies — Policy-substituted sample, scan, profile and effective schema [in-process]
   - → `apiSourceAccess` BigQuery enforcement modes — BigQuery enforcement mode, passthrough refusals and statement admission [in-process]
   - → `wkProfiler` Data profiler — Re-profiles a table on demand [in-process]
+  - → `apiMcpSources` MCP sources — Certify and the daily certified query check fetch a query's MCP inputs as its owner through the reader-only passthrough service and the fetch engine [in-process]
 - Used by:
   - ← `apiQuery` Query API — Per-user scan quota and the BigQuery dry-run byte estimate [in-process]
   - ← `apiBuilders` Builder assistants — Reads a candidate table's RBAC-checked columns for the semantic-model builder [in-process]
@@ -1089,6 +1163,7 @@ Creates a ready, selected-scope agent and its lasting conversation from the orig
   - → `wkMemoryCapture` Corporate memory capture — Stores explicit-capture memory signals from remember and a suggested note [in-process]
   - → `wkMemoryCapture` Corporate memory capture — Queues a direct-only corporate-memory-improve run [job queue]
   - → `apiProductEvents` Product events — Records product events [in-process]
+  - → `apiPeople` People API — A Settings Change of an agent's parent agent, Unit, backup or led unit (leads_unit) is validated and applied there [in-process]
 - Used by:
   - ← `clientApp` Client application — Signed trigger webhooks [HTTPS + HMAC]
   - ← `apiConversationalAgents` Conversational agent creation — Reuses canonical creation and scope validation without granting template credentials or schedules [in-process]
@@ -1202,6 +1277,8 @@ Agnes's MCP servers, SSE with a PAT at /api/mcp and Streamable HTTP with OAuth 2
   - → `apiSharepointAccess` SharePoint read scope — Scopes the graph tools [in-process]
   - → `apiKnowledgeRepository` Personal Knowledge Repository API — knowledge_repository_search, \_read and \_links, listed only where the caller may read their own repository [HTTP]
   - → `apiSharedKnowledge` Shared With Me API — shared_with_me, shared_knowledge_search and \_read, listed only for a caller with shared notes [HTTP]
+  - → `apiDirectory` Directory API — directory_person and directory_unit, listed only while the directory switch is on [HTTP]
+  - → `apiPeople` People API — directory_search, directory_units, directory_reporting_lines, directory_job_description, \_set and directory_correction_report while the people switch is on; record_help, help_records_list, help_record_decide, find_capability, capabilities_list, capability_declare and capability_confirm while the capabilities switch is on [HTTP]
 - Used by:
   - ← `mcpClients` MCP client — MCP tools [Streamable HTTP + OAuth 2.1]
   - ← `edgeIdentityProxy` Identity-aware edge proxy — MCP calls with a signed identity assertion [Streamable HTTP + RS256 JWT]
@@ -1221,6 +1298,7 @@ Registration, introspection and grants of upstream MCP servers, member access, p
   - → `apiConfig` Runtime configuration, switches and secrets — Per-user source secrets and OAuth tokens [in-process]
   - → `appState` App state — mcp_sources, tool_registry, tool grants and source status [SQL]
 - Used by:
+  - ← `apiCatalog` Catalog and table metadata API — Certify and the daily certified query check fetch a query's MCP inputs as its owner through the reader-only passthrough service and the fetch engine [in-process]
   - ← `apiAgentAuthority` Agent authority and runs — MCP passthrough and tool policy for agent sessions [in-process]
   - ← `apiWorkflows` Workflows API — Reads whether a connection is enabled, granted and connected, and probes it before activation [in-process]
   - ← `apiArtifactsLiveData` Artifacts live data — Runs viewer-mode MCP tool fetches as the reader through the reader-only passthrough service [in-process]
@@ -1346,7 +1424,7 @@ Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, 
 
 *Component · FastAPI*
 
-The artifacts.host side, reached only through ArtifactsHostMiddleware: renders /p/{share_id} (and the web editor's /w/{id}/preview of one saved revision, behind a single-use code) under a sandboxed CSP with reader comments, live data and refresh, diffs, exports and design-system assets, plus reader authorization, chrome pages and the reader runtime. Author content may reach no network but its own reader host (with the embeds switch on, a page without live data or form responses may also frame two Google Sheets and Docs paths), and reader authorization never reads the main-origin cookie. With the embeds switch on, a marked YouTube, Vimeo, Loom or Figma link plays outside the sandbox through GET /\_embed/play, a public, credential-free wrapper of one validated provider player that holds no author content. With Access analytics on, a public-link load also carries the engagement script, whose purpose-only token lets the document report the time and scroll of that one load to POST /p/{share_id}/engagement. With the live cursors switch on, a signed-in reader's document carries a presence script whose purpose-only token buys a signed one-shot ticket for a WebSocket room per document version; rooms live in the memory of one process (the gateway in a role-split deployment), and access and the reader's choice are re-read every 20 seconds. Only the trusted choice page, outside the sandbox, or the artifact viewer on the main origin, under the person's own browser session, can make a reader visible. Collection indexes use current independently authorized members; contextual links preserve a bounded, independently authorized breadcrumb trail in an optional header. Independently versioned HTML or Markdown Pages share artifact access and have their own reader routes, without inheriting parent live-data capabilities. A reader-toggleable sidebar consumes bounded navigation metadata that is intentionally visible to authored scripts, while document bodies, live results and credentials remain outside the snapshot and retain independent gates. A separate first-party React map uses the shared diagram renderer and authorized branch continuations, without the main management shell. Stored assets are delivered through short-lived signed addresses bound to one revision and re-authorized on every request, with single byte-range support. A Sheet version's xlsx workbook downloads through /p/{share_id}/sheet.xlsx under the same checks as the raw download. With the artifact guests switch on, a person invited by email to one artifact signs in on chrome pages outside the sandbox with an emailed one-time code or link and gets a separate host-only guest session that never becomes a member identity and is re-checked against the invitation, the guest switches and the artifact on every request.
+The artifacts.host side, reached only through ArtifactsHostMiddleware: renders /p/{share_id} (and the web editor's /w/{id}/preview of one saved revision, behind a single-use code) under a sandboxed CSP with reader comments, live data and refresh, diffs, exports and design-system assets, plus reader authorization, chrome pages and the reader runtime. Author content may reach no network but its own reader host (with the embeds switch on, a page without live data or form responses may also frame two Google Sheets and Docs paths), and reader authorization never reads the main-origin cookie. With the embeds switch on, a marked YouTube, Vimeo, Loom or Figma link plays outside the sandbox through GET /\_embed/play, a public, credential-free wrapper of one validated provider player that holds no author content. With Access analytics on, a public-link load also carries the engagement script, whose purpose-only token lets the document report the time and scroll of that one load to POST /p/{share_id}/engagement. With the live cursors switch on, a signed-in reader's document carries a presence script whose purpose-only token buys a signed one-shot ticket for a WebSocket room per document version; rooms live in the memory of one process (the gateway in a role-split deployment), and access and the reader's choice are re-read every 20 seconds. Only the trusted choice page, outside the sandbox, or the artifact viewer on the main origin, under the person's own browser session, can make a reader visible. Collection indexes use current independently authorized members; contextual links preserve a bounded, independently authorized breadcrumb trail in an optional header. Independently versioned HTML or Markdown Pages share artifact access and have their own reader routes, without inheriting parent live-data capabilities. A reader-toggleable sidebar consumes bounded navigation metadata that is intentionally visible to authored scripts, while document bodies, live results and credentials remain outside the snapshot and retain independent gates. A separate first-party React map uses the shared diagram renderer and authorized branch continuations, without the main management shell. Stored assets are delivered through short-lived signed addresses bound to one revision and re-authorized on every request, with single byte-range support. A Sheet version's xlsx workbook downloads through /p/{share_id}/sheet.xlsx under the same checks as the raw download. With the artifact guests switch on, a person invited by email to one artifact signs in on chrome pages outside the sandbox with an emailed one-time code or link and gets a separate host-only guest session that never becomes a member identity and is re-checked against the invitation, the guest switches and the artifact on every request. On an artifact with form responses on, the guest chrome keeps what a guest Commenter or member types into the document's form in the browser and, under the reader's own session, in Postgres per version, page and reader, merged per field under a row lock, readable only by that reader and deleted on revocation, deactivation, purge or after a retention period.
 
 - Uses:
   - → `apiRender` Render service — Redeems a render grant and holds a render-bound asset token only while the job runs [in-process]
@@ -1356,7 +1434,7 @@ The artifacts.host side, reached only through ArtifactsHostMiddleware: renders /
   - → `apiPatResolver` Caller resolution — Resolves the PAT a CLI or agent reader presents; checks PAT expiry and session revocation [in-process]
   - → `objectStore` Object store — Streams head documents and, by byte range, stored assets [S3]
   - → `coordination` Coordination backend — Reader-session end markers, view-as epochs and the spending of embed, preview and live-cursor ticket codes [in-process or Redis]
-  - → `appState` App state — Artifacts, comments, shares, reader sessions, the asset references of each revision, a public-link reader's visit reports, a reader's live-cursor choice, guest invitations and sign-in challenges, and the guest sign-in key in the vault [SQL]
+  - → `appState` App state — Artifacts, comments, shares, reader sessions, the asset references of each revision, a public-link reader's visit reports, a reader's live-cursor choice, guest invitations and sign-in challenges, a reader's unsent form answers, and the guest sign-in key in the vault [SQL]
   - → `smtpRelay` SMTP relay — Guest sign-in codes and links [SMTP]
   - → `apiProductEvents` Product events — Records product events [in-process]
 - Used by:
@@ -1697,6 +1775,7 @@ The /api/admin core (server-config overlay, table registry and access-policy aut
   - → `apiStore` Store guardrails — Store moderation re-runs, blocked-bundle purge and stuck-review reaping [in-process]
   - → `wkSessionCollector` Session collector — Runs the session collector on the scheduler's call [in-process]
   - → `wkOrchestrator` SyncOrchestrator — Rebuilds the master views in the request after a remote Keboola row is registered, in every role; after a BigQuery materialization only when this process holds the worker role [in-process]
+  - → `appState` App state — The admin queue counts open directory_corrections and agents whose owner was deactivated [SQL]
 - Used by:
   - ← `scheduler` Scheduler — run-\* maintenance endpoints [HTTP + bearer]
   - ← `apiWeb` Web pages — Admin dashboard signals [in-process]
@@ -1738,6 +1817,7 @@ Write-only PUT and DELETE plus presence-only GET for datasource credentials, the
   - → `appState` App state — Onboarding state, prompts, notifications and setup tokens [SQL]
   - → `apiVoice` Voice calls — Phone-number enrolment call and verification [in-process]
   - → `wkRuntime` Job runtime — Refresh my access marks the caller's Membership Snapshot due now and queues the users part [job queue]
+  - → `apiDirectory` Directory API — Groups the Activity center leaderboard by Unit when the directory is the source of teams [in-process]
 - Used by:
   - ← `apiChatClient` Chat browser client — Telegram link during onboarding [HTTPS]
   - ← `cliAuth` Sign-in and tokens — Loopback login: /cli/auth/start and /cli/auth/exchange; /api/me; refresh my SharePoint access [HTTPS]
@@ -1932,6 +2012,7 @@ publish_notification stores an inbox row and publishes on notify:{user}, which t
   - ← `apiIssues` Issue reports and support mirror — Mirrors reports and comments to the tracker [in-process]
   - ← `apiWalletPayments` Agent wallet payments — Owner notices [in-process]
   - ← `apiVoice` Voice calls — Call presence notifications [in-process]
+  - ← `apiPeople` People API — A help_record Needs-you item for the helped person and a directory_correction_decided update for the reporter, resolved once decided [in-process]
   - ← `gwChatManager` ChatManager — Queues a push notification when an answer completes or an approval or question is left unanswered [in-process]
   - ← `gwAgentRuns` Agent runs — Notifies the owner when a run needs attention [in-process]
   - ← `wkMonitoring` Indicator evaluation — Updates stable per-person finding notifications [in-process]
@@ -2037,6 +2118,7 @@ One catch-all serves the SPA document (spa_document.html, or spa_document_bare.h
   - → `apiArtifactsService` Artifacts service — Artifact list, detail and content-system pages [in-process]
   - → `cdnjs` cdnjs — /admin/prompts links the CodeMirror editor the browser loads [HTTPS]
   - → `apiSharepointAccess` SharePoint read scope — Scopes page reads of files and the graph [in-process]
+  - → `apiPeople` People API — The people route guard and whether a /people/{id} page exists [in-process]
 - Used by:
   - ← `apiAppFactory` App factory and process roles — Mounts static files, the SPA shell and every REST router [in-process]
   - ← `spaShell` SPA runtime and typed API client — Bootstrap JSON (user, CSRF token, routes) and the hashed bundle [HTML + JSON]
@@ -2530,6 +2612,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - ← `apiInstanceAdmin` Instance admin and operations — Queues analytics-rebuild, knowledge-packaging and other registered kinds [job queue]
   - ← `apiOnboarding` Onboarding and self-service API — Refresh my access marks the caller's Membership Snapshot due now and queues the users part [job queue]
   - ← `apiOpsExport` Ops export admin and provisioning — Queues the first run and manual runs as ops-export jobs [job queue]
+  - ← `apiPeople` People API — A Correction Report and its decision queue admin-queue-notifications [job queue]
   - ← `gwAgentSessions` Agent sessions API — Queues an asynchronous response as an agent_response job [job queue]
   - ← `wkOrchestrator` SyncOrchestrator — Queues analytics-rebuild when the BigQuery attach URL drifts [job queue]
 
@@ -3061,11 +3144,12 @@ The corporate-memory-check job: drafts one or two questions, each with the claim
 
 *Component · Python, LLM*
 
-Conversation facet extraction (deterministic facets, one structured LLM call with the transcript fenced as untrusted, reconciliation where recorded fact overrides the model) and the Postgres-only jobs around it: session-facets, session-topics fit and assign, session-taxonomy-name (one structured LLM call per new or drifted Conversation Topic, with the sampled labels fenced as untrusted, plus one grouping call that induces Conversation Categories and Themes on a first fit), session-failure-issues, session-topic-findings, skill-draft, conversation-export, client-session projection, the one-job background re-projection of every telemetry session at the lowest light-lane priority, and the private-session raw-batch purge. The export advances its watermark only after a 2xx. session-failure-issues files recurring tool failures and capability gaps as issue reports, one open report per tool or gap with later failing conversations added as comments, and never as memory or skill proposals. session-topic-findings records Topic Findings (low success, recurring missing knowledge, repeated teaching) per active Conversation Topic and Category from node health, with no LLM call; a finding changes nothing by itself. skill-draft decides for each open low-success Topic Finding on a Topic whether its failures are procedural, by rule or with one structured LLM call that fences the sampled facets as untrusted, and when they are drafts a skill proposal (target_kind skill) for admin review, never applied automatically. route-compare replays a sample of stored facet answers on another model for a super admin and reports the agreement, the disagreeing records and the cost, with its calls recorded as shadow_compare, and never changes a stored row.
+Conversation facet extraction (deterministic facets, one structured LLM call with the transcript fenced as untrusted, reconciliation where recorded fact overrides the model) and the Postgres-only jobs around it: session-facets, session-topics fit and assign, session-taxonomy-name (one structured LLM call per new or drifted Conversation Topic, with the sampled labels fenced as untrusted, plus one grouping call that induces Conversation Categories and Themes on a first fit), session-failure-issues, session-topic-findings, skill-draft, conversation-export, client-session projection, the one-job background re-projection of every telemetry session at the lowest light-lane priority, and the private-session raw-batch purge. The export advances its watermark only after a 2xx. session-failure-issues files recurring tool failures and capability gaps as issue reports, one open report per tool or gap with later failing conversations added as comments, and never as memory or skill proposals. session-topic-findings records Topic Findings (low success, recurring missing knowledge, repeated teaching) per active Conversation Topic and Category from node health, with no LLM call; a finding changes nothing by itself. skill-draft decides for each open low-success Topic Finding on a Topic whether its failures are procedural, by rule or with one structured LLM call that fences the sampled facets as untrusted, and when they are drafts a skill proposal (target_kind skill) for admin review, never applied automatically. route-compare replays a sample of stored facet answers on another model for a super admin and reports the agreement, the disagreeing records and the cost, with its calls recorded as shadow_compare, and never changes a stored row. session-sensitivity-rate rates conversations for sensitivity with the built-in provider or an organization-hosted sensitivity provider over HTTPS.
 
 - Uses:
   - → `wkLlmClient` LLM extraction client — Facet extraction, Conversation Topic naming, skill drafting and route comparison [in-process]
   - → `webhookReceivers` Webhook receivers — Conversation export as NDJSON batches to an allowlisted endpoint [HTTPS]
+  - → `sensitivityProvider` Sensitivity provider — Conversations to rate, with secrets masked, under the bearer token from the vault [HTTPS]
   - → `appState` App state — Chat sessions and messages, facets, topics and export watermarks [SQL]
   - → `apiSessionTelemetry` Session telemetry and search — Conversation export records, client-session projection and usage events [in-process]
   - → `wkMemoryCapture` Corporate memory capture — session-facets captures memory signals [in-process]
@@ -3089,6 +3173,15 @@ Legacy session-collector job that copies home-directory transcripts into /data/u
 - Used by:
   - ← `apiInstanceAdmin` Instance admin and operations — Runs the session collector on the scheduler's call [in-process]
   - ← `wkRuntime` Job runtime — session-collector [in-process]
+
+##### Capability evidence — `wkCapabilityEvidence`
+
+*Component · Python*
+
+capability-evidence, every six hours while the people switch is on: asks the receivers of work by a holder who declared a Capability, through the Inbox and at most two questions per receiver per run, proposes Capabilities from confirmed evidence grouped by Conversation Topic, and marks Capabilities stale and then retired. Reads ids, states and timestamps of existing records only, never a conversation's text, and never a private session's topic.
+
+- Uses:
+  - → `appState` App state — capabilities and capability_evidence; reads help_records, artifact_reads, agent_questions, agent_exchanges, delegations, memory items, certification requests, chat_message_feedback and session_topic_assignments; writes capability_evidence Inbox items to notifications_inbox [SQL]
 
 ##### Record Route sweep — `wkGraphRecords`
 
@@ -3549,6 +3642,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiTelemetry` Metrics, logging and debug panels — Queued-job gauge [SQL]
   - ← `apiAuthProviders` Sign-in providers — Users and Everyone membership, OAuth clients, login audit rows [SQL]
   - ← `apiGroupSync` Identity-provider group sync — Source-owned groups, memberships and sync snapshots [SQL]
+  - ← `apiDirectorySync` Directory sync — directory_sync_rows, user_org_attributes and org_sources [SQL]
   - ← `apiPatResolver` Caller resolution — Token hashes, users, session participants and agents [SQL]
   - ← `apiAccess` Access gates — user_groups, memberships and resource_grants [SQL]
   - ← `apiIdentityApi` Users, groups and tokens API — Users, groups, members, grants and tokens [SQL]
@@ -3580,7 +3674,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiSearchModelClient` Search model client — Reads the search model API key from the vault on every call [SQL]
   - ← `apiArtifacts` Artifacts API — Artifacts tables, and the editor assistant's per-day spend reservations [SQL]
   - ← `apiRender` Render service — Render jobs, findings and screenshots [SQL]
-  - ← `apiArtifactsReader` Artifacts reader host — Artifacts, comments, shares, reader sessions, the asset references of each revision, a public-link reader's visit reports, a reader's live-cursor choice, guest invitations and sign-in challenges, and the guest sign-in key in the vault [SQL]
+  - ← `apiArtifactsReader` Artifacts reader host — Artifacts, comments, shares, reader sessions, the asset references of each revision, a public-link reader's visit reports, a reader's live-cursor choice, guest invitations and sign-in challenges, a reader's unsent form answers, and the guest sign-in key in the vault [SQL]
   - ← `apiArtifactsService` Artifacts service — Artifacts, versions, threads, decisions and links [SQL]
   - ← `apiArtifactsSharing` Artifacts sharing — Grants, access requests, watch channels, watches and guest invitations [SQL]
   - ← `apiArtifactsLiveData` Artifacts live data — artifact_data snapshot rows [SQL]
@@ -3614,6 +3708,9 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiKnowledgeRepository` Personal Knowledge Repository API — knowledge_repositories and knowledge_repository_leases rows [SQL]
   - ← `apiKnowledgeRepositoryGit` Personal Knowledge Repository git — Writer lease check and the per-repository advisory lock held for the whole push [SQL]
   - ← `apiSharedKnowledge` Shared With Me API — knowledge_repository_files, \_chunks and \_links filtered by effective federation_scope; chat_sessions.shared_reads [SQL]
+  - ← `apiDirectory` Directory API — org_sources and user_org_attributes; reads users [SQL]
+  - ← `apiPeople` People API — job_descriptions, help_records, directory_corrections, agent_units, capabilities and capability_evidence; agents.parent_agent_id, agents.unit_path and agent_contacts.is_backup; reads users, agents, group members and grants [SQL]
+  - ← `apiInstanceAdmin` Instance admin and operations — The admin queue counts open directory_corrections and agents whose owner was deactivated [SQL]
   - ← `gwChatApi` Chat API — chat_sessions, chat_messages and durable pending-turn receipts [SQL]
   - ← `gwAgentSessions` Agent sessions API — agent_runs, jobs, session artifacts, main conversations, topics and post receipts [SQL]
   - ← `gwChatChannels` Chat Channels — chat_channels, members, scope items, threads, messages, turns and the seat session rows [SQL]
@@ -3653,6 +3750,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `wkMemoryCapture` Corporate memory capture — memory_signals with their claim leases, improvement proposals, memory_items and detection runs [SQL]
   - ← `wkMemoryChecks` Corporate memory checks — memory_checks, check evaluations and runs, the llm_calls ledger for the daily budget [SQL]
   - ← `wkSessionAnalysis` Session facet analysis — Chat sessions and messages, facets, topics and export watermarks [SQL]
+  - ← `wkCapabilityEvidence` Capability evidence — capabilities and capability_evidence; reads help_records, artifact_reads, agent_questions, agent_exchanges, delegations, memory items, certification requests, chat_message_feedback and session_topic_assignments; writes capability_evidence Inbox items to notifications_inbox [SQL]
   - ← `wkGraphRecords` Record Route sweep — Tables, metrics and artifacts it reads, and the Claims and source anchors it writes [SQL]
   - ← `wkKnowledgePackaging` Knowledge packaging and digests — Corpus chunks and files, file corpora and knowledge_digests [SQL]
   - ← `wkMarketplaceSync` Marketplace sync — marketplace_registry rows and sync state [SQL]
@@ -3884,7 +3982,7 @@ agnes query, catalog, schema, describe, sample, explore, search and snapshot. sc
 
 *Component · Python*
 
-Commands over semantic models, the glossary, collections, the fact graph, in-app documentation, the memory items the user receives (list, dismiss, restore, report), the company decision log (agnes decision), connector attachments and the user's own data-source credentials, plus the bundled CLI skills. Thin REST clients; collection file and job paths and documentation slugs are percent-encoded, other ids are interpolated as typed.
+Commands over semantic models, the glossary, collections, the fact graph, in-app documentation, the memory items the user receives (list, dismiss, restore, report), the company decision log (agnes decision), the Directory and People (agnes directory: a person, a Unit, search, the unit tree, the caller's Job Description and Correction Reports) and Help Records (agnes help-records), connector attachments and the user's own data-source credentials, plus the bundled CLI skills. Thin REST clients; collection file and job paths and documentation slugs are percent-encoded, other ids are interpolated as typed.
 
 - Uses:
   - → `apiSemanticApi` Semantic layer API — Semantic models, their annotations and feedback [HTTPS]
@@ -3895,6 +3993,8 @@ Commands over semantic models, the glossary, collections, the fact graph, in-app
   - → `apiOnboarding` Onboarding and self-service API — Documentation and the connector manifest [HTTPS]
   - → `apiManifest` Distribution and sync API — Connector attachments [HTTPS]
   - → `apiSourceConnections` Source connections — Per-user data-source credentials [HTTPS]
+  - → `apiDirectory` Directory API — agnes directory person and unit [HTTPS]
+  - → `apiPeople` People API — agnes directory search, units, reporting-lines, job-description and correction; agnes help-records list, decide and record [HTTPS]
 
 #### Workspace convergence
 
@@ -4020,7 +4120,7 @@ agnes artifact (versions, access requests, decisions, watches), agnes workflow (
 
 *Component · Python*
 
-agnes admin for the registry, metadata, grants and groups, source connections, data packages, metrics, the semantic layer, SharePoint, Jira, support and voice secrets, SSO, service accounts, server config, MCP sources, jobs, processes, doctor and first-run setup. A few break-glass commands run on the server host straight against app state, through the repository factory.
+agnes admin for the registry, metadata, grants and groups, source connections, data packages, metrics, the semantic layer, SharePoint, Jira, support and voice secrets, the Directory (agnes admin directory: source imports, Correction Reports and agents whose owner was deactivated), SSO, service accounts, server config, MCP sources, jobs, processes, doctor and first-run setup. A few break-glass commands run on the server host straight against app state, through the repository factory.
 
 - Uses:
   - → `apiInstanceAdmin` Instance admin and operations — /api/admin registry, config, jobs, processes and doctor [HTTPS]
@@ -4039,6 +4139,8 @@ agnes admin for the registry, metadata, grants and groups, source connections, d
   - → `apiAuthProviders` Sign-in providers — First-run admin bootstrap [HTTPS]
   - → `keboola` Keboola — agnes admin discover-and-register lists Storage tables [HTTPS]
   - → `wkProfiler` Data profiler — agnes admin autodoc-tables prompt and parse core [in-process]
+  - → `apiDirectory` Directory API — agnes admin directory import and sources [HTTPS]
+  - → `apiPeople` People API — agnes admin directory corrections, decide and orphans [HTTPS]
 
 ##### Admin commands for content and observability — `cliAdminContent`
 
@@ -4138,15 +4240,16 @@ The cloud computer a Grok Bot works on. It reads skills only from its own skill 
 - **Claude Enterprise Analytics API** — `claudeAnalytics`: Anthropic REST API read with an Analytics API key: per-user token usage and engagement of a Claude Enterprise organization; no prompt content. Linked to: `agnes`, `wkClaudeEnterprise`.
 - **Atlassian Jira** — `jira`: HMAC-signed webhooks plus REST fetches, SLA polls and consistency checks. Linked to: `agnes`, `apiJiraConnector`, `apiSourceConnections`, `apiWorkflows`.
 - **Microsoft SharePoint** — `sharepoint`: Per-drive Graph delta crawl with change notifications; item permissions mirrored into grants. Linked to: `agnes`, `apiCollectionsApi`, `wkCrawler`, `wkSpFreshness`, `wkSpPermissions`.
-- **Microsoft Entra ID** — `entra`: Single-tenant OIDC sign-in, Graph group sync at sign-in and from the Entra group source, and app-only tokens for SharePoint. Linked to: `agnes`, `apiAuthProviders`, `apiCollectionsApi`, `apiGroupSync`, `apiIdentityApi`, `wkCrawler`, `wkSpFreshness`, `wkSpPermissions`.
-- **Google Workspace** — `googleWorkspace`: OIDC sign-in, Admin SDK group sync at sign-in and on a 15-minute staleness check, per-user OAuth for BigQuery passthrough. Linked to: `agnes`, `apiAuthProviders`, `apiGroupSync`, `apiSourceAccess`, `apiSourceConnections`.
-- **OIDC identity provider** — `oidcIdp`: Okta or another OIDC provider configured at runtime for sign-in; the Okta Management API for group sync. Linked to: `agnes`, `apiAuthProviders`, `apiGroupSync`, `apiIdentityApi`.
+- **Microsoft Entra ID** — `entra`: Single-tenant OIDC sign-in, Graph group sync at sign-in and from the Entra group source, and app-only tokens for SharePoint. Linked to: `agnes`, `apiAuthProviders`, `apiCollectionsApi`, `apiDirectorySync`, `apiGroupSync`, `apiIdentityApi`, `wkCrawler`, `wkSpFreshness`, `wkSpPermissions`.
+- **Google Workspace** — `googleWorkspace`: OIDC sign-in, Admin SDK group sync at sign-in and on a 15-minute staleness check, per-user OAuth for BigQuery passthrough. Linked to: `agnes`, `apiAuthProviders`, `apiDirectorySync`, `apiGroupSync`, `apiSourceAccess`, `apiSourceConnections`.
+- **OIDC identity provider** — `oidcIdp`: Okta or another OIDC provider configured at runtime for sign-in; the Okta Management API for group sync. Linked to: `agnes`, `apiAuthProviders`, `apiDirectorySync`, `apiGroupSync`, `apiIdentityApi`.
 - **Anthropic API** — `anthropic`: Claude models, reached through the broker or by server-side components. Linked to: `agnes`, `apiBroker`, `gwChatManager`, `gwToolRuntime`, `gwTurnHandoff`, `wkAnonymize`, `wkConvert`, `wkFacts`, `wkLlmClient`, `wkPersonalAgent`, `wkWorkflowWatcher`.
 - **Google Vertex AI** — `vertex`: Claude models on Vertex with workload identity, and Gemini models for the in-process LLM runtime. Linked to: `agnes`, `apiBroker`, `gwChatManager`, `gwToolRuntime`, `gwTurnHandoff`, `wkAnonymize`, `wkConvert`, `wkFacts`, `wkLlmClient`, `wkPersonalAgent`, `wkWorkflowWatcher`.
 - **Google Gemini API** — `geminiApi`: Gemini models the in-process LLM runtime reaches with the AI key. Linked to: `agnes`, `wkLlmClient`.
 - **OpenAI API** — `openaiApi`: OpenAI models the in-process LLM runtime reaches with the AI key. Linked to: `agnes`, `apiBroker`, `wkLlmClient`.
 - **OpenAI-compatible endpoint** — `openaiCompat`: LiteLLM, OpenRouter, vLLM or a self-hosted detector: any endpoint the LLM client or anonymization reaches by base URL. Linked to: `agnes`, `apiBroker`, `wkAnonymize`, `wkLlmClient`.
 - **Search model server** — `searchModels`: Embedding and re-ranking models, typically vLLM on the instance's own network, that artifact search reaches by the URLs in the search settings. Linked to: `agnes`, `apiSearchModelClient`.
+- **Sensitivity provider** — `sensitivityProvider`: An organization-hosted sensitivity provider: an optional HTTPS service, configured per instance, that rates conversations for session sensitivity in place of the built-in provider. Linked to: `agnes`, `wkSessionAnalysis`.
 - **LLM dispatcher** — `llmDispatcher`: Deprecated optional proxy the broker forwards /v1/messages to instead of Anthropic (LLM_DISPATCHER_URL); the LLM gateway replaces it. Linked to: `agnes`, `apiBroker`.
 - **LLM gateway** — `llmGateway`: An Anthropic-compatible endpoint the instance's owner runs, such as a LiteLLM proxy, that chat sends its model calls to when chat.llm.provider is gateway. Linked to: `agnes`, `apiBroker`, `gwChatManager`, `wkPersonalAgent`.
 - **Gemini Live API** — `geminiLive`: Realtime voice model for phone and browser calls. Linked to: `agnes`, `apiVoice`.

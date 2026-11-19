@@ -130,6 +130,7 @@ class ChatSession(Base):
 
     __table_args__ = (
         Index("idx_chat_sessions_user", "user_email", "last_message_at"),
+        Index("ix_chat_sessions_last_message", "last_message_at"),
         Index(
             "uq_chat_sessions_main_conversation",
             "user_email",

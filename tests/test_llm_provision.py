@@ -94,7 +94,7 @@ def test_provision_is_idempotent_reports_restart_only_for_chat_and_keeps_an_admi
 
 def test_request_labels_turn_on_the_label_switch(client):
     body = {**BODY, "request_labels": {"agnes_instance": "llm-test-b"}}
-    assert _post(client, body).json() == {"changed": True, "restart_required": True}
+    assert _post(client, body).json() == {"changed": True, "restart_required": False}
     reset_cache()
     assert get_value("ai", "vertex", "request_labels") == {"agnes_instance": "llm-test-b"}
     assert get_value("features", "vertex_request_labels") is True

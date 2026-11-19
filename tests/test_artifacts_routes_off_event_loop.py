@@ -72,6 +72,7 @@ def test_reader_host_async_handlers_are_only_the_body_readers():
         "data_filtered_run",
         "engagement_report",
         "presence_visibility",
+        "put_reader_draft",
         "reply",
         "upload_comment_image",
     ]

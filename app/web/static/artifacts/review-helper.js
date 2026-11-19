@@ -532,7 +532,17 @@
     }, 0);
   });
   document.addEventListener("keyup", function (event) {
-    if (!VIEWER || !(mayComment || mayLink) || !event.shiftKey) { return; }
+    if (!VIEWER || !(mayComment || mayLink)) { return; }
+    if (event.key === "Shift") {
+      var done = readQuote();
+      if (done) {
+        reported = true;
+        post(done);
+        showChip(done);
+      }
+      return;
+    }
+    if (!event.shiftKey) { return; }
     var quote = readQuote();
     if (quote) { showChip(quote); }
   });

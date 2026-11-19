@@ -4006,7 +4006,16 @@ def test_spawn_env_vertex_carries_routing_hints_but_no_credentials(tmp_path: Pat
 
     import app.instance_config as ic
 
-    monkeypatch.setattr(ic, "_instance_config", {"chat": {"vertex_background_model": "claude-haiku-4-5@20251001"}})
+    monkeypatch.setattr(
+        ic,
+        "_instance_config",
+        {
+            "chat": {
+                "vertex_background_model": "claude-haiku-4-5@20251001",
+                "llm": {"provider": "vertex", "vertex": {"project_id": "proj-1", "region": "europe-west1"}},
+            }
+        },
+    )
 
     conn = migrated_system_db()
     repo = ChatRepository(conn)

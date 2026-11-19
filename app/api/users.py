@@ -31,6 +31,7 @@ from app.auth.token_hash import ADMIN_RESET_TOKEN_PREFIX, hash_token
 from src.audit_helpers import client_kind_from_user, log_safe
 from src.db import SYSTEM_ADMIN_GROUP
 from src import owned_groups
+from src.password_policy import PASSWORD_TOO_SHORT_MESSAGE, password_too_short
 from src.product_events import emit as product_events
 from src.repositories import (
     user_group_members_repo,
@@ -574,6 +575,8 @@ async def update_user(
             _reconcile_requester_notices(user_id)
             _cancel_ownership_offers(user_id)
             revoke_account_credentials(user_id)
+            _clear_backups(user_id)
+            _drop_reader_drafts(user_id)
         if "active" in updates:
             _sync_owned_agent_declines(user_id)
     return _to_response(repo.get_by_id(user_id), conn, viewer_super=is_super_admin_session(user, conn))
@@ -588,6 +591,33 @@ def _sync_owned_agent_declines(user_id: str) -> None:
             sync_owner_declines(str(agent["id"]))
     except Exception:
         logger.warning("users: could not sync agent decline notices for %s", user_id, exc_info=True)
+
+
+def _clear_backups(user_id: str) -> None:
+    from src.repositories import agent_questions_repo, use_pg
+
+    if not use_pg():
+        return
+    try:
+        agent_ids = agent_questions_repo().clear_backups_of_user(user_id)
+    except Exception:
+        logger.warning("users: could not clear %s as a backup", user_id, exc_info=True)
+        return
+    if agent_ids:
+        logger.info("users: %s is no longer the backup of %d agents", user_id, len(agent_ids))
+
+
+def _drop_reader_drafts(user_id: str) -> None:
+    from src.repositories import use_pg
+
+    if not use_pg():
+        return
+    try:
+        from src.artifacts.reader_drafts import drop_reader
+
+        drop_reader("u", user_id)
+    except Exception:
+        logger.warning("users: could not remove the kept form answers of %s", user_id, exc_info=True)
 
 
 def _pending_offer_ids(user_id: str) -> list[str]:
@@ -924,8 +954,8 @@ async def set_password(
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    if not payload.password or len(payload.password) < 8:
-        raise HTTPException(status_code=400, detail="Password must be at least 8 characters")
+    if password_too_short(payload.password):
+        raise HTTPException(status_code=400, detail=PASSWORD_TOO_SHORT_MESSAGE)
     repo = users_repo()
     target = repo.get_by_id(user_id)
     if not target:

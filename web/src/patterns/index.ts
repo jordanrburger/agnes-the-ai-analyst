@@ -15,7 +15,7 @@ export const ARCHETYPES = [
   'ListPanePage',
 ] as const
 
-export { BranchItem, BranchList } from './BranchList'
+export { BranchItem, BranchList, type BranchTreeItem } from './BranchList'
 export { ListPanePage, type ListPanePageProps } from './ListPanePage'
 export {
   CollapsibleList,
@@ -564,10 +564,10 @@ export {
   ChatCardEyebrow,
   ChatAnswerActions,
   ChatAnswerFrame,
+  ChatDataTable,
   ChatFootPanel,
   ChatFootToggle,
   ChatDock,
-  ChatFileCards,
   ChatFootToggles,
   ChatInlineNotice,
   ChatProcess,
@@ -578,12 +578,20 @@ export {
   ChatThinking,
   ChatThreadHeader,
   chatColumn,
-  type ChatFileCardItem,
+  type ChatDataColumn,
   type ChatStarterChip,
   type ChatSourceGroup,
   type ChatSourceItem,
   type ChatThreadAgent,
 } from './ChatThread'
+export {
+  ChatCaption,
+  ChatFigure,
+  ChatKeyNumber,
+  ChatThingList,
+  type ChatThingItem,
+  type ChatThingTone,
+} from './ChatBlocks'
 export { PageSheet, sheetLines, type PageSheetProps } from './PageSheet'
 export { SpaceStack, type SpaceStackCover, type SpaceStackProps } from './SpaceStack'
 export { SpaceFolderCard, type SpaceFolderCardProps } from './SpaceFolderCard'

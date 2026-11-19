@@ -226,12 +226,14 @@ export const BootstrapSchema = z.object({
     .object({
       curator: z.boolean(),
       metric_owner: z.boolean(),
+      decision_owner: z.boolean().optional(),
       topic_findings: z.boolean().optional(),
       curated_domain_ids: z.array(z.string()).optional(),
       review_status: z.boolean().optional(),
       team_hint: z.boolean().optional(),
       data_requests: z.boolean().optional(),
       curator_routing: z.boolean().optional(),
+      business_owner_routing: z.boolean().optional(),
       question_decide: z.boolean().optional(),
       metric_notes: z.boolean().optional(),
       skill_proposals: z.boolean().optional(),
@@ -316,8 +318,16 @@ export type Bootstrap = z.infer<typeof BootstrapSchema>
     pathname: an exact entry wins, then a parameterized template that matches
     it, skipping the literal siblings the server answers first — the same
     precedence as `servedAsSpa`. */
+function tabSwitchedOff(bootstrap: Bootstrap, tab: SectionTab): boolean {
+  const guards = bootstrap.flags?.guards
+  if (!guards || tab.active) return false
+  const guard = bootstrap.routes.find((r) => r.path === tab.href.split('?')[0])?.guard
+  return guard !== undefined && guards[guard] === false
+}
+
 export function sectionTabsFor(bootstrap: Bootstrap, path: string): SectionTab[] {
-  return routeEntryFor(bootstrap, path)?.section_tabs ?? []
+  const tabs = routeEntryFor(bootstrap, path)?.section_tabs ?? []
+  return tabs.filter((tab) => !tabSwitchedOff(bootstrap, tab))
 }
 
 export function detailBackFor(

@@ -320,6 +320,9 @@ class ArtifactGuestsPgRepository:
             )
             if row is not None:
                 self._close_challenges(conn, guest_id)
+                from src.repositories.artifact_reader_drafts_pg import ArtifactReaderDraftsPgRepository
+
+                ArtifactReaderDraftsPgRepository.delete_reader_in(conn, "g", guest_id)
             return row
 
     def create_challenge(

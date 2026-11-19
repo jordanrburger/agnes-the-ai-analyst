@@ -2168,8 +2168,8 @@ the chat surfaces to gateway-role upstreams:
   an outbound connection from the gateway leader and needs no inbound
   route);
 - `/api/teams/messages` — the Microsoft Teams bot's messaging endpoint,
-  which the Bot Framework Connector calls from the internet (only with the
-  `teams_bot` switch on); and
+  which the Bot Framework Connector calls from the internet (only once the
+  Teams bot is configured); and
 - `/api/v1/chat-channel-threads/*/messages` — posting into a Chat Channel
   thread, which starts the agent's turn and so needs a `ChatManager` (on an
   api replica the post is stored and answered `503 chat_disabled`);

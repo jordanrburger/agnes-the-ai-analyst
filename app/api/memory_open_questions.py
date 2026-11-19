@@ -628,6 +628,24 @@ def set_memory_open_question_domain(
     return _out(question)
 
 
+def _decided_only_domains(user: dict, curated: set[str] | frozenset[str] | None) -> set[str]:
+    from src.company_decisions.rights import owned_domain_ids
+    from src.corporate_memory.question_routing import owners_on
+
+    if curated is None or not owners_on():
+        return set()
+    owned = owned_domain_ids(user)
+    return set() if owned is None else owned - set(curated)
+
+
+def _reachable(user: dict, questions: list[OpenQuestion], decided: set[str]) -> list[OpenQuestion]:
+    from src.corporate_memory.question_asks import meant_for_ids
+
+    owned_only = [q for q in questions if q.routed_domain_id in decided]
+    allowed = meant_for_ids(user, owned_only)
+    return [q for q in questions if q.routed_domain_id not in decided or q.question_id in allowed]
+
+
 @curated_router.get("", response_model=OpenQuestionListResponse)
 def list_curated_open_questions(
     limit: int = Query(50, ge=1, le=200),
@@ -639,12 +657,18 @@ def list_curated_open_questions(
     empty) and without merge suggestions; answering, dismissing and every other change stay admin-only. A question
     with no domain set by an admin is not listed (a suggested domain does not count unless question asks are on and
     it clears the confidence bar, `domain_confident`), and while curator routing is
-    on an entry that is not a question is left out. Needs a curation grant (`403 not_a_curator`).
+    on an entry that is not a question is left out. While business-owner routing is on
+    (`memory_business_owner_routing`), a Decision Owner also sees the questions of the domains they hold decision
+    rights on, limited to the questions that reach them. Needs a curation grant or, with business-owner routing on,
+    decision rights (`403 not_a_curator`).
     """
     curated = curated_domain_ids(user) if can_read_transcripts(user["id"]) else explicit_curated_domain_ids(user)
-    if curated is not None and not curated:
+    decided = _decided_only_domains(user, curated)
+    if curated is not None and not curated and not decided:
         raise HTTPException(status_code=403, detail={"error": "not_a_curator"})
-    questions = list_domain_questions(curated, limit=limit)
+    questions = list_domain_questions(None if curated is None else set(curated) | decided, limit=limit)
+    if decided:
+        questions = _reachable(user, questions, decided)
     titles = _decision_titles(questions)
     domains = _domains(questions)
     return OpenQuestionListResponse(

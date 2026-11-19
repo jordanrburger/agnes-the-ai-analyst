@@ -19,7 +19,7 @@ from src.models.improvement_proposals import ImprovementProposal, ImprovementPro
 from src.models.memory_checks import MemoryCheckEvaluation
 from src.models.memory_signals import MemorySignal
 from src.repositories.memory_signals_pg import ITEM_REPORT_SOURCE
-from src.repositories.session_taxonomy_pg import not_private_sql
+from src.repositories.session_taxonomy_pg import not_private_sql, session_content_visible_sql
 from src.session_analysis.record import SOURCES as CONVERSATION_SOURCES
 
 TARGET_KIND_MEMORY = "memory"
@@ -170,6 +170,9 @@ CHECK_KINDS = (
     "decided_without",
     "not_checked",
 )
+
+
+PASSED_TO_OWNERS_KEY = "passed_to_owners"
 
 
 @dataclass(frozen=True)
@@ -870,7 +873,10 @@ class ImprovementProposalsPgRepository:
     def _evidence_rows(self, conn: Connection, proposal_id: str) -> list[dict]:
         rows = conn.execute(
             sa.select(self._evidence)
-            .where(self._evidence.c.proposal_id == proposal_id)
+            .where(
+                self._evidence.c.proposal_id == proposal_id,
+                sa.text(session_content_visible_sql(self._evidence.name)),
+            )
             .order_by(self._evidence.c.created_at, self._evidence.c.id)
         )
         return [dict(r._mapping) for r in rows]
@@ -919,7 +925,11 @@ class ImprovementProposalsPgRepository:
         evidence = self._evidence
         stmt = (
             sa.select(evidence)
-            .where(evidence.c.proposal_id.in_(wanted), evidence.c.proposal_id.in_(self._admitted(reader)))
+            .where(
+                evidence.c.proposal_id.in_(wanted),
+                evidence.c.proposal_id.in_(self._admitted(reader)),
+                sa.text(session_content_visible_sql(evidence.name)),
+            )
             .order_by(evidence.c.created_at.desc(), evidence.c.id)
             .limit(limit)
         )
@@ -1121,9 +1131,17 @@ class ImprovementProposalsPgRepository:
         reader: MemoryReader,
         query: str | None = None,
         facets: ProposalFacets | None = None,
+        passed_within: Sequence[str] | None = None,
     ):
         proposals = self._proposals
         stmt = stmt.where(proposals.c.target_kind == target_kind, reader.proposal_clause(proposals))
+        if passed_within is not None:
+            within = sa.cast(sa.literal(json.dumps(sorted(passed_within))), JSONB)
+            stmt = stmt.where(
+                proposals.c.payload.has_key(PASSED_TO_OWNERS_KEY),
+                sa.func.jsonb_array_length(self._domain_ids_array()) > 0,
+                self._domain_ids_array().contained_by(within),
+            )
         if query:
             stmt = stmt.where(self._matches(query))
         if action is not None:
@@ -1222,6 +1240,7 @@ class ImprovementProposalsPgRepository:
         reader: MemoryReader,
         query: str | None = None,
         facets: ProposalFacets | None = None,
+        passed_within: Sequence[str] | None = None,
     ) -> ProposalFacetCounts:
         proposals = self._proposals
         kept = facets or ProposalFacets()
@@ -1238,6 +1257,7 @@ class ImprovementProposalsPgRepository:
                 reader=reader,
                 query=query,
                 facets=kept.without(facet),
+                passed_within=passed_within,
             )
             return self._with_status(stmt, status)
 
@@ -1298,6 +1318,7 @@ class ImprovementProposalsPgRepository:
         reader: MemoryReader,
         query: str | None = None,
         facets: ProposalFacets | None = None,
+        passed_within: Sequence[str] | None = None,
     ) -> list[dict]:
         proposals = self._proposals
         stmt = self._scoped(
@@ -1311,6 +1332,7 @@ class ImprovementProposalsPgRepository:
             reader=reader,
             query=query,
             facets=facets,
+            passed_within=passed_within,
         )
         if after is not None:
             created, last_id = after
@@ -1336,6 +1358,7 @@ class ImprovementProposalsPgRepository:
         reader: MemoryReader,
         query: str | None = None,
         facets: ProposalFacets | None = None,
+        passed_within: Sequence[str] | None = None,
     ) -> dict[str, int]:
         proposals = self._proposals
         stmt = self._scoped(
@@ -1349,6 +1372,7 @@ class ImprovementProposalsPgRepository:
             reader=reader,
             query=query,
             facets=facets,
+            passed_within=passed_within,
         ).group_by(proposals.c.status)
         with self._engine.connect() as conn:
             return {status: int(count) for status, count in conn.execute(stmt)}
