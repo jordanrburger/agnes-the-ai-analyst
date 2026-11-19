@@ -314,6 +314,10 @@ describe('approvalView in plain words', () => {
       'after quoted parentheses in a substitution',
       `echo "$(echo ')' '"')"; rm -rf /data/exports #'`,
     ],
+    [
+      'in a case branch inside a substitution',
+      'echo "$(case x in x) rm -rf /data/exports;; esac)"',
+    ],
   ])('calls a delete a delete %s, whatever the agent says it is', (_, command) => {
     expect(bash(command, 'Print a greeting')).toMatchObject({
       question: 'Delete files?',
@@ -331,6 +335,8 @@ describe('approvalView in plain words', () => {
     ['a quoted mention after a substitution', 'echo "$(date): do not rm -rf /data" && ls'],
     ['a shell string that lists files', 'bash -lc "ls /data"'],
     ['a script named like a delete', 'bash ./rm'],
+    ['a printed word after a substitution', 'echo "$(date)" rm'],
+    ['a printed word after backticks', 'echo "`date`" rm'],
     ['a wrapped command that lists files', 'sudo -u analyst ls /data'],
   ])('does not call %s a delete', (_, command) => {
     expect(bash(command).danger).toBe(false)

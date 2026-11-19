@@ -186,12 +186,19 @@ const SEPARATOR = /[;&|\n]/
 
 const MAX_NESTING = 3
 
+interface Enclosing {
+  closer: string
+  quote: string | null
+  words: string[]
+  word: string | null
+}
+
 const simpleCommands = (script: string) => {
   const commands: string[][] = []
   let words: string[] = []
   let word: string | null = null
   let quote: string | null = null
-  const enclosing: { closer: string; quote: string | null }[] = []
+  const enclosing: Enclosing[] = []
   const endWord = () => {
     if (word !== null) words.push(word)
     word = null
@@ -201,19 +208,29 @@ const simpleCommands = (script: string) => {
     if (words.length > 0) commands.push(words)
     words = []
   }
+  const enter = (closer: string, outer: string | null) => {
+    enclosing.push({ closer, quote: outer, words, word })
+    words = []
+    word = null
+    quote = null
+  }
+  const leave = () => {
+    endCommand()
+    const outer = enclosing.pop()
+    if (!outer) return
+    words = outer.words
+    word = outer.word ?? ''
+    quote = outer.quote
+  }
   for (let at = 0; at < script.length; at += 1) {
     const char = script.charAt(at)
     const next = script.charAt(at + 1)
     if (quote === "'") {
       if (char === "'") quote = null
       else word = (word ?? '') + char
-    } else if (char === '`' && enclosing.at(-1)?.closer === '`') {
-      endCommand()
-      quote = enclosing.pop()?.quote ?? null
-    } else if (char === '`' || (char === '$' && next === '(')) {
-      endCommand()
-      enclosing.push({ closer: char === '`' ? '`' : ')', quote })
-      quote = null
+    } else if (char === '`' && enclosing.at(-1)?.closer === '`') leave()
+    else if (char === '`' || (char === '$' && next === '(')) {
+      enter(char === '`' ? '`' : ')', quote)
       if (char === '$') at += 1
     } else if (char === '\\' && next) {
       if (next !== '\n') word = (word ?? '') + next
@@ -229,16 +246,18 @@ const simpleCommands = (script: string) => {
       at = lineEnd === -1 ? script.length : lineEnd - 1
     } else if (char === '(') {
       endCommand()
-      enclosing.push({ closer: ')', quote: null })
+      enter(')', null)
     } else if (char === ')') {
-      endCommand()
-      if (enclosing.at(-1)?.closer === ')') quote = enclosing.pop()?.quote ?? null
+      if (enclosing.at(-1)?.closer === ')') leave()
+      else endCommand()
     } else if (SEPARATOR.test(char)) endCommand()
     else if (char === ' ' || char === '\t' || char === '\r') endWord()
     else word = (word ?? '') + char
   }
+  const closed = quote === null && enclosing.length === 0
+  while (enclosing.length > 0) leave()
   endCommand()
-  return { commands, closed: quote === null && enclosing.length === 0 }
+  return { commands, closed }
 }
 
 const programName = (word: string | undefined) => (word ?? '').split('/').pop() ?? ''
