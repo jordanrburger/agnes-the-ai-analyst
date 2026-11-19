@@ -242,7 +242,7 @@ def test_lists_name_the_team_and_a_responder_whose_kind_changed_can_take_it_agai
     assert again.json()["detail"]["error"] == "same_responder"
 
 
-def test_a_report_reassigned_to_the_tracker_is_sent_and_then_cannot_leave_it(env):
+def test_a_report_reassigned_to_the_tracker_is_sent(env):
     env["picks"].responder_id = "default"
     row = _triaged(env)
     assert env["filed"] == []
@@ -252,11 +252,6 @@ def test_a_report_reassigned_to_the_tracker_is_sent_and_then_cannot_leave_it(env
     assert sent.status_code == 200, sent.text
     assert env["filed"] == [row["id"]]
     assert repo().get(row["id"])["external_key"] == "SUP-1"
-
-    admin = env["admin_token"]
-    back = _reassign(env, row["id"], admin, to="default", reason="ours after all", version=version + 1)
-    assert (back.status_code, back.json()["detail"]["error"]) == (409, "withdraw_not_available")
-    assert _get(env, f"/api/issues/{row['id']}", env["coordinator"]).status_code == 404
 
 
 def _sent_contexts(env, monkeypatch) -> list[dict]:
@@ -425,7 +420,7 @@ def test_a_responder_brings_in_a_participant_who_reads_and_replies_but_does_not_
     assert _get(env, path, env["coordinator"]).status_code == 404
 
 
-def test_a_decline_bumps_the_version_and_its_report_does_not_go_back_to_the_tracker(env):
+def test_a_decline_bumps_the_version_and_names_support_in_the_history(env):
     from src.db_pg import get_engine
     from src.issue_triage import Decline, default_responder, load_rubric
     from src.repositories.issue_triage_pg import record_decline
@@ -449,9 +444,6 @@ def test_a_decline_bumps_the_version_and_its_report_does_not_go_back_to_the_trac
         "support_tracker",
         True,
     )
-    assert "support" not in {r["id"] for r in triage["reassign_to"]}
-    back = _reassign(env, row["id"], env["coordinator"], to="support", reason="ours", version=before + 1)
-    assert back.json()["detail"]["error"] == "declined_by_support"
 
 
 def test_a_resolve_is_refused_once_the_report_moved_and_every_resolve_and_reopen_is_in_the_history(env):
@@ -616,7 +608,6 @@ def _withdrawn(env, monkeypatch, answer) -> tuple[dict, dict, list]:
     env["picks"].responder_id = "support"
     row = _triaged(env)
     assert repo().get(row["id"])["external_key"] == "SUP-1"
-    env["flags"]["issue_withdraw"] = True
     answers = {"withdraw": answer}
     sent = _wire(monkeypatch, answers)
     version = _version(env, row["id"], env["coordinator"])
@@ -673,8 +664,6 @@ def test_a_coordinator_withdraws_a_report_and_nothing_more_reaches_its_ticket(en
 
     env["picks"].responder_id = "support"
     row = _triaged(env)
-    assert _get(env, f"/api/issues/{row['id']}", env["coordinator"]).status_code == 404
-    env["flags"]["issue_withdraw"] = True
     assert _queue_ids(env, env["coordinator"]) == {row["id"]}
     assert _queue_ids(env, env["member"]) == set()
     triage = _get(env, f"/api/issues/{row['id']}", env["coordinator"]).json()["triage"]
@@ -727,11 +716,6 @@ def test_a_coordinator_withdraws_a_report_and_nothing_more_reaches_its_ticket(en
     assert [c["reason"] for c in other["ignored_changes"]] == ["released"]
     assert repo().get(row["id"])["external_key"] is None
 
-    triage = _staff_triage(env, row["id"])
-    assert "support" not in {r["id"] for r in triage["reassign_to"]}
-    back = _reassign(env, row["id"], env["member"], to="support", reason="theirs", version=triage["version"])
-    assert back.json()["detail"]["error"] == "withdrawn_from_support"
-
 
 @pytest.mark.parametrize("decline_lands", ["before_the_answer", "after_the_answer"])
 def test_a_decline_crossing_a_withdraw_ends_the_same_whichever_lands_first(env, monkeypatch, decline_lands):
@@ -756,7 +740,6 @@ def test_a_decline_crossing_a_withdraw_ends_the_same_whichever_lands_first(env, 
 def test_a_withdraw_after_a_decline_refuses_and_sends_nothing(env, monkeypatch):
     env["picks"].responder_id = "support"
     row = _triaged(env)
-    env["flags"]["issue_withdraw"] = True
     sent = _wire(monkeypatch, {})
     version = _version(env, row["id"], env["coordinator"])
     assert _push(env, issue_id=row["id"], updated_at=datetime.now(UTC).isoformat(), declined=DECLINED)["applied"] == 1
@@ -805,7 +788,6 @@ def test_a_ticket_filed_while_the_report_was_reassigned_away_is_withdrawn(env, m
     from src.repositories import issue_triage_repo
 
     env["picks"].responder_id = "support"
-    env["flags"]["issue_withdraw"] = True
     sent = _wire(monkeypatch, {"withdraw": WITHDRAWN})
 
     def _reassign_away(report):
@@ -850,12 +832,6 @@ def test_a_declined_report_sent_back_to_support_is_linked_to_the_ticket_support_
     filed = list(env["filed"])
     comment = add_comment(env["client"], row["id"], env["analyst_token"], "still broken")
     triage = _staff_triage(env, row["id"])
-    assert (triage["relinks"], "support" in {r["id"] for r in triage["reassign_to"]}) == (False, False)
-    off = _reassign(env, row["id"], env["coordinator"], to="support", reason="ours", version=triage["version"])
-    assert off.json()["detail"]["error"] == "declined_by_support"
-
-    env["flags"]["issue_relink"] = True
-    triage = _staff_triage(env, row["id"])
     assert (triage["relinks"], "support" in {r["id"] for r in triage["reassign_to"]}) == (True, True)
     answers = {"rebind": sender.SendResult()}
     sent = _wire(monkeypatch, answers)
@@ -882,7 +858,6 @@ def test_a_declined_report_sent_back_to_support_is_linked_to_the_ticket_support_
     _assert_not_filed(row["id"], sent)
     assert _sync()["reports_sent"] == 0
     assert env["filed"] == filed
-    assert _get(env, f"/api/issues/{row['id']}", env["coordinator"]).status_code == 404
     away = _reassign(env, row["id"], env["admin_token"], to="data", reason="no", version=triage["version"])
     assert away.json()["detail"]["error"] == "relink_pending"
     done = env["client"].post(
@@ -918,7 +893,6 @@ def test_a_withdrawn_report_goes_back_to_support_on_a_follow_up_once_the_withdra
     import app.services.support_sender as sender
 
     row, answers, sent = _withdrawn(env, monkeypatch, sender.SendResult())
-    env["flags"]["issue_relink"] = True
     triage = _staff_triage(env, row["id"])
     assert "support" not in {r["id"] for r in triage["reassign_to"]}
     early = _reassign(env, row["id"], env["member"], to="support", reason="back", version=triage["version"])
@@ -952,7 +926,6 @@ def test_a_refused_relink_keeps_the_report_held_until_it_is_moved_again(env, mon
     import app.services.support_sender as sender
 
     row = _declined(env)
-    env["flags"]["issue_relink"] = True
     answers = {"rebind": sender.SendResult(permanent_error="400 invalid_payload from support intake")}
     sent = _wire(monkeypatch, answers)
     version = _version(env, row["id"], env["coordinator"])
@@ -992,7 +965,6 @@ def test_a_reply_support_refused_during_a_withdraw_goes_to_the_ticket_a_relink_b
     assert repo().get_comment(comment["id"])["external_error"] is None
     assert repo().list_pending_comments() == []
 
-    env["flags"]["issue_relink"] = True
     answers["rebind"] = {"ok": True, "issue_key": "SUP-2", "replayed": False}
     answers["comment"] = {"ok": True, "external_comment_id": "10001"}
     version = _version(env, row["id"], env["member"])
@@ -1212,13 +1184,6 @@ def test_a_duplicate_the_support_tracker_holds_is_withdrawn_and_only_the_withdra
     sent = _wire(monkeypatch, answers)
     version = _version(env, duplicate["id"], env["admin_token"])
     body = {"of": str(original["number"]), "reason": "same table", "version": version}
-    assert _staff_triage(env, duplicate["id"])["marks_duplicate"] is False
-    off = _mark(env, duplicate["id"], env["admin_token"], **body)
-    assert off.status_code == 409 and off.json()["detail"]["error"] == "withdraw_not_available"
-    assert repo().get(duplicate["id"])["status"] == "open" and repo().list_participants(original["id"]) == []
-    assert sent == []
-
-    env["flags"]["issue_withdraw"] = True
     answers["withdraw"] = sender.SendResult()
     answers["participant"] = {"ok": True, "outcome": "added", "external_participant_id": "acc-dup0"}
     marked = _mark(env, duplicate["id"], env["coordinator"], **body)
@@ -1250,7 +1215,7 @@ def test_a_duplicate_the_support_tracker_holds_is_withdrawn_and_only_the_withdra
 
 @pytest.mark.parametrize("decline_lands", ["before_the_mark", "after_the_mark"])
 def test_a_decline_crossing_a_duplicate_mark_ends_resolved_with_the_ticket_released(env, monkeypatch, decline_lands):
-    env["flags"].update(issue_participants=True, issue_duplicates=True, issue_withdraw=True)
+    env["flags"].update(issue_participants=True, issue_duplicates=True)
     original = _triaged(env)
     env["picks"].responder_id = "support"
     duplicate = _triaged(env)
@@ -1286,7 +1251,7 @@ def test_a_ticket_filed_while_the_report_was_marked_a_duplicate_is_withdrawn(env
     from src.issue_triage import default_responder, load_rubric
     from src.repositories import issue_triage_repo
 
-    env["flags"].update(issue_participants=True, issue_duplicates=True, issue_withdraw=True)
+    env["flags"].update(issue_participants=True, issue_duplicates=True)
     original = _triaged(env)
     env["picks"].responder_id = "support"
     sent = _wire(monkeypatch, {"withdraw": WITHDRAWN})
@@ -1300,7 +1265,6 @@ def test_a_ticket_filed_while_the_report_was_marked_a_duplicate_is_withdrawn(env
             resolved_by="coord@test.com",
             version=issue_triage_repo().get(report["id"])["version"],
             default_responder=default_responder(load_rubric()),
-            allow_withdraw=True,
         )
 
     env["during_filing"].append(_mark_meanwhile)

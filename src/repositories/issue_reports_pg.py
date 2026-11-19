@@ -850,7 +850,6 @@ class IssueReportsPgRepository:
         resolved_by: str,
         version: int,
         default_responder: Responder,
-        allow_withdraw: bool,
         cap: int = MAX_PARTICIPANTS,
     ) -> MarkedDuplicate:
         if issue_id == original_id:
@@ -907,7 +906,7 @@ class IssueReportsPgRepository:
             )
             withdraws = key is not None and not released
             on_tracker = current["responder_kind"] == "support_tracker"
-            if withdraws and not (allow_withdraw and on_tracker):
+            if withdraws and not on_tracker:
                 raise DuplicateRefused(REFUSED_WITHDRAW)
             end_hold(conn, issue_id, outcome=OUTCOME_STAFF, route=False)
             target = (
@@ -2635,7 +2634,6 @@ class IssueReportsPgRepository:
         size_bytes: int,
         stored_path: str,
         max_uploads: int,
-        replies_on_closed: bool = False,
     ) -> dict[str, Any] | None:
         """Record one uploaded file, or ``None`` when the comment is full.
 
@@ -2675,7 +2673,7 @@ class IssueReportsPgRepository:
             if report and not takes_replies(
                 closed=report["external_replies_closed"],
                 external_key=report["external_key"],
-                follow_up=replies_on_closed,
+                follow_up=True,
             ):
                 raise IssueRepliesClosed(issue_id)
             locked = conn.execute(

@@ -11992,7 +11992,7 @@ def register_foundation_tools(
         Moving a report the support tracker holds to a group or ``default``
         withdraws it: support's ticket is closed as withdrawn and nothing more
         is sent to it (``triage.withdraws`` says so before you move it).
-        ``409 withdraw_not_available``: withdraw is off on this instance.
+        ``409 withdraw_not_available``: the report is linked to a ticket but not with the support tracker.
         Moving a report support declined, or one withdrawn, to the support
         tracker sends it to support again (``triage.relinks`` says so before
         you move it, ``relinked_key`` names the released key): support reopens
@@ -12026,7 +12026,7 @@ def register_foundation_tools(
         original as participants, up to 20 (``left_out`` lists who did not, and why). A duplicate the support tracker
         holds is withdrawn from it (``withdrawn_key``). ``409 changed_meanwhile``: read it again and decide again.
         ``409 original_is_duplicate``: mark it a duplicate of that report's original instead.
-        ``409 withdraw_not_available``: the support tracker holds it and withdraw is off.
+        ``409 withdraw_not_available``: it is linked to a ticket but not with the support tracker.
         """
         async with _self_call_client() as c:
             r = await c.post(

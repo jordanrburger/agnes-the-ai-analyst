@@ -494,7 +494,6 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "memory_check_recovery": SweptFlag(("features", "memory_check_recovery"), inert_while_off=("corporate_memory_v2",)),
     "memory_check_backfill": SweptFlag(("features", "memory_check_backfill"), inert_while_off=("corporate_memory_v2",)),
-    "admin_queue_skips_linked_reports": SweptFlag(("features", "admin_queue_skips_linked_reports")),
     "keboola_precision_notice": SweptFlag(("features", "keboola_precision_notice")),
     "native_table_definition_push": SweptFlag(("features", "native_table_definition_push")),
     "agent_chat_setup": SweptFlag(("features", "agent_chat_setup")),
@@ -511,15 +510,11 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "semantic_drafter_access"),
         (StatusProbe("admin", "/api/admin/semantic-coverage/drafter-access", (404,), (200,)),),
     ),
-    "issue_reply_follow_up": SweptFlag(("features", "issue_reply_follow_up")),
-    "support_pull_inbound": SweptFlag(("features", "support_pull_inbound")),
     "issue_triage": SweptFlag(
         ("features", "issue_triage"),
         (StatusProbe("admin", "/api/admin/issue-triage/rubric", (404,), (200, 501)),),
     ),
     "issue_responders": SweptFlag(("features", "issue_responders"), inert_while_off=("issue_triage",)),
-    "issue_withdraw": SweptFlag(("features", "issue_withdraw"), inert_while_off=("issue_triage", "issue_responders")),
-    "issue_relink": SweptFlag(("features", "issue_relink"), inert_while_off=("issue_triage", "issue_responders")),
     "issue_participants": SweptFlag(("features", "issue_participants")),
     "issue_awaiting_reporter": SweptFlag(("features", "issue_awaiting_reporter")),
     "issue_responder_reply_items": SweptFlag(

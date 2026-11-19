@@ -52,7 +52,7 @@ from app.auth.dependencies import get_current_user
 from app.auth.super_admin import can_read_transcripts, holds_right
 from app.file_response import DisconnectAwareFileResponse
 from app.resource_types import ResourceType
-from app.services.admin_queue_notify import refreshes_admin_queue, request_linked_report_refresh
+from app.services.admin_queue_notify import refreshes_admin_queue, request_refresh
 from app.services.issue_file_links import (
     LINK_PATH_PREFIX,
     SCREENSHOT_LINK_PATH_PREFIX,
@@ -707,19 +707,13 @@ def _replies_closed() -> HTTPException:
     return _err(409, "replies_closed", _REPLIES_CLOSED_MESSAGE)
 
 
-def _follow_up_on() -> bool:
-    from app.services.support_sender import follow_up_on
-
-    return follow_up_on()
-
-
 def _replies_open(row: dict) -> bool:
     from src.repositories.issue_reports_pg import takes_replies
 
     return takes_replies(
         closed=bool(row.get("external_replies_closed")),
         external_key=row.get("external_key"),
-        follow_up=_follow_up_on(),
+        follow_up=True,
     )
 
 
@@ -738,7 +732,7 @@ def _add_comment(repo: Any, issue_id: str, **fields: Any) -> dict:
     try:
         return repo.add_comment(
             issue_id,
-            replies_on_closed=_follow_up_on(),
+            replies_on_closed=True,
             reopens_awaiting=awaiting_on(),
             thanks=not fields.get("attachments_expected") and is_thanks(fields["body"], thanks_phrases()),
             **fields,
@@ -753,7 +747,7 @@ def _create_upload(repo: Any, **fields: Any) -> dict | None:
     from src.repositories.issue_reports_pg import IssueMarkedDuplicate, IssueRepliesClosed
 
     try:
-        return repo.create_upload(replies_on_closed=_follow_up_on(), **fields)
+        return repo.create_upload(**fields)
     except IssueRepliesClosed as closed:
         (upload_dir(fields["issue_id"]) / fields["upload_id"]).unlink(missing_ok=True)
         if isinstance(closed, IssueMarkedDuplicate):
@@ -1762,7 +1756,7 @@ async def post_comment_upload(
     uploads onto the comment it has just been handed a 201 for — and the
     answer is 404 rather than 403, like every other ownership refusal here.
 
-    ``409 replies_closed`` once the support tracker has closed the report,
+    ``409 replies_closed`` when the support tracker closed replies without naming a ticket,
     the same refusal ``add_comment`` gives.
     """
     # **The free guards first, before a single database round trip.** The
@@ -2656,8 +2650,8 @@ async def add_comment(
     report, ``admin`` for an admin or a responder of the report, ``participant`` for someone who takes part
     in it. All three reach the support tracker; ``support`` is written only by the inbound push.
 
-    ``409 replies_closed`` once the support tracker has closed the report:
-    neither the reporter nor an admin can reply on it any more.
+    ``409 replies_closed`` when the support tracker closed replies without naming a ticket.
+    A reply on a closed ticket is stored and moves the report to a follow-up ticket.
     """
     row = _owned_or_admin(repo, issue_id, user)
     # **The text may be empty when files are announced.** A reply that is only
@@ -3014,14 +3008,6 @@ async def mark_assigned_awaiting_reporter(
 
 
 _TRACKER_REFUSALS: dict[str, str] = {
-    REFUSED_DECLINED: (
-        "Support declined #{n}, so it is not sent to them again. Sending it back needs a relink, which this instance "
-        "cannot do yet."
-    ),
-    REFUSED_WITHDRAWN: (
-        "#{n} was withdrawn from support, so it is not sent to them again. Sending it back needs a relink, which this "
-        "instance cannot do yet."
-    ),
     REFUSED_RESTRICTED: "#{n} was filed from a page that needs a right, so it does not leave this instance.",
     REFUSED_TRACKER_UNAVAILABLE: (
         "This instance does not send #{n} to the support tracker: the tracker is not configured, or the report "
@@ -3039,13 +3025,13 @@ _REASSIGN_REFUSALS: dict[str, tuple[str, str | None]] = {
     REFUSED_SAME: ("#{n} is already with that responder.", None),
     REFUSED_WITHDRAW: (
         (
-            "#{n} is linked to a support tracker ticket, so moving it elsewhere is a withdraw, which this instance "
-            "cannot send yet."
+            "#{n} is linked to a support tracker ticket but is not with the support tracker, so it cannot be "
+            "withdrawn from here."
         ),
         "Ask support to decline it on the ticket: a declined report comes back to the coordinators.",
     ),
-    REFUSED_WITHDRAWN: (_TRACKER_REFUSALS[REFUSED_WITHDRAWN], None),
-    REFUSED_DECLINED: (_TRACKER_REFUSALS[REFUSED_DECLINED], None),
+    REFUSED_WITHDRAWN: ("#{n} was withdrawn from support but is still with the support tracker.", None),
+    REFUSED_DECLINED: ("Support declined #{n} but it is still with the support tracker.", None),
     REFUSED_WITHDRAW_PENDING: (_TRACKER_REFUSALS[REFUSED_WITHDRAW_PENDING], None),
     REFUSED_RELINK_PENDING: (
         "#{n} is being sent to support again. Reassign it once support has answered.",
@@ -3069,9 +3055,9 @@ async def reassign_issue(
     once cannot both win. Moving it to the support tracker sends it there through the usual send path. Moving a report
     the support tracker holds on a ticket to a group or the coordinators withdraws it: the ticket's key is released
     here at once (nothing more is sent to it or taken from it), the tracker is told to close the ticket as withdrawn,
-    and the report's link is cleared when it answers. With withdraw off, such a move answers
-    `409 withdraw_not_available`. Moving a report support declined, or one withdrawn here, to the support tracker
-    is a relink when relink is on: the key's release is lifted at once, the tracker is asked to take the report
+    and the report's link is cleared when it answers. A report linked to a ticket that is not with the support
+    tracker answers `409 withdraw_not_available`. Moving a report support declined, or one withdrawn here, to the
+    support tracker is a relink: the key's release is lifted at once, the tracker is asked to take the report
     again (it reopens its ticket or opens a follow-up), and the report is linked to the key it answers;
     `relinked_key` names the released key. A withdraw still unanswered refuses it with `409 withdraw_pending`, and
     a report being sent to support again cannot move until the tracker answers (`409 relink_pending`). Other
@@ -3079,8 +3065,8 @@ async def reassign_issue(
     `409 restricted_report` (a report this instance withholds from outside services cannot go to the support
     tracker), `409 tracker_unavailable` (no tracker configured, or a report filed before the cutover),
     `409 declined_by_support` (support declined it) and `409 withdrawn_from_support` (it was withdrawn from support),
-    both with relink off, `409 responder_cannot_see` (a report filed from a page that needs a right, moved to a team
-    where nobody holds it),
+    both when the report is still with the support tracker, `409 responder_cannot_see` (a report filed from a page
+    that needs a right, moved to a team where nobody holds it),
     `409 not_triaged`, `409 report_resolved`, `409 same_responder`. Needs responder queues on (`404 not_found`).
     """
     from src.issue_triage import ReassignRefused
@@ -3111,8 +3097,6 @@ async def reassign_issue(
             f"#{row['number']} was filed from a page that needs a right, and nobody in {target.name} holds it.",
             hint="Leave it with the coordinators, or grant the right to someone in that team first.",
         )
-    from src.issue_triage import relink_on, withdraw_on
-
     try:
         moved = await run_in_threadpool(
             lambda: issue_triage_repo().reassign(
@@ -3121,8 +3105,6 @@ async def reassign_issue(
                 reason=reason,
                 actor_id=user["id"],
                 version=body.version,
-                allow_withdraw=withdraw_on(),
-                allow_relink=relink_on(),
             )
         )
     except ReassignRefused as refused:
@@ -3190,10 +3172,10 @@ _DUPLICATE_REFUSALS: dict[str, tuple[str, str | None]] = {
     ),
     REFUSED_WITHDRAW: (
         (
-            "#{n} is with the support tracker on a ticket, so marking it a duplicate withdraws it there, which "
-            "cannot be done for this report here."
+            "#{n} is linked to a support tracker ticket but is not with the support tracker, so it cannot be "
+            "withdrawn from here."
         ),
-        "Ask support to close the ticket. Withdrawing needs issue withdraw on and the report with the support tracker.",
+        "Ask support to close the ticket. Withdrawing needs the report with the support tracker.",
     ),
     REFUSED_RELINK_PENDING: (_REASSIGN_REFUSALS[REFUSED_RELINK_PENDING][0], None),
     REFUSED_CHANGED: _REASSIGN_REFUSALS[REFUSED_CHANGED],
@@ -3224,9 +3206,9 @@ async def mark_duplicate(
     responders and admins can), `404 issue_not_found` (either report), `409 same_report`,
     `409 original_is_duplicate` (mark it a duplicate of that report's original instead), `409 has_duplicates` (other
     reports are tracked in it: mark the original a duplicate of it instead), `409 original_resolved`,
-    `409 withdraw_not_available` (the support tracker holds it on a ticket and withdraw is off, or the report is not
-    with the support tracker), `409 relink_pending`, `409 not_triaged`, `409 report_resolved`. Needs responder queues, participants and
-    duplicates on (`404 not_found`).
+    `409 withdraw_not_available` (it is linked to a ticket but not with the support tracker), `409 relink_pending`,
+    `409 not_triaged`, `409 report_resolved`. Needs responder queues, participants and duplicates on
+    (`404 not_found`).
     """
     from src.issue_duplicates import DuplicateRefused, duplicates_on
 
@@ -3247,7 +3229,7 @@ async def mark_duplicate(
     rubric = active_rubric()
     if rubric is None:
         raise _queues_off()
-    from src.issue_triage import default_responder, withdraw_on
+    from src.issue_triage import default_responder
 
     try:
         marked = await run_in_threadpool(
@@ -3259,7 +3241,6 @@ async def mark_duplicate(
                 resolved_by=user.get("email") or user["id"],
                 version=body.version,
                 default_responder=default_responder(rubric),
-                allow_withdraw=withdraw_on(),
             )
         )
     except DuplicateRefused as refused:
@@ -3391,5 +3372,5 @@ async def unlink_external(
         resource=row["id"],
         params={"external_key": done["cleared_external_key"], "reason": reason},
     )
-    await run_in_threadpool(request_linked_report_refresh)
+    await run_in_threadpool(request_refresh)
     return done
