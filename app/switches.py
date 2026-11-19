@@ -303,7 +303,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="connect_page",
         purpose="rollout",
-        issue=1,
+        issue=7851,
         introduced="2026-11-18",
         config_keys=("features", "connect_page"),
         env_var="",
