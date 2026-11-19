@@ -1,12 +1,13 @@
 import type { ToolPart } from './model'
 import { plainToolName, stepLabels } from './stepLabels'
 import type { JsonValue } from '../../api/chatFrames'
-import { resultView, type ResultRow } from './toolText'
+import { resultView, unwrapped, type ResultRow } from './toolText'
 
 export interface AnswerTable {
   key: string
   columns: readonly string[]
   rows: readonly ResultRow[]
+  truncated: boolean
 }
 
 const LOOKUP_TOOLS: ReadonlySet<string> = new Set(['query', 'artifact_query', 'crm_query'])
@@ -18,6 +19,22 @@ export const isDataLookup = (part: ToolPart) => {
   if (LOOKUP_TOOLS.has(bare)) return true
   const command = typeof part.args.command === 'string' ? part.args.command : ''
   return bare === 'Bash' && LOOKUP_COMMAND.test(command)
+}
+
+const SCHEMA_COLUMNS =
+  /^(column_name|data_type|column_type|is_nullable|ordinal_position|table_schema)$/i
+
+const schemaShaped = (columns: readonly string[]) =>
+  columns.filter((column) => SCHEMA_COLUMNS.test(column)).length >= 2
+
+const wasTruncated = (result: ToolPart['result']) => {
+  const value = result === undefined ? undefined : unwrapped(result)
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value) &&
+    (value as Record<string, JsonValue>).truncated === true
+  )
 }
 
 export const isSingleValue = (table: AnswerTable) =>
@@ -33,7 +50,13 @@ export const answerTableOf = (part: ToolPart): AnswerTable | null => {
   if (part.state !== 'output-available' || !isDataLookup(part)) return null
   const view = resultView(part.result)
   if (view.kind !== 'table' || view.rows.length === 0) return null
-  return { key: part.tool_use_id, columns: view.columns, rows: view.rows }
+  if (schemaShaped(view.columns)) return null
+  return {
+    key: part.tool_use_id,
+    columns: view.columns,
+    rows: view.rows,
+    truncated: wasTruncated(part.result),
+  }
 }
 
 const words = (text: string) =>
@@ -44,11 +67,25 @@ const words = (text: string) =>
 
 const TABLE_ROW = /^\s*\|(.+)\|\s*$/gm
 
+const firstValues = (table: AnswerTable) => {
+  const row = table.rows[0]
+  return row
+    ? table.columns
+        .map((column) => row[column])
+        .filter((value) => value !== null && value !== undefined && value !== '')
+        .map((value) => words(String(value)))
+        .filter((value) => value.length >= 2)
+    : []
+}
+
 export const writtenOut = (table: AnswerTable, answer: string) => {
   const heads = table.columns.slice(0, 3).map(words)
+  const values = firstValues(table)
   for (const match of answer.matchAll(TABLE_ROW)) {
     const cells = (match[1] ?? '').split('|').map(words)
     if (heads.every((head) => cells.includes(head))) return true
+    const hits = values.filter((value) => cells.some((cell) => cell.includes(value))).length
+    if (values.length >= 2 && hits >= Math.min(2, values.length)) return true
   }
   return false
 }
@@ -82,3 +119,48 @@ export const tableFileName = (part: ToolPart) =>
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '') || 'agnes-table'
+
+const UNFORMATTED = /(^|_)(id|year|code|zip|postal|phone)$/i
+
+export type AnswerExtra =
+  | { kind: 'table'; key: string; table: AnswerTable; name: string }
+  | { kind: 'number'; key: string; value: number; part: ToolPart; column: string; source: string }
+
+const sourceOf = (part: ToolPart) => {
+  const past = stepLabels(part.tool, part.args).past
+  if (past === 'Looked up data') return 'From your data'
+  return past.replace(/^Looked up /, 'From ')
+}
+
+export const answerExtras = (
+  segments: readonly { key: string; parts: readonly ToolPart[] }[],
+  answer: string,
+): Map<string, AnswerExtra[]> => {
+  const extras = new Map<string, AnswerExtra[]>()
+  for (const segment of segments) {
+    const found = segment.parts.flatMap((part) => {
+      const table = answerTableOf(part)
+      return table ? [{ part, table }] : []
+    })
+    const shown: AnswerExtra[] = []
+    for (const { part, table } of found) {
+      const column = table.columns[0] ?? ''
+      const value = isSingleValue(table) ? singleValueOf(table) : null
+      if (value !== null) {
+        if (found.length === 1 && !UNFORMATTED.test(column))
+          shown.push({
+            kind: 'number',
+            key: part.tool_use_id,
+            value,
+            part,
+            column,
+            source: sourceOf(part),
+          })
+      } else if (!isSingleValue(table) && !writtenOut(table, answer)) {
+        shown.push({ kind: 'table', key: part.tool_use_id, table, name: tableFileName(part) })
+      }
+    }
+    if (shown.length > 0) extras.set(segment.key, shown)
+  }
+  return extras
+}

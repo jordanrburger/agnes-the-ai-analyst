@@ -87,7 +87,7 @@ export const artifactName = (claim: SourceClaim): string =>
 
 const recordName = (claim: SourceClaim): string => claim.title?.trim() || claim.ref
 
-const readableRef = (ref: string): string =>
+export const readableRef = (ref: string): string =>
   readableName(ref.split(/[/.]/).filter(Boolean).at(-1) ?? ref)
 
 export const claimName = (claim: SourceClaim): string =>

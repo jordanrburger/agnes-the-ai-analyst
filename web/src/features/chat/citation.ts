@@ -40,6 +40,9 @@ export const withReturn = (href: string | null | undefined, chatId: string | nul
   return `${safe}${safe.includes('?') ? '&' : '?'}from_chat=${encodeURIComponent(chatId)}`
 }
 
+export const USED_BUT_UNLISTED =
+  "Agnes read this, but it isn't in your catalog, so there's no description to show."
+
 export const missingTitle = (kind: string): string => {
   if (kind === 'metric') return "This metric isn't defined here"
   if (kind === 'glossary') return 'Not in the glossary'

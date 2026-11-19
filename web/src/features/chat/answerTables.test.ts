@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  answerExtras,
   answerTableOf,
   isSingleValue,
   singleValueOf,
@@ -60,5 +61,35 @@ describe('answer tables', () => {
     expect(table && tableTsv(table)).toBe('country\tsessions\nCZ\t1204\nDE, AT\t998')
     expect(table && tableCsv(table)).toBe('country,sessions\nCZ,1204\n"DE, AT",998')
     expect(tableFileName(lookup(rows))).toBe('web-sessions')
+  })
+  it('shows every lookup in a step group and a key number only when it stands alone', () => {
+    const count = lookup({ columns: ['n'], rows: [[1204]] }, { tool_use_id: 'c' })
+    const breakdown = lookup(rows, { tool_use_id: 'b' })
+    const both = answerExtras([{ key: 's1', parts: [count, breakdown] }], 'Here it is.')
+    expect(both.get('s1')?.map((extra) => extra.kind)).toEqual(['table'])
+    const alone = answerExtras([{ key: 's1', parts: [count] }], 'There are 1,204.')
+    expect(alone.get('s1')?.[0]).toMatchObject({ kind: 'number', value: 1204 })
+  })
+
+  it('says when the lookup returned only its first rows', () => {
+    expect(answerTableOf(lookup({ ...rows, truncated: true }))?.truncated).toBe(true)
+    expect(answerTableOf(lookup(rows))?.truncated).toBe(false)
+  })
+
+  it('skips schema checks and tables the answer rewrote with its own headers', () => {
+    expect(
+      answerTableOf(
+        lookup({
+          columns: ['column_name', 'data_type'],
+          rows: [
+            ['id', 'int'],
+            ['name', 'text'],
+          ],
+        }),
+      ),
+    ).toBeNull()
+    const table = answerTableOf(lookup(rows))
+    expect(table && writtenOut(table, '| Market | Visits |\n|---|---|\n| CZ | 1,204 |')).toBe(false)
+    expect(table && writtenOut(table, '| Market | Visits |\n|---|---|\n| CZ | 1204 |')).toBe(true)
   })
 })

@@ -1,3 +1,5 @@
+import { Fragment, useMemo } from 'react'
+import { formatNumber } from '../../patterns/numberFormat'
 import { MessageBubble } from '@keboola/design'
 import { ChatAnswerFrame, ChatProcess, ChatSuggestions, useLookNext } from '../../patterns'
 import { HandoffChainLine } from '../agent-handoffs/HandoffChainLine'
@@ -42,17 +44,11 @@ import type { ArtifactsApi } from './artifactsApi'
 import { DecisionView, type DecisionHandlers } from './DecisionView'
 import type { ChatMessage, DecisionCard } from './model'
 import { AnswerDataTable } from './AnswerDataTable'
+import { tableMarkdown } from './toolText'
 import { ANSWER_COMPONENTS } from './AnswerLink'
-import {
-  answerTableOf,
-  isSingleValue,
-  singleValueOf,
-  tableFileName,
-  writtenOut,
-} from './answerTables'
+import { answerExtras, type AnswerExtra } from './answerTables'
 import { KeyNumberCard } from './KeyNumberCard'
-import { tileTitle } from './pinHome'
-import { stepLabels } from './stepLabels'
+import { pinCandidates, tileTitle } from './pinHome'
 import { nextActionsOf } from './nextActions'
 import { resolveBlanks } from './placeholders'
 import { messageText, segmentsOf } from './segments'
@@ -133,6 +129,18 @@ export const AssistantMessage = ({
   const live = message.streaming === true
   const provenance = live ? null : <AnswerProvenance message={message} citations={citations} />
   const segments = segmentsOf(message.parts)
+  const extras = useMemo(
+    () =>
+      live || message.id.startsWith('local-')
+        ? new Map<string, AnswerExtra[]>()
+        : answerExtras(
+            segmentsOf(message.parts).flatMap((segment) =>
+              segment.kind === 'steps' ? [segment] : [],
+            ),
+            messageText(message.parts),
+          ),
+    [live, message.id, message.parts],
+  )
   const steps = segments.flatMap((segment) => (segment.kind === 'steps' ? segment.parts : []))
   const recovered = segments.every(
     (segment, index) =>
@@ -159,12 +167,25 @@ export const AssistantMessage = ({
           question,
         )
       : null
-  const answerText = messageText(message.parts)
-  const keyNumberShown = steps.some((part) => {
-    const found = answerTableOf(part)
-    return found !== null && isSingleValue(found) && singleValueOf(found) !== null
-  })
-  const copyText = live ? '' : stripTrailerFences(answerText).trim()
+  const keyNumberSql = [...extras.values()]
+    .flat()
+    .flatMap((extra) =>
+      extra.kind === 'number' ? pinCandidates([extra.part], question).map((c) => c.sql) : [],
+    )
+  const copyText = live
+    ? ''
+    : segments
+        .flatMap((segment) => {
+          if (segment.kind === 'text') return [stripTrailerFences(segment.text).trim()]
+          if (segment.kind !== 'steps') return []
+          return (extras.get(segment.key) ?? []).map((extra) =>
+            extra.kind === 'table'
+              ? tableMarkdown(extra.table.columns, extra.table.rows)
+              : `${formatNumber(extra.value)} ${tileTitle(extra.column, question).toLowerCase()} (${extra.source.toLowerCase()})`,
+          )
+        })
+        .filter(Boolean)
+        .join('\n\n')
   const setup = suggest && latest && !live ? setupChoicesOf(messageText(message.parts)) : []
   const cantHelp = decisionHandlers.quickChoices && !live ? message.sources?.cant_help : undefined
   const suggestions =
@@ -221,7 +242,7 @@ export const AssistantMessage = ({
               onFeedback={onFeedback}
               onAskAgain={onAskAgain}
               pinToHome={
-                pinToHome && pinCandidate && !keyNumberShown
+                pinToHome && pinCandidate && !keyNumberSql.includes(pinCandidate.sql)
                   ? { candidate: pinCandidate, pin: pinToHome }
                   : undefined
               }
@@ -256,43 +277,30 @@ export const AssistantMessage = ({
               ) : null
             }
             if (segment.kind === 'steps') {
-              const table = segment.parts
-                .flatMap((part) => {
-                  const found = answerTableOf(part)
-                  return found && !isSingleValue(found) && !writtenOut(found, answerText)
-                    ? [{ found, part }]
-                    : []
-                })
-                .at(-1)
-              const single = segment.parts
-                .map((part) => ({ part, found: answerTableOf(part) }))
-                .filter(({ found }) => found !== null && isSingleValue(found))
-                .at(-1)
-              const value = single?.found ? singleValueOf(single.found) : null
-              if (single && value !== null)
-                return (
-                  <KeyNumberCard
-                    key={segment.key}
-                    value={value}
-                    title={tileTitle(single.found?.columns[0], question)}
-                    source={stepLabels(single.part.tool, single.part.args).past.replace(
-                      /^Looked up /,
-                      'From ',
-                    )}
-                    pin={
-                      pinToHome && pinCandidate
-                        ? { candidate: pinCandidate, pin: pinToHome }
-                        : undefined
-                    }
-                  />
-                )
-              return table ? (
-                <AnswerDataTable
-                  key={segment.key}
-                  table={table.found}
-                  name={tableFileName(table.part)}
-                />
-              ) : null
+              const shown = extras.get(segment.key)
+              if (!shown) return null
+              return (
+                <Fragment key={segment.key}>
+                  {shown.map((extra) => {
+                    if (extra.kind === 'table')
+                      return (
+                        <AnswerDataTable key={extra.key} table={extra.table} name={extra.name} />
+                      )
+                    const candidate = pinToHome
+                      ? pinCandidates([extra.part], question)[0]
+                      : undefined
+                    return (
+                      <KeyNumberCard
+                        key={extra.key}
+                        value={extra.value}
+                        title={tileTitle(extra.column, question)}
+                        source={extra.source}
+                        pin={pinToHome && candidate ? { candidate, pin: pinToHome } : undefined}
+                      />
+                    )
+                  })}
+                </Fragment>
+              )
             }
             if (card && index === cardSegment) {
               return (

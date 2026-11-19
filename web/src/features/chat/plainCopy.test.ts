@@ -15,4 +15,11 @@ describe('plain answer text', () => {
   it('keeps list bullets and plain asterisks that are not emphasis', () => {
     expect(plainAnswerText('* first\n* second\n2 * 3 = 6')).toBe('* first\n* second\n2 * 3 = 6')
   })
+  it('keeps code exactly as written', () => {
+    expect(
+      plainAnswerText(
+        'Use `__init__` and `SELECT COUNT(*) FROM a`.\n\n```python\n# set up\nx = a * b * c\n```',
+      ),
+    ).toBe('Use __init__ and SELECT COUNT(*) FROM a.\n\n# set up\nx = a * b * c')
+  })
 })
