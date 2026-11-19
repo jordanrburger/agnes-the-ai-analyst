@@ -67,7 +67,6 @@ EXCLUDED_FROM_SWEEP = {
     "sso_group_sync": "an auth surface, not toggled on a shared instance",
     "google_group_source": "an auth surface, not toggled on a shared instance",
     "okta_groups_upfront": "needs a live Okta tenant; covered by the Okta group source tests",
-    "data_sync_cancel": "turning it on lets the sweep's admin persona stop a data sync running on the shared instance",
     "sharepoint_scope_load": "its surfaces act on a SharePoint connection, and the shared instance has none",
     "sharepoint_site_registration": "its surfaces act on a SharePoint connection, and the shared instance has none",
     "session_analysis": "turning it on starts a paid LLM backfill over all conversation history",
@@ -582,6 +581,9 @@ SWEEP: dict[str, SweptFlag] = {
     "memory_use_report": SweptFlag(("corporate_memory_v2", "use_report"), inert_while_off=("corporate_memory_v2",)),
     "memory_question_routing": SweptFlag(
         ("corporate_memory_v2", "question_routing"), inert_while_off=("corporate_memory_v2",)
+    ),
+    "memory_business_owner_routing": SweptFlag(
+        ("corporate_memory_v2", "business_owner_routing"), inert_while_off=("corporate_memory_v2",)
     ),
     "memory_curator_routing": SweptFlag(
         ("corporate_memory_v2", "curator_routing"), inert_while_off=("corporate_memory_v2",)

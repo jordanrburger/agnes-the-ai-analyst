@@ -1,7 +1,7 @@
 """artifact HTML working copies: a private, revisioned copy of an HTML artifact only its editor sees
 
-Revision ID: 0600_artifact_html_wcopies
-Revises: 0599_oauth_refresh_rotated_at
+Revision ID: 0601_artifact_html_wcopies
+Revises: 0600_business_owner_routing
 Create Date: 2026-11-19
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0600_artifact_html_wcopies"
-down_revision: str | Sequence[str] | None = "0599_oauth_refresh_rotated_at"
+revision: str = "0601_artifact_html_wcopies"
+down_revision: str | Sequence[str] | None = "0600_business_owner_routing"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

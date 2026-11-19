@@ -66,7 +66,9 @@ class AccessTokenRepository:
         columns = [desc[0] for desc in self.conn.description]
         return [dict(zip(columns, r)) for r in rows]
 
-    def list_all_with_user(self, limit: int = 1000, offset: int = 0) -> list[dict[str, Any]]:
+    def list_all_with_user(
+        self, limit: int = 1000, offset: int = 0, user_id: str | None = None
+    ) -> list[dict[str, Any]]:
         """Admin view: all tokens joined with the owning user's email.
 
         Returns dict rows including every column of `personal_access_tokens`
@@ -78,10 +80,11 @@ class AccessTokenRepository:
             SELECT t.*, u.email AS user_email
             FROM personal_access_tokens t
             LEFT JOIN users u ON u.id = t.user_id
-            ORDER BY t.created_at DESC
+            WHERE ? IS NULL OR t.user_id = ?
+            ORDER BY t.created_at DESC, t.id DESC
             LIMIT ? OFFSET ?
             """,
-            [limit, offset],
+            [user_id, user_id, limit, offset],
         ).fetchall()
         if not rows:
             return []

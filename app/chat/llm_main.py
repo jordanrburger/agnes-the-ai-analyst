@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import dataclasses
 import logging
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
+from types import SimpleNamespace
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -77,6 +79,28 @@ def chat_llm_route(llm: Mapping[str, Any] | None, ai: Mapping[str, Any] | None) 
     return ChatLlmRoute("anthropic" if kind == "anthropic" else PROVIDER, True, kind, "", "")
 
 
+def live_config(chat_config: Any) -> Any:
+    if chat_config is None:
+        return None
+    from app.instance_config import get_value
+
+    llm = _mapping(get_value("chat", "llm", default={}))
+    route = chat_llm_route(llm, _mapping(get_value("ai", default={})))
+    fields = {
+        "llm_provider": route.provider,
+        "llm_auth": _text(llm.get("auth")).lower() or "api_key",
+        "follows_main": route.follows_main,
+        "main_kind": route.main_kind,
+        "vertex_project_id": route.vertex_project_id,
+        "vertex_region": route.vertex_region,
+    }
+    if all(getattr(chat_config, name, None) == value for name, value in fields.items()):
+        return chat_config
+    if dataclasses.is_dataclass(chat_config) and not isinstance(chat_config, type):
+        return dataclasses.replace(chat_config, **fields)
+    return SimpleNamespace(**{**vars(chat_config), **fields})
+
+
 def dispatcher_set() -> bool:
     return bool(os.environ.get("LLM_DISPATCHER_URL", "").strip())
 
@@ -85,22 +109,6 @@ def switch_on() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value(SWITCH))
-
-
-def running_route() -> ChatLlmRoute | None:
-    from app.chat.manager import get_current_chat_manager
-
-    manager = get_current_chat_manager()
-    config = getattr(manager, "config", None) if manager is not None else None
-    if config is None:
-        return None
-    return ChatLlmRoute(
-        provider=str(getattr(config, "llm_provider", "") or "anthropic"),
-        follows_main=bool(getattr(config, "follows_main", False)),
-        main_kind=str(getattr(config, "main_kind", "") or ""),
-        vertex_project_id=str(getattr(config, "vertex_project_id", "") or ""),
-        vertex_region=str(getattr(config, "vertex_region", "") or ""),
-    )
 
 
 def refusal(kind: str, *, llm_auth: str, dispatcher: bool, switch: bool = True) -> str | None:
@@ -153,15 +161,32 @@ def refusal_message(code: str, kind: str) -> str:
     return code
 
 
-_START = {"refused_without_claude": False}
+START_REFUSED = "chat.start.refused"
+START_ALLOWED = "chat.start.allowed"
 
 
-def record_start_refused_without_claude() -> None:
-    _START["refused_without_claude"] = True
+def record_claude_gate(*, refused: bool) -> None:
+    if not switch_on():
+        return
+    from src.audit_helpers import log_safe
+
+    log_safe(
+        action=START_REFUSED if refused else START_ALLOWED,
+        resource="chat",
+        params={"reason": NO_CLAUDE} if refused else None,
+        result="denied" if refused else "success",
+    )
 
 
 def start_refused_without_claude() -> bool:
-    return _START["refused_without_claude"]
+    from src.repositories import audit_repo
+
+    try:
+        rows = audit_repo().query_actions([START_REFUSED, START_ALLOWED], limit=1)
+    except Exception:
+        logger.exception("reading chat's last start decision failed")
+        return False
+    return bool(rows) and rows[0].get("action") == START_REFUSED
 
 
 FEDERATION_ENV = ("ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_ORGANIZATION_ID", "ANTHROPIC_SERVICE_ACCOUNT_ID")

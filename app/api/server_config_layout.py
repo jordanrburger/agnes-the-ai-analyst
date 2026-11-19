@@ -375,7 +375,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "The AI platform chat sends its model calls to. A gateway is one your organization runs, such as a "
         "LiteLLM proxy; nothing then goes to the AI company directly. Choosing a gateway your instance does not use "
-        "yet asks you to confirm it as a new subprocessor. Applies after a restart.",
+        "yet asks you to confirm it as a new subprocessor. Applies from the next message.",
         "control": "radio",
         "option_labels": {
             "anthropic": ["Anthropic", "The Anthropic API, with the chat key"],
@@ -392,6 +392,16 @@ FIELDS: dict[str, _Field] = {
         "help": "The address chat sends its model calls to when they go to your LLM gateway, the part before "
         "/v1/messages, for example https://llm-gateway.example.com. Whoever runs the server must allow its host. "
         "Add the gateway's key on the Chat key card.",
+        "control": "text",
+    },
+    "chat.llm.gateway.provider": {
+        "label": "LLM gateway provider",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "The name of an AI provider that also speaks the Anthropic format, from the AI providers list. When "
+        "set, chat sends its Claude calls to that provider's Anthropic address with its key, and the gateway address "
+        "above and the chat gateway key are not used.",
         "control": "text",
     },
     "features.chat_llm_gateway_enabled": {
@@ -5227,15 +5237,6 @@ FIELDS: dict[str, _Field] = {
         "unit": "requests",
         "help": "How many decision requests one person, or their agents, may file a minute. Between 1 and 120.",
     },
-    "features.data_sync_cancel": {
-        "label": "Cancel a running data sync",
-        "area": "server",
-        "group": "Data sources",
-        "tier": "advanced",
-        "help": "Lets admins stop a queued or running data sync from the Sync page or with the CLI. "
-        "The next scheduled sync starts as usual; the Admin guide says what data a cancelled run keeps.",
-        "control": "toggle",
-    },
     "features.sharepoint_scope_load": {
         "label": "Load one SharePoint scope",
         "area": "server",
@@ -8441,6 +8442,23 @@ FIELDS: dict[str, _Field] = {
         "help": "Ask each open question's metric owner, a person who taught on its topic, its domain's curators or an "
         "admin, in their inbox, with Answer, Not me and Dismiss. Three asks a week at most per person.",
         "control": "toggle",
+    },
+    "corporate_memory_v2.business_owner_routing": {
+        "label": "Route to business owners",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Ask each domain's curators, then its Decision Owners, about open questions; let curators ask the "
+        "Decision Owners to decide a question or proposal; send each owner a digest of what waits on them.",
+        "control": "toggle",
+    },
+    "corporate_memory_v2.owner_digest_days": {
+        "label": "Owner digest every (days)",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "How often each owner gets the digest of what waits on them. Between 1 and 30 days.",
+        "control": "number",
     },
     "corporate_memory_v2.curator_routing": {
         "label": "Route open questions and source gaps to curators",

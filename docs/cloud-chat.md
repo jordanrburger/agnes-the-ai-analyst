@@ -2916,6 +2916,16 @@ chat:
 - **Also through the gateway:** auto-titles, **Test chat** on
   `/admin/server-config`, agent runs on the tools runtime, and the other
   server calls that use the chat credentials.
+- **One gateway, both formats:** a gateway that takes OpenAI-format and
+  Anthropic-format calls is one named provider. Declare it as an
+  `openai_compat` entry in `ai.providers` with `anthropic_base_url` (the
+  address before `/v1/messages`), then set `chat.llm.gateway.provider` to its
+  name next to `chat.llm.provider: gateway`. Chat's Claude calls go to that
+  address with the provider's key (`ai/providers/<name>/api_key`);
+  `chat.llm.gateway.base_url` and the chat gateway key are not used. The
+  provider list shows one row for it, used by "Chat's Claude calls", and no
+  separate chat row. Without `chat.llm.gateway.provider` the gateway works as
+  before.
 
 Setup, the save-time refusals and moving off `LLM_DISPATCHER_URL`:
 [`llm-routing.md`](llm-routing.md#chat-through-an-llm-gateway).
@@ -2960,23 +2970,19 @@ chat:
   `agnes admin config apply` needs the `ai_settings_redesign` switch on
   (`422 chat_main_provider_switch_off`). With the switch off chat does not
   start on `main`: turning the switch off while `chat.llm.provider` is `main`
-  is refused with the same code (give chat its own provider first), and so is
-  turning it off while a saved change of `chat.llm.provider` still waits for a
-  restart, because chat may still be running on `main` until then. An instance
-  file that has `main` with the switch off does not start chat. The switch is
-  read when chat starts and at these saves, not on each call: where a restart
-  happened outside Agnes's own restart tracking, a chat that is already running
-  keeps the route it started with until its next restart. Unset still means
-  `anthropic` with the chat key; no default changed.
-- **Restart:** like every `chat.llm` change, choosing or leaving `main` applies
-  after Agnes restarts. While chat follows the main provider, a change of
-  `ai.provider` or `ai.vertex.*` reaches Agnes's own AI calls at once and chat
-  after the next restart; the main key itself is read per call. The server
-  calls that share chat's credential outside the broker (agent avatars, the
-  artifacts code review) use the route chat started with, so they change at
-  that restart too. Until that
-  restart the settings overview lists it under what needs attention
-  (`chat_main_restart`), and the save's confirmation says so.
+  is refused with the same code (give chat its own provider first). An
+  instance file that has `main` with the switch off does not start chat.
+  Unset still means `anthropic` with the chat key; no default changed.
+- **No restart:** `chat.llm` is read on every call, in every process, so
+  choosing or leaving `main`, and a change of `ai.provider` or `ai.vertex.*`
+  while chat follows the main provider, apply from chat's next call: the
+  broker, the sandbox started next, auto-titles, **Test chat**, the readiness
+  card and the server calls that share chat's credential all read it then. A
+  save that would leave chat unable to call its provider is refused (see
+  *A change of chat's provider* below). On the Claude Code engine a
+  conversation whose sandbox started in Vertex mode keeps sending Vertex-shaped
+  calls; after chat leaves Vertex they answer `409 chat_provider_changed` and
+  the person starts a new conversation.
 - **Everything that uses chat's credential follows it:** auto-titles, **Test
   chat**, the readiness card (`follows_main: true`, a `main_ai_key` entry
   instead of `anthropic_api_key`), and the server calls that use the chat
@@ -2990,6 +2996,29 @@ In the AI area of `/admin/server-config` (with `ai_settings_redesign` on),
 and **Give chat its own provider…** on the **Main provider** card switches it
 back to unset. The overview's `ai_chat_main` says whether chat follows the main
 provider and, when it can't, why.
+
+## A change of chat's provider
+
+`chat.llm` (`provider`, `auth`, `vertex.*`, `gateway.*`) is read on every
+call, so a saved change applies from chat's next call without a restart. What
+the server checks once at start still runs at start (chat does not start on a
+configuration it refuses there), and `POST /api/admin/server-config` refuses
+the same configurations before they are saved, so a running chat is never
+moved onto a provider it can't call:
+
+- an unknown `chat.llm.provider` (`422 chat_llm_provider_invalid`);
+- Vertex AI without `chat.llm.vertex.project_id` or `region`, or with a
+  malformed one (`422 chat_llm_vertex_unconfigured`), beside
+  `chat.llm.auth: workload_identity` or a set `LLM_DISPATCHER_URL`
+  (`422 chat_llm_vertex_conflict`), or on a server without Google Cloud
+  credentials (`422 chat_llm_vertex_no_credentials`);
+- Anthropic while chat needs Claude and has no Claude credential: no chat key,
+  or workload identity without its federation settings
+  (`422 chat_llm_no_credential`);
+- the gateway and the main provider keep their own checks (above).
+
+A save that changes nothing about chat's route is never refused by these
+checks. The settings say a change applies from the next message.
 
 ## LLM provider: a named provider's model (Copilot engine)
 
@@ -3242,11 +3271,23 @@ What changes when that holds and no Claude credential exists:
   Claude, or the switch to turn on) and, when a named provider's model can
   serve chat now, opens that chat model setting in the AI area instead of the
   chat key card.
-- **Restart after the last model moves.** The start-up gate runs once, so a
-  process whose chat start was refused for the missing Claude credential
-  remembers it, and once chat needs no Claude the overview raises
-  `chat_start_restart` and shows the chat area as "On after restart". A
-  process that never ran chat's start-up gates (a split role) shows nothing.
+- **Restart after the last model moves.** The start-up gate runs once, so
+  each time it decides on the Claude credential it writes an audit row
+  (`chat.start.refused` or `chat.start.allowed`). The overview of every
+  process, a split role that never ran the gate included, reads the latest
+  row: when the last start was refused and chat now needs no Claude, it raises
+  `chat_start_restart` and shows the chat area as "On after restart". The next
+  start writes `chat.start.allowed`, which clears it. Audit retention removes
+  old rows, and an instance without a row reads as not refused.
+- **Saves that pin a Claude model.** **Models people can choose**
+  (`chat.copilot.choice.models`) refuses a Claude model added while chat has
+  no Claude provider, with `422 chat_no_claude_provider` on that field. An
+  agent create or a change of its `model` to a Claude model is refused with the
+  same code and reason; the agent builder has no model picker, so the refusal
+  is the only place this shows. `claude_model_refusal` in
+  `app/api/server_config_ai_providers.py` decides it.
+- **Provider list.** The AI provider list drops chat's own Anthropic row
+  ("Chat's Claude calls") while chat has no Claude credential and needs none.
 - **Claude calls that still arrive.** A model a person picked, an agent's
   own Claude model or a stale conversation can still send a Claude call: the
   broker answers `503 chat_no_claude_provider` instead of forwarding an empty

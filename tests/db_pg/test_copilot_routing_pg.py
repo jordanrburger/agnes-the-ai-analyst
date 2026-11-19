@@ -1359,6 +1359,10 @@ def test_handler_routes_one_task_and_preserves_opaque_history_and_actual_cost(ro
         app.state.chat_config = SimpleNamespace(
             llm_provider="vertex", vertex_project_id="test-project", vertex_region="global", agent_api_utility_models=[]
         )
+        instance_config._instance_config["chat"]["llm"] = {
+            "provider": "vertex",
+            "vertex": {"project_id": "test-project", "region": "global"},
+        }
         monkeypatch.setattr("app.auth.vertex_gcp.get_vertex_access_token", lambda: "fixture-credential")
 
     async def run():
