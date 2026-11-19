@@ -5468,7 +5468,7 @@ def add_for_author(entity_id: str) -> bool:
 # ---------------------------------------------------------------------------
 
 
-def _purge_entity(entity_id: str) -> dict[str, int]:
+async def _purge_entity(entity_id: str) -> dict[str, int]:
     """Remove a store entity and everything that points at it.
 
     The single hard-delete path. Two routes reach it — the owner/admin
@@ -5494,7 +5494,7 @@ def _purge_entity(entity_id: str) -> dict[str, int]:
     # The record cleanup is shared with the nightly sweep's whole-item path
     # (src/store_purge.py), so the two cannot drift apart again.
     removed = purge_entity_records(entity_id)
-    shutil.rmtree(_entity_dir(entity_id), ignore_errors=True)
+    await _remove_trees_off_loop(_entity_dir(entity_id))
     # v46: attribution lookup is live — the next UsageProcessor tick
     # rebuilds its in-memory cache without the deleted entity.
     _invalidate_etag()
@@ -5608,7 +5608,7 @@ async def _delete_entity_locked(
         )
 
     if hard:
-        removed = await run_in_threadpool(_purge_entity, entity_id)
+        removed = await _purge_entity(entity_id)
         _audit(
             conn,
             user["id"],

@@ -25332,6 +25332,7 @@ async def admin_rescan_store_submission(
     verdict, or have the owner upload a fixed version.
     """
     from app.api.store import (
+        _hold_entity_write_lock,
         _plugin_dir,
         _submission_plugin_dir,
         _version_no_for_submission,
@@ -25345,43 +25346,41 @@ async def admin_rescan_store_submission(
     if not entity_id:
         raise HTTPException(status_code=409, detail="cannot_rescan_without_entity")
 
-    ents = store_entities_repo()
-    entity = ents.get(entity_id)
-    # Rescan the bundle this submission represents — not live. See the
-    # equivalent fix in /retry for the full reasoning. Same fall-back
-    # to live for legacy rows that never seeded a versions/v<N>/plugin/.
-    target_n = _version_no_for_submission(entity or {}, submission_id)
-    if target_n is not None:
-        plugin_dir = _submission_plugin_dir(entity_id, target_n)
-        if not plugin_dir.exists():
+    async with _hold_entity_write_lock(entity_id):
+        ents = store_entities_repo()
+        entity = ents.get(entity_id)
+        target_n = _version_no_for_submission(entity or {}, submission_id)
+        if target_n is not None:
+            plugin_dir = _submission_plugin_dir(entity_id, target_n)
+            if not plugin_dir.exists():
+                plugin_dir = _plugin_dir(entity_id)
+        else:
             plugin_dir = _plugin_dir(entity_id)
-    else:
-        plugin_dir = _plugin_dir(entity_id)
-    if not plugin_dir.exists():
-        raise HTTPException(status_code=410, detail="bundle_missing")
+        if not plugin_dir.exists():
+            raise HTTPException(status_code=410, detail="bundle_missing")
 
-    description = (entity or {}).get("description")
+        description = (entity or {}).get("description")
 
-    review_token = _claim_review_slot(submission_id)
-    try:
-        if entity:
-            _refuse_reopening_blocked_bundle(entity, submission_id, subs)
-        return _rescan_under_claim(
-            submission_id,
-            sub=sub,
-            subs=subs,
-            ents=ents,
-            entity_id=entity_id,
-            plugin_dir=plugin_dir,
-            description=description,
-            target_n=target_n,
-            user=user,
-            background=background,
-            review_token=review_token,
-        )
-    except BaseException:
-        review_marker.clear(submission_id, review_token)
-        raise
+        review_token = _claim_review_slot(submission_id)
+        try:
+            if entity:
+                _refuse_reopening_blocked_bundle(entity, submission_id, subs)
+            return _rescan_under_claim(
+                submission_id,
+                sub=sub,
+                subs=subs,
+                ents=ents,
+                entity_id=entity_id,
+                plugin_dir=plugin_dir,
+                description=description,
+                target_n=target_n,
+                user=user,
+                background=background,
+                review_token=review_token,
+            )
+        except BaseException:
+            review_marker.clear(submission_id, review_token)
+            raise
 
 
 def _refuse_reopening_blocked_bundle(entity: dict, submission_id: str, subs: Any) -> None:
@@ -25558,6 +25557,7 @@ async def admin_retry_store_submission(
     is what keeps a Private item's live bundle quarantined, as for rescan.
     """
     from app.api.store import (
+        _hold_entity_write_lock,
         _plugin_dir,
         _submission_plugin_dir,
         _version_no_for_submission,
@@ -25604,20 +25604,21 @@ async def admin_retry_store_submission(
     if not plugin_dir.exists():
         raise HTTPException(status_code=410, detail="bundle_missing")
 
-    review_token = _claim_review_slot(submission_id)
-    try:
-        if ent:
-            _refuse_reopening_blocked_bundle(ent, submission_id, subs)
-        subs.update_status(submission_id, status="pending_llm")
-        audit_repo().log(
-            user_id=user["id"],
-            action="store.submission.retry",
-            resource=f"store_submission:{submission_id}",
-            params={"entity_id": entity_id},
-        )
-    except BaseException:
-        review_marker.clear(submission_id, review_token)
-        raise
+    async with _hold_entity_write_lock(entity_id):
+        review_token = _claim_review_slot(submission_id)
+        try:
+            if ent:
+                _refuse_reopening_blocked_bundle(ent, submission_id, subs)
+            subs.update_status(submission_id, status="pending_llm")
+            audit_repo().log(
+                user_id=user["id"],
+                action="store.submission.retry",
+                resource=f"store_submission:{submission_id}",
+                params={"entity_id": entity_id},
+            )
+        except BaseException:
+            review_marker.clear(submission_id, review_token)
+            raise
     background.add_task(
         run_llm_review,
         submission_id,
@@ -25667,13 +25668,10 @@ async def admin_delete_store_submission(
     # other home to be removed from, and leaving it would strand the bundle on
     # disk with no queue row pointing at it.
     from app.api.store import (
-        _entity_dir,
         _hold_entity_write_lock,
-        _invalidate_etag,
         _notify_submitter,
-        _remove_trees_off_loop,
+        _purge_entity,
     )
-    from src.store_purge import purge_entity_records
 
     subs = store_submissions_repo()
     sub = subs.get(submission_id)
@@ -25700,9 +25698,7 @@ async def admin_delete_store_submission(
                         "where the confirm covers every version and install.",
                     },
                 )
-            removed = purge_entity_records(entity_id)
-            await _remove_trees_off_loop(_entity_dir(entity_id))
-            _invalidate_etag()
+            removed = await _purge_entity(entity_id)
     else:
         subs.delete(submission_id)
         removed = {
