@@ -26,7 +26,7 @@ import {
 import { AgentRows, askTarget } from './PersonSections'
 import { UnitLinks } from './PersonFacts'
 import { PersonTeam } from './PersonTeam'
-import { ShowMoreRow, useShowMore } from './ShowMore'
+import { QuickFilterRows } from './QuickFilter'
 
 const FIRST = 3
 
@@ -86,8 +86,6 @@ function Facts({
   const colleagues = (above.data?.reports ?? []).filter((card) => card.email !== person.email)
   const [reporting, setReporting] = useState(false)
   const first = firstName(person)
-  const lines = useShowMore(person.responsibilities, FIRST)
-  const known = useShowMore(capabilities, FIRST)
   return (
     <>
       <SidePanelSection title="Details">
@@ -114,17 +112,24 @@ function Facts({
             }
           />
         ) : (
-          <>
-            {lines.shown.map((item) => (
-              <ListRow
-                key={item.text}
-                interactive={false}
-                title={item.text}
-                sub={item.note ?? undefined}
-              />
-            ))}
-            <ShowMoreRow {...lines} singular="more Responsibility" plural="more Responsibilities" />
-          </>
+          <QuickFilterRows
+            rows={person.responsibilities}
+            noun={{ one: 'Responsibility', other: 'Responsibilities' }}
+            initialCount={FIRST}
+            searchText={(item) => [item.text, item.note ?? '']}
+            nothingFound="No Responsibility matches."
+          >
+            {(visible) =>
+              visible.map((item) => (
+                <ListRow
+                  key={item.text}
+                  interactive={false}
+                  title={item.text}
+                  sub={item.note ?? undefined}
+                />
+              ))
+            }
+          </QuickFilterRows>
         )}
       </SidePanelSection>
       {capabilities.length > 0 && (
@@ -132,19 +137,34 @@ function Facts({
           title="Capabilities"
           description={`What colleagues have confirmed ${person.is_self ? 'you' : first} helped with`}
         >
-          {known.shown.map((item) => (
-            <ListRow
-              key={item.id}
-              interactive={false}
-              title={item.name}
-              sub={item.confirmations > 0 ? `confirmed ${item.confirmations}×` : undefined}
-            />
-          ))}
-          <ShowMoreRow {...known} singular="more Capability" plural="more Capabilities" />
+          <QuickFilterRows
+            rows={capabilities}
+            noun={{ one: 'Capability', other: 'Capabilities' }}
+            initialCount={FIRST}
+            searchText={(item) => item.name}
+            nothingFound="No Capability matches."
+          >
+            {(visible) =>
+              visible.map((item) => (
+                <ListRow
+                  key={item.id}
+                  interactive={false}
+                  title={item.name}
+                  sub={item.confirmations > 0 ? `confirmed ${item.confirmations}×` : undefined}
+                />
+              ))
+            }
+          </QuickFilterRows>
         </SidePanelSection>
       )}
       <SidePanelSection title="Team" description={teamLine(person)}>
-        <PersonTeam person={person} colleagues={colleagues} onPick={onPick} />
+        <PersonTeam
+          person={person}
+          colleagues={colleagues}
+          onPick={onPick}
+          colleaguesFailed={above.isError}
+          onRetryColleagues={() => void above.refetch()}
+        />
       </SidePanelSection>
       {person.agents.length > 0 && (
         <SidePanelSection title="Agents">

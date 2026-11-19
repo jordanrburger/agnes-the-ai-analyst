@@ -146,10 +146,17 @@ export function cropLayout(
 ): OrgChartLayout {
   const boxes = layout.boxes.filter((box) => ids.has(box.id))
   if (boxes.length === 0) return { ...layout, boxes: [], links: [], frames: [], byId: new Map() }
-  const left = Math.min(...boxes.map((box) => box.x))
-  const top = Math.min(...boxes.map((box) => box.y))
-  const right = Math.max(...boxes.map((box) => box.x + box.w))
-  const bottom = Math.max(...boxes.map((box) => box.y + box.h))
+  const kept = layout.frames.filter((frame) => ids.has(frame.id))
+  const left = Math.min(...boxes.map((box) => box.x), ...kept.map((frame) => frame.x))
+  const top = Math.min(...boxes.map((box) => box.y), ...kept.map((frame) => frame.y))
+  const right = Math.max(
+    ...boxes.map((box) => box.x + box.w),
+    ...kept.map((frame) => frame.x + frame.w),
+  )
+  const bottom = Math.max(
+    ...boxes.map((box) => box.y + box.h),
+    ...kept.map((frame) => frame.y + frame.h),
+  )
   const dx = pad - left
   const dy = pad - top
   const moved = boxes.map((box) => ({ ...box, x: box.x + dx, y: box.y + dy }))
@@ -157,9 +164,7 @@ export function cropLayout(
     width: right - left + pad * 2,
     height: bottom - top + pad * 2,
     boxes: moved,
-    frames: layout.frames
-      .filter((frame) => ids.has(frame.id))
-      .map((frame) => ({ ...frame, x: frame.x + dx, y: frame.y + dy })),
+    frames: kept.map((frame) => ({ ...frame, x: frame.x + dx, y: frame.y + dy })),
     links: layout.links
       .filter((link) => ids.has(link.from) && ids.has(link.to))
       .map((link) => ({
@@ -168,6 +173,7 @@ export function cropLayout(
         y1: link.y1 + dy,
         x2: link.x2 + dx,
         y2: link.y2 + dy,
+        bend: link.bend + dy,
         ...(link.spine !== undefined && { spine: link.spine + dx }),
       })),
     byId: new Map(moved.map((box) => [box.id, box])),
