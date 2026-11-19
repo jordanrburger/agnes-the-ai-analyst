@@ -147,8 +147,9 @@ to remove it, delete the file from its collection and the table goes with it.
 
 When a sync takes too long or uses too much memory, for example after you
 registered a very large table, open [Sync](/admin/sync) and choose **Cancel
-sync** while it shows **Syncing**. From a terminal, `agnes admin sync-cancel`
-does the same. The server notices the cancel within about two minutes with the
+sync**, which the page shows while a sync is queued or running. From a
+terminal, `agnes admin sync-cancel JOB_ID` cancels that one sync; without a
+job id it cancels every queued or running sync. The server notices the cancel within about two minutes with the
 default settings; a run that finishes before then is kept. A Keboola extraction
 is then stopped; a materialized query, custom connector or table profile that
 is already running finishes first, and the rest of the run is skipped. Tables

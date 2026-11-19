@@ -100,7 +100,7 @@ export function useSyncPage(api: ApiClient) {
       const finished = wasSyncingRef.current && !status.locked
       wasSyncingRef.current = status.locked
       if (!mountedRef.current) return
-      const live = await client.liveJob()
+      const live = await client.liveJob().catch(() => null)
       if (!mountedRef.current) return
       setLiveJob(live)
       const registryRefreshed = status.locked || finished || !registryLoadedRef.current
