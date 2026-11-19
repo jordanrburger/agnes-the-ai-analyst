@@ -470,7 +470,7 @@ def _spec(fetch: dict[str, Any], run_date: date, limits: FetchLimits) -> _Spec:
     )
 
 
-def _entries(spec: _Spec, rows: list[Any] | dict[str, Any]) -> Iterable[tuple[list[Any], Any]]:
+def _entries(rows: list[Any] | dict[str, Any]) -> Iterable[tuple[list[Any], Any]]:
     if isinstance(rows, dict):
         return (([key], value) for key, value in rows.items())
     return (([], row) for row in rows)
@@ -478,7 +478,7 @@ def _entries(spec: _Spec, rows: list[Any] | dict[str, Any]) -> Iterable[tuple[li
 
 def _extract(spec: _Spec, rows: list[Any] | dict[str, Any], offset: int) -> list[tuple[Any, ...]]:
     out: list[tuple[Any, ...]] = []
-    for position, (values, row) in enumerate(_entries(spec, rows)):
+    for position, (values, row) in enumerate(_entries(rows)):
         if not isinstance(row, dict):
             raise FetchSpecError("fetch_shape_changed", f"fetch {spec.name}: row {offset + position} is not an object")
         for column in spec.columns:
