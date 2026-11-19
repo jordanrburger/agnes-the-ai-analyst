@@ -277,6 +277,12 @@ account managed through Google groups or an address that SSO applies to, so fix
 their access at the identity provider instead. A reset link you sent before this
 change has to be sent again.
 
+A reset link you send stays valid for 24 hours or until it is used, and it
+cancels any earlier reset or sign-in link for that person. On an
+instance that keeps its state in Postgres, a reset someone asks for with
+**Forgot Password?** sends a link of its own and does not cancel yours; the
+first of the two links the person uses sets the password and cancels the other.
+
 Every account joins the **Everyone** group automatically. Everything else
 reaches a person only through the groups they belong to.
 
