@@ -1,4 +1,5 @@
 import { DecisionView, type DecisionHandlers } from './DecisionView'
+import { OutsideContentBanner } from './OutsideContentBanner'
 import { ChatDock, chatColumn, SidePanel, useNarrow } from '../../patterns'
 import { Button, ChatNotice, useFileDropTarget } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -196,6 +197,7 @@ export interface ChatPageProps {
   agentConversations: boolean
   conversationPrewarm?: boolean
   backgroundRuns?: boolean
+  adminChanges?: boolean
   link: DiscussSearch
   workflow?: string
   readerOrigin: string
@@ -317,6 +319,7 @@ export const ChatPage = ({
   agentConversations,
   conversationPrewarm = false,
   backgroundRuns = false,
+  adminChanges = false,
   link,
   workflow,
   readerOrigin,
@@ -475,6 +478,7 @@ export const ChatPage = ({
     agentConversations,
     conversationPrewarm: prepareConversation,
     backgroundRuns,
+    adminChanges,
     journeys,
     onCreated: (id) => {
       createdHere.current = id
@@ -1374,6 +1378,7 @@ export const ChatPage = ({
     askAgain: approvalAskAgain,
     focusComposer: () => textareaRef.current?.focus(),
     onApproval: session.decide,
+    onAdminChange: session.decideAdminChange,
     onAnswer: session.answer,
     onDismiss: session.dismissQuestion,
   }
@@ -1993,6 +1998,14 @@ export const ChatPage = ({
           </div>
         )}
         <VoiceCallBar voice={voiceCall} />
+        {!showLanding && adminChanges && session.state.outsideContent.tainted && (
+          <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
+            <OutsideContentBanner
+              state={session.state.outsideContent}
+              onClear={session.clearOutsideContent}
+            />
+          </div>
+        )}
         {!showLanding && pendingDecisions.length > 0 && (
           <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
             <ChatDock label="Waiting for your answer">

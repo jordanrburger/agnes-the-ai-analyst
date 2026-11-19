@@ -122,6 +122,7 @@ function ChatRoute() {
       agentConversations={bootstrap.agent_conversations === true && agentProfiles}
       conversationPrewarm={bootstrap.switches?.copilot_conversation_prewarm === true}
       backgroundRuns={bootstrap.switches?.copilot_conversation_background_runs === true}
+      adminChanges={bootstrap.flags?.guards.chat_admin_writes === true}
       link={search}
       readerOrigin={bootstrap.artifacts?.origin ?? ''}
       publicLinks={bootstrap.artifacts?.public_links ?? true}

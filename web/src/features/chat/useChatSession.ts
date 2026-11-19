@@ -57,7 +57,12 @@ import {
   type StreamStatus,
 } from './stream'
 import { ModelChoiceRefused } from './modelChoice'
-import { stopProofCandidates, transcriptReducer } from './transcriptReducer'
+import {
+  adminChangeFrames,
+  outsideContentFrame,
+  stopProofCandidates,
+  transcriptReducer,
+} from './transcriptReducer'
 import { uploadsApi, type UploadsApi } from './uploadsApi'
 import {
   stopEntries,
@@ -97,6 +102,7 @@ export interface ChatSessionOptions {
   agentConversations?: boolean
   conversationPrewarm?: boolean
   backgroundRuns?: boolean
+  adminChanges?: boolean
   journeys: Journeys
   onCreated: (chatId: string) => void
   onLeave: () => void
@@ -152,6 +158,16 @@ export interface ChatSession {
   decide: (requestId: string, decision: ApprovalChoice, change?: string) => void
   answer: (requestId: string, answers: Record<string, string>) => void
   dismissQuestion: (requestId: string) => void
+  decideAdminChange: (requestId: string, decision: 'run' | 'decline', digest: string) => void
+  clearOutsideContent: () => Promise<void>
+}
+
+const ADMIN_CHANGE_FAILED_COPY = 'That did not go through. Try again.'
+
+const ADMIN_CHANGE_REFUSED_COPY: Readonly<Record<number, string>> = {
+  404: 'This change is no longer available.',
+  409: 'This change was already decided or has changed since the card showed it.',
+  410: 'This change expired before it was decided.',
 }
 
 const HISTORY_RETRY_MS = 3000
@@ -259,6 +275,7 @@ export const useChatSession = ({
   agentConversations = false,
   conversationPrewarm = false,
   backgroundRuns = false,
+  adminChanges = false,
   journeys,
   onCreated,
   onLeave,
@@ -331,6 +348,7 @@ export const useChatSession = ({
     agentConversations,
     conversationPrewarm,
     backgroundRuns,
+    adminChanges,
     journeys,
     onCreated,
     onLeave,
@@ -351,6 +369,7 @@ export const useChatSession = ({
   const carried = useRef<ChatNotice | null>(null)
   const fallbackAgent = useRef<string | null>(null)
   const fingerprint = useRef('')
+  const adminLoaded = useRef<string | null>(null)
   const recheck = useRef(false)
   const historyFailed = useRef<string | null>(null)
   const olderBusy = useRef(false)
@@ -396,6 +415,7 @@ export const useChatSession = ({
       agentConversations,
       conversationPrewarm,
       backgroundRuns,
+      adminChanges,
       journeys,
       onCreated,
       onLeave,
@@ -525,6 +545,28 @@ export const useChatSession = ({
     [receiveSteering],
   )
 
+  const loadAdminState = useCallback(async (id: string) => {
+    const { client: current } = live.current
+    try {
+      const [rows, outside] = await Promise.all([
+        current.adminChanges(id),
+        current.outsideContent(id),
+      ])
+      if (!mounted.current || live.current.chatId !== id) return
+      const brandNow = live.current.brand
+      for (const frame of adminChangeFrames(rows))
+        dispatch({ type: 'frame', frame, now: Date.now(), brand: brandNow })
+      dispatch({
+        type: 'frame',
+        frame: outsideContentFrame(outside),
+        now: Date.now(),
+        brand: brandNow,
+      })
+    } catch {
+      if (adminLoaded.current === id) adminLoaded.current = null
+    }
+  }, [])
+
   const applyHistory = useCallback(
     (id: string, page: HistoryPage) => {
       if (live.current.chatId !== id) return
@@ -564,8 +606,12 @@ export const useChatSession = ({
         dispatch({ type: 'history', messages: page.messages, brand: live.current.brand })
       }
       if (!olderLoaded.current) setCursor(page.nextCursor)
+      if (live.current.adminChanges && adminLoaded.current !== id) {
+        adminLoaded.current = id
+        void loadAdminState(id)
+      }
     },
-    [queryClient, reconcileSteering],
+    [queryClient, reconcileSteering, loadAdminState],
   )
 
   const reconcile = useCallback(
@@ -1111,6 +1157,7 @@ export const useChatSession = ({
     stream.close()
     watcher.stop()
     fingerprint.current = ''
+    adminLoaded.current = null
     recheck.current = false
     historyFailed.current = null
     olderFailed.current = false
@@ -1544,6 +1591,44 @@ export const useChatSession = ({
     [sendDecisionFrame],
   )
 
+  const decideAdminChange = useCallback(
+    (requestId: string, decision: 'run' | 'decline', digest: string) => {
+      dispatch({ type: 'decisionSending', requestId, sending: true })
+      void live.current.client.decideAdminChange(requestId, decision, digest).then(
+        (outcome) =>
+          dispatch({
+            type: 'frame',
+            frame: { type: 'admin_change_resolved', request_id: requestId, state: outcome.state },
+            now: Date.now(),
+            brand: live.current.brand,
+          }),
+        (error: unknown) => {
+          dispatch({ type: 'decisionSending', requestId, sending: false })
+          toast.error(ADMIN_CHANGE_REFUSED_COPY[errorStatus(error)] ?? ADMIN_CHANGE_FAILED_COPY, {
+            timeout: 6000,
+          })
+        },
+      )
+    },
+    [],
+  )
+
+  const clearOutsideContent = useCallback(async () => {
+    const id = live.current.chatId
+    if (!id) return
+    try {
+      const outcome = await live.current.client.clearOutsideContent(id)
+      dispatch({
+        type: 'frame',
+        frame: { type: 'outside_content', tainted: outcome.tainted, sources: [] },
+        now: Date.now(),
+        brand: live.current.brand,
+      })
+    } catch {
+      toast.error(ADMIN_CHANGE_FAILED_COPY, { timeout: 6000 })
+    }
+  }, [])
+
   const prewarm = useCallback(() => {
     const id = live.current.chatId
     if (live.current.state.readOnly) return
@@ -1659,5 +1744,7 @@ export const useChatSession = ({
     decide,
     answer,
     dismissQuestion,
+    decideAdminChange,
+    clearOutsideContent,
   }
 }
