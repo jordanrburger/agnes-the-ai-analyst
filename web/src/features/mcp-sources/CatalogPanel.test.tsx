@@ -618,7 +618,7 @@ describe('connecting a server that signs each person in with OAuth', () => {
     expect(client.remove).not.toHaveBeenCalled()
     expect(client.enable).not.toHaveBeenCalled()
     expect(notify).toHaveBeenCalledWith(
-      expect.stringContaining("isn't enabled for anyone yet"),
+      expect.stringContaining('was added for admins only'),
       'warning',
     )
   })
