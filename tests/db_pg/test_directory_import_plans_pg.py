@@ -425,6 +425,19 @@ def test_an_import_reads_applied_again_once_its_revert_is_reverted(tmp_path, mon
     }
     assert lms_states[lms[2]] == ("superseded", False, undo_middle["plan_id"])
 
+    noop = []
+    for unit in ("Sales", "Ops", "Sales"):
+        planned = _plan(client, admin, source="noop", rows=_rows(3, unit=unit))
+        assert _apply(client, admin, planned.json()["plan_id"], source="noop").status_code == 200
+        noop.append(planned.json()["plan_id"])
+    nothing = client.post(f"{BASE}/noop/imports/{noop[1]}/revert", headers=admin).json()
+    assert _apply(client, admin, nothing["plan_id"], source="noop").status_code == 200
+    noop_states = {
+        h["plan_id"]: (h["status"], h["revertable"])
+        for h in client.get(f"{BASE}/noop/imports", headers=admin).json()["data"]
+    }
+    assert noop_states[noop[1]] == ("reverted", False)
+
 
 def test_reverting_a_removal_derives_the_people_at_the_restored_rank(tmp_path, monkeypatch, pg_engine):
     from src.repositories import directory_repo

@@ -147,7 +147,9 @@ def _flag(alias: str) -> str:
     return f"COALESCE({alias}.summary ->> 'no_change', 'false') = 'true'"
 
 
-def _replay(conn: sa.Connection, source: str) -> tuple[list[Any], frozenset[str], dict[str, dict[str, Any]]]:
+def _replay(
+    conn: sa.Connection, source: str
+) -> tuple[list[Any], frozenset[str], dict[str, dict[str, Any]], dict[str, datetime]]:
     events = (
         conn.execute(
             sa.text(
@@ -167,6 +169,7 @@ def _replay(conn: sa.Connection, source: str) -> tuple[list[Any], frozenset[str]
     before: dict[str, frozenset[str]] = {}
     force: frozenset[str] = frozenset()
     discarded: dict[str, dict[str, Any]] = {}
+    returned: dict[str, datetime] = {}
     for e in events:
         before[e["id"]] = force
         if e["reverts"] is None and e["undone"] is None and e["undone_at"] is None:
@@ -182,8 +185,9 @@ def _replay(conn: sa.Connection, source: str) -> tuple[list[Any], frozenset[str]
             discarded[gone] = {"superseded_by": e["id"], "superseded_reverts": e["undone"]}
         for back in restored - force:
             discarded.pop(back, None)
+            returned[back] = e["applied_at"]
         force = restored | {e["id"]}
-    return events, force, discarded
+    return events, force, discarded, returned
 
 
 def superseded_imports(conn: sa.Connection, source: str) -> dict[str, dict[str, Any]]:
@@ -192,18 +196,30 @@ def superseded_imports(conn: sa.Connection, source: str) -> dict[str, dict[str, 
     Replays the applied history in order. An import joins the set in force; a revert restores the set that was in
     force before the import it reverts, so reverting a revert brings back what that revert had discarded.
     """
-    events, force, discarded = _replay(conn, source)
+    events, force, discarded, _ = _replay(conn, source)
     return {i: found for i, found in discarded.items() if i not in force and _is_applied(events, i)}
 
 
 def read_states(conn: sa.Connection, source: str) -> dict[str, dict[str, Any]]:
-    events, force, discarded = _replay(conn, source)
+    events, force, discarded, returned = _replay(conn, source)
+    noop_reverts = conn.execute(
+        sa.text(
+            f"""SELECT summary ->> 'reverts_import' AS undone, applied_at FROM directory_imports i
+                WHERE source = :source AND status IN ('applied','reverted') AND applied_at IS NOT NULL
+                  AND ({_flag("i")}) AND summary ->> 'reverts_import' IS NOT NULL"""
+        ),
+        {"source": source},
+    ).all()
     shown: dict[str, dict[str, Any]] = {}
     reverted_now = {e["undone"] for e in events if e["id"] in force and e["undone"]}
     for e in events:
         found = discarded.get(e["id"])
         if e["id"] in force:
-            if e["status"] == "reverted":
+            if (
+                e["status"] == "reverted"
+                and e["id"] in returned
+                and not any(r.undone == e["id"] and r.applied_at > returned[e["id"]] for r in noop_reverts)
+            ):
                 shown[e["id"]] = {"status": "applied"}
         elif found is not None and (e["status"] == "applied" or e["id"] not in reverted_now):
             shown[e["id"]] = {"status": "superseded", **found}
