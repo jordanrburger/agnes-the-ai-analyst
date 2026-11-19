@@ -558,6 +558,8 @@ l_api2_ready=$(grep -n -F -- "docker compose exec -T api2 curl" "$transcript" | 
 [ "$l_api2_ready" -lt "$l_converge" ] || fail "B: the converging 'docker compose up -d' must run AFTER the last api replica reported ready"
 grep -q "curl-called" "$curl_called_file" \
     && fail "B: no alert expected when the whole rollout succeeds"
+[ -e "$tmp/opt/agnes/.agnes-rollout-pending" ] \
+    && fail "B: a completed rollout must clear the unfinished-rollout marker"
 echo "OK: B — role-split rolling recreate: worker/gateway then api1/api2 sequentially, waits then proceeds"
 rm -rf "$tmp"
 fi
@@ -614,9 +616,31 @@ grep -qF "docker compose up -d --no-deps api3" "$transcript" \
     && fail "C2: api3 must never be recreated once api2's recreate failed"
 grep -q -E -- "docker compose up -d( --scale [^ ]+)*$" "$transcript" \
     && fail "C2: the converging up -d must not run after an aborted rollout"
+grep -qF "docker compose up -d --no-deps api2" "$transcript" \
+    || fail "C2: the api2 recreate must have been attempted"
+grep -q "docker compose up -d --no-deps api2 exited non-zero" "$transcript" \
+    || fail "C2: the abort must name the replica whose recreate failed"
+[ -e "$tmp/opt/agnes/.agnes-rollout-pending" ] \
+    || fail "C2: an aborted rollout must leave the unfinished-rollout marker for the next tick"
 grep -q "curl-called" "$curl_called_file" \
     || fail "C2: a failed replica recreate must fire the webhook alert"
-echo "OK: C2 — a failed replica recreate aborts the rollout before readiness polling and convergence"
+: > "$transcript"
+TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
+    READYZ_STATE_DIR="$readyz_state_dir" \
+    FAKE_TOPOLOGY=role_split \
+    FAKE_API_REPLICA_LIST=$'api1\napi2\napi3' \
+    FAKE_TAG_ID=sha256:sameimage000 \
+    FAKE_RUNNING_IMAGE_ID=sha256:sameimage000 \
+    AGNES_AUTO_UPGRADE_READYZ_INTERVAL=1 \
+    AGNES_AUTO_UPGRADE_READYZ_TIMEOUT=2 \
+    WEBHOOK_URL="" \
+    PATH="$fake_bin:$PATH" \
+    bash "$sandboxed" || fail "C2: the retry tick must finish the rollout"
+grep -qF "docker compose up -d --no-deps api3" "$transcript" \
+    || fail "C2: the next tick must resume the unfinished rollout even with no image or config drift left"
+[ -e "$tmp/opt/agnes/.agnes-rollout-pending" ] \
+    && fail "C2: the resumed rollout must clear the marker once it completes"
+echo "OK: C2 — a failed replica recreate aborts before readiness polling and convergence, and the next tick resumes it"
 rm -rf "$tmp"
 fi
 

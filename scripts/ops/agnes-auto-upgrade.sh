@@ -1233,6 +1233,7 @@ CONFIG_MARKER=/opt/agnes/.agnes-config-applied
 # First-deferred-tick timestamp for the drift now pending (see the defer
 # guard below). Absent = nothing has been deferred since the last recreate.
 DEFER_MARKER=/opt/agnes/.agnes-upgrade-deferred-since
+ROLLOUT_MARKER=/opt/agnes/.agnes-rollout-pending
 PREMIGRATE_FAILED_MARKER=/opt/agnes/.agnes-premigrate-failed
 PREMIGRATE_LOG=/opt/agnes/.agnes-premigrate-failed.log
 if [ ! -f "$CONFIG_MARKER" ]; then
@@ -1246,10 +1247,14 @@ else
     publish_config_hash
 fi
 
-if [ "$IMAGE_DRIFT" = "1" ] || [ "$CONFIG_DRIFT" = "1" ]; then
+ROLLOUT_PENDING=0
+[ -f "$ROLLOUT_MARKER" ] && ROLLOUT_PENDING=1
+
+if [ "$IMAGE_DRIFT" = "1" ] || [ "$CONFIG_DRIFT" = "1" ] || [ "$ROLLOUT_PENDING" = "1" ]; then
     REASON=()
     [ "$IMAGE_DRIFT" = "1" ] && REASON+=("image drift")
     [ "$CONFIG_DRIFT" = "1" ] && REASON+=("config files")
+    [ "$ROLLOUT_PENDING" = "1" ] && REASON+=("unfinished rollout")
 
     # Sync-in-flight defer guard. ``docker compose up -d`` recreates the
     # uvicorn worker, which kills any in-flight extractor / materialized
@@ -1349,6 +1354,7 @@ if [ "$IMAGE_DRIFT" = "1" ] || [ "$CONFIG_DRIFT" = "1" ]; then
     # readyz failure aborts here WITHOUT touching the config marker below,
     # so the next tick re-detects the same pending drift and retries; the
     # remaining api replicas are left serving the previous image.
+    : > "$ROLLOUT_MARKER"
     if [ "$ROLE_SPLIT" = "1" ]; then
         if ! recreate_role_split "${API_REPLICAS[@]}"; then
             echo "$(date): role-split rolling recreate ABORTED (${REASON[*]}) — see logs/alert" >&2
@@ -1378,6 +1384,7 @@ if [ "$IMAGE_DRIFT" = "1" ] || [ "$CONFIG_DRIFT" = "1" ]; then
     # Record the config hash that is now in effect — config drift is
     # declared against this marker on subsequent ticks.
     printf '%s\n' "$CONFIG_AFTER" > "$CONFIG_MARKER"
+    rm -f "$ROLLOUT_MARKER"
     publish_config_hash
     # This drift is applied — the next deferral starts its own clock.
     rm -f "$DEFER_MARKER"

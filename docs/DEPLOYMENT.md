@@ -1471,9 +1471,10 @@ flight on their replica, so `least_conn` sends new requests elsewhere. The MCP
 connector at `/api/mcp/http` is stateless, so any replica serves any request.
 The older SSE transport (`/api/mcp/sse` with its `/api/mcp/messages/` posts)
 keeps each session in the memory of the process that opened the stream, so
-the proxy sends both to the gateway upstream, the one process every request
-of a session reaches; behind `uvicorn --workers N` those posts land on a
-random worker and fail with 404. WebSockets and chat go to the gateway as
+the proxy sends both to the gateway upstream with the other surfaces that
+must reach one process; behind `uvicorn --workers N` those posts land on a
+random worker and fail with 404. A deployment with several gateway processes
+needs affinity for these two paths as well. WebSockets and chat go to the gateway as
 before.
 
 ### Coordination backend
@@ -1997,17 +1998,20 @@ The `customer-instance` Terraform module's host-side scripts (deployed to
     unit. The backup and its verification still run.
 - **`agnes-auto-upgrade.sh` does a sequential `/readyz`-gated rolling
   recreate** when it detects a role-split (m-tier) topology (dedicated
-  `worker` + `gateway` services alongside 2+ named `api` replicas in the
-  resolved compose config). Before serving adoption it prepares the required
+  `worker` + `gateway` services alongside at least one service named `api`
+  followed by digits in the resolved compose config). Before serving adoption it prepares the required
   Docker sandbox, updates and probes `apps-runner` when Docker chat uses it,
   and runs the candidate's existing Postgres pre-migration guard. Any failed
   preparation aborts before replacing gateway/API replicas. It then recreates
   `worker`+`gateway`, followed by the `api` replicas one at a time,
   waiting for each to report `/readyz` ready before touching the next. A
-  hard failure of the initial `worker`+`gateway` recreate, or any single
-  replica that never becomes ready within the bounded timeout, **aborts the
+  hard failure of the initial `worker`+`gateway` recreate, a replica whose
+  recreate fails, or any single replica that never becomes ready within the
+  bounded timeout, **aborts the
   whole rollout** (webhook alert, non-zero exit) without touching the
-  remaining replicas, which stay on the previous image and keep serving.
+  remaining replicas, which stay on the previous image and keep serving; the
+  next tick resumes the unfinished rollout. After the last replica it
+  converges the remaining services with `docker compose up -d`.
   Single-container deployments use the same applicable preparation and
   pre-migration guards before their one-shot `docker compose up -d` recreate. The script's sync-in-flight
   defer probe also now queries `GET /api/jobs?kind=data-refresh&status=running`

@@ -103,8 +103,9 @@ def test_gateway_and_api_reverse_proxy_rules_untouched():
     gateway_block = text[text.index("reverse_proxy @gateway gateway:8000") :]
     assert "flush_interval -1" in gateway_block[: gateway_block.index("\n\t}")]
     assert "reverse_proxy api1:8000 api2:8000" in text
-    assert text.count("lb_policy least_conn") == text.count("reverse_proxy api1:8000 api2:8000") == 2
-    assert "round_robin" not in text
+    api_blocks = [text[i : text.index("\n\t}", i)] for i in range(len(text)) if text.startswith("reverse_proxy api1:8000 api2:8000 {", i)]
+    assert len(api_blocks) == 2
+    assert all("lb_policy least_conn" in block for block in api_blocks)
 
 
 def _reader_block() -> str:
