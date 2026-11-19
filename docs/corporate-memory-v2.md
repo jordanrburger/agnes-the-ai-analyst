@@ -1938,7 +1938,9 @@ analysis model (`session_analysis.model`, as facet extraction uses it), resolved
 routed extractor under purpose `memory_use_judge`, so an instance's own model and routes apply. Each call carries the facet task summary, the conversation's
 last assistant answer without its `sources` block, capped at 16,000 characters, and the item
 titles and statements; never a full transcript, and never a private conversation, which the
-conversation set already leaves out. For each item the model answers `applies` and `used`.
+conversation set already leaves out. While session sensitivity is on, the conversation set holds
+only chats decided `normal`, and a chat is judged only while its whole content is checked, so an
+answer written after its last rating is never sent. For each item the model answers `applies` and `used`.
 
 Each call is one attempt on one model: no truncation or rate-limit retries, and a route's cascade or
 fallback model is refused before it is called, so a truncated, refused or failed answer counts in

@@ -134,7 +134,22 @@ person's chat live (the admin live tail) while the switch is on, because live
 content is never rated.
 
 Session analysis (facets, topics, memory capture, the corpus push) uses only
-sessions decided `normal` whose whole content is checked. The corpus push
+sessions decided `normal` whose whole content is checked. So do the readers
+built on it, which show counts, titles and question wording but never session
+text:
+
+- the memory use report (counts per memory item and item titles) and the memory
+  use judge, which sends a chat's task summary and last answer to the session
+  analysis model only while the chat's whole content is checked;
+- the session analysis history and saved snapshots (counts per week and per
+  Theme; a snapshot keeps the counts of the day it was taken);
+- the owner digest and the Decision Owners' lists (open question wording,
+  proposal and request titles; proposal evidence quotes stay withheld from a
+  Decision Owner who does not curate the domain);
+- the question inbox and the open questions offered in chat (question wording
+  only, matched against the reader's own message).
+
+The corpus push
 sends chats in order and stops at the first chat still waiting for a rating;
 during a provider outage a chat can wait through its whole error backoff
 (days), and the push waits with it. That is deliberate: nothing unrated
@@ -280,3 +295,8 @@ due still runs.
 - Rows left by the earlier, unreleased version of this feature (on an
   instance that ran a build of it) keep their old state: they stay `pending`,
   or `erase` without a due date, and are neither rated again nor erased.
+- Question wording copied out of a session before it was restricted stays
+  where it was copied: in a settled question ask, a Decision Request made from
+  the question and its notifications, like the title of a proposal. The
+  memory signal it came from is withdrawn, so the open question itself and
+  any ask still waiting disappear.
