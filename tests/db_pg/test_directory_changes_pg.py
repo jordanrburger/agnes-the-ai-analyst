@@ -119,3 +119,22 @@ def test_a_hidden_manager_is_not_named_in_the_changes(tmp_path, monkeypatch, pg_
     rows = _changes(client, petra)
     assert rows
     assert "admin@test.com" not in str(rows)
+
+
+def test_a_malformed_changes_cursor_is_a_400(tmp_path, monkeypatch, pg_engine):
+    from app.cursor import encode_key_cursor
+
+    client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+    _seed_directory(client, admin_token)
+    analyst = create_access_token("analyst1", "analyst@test.com")
+    for key in (
+        ["2026-11-19T00:00:00+00:00", "1:bad"],
+        ["2026-11-19T00:00:00", "1:5"],
+        ["2026-11-19T00:00:00+00:00", "1:" + "9" * 30],
+    ):
+        r = client.get(
+            "/api/directory/changes",
+            params={"since": LONG_AGO, "cursor": encode_key_cursor(key)},
+            headers=_auth(analyst),
+        )
+        assert r.status_code == 400, (key, r.text)

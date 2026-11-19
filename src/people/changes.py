@@ -25,7 +25,9 @@ def _decode(cursor: str | None) -> tuple[datetime, str] | None:
         if key is None:
             return None
         at = datetime.fromisoformat(key[0])
-        if key[1][:2] not in (f"{STORED}:", f"{ORPHAN}:"):
+        if at.tzinfo is None or key[1][:2] not in (f"{STORED}:", f"{ORPHAN}:"):
+            raise ValueError("malformed cursor")
+        if key[1].startswith(f"{STORED}:") and not 0 <= int(key[1][2:]) < 2**63:
             raise ValueError("malformed cursor")
         return at, key[1]
     except ValueError:
