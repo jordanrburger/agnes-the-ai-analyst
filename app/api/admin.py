@@ -1256,15 +1256,14 @@ _CHAT_LLM_PROVIDERS = ("anthropic", "vertex", "gateway", "main")
 
 def _validate_chat_llm_route(before: dict, prospective: dict) -> None:
     from app.api.server_config_overview import _chat_enabled
-    from app.chat.copilot_providers import chat_needs_claude
-    from app.chat.llm_main import claude_credential, dispatcher_set
+    from app.chat.llm_main import NO_KEY, claude_credential, dispatcher_set, main_anthropic_key, refusal_message
     from connectors.llm.vertex_provider import invalid_vertex_setting
 
     enabled, after = _chat_enabled(prospective)
     if not enabled:
         return
     _, earlier = _chat_enabled(before)
-    keys = ("llm_provider", "llm_auth", "follows_main", "vertex_project_id", "vertex_region")
+    keys = ("llm_provider", "llm_auth", "follows_main", "main_kind", "vertex_project_id", "vertex_region")
     if all(getattr(earlier, key) == getattr(after, key) for key in keys):
         return
     provider = _chat_llm_provider(_chat_llm_block(prospective))
@@ -1288,18 +1287,18 @@ def _validate_chat_llm_route(before: dict, prospective: dict) -> None:
                 "The server sends chat through an LLM dispatcher, which can't be combined with Vertex AI. Ask "
                 "whoever runs the server to remove it first (LLM_DISPATCHER_URL).",
             )
+    if after.llm_provider == "vertex":
+        block = "ai.vertex" if after.follows_main else "chat.llm.vertex"
         for leaf, value in (("project_id", after.vertex_project_id), ("region", after.vertex_region)):
             if not value:
                 raise _ai_routing_refusal(
                     "chat_llm_vertex_unconfigured",
-                    f"chat.llm.vertex.{leaf}",
-                    f"Chat on Vertex AI needs chat.llm.vertex.{leaf}; set it first.",
+                    f"{block}.{leaf}",
+                    f"Chat on Vertex AI needs {block}.{leaf}; set it first.",
                 )
         bad = invalid_vertex_setting(after.vertex_project_id, after.vertex_region)
         if bad:
-            raise _ai_routing_refusal(
-                "chat_llm_vertex_unconfigured", f"chat.llm.vertex.{bad}", f"chat.llm.vertex.{bad} is malformed"
-            )
+            raise _ai_routing_refusal("chat_llm_vertex_unconfigured", f"{block}.{bad}", f"{block}.{bad} is malformed")
     if after.llm_provider == "vertex" and os.environ.get("TESTING", "").lower() not in ("1", "true"):
         from app.auth.vertex_gcp import credentials_resolvable
 
@@ -1311,9 +1310,14 @@ def _validate_chat_llm_route(before: dict, prospective: dict) -> None:
                 "The server has no Google Cloud credentials, so chat can't call Vertex AI. Ask whoever runs the "
                 "server to set them up first.",
             )
-    if after.llm_provider in ("vertex", "gateway") or after.follows_main:
+    if after.llm_provider in ("vertex", "gateway"):
         return
-    if chat_needs_claude(after) and not claude_credential(after):
+    needs_claude = bool(_chat_claude_needs(prospective))
+    if after.follows_main:
+        if needs_claude and after.llm_provider == "anthropic" and not main_anthropic_key():
+            raise _ai_routing_refusal(NO_KEY, "ai.api_key", refusal_message(NO_KEY, after.main_kind))
+        return
+    if needs_claude and not claude_credential(after):
         field = "chat.llm.auth" if after.llm_auth == "workload_identity" else "chat.llm.provider"
         message = (
             "Chat signs in to Anthropic with workload identity, but the server's federation settings are missing. "

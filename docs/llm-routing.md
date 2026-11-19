@@ -1256,7 +1256,6 @@ To move to the gateway: put the dispatcher's host in
 `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, turn on `chat_llm_gateway`, store its key
 with `agnes admin ai-key set --chat-gateway`, save `chat.llm.provider: gateway`
 with its address in `chat.llm.gateway.base_url` (acknowledging the host), then
-unset `LLM_DISPATCHER_URL` and restart. Until that restart chat keeps using the
-dispatcher; after it, the gateway serves every path and a forgotten
-`LLM_DISPATCHER_URL` is ignored with a warning, so chat never goes to
-Anthropic in between.
+unset `LLM_DISPATCHER_URL` at the next restart. From that save the gateway
+serves every path and a still-set `LLM_DISPATCHER_URL` is ignored (with a
+warning at the next start), so chat never goes to Anthropic in between.

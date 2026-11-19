@@ -164,17 +164,20 @@ function ChatGatewayConnection({
         removeNote: "Chat on the gateway can't answer until a new key is added.",
       }
   const anthropicKey: ConnectionKey | undefined =
-    r.anthropic_api_key_source === 'page'
+    r.anthropic_api_key_source !== 'server'
       ? {
           ...anthropicKeyField(r, client, refresh),
-          hint: 'Not used while chat runs through your LLM gateway.',
+          hint: 'Not used while chat runs through your LLM gateway. Add one here first if chat should go back to its own Anthropic key.',
           removeNote:
             'Chat runs through your LLM gateway, so removing this key does not change chat.',
-          onRemove: async () => {
-            await client.removeChatKey()
-            await refresh()
-            return 'Removed. Chat is not affected.'
-          },
+          onRemove:
+            r.anthropic_api_key_source === 'page'
+              ? async () => {
+                  await client.removeChatKey()
+                  await refresh()
+                  return 'Removed. Chat is not affected.'
+                }
+              : undefined,
           onSave: async (value) => {
             await client.saveChatKey(value)
             await refresh()
@@ -236,16 +239,19 @@ function ChatMainConnection({ r, client }: { r: ChatReadiness; client: ServerCon
       `${failure.text}${r.llm_runtime?.detail ? ` (${r.llm_runtime.detail})` : ''} The note clears once the main provider answers chat again.`,
   ].filter(Boolean) as string[]
   const chatKey: ConnectionKey | undefined =
-    r.anthropic_api_key_source === 'page'
+    r.anthropic_api_key_source !== 'server'
       ? {
           ...anthropicKeyField(r, client, refresh),
-          hint: 'Not used while chat runs on the main provider.',
+          hint: 'Not used while chat runs on the main provider. Add one here first if chat should go back to its own Anthropic key.',
           removeNote: 'Chat runs on the main provider, so removing this key does not change chat.',
-          onRemove: async () => {
-            await client.removeChatKey()
-            await refresh()
-            return 'Removed. Chat is not affected.'
-          },
+          onRemove:
+            r.anthropic_api_key_source === 'page'
+              ? async () => {
+                  await client.removeChatKey()
+                  await refresh()
+                  return 'Removed. Chat is not affected.'
+                }
+              : undefined,
           onSave: async (value) => {
             await client.saveChatKey(value)
             await refresh()

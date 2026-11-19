@@ -78,8 +78,14 @@ def remove_ai_key(admin: dict = Depends(require_super_admin)) -> None:
     log_safe(user_id=admin.get("id"), action="ai.key.update", resource="ai", params={"removed": ["api_key"]})
 
 
+def _chat_gateway_provider(name: str) -> bool:
+    from app.chat.llm_gateway import configured_provider, gateway_enabled
+
+    return bool(name) and configured_provider() == name and gateway_enabled()
+
+
 def _routing_provider(name: str) -> str:
-    if not routing_enabled():
+    if not routing_enabled() and not _chat_gateway_provider(name):
         raise HTTPException(status_code=404, detail={"code": "llm_model_routing_disabled", "message": "Not found"})
     if not PROVIDER_NAME.fullmatch(name):
         raise HTTPException(

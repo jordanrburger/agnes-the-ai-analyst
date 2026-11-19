@@ -411,6 +411,14 @@ def test_a_live_change_of_chats_provider_is_refused_when_chat_could_not_run_on_i
     assert saved({"provider": "anthropic"}) == (422, "chat_llm_no_credential", "chat.llm.provider")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-chat-KEY")
     assert saved({"provider": "anthropic"}) == (200, "", "")
+    main_vertex = {"provider": "vertex", "vertex": {"project_id": "proj-1", "region": "evil.example.com/x"}}
+    resp = seeded_app["client"].post(
+        "/api/admin/server-config",
+        json={"sections": {"ai": main_vertex, "chat": {"enabled": True, "llm": {"provider": "main"}}}},
+        headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+    )
+    assert (resp.status_code, resp.json()["detail"]["error"]) == (422, "chat_llm_vertex_unconfigured")
+    assert saved({"provider": "main"}) == (422, "chat_main_provider_no_key", "ai.api_key")
 
 
 _ROUTER = {"provider": "openai_compat", "base_url": "https://llm.example.com/v1", "models": ["open-large"]}

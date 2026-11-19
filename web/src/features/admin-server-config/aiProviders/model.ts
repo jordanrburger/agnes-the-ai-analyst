@@ -338,11 +338,11 @@ export function chatSwitchText(
   chatMain: ChatMain | null,
   rows: ProviderRow[] | null,
 ): string {
-  const restart = 'This applies from chat’s next message.'
+  const when = 'This applies from chat’s next message.'
   if (to === 'own')
     return chatMain?.own_key_stored
-      ? `Chat’s Claude calls will go to Anthropic with the chat key. Agnes’s own AI calls stay on the main provider. ${restart}`
-      : `Chat’s Claude calls will go to Anthropic with the chat key, but no chat key is stored, so Agnes won’t save this until you add one on the Chat key card. ${restart}`
+      ? `Chat’s Claude calls will go to Anthropic with the chat key. Agnes’s own AI calls stay on the main provider. ${when}`
+      : `Chat’s Claude calls will go to Anthropic with the chat key, but no chat key is stored, so Agnes won’t save this until you add one on the Chat key card. ${when}`
   const main = rows?.find((r) => r.role === 'main')
   const chat =
     rows?.find((r) => r.role === 'chat') ??
@@ -355,7 +355,7 @@ export function chatSwitchText(
     own = stored ? ' The chat key stays stored but is no longer used.' : ''
   else if (chat)
     own = ` Chat stops using ${chat.name ?? chat.kind_label}.${stored ? ' Its key stays stored but is no longer used.' : ''}`
-  return `Chat’s Claude calls will go to the main provider (${label}), ${how}.${own} ${restart}`
+  return `Chat’s Claude calls will go to the main provider (${label}), ${how}.${own} ${when}`
 }
 
 export function speaksAnthropic(row: ProviderRow): boolean {

@@ -103,6 +103,17 @@ export function ProviderDialog({
   const run = async (confirmations: string[]) => {
     setBusy(true)
     setRefusal(null)
+    const key = form.key.trim()
+    const keyFirst = main && !!key && needsKey(form.kind)
+    if (keyFirst) {
+      try {
+        await client.setAiKey(key)
+      } catch (err) {
+        setBusy(false)
+        setRefusal({ field: 'key', text: refusalOf(err, 'Paste it again and save.').text })
+        return
+      }
+    }
     try {
       const pending = changes()
       if (pending.length) await save(pending, confirmations)
@@ -118,11 +129,9 @@ export function ProviderDialog({
     }
     setAsking(null)
     setConfigSaved(true)
-    const key = form.key.trim()
-    if (key && needsKey(form.kind)) {
+    if (key && needsKey(form.kind) && !keyFirst) {
       try {
-        if (main) await client.setAiKey(key)
-        else await client.setProviderKey(form.name, key)
+        await client.setProviderKey(form.name, key)
         await queryClient.invalidateQueries({ queryKey: ['server-config'] })
       } catch (err) {
         setBusy(false)
@@ -134,11 +143,12 @@ export function ProviderDialog({
       }
     }
     setBusy(false)
-    const chatWaits = main && chatFollowsMain && !sameSettings(form, start)
+    if (keyFirst) await queryClient.invalidateQueries({ queryKey: ['server-config'] })
+    const chatMoves = main && chatFollowsMain && !sameSettings(form, start)
     toast.success(
       adding
         ? `Added ${form.name}.`
-        : `Saved ${name}.${chatWaits ? ' Chat keeps using the earlier one until Agnes restarts.' : ''}`,
+        : `Saved ${name}.${chatMoves ? ' Chat uses it from its next message.' : ''}`,
     )
     onClose()
   }
