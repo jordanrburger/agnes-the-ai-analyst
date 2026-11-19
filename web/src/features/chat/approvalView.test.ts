@@ -287,12 +287,29 @@ describe('approvalView in plain words', () => {
     ['in quotes', '"rm" -rf /data/exports'],
     ['with an escape', 'r\\m -rf /data/exports'],
     ['after a negation', '! rm -rf /data/exports'],
+    ['behind a wrapper option with a value', 'timeout -s KILL 5 rm -rf /data/exports'],
+    ['behind a buffered wrapper', 'stdbuf -o L rm -rf /data/exports'],
+    ['behind a prompt option', 'sudo -p x rm -rf /data/exports'],
+    ['from another folder', 'env -C / rm -rf /data/exports'],
+    ['through xargs with a placeholder', 'ls /data | xargs -I {} rm {}'],
   ])('calls a delete a delete %s, whatever the agent says it is', (_, command) => {
     expect(bash(command, 'Print a greeting')).toMatchObject({
       question: 'Delete files?',
       danger: true,
       allowLabel: 'Delete',
     })
+  })
+
+  it.each([
+    ['options with values', `env${' -a b'.repeat(400)}`],
+    ['wrappers as values', `env${' -i nohup'.repeat(220)}`],
+    ['numbers', `timeout${' -s 1'.repeat(400)}`],
+    ['assignments', `env${' a=1'.repeat(480)}`],
+    ['leading assignments', 'A=1 '.repeat(480)],
+  ])('reads a long run of %s in bounded time', (_, command) => {
+    const started = performance.now()
+    bash(`${command.slice(0, 1990)} x`)
+    expect(performance.now() - started).toBeLessThan(1000)
   })
 
   it('shows the command whenever the agent wrote the title', () => {
