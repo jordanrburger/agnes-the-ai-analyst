@@ -6,6 +6,7 @@ describe('notification mode', () => {
     expect(notifyMode([])).toBeNull()
     expect(notifyMode([{ events: ['comment'] }, { events: ['version'] }])).toBe('every')
     expect(notifyMode([{ events: ['comment'] }])).toBe('comments')
+    expect(notifyMode([{ events: ['version'] }])).toBe('versions')
     expect(notifyMode([{ events: ['read'] }])).toBe('custom')
   })
 })

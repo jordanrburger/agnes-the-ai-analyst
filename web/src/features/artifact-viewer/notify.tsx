@@ -34,10 +34,12 @@ const CHOICES: { mode: NotifyTarget; title: string; detail: string }[] = [
 
 export function notifyMode(
   watches: readonly { events?: readonly string[] | null }[],
-): NotifyMode | 'custom' | null {
+): NotifyMode | 'versions' | 'custom' | null {
   if (watches.length === 0) return null
-  if (watches.some((w) => w.events?.includes('version'))) return 'every'
-  if (watches.some((w) => w.events?.includes('comment'))) return 'comments'
+  const has = (event: WatchEvent) => watches.some((w) => w.events?.includes(event))
+  if (has('version') && has('comment')) return 'every'
+  if (has('comment')) return 'comments'
+  if (has('version')) return 'versions'
   return 'custom'
 }
 
@@ -123,16 +125,8 @@ export function NotifyControl({
       const reachable = own.filter((w) => w.channel_id)
       if (reachable.length > 0) {
         for (const change of notifyChanges(reachable, next)) {
-          await detail.unwatch(artifact.id, change.id)
-          if (change.to.length === 0) continue
-          try {
-            await channelsApi.watch(artifact.id, change.channel, change.to as WatchEvent[])
-          } catch (error) {
-            await channelsApi
-              .watch(artifact.id, change.channel, change.from as WatchEvent[])
-              .catch(() => undefined)
-            throw error
-          }
+          if (change.to.length === 0) await detail.unwatch(artifact.id, change.id)
+          else await detail.updateWatch(artifact.id, change.id, change.to as WatchEvent[])
         }
         return done
       }
@@ -148,9 +142,9 @@ export function NotifyControl({
     },
     onSuccess: (message) => {
       if (message) toast.success(message)
-      void refresh()
     },
     onError: (e) => toast.error(watchErrorText(e, 'Could not change what you follow')),
+    onSettled: () => void refresh(),
   })
 
   const digest = useMutation({
@@ -179,9 +173,11 @@ export function NotifyControl({
       ? 'every change'
       : mode === 'comments'
         ? 'comments only'
-        : mode === 'custom'
-          ? 'other changes'
-          : 'daily digest'
+        : mode === 'versions'
+          ? 'new versions'
+          : mode === 'custom'
+            ? 'other changes'
+            : 'daily digest'
   const busy = choose.isPending || digest.isPending
   const Icon = on ? BellRing : Bell
   return (
@@ -203,7 +199,9 @@ export function NotifyControl({
         <DropdownMenu.Content align="end">
           <DropdownMenu.Label>Notify me about</DropdownMenu.Label>
           <DropdownMenu.RadioGroup
-            value={mode === 'every' || mode === 'comments' ? mode : 'off'}
+            value={
+              mode === 'every' || mode === 'comments' ? mode : mode === 'versions' ? '' : 'off'
+            }
             onValueChange={(next: string) => {
               const choice = CHOICES.find((c) => c.mode === next)
               if (choice) choose.mutate(choice.mode)

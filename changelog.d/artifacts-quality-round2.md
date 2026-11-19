@@ -1,3 +1,6 @@
+### Added
+- Artifacts: change what an existing watch delivers in place (`PATCH /api/artifacts/{id}/watches/{watch_id}`, `agnes artifact watch update`, MCP `artifact_watch_update`); the watch keeps its id and anything already queued, and kinds it already has stay allowed.
+
 ### Changed
 - Artifact viewer: the title menu (now with a chevron) groups every action into view, share, manage and trash, without duplicates; on phones it also holds the status.
 - Artifacts: "Follow" with a bell replaces "Watch" everywhere; the viewer's bell offers Every change, Comments only or Off and keeps any other notification events you set.
@@ -19,6 +22,7 @@
 
 ### Fixed
 - A copied presentation link opens a full presentation that fills the window, instead of a half-presentation that Esc couldn't leave.
-- Leaving browser full screen during a presentation no longer ends the presentation.
-- Version compare no longer breaks on a block whose text matches a built-in object name.
+- Turning off the slides' own Full screen during a presentation that fills the window no longer ends the presentation; Esc from Present still leaves it in one step.
+- Version compare no longer breaks on a block whose text matches a built-in object name, and word highlights stay aligned around emoji.
+- The viewer's bell changes a follow in place instead of removing and re-adding it, so queued notes survive and a follow is never lost when a change is refused; a version-only follow shows as "new versions"; and setting up a first channel keeps the Comments only choice.
 - Pages no longer scroll 1px sideways on phones.

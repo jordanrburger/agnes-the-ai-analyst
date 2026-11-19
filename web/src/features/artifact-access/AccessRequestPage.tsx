@@ -143,7 +143,7 @@ function Recipient({ context }: { context: AccessContext | null }) {
 
 function RequestCard({ facts }: { facts: Fact[] }) {
   return (
-    <div className="tw:rounded-xl tw:bg-muted tw:px-4 tw:py-3">
+    <div className="tw:rounded-[var(--ds-radius-card)] tw:bg-muted tw:px-4 tw:py-3">
       <FactList label="Your request" facts={facts} />
     </div>
   )

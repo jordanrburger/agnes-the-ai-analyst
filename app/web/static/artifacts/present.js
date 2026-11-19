@@ -206,7 +206,7 @@ html.agnes-presenting.agnes-present-scroll body {
   var MIN_SCALE = 0.3;
   var MAX_SCALE = 2;
   var RESIZE_DEBOUNCE_MS = 150;
-  var HIDE_DELAY_MS = 2000; // auto-hide the toolbar after this long without pointer/key activity
+  var HIDE_DELAY_MS = 2000;
 
   var active = false;
   var styleEl = null;
@@ -542,9 +542,6 @@ html.agnes-presenting.agnes-present-scroll body {
     });
   }
 
-  /* The depth-0 elements a slide actually shows, in the same order
-     `fitElements` should measure together — one element for "explicit"
-     (the mark itself), every kept depth-0 element for the other rules. */
   function keptElementsFor(slide) {
     if (detection.rule === "explicit") {
       var markEl = elements[slide.nodeIndexes[0]];

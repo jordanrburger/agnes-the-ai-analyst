@@ -197,12 +197,16 @@ function WatchForm({
   const ids = { channel: useId(), target: useId(), events: useId() }
   const known: WatchChannel[] = channels?.data ?? []
   const [channel, setChannel] = useState<string | null>(null)
-  const [events, setEvents] = useState<Record<WatchEvent, boolean>>({
-    version: true,
-    comment: true,
-    read: false,
-    expiry: false,
-  })
+  const startEvents = (): Record<WatchEvent, boolean> => {
+    const chosen = quickEvents ?? ['version', 'comment']
+    return {
+      version: chosen.includes('version'),
+      comment: chosen.includes('comment'),
+      read: chosen.includes('read'),
+      expiry: chosen.includes('expiry'),
+    }
+  }
+  const [events, setEvents] = useState(startEvents)
   const offered = watchEventsFor(canManage && channels?.manager_events === true)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -333,8 +337,7 @@ function WatchForm({
                   <ButtonInline
                     aria-expanded={showAdvanced}
                     onClick={() => {
-                      if (advanced)
-                        setEvents({ version: true, comment: true, read: false, expiry: false })
+                      if (advanced) setEvents(startEvents())
                       setAdvanced((v) => !v)
                     }}
                   >

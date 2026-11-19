@@ -123,18 +123,21 @@
     var node;
     while ((node = walker.nextNode())) {
       var text = node.nodeValue || "";
-      for (var i = 0; i < text.length; i++) {
-        var ch = text.charAt(i);
+      var i = 0;
+      while (i < text.length) {
+        var ch = String.fromCodePoint(text.codePointAt(i));
+        var at = { node: node, offset: i, end: i + ch.length };
+        i = at.end;
         if (/[\u200b\u200c\u200d\u2060\ufeff]/.test(ch)) continue;
         if (/\s/.test(ch)) {
-          if (positions.length && !pending) pending = { node: node, offset: i };
+          if (positions.length && !pending) pending = at;
           continue;
         }
         if (pending) {
           positions.push(pending);
           pending = null;
         }
-        positions.push({ node: node, offset: i });
+        positions.push(at);
       }
     }
     return positions;
@@ -161,8 +164,8 @@
       for (var k = start; k < end; k++) {
         var at = positions[k];
         var last = pieces[pieces.length - 1];
-        if (last && last.node === at.node && last.end === at.offset) last.end = at.offset + 1;
-        else pieces.push({ node: at.node, start: at.offset, end: at.offset + 1 });
+        if (last && last.node === at.node && last.end === at.offset) last.end = at.end;
+        else pieces.push({ node: at.node, start: at.offset, end: at.end });
       }
     }
     if (!pieces.length) return;

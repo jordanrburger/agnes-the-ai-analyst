@@ -1608,7 +1608,11 @@ export function useArtifactViewer(
                     { label: 'Set a review date…', onSelect: () => setSettings('lifecycle') },
                   ],
                 }
-              : { label: a.status === 'final' ? 'Status: Final' : 'Status: Draft', disabled: true }
+              : {
+                  label: a.status === 'final' ? 'Status: Final' : 'Status: Draft',
+                  disabled: true,
+                  disabledReason: 'You need Editor access to change the status.',
+                }
             : undefined,
         rotate: () => setDialog({ kind: 'confirm', action: 'rotate' }),
         setPassword: () => setDialog({ kind: 'password' }),
