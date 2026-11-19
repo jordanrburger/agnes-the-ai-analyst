@@ -362,6 +362,23 @@ const scenarios = {
     port.onmessage({data: {type: 'draft-restore-late', fields: {'f:i:notes': 'again', 'f:n:q#1': 'server again'}}});
     return {q0: f.q0.value, q1: f.q1.value, first, notes: f.notes.value};
   },
+  async a_late_removal_clears_a_multi_select_and_a_checkbox() {
+    const f = form();
+    restore({'f:n:tags#0': '["x"]', 'f:n:agree#0': 'true'});
+    const restored = {tags: f.tags.options.map(o => o.selected), agree: f.agree.checked};
+    port.onmessage({data: {type: 'draft-restore-late', fields: {'f:n:tags#0': '', 'f:n:agree#0': ''}}});
+    return {restored, tags: f.tags.options.map(o => o.selected), agree: f.agree.checked};
+  },
+  async every_late_restore_lands_in_an_untouched_field() {
+    const f = form();
+    restore({'f:i:notes': 'v0'});
+    const seen = [];
+    for (let i = 1; i <= 7; i++) {
+      port.onmessage({data: {type: 'draft-restore-late', fields: {'f:i:notes': 'v' + i}}});
+      seen.push(f.notes.value);
+    }
+    return {seen};
+  },
   async a_late_restore_clears_an_untouched_field_the_server_removed() {
     const f = form();
     restore({'f:i:notes': 'old'});
@@ -1098,6 +1115,33 @@ const scenarios = {
     storageEvent(key, store.get(key));
     return {value: tabA.values().q, unacked: Object.keys(tabA.unacked())};
   },
+  async an_answer_confirms_only_the_exact_value_that_was_sent() {
+    const key = 'agnes.draft.v1:s1:25::g:me';
+    const realNow = Date.now;
+    Date.now = () => 7000;
+    const tabA = D.store(key, 'g:me');
+    const tabB = D.store(key, 'g:me');
+    tabA.set('q', 'A');
+    const sent = tabA.unacked();
+    tabA.flush();
+    tabB.set('q', 'Z');
+    tabB.flush();
+    storageEvent(key, store.get(key));
+    tabA.ack({q: 1}, sent);
+    Date.now = realNow;
+    return {sent: sent.q.v, value: tabA.values().q, unacked: Object.keys(tabA.unacked())};
+  },
+  async server_a_keepalive_answer_confirms_what_it_sent() {
+    await settle();
+    const n = hello();
+    n.postMessage({type: 'draft-set', key: 'k', value: 'short'});
+    runTimers();
+    server.put = {acked: {k: 1}};
+    pagehide();
+    await settle();
+    runTimers();
+    return {keepalive: fetches.filter(f => f.keepalive).length, acked: saved().acked.k};
+  },
   async loading_after_a_sign_out_marker_restores_nothing() {
     const key = 'agnes.draft.v1:s1:24::g:me';
     const tab = D.store(key, 'g:me');
@@ -1504,6 +1548,16 @@ def test_tabs_merge_keeps_a_confirmation_with_the_value_it_belongs_to():
     assert result == {"value": "unsent elsewhere", "unacked": ["q"]}
 
 
+def test_an_answer_confirms_only_the_exact_value_that_was_sent():
+    result = _chrome("an_answer_confirms_only_the_exact_value_that_was_sent")
+    assert result == {"sent": "A", "value": "Z", "unacked": ["q"]}
+
+
+def test_a_keepalive_answer_confirms_what_it_sent():
+    result = _chrome("server_a_keepalive_answer_confirms_what_it_sent")
+    assert result == {"keepalive": 1, "acked": 1}
+
+
 def test_loading_the_server_copy_after_a_sign_out_restores_nothing():
     result = _chrome("loading_after_a_sign_out_marker_restores_nothing")
     assert result == {"shown": None, "gone": True, "values": {}, "stored": False}
@@ -1547,6 +1601,18 @@ def test_each_late_restore_fills_only_untouched_fields():
     result = _draft_helper("a_late_restore_fills_only_untouched_fields_each_time")
     assert (result["q0"], result["q1"], result["first"]) == ("server", "typed", "server note")
     assert result["notes"] == "again"
+
+
+def test_a_late_removal_clears_a_multi_select_and_a_checkbox():
+    result = _draft_helper("a_late_removal_clears_a_multi_select_and_a_checkbox")
+    assert result["restored"] == {"tags": [True, False, False], "agree": True}
+    assert result["tags"] == [False, False, False]
+    assert result["agree"] is False
+
+
+def test_seven_late_restores_in_a_row_all_land_in_an_untouched_field():
+    result = _draft_helper("every_late_restore_lands_in_an_untouched_field")
+    assert result["seen"] == [f"v{i}" for i in range(1, 8)]
 
 
 def test_a_late_restore_clears_an_untouched_field_the_server_removed():

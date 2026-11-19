@@ -340,9 +340,12 @@
         }
         return null;
       },
-      ack: function (revs) {
+      ack: function (revs, sent) {
         Object.keys(revs || {}).forEach(function (key) {
-          if (record.fields[key] && typeof revs[key] === "number" && revs[key] > (record.acked[key] || 0)) { record.acked[key] = revs[key]; }
+          var entry = record.fields[key];
+          var mine = sent && Object.prototype.hasOwnProperty.call(sent, key) ? sent[key] : null;
+          if (!entry || !mine || typeof revs[key] !== "number" || revs[key] !== mine.rev || !same(entry, mine)) { return; }
+          if (revs[key] > (record.acked[key] || 0)) { record.acked[key] = revs[key]; }
         });
         schedule();
       },

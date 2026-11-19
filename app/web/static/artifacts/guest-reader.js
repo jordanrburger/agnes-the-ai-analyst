@@ -266,7 +266,7 @@
     serverCall("PUT", rowUrl, JSON.stringify({ fields: changes })).then(function (body) {
       syncing = false;
       if (!body || drafts.gone()) { return; }
-      drafts.ack(body.acked || {});
+      drafts.ack(body.acked || {}, changes);
       synced = true;
       showDraft();
     }, function (failure) {
@@ -285,7 +285,14 @@
       window.fetch(rowUrl, {
         method: "PUT", keepalive: true, credentials: "same-origin",
         headers: { "content-type": "application/json", "x-agnes-draft-reader": draftReader }, body: body
-      }).then(refusal).catch(function () {});
+      }).then(function (response) {
+        return refusal(response).then(function (refused) {
+          if (refused || !response.ok) { return null; }
+          return response.json().then(function (answer) {
+            if (answer && !drafts.gone()) { drafts.ack(answer.acked || {}, changes); }
+          });
+        });
+      }).catch(function () {});
     } catch (e) { return; }
   }
 
