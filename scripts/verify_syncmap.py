@@ -267,6 +267,8 @@ def _without_bounds(node: object, *, names: bool = False) -> object:
     for key, value in node.items():
         if key in bounds or (key in NON_TYPE_BEARING_TEXT_KEYWORDS and isinstance(value, str)):
             continue
+        if key == "additionalProperties" and value is False and node_type == "object":
+            continue
         if key in VERBATIM_VALUE_KEYWORDS:
             kept[key] = value
         else:
