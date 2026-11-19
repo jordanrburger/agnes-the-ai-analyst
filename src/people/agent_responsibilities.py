@@ -8,6 +8,11 @@ from src.repositories import agent_responsibilities_repo, capabilities_repo
 from src.repositories.capabilities_pg import LISTED_STATES
 from src.repository_errors import CapabilityNameTaken
 
+
+class CapabilityLimitReached(Exception):
+    pass
+
+
 MAX_RESPONSIBILITIES = 10
 RESPONSIBILITY_MAX = 300
 BY_AGENT = "agent"
@@ -84,8 +89,11 @@ def held_capabilities(agent_id: str) -> list[dict[str, Any]]:
     return [{"name": r["name"], "description": r.get("description")} for r in rows]
 
 
-def apply_capabilities(agent_id: str, wanted: list[dict[str, Any]], owner_id: str) -> None:
+def apply_capabilities(agent_id: str, wanted: list[dict[str, Any]], owner_id: str) -> list[dict[str, Any]]:
+    from src.people.capabilities import MAX_ACTIVE
+
     repo = capabilities_repo()
+    promoted: list[dict[str, Any]] = []
     held = {
         r["name"].lower(): r
         for r in repo.for_holders([("agent", agent_id)], LISTED_STATES).get(("agent", agent_id), [])
@@ -110,6 +118,10 @@ def apply_capabilities(agent_id: str, wanted: list[dict[str, Any]], owner_id: st
             "confirmed_by_holder_at": now,
             "created_by_user_id": owner_id,
         }
+        if repo.count_active("agent", agent_id) >= MAX_ACTIVE:
+            proposed = repo.for_holders([("agent", agent_id)], ("proposed",)).get(("agent", agent_id), [])
+            if not any(r["name"].lower() == item["name"].lower() for r in proposed):
+                raise CapabilityLimitReached(item["name"])
         try:
             repo.create(fields)
         except CapabilityNameTaken:
@@ -117,10 +129,13 @@ def apply_capabilities(agent_id: str, wanted: list[dict[str, Any]], owner_id: st
             match = next((r for r in proposed if r["name"].lower() == item["name"].lower()), None)
             if match is None:
                 raise
-            repo.update(
+            updated = repo.update(
                 match["id"],
                 expect_states=("proposed",),
                 state="declared",
                 confirmed_by_holder_at=now,
                 description=item.get("description"),
             )
+            if updated is not None:
+                promoted.append(updated)
+    return promoted

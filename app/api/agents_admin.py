@@ -2232,6 +2232,7 @@ async def update_agent(
         raise _err(400, "slug_immutable", "slug cannot be changed after creation")
     place_requested = _requested_place(supplied, before, user)
     responsibilities = _requested_responsibilities(supplied, before, user)
+    responsibilities_change_id: str | None = None
     refuse_restricted_control_fields(user, set(supplied))
     if before["owner_user_id"] != user["id"] and user.get("credential_surface") not in (None, "all"):
         raise _err(403, "agent_not_owned", "Only the owner can edit this agent with this credential")
@@ -2466,9 +2467,14 @@ async def update_agent(
         apply_place(before, place_values, user["id"])
         _audit(user["id"], "agent.update", agent_id, {"fields": sorted(place_requested)})
     if responsibilities is not None:
-        from src.people.agent_responsibilities import apply_responsibilities
+        from app.api.agent_settings_changes import record_owner_responsibilities
+        from src.people.agent_responsibilities import apply_responsibilities, origins_of, texts_of
 
+        held, origins = texts_of(agent_id), origins_of(agent_id)
         apply_responsibilities(agent_id, responsibilities, user["id"], None)
+        responsibilities_change_id = record_owner_responsibilities(
+            agent_id, user["id"], held, origins, responsibilities
+        )
         _audit(
             user["id"],
             "agent.update",
@@ -2493,6 +2499,8 @@ async def update_agent(
     if places and agent_id in places:
         out["accountability"] = places[agent_id]
     _attach_responsibilities(out, agent_id)
+    if responsibilities_change_id:
+        out["responsibilities_change_id"] = responsibilities_change_id
     return out
 
 

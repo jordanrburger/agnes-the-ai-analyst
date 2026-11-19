@@ -1,10 +1,4 @@
-"""What an agent answers for: ordered Responsibilities with who proposed and who approved each.
-
-The downgrade copies every row of `agent_responsibilities` into `directory_downgrade_stash` before it drops
-the table. The upgrade recreates the table and writes the rows back with the same `(agent_id, position)`,
-skipping a row whose agent was deleted while the database was rolled back and clearing a reviewer who was.
-
-Revision ID: 0599_agent_responsibilities
+"""Revision ID: 0599_agent_responsibilities
 Revises: 0598_correction_manager_confirm
 """
 
