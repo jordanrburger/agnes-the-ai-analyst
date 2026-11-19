@@ -29005,6 +29005,7 @@ export interface components {
             columns: {
                 [key: string]: unknown;
             }[];
+            key_column?: string | null;
             max_pages: number;
             missing_rows_are_empty: boolean;
             name: string;

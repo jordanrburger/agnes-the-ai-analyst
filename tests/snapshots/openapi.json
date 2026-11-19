@@ -15185,6 +15185,17 @@
             "title": "Columns",
             "type": "array"
           },
+          "key_column": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key Column"
+          },
           "max_pages": {
             "title": "Max Pages",
             "type": "integer"
