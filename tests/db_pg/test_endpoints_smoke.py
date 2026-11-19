@@ -317,6 +317,11 @@ class TestArtifactThumbsSmoke:
             headers={**h, "If-None-Match": bundle.headers["etag"]},
         )
         assert again.status_code == 304 and again.content == b""
+        from src.repositories import audit_repo
+
+        audited, _ = audit_repo().query(action="artifact.thumbs.read", limit=10)
+        assert sorted(row["params"]["not_modified"] for row in audited) == [False, True]
+        assert all(artifact_id not in str(row["params"]) for row in audited)
         anonymous = c.get("/api/artifacts/thumbs", params={"w": 480, "ids": artifact_id})
         assert anonymous.status_code == 401 and anonymous.headers["cache-control"] == "no-store"
         cover_copy = c.get(f"/api/artifacts/{artifact_id}/cover", params={"w": 480}, headers=h)

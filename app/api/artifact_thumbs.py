@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from app.artifacts.access import artifacts_enabled, human_id
 from app.auth.dependencies import get_optional_user
 from src.artifacts import thumbs
+from src.audit_helpers import log_safe
 
 router = APIRouter(prefix="/api/artifacts", tags=["artifacts"])
 
@@ -36,6 +37,14 @@ def _etag(user: Any, ids: list[str], width: int, hashes: dict[str, str]) -> str:
         [type(user).__name__, human_id(user), width, ids, sorted(hashes.items())], separators=(",", ":")
     )
     return 'W/"' + hashlib.sha256(payload.encode("utf-8")).hexdigest()[:32] + '"'
+
+
+def _audit(user: Any, width: int, requested: int, returned: int, *, not_modified: bool) -> None:
+    log_safe(
+        user_id=human_id(user),
+        action="artifact.thumbs.read",
+        params={"width": width, "requested": requested, "returned": returned, "not_modified": not_modified},
+    )
 
 
 def _matches(header: str | None, etag: str) -> bool:
@@ -78,6 +87,7 @@ def get_thumbs(
     etag = _etag(user, wanted, w, hashes)
     headers = {"Cache-Control": _CACHE, "Vary": "Cookie", "ETag": etag}
     if _matches(request.headers.get("if-none-match"), etag):
+        _audit(user, w, len(wanted), len(hashes), not_modified=True)
         return Response(status_code=304, headers=headers)
     images = thumbs.bundle_images(hashes, w)
     body = {
@@ -87,4 +97,5 @@ def get_thumbs(
     }
     if len(body) != len(hashes):
         headers["ETag"] = _etag(user, wanted, w, {key: value["sha"] for key, value in body.items()})
+    _audit(user, w, len(wanted), len(body), not_modified=False)
     return JSONResponse(content=body, headers=headers)

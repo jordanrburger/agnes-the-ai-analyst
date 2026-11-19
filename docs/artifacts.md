@@ -2825,7 +2825,8 @@ stored cover instead of resizing it on every view (`src/artifacts/thumbs.py`).
   Postgres-only; primary key `artifact_id, width`, rows cascade with the
   artifact) holds one WebP per width in `render.previews.sizes` (default
   `[480, 240]`, each 64-1200, at most 4), quality 70, method 6, never upscaled,
-  with its sha256, the head version number, the cover source and a 16 px blurred
+  with its sha256, the head version number, the cover source, the sha256 of the
+  cover it was made from and a 16 px blurred
   WebP placeholder as a `data:` URL. Only stored covers get copies: `author` and
   `extracted`; the generated card gets none, and the card keeps its page sheet.
 - **When it is written.** `thumbs.refresh(artifact_id)` runs after a publish
@@ -2837,14 +2838,16 @@ stored cover instead of resizing it on every view (`src/artifacts/thumbs.py`).
   that the cover it encoded is still the winning one (a slower, older refresh
   never overwrites a newer one). A failure is logged and never fails the
   publish or the cover change. The `artifact-thumbs-fill` worker job (scheduler,
-  every 5 minutes, at most 20 artifacts a run) writes copies for artifacts that
-  have a stored cover but no current copy (existing data, or a refresh that
-  failed); an artifact whose refresh failed is skipped for 24 hours by that
+  every 5 minutes, at most 20 artifacts a run) refreshes artifacts that have a
+  stored cover but lack a current copy for any configured width (existing data,
+  a changed `render.previews.sizes`, or a refresh that failed) and artifacts
+  whose rows no longer match their cover, including ones with no stored cover
+  left, whose rows it deletes; an artifact whose refresh failed is skipped for 24 hours by that
   worker process.
 - **List rows.** `GET /api/artifacts` rows and the main-host Space index items
   (`GET /api/artifacts/{id}/space-index`) carry `thumb: {widths, sha, placeholder}`
-  or `null`. It is set only when the copy matches the row's current cover
-  source (and, for an extracted cover, the head version), and only when
+  or `null`. It is set only when the copy's source, source digest and head
+  version match the row's current cover, and only when
   `thumbs.viewer_may_see(user, artifact, source)` passes; no image bytes are in
   the list.
 - **Bundles.** `GET /api/artifacts/thumbs?w=<width>&ids=<a,b,...>` returns
@@ -2854,7 +2857,11 @@ stored cover instead of resizing it on every view (`src/artifacts/thumbs.py`).
   has no copy. It reads hashes first and image bytes only when a body is sent.
   Headers: `Cache-Control: private, no-cache`, `Vary: Cookie` and a weak `ETag`
   over the caller's identity, the canonical ids, the width and the returned
-  hashes; a matching `If-None-Match` answers `304` after the checks. No session
+  hashes; a matching `If-None-Match` answers `304` after the checks. Every
+  answered bundle (200 or 304) writes one `artifact.thumbs.read` audit row with
+  the width and how many ids were asked for and returned, never the ids or the
+  bytes. Only a copy whose source, source digest and head version still match
+  the artifact is counted, hashed into the ETag or sent. No session
   answers `401` with `no-store`; `404` while artifacts or the switch are off;
   `400` for a width not configured or more than 50 ids. The web app asks for one
   bundle per page of up to 50 cards at one width (card width times the screen

@@ -2916,7 +2916,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifacts/{artifact_id}/sheet/range": "artifact.sheet.read",
     "GET /api/artifacts/{artifact_id}/sheet/changes": "exempt:noise",
     "GET /api/artifacts/{artifact_id}/cover": "exempt:ui_support",
-    "GET /api/artifacts/thumbs": "exempt:ui_support",
+    "GET /api/artifacts/thumbs": "artifact.thumbs.read",
     "GET /api/artifacts/{artifact_id}/data/{name}": "artifact.read",
     "GET /api/artifacts/{artifact_id}/data/{name}/runs/{run_key}": "artifact.read",
     "GET /api/admin/artifacts/usage": "artifact.usage",
@@ -3100,6 +3100,7 @@ READ_SELF_AUDITING: frozenset[str] = frozenset(
     {
         "GET /api/v1/computers/{computer_id}/login-store/extension/values",
         "GET /api/me/knowledge-repository/search",
+        "GET /api/artifacts/thumbs",
         "GET /api/v2/marketplace/skill",
         "GET /api/me/knowledge-repository/files/{path:path}",
         "GET /api/me/knowledge-repository/links",
