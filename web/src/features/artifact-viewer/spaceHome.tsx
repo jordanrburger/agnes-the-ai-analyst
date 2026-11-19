@@ -95,6 +95,7 @@ export function SpaceHome({
   first,
   summary,
   onSettings,
+  staticPreviews = false,
 }: {
   api: ApiClient
   id: string
@@ -103,6 +104,7 @@ export function SpaceHome({
   first: SpaceIndex
   summary?: string | null
   onSettings?: () => void
+  staticPreviews?: boolean
 }) {
   const router = useRouter()
   const urlSearch = useSearch({ strict: false }) as { q?: string }
@@ -129,7 +131,7 @@ export function SpaceHome({
     api,
     pages.map((page) => page.groups.flatMap((group) => group.items)),
     first.index_layout === 'cards' ? GRID_CARD_WIDTH : SMALL_CARD_WIDTH,
-    true,
+    staticPreviews,
     () => void queryClient.invalidateQueries({ queryKey: ['artifact-detail', id, 'space-home'] }),
   )
   const groups = mergeIndex(pages, shareId, trail, thumbFor)
