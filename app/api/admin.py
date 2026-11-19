@@ -10386,6 +10386,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "undo that until `agnes admin graph records remove` has run for skill and for memory."
             ),
         },
+        "record_unknown_sources": {
+            "kind": "bool",
+            "default": _flag_default("graph", "record_unknown_sources", False),
+            "hint": (
+                "Graph neighbors and edges answers that hold a table or a metric also list the dependents the graph "
+                "does not record (data apps, and pipelines outside Agnes) as unknown, so agents don't read silence as "
+                "none. OFF: no such list."
+            ),
+        },
         "record_organisations": {
             "kind": "bool",
             "default": _flag_default("graph", "record_organisations", False),
