@@ -1859,6 +1859,18 @@ class TestUnitHomeAndLenses:
         handed = client.get(self.UNIT, params={"name": "Finance / Treasury"}, headers=_auth(petra)).json()
         assert handed["operations"]["questions"] == 2
 
+    def test_an_agent_led_unit_opens_as_a_unit_panel(self, tmp_path, monkeypatch, pg_engine):
+        client, _admin, analyst = self._world(tmp_path, monkeypatch, pg_engine)
+        petra = create_access_token("petra1", "petra@test.com")
+        led = client.put("/api/v1/agents/ag_fin", json={"leads_unit": "Bots"}, headers=_auth(petra))
+        assert led.status_code == 200, led.text
+
+        opened = client.get(self.UNIT, params={"name": "Finance / Treasury / Bots"}, headers=_auth(petra))
+        assert opened.status_code == 200, opened.text
+        assert opened.json()["unit_path"] == ["Finance", "Treasury", "Bots"]
+        missing = client.get(self.UNIT, params={"name": "Finance / Treasury / Nope"}, headers=_auth(petra))
+        assert missing.status_code == 404
+
     def test_the_unit_home_is_absent_while_people_is_off(self, tmp_path, monkeypatch, pg_engine):
         client, _admin, analyst = self._world(tmp_path, monkeypatch, pg_engine)
         _set_people_switches(tmp_path, people=False)

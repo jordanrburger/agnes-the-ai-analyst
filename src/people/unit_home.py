@@ -128,6 +128,32 @@ def _owned(member_ids: list[str], caller: Any) -> tuple[list[dict[str, Any]], in
     return items, hidden
 
 
+def agent_led_unit(name: str, caller_id: str, *, admin: bool) -> dict[str, Any] | None:
+    from src.directory.resolve import PATH_SEPARATOR
+    from src.people.agent_units import _folded
+
+    parts = [p.strip() for p in (name or "").split(PATH_SEPARATOR) if p.strip()]
+    if not parts:
+        return None
+    shown, _hidden = split_by_lead_visibility(unit_records(), caller_id, admin=admin)
+    wanted = _folded(parts)
+    exact = [r for r in shown if _folded(r["unit_path"]) == wanted]
+    named = [r for r in shown if len(wanted) == 1 and _folded([r["name"]]) == wanted]
+    matches = exact or (named if len(named) == 1 else [])
+    if not matches:
+        return None
+    record = matches[0]
+    return {
+        "unit": record["name"],
+        "unit_path": list(record["unit_path"]),
+        "sub_units": [],
+        "member_count": 0,
+        "direct_member_count": 0,
+        "direct_members": [],
+        "members": [],
+    }
+
+
 def _agent_row(agent: dict[str, Any], owners: dict[str, dict[str, Any]]) -> dict[str, Any]:
     info = owners.get(agent.get("owner_user_id") or "") or {}
     return {
