@@ -77,6 +77,15 @@ def sweep_provider(
 
     source = source_for(provider)
     repo = directory_repo()
+    with repo.sweep_lock(source) as acquired:
+        if not acquired:
+            busy = _tally(provider, skipped=True)
+            busy["message"] = "A sweep of this provider is already running."
+            return busy
+        return _sweep_locked(provider, source, repo, force_full=force_full, budget_seconds=budget_seconds)
+
+
+def _sweep_locked(provider: str, source: str, repo: Any, *, force_full: bool, budget_seconds: float) -> dict[str, Any]:
     settings = source_settings(provider)
     tally = _tally(provider, skipped=False)
     if settings.base_url_invalid:
@@ -175,7 +184,7 @@ def read_one(provider: str, email: str) -> dict[str, Any]:
     tally = _tally(provider, skipped=False)
     tally["read"] = 1
     try:
-        found = _module(provider).read_person(email)
+        found = _module(provider).read_person(email, repo.sync_external_id(source, email))
         if isinstance(found, ProfileGone):
             marked = repo.mark_account_gone(source, email)
             tally["gone"] = 1

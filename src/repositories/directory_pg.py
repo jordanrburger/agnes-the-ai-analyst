@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from contextlib import contextmanager
 from datetime import datetime
 from typing import Any
 
@@ -447,6 +448,12 @@ def write_source_rows(
         "added_count": len(incoming - previous),
         "kept_count": len(incoming & previous),
     }
+
+
+class _LinkRefused(Exception):
+    def __init__(self, outcome: str) -> None:
+        super().__init__(outcome)
+        self.outcome = outcome
 
 
 class DirectoryPgRepository:
@@ -1029,6 +1036,30 @@ class DirectoryPgRepository:
                 )
         return result
 
+    @contextmanager
+    def sweep_lock(self, source: str) -> Iterator[bool]:
+        key = f"directory_sweep:{source}"
+        with self._engine.connect() as conn:
+            got = bool(conn.execute(sa.text("SELECT pg_try_advisory_lock(hashtext(:k))"), {"k": key}).scalar())
+            conn.commit()
+            try:
+                yield got
+            finally:
+                if got:
+                    conn.execute(sa.text("SELECT pg_advisory_unlock(hashtext(:k))"), {"k": key})
+                    conn.commit()
+
+    def sync_external_id(self, source: str, email: str) -> str | None:
+        with self._engine.connect() as conn:
+            found = conn.execute(
+                sa.text(
+                    "SELECT external_id FROM directory_sync_rows WHERE source = :s AND lower(email) = :email "
+                    "AND external_id IS NOT NULL ORDER BY account_status = 'deleted', external_id LIMIT 1"
+                ),
+                {"s": source, "email": normalize_email(email)},
+            ).first()
+        return found[0] if found else None
+
     def mark_account_gone(self, source: str, email: str) -> bool:
         email = normalize_email(email)
         if source not in SYNC_SOURCES:
@@ -1106,22 +1137,37 @@ class DirectoryPgRepository:
     def link_account(self, person_id: str, user_id: str) -> str:
         with self._engine.begin() as conn:
             _lock_all(conn)
-            account = conn.execute(sa.text("SELECT lower(email) FROM users WHERE id = :id"), {"id": user_id}).first()
-            if account is None:
-                return "user_not_found"
-            taken = conn.execute(
-                sa.text("SELECT 1 FROM directory_people WHERE user_id = :u AND id <> :p LIMIT 1"),
-                {"u": user_id, "p": person_id},
-            ).first()
-            if taken:
-                return "user_already_linked"
-            conn.execute(
-                sa.text("UPDATE directory_people SET user_id = :u WHERE id = :p"), {"u": user_id, "p": person_id}
-            )
-            email = account[0]
-            if email and email not in email_holders(conn, [email]):
-                add_identity(conn, person_id, "alias", email, "account")
-            derive(conn, {person_id} | people_referring_to(conn, email or ""), locked=True)
+            return self._link_account(conn, person_id, user_id)
+
+    def link(self, person_id: str, user_id: str | None, unmatched_id: str | None) -> str:
+        try:
+            with self._engine.begin() as conn:
+                _lock_all(conn)
+                for outcome in (
+                    self._link_account(conn, person_id, user_id) if user_id else "linked",
+                    self._link_unmatched(conn, person_id, unmatched_id) if unmatched_id else "linked",
+                ):
+                    if outcome != "linked":
+                        raise _LinkRefused(outcome)
+        except _LinkRefused as refused:
+            return refused.outcome
+        return "linked"
+
+    def _link_account(self, conn: sa.Connection, person_id: str, user_id: str) -> str:
+        account = conn.execute(sa.text("SELECT lower(email) FROM users WHERE id = :id"), {"id": user_id}).first()
+        if account is None:
+            return "user_not_found"
+        taken = conn.execute(
+            sa.text("SELECT 1 FROM directory_people WHERE user_id = :u AND id <> :p LIMIT 1"),
+            {"u": user_id, "p": person_id},
+        ).first()
+        if taken:
+            return "user_already_linked"
+        conn.execute(sa.text("UPDATE directory_people SET user_id = :u WHERE id = :p"), {"u": user_id, "p": person_id})
+        email = account[0]
+        if email and email not in email_holders(conn, [email]):
+            add_identity(conn, person_id, "alias", email, "account")
+        derive(conn, {person_id} | people_referring_to(conn, email or ""), locked=True)
         return "linked"
 
     def unlink_account(self, person_id: str) -> bool:
@@ -1138,39 +1184,42 @@ class DirectoryPgRepository:
     def link_unmatched(self, person_id: str, unmatched_id: str) -> str:
         with self._engine.begin() as conn:
             _lock_all(conn)
-            held = (
-                conn.execute(
-                    sa.text(
-                        "SELECT u.id, u.source, u.external_id, u.profile, o.kind FROM directory_unmatched u "
-                        "JOIN org_sources o ON o.source = u.source "
-                        "WHERE u.id = :id AND u.person_id IS NULL FOR UPDATE OF u"
-                    ),
-                    {"id": unmatched_id},
-                )
-                .mappings()
-                .first()
-            )
-            if held is None:
-                return "unmatched_not_found"
-            profile = held["profile"] if isinstance(held["profile"], dict) else json.loads(held["profile"])
-            if held["kind"] in IDENTITY_KIND:
-                return self._link_hr(conn, person_id, dict(held), profile)
-            provider = provider_of(held["source"])
-            bound = conn.execute(
-                sa.text("SELECT person_id FROM directory_identities WHERE kind = :k AND lower(value) = lower(:v)"),
-                {"k": provider, "v": held["external_id"]},
-            ).first()
-            if bound and bound[0] != person_id:
-                return "identity_taken"
-            add_identity(conn, person_id, provider, held["external_id"], held["source"])
+            return self._link_unmatched(conn, person_id, unmatched_id)
+
+    def _link_unmatched(self, conn: sa.Connection, person_id: str, unmatched_id: str) -> str:
+        held = (
             conn.execute(
-                sa.text("UPDATE directory_unmatched SET person_id = :p WHERE id = :id"),
-                {"p": person_id, "id": unmatched_id},
+                sa.text(
+                    "SELECT u.id, u.source, u.external_id, u.profile, o.kind FROM directory_unmatched u "
+                    "JOIN org_sources o ON o.source = u.source "
+                    "WHERE u.id = :id AND u.person_id IS NULL FOR UPDATE OF u"
+                ),
+                {"id": unmatched_id},
             )
-            applied = apply_user(conn, held["source"], listed_from_profile(held["external_id"], profile), linked=True)
-            touched = applied.touched | {person_id}
-            recompute_departure(conn, touched)
-            derive(conn, touched, locked=True)
+            .mappings()
+            .first()
+        )
+        if held is None:
+            return "unmatched_not_found"
+        profile = held["profile"] if isinstance(held["profile"], dict) else json.loads(held["profile"])
+        if held["kind"] in IDENTITY_KIND:
+            return self._link_hr(conn, person_id, dict(held), profile)
+        provider = provider_of(held["source"])
+        bound = conn.execute(
+            sa.text("SELECT person_id FROM directory_identities WHERE kind = :k AND lower(value) = lower(:v)"),
+            {"k": provider, "v": held["external_id"]},
+        ).first()
+        if bound and bound[0] != person_id:
+            return "identity_taken"
+        add_identity(conn, person_id, provider, held["external_id"], held["source"])
+        conn.execute(
+            sa.text("UPDATE directory_unmatched SET person_id = :p WHERE id = :id"),
+            {"p": person_id, "id": unmatched_id},
+        )
+        applied = apply_user(conn, held["source"], listed_from_profile(held["external_id"], profile), linked=True)
+        touched = applied.touched | {person_id}
+        recompute_departure(conn, touched)
+        derive(conn, touched, locked=True)
         return "linked"
 
     @staticmethod
@@ -1271,6 +1320,22 @@ class DirectoryPgRepository:
             conn.execute(
                 sa.text("UPDATE directory_unmatched SET person_id = NULL WHERE id = :id"), {"id": unmatched_id}
             )
+            remaining = (
+                []
+                if held["kind"] in IDENTITY_KIND
+                else conn.execute(
+                    sa.text(
+                        "SELECT source, external_id, profile FROM directory_unmatched "
+                        "WHERE person_id = :p AND source = :s ORDER BY id"
+                    ),
+                    {"p": person_id, "s": held["source"]},
+                )
+                .mappings()
+                .all()
+            )
+            for other in remaining:
+                profile = other["profile"] if isinstance(other["profile"], dict) else json.loads(other["profile"])
+                apply_user(conn, other["source"], listed_from_profile(other["external_id"], profile), linked=True)
             recompute_departure(conn, {person_id})
             derive(conn, {person_id}, locked=True)
         return True
@@ -1331,6 +1396,21 @@ class DirectoryPgRepository:
             if removed:
                 derive(conn, {person_id} | people_referring_to(conn, address), locked=True)
         return removed
+
+    def departed_emails(self) -> set[str]:
+        with self._engine.connect() as conn:
+            return {
+                r[0]
+                for r in conn.execute(
+                    sa.text(
+                        """SELECT lower(i.value) FROM directory_people p
+                           JOIN directory_identities i ON i.person_id = p.id AND i.kind IN ('email', 'alias')
+                           WHERE p.status = 'departed' AND p.departed_at IS NOT NULL
+                             AND p.departed_at + make_interval(days => :grace) <= now()"""
+                    ),
+                    {"grace": departure_grace_days()},
+                ).all()
+            }
 
     def departed(self, limit: int, after: tuple[str, str] | None = None) -> tuple[list[dict[str, Any]], bool]:
         grace = departure_grace_days()
