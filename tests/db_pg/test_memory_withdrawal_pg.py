@@ -1104,30 +1104,6 @@ def test_a_later_capture_repoints_only_the_same_wording_and_leaves_a_same_subjec
     assert normalise_statement(RELEASE_LATER) not in handled
 
 
-def test_a_lesson_a_later_capture_finds_again_gets_its_withdrawn_evidence_back(store, monkeypatch):
-    from datetime import timedelta
-
-    _earlier_captures_on(monkeypatch)
-    proposals, _ = store
-    first, second, third = T0, T0 + timedelta(hours=1), T0 + timedelta(hours=2)
-    _analyst_capture([_signal_row(0, "fiscal year", FISCAL)], end=first)
-    proposal = proposals.create(
-        action="create",
-        subject="fiscal",
-        payload=_payload(FISCAL),
-        evidence=[_analyst_evidence(FISCAL, end=first, quote=FISCAL.lower())],
-    )
-
-    _analyst_capture([], end=second)
-    assert _live(proposals, proposal["id"]) == []
-
-    _analyst_capture([_signal_row(0, "fiscal year", FISCAL)], end=third)
-
-    (live,) = _live(proposals, proposal["id"])
-    assert live["conversation_end"] == third
-    assert proposals.get(proposal["id"], reader=MemoryReader.organisation())["support_distinct_users"] == 1
-
-
 def test_a_later_capture_withdraws_lost_evidence_and_leaves_other_proposals_from_the_thread_alone(store, monkeypatch):
     from datetime import timedelta
 

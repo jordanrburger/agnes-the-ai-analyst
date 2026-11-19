@@ -539,7 +539,7 @@ conversation can be captured, then captured again after the person kept
 working in it, with a later conversation end. The later capture replaces the
 earlier one's signals, so without more, the earlier capture's proposal evidence
 stays live with no stored signal behind it (Loop health lists it as unbacked).
-With the `memory_reconcile_earlier_captures` switch on (off by default), every
+With the `memory_reconcile_earlier_captures` switch on (off by default), the
 later capture reconciles that evidence by the rules above, for chat and
 analyst sessions alike: the earlier capture's signals count as the ones being
 replaced, and `signal` evidence of the conversation at any end up to the new
@@ -550,12 +550,14 @@ correct a lesson under the same subject. The correction reaches the agent as
 a new statement instead of being folded silently into the old evidence. A
 re-pointed row moves to the new end. A row whose quote is still in the
 conversation is kept while `memory_keep_quoted_evidence` is on, and any other
-row is withdrawn, with the same audit rows. A later capture that finds a
-lesson again word for word restores that lesson's withdrawn evidence from the
-same conversation. It moves the row to the new end and counts it as `restored` in
-`memory.evidence_superseded`, but only on a proposal that holds no other live
-evidence from that conversation, so the agent, which skips statements already
-recorded as evidence, never leaves a returning lesson unsupported.
+row is withdrawn, with the same audit rows. Withdrawn evidence is never
+restored by a later capture: the evidence table does not record why a row was
+withdrawn, so a lesson that one capture missed with its quote gone, and a
+later capture finds again word for word, stays without that evidence, and the
+agent, which skips statements already recorded as evidence, does not propose
+it again. With `memory_keep_quoted_evidence` on, a lesson whose quote is still
+in the conversation is kept rather than withdrawn, so it does not reach this
+case.
 
 A kept row can still meet a later signal from the same conversation that the
 agent attaches to the same proposal as the same lesson under new wording. When

@@ -319,7 +319,7 @@ class MemorySignalsPgRepository:
                 }
                 conn.execute(sa.insert(table).values(**values))
                 inserted.append(values)
-            if on_superseded is not None and (superseded or reconcile_without_superseded or earlier_ends):
+            if on_superseded is not None and (superseded or reconcile_without_superseded):
                 on_superseded(conn, superseded, inserted)
             self._insert_agent_rows(
                 conn,

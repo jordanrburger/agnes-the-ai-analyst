@@ -275,7 +275,7 @@ def reconcile_superseded(
         conn=conn,
         keep=still_quoted,
         subjects=subjects,
-        **({"earlier_ends": True, "restore_from": current} if earlier_ends else {}),
+        **widened,
     )
     out: dict[str, Any] = {
         "source": source,
@@ -284,7 +284,6 @@ def reconcile_superseded(
         "repointed": changed["repointed"],
         "withdrawn": changed["withdrawn"],
         "kept": changed["kept"],
-        "restored": changed.get("restored", []),
         "retire_proposals": [],
         "update_proposals": [],
         "recheck_items": [],
@@ -308,9 +307,6 @@ def finish_superseded(result: dict[str, Any]) -> dict[str, Any]:
         for row in result[outcome]:
             counts = proposals.setdefault(row["proposal_id"], {"withdrawn": 0, "repointed": 0})
             counts[outcome] += 1
-    for row in result.get("restored", ()):
-        counts = proposals.setdefault(row["proposal_id"], {"withdrawn": 0, "repointed": 0})
-        counts["restored"] = counts.get("restored", 0) + 1
     kept: dict[str, int] = {}
     for row in result.get("kept", ()):
         kept[row["proposal_id"]] = kept.get(row["proposal_id"], 0) + 1
