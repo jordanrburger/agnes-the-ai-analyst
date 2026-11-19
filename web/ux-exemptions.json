@@ -1552,6 +1552,10 @@
       "count": 1,
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
     },
+    "features/admin-directory/CorrectionsPanel.tsx": {
+      "kind": "not-a-page",
+      "reason": "The search sits in the Correction reports side panel on Admin → Directory and in its Inbox pane; it ends with the panel, like any panel search."
+    },
     "features/admin-prompts/repository.tsx": {
       "kind": "debt",
       "count": 1,
