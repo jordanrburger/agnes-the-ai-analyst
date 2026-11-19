@@ -908,9 +908,16 @@ def _mint_mcp_access_token(session_id: str, *, native_sandbox: bool = False) -> 
     if native_sandbox:
         kind = f"native-{kind}"
 
+    from app.auth.pat_resolver import session_revoked
+
     with _mcp_token_cache_lock:
         cached = _mcp_token_cache.get(session_id)
-        if cached and cached[2] == kind and cached[1] - _MCP_ACCESS_TOKEN_REFRESH_MARGIN_SECONDS > now:
+        if (
+            cached
+            and cached[2] == kind
+            and cached[1] - _MCP_ACCESS_TOKEN_REFRESH_MARGIN_SECONDS > now
+            and not session_revoked(user, cached[1] - _MCP_ACCESS_TOKEN_TTL_SECONDS)
+        ):
             return cached[0]
         _prune_mcp_token_cache(now)
 
