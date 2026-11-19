@@ -7,7 +7,7 @@
   versus empty strings), so it is withdrawn rather than rolled out. The large-table warning for an unfiltered
   Direct extract full refresh keeps its threshold (`0` turns it off). A value left in the overlay is ignored and
   can be cleared.
-- **If your instance had the setting on:** a Keboola registration that omits the query mode is `local` again, so a
-  call that passes `source_query` must now send `query_mode: materialized` explicitly. A Direct extract table on
-  `on_change` that the export last synced keeps that data until it changes in Keboola; sync it by name to read it
-  through the extension now.
+- **BREAKING** (only for an instance that had the setting on): a Keboola registration that omits the query mode
+  is `local` again, so a call that passes a nonblank `source_query` must now send `query_mode: materialized`
+  explicitly. A Direct extract table on `on_change` that the export last synced can keep that data while
+  scheduled syncs find it unchanged in Keboola; sync it by name to rebuild it through the extension path.
