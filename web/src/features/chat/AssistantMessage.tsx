@@ -51,7 +51,8 @@ import { DocumentResults } from './DocumentResults'
 import { documentLinks } from './foundDocuments'
 import { tableMarkdown } from './toolText'
 import { ANSWER_COMPONENTS } from './AnswerLink'
-import { answerExtras, type AnswerExtra } from './answerTables'
+import { answerExtras, settledExtras, type AnswerExtra } from './answerTables'
+import { withoutCurrency } from './keyNumber'
 import { KeyNumberCard } from './KeyNumberCard'
 import { pinCandidates, tileTitle } from './pinHome'
 import { nextActionsOf } from './nextActions'
@@ -59,7 +60,13 @@ import { resolveBlanks } from './placeholders'
 import { messageText, segmentsOf } from './segments'
 import { StepRun } from './StepRun'
 import { TimedOutApprovalCard } from './TimedOutApprovalCard'
-import { ASK_AGAIN_WAITS, timedOutFromHistory, timedOutTitle } from './timedOutApproval'
+import { TimedOutQuestionCard } from './TimedOutQuestionCard'
+import {
+  ASK_AGAIN_WAITS,
+  expiredQuestionsFromHistory,
+  timedOutFromHistory,
+  timedOutTitle,
+} from './timedOutApproval'
 import { stripTrailerFences } from './trailerFences'
 
 const COLLAPSE_AFTER_PX = 2500
@@ -142,18 +149,16 @@ export const AssistantMessage = ({
   const segments = segmentsOf(message.parts).filter(
     (segment) => !(message.agentHandoff?.permission && segment.kind === 'text'),
   )
-  const extras = useMemo(
-    () =>
-      !next || live || message.id.startsWith('local-')
-        ? new Map<string, AnswerExtra[]>()
-        : answerExtras(
-            segmentsOf(message.parts).flatMap((segment) =>
-              segment.kind === 'steps' ? [segment] : [],
-            ),
-            messageText(message.parts),
-          ),
-    [next, live, message.id, message.parts],
-  )
+  const extras = useMemo(() => {
+    if (!next || message.id.startsWith('local-')) return new Map<string, AnswerExtra[]>()
+    const all = segmentsOf(message.parts)
+    return live
+      ? settledExtras(all)
+      : answerExtras(
+          all.flatMap((segment) => (segment.kind === 'steps' ? [segment] : [])),
+          messageText(message.parts),
+        )
+  }, [next, live, message.id, message.parts])
   const steps = segments.flatMap((segment) => (segment.kind === 'steps' ? segment.parts : []))
   const settledCards = segments.flatMap((segment) => {
     const card = segment.kind === 'decision' ? decisions[segment.requestId] : undefined
@@ -183,6 +188,10 @@ export const AssistantMessage = ({
   const askAgain = decisionHandlers.askAgain === true
   const timedOut =
     askAgain && !live ? timedOutFromHistory(message.parts, decisions, decisionHandlers.brand) : []
+  const expired =
+    live || message.stopRequested || asked
+      ? []
+      : expiredQuestionsFromHistory(message.parts, decisions)
   const actions = suggest ? nextActionsOf(messageText(message.parts)) : []
   const chipFiles =
     fileChips && !live ? chipFilesOf(message.files, fileChips.delivered[message.id]) : []
@@ -312,6 +321,17 @@ export const AssistantMessage = ({
                     disabledReason={suggest?.disabled ? suggest.disabledReason : ASK_AGAIN_WAITS}
                   />
                 )
+              if (card?.kind === 'question' && card.decision === 'timeout')
+                return (
+                  <TimedOutQuestionCard
+                    key={segment.key}
+                    brand={decisionHandlers.brand}
+                    questions={card.questions.map((q) => q.question)}
+                    onSend={suggest?.onSend}
+                    disabled={suggest?.disabled || live}
+                    disabledReason={suggest?.disabled ? suggest.disabledReason : ASK_AGAIN_WAITS}
+                  />
+                )
               return card && card.decision !== null ? (
                 <DecisionView key={segment.key} card={card} handlers={decisionHandlers} />
               ) : null
@@ -340,7 +360,8 @@ export const AssistantMessage = ({
                       <KeyNumberCard
                         key={extra.key}
                         value={extra.value}
-                        title={tileTitle(extra.column, question)}
+                        column={extra.column}
+                        title={tileTitle(withoutCurrency(extra.column), question)}
                         source={extra.source}
                         pin={pinToHome && candidate ? { candidate, pin: pinToHome } : undefined}
                       />
@@ -382,6 +403,16 @@ export const AssistantMessage = ({
             <TimedOutApprovalCard
               key={approval.key}
               title={approval.title}
+              onSend={suggest?.onSend}
+              disabled={suggest?.disabled}
+              disabledReason={suggest?.disabledReason}
+            />
+          ))}
+          {expired.map((question) => (
+            <TimedOutQuestionCard
+              key={question.key}
+              brand={decisionHandlers.brand}
+              questions={question.questions}
               onSend={suggest?.onSend}
               disabled={suggest?.disabled}
               disabledReason={suggest?.disabledReason}

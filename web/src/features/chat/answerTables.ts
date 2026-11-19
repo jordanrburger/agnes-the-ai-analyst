@@ -1,4 +1,5 @@
 import type { ToolPart } from './model'
+import type { Segment } from './segments'
 import { documentsOf, type FoundDocument } from './foundDocuments'
 import { plainToolName, readableName, stepLabels } from './stepLabels'
 import type { JsonValue } from '../../api/chatFrames'
@@ -196,4 +197,18 @@ export const answerExtras = (
     if (shown.length > 0) extras.set(segment.key, shown)
   }
   return extras
+}
+
+export const settledExtras = (segments: readonly Segment[]): Map<string, AnswerExtra[]> => {
+  const closed = segments.flatMap((segment, index) =>
+    segment.kind === 'steps' && segments.slice(index + 1).some((later) => later.kind === 'text')
+      ? [segment]
+      : [],
+  )
+  return new Map(
+    [...answerExtras(closed, '')].flatMap(([key, shown]) => {
+      const kept = shown.filter((extra) => extra.kind !== 'table')
+      return kept.length > 0 ? [[key, kept] as const] : []
+    }),
+  )
 }

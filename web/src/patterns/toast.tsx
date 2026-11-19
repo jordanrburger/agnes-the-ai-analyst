@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, type ReactNode, type RefObject } from 'react'
 import { toast as designToast, Toaster } from '@keboola/design'
 import { CircleCheck, Info } from '@keboola/design/icons'
 
@@ -35,8 +35,11 @@ function dismissShownErrors(): void {
   shownErrors.clear()
 }
 
+const clearances = new Set<() => void>()
+
 function show(text: string, kind: ToastKind = '', options: ToastOptions = {}): Dismiss {
   const { action, timeout, id, description, onClose } = options
+  clearances.forEach((place) => place())
   if (kind === 'success' || kind === 'error') dismissShownErrors()
   const calm =
     (kind === 'success' || kind === 'info') &&
@@ -102,4 +105,29 @@ export function ToastHost() {
     if (flash) show(flash.text, flash.kind)
   }, [])
   return <Toaster />
+}
+
+export function useToastClearance(ref: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    const element = ref.current
+    if (!element) return
+    const html = document.documentElement
+    const place = () => {
+      const top = element.getBoundingClientRect().top
+      html.style.setProperty('--toast-clearance', `${Math.max(0, window.innerHeight - top)}px`)
+    }
+    place()
+    html.setAttribute('data-toast-clearance', '')
+    clearances.add(place)
+    const observer = new ResizeObserver(place)
+    observer.observe(element)
+    window.addEventListener('resize', place)
+    return () => {
+      clearances.delete(place)
+      observer.disconnect()
+      window.removeEventListener('resize', place)
+      html.removeAttribute('data-toast-clearance')
+      html.style.removeProperty('--toast-clearance')
+    }
+  }, [ref])
 }

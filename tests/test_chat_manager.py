@@ -2181,6 +2181,12 @@ def test_a_failed_turn_with_an_answer_is_not_written_twice(manager: ChatManager)
             ],
         )
         assert [r.content for r in rows] == ["Half an answer"]
+        assert rows[0].tool_calls[0] == {
+            "interrupted": True,
+            "reason": "turn_failed",
+            "error_kind": "engine_error",
+            "error_message": "late failure",
+        }
 
     asyncio.run(_run())
 
