@@ -378,10 +378,18 @@ email, with the owner's acknowledgement like any other source; they may not reac
 channel, a Linear issue or a Jira project. Because page text can try to steer an agent, a workflow that contains a
 `web.fetch` (or a nested workflow that does) must give every outside write an unconditional `person` approval: `agent` and
 `agent ... or person ...` do not count, including inside nested workflows, switches, forks and loops
-(`web_write_needs_person`). `agent.start` is not an outside write. The same rule covers a connection's tools, whose
-answers are just as unchecked: a `tool.read` step, an agent step listing `$bindings.<connection>.<tool>`, or a nested
-workflow with either, makes every outside write need a person (`outside_write_needs_person` when no web page is read).
-Reviewed read contracts (`linear.read_*`, `email.find_replies`, the `agnes.*` reads) do not trigger it.
+(`web_write_needs_person`). `agent.start` is not an outside write. The same rule covers every other read of content
+someone outside the organization can write (`outside_write_needs_person` when no web page is read). It covers:
+- every read contract of a system outside Agnes (`linear.read_issues`, `linear.read_comments`, `tool.read`, and any
+  later one whose provider is not `agnes`), and an agent step listing such a tool or `$bindings.<connection>.<tool>`;
+- `email.find_replies`;
+- `phone.call`, whose result carries what the callee said;
+- a `webhook` or Jira `event` trigger when the definition reads `$run.input`;
+- a nested workflow that does any of these.
+
+The rule is decided in `src/workflows/validator.py` (`outside_source`, `check_web_writes`). Reads of the instance's
+own data (`agnes.query`, `agnes.recipients`, `agnes.search_collection`) and a person's own form input do not trigger
+it.
 
 ## Contracts of the data model
 

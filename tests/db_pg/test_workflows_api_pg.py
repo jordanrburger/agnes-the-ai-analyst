@@ -101,10 +101,13 @@ def test_write_validate_save_list_and_read_a_workflow(state_backend, seeded_app_
     assert c.post("/api/workflows/validate", json={}, headers=tok).status_code == 400
     assert c.post("/api/workflows/validate", json={"yaml": "a: 1\na: 2"}, headers=tok).status_code == 400
 
-    bad = _yaml().replace("approval: none", "")
+    bad = _yaml().replace("approval: person($bindings.lead)", "")
     refused = c.post("/api/workflows", json={"yaml": bad}, headers=tok)
     assert refused.status_code == 422
-    assert [e["code"] for e in refused.json()["detail"]["errors"]] == ["approval_required"]
+    assert [e["code"] for e in refused.json()["detail"]["errors"]] == [
+        "approval_required",
+        "outside_write_needs_person",
+    ]
 
     made = c.post("/api/workflows", json={"yaml": _yaml()}, headers=tok)
     assert made.status_code == 201, made.text

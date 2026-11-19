@@ -723,15 +723,17 @@ def test_every_shipped_example_validates_without_warnings(monkeypatch):
 def test_every_gallery_template_validates_without_warnings_in_a_known_department(monkeypatch):
     monkeypatch.setattr(
         "app.switches.switch_value",
-        lambda name: name
-        in {
-            "agent_workflows",
-            "workflow_data_reads",
-            "workflow_jira_actions",
-            "workflow_email_send",
-            "workflow_rework_loops",
-            "workflow_web_reads",
-        },
+        lambda name: (
+            name
+            in {
+                "agent_workflows",
+                "workflow_data_reads",
+                "workflow_jira_actions",
+                "workflow_email_send",
+                "workflow_rework_loops",
+                "workflow_web_reads",
+            }
+        ),
     )
     monkeypatch.setattr("app.instance_config.get_workflow_jira_actions_enabled", lambda: True, raising=False)
     from src.workflows.templates import DEPARTMENTS, TEMPLATE_ID, templates_dir
@@ -1076,3 +1078,38 @@ def test_the_jira_event_trigger_validates_and_refuses_a_bad_site_or_project():
         {"jira": "issue_created", "site": "acme.atlassian.net"},
     ):
         assert _codes({**_base(), "trigger": {"event": bad}}) != [], bad
+
+
+def _post(text: str) -> dict:
+    return {
+        "post": {
+            "call": "slack.post_message",
+            "input": {"channel": "$bindings.channel", "text": text},
+            "approval": "none",
+        }
+    }
+
+
+def test_reading_outside_content_makes_every_outside_write_need_a_person(phone_on):
+    raw = _base()
+    _notify(raw)["approval"] = "agent($bindings.reviewer)"
+    issues = validate_definition(raw).errors
+    assert [i.code for i in issues] == ["outside_write_needs_person"]
+    assert "Linear issues and comments" in issues[0].message
+    assert "could tell an agent what to do" in issues[0].message
+
+    phone = _phone_definition()
+    phone["bindings"]["channel"] = {"slack_channel": "#branches"}
+    phone["do"].append(_post("The branch was called"))
+    assert _codes(phone) == ["outside_write_needs_person"]
+
+    hook = {
+        "workflow": "hook-post",
+        "goal": "Post each order that arrives",
+        "trigger": {"webhook": True},
+        "bindings": {"channel": {"slack_channel": "#orders"}},
+        "do": [_post("New order: $run.input.order")],
+    }
+    assert _codes(hook) == ["outside_write_needs_person"]
+    hook["do"] = [_post("A new order arrived")]
+    assert _codes(hook) == []

@@ -1,13 +1,14 @@
 template:
   title: Support escalation watch
   department: Customer support
-  summary: Every two hours, reads new issues in the support project, lets an agent pick the ones that need a senior engineer and posts each of them once to the escalation channel.
+  summary: Every two hours, reads new issues in the support project, lets an agent pick the ones that need a senior engineer and posts each of them once to the escalation channel after the support lead approves.
 definition:
   workflow: support-escalation-watch
   goal: "Every support issue that needs a senior engineer reaches the escalation channel within two hours, once"
   trigger: {schedule: "every 2h"}
   bindings:
     triage: {agent: your-support-triage-agent}
+    support_lead: {person: support-lead@example.com}
     project: {linear_project: "Your support project"}
     channel: {slack_channel: "#your-escalation-channel"}
     linear: {connection: "your-linear-connection"}
@@ -35,5 +36,5 @@ definition:
               - escalate:
                   call: slack.post_message
                   input: {channel: $bindings.channel, text: "Needs a senior engineer: $judge.output.reason"}
-                  approval: none
+                  approval: person($bindings.support_lead)
           - default: end

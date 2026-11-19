@@ -57,7 +57,8 @@ there are none. A title is optional; without one the workflow takes the name on
 its `workflow:` line. Creating it saves version 1 and opens its Readiness tab;
 nothing runs until you activate it.
 
-A small example, checking a project every three hours and posting a problem once:
+A small example, checking a project every three hours and posting a problem once the support lead approves it
+(comments in a Linear project come from outside, see [Approvals](#approvals)):
 
 ```yaml
 workflow: support-watch
@@ -65,6 +66,7 @@ goal: Every real problem raised in the Support Desk reaches #support-alerts
 trigger: {schedule: "every 3h"}
 bindings:
   reviewer: {agent: support-reviewer}
+  lead: {person: support-lead@example.com}
   channel: {slack_channel: "#support-alerts"}
   project: {linear_project: "Support Desk"}
 do:
@@ -76,13 +78,15 @@ do:
   - notify:
       call: slack.post_message
       input: {channel: $bindings.channel, text: $read.output}
-      approval: none
+      approval: person($bindings.lead)
 ```
 
 The rules that matter most:
 
 - A step that writes outside {{ brand }} (a Slack message, a Linear comment)
-  must say how it is approved: `none`, `agent` or `person`.
+  must say how it is approved: `none`, `agent` or `person`. Once the workflow
+  reads content from outside, such as Linear comments, web pages or email
+  replies, it must be `person`.
 - A Jira issue is created with `call: jira.create_issue`. The site, project and issue type come from a binding such as `ticket: {jira_project: "<site id>/SUP/Task"}`, and the step gives a `summary` and, optionally, a `description`. Readiness refuses an issue type that asks for other required fields, because the workflow could not fill them in. The Jira connection is the binding named `jira` of kind `connection`; without that binding, the connection named `jira` is used.
 - Where a message goes is always fixed in the workflow or taken from a binding.
   It is never decided by an agent's answer.
@@ -453,9 +457,9 @@ or "create a ticket" in a helpdesk, even when the workflow has no ready-made act
 - **Changes need an approval.** Every `tool.write` step needs `approval: agent(...)` or `approval: person(...)`.
   The approval shows the connection, the tool and exactly what is sent.
 - **A workflow that reads with a tool needs a person on its writes.** What a tool returns can come from anyone and
-  may try to tell an agent what to do, like a web page. So once a workflow reads with `tool.read` or lets an agent
-  step call a connection's tool, every step that writes outside it needs a person's approval (`approval: person`);
-  an agent's approval is not enough.
+  may try to tell an agent what to do. So once a workflow reads with `tool.read` or lets an agent step call a
+  connection's tool, every step that writes outside it needs a person's approval (`approval: person`); see
+  [Approvals](#approvals).
 - **If the tool changes.** When an administrator changes the tool's inputs, or whether it counts as a change, the
   active version stops before calling it. The Readiness tab shows "Tool changed since activation" without blocking
   anything: check the step against the tool's new inputs and activate again, which pins the tool as it is now.
@@ -561,6 +565,20 @@ destination and the content still run. `agent($bindings.reviewer)` has the named
 and answer allow or deny with a reason; the agent has no tools and treats the message text as untrusted. A
 denial stops that action and tells the workflow's owner. `person` waits for a person: the named one, or the
 owner or an active deputy.
+
+**When a person must approve.** Some content comes from outside your organization, and anyone can write it,
+including text meant to tell an agent what to do. Once a workflow reads such content, every step that writes
+outside {{ brand }} needs `approval: person`; an agent's approval, or `agent ... or person ...`, is not enough.
+Such content includes:
+- web pages;
+- Linear issues and comments;
+- a connection's tools;
+- email replies;
+- what people said on a phone call;
+- the input of a run started by a webhook or a Jira event.
+
+Saving tells you which step needs it and what the workflow reads. Data from your own tables and collections, and
+what a person types into a form, do not count.
 
 ```bash
 agnes workflow approvals
