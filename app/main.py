@@ -802,6 +802,8 @@ from app.api.admin_data_app_files_secrets import router as admin_data_app_files_
 from app.api.admin_data_apps import router as admin_data_apps_router
 from app.api.admin_datasource_secrets import router as admin_datasource_secrets_router
 from app.api.admin_directory import router as admin_directory_router
+from app.api.admin_directory_sync import router as admin_directory_sync_router
+from app.api.admin_people import router as admin_people_router
 from app.api.admin_doctor import router as admin_doctor_router
 from app.api.admin_extraction import router as admin_extraction_router
 from app.api.admin_graph import legacy_router as admin_graph_legacy_router
@@ -831,6 +833,7 @@ from app.api.access_policies import router as access_policies_router
 from app.api.issue_connectors import admin_router as issue_connectors_admin_router
 from app.api.issue_connectors import connector_router as issue_connector_router
 from app.api.admin_session_analysis import router as admin_session_analysis_router
+from app.api.admin_session_history import router as admin_session_history_router
 from app.api.admin_session_taxonomy import router as admin_session_taxonomy_router
 from app.api.admin_session_taxonomy_findings import router as admin_session_taxonomy_findings_router
 from app.api.admin_session_taxonomy_health import router as admin_session_taxonomy_health_router
@@ -991,6 +994,9 @@ from app.api.design_systems import admin_router as design_systems_admin_router
 from app.api.design_systems import router as design_systems_router
 from app.api.desktop_artifacts import router as desktop_artifacts_router
 from app.api.directory import router as directory_router
+from app.api.people import router as people_router
+from app.api.capabilities import router as capabilities_router
+from app.api.people_corrections import router as people_corrections_router
 from app.api.documentation import router as documentation_router
 from app.api.entity_builder import router as entity_builder_router
 from app.api.glossary import router as glossary_router
@@ -998,6 +1004,8 @@ from app.api.graph import admin_router as graph_admin_router
 from app.api.graph import legacy_admin_router as graph_legacy_admin_router
 from app.api.graph import legacy_router as graph_legacy_router
 from app.api.graph import router as graph_router
+from app.api.help_records import router as help_records_router
+from app.api.capability_evidence import router as capability_evidence_router
 from app.api.health import router as health_router
 from app.api.home import router as home_api_router
 from app.api.home_brief import router as home_brief_router
@@ -1054,6 +1062,7 @@ from app.api.memory_domain_suggestions import (
 )
 from app.api.memory_domains import router as memory_domains_router
 from app.api.memory_open_questions import curated_router as memory_curated_questions_router
+from app.api.memory_open_questions import improvements_router as memory_improvements_router
 from app.api.memory_open_questions import router as memory_open_questions_router
 from app.api.memory_question_offers import router as memory_question_offers_router
 from app.api.memory_question_asks import router as memory_question_asks_router
@@ -1140,6 +1149,7 @@ from app.api.welcome import router as welcome_router
 from app.api.whats_new import router as whats_new_router
 from app.api.workflow_approvals import router as workflow_approvals_router
 from app.api.workflow_event_webhooks import router as workflow_event_webhooks_router
+from app.api.workflow_recipients import router as workflow_recipients_router
 from app.api.workflow_forms import router as workflow_forms_router
 from app.api.workflow_runs import router as workflow_runs_router
 from app.api.workflow_tasks import router as workflow_tasks_router
@@ -4077,6 +4087,7 @@ def create_app() -> FastAPI:
     app.include_router(users_router)
     app.include_router(memory_signals_router)
     app.include_router(memory_open_questions_router)
+    app.include_router(memory_improvements_router)
     app.include_router(memory_question_offers_router)
     app.include_router(memory_question_asks_router)
     app.include_router(memory_source_gaps_router)
@@ -4113,6 +4124,8 @@ def create_app() -> FastAPI:
     app.include_router(certification_requests_router)
     app.include_router(certification_requests_admin_router)
     app.include_router(cant_answer_router)
+    app.include_router(help_records_router)
+    app.include_router(capability_evidence_router)
     app.include_router(metric_approvals_router)
     app.include_router(metric_approvals_admin_router)
     app.include_router(glossary_router)
@@ -4227,7 +4240,12 @@ def create_app() -> FastAPI:
     app.include_router(admin_sso_router)
     app.include_router(admin_group_sources_router)
     app.include_router(admin_directory_router)
+    app.include_router(admin_directory_sync_router)
+    app.include_router(admin_people_router)
     app.include_router(directory_router)
+    app.include_router(people_router)
+    app.include_router(capabilities_router)
+    app.include_router(people_corrections_router)
     app.include_router(admin_group_sources_entra_router)
     app.include_router(admin_group_sources_google_router)
     app.include_router(source_connections_admin_router)
@@ -4389,6 +4407,7 @@ def create_app() -> FastAPI:
     app.include_router(workflow_runs_router)
     app.include_router(workflow_forms_router)
     app.include_router(workflow_event_webhooks_router)
+    app.include_router(workflow_recipients_router)
     app.include_router(workflow_triggers_router)
     app.include_router(workflow_triggers_public_router)
     app.include_router(workflows_authority_router)
@@ -4435,6 +4454,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_telemetry_health_router)
     app.include_router(admin_worker_load_router)
     app.include_router(admin_session_analysis_router)
+    app.include_router(admin_session_history_router)
     app.include_router(admin_session_taxonomy_router)
     app.include_router(admin_session_taxonomy_health_router)
     app.include_router(admin_session_taxonomy_findings_router)

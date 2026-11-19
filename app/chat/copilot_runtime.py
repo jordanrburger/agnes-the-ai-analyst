@@ -23,11 +23,13 @@ from app.chat.copilot_instructions import (
     command_paths,
     context_exhausted,
     context_roots,
+    context_signal,
     load_instructions,
     project_mcp_servers,
 )
 from app.chat.copilot_plugin_hooks import PluginHookRunner, load_plugin_hooks
 from app.chat.copilot_view_image import capabilities, harness_text
+from src.llm_context_windows import context_window
 from src.llm_pricing import resolve_price
 
 _MODELS = frozenset({"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"})
@@ -145,6 +147,9 @@ _BUDGET_REFUSAL_MESSAGES = {
         "The agent's owner can raise the run budget in the agent's execution settings."
     ),
 }
+_RUN_REFUSAL_MESSAGES = {
+    "task_yielded": "This run handed its task on and stopped here; a later run continues it.",
+}
 
 
 def canonical_tool(
@@ -244,7 +249,7 @@ def _policy(value: dict, *, fast_conversation: bool = False) -> tuple[str, str |
     return model, effort
 
 
-def _provider(wire: str = _ANTHROPIC_WIRE) -> dict:
+def _provider(wire: str = _ANTHROPIC_WIRE, model: str | None = None) -> dict:
     base = os.environ.get("ANTHROPIC_BASE_URL", "")
     parsed = urlsplit(base)
     if parsed.scheme != "http" or parsed.hostname != "127.0.0.1" or parsed.path != "/anthropic" or not parsed.port:
@@ -258,7 +263,13 @@ def _provider(wire: str = _ANTHROPIC_WIRE) -> dict:
             "base_url": base[: -len("/anthropic")] + "/openai",
             "api_key": "sk-dummy-broker",
         }
-    return {"type": "anthropic", "base_url": base, "api_key": "sk-dummy-broker"}
+    window = context_window(model.strip().lower().rsplit("/", 1)[-1]) if model else None
+    return {
+        "type": "anthropic",
+        "base_url": base,
+        "api_key": "sk-dummy-broker",
+        **({"max_prompt_tokens": window} if window else {}),
+    }
 
 
 def _read_context(path: Path, base: Path, limit: int = 100_000) -> str:
@@ -445,6 +456,9 @@ def _model_request_handler(bridge: Any) -> Any:
                 and refusal in _BUDGET_REFUSAL_MESSAGES
             ):
                 bridge.budget_refusal = refusal
+            run_refusal = response.headers.get("x-agnes-run-refusal")
+            if eligible and current_request() and response.status_code == 403 and run_refusal in _RUN_REFUSAL_MESSAGES:
+                bridge.run_refusal = run_refusal
             return response
 
         async def open_websocket(self, context: Any) -> Any:
@@ -493,7 +507,9 @@ class CopilotBridge:
         self.cancelled = False
         self.cause: str | None = None
         self.budget_refusal: str | None = None
+        self.run_refusal: str | None = None
         self.failed = self.context_exhausted = False
+        self.context_signals: set[str] = set()
         self.model_calls = 0
         self.max_model_calls: int | None = None
         self.last_activity = time.monotonic()
@@ -628,8 +644,10 @@ class CopilotBridge:
         self.cancelled = False
         self.terminal = False
         self.failed = self.context_exhausted = False
+        self.context_signals.clear()
         self.cause = None
         self.budget_refusal = None
+        self.run_refusal = None
         self.messages: list[str] = []
         self.deltas: list[str] = []
         self.mergeable = False
@@ -1393,6 +1411,11 @@ class CopilotBridge:
             return
         self.last_activity = time.monotonic()
         child = bool(value.get("agentId") or data.get("agentId") or data.get("parentToolCallId"))
+        signal = None if child else context_signal(kind, data)
+        if signal == "within_budget":
+            self.context_signals.discard("prompt_budget")
+        elif signal is not None:
+            self.context_signals.add(signal)
         if kind in {"session.compaction_start", "session.compaction_complete"}:
             if child or value.get("sessionId", data.get("sessionId", self.native_session_id)) != self.native_session_id:
                 return
@@ -1516,6 +1539,7 @@ class CopilotBridge:
             if text:
                 self.emit({"type": "token", "text": text})
         elif kind == "assistant.message":
+            self.context_signals.clear()
             if data.get("content"):
                 self.messages.append(data["content"])
                 if not self.deltas:
@@ -1527,20 +1551,29 @@ class CopilotBridge:
                 self.uncertain_maintenance()
                 return
             self.failed = True
-            self.context_exhausted = self.context_exhausted or (not child and context_exhausted(data))
-            self.emit(
-                {
-                    "type": "error",
-                    "kind": self.budget_refusal or "copilot_error",
-                    "message": _BUDGET_REFUSAL_MESSAGES[self.budget_refusal]
-                    if self.budget_refusal
-                    else data.get("message", "Copilot turn failed"),
-                }
+            self.context_exhausted = self.context_exhausted or (
+                not child and (bool(self.context_signals) or context_exhausted(data))
             )
+            self.emit(self.error_frame(data))
         elif kind == "session.idle":
             self.terminal = True
             self.wake_pairing()
             self.settle()
+
+    def error_frame(self, data: dict) -> dict:
+        if self.budget_refusal:
+            return {
+                "type": "error",
+                "kind": self.budget_refusal,
+                "message": _BUDGET_REFUSAL_MESSAGES[self.budget_refusal],
+            }
+        if self.run_refusal:
+            return {"type": "error", "kind": self.run_refusal, "message": _RUN_REFUSAL_MESSAGES[self.run_refusal]}
+        if self.context_exhausted:
+            from app.chat.runner import CONTEXT_EXHAUSTED_MESSAGE
+
+            return {"type": "error", "kind": "context_exhausted", "message": CONTEXT_EXHAUSTED_MESSAGE}
+        return {"type": "error", "kind": "copilot_error", "message": data.get("message", "Copilot turn failed")}
 
     def finish(self) -> None:
         if (
@@ -1826,7 +1859,7 @@ def _session_options(
     options: dict[str, Any] = {
         "model": policy[0],
         "reasoning_effort": policy[1],
-        "provider": _provider(wire),
+        "provider": _provider(wire, policy[0]),
         "streaming": True,
         "on_event": bridge.observe,
         "hooks": {"on_pre_tool_use": bridge.pre_tool}
@@ -1982,6 +2015,11 @@ def _session_options(
                 "agents": options["custom_agents"],
                 "agent_denials": {name: sorted(rules) for name, rules in bridge.subagent_denials.items()},
                 **({"wire": wire} if wire != _ANTHROPIC_WIRE else {}),
+                **(
+                    {"max_prompt_tokens": options["provider"]["max_prompt_tokens"]}
+                    if "max_prompt_tokens" in options["provider"]
+                    else {}
+                ),
             },
             sort_keys=True,
         ).encode()

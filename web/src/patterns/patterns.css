@@ -7471,12 +7471,14 @@ button.resource-chip:active {
   right: 2px;
   transform: translateY(-50%);
   opacity: 0;
+  pointer-events: none;
 }
 
 .list-row[data-action-reveal]:hover .list-row__action,
 .list-row[data-action-reveal]:focus-within .list-row__action,
 .list-row[data-action-reveal] .list-row__action:has([data-state='open']) {
   opacity: 1;
+  pointer-events: auto;
 }
 
 .list-row[data-action-reveal]:not([data-size='large']):is(:hover, :focus-within) .list-row__end,
@@ -7488,6 +7490,7 @@ button.resource-chip:active {
 @media (hover: none) {
   .list-row[data-action-reveal] .list-row__action {
     opacity: 1;
+    pointer-events: auto;
   }
 
   .list-row[data-action-reveal]:not([data-size='large']) {

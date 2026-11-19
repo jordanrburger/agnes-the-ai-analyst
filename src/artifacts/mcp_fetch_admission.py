@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import threading
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING, Any
@@ -217,13 +217,14 @@ def _names_unknown_dialect(schema: Any) -> bool:
         return True
 
 
-def _verdict(arguments: dict[str, Any], schema: Any) -> Verdict:
+def _verdict(arguments: dict[str, Any], schema: Any, ignored_paths: Collection[tuple[Any, ...]] = ()) -> Verdict:
     from src.schema_evaluation import evaluate
 
+    ignored = sorted(list(path) for path in ignored_paths)
     try:
-        pair = json.dumps([schema, arguments], sort_keys=True, separators=(",", ":"))
+        pair = json.dumps([schema, arguments, ignored], sort_keys=True, separators=(",", ":"))
     except (TypeError, ValueError, RecursionError):
-        return evaluate(arguments, schema)
+        return evaluate(arguments, schema, ignored_paths=ignored) if ignored else evaluate(arguments, schema)
     key = hashlib.sha256(pair.encode("utf-8")).hexdigest()
     with _verdicts_lock:
         key_lock = _verdicts_in_flight.setdefault(key, threading.Lock())
@@ -232,7 +233,7 @@ def _verdict(arguments: dict[str, Any], schema: Any) -> Verdict:
             with _verdicts_lock:
                 verdict = _verdicts.get(key)
             if verdict is None:
-                verdict = evaluate(arguments, schema)
+                verdict = evaluate(arguments, schema, ignored_paths=ignored) if ignored else evaluate(arguments, schema)
                 with _verdicts_lock:
                     _verdicts[key] = verdict
             return verdict
@@ -242,7 +243,9 @@ def _verdict(arguments: dict[str, Any], schema: Any) -> Verdict:
                 del _verdicts_in_flight[key]
 
 
-def _schema_refusal(fetch: Fetch, schema: Any) -> tuple[str | None, str | None]:
+def _schema_refusal(
+    fetch: Fetch, schema: Any, ignored_paths: Collection[tuple[Any, ...]] = ()
+) -> tuple[str | None, str | None]:
     if not isinstance(schema, (dict, bool)):
         return SCHEMA_UNAVAILABLE, f"{fetch.tool_ref} has no stored input schema, so its arguments cannot be checked"
     try:
@@ -259,7 +262,7 @@ def _schema_refusal(fetch: Fetch, schema: Any) -> tuple[str | None, str | None]:
     from src.schema_evaluation import EvaluatorUnavailable
 
     try:
-        verdict = _verdict(arguments, schema)
+        verdict = _verdict(arguments, schema, ignored_paths)
     except EvaluatorUnavailable as exc:
         return (
             SCHEMA_CHECK_UNAVAILABLE,

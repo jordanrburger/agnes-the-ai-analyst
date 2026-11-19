@@ -46,6 +46,25 @@ change would let the agent do more (a connection signed in with your account,
 a new allowed action, resuming a paused agent), nothing changes until you press
 **Apply change** on the card; **Decline** drops it.
 
+When the agent adds or changes one of its schedules, the time zone it names
+applies only to that schedule: every schedule it does not change keeps its own
+time and time zone.
+
+Where your admin turned it on, a change you ask for in chat follows how much you let that agent
+do without asking (see [How much agents may do without asking](/documentation/agent-approvals)):
+
+- **Always ask:** every change waits for **Apply change** on its card.
+- **Everything except critical:** a change is made at once with **Undo**; a change that lets the
+  agent do more waits for the card. Adding or changing a routine and changing what the agent
+  checks with you before acting count as that.
+- **Everything:** every change is made at once with **Undo**, routines too.
+
+Whatever you choose, deleting the agent, letting it do more without asking you (a looser approval
+level or more tools in unattended runs), sharing it with everyone and removing every limit on its
+allowed actions always wait for the card. A card that changes routines is applied in your browser,
+not from a terminal. Sharing an artifact from a chat with an agent someone else shared with you
+also shows a card first.
+
 Everything you can set in the agent builder you can also ask for in chat: its
 status (draft or ready), instructions from an artifact, team channels, run
 limits and internet access, the runtime and answer review, triggers, the connection

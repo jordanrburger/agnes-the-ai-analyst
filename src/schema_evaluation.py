@@ -126,7 +126,7 @@ class EvaluatorUnavailable(RuntimeError):
     """
 
 
-def evaluate(instance: Any, schema: Any) -> Verdict:
+def evaluate(instance: Any, schema: Any, ignored_paths: Any = ()) -> Verdict:
     """Decide whether ``instance`` satisfies ``schema``, in a child process, under a bound.
 
     Returns a :class:`Verdict` for everything the child says about the schema and the value, and
@@ -141,7 +141,12 @@ def evaluate(instance: Any, schema: Any) -> Verdict:
         try:
             reply = run_subprocess_job(
                 _EVALUATOR_MODULE,
-                {"instance": instance, "schema": schema, "cpu_seconds": EVALUATION_CPU_S},
+                {
+                    "instance": instance,
+                    "schema": schema,
+                    "cpu_seconds": EVALUATION_CPU_S,
+                    **({"ignored_paths": [list(path) for path in ignored_paths]} if ignored_paths else {}),
+                },
                 timeout_sec=EVALUATION_WALL_CLOCK_S,
             )
             break
@@ -230,6 +235,8 @@ async def run_in_pool(func: Callable[..., _T], *args: Any) -> _T:  # noqa: UP047
     return await asyncio.wrap_future(submit(func, *args))
 
 
-async def evaluate_async(instance: Any, schema: Any) -> Verdict:
+async def evaluate_async(instance: Any, schema: Any, ignored_paths: Any = ()) -> Verdict:
     """:func:`evaluate` for a caller on the event loop."""
+    if ignored_paths:
+        return await run_in_pool(evaluate, instance, schema, ignored_paths)
     return await run_in_pool(evaluate, instance, schema)

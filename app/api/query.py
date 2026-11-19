@@ -10,7 +10,7 @@ import math
 import os
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any, Literal, NoReturn
 
 import duckdb
@@ -4629,7 +4629,9 @@ def _dependency_reading(text: str, text_lower: str):
     return _relation_names_test(parsed), [(r.catalog, r.schema, r.name) for r in parsed.relations]
 
 
-def resolve_table_dependencies(sql: str, *, catalog=None, require_resolved: bool = False) -> list[str]:
+def resolve_table_dependencies(
+    sql: str, *, catalog=None, require_resolved: bool = False, skip_names: Iterable[str] = ()
+) -> list[str]:
     """Registry ids of every table ``sql`` reads, resolved the way execution
     resolves them — or :class:`UnresolvedTableDependency`.
 
@@ -4674,11 +4676,16 @@ def resolve_table_dependencies(sql: str, *, catalog=None, require_resolved: bool
         add(rid)
 
     references, qualified = _dependency_reading(text, text_lower)
+    skipped = {n.lower() for n in skip_names}
     for r in rows:
         rid = str(r.get("id") or "")
         name = str(r.get("name") or "")
-        if rid and (references(rid.lower()) or (name and references(name.lower()))):
+        if rid and (
+            (rid.lower() not in skipped and references(rid.lower()))
+            or (name and name.lower() not in skipped and references(name.lower()))
+        ):
             add(rid)
+    remote_rows = [{**r, "name": None} if str(r.get("name") or "").lower() in skipped else r for r in rows]
 
     path_scan = _mask_comments_for_path_scan(text)
     for m in BQ_PATH.finditer(path_scan):
@@ -4716,9 +4723,9 @@ def resolve_table_dependencies(sql: str, *, catalog=None, require_resolved: bool
     # qualified-reference check below still fails closed on anything else).
     # Without those views execution refuses it, and the Databricks-only
     # resolution below raises for the foreign table -- the same answer.
-    databricks_on_warehouse = "databricks" in referenced_remote_rows_among(text, text_lower, rows)
-    if databricks_on_warehouse and references_non_engine_tables_among(text_lower, "databricks", rows):
-        databricks_on_warehouse = not _databricks_attach_views_available(text_lower, rows)
+    databricks_on_warehouse = "databricks" in referenced_remote_rows_among(text, text_lower, remote_rows)
+    if databricks_on_warehouse and references_non_engine_tables_among(text_lower, "databricks", remote_rows):
+        databricks_on_warehouse = not _databricks_attach_views_available(text_lower, remote_rows)
     if databricks_on_warehouse:
         # The statement ships to the warehouse whole, and the Databricks gate
         # refuses every reference it cannot map -- warehouse-native qualified
@@ -4728,7 +4735,9 @@ def resolve_table_dependencies(sql: str, *, catalog=None, require_resolved: bool
 
         settings = resolve_databricks_settings() or {}
         dbx_rows = [
-            r for r in rows if (r.get("source_type") or "") == "databricks" and (r.get("query_mode") or "") == "remote"
+            r
+            for r in remote_rows
+            if (r.get("source_type") or "") == "databricks" and (r.get("query_mode") or "") == "remote"
         ]
         dbx_ids = referenced_row_ids(text, dbx_rows, str(settings.get("catalog") or ""))
         if dbx_ids is None:

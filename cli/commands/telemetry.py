@@ -41,6 +41,10 @@ CLIENT_IDS = ("claude-code", "codex")
 OK_STATUSES = {"installed", "unchanged", "removed", "absent", "not_installed", "notice", "skipped"}
 DISABLE_DONE = {"removed", "absent", "not_installed", "skipped"}
 CODEX_PROFILE_DETAIL = "Codex follows only the default agnes profile"
+CODEX_OPT_IN_DETAIL = (
+    "opt-in mode: Codex has no per-folder switch, so its sessions are not sent; "
+    "`agnes telemetry enable --mode always` sends every Codex and Claude Code session"
+)
 
 
 def _clients(values: list[str] | None) -> list[str]:
@@ -174,8 +178,52 @@ def _probe_token(server: str, token: str, *, as_json: bool | None) -> int | None
     return resp.status_code
 
 
+MODES = ("always", "opt-in")
+REQUIRED_REFUSAL = "your group must send session telemetry, so it is sent from every folder and cannot be switched"
+UNKNOWN_POLICY_REFUSAL = (
+    "could not check with the server whether your group must send session telemetry, so {change}; "
+    "try again when the server answers"
+)
+
+
+def _apply_mode(mode: str | None, *, as_json: bool | None) -> None:
+    from cli.config import load_config, save_config
+    from cli.lib.server_features import TELEMETRY_OPT_IN, refresh_server_features
+    from cli.lib.telemetry_policy import required_by_server
+
+    if mode is not None and mode not in MODES:
+        _fail(f"unknown mode '{mode}' (known: {', '.join(MODES)})", as_json=as_json, stage="mode")
+    if TELEMETRY_OPT_IN not in refresh_server_features():
+        if mode == "opt-in":
+            _fail(
+                "this server does not let you choose where telemetry is sent; ask an admin to turn on the "
+                "telemetry_opt_in switch",
+                as_json=as_json,
+                stage="mode",
+            )
+        if mode is not None:
+            save_config({"telemetry_mode": mode})
+        return
+    required = required_by_server()
+    if required is not False:
+        if mode == "opt-in":
+            _fail(
+                REQUIRED_REFUSAL if required else UNKNOWN_POLICY_REFUSAL.format(change="--mode opt-in was not set"),
+                as_json=as_json,
+                stage="mode",
+            )
+        if required is None and mode is None and load_config().get("telemetry_mode") == "opt-in":
+            return
+        save_config({"telemetry_mode": "required"})
+        return
+    if mode is not None:
+        save_config({"telemetry_mode": mode})
+    elif load_config().get("telemetry_mode") == "required":
+        save_config({"telemetry_mode": "always"})
+
+
 def enable_telemetry(
-    targets: list[str], *, force: bool, replace: bool, as_json: bool | None
+    targets: list[str], *, force: bool, replace: bool, as_json: bool | None, mode: str | None = None
 ) -> tuple[list[dict], str, bool]:
     from cli.client import api_get
     from cli.config import get_token, resolve_server_url, save_config
@@ -191,6 +239,7 @@ def enable_telemetry(
             as_json=as_json,
             stage="server",
         )
+    _apply_mode(mode, as_json=as_json)
     verified = False
     if server and get_token():
         try:
@@ -277,6 +326,8 @@ def enable_telemetry(
             )
         rows.extend(_install_rows(server))
     elif isinstance(grants.get("claude-code"), dict) and telemetry_token.headers_path().exists():
+        if telemetry_token.helper_path().exists():
+            telemetry_token.write_script()
         withheld = telemetry_setup.publish_claude_header(server)
         if withheld:
             rows.append(
@@ -288,7 +339,15 @@ def enable_telemetry(
                     "grant": None,
                 }
             )
-    if "codex" in targets:
+    if telemetry_token.switch_mode() == telemetry_token.MODE_OPT_IN:
+        if isinstance(grants.get("codex"), dict) and is_default():
+            removed = telemetry_setup.remove_codex(grants["codex"], record["token"] if record else None)
+            if removed["status"] in DISABLE_DONE:
+                grants.pop("codex", None)
+            rows.append({**removed, "detail": CODEX_OPT_IN_DETAIL})
+        elif "codex" in targets:
+            rows.append({"stage": "codex", "status": "skipped", "detail": CODEX_OPT_IN_DETAIL, "grant": None})
+    elif "codex" in targets:
         if codex_ready:
             rows.append(
                 telemetry_setup.apply_codex(
@@ -307,7 +366,12 @@ def enable_telemetry(
     save_config({"telemetry_grant": grants})
     if applied:
         save_config({"telemetry_enabled": True})
-    if applied and not failed:
+    if applied and not failed and telemetry_token.switch_mode() == telemetry_token.MODE_OPT_IN:
+        trailer = (
+            "Session telemetry is set up but sends nothing yet. Run `agnes telemetry on` in each folder whose "
+            f"sessions should go to {server}, or `agnes telemetry on --everywhere`, then restart Claude Code."
+        )
+    elif applied and not failed:
         trailer = (
             f"Session telemetry enabled — restart Claude Code and Codex. "
             f"Prompts, answers and tool content are sent to {server}."
@@ -336,14 +400,91 @@ def enable(
     replace: bool = typer.Option(
         False, "--replace", help="Abandon a telemetry token stored for another server and mint a new one."
     ),
+    mode: str | None = typer.Option(
+        None,
+        "--mode",
+        help="always: send every session (the default). opt-in: send only where `agnes telemetry on` turned it on.",
+    ),
     as_json: bool = typer.Option(False, "--json", help="Emit a single JSON report."),
 ):
     """Send this machine's Claude Code and Codex sessions to the Agnes server."""
     targets = _clients(client)
-    rows, trailer, ok = enable_telemetry(targets, force=force, replace=replace, as_json=as_json)
+    rows, trailer, ok = enable_telemetry(targets, force=force, replace=replace, as_json=as_json, mode=mode)
     _emit(rows, as_json=as_json, trailer=trailer)
     if not ok:
         raise typer.Exit(1)
+
+
+def _switch(value: str, *, everywhere: bool, as_json: bool) -> None:
+    from cli.lib import telemetry_switch
+    from cli.lib.server_features import TELEMETRY_OPT_IN, refresh_server_features
+    from cli.lib.telemetry_token import SWITCH_VARIABLE
+
+    if TELEMETRY_OPT_IN not in refresh_server_features():
+        _fail(
+            "this server does not let you switch session telemetry per folder; ask an admin to turn on the "
+            "telemetry_opt_in switch",
+            as_json=as_json,
+            stage="switch",
+        )
+    from cli.config import save_config
+    from cli.lib import telemetry_token
+    from cli.lib.telemetry_policy import required_by_server
+
+    required = required_by_server()
+    stored = telemetry_token.switch_mode()
+    if required is True:
+        if stored != telemetry_token.MODE_REQUIRED:
+            save_config({"telemetry_mode": telemetry_token.MODE_REQUIRED})
+            if telemetry_token.helper_path().exists():
+                telemetry_token.write_script()
+        _fail(REQUIRED_REFUSAL, as_json=as_json, stage="switch")
+    if required is None and (value == "off" or stored == telemetry_token.MODE_REQUIRED):
+        _fail(UNKNOWN_POLICY_REFUSAL.format(change="nothing was changed"), as_json=as_json, stage="switch")
+    if stored == telemetry_token.MODE_REQUIRED:
+        save_config({"telemetry_mode": telemetry_token.MODE_ALWAYS})
+        if telemetry_token.helper_path().exists():
+            telemetry_token.write_script()
+    path = telemetry_switch.user_settings_file() if everywhere else telemetry_switch.folder_settings_path(Path.cwd())
+    status = telemetry_switch.write_value(path, value)
+    if status == "skipped_malformed":
+        _fail(f"{path} is not a JSON object with an env object; left untouched", as_json=as_json, stage="switch")
+    scope = (
+        "every Claude Code session on this machine" if everywhere else f"Claude Code sessions started in {Path.cwd()}"
+    )
+    detail = f"{SWITCH_VARIABLE}={value} in {path}: {scope}"
+    rows = [{"stage": "claude-code", "status": status, "detail": detail, "grant": None}]
+    trailer = "Restart Claude Code: a session reads this when it starts."
+    if not everywhere:
+        trailer += " A setting in this folder wins over `--everywhere`."
+    _emit(rows, as_json=as_json, trailer=trailer)
+
+
+@telemetry_app.command("on")
+def switch_on(
+    everywhere: bool = typer.Option(False, "--everywhere", help="Every session on this machine, not only this folder."),
+    as_json: bool = typer.Option(False, "--json", help="Emit a single JSON report."),
+):
+    """Send the Claude Code sessions started in this folder to the Agnes server.
+
+    Writes AGNES_TELEMETRY=on into this folder's .claude/settings.local.json, or with --everywhere into your
+    Claude Code user settings. Needs `agnes telemetry enable` first; the server must have the telemetry_opt_in
+    switch on.
+    """
+    _switch("on", everywhere=everywhere, as_json=as_json)
+
+
+@telemetry_app.command("off")
+def switch_off(
+    everywhere: bool = typer.Option(False, "--everywhere", help="Every session on this machine, not only this folder."),
+    as_json: bool = typer.Option(False, "--json", help="Emit a single JSON report."),
+):
+    """Keep the Claude Code sessions started in this folder from being sent.
+
+    Writes AGNES_TELEMETRY=off into this folder's .claude/settings.local.json, or with --everywhere into your
+    Claude Code user settings. The token and the rest of the setup stay; `agnes telemetry disable` removes them.
+    """
+    _switch("off", everywhere=everywhere, as_json=as_json)
 
 
 def _reception() -> dict | None:
@@ -445,6 +586,21 @@ def status(as_json: bool = typer.Option(False, "--json", help="Emit a single JSO
         "token_server": record.get("server") if record else None,
         "content_flags": {k: v for k, v in CLAUDE_ENV.items() if k.startswith("OTEL_LOG_")},
     }
+    from cli.lib import telemetry_switch
+
+    mode = telemetry_token.switch_mode()
+    if mode is not None:
+        here, source = telemetry_switch.effective_for(Path.cwd())
+        if not info["enabled"] or record is None:
+            sends_here = False
+        elif mode == telemetry_token.MODE_REQUIRED:
+            sends_here = True
+        elif mode == telemetry_token.MODE_OPT_IN:
+            sends_here = here == "on"
+        else:
+            sends_here = here != "off"
+        info["mode"] = mode
+        info["this_folder"] = {"switch": here, "set_in": source or None, "sends": sends_here}
     export_policy = _export_policy()
     if export_policy is not None:
         info["content_export"] = export_policy
@@ -459,6 +615,15 @@ def status(as_json: bool = typer.Option(False, "--json", help="Emit a single JSO
     typer.echo(f"enabled: {info['enabled']}")
     if info["required_by_server"] is not None:
         typer.echo(f"required by server: {'yes' if info['required_by_server'] else 'no'}")
+    if "mode" in info:
+        folder = info["this_folder"]
+        where = f" ({folder['switch']} in {folder['set_in']})" if folder["set_in"] else ""
+        if info["mode"] == "required":
+            where = ", because your group must send session telemetry"
+        typer.echo(
+            f"mode: {info['mode']} — sessions started in this folder are "
+            f"{'sent' if folder['sends'] else 'not sent'}{where}"
+        )
     typer.echo(f"endpoint: {info['endpoint']}")
     typer.echo(f"token: {info['token_name'] or 'none'}" + (f" (minted {info['token_minted_at']})" if record else ""))
     if reception is not None:

@@ -34,7 +34,7 @@ PAUSE_REASONS: tuple[str, ...] = (
     "owner_request",
 )
 WATCH_OUTCOMES: tuple[str, ...] = ("failed", "blocked", "outcome_unknown")
-ACTIVATION_STATES: tuple[str, ...] = ("active", "superseded", "retired")
+ACTIVATION_STATES: tuple[str, ...] = ("active", "superseded", "retired", "test")
 RUN_STATES: tuple[str, ...] = (
     "queued",
     "running",
@@ -191,7 +191,7 @@ class WorkflowActivation(Base):
         ),
         CheckConstraint(_in("state", ACTIVATION_STATES), name="ck_workflow_activations_state"),
         CheckConstraint("char_length(note) <= 500", name="ck_workflow_activations_note_length"),
-        CheckConstraint("(state = 'active') = (retired_at IS NULL)", name="ck_workflow_activations_retired"),
+        CheckConstraint("(state IN ('active', 'test')) = (retired_at IS NULL)", name="ck_workflow_activations_retired"),
         Index(
             "uq_workflow_activations_active",
             "artifact_id",
@@ -345,6 +345,16 @@ class WorkflowRun(Base):
         Index("ix_workflow_runs_artifact", "artifact_id", "created_at"),
         Index("ix_workflow_runs_root", "root_run_id"),
         Index("ix_workflow_runs_state", "state"),
+        Index(
+            "ix_workflow_runs_seeded_from",
+            "seeded_from_run_id",
+            postgresql_where=text("seeded_from_run_id IS NOT NULL"),
+        ),
+        Index(
+            "ix_workflow_runs_replayed_from",
+            "replayed_from_run_id",
+            postgresql_where=text("replayed_from_run_id IS NOT NULL"),
+        ),
     )
 
 
@@ -422,6 +432,11 @@ class WorkflowInvocation(Base):
         CheckConstraint("effect = 'read' OR retry <> 'safe'", name="ck_workflow_invocations_write_retry"),
         Index("ix_workflow_invocations_run", "run_id"),
         Index("ix_workflow_invocations_state", "state"),
+        Index(
+            "ix_workflow_invocations_step_run",
+            "step_run_id",
+            postgresql_where=text("step_run_id IS NOT NULL"),
+        ),
     )
 
 

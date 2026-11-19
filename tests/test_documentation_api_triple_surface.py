@@ -57,6 +57,19 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/render-jobs/{job_id}/screenshots/{idx}": ("render", "artifact_render"),
     "/api/directory/person": ("directory person", "directory_person"),
     "/api/directory/unit": ("directory unit", "directory_unit"),
+    "/api/admin/directory/sync": ("admin directory sync status", "admin_directory_sync_status"),
+    "/api/admin/directory/sync/run": ("admin directory sync run", "admin_directory_sync_run"),
+    "/api/directory/people": ("directory search", "directory_search"),
+    "/api/directory/units": ("directory units", "directory_units"),
+    "/api/directory/reporting-lines": ("directory reporting-lines", "directory_reporting_lines"),
+    "/api/directory/me/job-description": ("directory job-description show", "directory_job_description"),
+    "/api/directory/corrections": ("directory correction", "directory_correction_report"),
+    "/api/admin/directory/corrections": ("admin directory corrections", "admin_directory_corrections"),
+    "/api/admin/directory/corrections/{correction_id}/decide": (
+        "admin directory decide",
+        "admin_directory_correction_decide",
+    ),
+    "/api/admin/directory/orphans": ("admin directory orphans", "admin_directory_orphans"),
     "/api/me/memory/notes": ("memory notes add", "remember"),
     "/api/me/conversations/search": ("memory search-conversations", "past_conversations_search"),
     "/api/me/knowledge-repository/search": ("knowledge-repo search", "knowledge_repository_search"),
@@ -85,6 +98,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/admin/issue-connectors/{connector_id}": ("admin issue connector show", "issue_connector_get"),
     "/api/admin/data-requests/{request_id}": ("admin data-request show", "data_request_get"),
     "/api/admin/data-requests/{request_id}/resolve": ("admin data-request resolve", "data_request_resolve"),
+    "/api/admin/data-requests/{request_id}/start": ("admin data-request start", "data_request_start"),
     "/api/certified-queries": ("certified-query list", "certified_queries_list"),
     "/api/certified-queries/{query_id}": ("certified-query show", "certified_query_get"),
     "/api/decisions": ("decision list", "decisions_list"),
@@ -92,6 +106,9 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/workflow-approvals": ("workflow approvals", "workflow_approvals"),
     "/api/workflow-tasks": ("workflow tasks", "workflow_tasks"),
     "/api/workflows/dsl": ("workflow dsl", "workflow_dsl"),
+    "/api/workflows/templates": ("workflow templates", "workflow_templates"),
+    "/api/workflows/templates/{template_id}": ("workflow template", "workflow_template_get"),
+    "/api/workflows/{artifact_id}/recipients-preview": ("workflow recipients", "workflow_recipients_preview"),
     "/api/workflows/validate": ("workflow validate", "workflow_validate"),
     "/api/workflows/bpmn-drafts": ("workflow import-bpmn", "workflow_import_bpmn"),
     "/api/workflows/{artifact_id}": ("workflow show", "workflow_show"),
@@ -111,6 +128,8 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/workflows/{artifact_id}/resume": ("workflow resume", "workflow_resume"),
     "/api/workflows/{artifact_id}/consents": ("workflow consent grant", "workflow_consent_grant"),
     "/api/workflows/{artifact_id}/consents/{consent_id}": ("workflow consent revoke", "workflow_consent_revoke"),
+    "/api/workflows/{artifact_id}/consent-request": ("workflow consent asked", "workflow_consent_request"),
+    "/api/workflows/{artifact_id}/consent-asks": ("workflow consent ask", "workflow_consent_ask"),
     "/api/workflows/{artifact_id}/deputies": ("workflow deputy list", "workflow_deputies"),
     "/api/workflows/{artifact_id}/deputies/{deputy_user_id}": ("workflow deputy add", "workflow_deputy_set"),
     "/api/workflows/{artifact_id}/handover": ("workflow handover", "workflow_handover"),
@@ -457,6 +476,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/v1/agent-handoff-chains": ("agent handoff chains", "agent_handoff_chains_list"),
     "/api/v1/agent-handoff-chains/{chain_id}": ("agent handoff show", "agent_handoff_chain_get"),
     "/api/v1/agent-handoff-chains/{chain_id}/stop": ("agent handoff stop", "agent_handoff_chain_stop"),
+    "/api/v1/agent-handoff-permissions": ("agent handoff-permission list", "agent_handoff_permissions_list"),
     "/api/me/preferences/approval-level": ("agent approval-level show", "approval_level_get"),
     "/api/me/preferences/approval-level/agents/{agent_id}": ("agent approval-level set", "approval_level_get"),
     # Hosted data apps control-plane (data-apps platform plan, Task 7/10/11) —
@@ -797,6 +817,23 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/chat/agents/{agent_ref}/runs": ("chat conversation-runs", "agent_conversation_runs"),
     "/api/admin/session-analysis/status": ("admin session-analysis status", "admin_session_analysis_status"),
     "/api/admin/session-analysis/taxonomy": ("admin session-analysis taxonomy list", "admin_session_taxonomy"),
+    "/api/admin/session-analysis/history": ("admin session-analysis history", "admin_session_analysis_history"),
+    "/api/admin/session-analysis/snapshots": (
+        "admin session-analysis snapshots list",
+        "admin_session_analysis_history",
+    ),
+    "/api/admin/session-analysis/snapshots/compare": (
+        "admin session-analysis snapshots compare",
+        "admin_session_analysis_history",
+    ),
+    "/api/admin/session-analysis/snapshots/{snapshot_id}": (
+        "admin session-analysis snapshots show",
+        "admin_session_analysis_history",
+    ),
+    "/api/admin/session-analysis/snapshots/{snapshot_id}/download": (
+        "admin session-analysis snapshots export",
+        "admin_session_analysis_history",
+    ),
     "/api/admin/session-analysis/taxonomy/nodes/{node_id}": (
         "admin session-analysis taxonomy show",
         "admin_session_taxonomy",
@@ -809,6 +846,11 @@ _COHORT: dict[str, tuple[str, str]] = {
         "admin session-analysis findings list",
         "admin_session_taxonomy",
     ),
+    "/api/v1/help-records": ("help-records list", "help_records_list"),
+    "/api/v1/help-records/{record_id}/decide": ("help-records decide", "help_record_decide"),
+    "/api/directory/capabilities": ("directory capabilities", "find_capability"),
+    "/api/directory/me/capabilities": ("capabilities list", "capabilities_list"),
+    "/api/v1/capability-evidence/{evidence_key}/confirm": ("capabilities confirm", "capability_confirm"),
     "/api/v1/agents/{slug}/computer": ("agent computer show", "agent_computer"),
     "/api/v1/agents/{slug}/computer/start": ("agent computer start", "agent_computer_start"),
     "/api/v1/agents/{slug}/computer/hibernate": ("agent computer hibernate", "agent_computer_hibernate"),
@@ -1302,7 +1344,9 @@ _AGENT_SETTINGS_CHANGES_REASON = (
     "once, the owner's verified live turn, which a terminal never holds; the same call is the `agent_settings_update` "
     "and `agent_settings_undo` MCP tools, the owner's browser decides a proposal or undoes a change on the chat card, "
     "the CLI lists, shows, confirms, declines and undoes them with `agnes agent settings-change` "
-    "(`agent_surface_parity`), and a person changes an agent from the CLI with `agnes agent update`. No MCP tool "
+    "(`agent_surface_parity`), and a person changes an agent from the CLI with `agnes agent update` "
+    "(`PUT /api/v1/agents/{agent_id}`), which also sets an agent's place and the agent-led unit it leads "
+    "(`--parent-agent`, `--unit`, `--backup`, `--leads-unit` and their `--clear-` forms). No MCP tool "
     "confirms a proposal: a model never approves its own widening. The history reads (the list and one change) "
     "are the owner's audit trail, on the web and in `agnes agent settings-change list|show`, and have no MCP tool "
     "on purpose: a connector model reads an agent's current setup with `agent_settings_get` and the outcome of its "
@@ -1649,6 +1693,11 @@ _EXEMPT: dict[str, str] = {
         "the person's one-time permission for one agent to hand work to another: the chat card or `agnes agent "
         "handoff allow` with a full-surface personal token. No MCP analogue by design: an agent, or a model behind "
         "a connector, must never grant a handoff permission"
+    ),
+    "/api/v1/agent-handoff-permissions/{from_agent_id}/{to_agent_id}": (
+        "the person takes back a handoff permission on the agent's page or with `agnes agent handoff-permission "
+        "revoke`. MCP gets the read tool `agent_handoff_permissions_list` only, by decision (TEAG-2105): which "
+        "agents may hand work to which stays the person's own choice on the page or in the terminal"
     ),
     "/api/admin/semantic-coverage/drafter-access": (
         "grants the semantic-drafter system group Data Packages; the CLI is `agnes admin semantic coverage "
@@ -2139,6 +2188,10 @@ _EXEMPT: dict[str, str] = {
     "/api/artifacts/imports/{artifact_id}": (
         "status and report of a ZIP import, reached by `agnes artifact import` and `agnes artifact import-status`; "
         "no MCP tool by design: it only exists to follow the binary upload above"
+    ),
+    "/api/artifacts/{artifact_id}/markdown": (
+        "the viewer's Download Markdown file response; agents read the same text through `artifact_content` "
+        "(MCP) and `agnes artifact read` (same byte-stream download exemption as the archive route below)"
     ),
     "/api/artifacts/{artifact_id}/archive": (
         "whole-artifact ZIP download, reached by `agnes artifact export`; no MCP tool by design: the response "
@@ -2822,9 +2875,11 @@ _EXEMPT: dict[str, str] = {
         "credential-provisioning writes' standing exemption in CONTRIBUTING.md)"
     ),
     "/api/admin/directory/sources/{source}": (
-        "Directory import (2026-10-21) — CLI-reachable via `agnes admin directory import`, deliberately "
-        "never MCP-exposed: it replaces the unit, manager and title of every person a source knows in one "
-        "call from a bulk personnel file, a human admin action rather than an agent tool"
+        "Directory import (2026-10-21) — CLI-reachable via `agnes admin directory import` (with `--dry-run`) "
+        "and `agnes admin directory remove-source`, deliberately never MCP-exposed: it replaces or removes the "
+        "unit, manager and title of every person a source knows in one call from a bulk personnel file, a "
+        "human admin action rather than an agent tool; the admin directory's MCP tools are the sync status "
+        "and run and the correction queue"
     ),
     "/api/admin/directory/sources": (
         "Directory import state (2026-10-21) — CLI-reachable via `agnes admin directory sources`; it only "
@@ -4699,6 +4754,18 @@ _EXEMPT: dict[str, str] = {
         "admin merges open knowledge questions into one group; CLI only (agnes admin memory questions merge), "
         "never MCP (spec §7)"
     ),
+    "/api/memory/open-questions/{question_id}/draft": (
+        "admin asks Agnes to draft an answer to an open knowledge question; CLI only "
+        "(agnes admin memory questions draft), never MCP: an agent never curates (spec §7)"
+    ),
+    "/api/memory/open-questions/{question_id}/resolution": (
+        "admin decides an open knowledge question in one step and tells the askers; CLI only "
+        "(agnes admin memory questions decide), never MCP: an agent never curates (spec §7)"
+    ),
+    "/api/memory/improvements": (
+        "admin reads what was improved in a period for release notes; CLI only (agnes admin memory improvements), "
+        "never MCP: an agent never curates (spec §7)"
+    ),
     "/api/memory/open-questions/{question_id}/split": (
         "admin splits an open knowledge question out of its group or undoes it; CLI only "
         "(agnes admin memory questions split), never MCP (spec §7)"
@@ -4714,6 +4781,17 @@ _EXEMPT: dict[str, str] = {
     "/api/memory/impact": (
         "admin reads corporate memory's impact on chat and analyst conversations; CLI only (agnes admin memory impact), "
         "never MCP: an agent never curates (spec §7)"
+    ),
+    "/api/memory/use-report": (
+        "admin reads whether approved memory items are loaded, searched and cited; CLI only "
+        "(agnes admin memory use-report), never MCP: an agent never curates (spec §7)"
+    ),
+    "/api/memory/use-report/judge": (
+        "a super admin prices or starts the paid memory use judge; CLI only (agnes admin memory use-judge), "
+        "never MCP: an agent never spends on curation (spec §7)"
+    ),
+    "/api/memory/use-report/judge/{job_id}": (
+        "a super admin reads a memory use judge run; CLI only (agnes admin memory use-judge-result), never MCP"
     ),
     "/api/memory/proposals/{proposal_id}/promotion": (
         "an admin promotes a source gap into a memory or semantic-layer proposal; CLI only "
@@ -5726,6 +5804,18 @@ _EXEMPT: dict[str, str] = {
         "the MCP library/catalog search tool, so this one page's own "
         "hydrated projection (related tables resolved to id+name) needs no "
         "separate CLI/MCP path"
+    ),
+    "/api/directory/me/capabilities/{capability_id}": (
+        "a holder edits, accepts or retires their own Capability on their card or with `agnes capabilities update|retire`; "
+        "no MCP write, so an agent never changes what its person is said to be able to do (spec 2026-11-06 §3.1 P2)"
+    ),
+    "/api/v1/capability-evidence/{evidence_key}": (
+        "the Inbox card reads and declines it, and `agnes capabilities evidence|decline`; declining is the "
+        "receiver's own answer and has no MCP tool so an agent never answers it for them"
+    ),
+    "/api/v1/capability-evidence/{evidence_key}/decline": (
+        "the Inbox card reads and declines it, and `agnes capabilities evidence|decline`; declining is the "
+        "receiver's own answer and has no MCP tool so an agent never answers it for them"
     ),
     "/api/admin/computers": (
         "admin read of every person's computer record for the Admin page, behind the `computers` switch; "

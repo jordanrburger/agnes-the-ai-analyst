@@ -266,6 +266,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "node_match_keys": ["type", "key_kind", "key_value", "natural_key"],
     "node_match_key_sources": ["type", "natural_key", "corpus_file_id"],
     "graph_keep_apart": ["apart_id", "side", "natural_key"],
+    "claim_values": ["claim_id", "key", "ord"],
     # external SSO login (0079) — PG-only with no DuckDB source; the
     # identity table's PK IS the bound user (one external identity per
     # user), and sso_config keeps its default "id" PK.
@@ -295,6 +296,8 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "google_group_sync_state": ["user_id"],
     "org_sources": ["source"],
     "user_org_attributes": ["email"],
+    "directory_sync_rows": ["source", "email"],
+    "job_descriptions": ["user_id"],
     "source_user_credentials": ["connection_key", "user_id"],
     "source_oauth_flows": ["nonce"],
     "group_sync_state": ["user_id", "source"],

@@ -15,6 +15,7 @@ from src.repositories.workflow_event_webhooks_pg import EVENT_FINISHED, EVENT_ST
 from src.workflows import form as form_rules
 from src.workflows.dsl import MAX_NESTING_DEPTH
 from src.workflows.errors import (
+    NEEDS_REACTIVATION,
     ActivationInactive,
     FormChanged,
     FormIdempotencyConflict,
@@ -26,10 +27,12 @@ from src.workflows.errors import (
     SeedNotAllowed,
     WorkflowPaused,
     new_id,
+    paused_message,
 )
 from src.workflows.fence import Fence, assert_fence
 from src.workflows.grants import ReplayGrant, SeedGrant
 from src.workflows.locks import (
+    activation_runs,
     chain_gates,
     chain_problem,
     lock_root,
@@ -99,7 +102,7 @@ class WorkflowRunsPgRepository:
     def engine(self) -> Engine:
         return self._engine
 
-    def _runnable_activation(self, conn: Connection, activation_id: str) -> dict[str, Any]:
+    def _runnable_activation(self, conn: Connection, activation_id: str, mode: str = "live") -> dict[str, Any]:
         artifact_id = conn.execute(
             sa.text("SELECT artifact_id FROM workflow_activations WHERE id = :id"), {"id": activation_id}
         ).scalar()
@@ -109,7 +112,7 @@ class WorkflowRunsPgRepository:
             conn.execute(
                 sa.text(
                     "SELECT a.id, a.artifact_id, a.owner_user_id, a.authority_epoch, a.state AS activation_state, "
-                    "a.activated_at, w.authority_epoch AS current_epoch, w.paused_at, "
+                    "a.activated_at, w.authority_epoch AS current_epoch, w.paused_at, w.paused_reason, "
                     "v.definition->'trigger'->>'schedule' AS schedule FROM workflow_activations a "
                     "JOIN workflows w ON w.artifact_id = a.artifact_id "
                     "LEFT JOIN workflow_versions v ON v.artifact_id = a.artifact_id "
@@ -120,10 +123,12 @@ class WorkflowRunsPgRepository:
             .mappings()
             .first()
         )
-        if row is None or row["activation_state"] != "active" or row["current_epoch"] != row["authority_epoch"]:
+        if row is not None and row["paused_at"] is not None:
+            raise WorkflowPaused(paused_message(row["paused_reason"]))
+        if row is not None and row["current_epoch"] != row["authority_epoch"]:
+            raise ActivationInactive(NEEDS_REACTIVATION)
+        if row is None or not activation_runs(row["activation_state"], mode):
             raise ActivationInactive("the activation is not active at the current authority epoch")
-        if row["paused_at"] is not None:
-            raise WorkflowPaused("the workflow is paused")
         return dict(row)
 
     def create_root_run(
@@ -187,6 +192,65 @@ class WorkflowRunsPgRepository:
             expected_activation_id=expected_activation_id,
         )
 
+    def create_version_test_run(
+        self,
+        *,
+        artifact_id: str,
+        version_number: int,
+        expected_digest: str,
+        expected_epoch: int,
+        initiator_user_id: str,
+        pins: dict[str, Any],
+        execution_snapshot: dict[str, Any],
+        disclosure: list[Any],
+        trigger_key: str | None,
+        budget_cap_usd: Decimal | None,
+        input_value: dict[str, Any] | None,
+    ) -> tuple[dict[str, Any], bool]:
+        from src.repositories import workflow_activations_repo
+
+        with self._engine.begin() as conn:
+            lock_workflow(conn, artifact_id)
+            existing: str | None = (
+                conn.execute(
+                    sa.text(
+                        "SELECT r.id FROM workflow_runs r JOIN workflow_activations a ON a.id = r.activation_id "
+                        "WHERE r.artifact_id = :a AND r.parent_run_id IS NULL AND r.trigger_kind = 'manual' "
+                        "AND r.trigger_key = :key AND r.initiator_user_id = :by AND a.state = 'test' "
+                        "AND a.version_number = :n"
+                    ),
+                    {"a": artifact_id, "key": trigger_key, "by": initiator_user_id, "n": version_number},
+                ).scalar()
+                if trigger_key is not None
+                else None
+            )
+            run_id = existing
+            if run_id is None:
+                snapshot_id = workflow_activations_repo().insert_test_snapshot_in(
+                    conn,
+                    artifact_id=artifact_id,
+                    version_number=version_number,
+                    expected_digest=expected_digest,
+                    started_by=initiator_user_id,
+                    expected_epoch=expected_epoch,
+                    pins=pins,
+                    execution_snapshot=execution_snapshot,
+                    disclosure=disclosure,
+                )
+                run_id = self.insert_root_run_in(
+                    conn,
+                    activation_id=snapshot_id,
+                    initiator_user_id=initiator_user_id,
+                    trigger_kind="manual",
+                    trigger_key=trigger_key,
+                    mode="test",
+                    budget_cap_usd=budget_cap_usd,
+                    input_value=input_value,
+                )
+        found = self.get(run_id)
+        assert found is not None
+        return found, existing is None
+
     def insert_root_run_in(
         self,
         conn: Connection,
@@ -205,7 +269,7 @@ class WorkflowRunsPgRepository:
         expected_activation_id: str | None = None,
     ) -> str:
         run_id = new_id("wfr")
-        activation = self._runnable_activation(conn, activation_id)
+        activation = self._runnable_activation(conn, activation_id, mode)
         if guard is not None:
             guard(conn, activation)
         refuse_concurrent_live_run(conn, activation, mode=mode, trigger_kind=trigger_kind, trigger_key=trigger_key)
@@ -534,7 +598,7 @@ class WorkflowRunsPgRepository:
                     raise RunCancelled("the parent run is being cancelled")
                 if parent["depth"] + 1 > MAX_NESTING_DEPTH:
                     raise NestingTooDeep(f"workflows nest at most {MAX_NESTING_DEPTH} levels")
-                activation = self._runnable_activation(conn, activation_id)
+                activation = self._runnable_activation(conn, activation_id, parent["mode"])
                 if activation["owner_user_id"] != parent["owner_user_id"]:
                     raise ActivationInactive("a nested workflow has the same owner as its parent")
                 conn.execute(

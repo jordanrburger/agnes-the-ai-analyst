@@ -92,6 +92,7 @@ class Ctx:
     request: Request | None
     reveals: list[dict[str, Any]] = field(default_factory=list)
     template: dict[str, Any] = field(default_factory=dict)
+    admin: bool = False
 
 
 @dataclass(frozen=True)
