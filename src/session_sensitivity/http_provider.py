@@ -8,7 +8,17 @@ from collections.abc import Callable
 import httpx
 
 from src.orchestrator_security import is_llm_base_url_host_allowed
-from src.session_sensitivity.contract import ChunkRecord, Rating, build_request, error_rating, validate_response
+from src.session_sensitivity.contract import (
+    ChunkRecord,
+    Rating,
+    RatingPlan,
+    build_request,
+    error_rating,
+    failed_plan,
+    one_call,
+    run_plan,
+    validate_response,
+)
 from src.session_sensitivity.events import SessionEvent
 
 logger = logging.getLogger(__name__)
@@ -34,6 +44,10 @@ class _TooLarge(Exception):
     pass
 
 
+class _TooLate(Exception):
+    pass
+
+
 def _delay(attempt: int, headers: httpx.Headers | None) -> float:
     delay = float(BACKOFF_SECONDS[min(attempt, len(BACKOFF_SECONDS) - 1)])
     if headers is not None:
@@ -43,12 +57,14 @@ def _delay(attempt: int, headers: httpx.Headers | None) -> float:
     return delay
 
 
-def _read_capped(response: httpx.Response) -> bytes:
+def _read_capped(response: httpx.Response, until: float) -> bytes:
     declared = response.headers.get("content-length", "").strip()
     if declared.isdigit() and int(declared) > MAX_RESPONSE_BYTES:
         raise _TooLarge
     body = bytearray()
     for chunk in response.iter_bytes():
+        if time.monotonic() >= until:
+            raise _TooLate
         body.extend(chunk)
         if len(body) > MAX_RESPONSE_BYTES:
             raise _TooLarge
@@ -94,13 +110,34 @@ class HttpProvider:
         previous: list[ChunkRecord],
         origin: str | None = None,
     ) -> Rating:
+        return run_plan(
+            self.plan(
+                content_id=content_id,
+                source=source,
+                events=events,
+                raw_lines=raw_lines,
+                previous=previous,
+                origin=origin,
+            )
+        )
+
+    def plan(
+        self,
+        *,
+        content_id: str,
+        source: str,
+        events: list[SessionEvent],
+        raw_lines: list[str],
+        previous: list[ChunkRecord],
+        origin: str | None = None,
+    ) -> RatingPlan:
         try:
-            return self._rate(content_id, source, events, raw_lines, previous, origin)
+            return self._plan(content_id, source, events, raw_lines, previous, origin)
         except Exception:
             logger.warning("the sensitivity HTTP provider failed unexpectedly", exc_info=False)
-            return error_rating("provider call failed")
+            return failed_plan("provider call failed")
 
-    def _rate(
+    def _plan(
         self,
         content_id: str,
         source: str,
@@ -108,30 +145,40 @@ class HttpProvider:
         raw_lines: list[str],
         previous: list[ChunkRecord],
         origin: str | None = None,
-    ) -> Rating:
+    ) -> RatingPlan:
         if not events:
-            return error_rating("no events to rate")
+            return failed_plan("no events to rate")
         if not self._url or not is_llm_base_url_host_allowed(self._url):
-            return error_rating("provider host is not on the egress allowlist")
+            return failed_plan("provider host is not on the egress allowlist")
         token = (self._token() or "").strip()
         if not token:
-            return error_rating("no provider token saved")
+            return failed_plan("no provider token saved")
         body = build_request(
             content_id=content_id, source=source, events=events, raw_lines=raw_lines, previous=previous, origin=origin
         )
         headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
-        client, owned = self._open_client()
+        return one_call(lambda: self._call(body, headers, events))
+
+    def _call(self, body: dict, headers: dict, events: list[SessionEvent]) -> Rating:
         try:
-            return self._post(client, body, headers, events)
-        finally:
-            if owned:
-                client.close()
+            client, owned = self._open_client()
+            try:
+                return self._post(client, body, headers, events)
+            finally:
+                if owned:
+                    client.close()
+        except Exception:
+            logger.warning("the sensitivity HTTP provider failed unexpectedly", exc_info=False)
+            return error_rating("provider call failed")
 
     def _send(
         self, client: httpx.Client, body: dict, headers: dict, timeout: float
     ) -> tuple[int, httpx.Headers, bytes]:
+        until = time.monotonic() + timeout
         with client.stream("POST", self._url, json=body, headers=headers, timeout=timeout) as response:
-            content = _read_capped(response) if response.status_code == 200 else b""
+            if time.monotonic() >= until:
+                raise _TooLate
+            content = _read_capped(response, until) if response.status_code == 200 else b""
             return response.status_code, response.headers, content
 
     def _post(self, client: httpx.Client, body: dict, headers: dict, events: list[SessionEvent]) -> Rating:
@@ -148,6 +195,8 @@ class HttpProvider:
                 return error_rating("provider URL is not usable")
             except _TooLarge:
                 return error_rating("provider answer is too large")
+            except _TooLate:
+                failure = "provider answer took longer than allowed"
             except httpx.HTTPError:
                 failure = "provider unreachable"
             except Exception:
