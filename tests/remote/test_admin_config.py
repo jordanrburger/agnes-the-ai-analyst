@@ -193,7 +193,6 @@ SWEEP: dict[str, SweptFlag] = {
     "store_review_gates": SweptFlag(("features", "store_review_gates")),
     "unsaved_changes_guard": SweptFlag(("features", "unsaved_changes_guard")),
     "mutation_success_toast": SweptFlag(("features", "mutation_success_toast")),
-    "new_version_notice": SweptFlag(("features", "new_version_notice")),
     "admin_apps_status_marks": SweptFlag(("features", "admin_apps_status_marks")),
     "learned_check_results": SweptFlag(("features", "learned_check_results")),
     "better_search": SweptFlag(("features", "better_search")),
@@ -449,6 +448,7 @@ SWEEP: dict[str, SweptFlag] = {
     "telemetry_identity_hints": SweptFlag(("features", "telemetry_identity_hints")),
     "telemetry_identity_paging": SweptFlag(("features", "telemetry_identity_paging")),
     "telemetry_identity_assign": SweptFlag(("features", "telemetry_identity_assign")),
+    "cowork_telemetry_ingest": SweptFlag(("features", "cowork_telemetry_ingest")),
     "service_accounts_v2": SweptFlag(
         ("features", "service_accounts_v2"),
         (
@@ -515,10 +515,6 @@ SWEEP: dict[str, SweptFlag] = {
     "issue_triage": SweptFlag(
         ("features", "issue_triage"),
         (StatusProbe("admin", "/api/admin/issue-triage/rubric", (404,), (200, 501)),),
-    ),
-    "issue_connectors": SweptFlag(("features", "issue_connectors")),
-    "issue_answer_first": SweptFlag(
-        ("features", "issue_answer_first"), inert_while_off=("issue_triage", "issue_connectors")
     ),
     "review_status_column": SweptFlag(("features", "review_status_column")),
     "knowledge_search_relevance_floor": SweptFlag(("features", "knowledge_search_relevance_floor")),
@@ -707,6 +703,7 @@ SWEEP: dict[str, SweptFlag] = {
     "graph_source_anchors_document_mode": SweptFlag(("graph", "source_anchors_document_mode")),
     "graph_record_skills_memory": SweptFlag(("graph", "record_skills_memory")),
     "graph_record_organisations": SweptFlag(("graph", "record_organisations")),
+    "graph_record_unknown_sources": SweptFlag(("graph", "record_unknown_sources")),
     "artifact_watch_manager_events": SweptFlag(("features", "artifact_watch_manager_events")),
     "artifact_embeds": SweptFlag(("features", "artifact_embeds")),
     "artifact_live_cursors": SweptFlag(("features", "artifact_live_cursors")),

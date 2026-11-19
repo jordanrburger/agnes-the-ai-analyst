@@ -1119,6 +1119,44 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Cursor connections on one app process still waiting for their ticket. Above it, new ones are refused.",
     },
+    "artifacts.readable_link.burst": {
+        "label": "Readable link lookups before the slowdown",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Lookups one client address or one account gets at once on readable artifact links before each further one waits, 1 to 100000.",
+    },
+    "artifacts.readable_link.refill_seconds": {
+        "label": "Readable link slowdown step",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "After the burst, one more lookup is allowed every this many seconds, 1 to 3600.",
+    },
+    "artifacts.readable_link.max_wait_seconds": {
+        "label": "Longest wait on a readable link",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How long a slowed-down lookup waits for its turn before it is refused, 1 to 30.",
+    },
+    "artifacts.readable_link.max_waiters": {
+        "label": "Waiting readable link lookups",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Most slowed-down lookups waiting at once in one app process; the rest are refused, 1 to 100000.",
+    },
+    "artifacts.readable_link.idle_ttl_seconds": {
+        "label": "Forget an unused readable link allowance",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "Seconds an unused allowance is kept before it is forgotten, 60 to 86400.",
+    },
     "artifacts.handover.request_budget_s": {
         "label": "Time one bulk reassign request may run",
         "area": "integrations",
@@ -1889,6 +1927,23 @@ FIELDS: dict[str, _Field] = {
         "another operation holds, after which the background job runs again a minute later, and how long each "
         "delete statement of the final step may run (twice this value), after which the job uses up one of its attempts.",
     },
+    "session_telemetry.claims_statement_timeout_s": {
+        "label": "Identity claims query limit (seconds)",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "Limit (1-25 s, 10 by default) for each database query of an identity claims read (agnes admin "
+        "telemetry claims); it also bounds the wait for a free database connection slot. Past it the read answers "
+        "503 identity_claims_timeout.",
+    },
+    "session_telemetry.claims_read_timeout_s": {
+        "label": "Identity claims read limit (seconds)",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "Limit (1-25 s, 20 by default) shared by all database queries of one identity claims read; each "
+        "query gets at most what is left of it. Kept below the 30 s the CLI and the MCP tool wait.",
+    },
     "session_analysis.corpora": {
         "label": "Conversations to analyse",
         "area": "knowledge",
@@ -2256,6 +2311,14 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "After that only a super admin reads it. 1 to 1000.",
+        "hidden": "tuning",
+    },
+    "session_analysis.sensitivity.concurrency": {
+        "label": "Rating calls at once",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Provider calls a rating run makes at the same time. The model's or provider's rate limits bound how many help. 1 to 64.",
         "hidden": "tuning",
     },
     "session_analysis.sensitivity.builtin.questions_version": {
@@ -2866,6 +2929,16 @@ FIELDS: dict[str, _Field] = {
         "admins' graph reads get slower and corrections narrow to what the admin can read, which can pass the time "
         "limit on a large graph. Turning it off does not undo that until `agnes admin graph records remove` has run "
         "for skill and for memory.",
+        "control": "toggle",
+    },
+    "graph.record_unknown_sources": {
+        "label": "Say which dependents the graph doesn't record",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "When a graph answer about relationships includes a table or a metric, it also says that data apps and "
+        "pipelines outside Agnes are not recorded, so whether any of them depends on it is unknown. Without this, "
+        'agents can read their absence as "nothing depends on it".',
         "control": "toggle",
     },
     "graph.record_organisations": {
@@ -3825,15 +3898,6 @@ FIELDS: dict[str, _Field] = {
         "warmup) confirms with a short success message. Off by default.",
         "control": "toggle",
     },
-    "features.new_version_notice": {
-        "label": "Tell open tabs about a new version",
-        "area": "look",
-        "group": "Navigation & home",
-        "tier": "advanced",
-        "help": "A browser tab left open across an upgrade says a new version is live and offers Reload, "
-        "so nobody keeps working in the previous version. Off by default.",
-        "control": "toggle",
-    },
     "features.product_events_unfinished_turns": {
         "label": "Report chat answers that never finish",
         "area": "integrations",
@@ -3879,24 +3943,6 @@ FIELDS: dict[str, _Field] = {
         "help": "While a rubric is on, a new issue report waits until it is assigned a responder, and only a "
         "report assigned to the support tracker is sent there, and members of a responder group work the reports "
         "assigned to their group on My reports. Set the rubric with agnes admin issue rubric set. Off by default.",
-        "control": "toggle",
-    },
-    "features.issue_connectors": {
-        "label": "Issue Connectors",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "Lets an admin register a program that carries issue reports between this instance and a chat or "
-        "ticketing tool, with `agnes admin issue connector create`. Off by default.",
-        "control": "toggle",
-    },
-    "features.issue_answer_first": {
-        "label": "Automated answers",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "With Issue Connectors and triage on, a triaged report waits for the answer-first connector before it "
-        "reaches its responder, set with `agnes admin issue connector update <name> --answers-first`. Off by default.",
         "control": "toggle",
     },
     "issue_answer_first.thanks_phrases": {
@@ -4470,6 +4516,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Admins can assign an identity without an account from the Telemetry health page, with a "
         "suggested account from its hint, and get an Inbox notification when identities newly need one.",
+        "control": "toggle",
+    },
+    "features.cowork_telemetry_ingest": {
+        "label": "Accept Cowork sessions over telemetry",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "Cowork conversations exported by the Claude admin console's Monitoring setting are stored as "
+        "sessions and analysed like Claude Code sessions. Off: Cowork exports are dropped.",
         "control": "toggle",
     },
     "features.session_projection_incremental": {
@@ -8506,6 +8561,10 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (("instance.activity_leaderboard_teams",), {"key": "instance.activity_leaderboard", "values": [True]}),
     (("features.activity_skills",), {"key": "instance.activity_leaderboard", "values": [True]}),
     (("session_telemetry.quiet_after_hours",), {"key": "features.quiet_telemetry", "values": [True]}),
+    (
+        ("session_telemetry.claims_statement_timeout_s", "session_telemetry.claims_read_timeout_s"),
+        {"key": "features.telemetry_identity_hints", "values": [True]},
+    ),
     (("session_analysis.",), {"key": "session_analysis.enabled", "values": [True]}),
     (("disk_guard.",), {"key": "features.disk_guard", "values": [True]}),
     (

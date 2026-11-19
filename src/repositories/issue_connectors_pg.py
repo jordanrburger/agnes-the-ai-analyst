@@ -331,16 +331,6 @@ class IssueConnectorsPgRepository:
             {"c": connector_id, "m": message_id, "i": issue_id, "k": comment_id},
         )
 
-    def request_threads(self, conn: Connection, issue_id: str) -> int:
-        return conn.execute(
-            sa.text(
-                "INSERT INTO issue_connector_events (event_id, issue_id, connector_id, kind) "
-                f"SELECT {_NEW_EVENT_ID}, :i, c.id, 'thread.requested' FROM issue_connectors c "
-                "WHERE c.enabled AND c.opens_threads ORDER BY c.id"
-            ),
-            {"i": issue_id},
-        ).rowcount
-
     def request_answer(self, conn: Connection, issue_id: str, connector_id: str, answer_by: datetime) -> None:
         conn.execute(
             sa.text(
@@ -711,6 +701,17 @@ _LIVE_REQUEST = (
     "OR q.resolved_at > now() - make_interval(days => :days)))"
 )
 _NEW_EVENT_ID = "'ice_' || replace(gen_random_uuid()::text, '-', '')"
+
+
+def request_threads(conn: Connection, issue_id: str) -> int:
+    return conn.execute(
+        sa.text(
+            "INSERT INTO issue_connector_events (event_id, issue_id, connector_id, kind) "
+            f"SELECT {_NEW_EVENT_ID}, :i, c.id, 'thread.requested' FROM issue_connectors c "
+            "WHERE c.enabled AND c.opens_threads ORDER BY c.id"
+        ),
+        {"i": issue_id},
+    ).rowcount
 
 
 _POSTER_NAME = (

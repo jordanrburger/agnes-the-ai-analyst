@@ -99,6 +99,10 @@ _Avoid_: Anchor, source document, record (unqualified)
 How Claims get into the graph from Source Records with no LLM call: a sweep compares each object with what the graph holds, writes what changed and removes what is gone. It records that an artifact uses a table or a metric, that a metric is computed from a table, and, where it is turned on, that a skill or an organisational memory item mentions a table, a metric or an Organisation from the Entity List.
 _Avoid_: Record sync, graph import
 
+**Untracked Dependent**:
+A kind of thing that can depend on a table or a metric but that the Record Route does not record yet: data apps, and pipelines that run outside Agnes. Where it is turned on, a graph answer that holds a table or a metric lists these kinds as unknown, so nobody reads their absence as "nothing depends on it". A kind stops being one once the Record Route records it.
+_Avoid_: Missing dependent, unsupported source, blind spot
+
 **Entity List**:
 A table an admin names whose rows are the Organisations the Knowledge Graph knows: one Organisation per row, kept apart by the row's id, so two with the same name stay two. Only each row's id and name are read, and the id is never shown. A mention links to a row only when its name matches exactly one row once legal forms are dropped; a name matching several rows links to none and waits for review. Everyone who may read the table sees all its Organisations, and nobody does while it carries an access policy.
 _Avoid_: Customer list, master list, entity table
@@ -521,6 +525,18 @@ _Avoid_: Publication, page, report (as the name of the thing); artifact (for an 
 **Reader host**:
 The second host an instance serves Artifacts from (`artifacts.<domain>`), where every reader link opens. It has its own sign-in and its own, stricter security rules, and none of the app's navigation; the app's own pages live on the main host.
 _Avoid_: Hub, artifacts domain, share host
+
+**Reader link**:
+An Artifact's address on the reader host, carrying its share id, which is the key of a public link. Rotating the link replaces it.
+_Avoid_: Share link, public URL
+
+**Readable link**:
+An Artifact's short address on the main host, made of its Link words and offered next to the reader link once the Artifact has a published version. It leads a person who can open the Artifact to the Artifact viewer and everyone else to the reader link, and carries nothing from the title.
+_Avoid_: Slug, pretty URL, short link, vanity link
+
+**Link words**:
+The four random English words of a readable link. They are the Artifact's key, unrelated to its content; rotating the link issues new ones, and words once issued never name another Artifact.
+_Avoid_: Code, slug, name
 
 **Visit**:
 One load of an Artifact's document or Page by any reader, recorded with its time, scroll and UTM label while Access analytics is on. A reload or another Page is another Visit. A signed-in reader's Visit names them to the owner and managers; a public-link reader's Visit is Anonymous, and no webhook delivery names anyone. It is not an open, which is the separate per-reader record behind Access analytics and the Open count.
@@ -1650,12 +1666,24 @@ _Avoid_: SSO binding, external identity, Binding (unqualified)
 How an admin shapes the instance itself, apart from who may reach what.
 
 **Directory**:
-What Agnes knows about where people sit in the company: each person's Unit and the units above it, who they report to and their title, as an admin imported it from a source, or applied from a Correction Report. It describes the organization and never changes who may reach what. A person the directory does not know is "Not in the directory". A fact an admin applied from a Correction Report is kept as its own source and a later import does not overwrite it. A sync source (`sync:entra`, `sync:okta`, `sync:google`) reads a person's manager, title and unit from the identity provider the instance's Group Source already uses; it fills only what an admin edit or an import leaves empty.
+What Agnes knows about where people sit in the company: each person's Unit and the units above it, who they report to and their title, as an admin imported it from a source, or applied from a Correction Report. It describes the organization and never changes who may reach what. A person the directory does not know is "Not in the directory". Each field of a person is decided on its own: an Admin Edit wins, then the first source in the Source Order that speaks for the field, then what sync fills in; a source never overwrites another source's data or an Admin Edit. A sync source (`sync:entra`, `sync:okta`, `sync:google`) reads a person's manager, title and unit from the identity provider the instance's Group Source already uses; it fills only what an admin edit or an import leaves empty.
 _Avoid_: Org snapshot, org chart (a drawing of it), HR data, org sync
 
 **Directory sync**:
 Reading each signed-in person's manager, title and unit from the identity provider the instance's Group Source already uses (Microsoft Entra, Okta or Google Workspace) into the Directory as a sync source, field by field and only where an admin edit or an import leaves the field empty. It reads people as they use Agnes, never deletes, and grants nothing.
 _Avoid_: org sync, HR sync, directory import (that is the admin's import), user provisioning
+
+**Source order**:
+The ranking of the imported sources of the Directory: for each field of a person, the first source in the order that speaks for the field (has that column in its file) decides it, after an Admin Edit and before sync. A new source goes last; an admin reorders them.
+_Avoid_: source priority, precedence list, merge order
+
+**Admin edit**:
+One field of one person that an admin set directly, or applied from a Correction Report, and that wins over every source and every sync until the admin releases it. It survives every import, including one that no longer lists the person, and an empty Admin Edit says the field is empty. "Correction" stays the word for the Report someone files, not for the edit.
+_Avoid_: override, pin, manual correction, directory fact
+
+**Import plan**:
+What an import of one Directory source would change, worked out and shown before anything is written: the people added, changed and removed field by field, the guards that would refuse it and the notices that do not. An admin applies it, and an applied import stays in the source's history so it can be reverted. A person or an agent makes the plan; only an admin applies it.
+_Avoid_: dry run, preview, import job, snapshot
 
 **Unit**:
 One part of the company a person belongs to, named as the Directory's source names it (a team, a department, a division), with the units above it as its path. A person has one unit; the Activity center groups people by it when an admin chooses the directory as the source of teams.
@@ -1678,7 +1706,7 @@ One line of a Job Description: a thing the person answers for, with an optional 
 _Avoid_: duty, accountability, function, task
 
 **Correction Report**:
-A person's report that the Directory shows a wrong manager, unit or title for someone, with the proposed value, which an admin applies as a directory fact of its own or declines; the reporter hears back in their Inbox.
+A person's report that the Directory shows a wrong manager, unit or title for someone, with the proposed value, which an admin applies as an Admin Edit or declines; the reporter hears back in their Inbox.
 _Avoid_: change request, edit request, directory fix
 
 **Help Record**:

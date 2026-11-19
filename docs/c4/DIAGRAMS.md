@@ -1002,7 +1002,7 @@ flowchart LR
   e_apiDirectorySync -->|"User profile and manager [Microsoft Graph]"| e_entra
   e_apiDirectorySync -->|"Okta user profile [HTTPS]"| e_oidcIdp
   e_apiDirectorySync -->|"Directory users.get [HTTPS]"| e_googleWorkspace
-  e_apiDirectorySync -->|"directory_sync_rows, user_org_attributes and org_sources [SQL]"| e_appState
+  e_apiDirectorySync -->|"directory_sync_rows, directory_people, user_org_attributes and org_sources [SQL]"| e_appState
   e_apiPatResolver -->|"Builds the AgentPrincipal intersection per request [in-process]"| e_apiAgentAuthority
   e_apiPatResolver -->|"Owner and viewer intersection for data-app viewers [in-process]"| e_apiGrants
   e_apiPatResolver -->|"Schedules a group resync when stale [in-process]"| e_apiGroupSync
@@ -1092,7 +1092,7 @@ flowchart LR
       end
     end
   end
-  e_apiDirectory -->|"org_sources and user_org_attributes; reads users [SQL]"| e_appState
+  e_apiDirectory -->|"org_sources, directory_source_rows, directory_imports, directory_admin_edits…"| e_appState
   e_apiDirectory -->|"The directory switch [in-process]"| e_apiConfig
   e_apiDirectory -->|"While the people switch is on, enriches a person with their Job Description…"| e_apiPeople
   e_apiPeople -->|"Where people sit, their managers and Units, and whether a Unit path exists; an…"| e_apiDirectory
@@ -1989,6 +1989,7 @@ flowchart LR
   e_apiStore -->|"Validates content-system payloads [in-process]"| e_apiContentSystems
   e_apiVoice -->|"The agent reads artifacts during a call [in-process]"| e_apiArtifactsService
   e_apiWeb -->|"Artifact list, detail and content-system pages [in-process]"| e_apiArtifactsService
+  e_apiWeb -->|"Link-preview tags and the anonymous-read rule for a readable link [in-process]"| e_apiArtifactsReader
   e_apiChatClient -->|"Artifact picker and comment folds [HTTPS]"| e_apiArtifacts
   e_gwChatApi -->|"Saves a session file as an artifact [in-process]"| e_apiArtifacts
   e_gwChatApi -->|"Checks the workflow designer chat's workflow and the person's Editor level…"| e_apiWorkflows
@@ -2580,6 +2581,7 @@ flowchart LR
   e_apiSharepointAccess["SharePoint read scope<br/>[Component in role: api: Python]"]
   e_apiAgentsApi["Agent profiles API<br/>[Component in role: api: FastAPI]"]
   e_apiArtifacts["Artifacts API<br/>[Component in role: api: FastAPI]"]
+  e_apiArtifactsReader["Artifacts reader host<br/>[Component in role: api: FastAPI]"]
   e_apiArtifactsService["Artifacts service<br/>[Component in role: api: Python]"]
   e_apiLibraryModels["Library read models<br/>[Component in role: api: Python]"]
   e_apiMarketplaceApi["Marketplace and Store API<br/>[Component in role: api: FastAPI]"]
@@ -2588,6 +2590,7 @@ flowchart LR
   e_apiUsage["Usage and sessions admin API<br/>[Component in role: api: FastAPI]"]
   e_gwChatApi["Chat API<br/>[Component in role: gateway: FastAPI, WebSocket]"]
   e_gwVoice["Voice call endpoints<br/>[Component in role: gateway: FastAPI, WebSocket]"]
+  e_coordination["Coordination backend<br/>[Container in Agnes: in-process #124; Redis]"]
   e_appState[("App state<br/>[Container in Agnes: PostgreSQL #124; DuckDB]")]
   e_cliSharedContracts["CLI and server shared contracts<br/>[Component in agnes CLI: Python]"]
   subgraph b2["Agnes"]
@@ -2608,6 +2611,8 @@ flowchart LR
   e_apiWeb -->|"Page data [SQL]"| e_appState
   e_apiWeb -->|"Store page visibility gate, covers and owner display [in-process]"| e_apiMarketplaceApi
   e_apiWeb -->|"Artifact list, detail and content-system pages [in-process]"| e_apiArtifactsService
+  e_apiWeb -->|"Readable-link slowdown buckets [in-process or Redis]"| e_coordination
+  e_apiWeb -->|"Link-preview tags and the anonymous-read rule for a readable link [in-process]"| e_apiArtifactsReader
   e_apiWeb -->|"/admin/prompts links the CodeMirror editor the browser loads [HTTPS]"| e_cdnjs
   e_apiChatClient -->|"Chat WebSocket with last_seq; chat REST; per-user status stream [WebSocket…"| e_gwChatApi
   e_apiChatClient -->|"Voice call WebSocket [WebSocket]"| e_gwVoice
@@ -2623,9 +2628,11 @@ flowchart LR
   classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
-  class e_spaShell,e_apiAppFactory,e_apiPatResolver,e_apiAccess,e_apiPeople,e_apiSharepointAccess,e_apiAgentsApi,e_apiArtifacts,e_apiArtifactsService,e_apiLibraryModels,e_apiMarketplaceApi,e_apiInstanceAdmin,e_apiOnboarding,e_apiUsage,e_apiWeb,e_apiChatClient,e_apiWebAssets,e_gwChatApi,e_gwVoice,e_cliSharedContracts component
+  classDef infra fill:#444444,stroke:#222222,color:#ffffff
+  class e_spaShell,e_apiAppFactory,e_apiPatResolver,e_apiAccess,e_apiPeople,e_apiSharepointAccess,e_apiAgentsApi,e_apiArtifacts,e_apiArtifactsReader,e_apiArtifactsService,e_apiLibraryModels,e_apiMarketplaceApi,e_apiInstanceAdmin,e_apiOnboarding,e_apiUsage,e_apiWeb,e_apiChatClient,e_apiWebAssets,e_gwChatApi,e_gwVoice,e_cliSharedContracts component
   class e_appState datastore
   class e_cdnjs external
+  class e_coordination infra
 ```
 
 ### role: gateway › Session lifecycle

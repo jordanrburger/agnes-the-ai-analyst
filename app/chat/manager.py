@@ -8051,6 +8051,7 @@ class ChatManager:
             "AGNES_INSTANCE_BRAND_SHORT": get_instance_brand_short(),
             "AGNES_APPROVALS": self._approvals_env(session),
             "AGNES_CO_SESSION": "1" if session.is_co_session else "",
+            runner.TIMEOUT_REPLY_ENV: approval_timeout_reply(session.surface),
         }
 
     def _revoke_native_tickets(self, chat_id: str) -> None:

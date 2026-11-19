@@ -920,47 +920,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="issue_connectors",
-        purpose="rollout",
-        issue=7448,
-        introduced="2026-11-14",
-        config_keys=("features", "issue_connectors"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Issue Connectors: an admin registers a program that carries issue reports between this instance and a "
-            "chat or ticketing tool, and hands its token to whoever runs it. Each connector is its own service "
-            "account, and its token works only on the connector API. Off: the admin routes and the connector API "
-            "answer 404 and the admin MCP tools are hidden; connectors already registered are kept and work again "
-            "when it is on. Live, read on every call."
-        ),
-    ),
-    Switch(
-        name="issue_answer_first",
-        purpose="rollout",
-        issue=7488,
-        introduced="2026-11-14",
-        config_keys=("features", "issue_answer_first"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Automated answers: with Issue Connectors and issue triage on, a triaged report waits for the "
-            "instance's answer-first connector (set with `agnes admin issue connector update <name> "
-            "--answers-first`) before it reaches its responder; with no answer before the connector's timeout "
-            "(default 15 minutes) it is routed as before. Reports to a sensitive rubric responder and reports "
-            "withheld from connectors are never held. Off: no report is held and a connector cannot be set to "
-            "answer first; holds already running time out and route. Live, read on every call."
-        ),
-    ),
-    Switch(
         name="knowledge_search_relevance_floor",
         purpose="rollout",
         issue=5272,
@@ -2619,24 +2578,6 @@ SWITCHES: tuple[Switch, ...] = (
             "An action whose success the page declares (saving or removing a session annotation, "
             "saving or deleting a saved session view, starting a cache warmup) confirms with a "
             "short success message. Off: those actions finish without a message, as before."
-        ),
-    ),
-    Switch(
-        name="new_version_notice",
-        purpose="rollout",
-        issue=6957,
-        introduced="2026-11-09",
-        config_keys=("features", "new_version_notice"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "A browser tab left open across an upgrade says that a new version is live and offers "
-            "Reload, so it stops running the previous version against the new server. Off: the "
-            "tab keeps the version it loaded until the person reloads it."
         ),
     ),
     Switch(
@@ -6436,6 +6377,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="graph_record_unknown_sources",
+        purpose="rollout",
+        issue=6500,
+        introduced="2026-11-18",
+        config_keys=("graph", "record_unknown_sources"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "When a `graph neighbors` or `graph edges` answer holds a table or a metric, add `not_tracked`: the "
+            "kinds of dependent the Record Route does not record yet (data apps, and pipelines that run outside "
+            "Agnes), each marked unknown, so an agent reports them as unknown rather than reading silence as none. "
+            "Off: answers carry no such list."
+        ),
+    ),
+    Switch(
         name="graph_record_organisations",
         purpose="rollout",
         issue=6500,
@@ -6775,8 +6735,8 @@ SWITCHES: tuple[Switch, ...] = (
             "Identity hints: a client identity seen through a shared telemetry token keeps the latest "
             "`user.email` and `agnes.user` its sessions sent when neither matched an active account, and "
             "`agnes admin telemetry identities`, its API and MCP tool show them as a hint for `assign`; the hint "
-            "never attributes a session. `agnes admin telemetry claims <identity-id>` reads the identity's "
-            "latest stored telemetry batches. Off: no hint is stored or shown, and "
+            "never attributes a session. `agnes admin telemetry claims <identity-id>` reads the latest stored "
+            "telemetry batches found through the identity's latest 100 sessions. Off: no hint is stored or shown, and "
             "`GET /api/admin/telemetry/identities/{identity_id}/claims` answers 404. Postgres only. Read on "
             "every request."
         ),
@@ -6823,6 +6783,27 @@ SWITCHES: tuple[Switch, ...] = (
             "per identity. Off: the page "
             "lists the identities without actions or suggestions and no notification is sent. Postgres only. "
             "Read on every request and run."
+        ),
+    ),
+    Switch(
+        name="cowork_telemetry_ingest",
+        purpose="rollout",
+        issue=6433,
+        introduced="2026-11-19",
+        config_keys=("features", "cowork_telemetry_ingest"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Cowork sessions over telemetry: OTLP logs sent with `service.name` `cowork` (the Claude admin "
+            "console's Monitoring setting) are stored as sessions of client `cowork`, with prompts, responses, "
+            "token usage, tool calls and rejected tool decisions, and reach session analysis like Claude Code "
+            "sessions. The owner is resolved as for Claude Code: the token's account, or for a service-account "
+            "token the `agnes.user` resource attribute, then `user.email`. Off: Cowork batches are answered "
+            "and dropped, as before. Postgres only. Read on every batch."
         ),
     ),
     Switch(

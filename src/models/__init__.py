@@ -69,6 +69,7 @@ from src.models.artifacts import (
     ArtifactFollow,
     ArtifactGrant,
     ArtifactLink,
+    ArtifactLinkWords,
     ArtifactMetricUsage,
     ArtifactRead,
     ArtifactSearchIndex,
@@ -166,7 +167,16 @@ from src.models.graph_merge import (
 from src.models.facts_llm_cache import FactsLlmCache
 from src.models.google_chat import GoogleChatBinding
 from src.models.google_group_sync_state import GoogleGroupSyncState
-from src.models.directory import DirectorySyncRow, OrgSource, UserOrgAttributes
+from src.models.directory import (
+    DirectoryAdminEdit,
+    DirectoryIdentity,
+    DirectoryImport,
+    DirectoryPerson,
+    DirectorySourceRow,
+    DirectorySyncRow,
+    OrgSource,
+    UserOrgAttributes,
+)
 from src.models.people import DirectoryCorrection, HelpRecord, JobDescription
 from src.models.people import AgentUnit, Capability, CapabilityEvidence, CapabilityEvidenceAsk
 from src.models.source_access import (
@@ -310,6 +320,7 @@ from src.models.session_classification import (
     SessionSensitivityState,
 )
 from src.models.session_classification_chunk import SessionClassificationChunk
+from src.models.session_sensitivity_answer import SessionSensitivityAnswer
 from src.models.session_failure_issues import SessionFailureIssue, SessionFailureIssueConversation
 from src.models.session_analysis_snapshots import SessionAnalysisSnapshot
 from src.models.session_saved_views import SessionSavedView
@@ -496,6 +507,7 @@ __all__ = [
     "AgentWebhook",
     "Artifact",
     "ArtifactBlobDeletion",
+    "ArtifactLinkWords",
     "ArtifactAccessRequest",
     "ArtifactGuest",
     "ArtifactGuestChallenge",
@@ -614,6 +626,11 @@ __all__ = [
     "GlossaryTerm",
     "GoogleGroupSyncState",
     "OrgSource",
+    "DirectoryAdminEdit",
+    "DirectoryIdentity",
+    "DirectoryImport",
+    "DirectoryPerson",
+    "DirectorySourceRow",
     "DirectorySyncRow",
     "OtlpInboxRow",
     "UserOrgAttributes",
@@ -740,6 +757,7 @@ __all__ = [
     "SessionFacet",
     "SessionClassification",
     "SessionClassificationChunk",
+    "SessionSensitivityAnswer",
     "SessionClassificationHistory",
     "SessionSensitivityState",
     "SessionFailureIssue",

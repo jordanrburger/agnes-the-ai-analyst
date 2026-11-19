@@ -488,7 +488,7 @@ Behind the people switch and locked until the scheduled sync is released: three 
   - → `entra` Microsoft Entra ID — User profile and manager [Microsoft Graph]
   - → `oidcIdp` OIDC identity provider — Okta user profile [HTTPS]
   - → `googleWorkspace` Google Workspace — Directory users.get [HTTPS]
-  - → `appState` App state — directory_sync_rows, user_org_attributes and org_sources [SQL]
+  - → `appState` App state — directory_sync_rows, directory_people, user_org_attributes and org_sources [SQL]
 - Used by:
   - ← `apiGroupSync` Identity-provider group sync — Runs the directory read on the same staleness check [in-process]
 
@@ -594,7 +594,7 @@ Groups, members and resource grants admin, /api/users, personal access tokens, s
 Where people sit in the company: /api/directory/person and /api/directory/unit for everyone signed in, and /api/admin/directory/sources, where an admin imports every person one source knows (Unit and the units above it, manager, title), replacing what that source imported before, and lists the sources. src/directory/resolve.py turns the rows into a person or a Unit and names each account's Unit for the Activity center. A row an admin applied from a Correction Report has source admin, and no import overwrites or deletes it. It describes the organization and never changes who may reach what. Behind the directory switch; Postgres-only.
 
 - Uses:
-  - → `appState` App state — org_sources and user_org_attributes; reads users [SQL]
+  - → `appState` App state — org_sources, directory_source_rows, directory_imports, directory_admin_edits and directory_people, and the user_org_attributes read model derived from them; reads users [SQL]
   - → `apiConfig` Runtime configuration, switches and secrets — The directory switch [in-process]
   - → `apiPeople` People API — While the people switch is on, enriches a person with their Job Description, agents, help counts and what else they own, and hides a hidden person from everyone else [in-process]
 - Used by:
@@ -1439,12 +1439,13 @@ The artifacts.host side, reached only through ArtifactsHostMiddleware: renders /
   - → `apiProductEvents` Product events — Records product events [in-process]
 - Used by:
   - ← `apiArtifacts` Artifacts API — Lists who is reading an artifact page from the live-cursor rooms and applies a reader's Show/Hide choice to their open sockets [in-process]
+  - ← `apiWeb` Web pages — Link-preview tags and the anonymous-read rule for a readable link [in-process]
 
 ##### Artifacts service — `apiArtifactsService`
 
 *Component · Python*
 
-ArtifactsService, the single place artifact state changes (publish and build, versions, diff, Markdown export, comment anchors, decisions, links, reader-host secrets, read access for Ask Agnes) for the REST API, the reader host, the CLI and the MCP tools; plus design-system bundle validation and atomic HTML or Markdown Page publication with an agent-readable companion; and, behind artifact_content_and_design_separation, artifact edits of an HTML home page: edit operations (today replace_text) applied to any live version and published as the new version, which change only chosen text spans, patch the companion the same way or refuse, answer with a server-made edit receipt and record it once per idempotency key in artifact_text_edits, plus a reader-level outline of a version's editable text spans; and composed artifacts: a home-page version published as design, behaviour, tagged content and static dataset parts, compiled into the same index.html with a derived reading Markdown, its parts stored by hash in the blob store and recorded per version in artifact_parts and artifact_version_parts inside the finalize transaction, block, data and part operations and take on composed versions, and an owner's look lock in artifact_look_locks enforced inside every home-page publish. A rule enforced in a router instead of here drifts across those four surfaces.
+ArtifactsService, the single place artifact state changes (publish and build, versions, diff, Markdown export, comment anchors, decisions, links, reader-host secrets, read access for Ask Agnes, and the link words of the readable link: issued with the first live head, replaced on rotation in the same transaction as the share id, reserved for good in artifact_link_words) for the REST API, the reader host, the CLI and the MCP tools; plus design-system bundle validation and atomic HTML or Markdown Page publication with an agent-readable companion; and, behind artifact_content_and_design_separation, artifact edits of an HTML home page: edit operations (today replace_text) applied to any live version and published as the new version, which change only chosen text spans, patch the companion the same way or refuse, answer with a server-made edit receipt and record it once per idempotency key in artifact_text_edits, plus a reader-level outline of a version's editable text spans; and composed artifacts: a home-page version published as design, behaviour, tagged content and static dataset parts, compiled into the same index.html with a derived reading Markdown, its parts stored by hash in the blob store and recorded per version in artifact_parts and artifact_version_parts inside the finalize transaction, block, data and part operations and take on composed versions, and an owner's look lock in artifact_look_locks enforced inside every home-page publish. A rule enforced in a router instead of here drifts across those four surfaces.
 
 - Uses:
   - → `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Checks explicit content editing grants and publishes additional page versions [in-process]
@@ -2105,7 +2106,7 @@ Phone and browser voice sessions with an agent: bridges resampled audio to the G
 
 *Component · FastAPI, Jinja2*
 
-One catch-all serves the SPA document (spa_document.html, or spa_document_bare.html for the sign-in pages) for every route record in web/pages, with the bootstrap JSON; every page is React and the API is the authority on access. Also the bundled user documentation and what's new, and the data-app waking page. The catch-all resolves the caller before it renders and labels a document load with the matched page route.
+One catch-all serves the SPA document (spa_document.html, or spa_document_bare.html for the sign-in pages) for every route record in web/pages, with the bootstrap JSON; every page is React and the API is the authority on access. Also the bundled user documentation and what's new, and the data-app waking page. The catch-all resolves the caller before it renders and labels a document load with the matched page route. Also an artifact's readable link /a/{words}: four link words resolved to the artifact, a signed-in reader redirected as /artifacts/open does, an anonymous one given a page of link-preview tags (the artifact's own only when its public link may be read anonymously, a generic card otherwise), behind a token-bucket slowdown per account and client address shared with /api/artifacts/by-code.
 
 - Uses:
   - → `apiPatResolver` Caller resolution — Resolves the cookie session [in-process]
@@ -2116,6 +2117,8 @@ One catch-all serves the SPA document (spa_document.html, or spa_document_bare.h
   - → `appState` App state — Page data [SQL]
   - → `apiMarketplaceApi` Marketplace and Store API — Store page visibility gate, covers and owner display [in-process]
   - → `apiArtifactsService` Artifacts service — Artifact list, detail and content-system pages [in-process]
+  - → `coordination` Coordination backend — Readable-link slowdown buckets [in-process or Redis]
+  - → `apiArtifactsReader` Artifacts reader host — Link-preview tags and the anonymous-read rule for a readable link [in-process]
   - → `cdnjs` cdnjs — /admin/prompts links the CodeMirror editor the browser loads [HTTPS]
   - → `apiSharepointAccess` SharePoint read scope — Scopes page reads of files and the graph [in-process]
   - → `apiPeople` People API — The people route guard and whether a /people/{id} page exists [in-process]
@@ -2620,7 +2623,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
 
 *Component · Python*
 
-Handlers for agent_run (a durable agent run on the agent lane, registered only on a process with a live ChatManager) and agent-job-sweep (registered on every worker); agent-schedule-result-post, which rechecks live owner authority and publishes a saved scheduled answer into the owner main conversation without inference, with the message, sequence, privacy and permanent receipt in one transaction, coalescing an identical explicit result and deferring while disabled or paused; agent-notify-sweep, which sends the Slack direct message with a conversation title and link that an unattended agent post queued in the same transaction, from a claim-fenced outbox, retrying once and leaving a note in the conversation when the send fails or Slack is not set up; agent-task-sweep, which settles the agent tasks whose run ended (a confirmed failure is retried a bounded number of times, an unknown outcome never, a run stopped by a pause goes back to the queue without a failure), starts the next queued task of each agent in a new durable run created with its claim in one transaction, and reminds and then expires an unanswered agent question after working days in the addressee's time zone (the owner is told and the task continues without the answer); support-sync retries of the support mirror; support-pull, which fetches the support tracker's changes for an instance the tracker cannot reach and stores the cursor and the results it owes the tracker after applying them; issue-triage, which assigns a new issue report its responder once, from the report's own triage state, and sends it to the support mirror only when that responder is the support tracker, or holds it for the answer-first Issue Connector instead (behind issue_answer_first), issue-triage-sweep, which queues the job again for a report waiting more than ten minutes and routes an answer hold past its deadline whose timeout job was lost, issue-answer-timeout, which routes a report its answer-first connector did not answer in time, issue-answer-route, which gives a report released from an answer hold its Needs you items or sends it to the support mirror, and issue-connector-maintenance, which hourly gives the Issue Connector feed's waiting events their positions and deletes events older than seven days; voice-call-post and voice-call-sweep summaries, which also reconcile workflow phone calls, and workflow-phone-call-result, which publishes the outcome, summary and quotes of one workflow phone call; wallet-reconcile and wallet-catalog-sync.
+Handlers for agent_run (a durable agent run on the agent lane, registered only on a process with a live ChatManager) and agent-job-sweep (registered on every worker); agent-schedule-result-post, which rechecks live owner authority and publishes a saved scheduled answer into the owner main conversation without inference, with the message, sequence, privacy and permanent receipt in one transaction, coalescing an identical explicit result and deferring while disabled or paused; agent-notify-sweep, which sends the Slack direct message with a conversation title and link that an unattended agent post queued in the same transaction, from a claim-fenced outbox, retrying once and leaving a note in the conversation when the send fails or Slack is not set up; agent-task-sweep, which settles the agent tasks whose run ended (a confirmed failure is retried a bounded number of times, an unknown outcome never, a run stopped by a pause goes back to the queue without a failure), starts the next queued task of each agent in a new durable run created with its claim in one transaction, and reminds and then expires an unanswered agent question after working days in the addressee's time zone (the owner is told and the task continues without the answer); support-sync retries of the support mirror; support-pull, which fetches the support tracker's changes for an instance the tracker cannot reach and stores the cursor and the results it owes the tracker after applying them; issue-triage, which assigns a new issue report its responder once, from the report's own triage state, and sends it to the support mirror only when that responder is the support tracker, or holds it for the answer-first Issue Connector instead, issue-triage-sweep, which queues the job again for a report waiting more than ten minutes and routes an answer hold past its deadline whose timeout job was lost, issue-answer-timeout, which routes a report its answer-first connector did not answer in time, issue-answer-route, which gives a report released from an answer hold its Needs you items or sends it to the support mirror, and issue-connector-maintenance, which hourly gives the Issue Connector feed's waiting events their positions and deletes events older than seven days; voice-call-post and voice-call-sweep summaries, which also reconcile workflow phone calls, and workflow-phone-call-result, which publishes the outcome, summary and quotes of one workflow phone call; wallet-reconcile and wallet-catalog-sync.
 
 - Uses:
   - → `gwChatManager` ChatManager — Runs the agent turn on the live ChatManager [in-process]
@@ -3595,6 +3598,7 @@ Leases, pub/sub, streams, TTL keys and counters behind one contract. A default i
   - ← `apiNotify` Notifications and operator mirrors — Publishes notify:{user} [in-process or Redis]
   - ← `apiWalletPayments` Agent wallet payments — Manifest refetch claims [in-process or Redis]
   - ← `apiVoice` Voice calls — Stop requests and call presence [in-process or Redis]
+  - ← `apiWeb` Web pages — Readable-link slowdown buckets [in-process or Redis]
   - ← `apiSharepointAccess` SharePoint read scope — Clears every replica's readable-ACL-Set cache on sp-readability-invalidate [in-process or Redis]
   - ← `gwChatApi` Chat API — Join tickets; replay and inbound streams [in-process or Redis]
   - ← `gwAgentSessions` Agent sessions API — Per-session turn lease [in-process or Redis]
@@ -3642,7 +3646,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiTelemetry` Metrics, logging and debug panels — Queued-job gauge [SQL]
   - ← `apiAuthProviders` Sign-in providers — Users and Everyone membership, OAuth clients, login audit rows [SQL]
   - ← `apiGroupSync` Identity-provider group sync — Source-owned groups, memberships and sync snapshots [SQL]
-  - ← `apiDirectorySync` Directory sync — directory_sync_rows, user_org_attributes and org_sources [SQL]
+  - ← `apiDirectorySync` Directory sync — directory_sync_rows, directory_people, user_org_attributes and org_sources [SQL]
   - ← `apiPatResolver` Caller resolution — Token hashes, users, session participants and agents [SQL]
   - ← `apiAccess` Access gates — user_groups, memberships and resource_grants [SQL]
   - ← `apiIdentityApi` Users, groups and tokens API — Users, groups, members, grants and tokens [SQL]
@@ -3708,7 +3712,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiKnowledgeRepository` Personal Knowledge Repository API — knowledge_repositories and knowledge_repository_leases rows [SQL]
   - ← `apiKnowledgeRepositoryGit` Personal Knowledge Repository git — Writer lease check and the per-repository advisory lock held for the whole push [SQL]
   - ← `apiSharedKnowledge` Shared With Me API — knowledge_repository_files, \_chunks and \_links filtered by effective federation_scope; chat_sessions.shared_reads [SQL]
-  - ← `apiDirectory` Directory API — org_sources and user_org_attributes; reads users [SQL]
+  - ← `apiDirectory` Directory API — org_sources, directory_source_rows, directory_imports, directory_admin_edits and directory_people, and the user_org_attributes read model derived from them; reads users [SQL]
   - ← `apiPeople` People API — job_descriptions, help_records, directory_corrections, agent_units, capabilities and capability_evidence; agents.parent_agent_id, agents.unit_path and agent_contacts.is_backup; reads users, agents, group members and grants [SQL]
   - ← `apiInstanceAdmin` Instance admin and operations — The admin queue counts open directory_corrections and agents whose owner was deactivated [SQL]
   - ← `gwChatApi` Chat API — chat_sessions, chat_messages and durable pending-turn receipts [SQL]

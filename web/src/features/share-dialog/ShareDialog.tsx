@@ -13,7 +13,7 @@ import {
 import type { ApiClient } from '../../api/client'
 import { agentsListApi } from '../agents-list/api'
 import { toast } from '../../patterns/toast'
-import { copyText } from '../../patterns/useCopy'
+import { copyText, copyTitledLink } from '../../patterns/useCopy'
 import { dialogOpener, useDiscardGuard } from '../../patterns/DialogShell'
 import { IconButton, Note, PersonAvatar } from '../../patterns'
 import {
@@ -638,7 +638,7 @@ export function ShareDialog({
               <div className="tw:flex tw:flex-col">
                 {typeof lead === 'function' ? lead(leadControls) : lead}
                 {lines.length > 0 && (
-                  <div className="tw:flex tw:flex-col tw:gap-2" style={{ marginBottom: 16 }}>
+                  <div className="tw:flex tw:flex-col tw:gap-2 tw:mb-4">
                     {lines.map((l) => (
                       <Alert key={l.text} variant={l.warn ? 'warning' : 'info'}>
                         {l.text}
@@ -938,7 +938,13 @@ export function ShareDialog({
               <Button
                 type="button"
                 variant="secondary"
-                onClick={() => void copyText(request.linkUrl ?? '', { copied: 'Link copied' })}
+                onClick={() =>
+                  void (request.linkTitle === undefined
+                    ? copyText(request.linkUrl ?? '', { copied: 'Link copied' })
+                    : copyTitledLink(request.linkUrl ?? '', request.linkTitle, {
+                        copied: 'Link copied',
+                      }))
+                }
               >
                 <LinkIcon aria-hidden size={16} />
                 Copy link

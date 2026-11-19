@@ -82,7 +82,7 @@ export function RowSheet({
       <Sheet.Content side="bottom">
         <Sheet.Header title={item?.title ?? 'Notification'} />
         <Sheet.Body>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <div className="tw:flex tw:flex-col tw:gap-1">
             {item && (
               <Button
                 type="button"

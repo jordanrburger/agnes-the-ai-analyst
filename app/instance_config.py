@@ -1402,12 +1402,6 @@ def get_simple_agents_list_enabled() -> bool:
     return bool(switch_value("simple_agents_list"))
 
 
-def get_new_version_notice_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("new_version_notice"))
-
-
 def get_inline_agent_output_enabled() -> bool:
     from app.switches import switch_value
 
@@ -4490,6 +4484,7 @@ SESSION_SENSITIVITY_INT_BOUNDS: dict[tuple[str, ...], tuple[int, int, int]] = {
     ("triggers", "quiet_minutes"): (_SENSITIVITY_DEFAULTS.quiet_minutes, 1, 10_080),
     ("triggers", "min_tail_chars"): (_SENSITIVITY_DEFAULTS.min_tail_chars, 0, 200_000),
     ("error_after_attempts",): (_SENSITIVITY_DEFAULTS.error_after_attempts, 1, 1000),
+    ("concurrency",): (_SENSITIVITY_DEFAULTS.concurrency, 1, 64),
     ("builtin", "questions_version"): (_SENSITIVITY_DEFAULTS.builtin_questions_version, 1, 1_000_000),
 }
 SESSION_SENSITIVITY_FLOAT_BOUNDS: dict[tuple[str, ...], tuple[float, float, float]] = {
@@ -4595,6 +4590,7 @@ def get_session_sensitivity_config() -> SensitivityConfig | None:
         quiet_minutes=_sensitivity_int("triggers", "quiet_minutes"),
         min_tail_chars=_sensitivity_int("triggers", "min_tail_chars"),
         error_after_attempts=_sensitivity_int("error_after_attempts"),
+        concurrency=_sensitivity_int("concurrency"),
         builtin_categories=_sensitivity_builtin_categories(),
         builtin_questions_version=_sensitivity_int("builtin", "questions_version"),
     )

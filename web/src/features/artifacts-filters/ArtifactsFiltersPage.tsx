@@ -2,7 +2,7 @@ import { useRouter } from '@tanstack/react-router'
 import { AppLink } from '../../patterns/AppLink'
 import { Button, ButtonInline, DropdownMenu, TooltipProvider } from '@keboola/design'
 import { toast } from '../../patterns/toast'
-import { copyText } from '../../patterns/useCopy'
+import { copyTitledLink } from '../../patterns/useCopy'
 import { dialogOpener } from '../../patterns/DialogShell'
 import {
   keepPreviousData,
@@ -1170,13 +1170,14 @@ export function ArtifactsFiltersPage({
   })
   const copyLink = (row: ArtifactRowData) => {
     let href: string
+    const link = row.share_url || row.url
     try {
-      href = row.url ? new URL(row.url, window.location.origin).toString() : ''
+      href = link ? new URL(link, window.location.origin).toString() : ''
     } catch {
       href = ''
     }
     if (!href) return toast.error('No link to copy')
-    void copyText(href, { copied: 'Link copied' })
+    void copyTitledLink(href, row.title, { copied: 'Link copied' })
   }
 
   const scopeKey = JSON.stringify([query, selectionOf(search), search.status, place])
@@ -2448,9 +2449,8 @@ export function ArtifactsFiltersPage({
               subtitle={
                 headerSearch && !activeView?.description && !spaceTitle ? undefined : (
                   <span
-                    className="tw:line-clamp-2"
+                    className="tw:line-clamp-2 tw:wrap-anywhere"
                     title={activeView?.description}
-                    style={{ overflowWrap: 'anywhere' }}
                   >
                     {spaceTitle ? 'Artifacts in this space you can open.' : placeLede}
                   </span>

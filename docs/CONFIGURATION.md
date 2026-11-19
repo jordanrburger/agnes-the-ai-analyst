@@ -360,7 +360,6 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Store the git access token of a private-repository semantic source in the vault, on the source or with `agnes admin semantic source set-secret`, instead of naming a server environment variable. Off: only `config.token_env` gives a source a credential. See [`feature-flags.md`](feature-flags.md) | — | `features.semantic_source_vault_token_enabled` | `false` | `app.instance_config.get_semantic_source_vault_token_enabled()` |
 | Ask before a dialog or side panel with typed input is dismissed (Escape, a click outside, its close button) or the browser tab closes. Off: they close at once. See [`feature-flags.md`](feature-flags.md) | — | `features.unsaved_changes_guard` | `false` | `get_unsaved_changes_guard_enabled()` |
 | Confirm an action whose success the page declares (`meta.success` on a mutation) with a short success message. Off: no message, as before. See [`feature-flags.md`](feature-flags.md) | — | `features.mutation_success_toast` | `false` | `get_mutation_success_toast_enabled()` |
-| Tell a browser tab left open across an upgrade that a new version is live, with Reload. Off: the tab keeps the version it loaded. See [`feature-flags.md`](feature-flags.md) | — | `features.new_version_notice` | `false` | `get_new_version_notice_enabled()` |
 | Show an app's state in Admin → Apps with the shared status marks; a running app stays unmarked. Off: the coloured state badges. See [`feature-flags.md`](feature-flags.md) | — | `features.admin_apps_status_marks` | `false` | `get_admin_apps_status_marks_enabled()` |
 | Show each waiting proposal's check result on Brain › Learned and offer Approve there only on verified ones; Review stops leading with Approve on failed or unchecked proposals. Off: one-click Approve on every waiting proposal. See [`feature-flags.md`](feature-flags.md) | — | `features.learned_check_results` | `false` | `get_learned_check_results_enabled()` |
 | Let people edit their watch channels: Edit on My watches, and a new receiver URL for a URL channel through the API, CLI and MCP (the channel keeps its id, watches and signing secret). Off: no Edit, and a new URL answers `409 watch_channel_edit_disabled`. See [`feature-flags.md`](feature-flags.md) | — | `features.watch_channel_edit` | `false` | `get_watch_channel_edit_enabled()` |
@@ -895,7 +894,7 @@ its absence is a clean fallback, not an error.
 | Session sensitivity config (`None` = off; also off while `session_analysis` is off) | `session_analysis.sensitivity.enabled` | `false` | `get_session_sensitivity_config()` |
 | Who rates sessions: `builtin` (the instance's model) or `http` (the organization's own provider, [contract](session-sensitivity-provider-contract.md)) | `session_analysis.sensitivity.provider` | `builtin` | `get_session_sensitivity_config()` |
 | HTTP provider address; its host must be on `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`. Its bearer token is the vault row `session_analysis/sensitivity/provider_token` | `session_analysis.sensitivity.http.url` | — | `get_session_sensitivity_config()` |
-| HTTP provider timeout per attempt, seconds (1 to 600); never longer than what is left of the rating run's 8-minute budget | `session_analysis.sensitivity.http.timeout_s` | `120` | `get_session_sensitivity_config()` |
+| HTTP provider timeout per attempt, seconds (1 to 600); never longer than what is left before the rating run's call deadline, nine minutes into the run | `session_analysis.sensitivity.http.timeout_s` | `120` | `get_session_sensitivity_config()` |
 | HTTP provider retries on 429, 5xx and network errors (0 to 10) | `session_analysis.sensitivity.http.retries` | `5` | `get_session_sensitivity_config()` |
 | What a `yes` on a category does: `restrict`, `erase`, `record` (store only) or `off` (not required); merged over the shipped `personal: erase`, `pii_high: erase`, `mnpi: restrict`. A `yes` on a category with no action restricts. The retired `categories.<name>.action` is read as a fallback | `session_analysis.sensitivity.actions.<category>` | see left | `get_session_sensitivity_config()` |
 | Days an `erase` session is kept after it ended before its content is erased (1 to 3650; the retired `not_saved_hold_days` is read when unset; the sweep keeps running while rating is off if an erase is still waiting) | `session_analysis.sensitivity.erase_hold_days` | `7` | `get_session_sensitivity_hold_days()` |
@@ -905,6 +904,7 @@ its absence is a clean fallback, not an error.
 | Minutes of quiet after which a session counts as ended (1 to 10080) | `session_analysis.sensitivity.triggers.quiet_minutes` | `30` | `get_session_sensitivity_config()` |
 | Smallest unrated tail rated on the time trigger (0 to 200000) | `session_analysis.sensitivity.triggers.min_tail_chars` | `500` | `get_session_sensitivity_config()` |
 | Failed ratings in a row before a session gets an error mark (1 to 1000) | `session_analysis.sensitivity.error_after_attempts` | `24` | `get_session_sensitivity_config()` |
+| Provider calls a rating run makes at once: built-in chunk calls of all due sessions, or HTTP provider requests (1 to 64); the model's or provider's rate limits bound how many help | `session_analysis.sensitivity.concurrency` | `8` | `get_session_sensitivity_config()` |
 | Built-in questions version; raise it after changing a question: raising the version re-asks pieces of sessions that are rated from now on; to re-rate stored sessions, run a backfill for their date range (1 to 1000000) | `session_analysis.sensitivity.builtin.questions_version` | `1` | `get_session_sensitivity_config()` |
 | Built-in provider per category (`mnpi`, `personal`, `pii_high` or a new one): `question`, `threshold` (0 to 100) and `aggregate` (`max`, or `share` of text in pieces scoring 50 or more) | `session_analysis.sensitivity.builtin.categories.<category>.question\|threshold\|aggregate` | `mnpi` 70 max, `personal` 30 share, `pii_high` 90 max | `get_session_sensitivity_config()` |
 
@@ -1169,6 +1169,53 @@ the store-first receiver answers `503` with `Retry-After: 1`. An unset value, a
 value outside the range or one that is not a whole number means 512. The
 receiver refreshes it together with its pending-total read (at most every two
 seconds), so a save in `/admin/server-config` applies without a restart.
+
+### Identity claims read limits: `session_telemetry.claims_statement_timeout_s`, `session_telemetry.claims_read_timeout_s`
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| Limit per database statement of one claims read, in seconds | `session_telemetry.claims_statement_timeout_s` | `10` (valid 1 to 25) | `app.api.admin_telemetry_ingest.claims_timeout_s()` |
+| Limit for all statements of one claims read together, in seconds | `session_telemetry.claims_read_timeout_s` | `20` (valid 1 to 25) | `app.api.admin_telemetry_ingest.claims_timeout_s()` |
+
+`GET /api/admin/telemetry/identities/{identity_id}/claims` (`agnes admin
+telemetry claims`, MCP `admin_telemetry_identity_claims`) reads the identity's
+latest stored telemetry batches newest first, first today's partition (and any
+later one), then one earlier day at a time, and stops once it has the requested
+number. Batches are found through the identity's latest 100 sessions; each
+found batch is then decoded for every session of the identity it carries. The
+limits apply to the identity and batch queries: each query gets at most the
+first limit, or what is left of the second, shared by all of them, whichever is
+smaller, and the wait for a free connection slot is bounded the same way; a
+query or wait cut off this way makes the request answer
+`503 identity_claims_timeout`. Neither the pool's own connection checkout nor the
+audit write after a successful read is covered. An unset value, a value outside the
+range or one that is not a whole number means the default. The maximum is 25 s because
+the CLI and the MCP tool give up after 30 s. Read on every call, so a save in
+`/admin/server-config` applies without a restart.
+
+The read relies on the GIN index `ix_telemetry_batches_session_refs`. Migration
+0369 skips building it when the heaps of the `telemetry_batches` day partitions
+add up to more than 1 GiB (TOAST and indexes not counted) and logs the
+`CREATE INDEX` statement to run once off-peak. Without the index every day read
+is a sequential scan of that day's partition, which on a busy instance can run
+into these limits: build the index rather than raising the limits. Check with
+`select indexrelid::regclass, indisvalid from pg_index where indrelid =
+'telemetry_batches'::regclass`.
+
+The build statement, `create index if not exists
+ix_telemetry_batches_session_refs on telemetry_batches using gin (session_refs)
+where session_refs is not null` (the one migration 0369 logs when it skips the
+build), indexes every partition in one go and blocks telemetry inserts while it
+runs, so run it in a maintenance window. If the index is listed but not valid,
+rebuild it in a maintenance window in one transaction: `begin; drop index
+ix_telemetry_batches_session_refs; create index
+ix_telemetry_batches_session_refs on telemetry_batches using gin (session_refs)
+where session_refs is not null; commit;` (a failure rolls both back). Until it ends, both reads and writes of `telemetry_batches` wait, so
+the window has to allow for both. Building it while telemetry keeps arriving is possible with
+PostgreSQL's per-partition procedure
+(https://www.postgresql.org/docs/current/ddl-partitioning.html#DDL-PARTITIONING-DECLARATIVE-MAINTENANCE),
+but it needs care with lock waits and with the day partitions ingest creates
+and retention drops while it runs.
 
 ---
 

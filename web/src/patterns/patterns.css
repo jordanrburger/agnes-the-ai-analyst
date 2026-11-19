@@ -5862,6 +5862,10 @@ button.resource-chip:active {
   margin: 8px 0 -24px;
 }
 
+.kpi-spark-placeholder {
+  height: 72px;
+}
+
 .kpi-tile-link {
   display: block;
   border-radius: var(--ds-radius-card);

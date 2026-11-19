@@ -553,6 +553,11 @@ html.agnes-presenting .pubmenu-notice { display: none; }
       }
     } catch (_) {}
   }
+  var linkUrl = copyUrl;
+  var suppliedShareUrl = script.getAttribute("data-share-url") || "";
+  if (copyUrl === origin + base && /^https?:\/\/[^\/?#]+\/a\/[a-z]+(?:-[a-z]+){3}$/.test(suppliedShareUrl)) {
+    linkUrl = suppliedShareUrl;
+  }
 
   var style = document.createElement("style");
   style.textContent = CSS;
@@ -827,7 +832,7 @@ html.agnes-presenting .pubmenu-notice { display: none; }
     field.readOnly = true;
     field.hidden = true;
     field.setAttribute("aria-label", "Link to this document");
-    field.value = copyUrl;
+    field.value = linkUrl;
   }
   var showCommentCount = openComments > 0 && !isHidden("comment");
   if ((mayComment || showCommentCount) && !isHidden("comment")) {
@@ -856,7 +861,7 @@ html.agnes-presenting .pubmenu-notice { display: none; }
   function resetManualCopy() {
     if (!manualCopy) { return; }
     manualCopy = false;
-    field.value = copyUrl;
+    field.value = linkUrl;
     field.hidden = true;
     copy.textContent = "Copy link";
   }

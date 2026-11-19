@@ -2819,6 +2819,7 @@ _ARTIFACTS_EDITABLE_TOP_KEYS: frozenset[str] = frozenset(
         "engagement",
         "live_cursors",
         "handover",
+        "readable_link",
         "mcp_fetch_tools",
     }
 )
@@ -2834,6 +2835,14 @@ _ARTIFACTS_EDITABLE_FOLLOWS_KEYS: dict[str, tuple[int, int]] = {
 }
 
 _ARTIFACTS_EDITABLE_HANDOVER_KEYS: dict[str, tuple[int, int]] = {"request_budget_s": (1, 60)}
+
+_ARTIFACTS_EDITABLE_READABLE_LINK_KEYS: dict[str, tuple[int, int]] = {
+    "burst": (1, 100000),
+    "refill_seconds": (1, 3600),
+    "max_wait_seconds": (1, 30),
+    "max_waiters": (1, 100000),
+    "idle_ttl_seconds": (60, 86400),
+}
 
 _ARTIFACTS_EDITABLE_ENGAGEMENT_KEYS: dict[str, tuple[int, int]] = {
     "idle_seconds": (5, 3600),
@@ -3129,6 +3138,8 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
         _validate_artifacts_live_cursors(patch["live_cursors"])
     if "handover" in patch:
         _validate_artifacts_handover(patch["handover"])
+    if "readable_link" in patch:
+        _validate_artifacts_readable_link(patch["readable_link"])
     if "reports" in patch:
         _validate_artifacts_reports(patch["reports"])
     if "follows" in patch:
@@ -3252,6 +3263,25 @@ def _validate_artifacts_handover(handover: Any) -> None:
         if value is not None and (isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high):
             raise HTTPException(
                 status_code=422, detail=f"artifacts.handover.{key} must be an integer from {low} to {high}"
+            )
+
+
+def _validate_artifacts_readable_link(readable_link: Any) -> None:
+    if not isinstance(readable_link, dict):
+        raise HTTPException(status_code=422, detail="artifacts.readable_link must be an object")
+    for key, value in readable_link.items():
+        if key not in _ARTIFACTS_EDITABLE_READABLE_LINK_KEYS:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"artifacts.readable_link.{key} cannot be changed here; only "
+                    f"{', '.join(_ARTIFACTS_EDITABLE_READABLE_LINK_KEYS)} are."
+                ),
+            )
+        low, high = _ARTIFACTS_EDITABLE_READABLE_LINK_KEYS[key]
+        if value is not None and (isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high):
+            raise HTTPException(
+                status_code=422, detail=f"artifacts.readable_link.{key} must be an integer from {low} to {high}"
             )
 
 
@@ -5214,7 +5244,8 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "max_fetch_run_bytes, max_fetch_calls_per_day and max_fetch_page_concurrency (MCP tool fetches in live data) and "
         "artifacts.mcp_fetch_tools (the MCP tools artifact fetches may call) and "
         "artifacts.reports.* (the recommended report design and content system) and "
-        "artifacts.handover.request_budget_s (the time budget of one bulk reassign request); the artifacts switch "
+        "artifacts.handover.request_budget_s (the time budget of one bulk reassign request) and "
+        "artifacts.readable_link.* (the slowdown of readable links); the artifacts switch "
         "stays locked, artifacts.limits.viewer_query_concurrency_* (parallel reader-refresh queries) are "
         "editable too, and _validate_artifacts_section refuses everything else"
     ),
@@ -5340,6 +5371,11 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("live_cursors", "max_sockets_per_process"),
         ("live_cursors", "max_unauthenticated_sockets"),
         ("handover", "request_budget_s"),
+        ("readable_link", "burst"),
+        ("readable_link", "refill_seconds"),
+        ("readable_link", "max_wait_seconds"),
+        ("readable_link", "max_waiters"),
+        ("readable_link", "idle_ttl_seconds"),
     ),
     "observability": (("otlp", "endpoint"),),
     "agents": (
@@ -5859,6 +5895,25 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "more than this the receiver answers 503 with Retry-After: 1. Raise it when the worker cannot "
                 "keep up at peak. A value outside the range or not a whole number counts as 512. Needs the "
                 "otlp_store_first switch. Applies within a few seconds, no restart."
+            ),
+        },
+        "claims_statement_timeout_s": {
+            "kind": "int",
+            "default": 10,
+            "hint": (
+                "Limit (1-25 s) for each database statement of an identity claims read (`agnes admin telemetry "
+                "claims`, GET /api/admin/telemetry/identities/{id}/claims). A statement that runs longer is "
+                "cancelled and the read answers 503 identity_claims_timeout. A value outside the range or not a "
+                "whole number counts as 10. Read on every call."
+            ),
+        },
+        "claims_read_timeout_s": {
+            "kind": "int",
+            "default": 20,
+            "hint": (
+                "Limit (1-25 s, below the 30 s the CLI and MCP wait) for all database statements of one identity "
+                "claims read together; past it the read is cancelled and answers 503 identity_claims_timeout. A value outside the range or not a "
+                "whole number counts as 20. Read on every call."
             ),
         },
     },
@@ -8428,6 +8483,46 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
             },
         },
+        "readable_link": {
+            "kind": "object",
+            "hint": "The slowdown of readable artifact links (/a/<words>) and their API lookup.",
+            "fields": {
+                "burst": {
+                    "kind": "int",
+                    "default": 100,
+                    "hint": (
+                        "Lookups one client address or one account gets at once before the slowdown starts, "
+                        "1 to 100000. Read per call."
+                    ),
+                },
+                "refill_seconds": {
+                    "kind": "int",
+                    "default": 2,
+                    "hint": "Seconds until one more lookup is allowed after the burst, 1 to 3600. Read per call.",
+                },
+                "max_wait_seconds": {
+                    "kind": "int",
+                    "default": 2,
+                    "hint": (
+                        "Longest a slowed-down lookup waits for its turn before it is refused with 429, "
+                        "1 to 30. Read per call."
+                    ),
+                },
+                "max_waiters": {
+                    "kind": "int",
+                    "default": 200,
+                    "hint": "Most slowed-down lookups waiting at once in one app process, 1 to 100000. Read per call.",
+                },
+                "idle_ttl_seconds": {
+                    "kind": "int",
+                    "default": 600,
+                    "hint": (
+                        "Seconds an unused allowance is kept before it is forgotten (it would be full again), "
+                        "60 to 86400. Read per call."
+                    ),
+                },
+            },
+        },
         "engagement": {
             "kind": "object",
             "hint": (
@@ -9323,6 +9418,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "int",
                     "default": _SENSITIVITY_DEFAULTS.error_after_attempts,
                     "hint": "Failed rating attempts before a session gets an error mark and only a super admin reads it. Clamped 1-1000.",
+                },
+                "concurrency": {
+                    "kind": "int",
+                    "default": _SENSITIVITY_DEFAULTS.concurrency,
+                    "hint": "Provider calls a rating run makes at once. The model's or provider's rate limits bound how many help. Clamped 1-64.",
                 },
                 "builtin": {
                     "kind": "object",
@@ -10384,6 +10484,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "and what it wrote is hidden from everyone. Once any such record exists, every graph read an admin "
                 "makes loses its fast path, which can pass the time limit on a large graph; turning it off does not "
                 "undo that until `agnes admin graph records remove` has run for skill and for memory."
+            ),
+        },
+        "record_unknown_sources": {
+            "kind": "bool",
+            "default": _flag_default("graph", "record_unknown_sources", False),
+            "hint": (
+                "Graph neighbors and edges answers that hold a table or a metric also list the dependents the graph "
+                "does not record (data apps, and pipelines outside Agnes) as unknown, so agents don't read silence as "
+                "none. OFF: no such list."
             ),
         },
         "record_organisations": {
@@ -11918,14 +12027,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "cache warmup) confirms with a short success message. OFF: no message, as before."
             ),
         },
-        "new_version_notice": {
-            "kind": "bool",
-            "default": _flag_default("features", "new_version_notice", False),
-            "hint": (
-                "A browser tab left open across an upgrade says a new version is live and offers "
-                "Reload. OFF: the tab keeps the version it loaded until the person reloads it."
-            ),
-        },
         "product_events_unfinished_turns": {
             "kind": "bool",
             "default": _flag_default("features", "product_events_unfinished_turns", False),
@@ -12129,22 +12230,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "members of a responder group work the reports assigned to their group on My reports, get a Needs "
                 "you item when one is assigned or its reporter replies, and can reassign them and mark them "
                 "duplicates. OFF by default. Takes effect on the next report."
-            ),
-        },
-        "issue_connectors": {
-            "kind": "bool",
-            "default": _flag_default("features", "issue_connectors", False),
-            "hint": (
-                "Issue Connectors: an admin registers a program that carries issue reports between this instance and a "
-                "chat or ticketing tool. OFF by default. Takes effect on the next request."
-            ),
-        },
-        "issue_answer_first": {
-            "kind": "bool",
-            "default": _flag_default("features", "issue_answer_first", False),
-            "hint": (
-                "Automated answers: with Issue Connectors and triage on, a triaged report waits for the answer-first "
-                "connector before it reaches its responder. OFF by default. Takes effect on the next request."
             ),
         },
         "memory_defined_term_guard": {
@@ -15263,6 +15348,18 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
     ("features", "issue_awaiting_reporter"): (
         "it is ignored; marking an issue report as waiting on its reporter is on every instance. "
         "Send null to remove a leftover value."
+    ),
+    ("features", "issue_connectors"): (
+        "it is ignored; an admin registers Issue Connectors on every instance, and each connector is turned off "
+        "on its own. Send null to remove a leftover value."
+    ),
+    ("features", "issue_answer_first"): (
+        "it is ignored; with issue triage on, a report waits for the connector marked to answer first. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "new_version_notice"): (
+        "it is ignored; telling a tab left open across an upgrade that a new version is live is on "
+        "every instance. Send null to remove a leftover value."
     ),
 }
 

@@ -72,6 +72,9 @@ MigrationTask = GenericCopyTask
 # (the inspector would need a live connection), so we maintain an explicit
 # map for tables whose PK is NOT a single column named "id".
 _PK_COLUMNS: dict[str, list[str]] = {
+    "directory_admin_edits": ["person_id", "field"],
+    "directory_identities": ["person_id", "kind", "value"],
+    "directory_source_rows": ["source", "person_id"],
     "access_policy_writers": ["table_id"],
     "data_app_jobs": ["app_id", "name"],
     "agent_channels": ["channel_id"],
@@ -98,6 +101,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "agent_thread_post_receipts": ["producer_key"],
     "user_memory_settings": ["user_id"],
     "session_classification_chunks": ["source", "thread_id", "idx"],
+    "session_sensitivity_answers": ["sha256", "model", "questions"],
     "session_sensitivity_state": ["key"],
     "chat_channel_members": ["channel_id", "user_id"],
     "chat_channel_scope_items": ["channel_id", "resource_type", "resource_id"],
@@ -139,6 +143,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "artifact_sheet_drafts": ["artifact_id"],
     "artifact_reader_drafts": ["artifact_id", "version_number", "page_key", "reader_kind", "reader_id"],
     "artifact_response_receipts": ["artifact_id", "reader_kind", "reader_id", "ref"],
+    "artifact_link_words": ["words"],
     "artifact_sheet_draft_changes": ["artifact_id", "revision"],
     "artifact_page_versions": ["page_id", "number"],
     "artifact_spaces": ["artifact_id"],

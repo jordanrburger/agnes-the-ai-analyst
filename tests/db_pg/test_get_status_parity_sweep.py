@@ -130,6 +130,10 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "directory_repo() is PG-only (0377_directory_attributes, A3 ratchet); the gate dependency answers the "
         "typed 501 on DuckDB, see app/api/admin_directory.py"
     ),
+    "GET /api/admin/directory/differences": (
+        "directory_repo() is PG-only (0606_directory_source_rows, A3 ratchet); the gate dependency answers the "
+        "typed 501 on DuckDB, see app/api/admin_directory.py"
+    ),
     "GET /api/directory/person": (
         "directory_repo() is PG-only (0377_directory_attributes, A3 ratchet); the gate dependency answers the "
         "typed 501 on DuckDB before the caller's own card is resolved, see app/api/directory.py"
@@ -268,6 +272,10 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "GET /api/graph/corrections": (
         "graph_repo() is PG-only (A3 ratchet) -- DuckDB has no implementation "
         "to resolve; see src/repositories/graph_pg.py"
+    ),
+    "GET /api/admin/issue-connectors": (
+        "issue_connectors_repo() is PG-only (A3 ratchet) -- DuckDB answers the typed 501; see "
+        "src/repositories/issue_connectors_pg.py"
     ),
     "GET /api/admin/service-accounts": (
         "list_service_accounts() reads users.kind, a PG-only column (issue "

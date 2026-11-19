@@ -1229,8 +1229,10 @@ def _telemetry_session(thread_id: str) -> dict | None:
         return None
     from src.repositories import client_sessions_repo
 
+    from src.session_telemetry.clients import STORED_CLIENTS
+
     store = client_sessions_repo()
-    for client in ("claude_code", "codex"):
+    for client in STORED_CLIENTS:
         session = store.find(client, thread_id)
         if session and session["has_telemetry"]:
             return session

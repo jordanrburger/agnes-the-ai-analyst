@@ -174,10 +174,11 @@ class TestImportSafety:
             r = _import(client, admin_token, rows)
             assert r.status_code == 409, r.text
             detail = r.json()["detail"]
-            assert detail["error"] == "directory_import_empty"
-            assert "remove-source hr" in detail["message"]
+            assert detail["error"] == "import_guard_not_accepted"
+            assert [g["code"] for g in detail["guards"]] == ["empty"]
             dry = _import(client, admin_token, rows, dry_run=True)
-            assert dry.status_code == 409
+            assert dry.status_code == 200
+            assert [g["code"] for g in dry.json()["guards"]] == ["empty"]
         assert _people(client, admin_token, "hr") == 1
 
     def test_the_real_answer_names_who_left_and_the_dry_run_writes_nothing(self, tmp_path, monkeypatch, pg_engine):
@@ -222,7 +223,9 @@ class TestImportSafety:
         assert client.delete(url, headers=_auth(analyst)).status_code == 403
         r = client.delete(url, headers=_auth(admin_token))
         assert r.status_code == 200, r.text
-        assert r.json() == {
+        removal = r.json()
+        assert removal.pop("plan_id")
+        assert removal == {
             "source": "lms",
             "removed_count": 1,
             "removed_emails": ["analyst@test.com"],

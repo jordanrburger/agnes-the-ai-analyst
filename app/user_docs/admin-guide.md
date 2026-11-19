@@ -1491,9 +1491,12 @@ when identities newly need an account.
   and the `--cursor` for the next page (`--all` reads every page). With the
   `telemetry_identity_hints` switch on, each also shows a `hint`: the
   e-mails its sessions sent that matched no account.
-- `agnes admin telemetry claims <identity-id>`: what the identity's
-  telemetry from the last 7 days says about who sent it (needs the same
-  switch).
+- `agnes admin telemetry claims <identity-id>`: what the identity's stored
+  telemetry from the last 7 days says about who sent it, from the batches of
+  its latest 100 sessions (needs the same switch). When its database queries take too long the read stops with
+  an error; the limits are `session_telemetry.claims_statement_timeout_s`
+  (10 s) and `session_telemetry.claims_read_timeout_s` (20 s) in
+  `/admin/server-config`.
 - `agnes admin sessions list --identity <identity-id>`: that identity's
   sessions.
 - `agnes admin telemetry assign <identity-id> <e-mail or user id>` and
@@ -1560,6 +1563,11 @@ is off nothing is measured. It needs a Postgres-backed instance.
   shown as raw events; click a row to filter by it. Long results are paged,
   newest first, up to the first 50,000 events; narrow the filters to reach
   older ones. The Cost tile follows only the window and the user filter.
+  **MCP clients** counts the tool calls made over MCP in the window by the
+  client that made them (Claude Code, Cursor, a Claude connector), with how
+  many failed and how many people made them; a call recorded without a
+  client name shows as Unknown. The same counts:
+  `agnes admin telemetry mcp-clients`.
 - [Analyst sessions](/admin/sessions): Claude Code and web chat
   transcripts, with cost and outcome, to review how people actually use
   {{ brand }}. The User, Model and Tag filters have a search box: type

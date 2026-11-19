@@ -196,7 +196,7 @@ function gridStyle(narrow: boolean, min: number): CSSProperties {
 
 function HeroArt() {
   return (
-    <svg viewBox="0 0 240 180" fill="none" aria-hidden width="100%" style={{ display: 'block' }}>
+    <svg viewBox="0 0 240 180" fill="none" aria-hidden width="100%" className="tw:block">
       <rect
         x="70"
         y="20"

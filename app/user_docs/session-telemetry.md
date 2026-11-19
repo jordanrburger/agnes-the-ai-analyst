@@ -197,6 +197,16 @@ Content sent in the seconds before the mark is erased by it, not prevented. This
 covers only that workspace, and sessions in other folders are unaffected:
 `agnes telemetry status` says what applies in the folder you run it from.
 
+### Cowork
+
+Claude Cowork has no `agnes telemetry enable`. When your Claude organization's
+administrator turns on Cowork monitoring and your {{ brand }} administrator
+accepts it, your Cowork conversations arrive the same way, attributed to the
+{{ brand }} account with your Claude account's e-mail. Whether prompts, answers
+and tool inputs are included is set on your device by your organization, not
+by you. Cowork has no `/agnes-private` command, so a Cowork session cannot be
+marked private from inside it.
+
 ## Who can read it
 
 You, in your [Activity center](/me/activity), and the administrators of this

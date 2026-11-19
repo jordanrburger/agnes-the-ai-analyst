@@ -448,7 +448,7 @@ export interface MenuHandlers {
   present?: () => void
   cursor?: OverflowMenuItem
   brand: string
-  copy: (text: string, what: string) => void
+  copy: (text: string, what: string, title?: string | null) => void
   settings: () => void
   offer?: { open: () => void; review: () => void; waiting: boolean }
   space?: { isSpace: boolean; open: () => void }
@@ -470,6 +470,16 @@ export function aiHandover(artifact: ArtifactView, brand: string): string {
     artifact.title ? `${artifact.title}\n${artifact.url}` : artifact.url,
     `This is ${article} ${brand} artifact. Read ${origin}/context first to learn how to read it and leave comments; ${origin}/llms.txt is a plain-language orientation.`,
   ].join('\n\n')
+}
+
+export function ownLink(
+  artifact: ArtifactView,
+  shownUrl?: string | null,
+): { href: string; own: boolean } {
+  const base = String(artifact.url ?? '').replace(/\/+$/, '')
+  const shown = shownUrl || artifact.url || ''
+  const own = shown.replace(/\/+$/, '') === base
+  return { href: own && artifact.share_url ? artifact.share_url : shown, own }
 }
 
 export function screenLink(url: string): string {
@@ -516,11 +526,14 @@ export function viewerMenu(
     })
   const share: OverflowMenuItem[] = []
   if (live) {
-    if (!hides.has('copy_link'))
+    if (!hides.has('copy_link')) {
+      const link = ownLink(artifact, on.shownUrl)
       share.push({
         label: 'Copy link',
-        onSelect: () => on.copy(on.shownUrl || artifact.url!, 'Link'),
+        onSelect: () =>
+          link.own ? on.copy(link.href, 'Link', artifact.title) : on.copy(link.href, 'Link'),
       })
+    }
     const more: OverflowMenuItem[] = []
     if (artifact.review_url && !hides.has('comment')) {
       more.push({

@@ -488,8 +488,15 @@ POSTURE: dict[str, str] = {
     "PUT /api/admin/sso/config": "sso.config_update",
     "DELETE /api/admin/group-sources/okta/bindings/{user_id}": "group_source.binding_unlink",
     "PUT /api/admin/group-sources/okta/state": "group_source.state_change",
-    "PUT /api/admin/directory/sources/{source}": "directory.import",
+    "PUT /api/admin/directory/sources/{source}": "directory.import_apply",
+    "PUT /api/directory/sources/{source}": "directory.import_apply",
+    "POST /api/admin/directory/sources/{source}/imports": "directory.import_plan",
+    "POST /api/admin/directory/sources/{source}/imports/{import_id}/apply": "directory.import_apply",
+    "POST /api/admin/directory/sources/{source}/imports/{import_id}/revert": "directory.import_revert",
     "DELETE /api/admin/directory/sources/{source}": "directory.source_remove",
+    "PATCH /api/admin/directory/sources/{source}": "directory.source_rank",
+    "PATCH /api/admin/directory/people/{person}": "directory.person_set",
+    "DELETE /api/admin/directory/people/{person}/edits/{field}": "directory.edit_release",
     "PUT /api/directory/me/job-description": "directory.job_description_update",
     "POST /api/directory/corrections": "directory.correction_report",
     "POST /api/admin/directory/corrections/{correction_id}/decide": "directory.correction_decide",
@@ -2002,6 +2009,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/sso/test-result": "sso.test_result_read",
     "GET /api/admin/group-sources/okta": "group_source.read",
     "GET /api/admin/directory/sources": "directory.sources_read",
+    "GET /api/admin/directory/differences": "directory.differences_read",
+    "GET /api/admin/directory/sources/{source}/imports": "directory.import_history_read",
+    "GET /api/admin/directory/sources/{source}/imports/{import_id}": "directory.import_history_read",
     "GET /api/directory/person": "directory.person_read",
     "GET /api/directory/unit": "directory.unit_read",
     "GET /api/directory/people": "directory.people_read",
@@ -2847,6 +2857,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifacts/{artifact_id}/decisions/{decision_id}": "artifact.read",
     # Turning a reader link's share id into the API id (same read gate).
     "GET /api/artifacts/by-share/{share_id}": "artifact.read",
+    "GET /api/artifacts/by-code/{words}": "artifact.read",
     # Readers' watches: the caller's own channels and watches. The admin-only
     # `?all=true` branch of the per-artifact list writes its own
     # `artifact.watch.list_all` row (another user's data).
@@ -3023,6 +3034,8 @@ READ_POSTURE: dict[str, str] = {
     # session, and auditing both ends would put two rows on every sign-in.
     "GET /artifacts/handoff": "exempt:noise",
     "GET /artifacts/open": "exempt:noise",
+    "GET /a/{words:path}": "artifact.read",
+    "GET /artifacts/link-card.png": "exempt:static",
     # -- app.web.router artifacts pages (plan Task 11) -------------------
     # List/gallery/detail pages assembled from the same PG-only repos the
     # REST API reads -- no content beyond what a caller's own `GET /api/
@@ -3101,6 +3114,8 @@ READ_SELF_AUDITING: frozenset[str] = frozenset(
         "GET /api/v1/channel-seat/collab/artifact",
         "GET /api/artifacts/{artifact_id}/action-runs/{run_id}",
         "GET /api/artifacts/{artifact_id}/archive",
+        "GET /api/artifacts/by-code/{words}",
+        "GET /a/{words:path}",
         "GET /api/artifacts/{artifact_id}/presence",
         "GET /api/artifacts/{artifact_id}/actions/{action_id}/previews/{preview_id}",
         "GET /api/admin/activity",
@@ -3717,6 +3732,18 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "admin_directory_corrections": "directory.corrections_read",
     "admin_directory_correction_decide": "directory.correction_decide",
     "admin_directory_orphans": "directory.orphans_read",
+    "admin_directory_person_set": "directory.person_set",
+    "admin_directory_person_release": "directory.edit_release",
+    "admin_directory_differences": "directory.differences_read",
+    "admin_directory_source_rank": "directory.source_rank",
+    "admin_directory_sources": "directory.sources_read",
+    "admin_directory_import_plan": "directory.import_plan",
+    "admin_directory_import_apply": "directory.import_apply",
+    "admin_directory_import_revert": "directory.import_revert",
+    "admin_directory_import_get": "directory.import_history_read",
+    "admin_directory_import_history": "directory.import_history_read",
+    "admin_directory_source_update": "directory.source_rank",
+    "admin_directory_source_remove": "directory.source_remove",
     "tool_docs": "exempt:static",  # reads TOOL_DOCS in-process, no self-call
     "list_contributed_skills": "exempt:ui_support",
     "contribute_skill": "contributed_skill.create",
