@@ -707,3 +707,19 @@ button.chat-agent-chip:focus-visible {
 .conversation-files > section:first-child .group-heading {
   padding-top: 0;
 }
+
+.chat-step-row button[aria-expanded='false'] {
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.chat-step-row:hover button[aria-expanded='false'],
+.chat-step-row:focus-within button[aria-expanded='false'] {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .chat-step-row button[aria-expanded='false'] {
+    opacity: 1;
+  }
+}

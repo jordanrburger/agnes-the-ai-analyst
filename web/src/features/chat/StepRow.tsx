@@ -27,19 +27,21 @@ export const StepRow = ({ part, live, now }: { part: ToolPart; live: boolean; no
       <StepKindIcon kind={stepKind(part.tool, command)} />
     ) : undefined
   return (
-    <InlineStepLabel
-      variant={variant}
-      icon={icon}
-      meta={meta || undefined}
-      detail={hasStepDetail(part) ? <StepDetail part={part} /> : undefined}
-    >
-      {labels.href ? (
-        <AppLink href={labels.href} title="Open your organization's definitions">
-          {label}
-        </AppLink>
-      ) : (
-        label
-      )}
-    </InlineStepLabel>
+    <div className="chat-step-row">
+      <InlineStepLabel
+        variant={variant}
+        icon={icon}
+        meta={meta || undefined}
+        detail={hasStepDetail(part) ? <StepDetail part={part} /> : undefined}
+      >
+        {labels.href ? (
+          <AppLink href={labels.href} title="Open your organization's definitions">
+            {label}
+          </AppLink>
+        ) : (
+          label
+        )}
+      </InlineStepLabel>
+    </div>
   )
 }
