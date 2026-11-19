@@ -330,10 +330,13 @@ class Walk:
         return dict(source["decision"] or {}) if source else {}
 
     def take_over(self, name: str, sr: dict[str, Any], scope: Scope, source: dict[str, Any]) -> Status:
-        ended = bool((source["decision"] or {}).get("ended"))
+        saved = source["decision"] or {}
+        ended = bool(saved.get("ended"))
         decision: dict[str, Any] = {"taken_over": True, "from_run": self.run["rerun_of_run_id"]}
         if ended:
             decision["ended"] = True
+        if "send_record" in saved:
+            decision["send_record"] = saved["send_record"]
         self.finish(sr, "succeeded", decision, source["output"])
         self.record_step(scope, name, "succeeded", source["output"])
         return S.ENDED if ended else S.DONE

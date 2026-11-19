@@ -36,6 +36,40 @@ do:
 """
 
 
+EMAILED = """
+workflow: rerun-email
+goal: "Read the replies to a note a failed run sent"
+trigger: {manual: true}
+bindings:
+  reviewer: {agent: reviewer}
+  partner: {email: "p@example.com"}
+  sender_person: {person: "wf-owner@example.com"}
+do:
+  - note:
+      action: email.send
+      input: {to: [$bindings.partner], subject: "Hello", body: "Hi there"}
+      approval: person($bindings.sender_person)
+  - publish: {agent: $bindings.reviewer, task: "publish", output_schema: {ok: bool}}
+"""
+
+MESSAGE_ID = "<wf-" + "a" * 32 + "@agnes.invalid>"
+SEND_RECORD = {
+    "message_id": MESSAGE_ID,
+    "reply_address": "agnes-replies+abcdefghijklmnopqrst@agnes.invalid",
+    "mailbox": "bot@imap.agnes.invalid",
+    "recipients": ["p@example.com"],
+    "send_started_at": "2026-11-19T12:00:00+00:00",
+}
+
+
+class RecordedSend(Scripted):
+    def send(self, ctx, plan, attempt):
+        from src.workflows.actions import email
+
+        email.persist_send_record(ctx, SEND_RECORD)
+        return super().send(ctx, plan, attempt)
+
+
 def _rerun(source: str, by: str = OWNER) -> dict:
     return start_rerun(user={"id": by}, caller_user_id=by, run_id=source)
 
@@ -97,6 +131,34 @@ def test_a_rerun_takes_over_a_send_settled_as_sent_after_the_run_failed(svc, out
         tell = _steps(rerun["id"])["tell"]
         assert (tell["state"], tell["output"]) == ("succeeded", {"ts": "1.2", "ref": "slack-1"})
         assert tell["decision"]["taken_over"] is True
+
+
+def test_the_replies_to_an_email_a_rerun_took_over_stay_readable(svc):
+    from src.repositories import workflow_engine_repo
+    from src.workflows.actions import email
+
+    _, activation = _save(svc, EMAILED)
+    source = _root(activation)
+    sent = {"ref": MESSAGE_ID, "message_id": MESSAGE_ID, "recipients": ["p@example.com"]}
+    first = RecordedSend(outputs={"note": sent}, steps={"publish": [StepFailed("model down")]})
+    assert _drive(source, first).state == "failed"
+
+    rerun = _rerun(source)
+    second = Scripted(outputs={"publish": {"ok": True}})
+    assert _drive(rerun["id"], second).state == "succeeded"
+    assert second.delivered == []
+    note = _steps(rerun["id"])["note"]
+    assert note["decision"]["taken_over"] is True
+    record = email.resolve_send(
+        workflow_engine_repo().steps_for_root(rerun["id"]),
+        run_id=rerun["id"],
+        branch="",
+        iteration=0,
+        step_name="note",
+        rendered=note["output"],
+        mode="live",
+    )
+    assert (record.message_id, record.reply_address) == (MESSAGE_ID, SEND_RECORD["reply_address"])
 
 
 def test_a_rerun_waits_for_what_is_in_flight_and_tells_the_owner_about_a_deputy(svc, pg_engine):
