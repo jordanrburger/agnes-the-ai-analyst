@@ -40,7 +40,6 @@ MAX_FILE_ID_ARRAY = 100_000
 EDGE_WALK_PROBE_MS = 2_000
 WIDE_READER_SHARE = 0.5
 SUPERSET_MAX_CLAIMS = 50_000
-TYPED_CANDIDATES_MAX = 10_000
 FOLDER_COUNT_KEYS = ("files_seen", "files_indexed", "files_unchanged", "files_failed", "files_removed")
 SEARCH_WORK_MEM = "16MB"
 _RAISE_WORK_MEM = sa.text(
@@ -254,7 +253,7 @@ def _edge_plans(
 ) -> list[EdgePlan]:
     walk = _walk_edge_page(edge_type, node_pin, gate, endpoint_visible, src_type, dst_type)
     if node_pin is None and _type_first_plan(scope, conn, edge_type, src_type, dst_type):
-        typed = _typed_candidates_are_few(conn, edge_type, src_type, dst_type)
+        typed = _endpoint_types_match_nothing(conn, edge_type, src_type, dst_type)
         page = _type_first_edge_page(scope, edge_type, gate, endpoint_visible, src_type, dst_type, typed=typed)
         first = EdgePlan(Sql(page.text, {**page.params, "edge_type": edge_type}))
         if scope.sp_active:
@@ -296,15 +295,11 @@ def _walk_edge_page(
     )
 
 
-def _typed_candidates_are_few(conn: Any, edge_type: str, src_type: str | None, dst_type: str | None) -> bool:
+def _endpoint_types_match_nothing(conn: Any, edge_type: str, src_type: str | None, dst_type: str | None) -> bool:
     if not (src_type or dst_type):
         return False
     typed = with_endpoint_types(edges_of_type(edge_type), src_type, dst_type)
-    found = conn.execute(
-        sa.text(f"SELECT COUNT(*) FROM ({typed} LIMIT :typed_cap) typed_edges"),
-        {**typed.params, "typed_cap": TYPED_CANDIDATES_MAX + 1},
-    ).scalar()
-    return int(found) <= TYPED_CANDIDATES_MAX
+    return not conn.execute(sa.text(f"SELECT EXISTS ({typed})"), typed.params).scalar()
 
 
 def _type_first_plan(scope: ReadScope, conn: Any, edge_type: str, src_type: str | None, dst_type: str | None) -> bool:
