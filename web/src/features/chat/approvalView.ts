@@ -237,9 +237,14 @@ const simpleCommands = (script: string) => {
     } else if (char === '$' && next === '{') {
       const end = script.indexOf('}', at)
       const expansion = script.slice(at, end === -1 ? script.length : end + 1)
-      if (end === -1 || /[()`]/.test(expansion)) unread = true
-      word = (word ?? '') + expansion
-      at += expansion.length - 1
+      if (end === -1 || /\$\(|`/.test(expansion)) {
+        unread = true
+        word = `${word ?? ''}\${`
+        at += 1
+      } else {
+        word = (word ?? '') + expansion
+        at += expansion.length - 1
+      }
     } else if (char === '\\' && next) {
       if (next !== '\n') word = (word ?? '') + next
       at += 1
@@ -311,7 +316,7 @@ const shellScripts = (words: readonly string[]) => {
   return []
 }
 
-const NAMES_A_DELETE = /(^|[^\w./-])(rm|rmdir|shred|truncate)(\s|$)|\s-delete\b/m
+const NAMES_A_DELETE = /(^|[^\w.-])(rm|rmdir|shred|truncate)(\s|$)|\s-delete\b/m
 
 const scriptDeletes = (script: string, nesting: number): boolean => {
   const { commands, sure } = simpleCommands(script)

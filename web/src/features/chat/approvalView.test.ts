@@ -315,6 +315,7 @@ describe('approvalView in plain words', () => {
       `echo "$(echo ')' '"')"; rm -rf /data/exports #'`,
     ],
     ['inside a default value', 'echo "${DIR:-$(rm -rf /data/exports)}"'],
+    ['by path inside a default value', 'echo "${DIR:-$(/bin/rm -rf /data/exports)}"'],
     ['after a substitution that prints nothing', '$(true) rm -rf /data/exports'],
     ['after backticks that print nothing', '`true` rm -rf /data/exports'],
     ['inside a function', 'cleanup() { rm -rf /data/exports; }; cleanup'],
