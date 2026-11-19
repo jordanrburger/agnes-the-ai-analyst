@@ -6,7 +6,6 @@ import { AgnesSparkle, ViewerPage } from '../../patterns'
 import { KindTile } from '../../patterns/KindTile'
 import { StateView } from '../../patterns/StateView'
 import { StatusMark } from '../../patterns/StatusMark'
-import { UrlTabs } from '../../patterns/UrlTabs'
 import { canOpenApp } from '../../features/artifacts-filters/appRows'
 import { dataAppDetailApi } from '../../features/data-app-detail/api'
 import { AGENT_ACCESS_QUERY_KEY, DETAIL_QUERY_KEY } from '../../features/data-app-detail/keys'
@@ -15,7 +14,13 @@ import { AppAskThread } from '../../features/data-app-view/AppAskThread'
 import { AppCanvas, LoadFailed, SettingsBlocked } from '../../features/data-app-view/AppCanvas'
 import { AskAppBar } from '../../features/data-app-view/AskAppBar'
 import { askAvailability } from '../../features/data-app-view/askModel'
-import { ROOT_TAB, frameTarget, isIsolatedOrigin, tabsOf } from '../../features/data-app-view/model'
+import {
+  ROOT_TAB,
+  frameTarget,
+  isIsolatedOrigin,
+  pinnableTabs,
+  tabsOf,
+} from '../../features/data-app-view/model'
 import { useAppAsk } from '../../features/data-app-view/useAppAsk'
 import { usePreviewGrant } from '../../features/data-app-view/usePreviewGrant'
 import { usePinMenu } from '../../features/nav-pins/usePinMenu'
@@ -88,7 +93,7 @@ function DataAppViewRoute() {
     enabled: pinsOn && running,
     slug,
     appName: app?.name ?? slug,
-    tab: activeTab ? { id: activeTab.id, label: activeTab.label } : null,
+    tabs: pinnableTabs(declared),
   })
 
   const activeAskTab = activeTab ?? declared[0] ?? null
@@ -183,19 +188,8 @@ function DataAppViewRoute() {
             onRetry={() => setAttempt((n) => n + 1)}
           />
         )
-        if (declared.length === 0) return withAsk(open('', entity.name))
-        return withAsk(
-          <UrlTabs
-            label={`${entity.name} tabs`}
-            source={{ param: 'tab' }}
-            defaultTab={ROOT_TAB}
-            tabs={declared.map((tab) => ({
-              id: tab.id,
-              title: tab.label,
-              content: open(tab.path, `${entity.name} — ${tab.label}`),
-            }))}
-          />,
-        )
+        if (!activeTab) return withAsk(open('', entity.name))
+        return withAsk(open(activeTab.path, `${entity.name} — ${activeTab.label}`))
       }}
       panels={() => [
         {

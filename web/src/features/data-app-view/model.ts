@@ -1,4 +1,5 @@
 export const ROOT_TAB = '_root'
+export const MAX_PINNABLE_TABS = 8
 export const RENEW_AFTER_MS = 20 * 60 * 1000
 export const RENEW_RETRY_MS = 60 * 1000
 
@@ -55,4 +56,13 @@ export function tabsOf(declared: DeclaredTab[] | undefined, appLabel: string) {
     { id: ROOT_TAB, label: appLabel, path: '' },
     ...declared.filter((tab) => tab.id !== ROOT_TAB),
   ]
+}
+
+export function pinnableTabs(
+  tabs: { id: string; label: string }[],
+): { id: string; label: string }[] {
+  return tabs
+    .filter((tab) => tab.id !== ROOT_TAB)
+    .slice(0, MAX_PINNABLE_TABS)
+    .map((tab) => ({ id: tab.id, label: tab.label }))
 }

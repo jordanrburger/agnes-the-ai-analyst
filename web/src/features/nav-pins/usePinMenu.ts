@@ -11,10 +11,10 @@ interface PinMenuInput {
   enabled: boolean
   slug: string
   appName: string
-  tab: { id: string; label: string } | null
+  tabs: { id: string; label: string }[]
 }
 
-export function usePinMenu({ enabled, slug, appName, tab }: PinMenuInput): OverflowMenuItem[] {
+export function usePinMenu({ enabled, slug, appName, tabs }: PinMenuInput): OverflowMenuItem[] {
   const { api } = useRouteContext({ from: '__root__' })
   const client = navPinsApi(api)
   const refresh = useRefreshNavPins()
@@ -71,11 +71,11 @@ export function usePinMenu({ enabled, slug, appName, tab }: PinMenuInput): Overf
   const items: OverflowMenuItem[] = [
     entry({ kind: 'app', app_slug: slug }, appName, ['Pin app to menu', 'Unpin app']),
   ]
-  if (tab) {
+  for (const tab of tabs) {
     items.push(
       entry({ kind: 'app_tab', app_slug: slug, tab_id: tab.id }, `${appName} · ${tab.label}`, [
-        'Pin this tab to menu',
-        'Unpin this tab',
+        `Pin "${tab.label}" to menu`,
+        `Unpin "${tab.label}"`,
       ]),
     )
   }

@@ -275,8 +275,9 @@ address in a new tab. **Open in Agnes** shows the app inside the
 {{ brand }} page, with the left menu still there, so you can move on to other
 pages without losing your place. The bar on top has a back arrow to the app's
 page, and its **...** menu has **Open in a new tab** and **App settings**. If the
-app declares tabs for agents (see below), they appear under the bar and the one
-you choose is kept in the page address, so a copied link opens the same tab. An
+app declares tabs for agents (see below), they are not shown as a strip: the app
+brings its own navigation. A link ending in `?tab=<id>` opens the app on that tab's
+page, and a tab the app does not declare opens the app's start page. An
 app that was asleep starts first, and the page says so while it opens. A draft, a
 stopped app or a linked app is not shown here and the page tells you why; if the
 app can't be shown inside {{ brand }}, the page says so and offers **Open in a new
@@ -302,11 +303,12 @@ message links to them. If you can't use chat, the bar is not shown.
 
 When your admin has turned it on, an app opened inside {{ brand }} can be
 pinned to the left menu. Open the **...** menu in the bar on top and choose
-**Pin app to menu**. When the app has tabs and one is showing, **Pin this tab
-to menu** pins just that tab, so the menu entry opens the app on it. Pinned apps
+**Pin app to menu**. When the app declares tabs, the menu has one more entry per
+tab (the first 8), **Pin "<tab name>" to menu**, so the menu entry opens the app
+on that page. Pinned apps
 and tabs appear under **Pinned** in the left menu, and the one you are on is
 highlighted. Pins are yours alone. You can have up to 12; at the limit the pin
-choices are greyed out and say so. **Unpin app** and **Unpin this tab** take a pin back, and
+choices are greyed out and say so. **Unpin app** and **Unpin "<tab name>"** take a pin back, and
 the message that follows has **Undo**. If you lose access to a pinned app, or it
 goes to trash, its entry disappears from your menu, and it is back once you can
 open the app again.
