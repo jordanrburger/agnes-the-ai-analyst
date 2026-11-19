@@ -355,6 +355,10 @@ function DiagramViewerContent({ name, svg }: { name: string; svg: string }) {
     natural.current = measured(drawn)
     fit()
   }, [svg, fit])
+  useLayoutEffect(() => {
+    const host = stage.current
+    if (host) host.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale})`
+  }, [view])
   useEffect(() => {
     const element = viewport.current
     if (!element || typeof ResizeObserver === 'undefined') return
@@ -458,11 +462,7 @@ function DiagramViewerContent({ name, svg }: { name: string; svg: string }) {
           onPointerCancel={onPointerEnd}
           onKeyDown={onKeyDown}
         >
-          <div
-            ref={stage}
-            className="prose-view__diagram-stage"
-            style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}
-          />
+          <div ref={stage} className="prose-view__diagram-stage" />
         </div>
       </Modal.Body>
     </>
