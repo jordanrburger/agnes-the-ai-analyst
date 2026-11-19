@@ -74,15 +74,14 @@ describe('CantHelpCard look', () => {
     delete document.documentElement.dataset.look
   })
 
-  it('uses the grey inline notice in the new look', () => {
+  it('leads with the reason alone in the new look', () => {
     document.documentElement.dataset.look = 'next'
-    const { card } = renderCard()
-    expect(card.querySelector('.chat-notice[data-tone="info"]')).not.toBeNull()
+    renderCard()
+    expect(screen.queryByText("Can't help with this")).toBeNull()
   })
 
-  it('keeps the classic card outside the new look', () => {
-    const { card } = renderCard()
-    expect(card.querySelector('.chat-notice')).toBeNull()
+  it('keeps the titled card outside the new look', () => {
+    renderCard()
     expect(screen.getByText("Can't help with this")).toBeInTheDocument()
   })
 })
