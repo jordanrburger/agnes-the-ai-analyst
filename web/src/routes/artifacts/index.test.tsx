@@ -200,7 +200,7 @@ describe('ArtifactsFiltersPage', () => {
     mount()
     await screen.findByText('Rough notes')
     expect(activeView()).toHaveTextContent(/^All(?! on)/)
-    const query = listRequests().find((p) => p.get('view') === 'all' && p.get('limit') === '200')
+    const query = listRequests().find((p) => p.get('view') === 'all' && p.get('limit') === '50')
     expect(query?.get('sort')).toBe('updated')
     expect(query?.get('status')).toBeNull()
     expect(within(rowOf('Quarterly review')).getByText('Final')).toBeInTheDocument()
@@ -417,7 +417,7 @@ describe('ArtifactsFiltersPage', () => {
     expect(screen.queryByText('Company handbook')).not.toBeInTheDocument()
     expect(screen.queryByText('Finance only')).not.toBeInTheDocument()
     expect(activeView()).toHaveTextContent('Shared with me')
-    expect(listRequests().some((p) => p.get('view') === 'shared' && p.get('limit') === '200')).toBe(
+    expect(listRequests().some((p) => p.get('view') === 'shared' && p.get('limit') === '50')).toBe(
       true,
     )
   })
