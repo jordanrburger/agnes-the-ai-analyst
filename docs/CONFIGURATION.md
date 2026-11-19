@@ -1202,11 +1202,15 @@ is a sequential scan of that day's partition, which on a busy instance can run
 into these limits: build the index rather than raising the limits. Check with
 `select indexrelid::regclass, indisvalid from pg_index where indrelid =
 'telemetry_batches'::regclass`. Not listed: run the statement the migration
-logged. Listed but not valid: some day partitions lack their own index; find
-them with `select inhrelid::regclass from pg_inherits where inhparent =
-'telemetry_batches'::regclass`, create the missing per-partition GIN index on
-`session_refs` and attach it with `alter index ix_telemetry_batches_session_refs
-attach partition <index>`.
+logged. Listed but not valid: some day partitions have no index attached to it.
+List them with `select c.inhrelid::regclass from pg_inherits c where c.inhparent =
+'telemetry_batches'::regclass and not exists (select 1 from pg_inherits i join
+pg_index x on x.indexrelid = i.inhrelid where i.inhparent =
+'ix_telemetry_batches_session_refs'::regclass and x.indrelid = c.inhrelid)`; for
+each, create `create index on <partition> using gin (session_refs) where
+session_refs is not null` (the same partial index as the parent), attach it with
+`alter index ix_telemetry_batches_session_refs attach partition <index>`, and
+check `indisvalid` again.
 
 ---
 

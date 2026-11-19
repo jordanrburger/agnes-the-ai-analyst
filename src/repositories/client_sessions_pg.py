@@ -2058,7 +2058,7 @@ class ClientSessionsPgRepository:
                 conn.execute(
                     sa.text(
                         "select id from client_sessions where identity_id = :id "
-                        "order by last_received_at desc limit :sessions"
+                        "order by last_received_at desc, id limit :sessions"
                     ),
                     {"id": identity_id, "sessions": _CLAIM_SESSIONS},
                 ).scalars()
@@ -2082,6 +2082,8 @@ class ClientSessionsPgRepository:
                 )
                 day -= timedelta(days=1)
                 days = "received_on = :day"
+            if not rows:
+                return set(), []
             in_batches = sorted({ref for row in rows for ref in row.pop("session_refs") or ()})
             session_ids = set(
                 conn.execute(
