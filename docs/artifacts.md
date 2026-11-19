@@ -4172,56 +4172,57 @@ Anonymous readers keep nothing. The store is `guest-drafts.js`
 - *On the server.* The chrome also keeps the answers for the reader's account
   in `artifact_reader_drafts` (Postgres only), one row per artifact, version,
   page and reader (`g` + guest id or `u` + user id), `fields` holding the same
-  `{v, rev, at, deleted}` per field. Every 15 seconds, only while the tab is
-  visible and some field changed since the server last confirmed it, the
-  chrome sends those fields with `PUT /p/{share_id}/drafts/{version}?page=`,
-  each with `base`, the server's own revision of that field as this browser
-  last saw it (kept per field next to the local revision, which only orders
-  tabs). The server locks the row with one upsert (`INSERT … ON CONFLICT DO
-  UPDATE … RETURNING`), so a row deleted meanwhile is recreated rather than
-  silently missed, and a write that changes no row fails instead of being
-  confirmed. It then merges: a field
-  equal to the stored one is confirmed again (a resent request changes
-  nothing), a field whose stored revision is above `base` was changed on
-  another device and comes back in `conflicts` unchanged, a field with
-  `base` above zero that the server no longer has (expired) comes back as
-  `null`, anything else is stored when it is newer by the shared order. The
-  chrome follows one rule for a returned field, for the server copy read on
-  load and for another tab's copy seen through a `storage` event: a field the
-  person typed into in this tab during this page load keeps the local value,
-  which is what they see, and is sent again on top of the server's revision
-  (so the tab being typed in wins); every other field takes the newest copy.
-  A value always travels with the server revision it was based on, never
-  with another tab's. A `null` becomes a local tombstone unless the field was
-  typed into in this tab. On `pagehide` it sends the
-  unconfirmed fields once with `fetch(…, {keepalive: true})`, skipped above
-  60 KB, and reads the answer like any other; a page restored from the back
-  and forward cache reads the server copy again. On load it reads
-  `GET /p/{share_id}/drafts/{version}?page=` and merges it into the local copy
-  before it restores the form, waiting at most four seconds; a server copy
-  that arrives later and changes something is sent once more as
-  `draft-restore-late`, which the helper applies, once, only to fields the
-  person has not touched since the load (and fires `agnes:draft` again). So
-  the answers come back on another device. The bar then says "Answers kept on this device
-  and for your account" once nothing is waiting for the server. Server limits
-  are the chrome's (200 fields, 32 KB per value, 256 KB per page, keys up to
-  256 characters, UTF-8 bytes, 200 tombstones, a 2 MiB request), refused with
-  `413 draft_too_large` before anything is stored, plus 60 requests a minute per
-  reader and artifact (`429`). A `401`, or a `403` with `sign_in_required` or
-  `access_ended` (the guest or account no longer has access, checked inside
-  the write's transaction), removes every local copy of that reader in the
-  browser, as a sign-out does. Any other `403` (a trashed artifact, a guest
-  made a Reader) and any other `4xx` except `429` only stop the sync for that
-  page load and keep the local copy.
+  `{v, rev, at, deleted}` per field. The server copy is a backup in which the
+  copy sent last wins; it does not merge devices. Every 15 seconds, only
+  while the tab is visible and some field changed since the server last
+  confirmed it, the chrome sends those fields with `PUT
+  /p/{share_id}/drafts/{version}?page=`. The server stores each field sent in
+  place of the kept one, leaves fields not sent alone (an empty value is
+  stored as an empty value; only a field sent with `deleted` is cleared), and
+  answers `{"acked": {key: rev}}` with the revision it stored for each, so the
+  browser marks exactly what it sent as confirmed and a field typed into
+  again meanwhile stays waiting. A request resent unchanged changes nothing.
+  The write is one transaction that locks the artifact, the guest, the
+  version and then the row with one upsert (`INSERT … ON CONFLICT DO UPDATE …
+  RETURNING`), so a row deleted meanwhile by the retention cleanup is
+  recreated rather than missed, and a write that changes no row fails instead
+  of being confirmed. On load the chrome reads `GET
+  /p/{share_id}/drafts/{version}?page=`, waiting at most four seconds before
+  it restores the form, and again when the page comes back from the back and
+  forward cache. Per field: a local change not yet confirmed stays and is
+  sent with the next sync; otherwise the server value is taken and marked
+  confirmed; a field the browser holds as confirmed that the server no
+  longer has (discarded on another device, or expired) is removed locally. A
+  server copy that arrives after the wait and changes something is sent once
+  more as `draft-restore-late`, which the helper applies, once, only to
+  fields the person has not touched since the load (and fires `agnes:draft`
+  again). So the answers come back on another device. Tabs on one device
+  still merge through `localStorage` as above. On `pagehide` the chrome sends
+  the unconfirmed fields once with `fetch(…, {keepalive: true})`, skipped
+  above 60 KB, and reads its answer like any other. The bar says "Answers
+  kept on this device and for your account" once nothing is waiting for the
+  server. Server limits are the chrome's (200 fields, 32 KB per value, 256 KB
+  per page, keys up to 256 characters, UTF-8 bytes, 200 tombstones, the
+  oldest pruned first, a 2 MiB request), refused with `413 draft_too_large`
+  before anything is stored, plus 60 requests a minute per reader and
+  artifact (`429`). Only a `403 access_ended` (the guest was revoked or the
+  account deactivated, checked inside the write's transaction) removes every
+  local copy of that reader in the browser, as a sign-out does. A `401` or a
+  `403 sign_in_required` is an expired session, not lost access: it stops
+  the sync for that page load and keeps the local copy, which is sent after
+  the reader signs in again. Any other `403` (a trashed artifact, a guest
+  made a Reader) and any other `4xx` except `429` also only stop the sync.
+  Accepted loss: when one field is edited on two devices and one of them was
+  offline, its older text overwrites the newer text on the server once it
+  reconnects with that unsent edit.
 - *Returning to the version.* On load the chrome reads `GET
   /p/{share_id}/drafts` and, when this reader has unsent answers on another
   live version of the same page, shows "You have unsent answers on Version N"
   with **Open Version N** and **Discard unsent answers** (`DELETE
-  /p/{share_id}/drafts/{version}?page=`, which turns every field into a
-  tombstone one revision up and keeps the row, so a request replayed from a
-  tab that missed the answer brings nothing back; a request replayed after
-  the retention cleanup removed those tombstones could, which in practice no
-  tab does after 30 days). Values from one version are never
+  /p/{share_id}/drafts/{version}?page=`, which deletes the row, and the
+  browser's copy of that version). A tab still open on that version can send
+  the fields it shows again and so bring them back; that is accepted. Values
+  from one version are never
   put into another. Opening `/p/{share_id}` without a version, when the
   reader's only unsent answers are on one older live version, serves that
   version's chrome and frame with the notice "You're reading Version N, where
@@ -4239,7 +4240,7 @@ Anonymous readers keep nothing. The store is `guest-drafts.js`
   `GET /p/{share_id}/drafts` answers `{"data": [{"version", "page",
   "fields", "updated_at"}], "has_more", "next_cursor"}` with counts only; `GET
   /p/{share_id}/drafts/{version}` answers `{"version", "page", "fields",
-  "updated_at"}`; `PUT` answers `{"acked": {key: rev}, "conflicts": {...}}`;
+  "updated_at"}`; `PUT` answers `{"acked": {key: rev}}`;
   `DELETE` answers `204`. A write re-checks in its transaction that the guest
   is still live (or the user still active) and the artifact still takes
   answers, so a revocation during a request stores nothing. The audit records
@@ -4248,13 +4249,13 @@ Anonymous readers keep nothing. The store is `guest-drafts.js`
   export, CLI, MCP, webhook or search access.
 - *Retention.* A row goes when the guest is revoked (in the same
   transaction), when the user is deactivated or deleted, when the artifact is
-  purged, and otherwise (a discarded row included)
+  purged, when the reader discards it, and otherwise
   `artifacts.limits.draft_retention_days` (default 30) after its last change,
   in the daily `artifacts-reserved-expire` job, which skips this step on a
   DuckDB-backed instance.
 
 Limits: copies stay in a browser after the guest's access ends until that
-guest signs out there or the server refuses that browser; only the same
+guest signs out there or the server answers that browser `access_ended`; only the same
 reader can read them. A tab that is already open keeps answers locally after
 an admin turns form responses or guests off; the next load stops it.
 

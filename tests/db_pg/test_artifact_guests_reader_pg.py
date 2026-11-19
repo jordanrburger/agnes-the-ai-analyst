@@ -1125,8 +1125,8 @@ def drafts(doc, pg_engine_at_head, monkeypatch):
     return doc
 
 
-def _field_entry(value: str, rev: int, *, base: int = 0, at: int = 1000, deleted: bool = False) -> dict:
-    return {"v": value, "rev": rev, "at": at, "deleted": deleted, "base": base}
+def _field_entry(value: str, rev: int, *, at: int = 1000, deleted: bool = False) -> dict:
+    return {"v": value, "rev": rev, "at": at, "deleted": deleted}
 
 
 def _put(client, share: str, fields: dict, version: int = 1, **query):
@@ -1139,7 +1139,10 @@ def _draft_rows(world) -> list[dict]:
         return [
             dict(row)
             for row in conn.execute(
-                sa.text("SELECT version_number, page_key, reader_kind, reader_id, fields FROM artifact_reader_drafts")
+                sa.text(
+                    "SELECT version_number, page_key, reader_kind, reader_id, fields, updated_at "
+                    "FROM artifact_reader_drafts"
+                )
             ).mappings()
         ]
 
@@ -1150,9 +1153,11 @@ def test_a_guest_commenter_keeps_answers_for_their_account_and_a_resent_put_is_i
     fields = {"f:i:notes": _field_entry("my plan", 1), "f:i:empty": _field_entry("", 1)}
     first = _put(client, share, fields)
     assert first.status_code == 200, first.text
-    assert first.json() == {"acked": {"f:i:notes": 1, "f:i:empty": 1}, "conflicts": {}}
+    assert first.json() == {"acked": {"f:i:notes": 1, "f:i:empty": 1}}
+    written = _draft_rows(drafts)
     again = _put(client, share, fields)
     assert again.json() == first.json()
+    assert _draft_rows(drafts) == written
     stored = client.get(f"/p/{share}/drafts/1").json()
     assert stored["fields"]["f:i:notes"] == {"v": "my plan", "rev": 1, "at": 1000, "deleted": False}
     assert stored["fields"]["f:i:empty"]["v"] == ""
@@ -1167,40 +1172,35 @@ def test_a_guest_commenter_keeps_answers_for_their_account_and_a_resent_put_is_i
     assert "my plan" not in repr(drafts["audit"])
 
 
-def test_a_change_from_another_device_is_kept_and_returned_while_other_fields_merge(client, drafts):
+def test_the_copy_sent_last_wins_per_field_and_fields_not_sent_are_left_alone(client, drafts):
     share = str(drafts["doc"]["share_id"])
     _signed_in_guest(client, drafts, "ada@example.org", level="contribute")
-    assert _put(client, share, {"q": _field_entry("laptop", 2)}).json()["acked"] == {"q": 2}
-    phone = _put(client, share, {"q": _field_entry("phone", 1), "other": _field_entry("phone only", 1)})
-    assert phone.json() == {
-        "acked": {"other": 1},
-        "conflicts": {"q": {"v": "laptop", "rev": 2, "at": 1000, "deleted": False}},
-    }
-    rebased = _put(client, share, {"q": _field_entry("phone", 3, base=2)})
-    assert rebased.json()["acked"] == {"q": 3}
-    stale = _put(client, share, {"q": _field_entry("old replay", 2, base=1, at=5)})
-    assert stale.json()["conflicts"]["q"]["v"] == "phone"
-    values = {k: v["v"] for k, v in client.get(f"/p/{share}/drafts/1").json()["fields"].items()}
-    assert values == {"q": "phone", "other": "phone only"}
+    laptop = _put(client, share, {"q": _field_entry("laptop", 5), "kept": _field_entry("laptop only", 1)})
+    assert laptop.json() == {"acked": {"q": 5, "kept": 1}}
+    phone = _put(client, share, {"q": _field_entry("phone", 1, at=5), "other": _field_entry("phone only", 1)})
+    assert phone.json() == {"acked": {"q": 1, "other": 1}}
+    cleared = _put(client, share, {"other": _field_entry("", 2)})
+    assert cleared.json() == {"acked": {"other": 2}}
+    fields = client.get(f"/p/{share}/drafts/1").json()["fields"]
+    assert fields["q"] == {"v": "phone", "rev": 1, "at": 5, "deleted": False}
+    assert fields["kept"]["v"] == "laptop only"
+    assert fields["other"] == {"v": "", "rev": 2, "at": 1000, "deleted": False}
 
 
-def test_a_stale_put_after_discard_does_not_bring_the_answers_back(client, drafts):
+def test_discarding_removes_the_kept_row(client, drafts):
     share = str(drafts["doc"]["share_id"])
     _signed_in_guest(client, drafts, "ada@example.org", level="contribute")
-    first = {"q": _field_entry("draft", 1)}
-    assert _put(client, share, first).json()["acked"] == {"q": 1}
+    assert _put(client, share, {"q": _field_entry("draft", 1)}).json()["acked"] == {"q": 1}
     gone = client.delete(f"/p/{share}/drafts/1", headers=ORIGIN)
     assert gone.status_code == 204
-    replayed = _put(client, share, first)
-    assert replayed.json()["acked"] == {}
-    assert replayed.json()["conflicts"]["q"]["deleted"] is True
-    stale = _put(client, share, {"q": _field_entry("draft again", 2, base=1)})
-    assert stale.json()["acked"] == {} and stale.json()["conflicts"]["q"]["deleted"] is True
-    fields = client.get(f"/p/{share}/drafts/1").json()["fields"]
-    assert fields["q"]["deleted"] is True and fields["q"]["v"] == ""
+    assert _draft_rows(drafts) == []
+    assert client.get(f"/p/{share}/drafts/1").json()["fields"] == {}
     assert client.get(f"/p/{share}/drafts").json()["data"] == []
-    discards = [row for row in drafts["audit"] if row.get("action") == "artifact.reader_draft.discard"]
-    assert any(row["params"].get("removed") is True for row in discards)
+    assert client.delete(f"/p/{share}/drafts/1", headers=ORIGIN).status_code == 204
+    removed = [
+        row["params"].get("removed") for row in drafts["audit"] if row.get("action") == "artifact.reader_draft.discard"
+    ]
+    assert True in removed and False in removed
 
 
 def test_concurrent_puts_on_one_row_lose_no_field(client, drafts):
@@ -1223,7 +1223,7 @@ def test_concurrent_puts_on_one_row_lose_no_field(client, drafts):
                     1,
                     "",
                     reader,
-                    {"b": (reader_drafts.Entry(v="second", rev=1, at=1.0, deleted=False), 0)},
+                    {"b": reader_drafts.Entry(v="second", rev=1, at=1.0, deleted=False)},
                     guest=principal,
                 )
             )
@@ -1382,7 +1382,7 @@ def test_a_save_that_waits_on_a_row_deleted_meanwhile_still_stores_what_it_acks(
                     1,
                     "",
                     reader,
-                    {"b": (reader_drafts.Entry(v="kept", rev=1, at=1.0, deleted=False), 0)},
+                    {"b": reader_drafts.Entry(v="kept", rev=1, at=1.0, deleted=False)},
                     guest=principal,
                 )
             )

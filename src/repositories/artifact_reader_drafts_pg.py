@@ -83,18 +83,12 @@ class ArtifactReaderDraftsPgRepository:
             raise RuntimeError("the locked draft row was not written")
 
     @staticmethod
-    def get_for_update_in(
-        conn: Connection, artifact_id: str, version: int, page: str, kind: str, reader_id: str
-    ) -> dict[str, Any] | None:
-        row = (
-            conn.execute(
-                sa.text(f"SELECT fields FROM artifact_reader_drafts WHERE {_KEY} FOR UPDATE"),
-                _params(artifact_id, version, page, kind, reader_id),
-            )
-            .mappings()
-            .first()
+    def delete_in(conn: Connection, artifact_id: str, version: int, page: str, kind: str, reader_id: str) -> bool:
+        result = conn.execute(
+            sa.text(f"DELETE FROM artifact_reader_drafts WHERE {_KEY}"),
+            _params(artifact_id, version, page, kind, reader_id),
         )
-        return None if row is None else _fields(row["fields"])
+        return bool(result.rowcount)
 
     @staticmethod
     def delete_reader_in(conn: Connection, kind: str, reader_id: str) -> int:

@@ -5104,11 +5104,10 @@ async def put_reader_draft(
     page: str = Query(default="", max_length=128),
     ctx: ReaderContext = _READ,
 ) -> Response:
-    """Keep changed form answers for this reader: ``{"fields": {key: {"v", "rev", "at", "deleted", "base"}}}``.
+    """Keep changed form answers for this reader: ``{"fields": {key: {"v", "rev", "at", "deleted"}}}``.
 
-    ``base`` is the revision of the field this browser last had confirmed. A field changed
-    elsewhere since then is not overwritten and comes back in ``conflicts`` (``null`` when it
-    was removed). Answers ``{"acked": {key: rev}, "conflicts": {...}}``."""
+    Each field sent replaces the kept one, so the copy sent last wins. Answers
+    ``{"acked": {key: rev}}`` with the revision stored for each field sent."""
     from src.artifacts import reader_drafts
 
     owner = await asyncio.to_thread(_draft_owner, ctx)
@@ -5119,14 +5118,7 @@ async def put_reader_draft(
         return reader_drafts.save(ctx.artifact_id, version, key, owner, changes, guest=ctx.guest)
 
     result = await asyncio.to_thread(_save)
-    _audit_draft(
-        ctx,
-        "artifact.reader_draft.save",
-        version,
-        key,
-        kept=len(result["acked"]),
-        conflicts=len(result["conflicts"]),
-    )
+    _audit_draft(ctx, "artifact.reader_draft.save", version, key, kept=len(result["acked"]))
     return _data_json(result)
 
 

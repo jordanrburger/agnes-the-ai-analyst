@@ -65,20 +65,6 @@ def _storable(text: str) -> str:
     return text
 
 
-def _units(text: str) -> bytes:
-    return text.encode("utf-16-be", "surrogatepass")
-
-
-def newer(a: Entry, b: Entry) -> bool:
-    if a.rev != b.rev:
-        return a.rev > b.rev
-    if a.at != b.at:
-        return a.at > b.at
-    if a.deleted != b.deleted:
-        return a.deleted
-    return _units(a.v) > _units(b.v)
-
-
 def page_key(raw: Any) -> str:
     if raw in (None, ""):
         return ""
@@ -132,18 +118,13 @@ def _stored(raw: Any) -> Entry | None:
         return None
 
 
-def parse_changes(body: dict[str, Any]) -> dict[str, tuple[Entry, int]]:
+def parse_changes(body: dict[str, Any]) -> dict[str, Entry]:
     raw = body.get("fields")
     if not isinstance(raw, dict):
         raise _refuse("invalid_body", "fields must be an object", 400)
     if len(raw) > FIELDS + TOMBSTONES:
         raise _refuse("draft_too_large", f"at most {FIELDS + TOMBSTONES} fields per request", 413)
-    out: dict[str, tuple[Entry, int]] = {}
-    for key, item in raw.items():
-        entry = _entry(item)
-        base = _number(item.get("base", 0), "base", low=0, high=MAX_REV, whole=True)
-        out[_key(key)] = (entry, base)
-    return out
+    return {_key(key): _entry(item) for key, item in raw.items()}
 
 
 def _live_size(fields: dict[str, Entry]) -> tuple[int, int]:
@@ -162,30 +143,15 @@ def _prune(fields: dict[str, Entry]) -> None:
         del fields[key]
 
 
-def merge(
-    stored: dict[str, Entry], changes: dict[str, tuple[Entry, int]]
-) -> tuple[dict[str, Entry], dict[str, int], dict[str, Entry | None]]:
-    fields = dict(stored)
-    acked: dict[str, int] = {}
-    conflicts: dict[str, Entry | None] = {}
-    for key, (entry, base) in changes.items():
-        current = fields.get(key)
-        if current == entry:
-            acked[key] = entry.rev
-        elif current is None and base > 0:
-            conflicts[key] = None
-        elif current is None or (current.rev <= base and newer(entry, current)):
-            fields[key] = entry
-            acked[key] = entry.rev
-        else:
-            conflicts[key] = current
+def merge(stored: dict[str, Entry], changes: dict[str, Entry]) -> tuple[dict[str, Entry], dict[str, int]]:
+    fields = {**stored, **changes}
     _prune(fields)
     count, total = _live_size(fields)
     if count > FIELDS:
         raise _refuse("draft_too_large", f"a draft keeps at most {FIELDS} fields", 413)
     if total > TOTAL_BYTES:
         raise _refuse("draft_too_large", f"a draft keeps at most {TOTAL_BYTES} bytes", 413)
-    return fields, acked, conflicts
+    return fields, {key: entry.rev for key, entry in changes.items()}
 
 
 def _decode(raw: dict[str, Any]) -> dict[str, Entry]:
@@ -302,7 +268,7 @@ def save(
     version: int,
     page: str,
     reader: Reader,
-    changes: dict[str, tuple[Entry, int]],
+    changes: dict[str, Entry],
     *,
     guest: Any = None,
 ) -> dict[str, Any]:
@@ -311,38 +277,18 @@ def save(
         _require_live(conn, artifact_id, reader, guest)
         _require_version(conn, artifact_id, version, page)
         stored = _decode(repo.lock_in(conn, artifact_id, version, page, reader.kind, reader.id))
-        fields, acked, conflicts = merge(stored, changes)
+        fields, acked = merge(stored, changes)
         if fields != stored or not fields:
             repo.write_in(conn, artifact_id, version, page, reader.kind, reader.id, _encode(fields))
-    return {
-        "acked": acked,
-        "conflicts": {key: (entry.as_dict() if entry is not None else None) for key, entry in conflicts.items()},
-    }
-
-
-def tombstones(fields: dict[str, Entry], at: float) -> dict[str, Entry]:
-    out = {key: Entry(v="", rev=entry.rev + 1, at=max(at, entry.at), deleted=True) for key, entry in fields.items()}
-    _prune(out)
-    return out
+    return {"acked": acked}
 
 
 def discard(artifact_id: str, version: int, page: str, reader: Reader, *, guest: Any = None) -> bool:
-    import time
-
     repo = _repo()
     with repo.engine.begin() as conn:
         _require_live(conn, artifact_id, reader, guest)
         _require_version(conn, artifact_id, version, page)
-        stored = repo.get_for_update_in(conn, artifact_id, version, page, reader.kind, reader.id)
-        if stored is None:
-            return False
-        live = {key: entry for key, entry in _decode(stored).items() if not entry.deleted}
-        if not live:
-            return False
-        fields = {**_decode(stored), **tombstones(live, time.time() * 1000)}
-        _prune(fields)
-        repo.write_in(conn, artifact_id, version, page, reader.kind, reader.id, _encode(fields))
-        return True
+        return repo.delete_in(conn, artifact_id, version, page, reader.kind, reader.id)
 
 
 def parse_cursor(raw: str | None) -> tuple[int, str] | None:
