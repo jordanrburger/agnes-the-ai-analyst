@@ -539,23 +539,34 @@ conversation can be captured, then captured again after the person kept
 working in it, with a later conversation end. The later capture replaces the
 earlier one's signals, so without more, the earlier capture's proposal evidence
 stays live with no stored signal behind it (Loop health lists it as unbacked).
-With the `memory_reconcile_earlier_captures` switch on (off by default), the
+With the `memory_reconcile_earlier_captures` switch on (off by default), every
 later capture reconciles that evidence by the rules above, for chat and
 analyst sessions alike: the earlier capture's signals count as the ones being
 replaced, and `signal` evidence of the conversation at any end up to the new
-one is considered. A row a new signal matches is re-pointed and moved to the
-new end, a row whose quote is still in the conversation is kept while
-`memory_keep_quoted_evidence` is on, and any other row is withdrawn, with the
-same audit rows. A kept row can still meet a later signal from the same
-conversation that lands on the same proposal under different wording. When
-the agent attaches such evidence (or folds it into the proposal's statement),
-the proposal's live `signal` evidence from that conversation marked
+one is considered. One rule differs. A row from an earlier end is re-pointed
+only to a new signal with the same normalized statement (of its own kind
+first, then of any kind), never by subject alone, because a later turn may
+correct a lesson under the same subject. The correction reaches the agent as
+a new statement instead of being folded silently into the old evidence. A
+re-pointed row moves to the new end. A row whose quote is still in the
+conversation is kept while `memory_keep_quoted_evidence` is on, and any other
+row is withdrawn, with the same audit rows. A later capture that finds a
+lesson again word for word restores that lesson's withdrawn evidence from the
+same conversation. It moves the row to the new end and counts it as `restored` in
+`memory.evidence_superseded`, but only on a proposal that holds no other live
+evidence from that conversation, so the agent, which skips statements already
+recorded as evidence, never leaves a returning lesson unsupported.
+
+A kept row can still meet a later signal from the same conversation that the
+agent attaches to the same proposal as the same lesson under new wording. When
+it does, the proposal's live `signal` evidence from that conversation marked
 `kept_reason = 'quote_in_conversation'`, at the incoming row's end or earlier,
 is withdrawn, with one `memory.evidence_superseded` audit row per conversation
 whose `reason` says a later capture backs the proposal. Nothing else is
 withdrawn there: no other evidence kind, no row a stored signal still backs,
-and no other proposal's evidence. One conversation leaves one live row per
-lesson on a proposal.
+and no other proposal's evidence. Folding a signal into a proposal's statement
+as a caveat (`combine_into`) withdraws nothing, because the combined statement
+still holds the kept row's fact.
 
 A capture at the same version and conversation end (the conversation read
 again, for example after a facet prompt bump that leaves the signals prompt

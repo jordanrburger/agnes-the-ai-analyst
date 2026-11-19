@@ -418,6 +418,7 @@ class ImprovementProposalsPgRepository:
         keep: Callable[[dict[str, Any]], bool] | None = None,
         subjects: Mapping[tuple[str, str], str | None] | None = None,
         earlier_ends: bool = False,
+        restore_from: Sequence[dict[str, Any]] = (),
     ) -> dict[str, list[dict[str, Any]]]:
         evidence = self._evidence
         candidates = sa.and_(
@@ -490,9 +491,97 @@ class ImprovementProposalsPgRepository:
             elif key in withdraw:
                 conn.execute(sa.update(evidence).where(evidence.c.id == row["id"]).values(withdrawn_at=sa.func.now()))
                 out["withdrawn"].append(row)
-        for proposal_id in sorted({row["proposal_id"] for row in out["repointed"] + out["withdrawn"]}):
+        out["restored"] = self._restore_returning(
+            source=source, thread_id=thread_id, conversation_end=conversation_end, current=restore_from, conn=conn
+        )
+        for proposal_id in sorted(
+            {row["proposal_id"] for row in out["repointed"] + out["withdrawn"] + out["restored"]}
+        ):
             self._refresh_support(conn, proposal_id)
         return out
+
+    def _restore_returning(
+        self,
+        *,
+        source: str,
+        thread_id: str,
+        conversation_end: datetime,
+        current: Sequence[dict[str, Any]],
+        conn: Connection,
+    ) -> list[dict[str, Any]]:
+        if not current:
+            return []
+        evidence = self._evidence
+        wanted = {
+            (str(row.get("signal_kind") or ""), normalise_statement(row.get("statement"))): row for row in current
+        }
+        from_thread = sa.and_(
+            evidence.c.source == source,
+            evidence.c.thread_id == thread_id,
+            evidence.c.evidence_kind == EVIDENCE_KIND_SIGNAL,
+        )
+        rows = [
+            dict(r._mapping)
+            for r in conn.execute(
+                sa.select(evidence)
+                .where(
+                    from_thread,
+                    evidence.c.withdrawn_at.is_not(None),
+                    evidence.c.conversation_end <= conversation_end,
+                )
+                .order_by(evidence.c.id)
+            )
+        ]
+        rows = [
+            row
+            for row in rows
+            if (str(row["signal_kind"] or ""), normalise_statement(row["statement"])) in wanted
+        ]
+        if not rows:
+            return []
+        conn.execute(
+            sa.select(self._proposals.c.id)
+            .where(self._proposals.c.id.in_(sorted({row["proposal_id"] for row in rows})))
+            .order_by(self._proposals.c.id)
+            .with_for_update()
+        ).all()
+        live_proposals = {
+            r.proposal_id
+            for r in conn.execute(sa.select(evidence.c.proposal_id).where(from_thread, evidence.c.withdrawn_at.is_(None)))
+        }
+        restored: list[dict[str, Any]] = []
+        for row in rows:
+            replacement = wanted[(str(row["signal_kind"] or ""), normalise_statement(row["statement"]))]
+            if row["proposal_id"] in live_proposals:
+                continue
+            values = {field: replacement.get(field) for field in _REPOINTED_FIELDS}
+            values["statement"] = values["statement"] or ""
+            values["evidence_quote"] = values["evidence_quote"] or ""
+            new_key = _evidence_key({**row, **values})
+            taken = conn.execute(
+                sa.select(evidence.c.id).where(
+                    evidence.c.proposal_id == row["proposal_id"],
+                    evidence.c.evidence_key == new_key,
+                    evidence.c.id != row["id"],
+                )
+            ).first()
+            if taken is not None:
+                continue
+            conn.execute(
+                sa.update(evidence)
+                .where(evidence.c.id == row["id"])
+                .values(
+                    withdrawn_at=None,
+                    kept_reason=None,
+                    kept_subject=None,
+                    conversation_end=conversation_end,
+                    evidence_key=new_key,
+                    **values,
+                )
+            )
+            live_proposals.add(row["proposal_id"])
+            restored.append(row)
+        return restored
 
     def withdraw_evidence_rows(
         self, *, source: str, thread_id: str, statement: str | None = None, conn: Connection | None = None
@@ -512,7 +601,9 @@ class ImprovementProposalsPgRepository:
         reader.require_organisation()
         evidence = self._evidence
         stmt = (
-            sa.select(evidence.c.signal_kind, evidence.c.kept_subject, evidence.c.statement)
+            sa.select(
+                evidence.c.signal_kind, evidence.c.kept_subject, evidence.c.statement, evidence.c.conversation_end
+            )
             .where(
                 evidence.c.source == source,
                 evidence.c.thread_id == thread_id,
@@ -524,7 +615,12 @@ class ImprovementProposalsPgRepository:
             .order_by(evidence.c.id)
         )
         return [
-            {"signal_kind": row.signal_kind, "subject": row.kept_subject, "statement": row.statement}
+            {
+                "signal_kind": row.signal_kind,
+                "subject": row.kept_subject,
+                "statement": row.statement,
+                "conversation_end": row.conversation_end,
+            }
             for row in conn.execute(stmt)
         ]
 

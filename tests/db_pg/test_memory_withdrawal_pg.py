@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from src.repositories.improvement_proposals_pg import OPEN_STATUSES
+from src.repositories.improvement_proposals_pg import OPEN_STATUSES, normalise_statement
 
 pytestmark = pytest.mark.pg
 
@@ -1068,7 +1068,9 @@ def test_two_captures_of_a_growing_analyst_session_leave_one_backed_evidence_row
     ]
 
 
-def test_a_later_capture_repoints_matching_evidence_to_its_end_and_a_repeat_attach_adds_nothing(store, monkeypatch):
+def test_a_later_capture_repoints_only_the_same_wording_and_leaves_a_same_subject_correction_to_the_agent(
+    store, monkeypatch
+):
     from datetime import timedelta
 
     from src.corporate_memory.evidence_attach import attach_evidence
@@ -1076,21 +1078,54 @@ def test_a_later_capture_repoints_matching_evidence_to_its_end_and_a_repeat_atta
     _earlier_captures_on(monkeypatch)
     proposals, _ = store
     first, second = T0, T0 + timedelta(hours=1)
-    _analyst_capture([_signal_row(0, "release ticket done", RELEASE_EARLY)], end=first)
-    proposal = proposals.create(
-        action="create",
-        subject="release done",
-        payload=_payload(RELEASE_EARLY),
-        evidence=[_analyst_evidence(RELEASE_EARLY, end=first, quote=RELEASE_EARLY.lower())],
+    _analyst_capture(
+        [_signal_row(0, "release ticket done", RELEASE_EARLY), _signal_row(1, "fiscal year", FISCAL)], end=first
     )
 
-    _analyst_capture([_signal_row(0, "Release ticket  done", RELEASE_LATER)], end=second)
-    attach_evidence(proposal["id"], [_analyst_evidence(RELEASE_LATER, end=second, quote=RELEASE_LATER.lower())])
+    def open_with(statement):
+        evidence = _analyst_evidence(statement, end=first, quote=statement.lower())
+        return proposals.create(action="create", subject=statement, payload=_payload(statement), evidence=[evidence])
+
+    corrected, same = open_with(RELEASE_EARLY), open_with(FISCAL)
+
+    _analyst_capture(
+        [_signal_row(0, "Release ticket  done", RELEASE_LATER), _signal_row(1, "fiscal year start", FISCAL)],
+        end=second,
+    )
+    attach_evidence(same["id"], [_analyst_evidence(FISCAL, end=second, quote=FISCAL.lower())])
+
+    assert _live(proposals, corrected["id"]) == []
+    (live,) = _live(proposals, same["id"])
+    assert (live["statement"], live["conversation_end"]) == (FISCAL, second)
+    assert len(proposals.get(same["id"], reader=MemoryReader.organisation())["evidence"]) == 1
+    handled = proposals.handled_statements(
+        source="analyst", thread_id="a1", include_unconfirmed=False, target_kind="memory", reader=MemoryReader.organisation()
+    )
+    assert normalise_statement(RELEASE_LATER) not in handled
+
+
+def test_a_lesson_a_later_capture_finds_again_gets_its_withdrawn_evidence_back(store, monkeypatch):
+    from datetime import timedelta
+
+    _earlier_captures_on(monkeypatch)
+    proposals, _ = store
+    first, second, third = T0, T0 + timedelta(hours=1), T0 + timedelta(hours=2)
+    _analyst_capture([_signal_row(0, "fiscal year", FISCAL)], end=first)
+    proposal = proposals.create(
+        action="create",
+        subject="fiscal",
+        payload=_payload(FISCAL),
+        evidence=[_analyst_evidence(FISCAL, end=first, quote=FISCAL.lower())],
+    )
+
+    _analyst_capture([], end=second)
+    assert _live(proposals, proposal["id"]) == []
+
+    _analyst_capture([_signal_row(0, "fiscal year", FISCAL)], end=third)
 
     (live,) = _live(proposals, proposal["id"])
-    assert (live["statement"], live["conversation_end"]) == (RELEASE_LATER, second)
-    assert len(proposals.get(proposal["id"], reader=MemoryReader.organisation())["evidence"]) == 1
-    assert proposals.unbacked_evidence(limit=10, reader=MemoryReader.organisation())["count"] == 0
+    assert live["conversation_end"] == third
+    assert proposals.get(proposal["id"], reader=MemoryReader.organisation())["support_distinct_users"] == 1
 
 
 def test_a_later_capture_withdraws_lost_evidence_and_leaves_other_proposals_from_the_thread_alone(store, monkeypatch):
