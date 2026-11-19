@@ -42,7 +42,8 @@ or an email address.
 - [My reports](/me/issues), for everyone: their own reports and, with triage
   on, [**Assigned to my teams**](/me/issues?scope=assigned) for the reports
   their team holds, or the coordinators if they are one.
-- [Inbox](/inbox), for everyone: notifications about their reports. A team
+- [Inbox](/inbox), for everyone: notifications about reports they filed or
+  were added to. A team
   member also gets a Needs you item when a report is assigned to their team
   and when its reporter replies.
 - [Issue reports](/admin/issues), for admins: every report, its conversation,
@@ -86,8 +87,9 @@ when more fail the same way. What a person lacked (data, access, a
 connection) is not filed: see [Session analysis](/admin/session-analysis). The
 report holds only the error's code, the tools, who started the conversations
 and counts, never what was said; people with Transcript access open each
-conversation from its panel. It is routed like any other report, and never
-goes to the support team while super admin mode is on.
+conversation from its panel. It never goes to the support team while super
+admin mode is on, and one with conversation links skips triage (see
+[Setting up triage](#setting-up-triage)).
 
 ## Issue Connectors
 
@@ -148,7 +150,7 @@ prints the one in use. Each save replaces the whole rubric.
 
 Next to the triage setting, **Issue triage model** (`issue_triage.model`)
 picks the model: left blank, triage uses a default model for your AI
-provider, and a route for issue triage in **Model routes** wins over it. A
+provider. A route for issue triage in **Model routes** wins either way. A
 pick below **Issue triage confidence threshold**
 (`issue_triage.confidence_threshold`, default 0.6) goes to the coordinators.
 
@@ -163,11 +165,10 @@ is on.
 
 Admins work any report with `agnes admin issue list`, `show`, `reply`,
 `resolve`, `await-reporter` and `unlink`. `agnes admin issue triage-health`
-and `agnes admin issue triage-history` show what the
-[Issue triage](/admin/issues/triage) page shows. A team's commands are under
+and `triage-history` show what [Issue triage](/admin/issues/triage) shows. A team's commands are under
 `agnes issue --help`.
 
-The chat and MCP clients have the same actions as tools, such as
+Chat and MCP clients have the same actions as tools, such as
 `issue_queue_list`, `issue_reply`, `issue_reassign` and
 `issue_mark_duplicate`.
 

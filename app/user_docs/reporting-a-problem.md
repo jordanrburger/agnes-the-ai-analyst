@@ -1,19 +1,20 @@
 ---
 title: Reporting a problem
-summary: How to file an issue report, follow it up in My reports, bring colleagues in and answer reports for your team.
+summary: How to file an issue report, follow it up, bring colleagues in and answer reports for your team.
 section: Help and privacy
 order: 22
 requires: issue_reports
 ---
 
-Use **Report a problem** in the **Help** menu, or press `?` to open the menu.
+Use **Report a problem** in the **Help** menu, or press `?` to open it.
 Say what you were doing, what you expected and what happened. {{ brand }}
 attaches the page, the chat you were in, your version, your browser and
 recent errors.
 
 The form includes a screenshot of the page by default. Turn it off if the page
-shows something you don't want to share: anyone in a chat channel your admins
-post reports to can open it, without signing in, for 30 days.
+shows something you don't want to share: on some instances, anyone in the
+chat channel your admins post reports to can open it without signing in for
+30 days.
 
 On some instances the button opens your organization's own form instead, and
 those reports are not listed in [My reports](/me/issues).
@@ -23,12 +24,13 @@ which image, file or chart from the conversation to include.
 
 ## Following up
 
-[My reports](/me/issues) shows each report's status and its conversation. You
+[My reports](/me/issues) shows each report and its conversation. You
 get a notification in your [Inbox](/inbox) when your report gets a reply, is
 resolved, waits for your reply or is closed to replies.
 
 A report marked **Waiting for your reply** stays under **Needs you** in the
-[Inbox](/inbox) of everyone on it until one of you replies. When someone in
+[Inbox](/inbox) of everyone on it until one of you replies or it stops
+waiting. When someone in
 {{ brand }} asked, a reply sets it back to Open; when the support team asked,
 they set its status.
 
@@ -36,7 +38,7 @@ A report may first get an automated answer: a thanks closes it, and any other
 reply or **Ask for a person** sends it to a person. With no reply it is
 resolved after 7 working days, and a reply reopens it.
 
-You can't close your own report: reply and say the problem is sorted. When
+You can't close your own report: reply that it is sorted. When
 support closes a report for good, your reply opens a follow-up ticket.
 
 You can attach up to five files to a comment, each up to 50 MB, or 3.5 MB on
@@ -54,7 +56,8 @@ be added, the note says so: report a new problem if you still need help.
 
 The reporter, admins and the team that answers a report can add colleagues
 under **Participants**, up to 20 per report. Added people see the report as
-the reporter does, get the same notifications and can reply or **Leave**.
+the reporter does, get the same notifications and can reply or **Leave**,
+but can't add others.
 
 ## Answering reports for your team
 
@@ -78,7 +81,7 @@ Admins set this up with
 
 ```bash
 agnes issue report "Revenue dashboard shows zero for June"
-agnes issue list                       # your open reports
+agnes issue list
 agnes issue comment 42 "It happens in Firefox too."
 ```
 
