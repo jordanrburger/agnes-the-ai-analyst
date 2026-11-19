@@ -55,6 +55,7 @@ from src.people.agent_responsibilities import (
     apply_responsibilities,
     held_capabilities,
     origins_of,
+    proposed_capability_names,
     texts_of,
 )
 from src.people.place import place_settings
@@ -485,19 +486,26 @@ def _owner(owner_id: str) -> dict[str, Any]:
     return owner
 
 
-def _shared_org_owner(authenticated: Any, body: AgentSettingsChangeRequest) -> str | None:
+def _shared_run_owner(authenticated: Any, agent_id: str | None) -> str | None:
     from app.auth.session_principal import AgentPrincipal
 
     if not isinstance(authenticated, AgentPrincipal) or not authenticated.caller_user_id:
         return None
     if str(authenticated.caller_user_id) == str(authenticated.owner_user_id):
         return None
-    if body.agent_id and body.agent_id != authenticated.agent_id:
+    if agent_id and agent_id != authenticated.agent_id:
+        return None
+    return str(authenticated.owner_user_id)
+
+
+def _shared_org_owner(authenticated: Any, body: AgentSettingsChangeRequest) -> str | None:
+    owner_id = _shared_run_owner(authenticated, body.agent_id)
+    if owner_id is None:
         return None
     asked = body.patch.model_fields_set
     if not asked or not set(asked) <= set(ORG_FIELDS):
         return None
-    return str(authenticated.owner_user_id)
+    return owner_id
 
 
 def _target_agent(agent_id: str, owner_id: str) -> dict[str, Any]:
@@ -538,7 +546,10 @@ def apply_values(agent: dict[str, Any], values: dict[str, Any], ctx: Ctx, change
         if "capabilities" in values:
             try:
                 promoted = apply_capabilities(
-                    str(agent["id"]), list(values["capabilities"] or []), str(ctx.owner["id"])
+                    str(agent["id"]),
+                    list(values["capabilities"] or []),
+                    str(ctx.owner["id"]),
+                    values.get("_proposed_capabilities") or (),
                 )
             except CapabilityLimitReached:
                 raise _err(409, "capability_limit") from None
@@ -567,8 +578,8 @@ def _restorable(values: dict[str, Any]) -> dict[str, Any]:
 
 
 def _restoring(before: dict[str, Any]) -> dict[str, Any]:
-    origins = before.get("_responsibility_origins")
-    return {**_restorable(before), **({"_responsibility_origins": origins} if origins is not None else {})}
+    kept = {key: before[key] for key in ("_responsibility_origins", "_proposed_capabilities") if key in before}
+    return {**_restorable(before), **kept}
 
 
 def _revalidated_place(agent: dict[str, Any], values: dict[str, Any], owner_id: str, admin: bool) -> dict[str, Any]:
@@ -906,6 +917,8 @@ def _before(values: dict[str, Any], current: dict[str, Any], agent_id: str) -> d
     before = {key: current.get(key) for key in values if not key.startswith("_")}
     if "responsibilities" in values:
         before["_responsibility_origins"] = origins_of(agent_id)
+    if "capabilities" in values:
+        before["_proposed_capabilities"] = proposed_capability_names(agent_id)
     if any(field in values for field in LIST_FIELDS):
         before.update({field: current.get(field) for field in MODE_FIELDS})
     return before
@@ -1346,10 +1359,21 @@ def current_agent_settings(
     request: Request,
     agent_id: str = "",
     principal: tuple[str, str, str] = Depends(require_posting_session),
+    authenticated: Any = Depends(get_current_user),
 ) -> dict:
-    """Every setting `POST /api/v1/agent-settings-changes` can change, as the agent the person owns has it now (`settings`), and the values each one accepts (`choices`): the grant keys for `unattended_tools`, the tools and their arguments for `action_policy`, the groups for `sharing`, the bounds for `execution_profile`. The person's own knowledge and groups (`choices.knowledge`, `choices.sharing`) are listed only in their live turn. Settings switched off on this instance are left out. `agent_id` defaults to the agent of the calling session. `404 agent_not_found`."""
+    """Every setting `POST /api/v1/agent-settings-changes` can change, as the agent the person owns has it now (`settings`), and the values each one accepts (`choices`): the grant keys for `unattended_tools`, the tools and their arguments for `action_policy`, the groups for `sharing`, the bounds for `execution_profile`. The person's own knowledge and groups (`choices.knowledge`, `choices.sharing`) are listed only in their live turn. Settings switched off on this instance are left out. `agent_id` defaults to the agent of the calling session. In a conversation with an agent shared with the person, only `responsibilities` and `capabilities` are returned, so the agent can propose its own list to its owner. `404 agent_not_found`."""
     session_id, owner_id, _email = principal
     session = chat_session_repo().get_session(session_id)
+    shared_owner = _shared_run_owner(authenticated, agent_id)
+    if shared_owner is not None:
+        agent = _target_agent(str(getattr(session, "agent_id", None) or ""), shared_owner)
+        org = org_settings(str(agent["id"]))
+        return {
+            "agent_id": str(agent["id"]),
+            "agent_name": agent.get("name"),
+            "settings": {key: org[key] for key in ORG_FIELDS},
+            "choices": {},
+        }
     agent = _target_agent(agent_id or str(getattr(session, "agent_id", None) or ""), owner_id)
     settings = current_settings(agent, owner_id)
     settings.pop("lifecycle", None)

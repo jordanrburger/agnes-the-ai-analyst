@@ -215,3 +215,27 @@ def test_a_capability_named_like_another_ones_line_is_still_shown_as_added(peopl
     )
     assert second.status_code == 201, second.text
     assert second.json()["changes"][0]["added"] == ["Billing: invoices"]
+
+
+def test_undo_of_a_promoted_automatic_proposal_puts_it_back_as_a_proposal(people_world):
+    from src.repositories import capabilities_repo
+
+    world = people_world
+    repo = capabilities_repo()
+    repo.create({"holder_kind": "agent", "holder_id": world.agent_id, "name": "Auto", "state": "proposed"})
+    applied = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"capabilities": [{"name": "Auto"}]}})
+    assert applied.status_code == 201 and applied.json()["status"] == "applied", applied.text
+    held = ("agent", world.agent_id)
+    assert repo.for_holders([held], ("proposed",)).get(held, []) == []
+
+    undone = world.client.post(f"{PATH}/{applied.json()['id']}/undo", headers=_auth(world.owner))
+    assert undone.status_code == 200, undone.text
+    assert [r["name"] for r in repo.for_holders([held], ("proposed",)).get(held, [])] == ["Auto"]
+
+
+def test_a_shared_agent_reads_its_org_settings_before_proposing(people_world):
+    world = people_world
+    session = _live_turn(world, email="grantee@test.com", user_id="grantee1")
+    read = _chat(world, session, "get", f"{PATH}/current")
+    assert read.status_code == 200, read.text
+    assert sorted(read.json()["settings"]) == ["capabilities", "responsibilities"]

@@ -326,7 +326,6 @@ function PeopleUnitDetail({ api, param, node, backHref }: UnitDetailProps) {
         title={`Showing ${formatNumber(shown)} of ${formatNumber(shown + more)}. ${rest}`}
       />
     ) : null
-  const moreRow = partialRow('Search People for the rest.')
   const agents = (rows.data?.items ?? []).filter(isAgent)
   const children = node?.children ?? []
 
