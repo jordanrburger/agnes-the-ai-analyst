@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -66,9 +66,10 @@ def _comment(**over):
 
 
 class _FakeResponse:
-    def __init__(self, status_code: int, payload=None):
+    def __init__(self, status_code: int, payload=None, headers=None):
         self.status_code = status_code
         self._payload = payload
+        self.headers = headers or {}
 
     def json(self):
         if self._payload is None:
@@ -299,6 +300,52 @@ def test_a_transient_status_stays_in_the_queue(monkeypatch, status):
     result = sender.post_file(_row())
 
     assert not result.ok and result.permanent_error is None
+
+
+def test_a_429_is_a_rate_limit_not_a_wrong_url(monkeypatch, caplog):
+    _capture(monkeypatch, _FakeResponse(429, None, {"Retry-After": "120"}))
+
+    with caplog.at_level(logging.WARNING, logger=sender.logger.name):
+        result = sender.post_file(_row())
+
+    assert result.permanent_error is None and result.retry_after_seconds == 120
+    assert [r.levelno for r in caplog.records] == [logging.WARNING], "a rate limit is not a wrong URL"
+
+
+@pytest.mark.parametrize(
+    ("retry_after", "expected"),
+    [(None, 60.0), (300.0, 300.0), (2000.0, None)],
+)
+def test_the_early_retry_waits_for_retry_after_up_to_the_interval(monkeypatch, retry_after, expected):
+    queued: list = []
+
+    class _Jobs:
+        def enqueue(self, kind, payload, **kw):
+            queued.append(kw["run_after"])
+
+    monkeypatch.setattr("src.repositories.jobs_repo", lambda: _Jobs())
+    monkeypatch.setattr(sender.support_config, "retry_interval_seconds", lambda: 900)
+    before = datetime.now(UTC)
+
+    sender._retry_soon(1, sender.SendResult(retry_after_seconds=retry_after))
+
+    if expected is None:
+        assert queued == [], "past the interval the periodic tick retries it no later"
+    else:
+        [run_after] = queued
+        assert expected <= (run_after - before).total_seconds() < expected + 5
+
+
+def test_retry_after_is_read_as_seconds_or_an_http_date():
+    from email.utils import format_datetime
+
+    in_five_minutes = format_datetime(datetime.now(UTC) + timedelta(minutes=5), usegmt=True)
+
+    assert sender._retry_after_seconds("90") == 90
+    assert 290 <= sender._retry_after_seconds(in_five_minutes) <= 300
+    assert sender._retry_after_seconds("soon") is None
+    assert sender._retry_after_seconds("\u00b2") is None
+    assert sender._retry_after_seconds(None) is None
 
 
 def test_a_transport_failure_stays_in_the_queue(monkeypatch):

@@ -86,11 +86,26 @@ def pinned_connections(activation_id: str) -> dict[str, str]:
     return dict((activation.get("pins") or {}).get("connections") or {})
 
 
+def pinned_tools(activation_id: str) -> dict[str, Any]:
+    from src.repositories import workflow_activations_repo
+
+    activation = workflow_activations_repo().get(activation_id) or {}
+    return dict((activation.get("pins") or {}).get("tools") or {})
+
+
 def resolve_tools(
-    tools: list[str], pins: Mapping[str, str], step_input: Mapping[str, Any]
+    tools: list[str],
+    pins: Mapping[str, str],
+    step_input: Mapping[str, Any],
+    *,
+    step: str = "",
+    tool_pins: Mapping[str, Any] | None = None,
 ) -> tuple[list[str], dict[str, dict[str, Any]], dict[str, list[str]], str | None]:
     from app.api.mcp_policy import uses_personal_login
     from src.repositories import mcp_sources_repo, tool_registry_repo
+    from src.workflows import definition_view as view
+    from src.workflows import rights
+    from src.workflows.actions.tools import tool_pin
 
     rows = tool_registry_repo().list_by_mode("passthrough", enabled_only=True)
     ids: set[str] = set()
@@ -101,6 +116,31 @@ def resolve_tools(
         return [], {}, {}, message
 
     for name in tools:
+        connected = view.AGENT_TOOL.match(name)
+        if connected is not None:
+            binding, tool = connected.group(1), connected.group(2)
+            pinned = pins.get(binding.casefold())
+            if not pinned:
+                return fail(f"the activation pins no {binding} connection for {name}")
+            source = mcp_sources_repo().get(pinned)
+            if not source or source.get("enabled") is False or not uses_personal_login(source):
+                return fail(f"the pinned {binding} connection cannot serve a workflow step")
+            readable = [
+                r
+                for r in rows
+                if str(r.get("source_id")) == str(pinned)
+                and r.get("original_name") == tool
+                and rights.marked_read_only(r)
+            ]
+            if len(readable) != 1:
+                return fail(f"tool {tool} of {binding} is not one enabled tool an admin marked read-only")
+            expected = (tool_pins or {}).get(view.agent_tool_key(step, binding, tool))
+            if expected != tool_pin(str(pinned), tool, readable[0]):
+                return fail(f"tool {tool} of {binding} changed since the workflow was activated")
+            ids.add(str(readable[0]["tool_id"]))
+            constraints[str(readable[0]["tool_id"])] = {}
+            forbidden[str(readable[0]["tool_id"])] = []
+            continue
         contract = contract_registry.get_contract(name)
         if contract is None or contract.effect != "read":
             return fail(f"{name} is not a read action contract")
@@ -168,6 +208,7 @@ def provenance_label(ctx: StepContext) -> dict[str, Any]:
     tools = list(ctx.body.get("tools") or [])
     sources = sorted(
         {c.source_label for t in tools if (c := contract_registry.get_contract(t)) is not None and c.source_label}
+        | {"connection" for t in tools if isinstance(t, str) and t.startswith("$bindings.")}
     )
     people = answering_people(ctx)
     return {
@@ -303,8 +344,12 @@ class AgentStepExecutor:
         if not isinstance(granted, Mapping):
             return StepBlocked("the authority check did not grant this agent step")
         limits = dict(granted)
-        if limits.get("egress_allow"):
-            return StepBlocked("per-step network allow-lists are not enforced by Agnes sandboxes")
+        from src.workflows import step_network
+
+        network = tuple(step_network.confined_hosts(ctx.body.get("profile"), limits))
+        if (ctx.body.get("sandbox") or {}).get("network") == "none":
+            network = ()
+        limits["egress_allow"] = list(network)
         try:
             config = _chat_config()
         except Exception:
@@ -318,8 +363,13 @@ class AgentStepExecutor:
             return StepBlocked(f"sandbox template {template!r} is not allowed")
         tools = [str(t) for t in ctx.body.get("tools") or []]
         try:
+            named: dict[str, Any] = (
+                {"step": ctx.step_name, "tool_pins": pinned_tools(ctx.activation_id)}
+                if any(t.startswith("$bindings.") for t in tools)
+                else {}
+            )
             tool_ids, tool_constraints, tool_forbidden, problem = resolve_tools(
-                tools, pinned_connections(ctx.activation_id), ctx.resolved.get("input") or {}
+                tools, pinned_connections(ctx.activation_id), ctx.resolved.get("input") or {}, **named
             )
         except Exception:
             logger.warning("workflow step %s: the tools could not be resolved", ctx.step_path, exc_info=True)
@@ -360,6 +410,7 @@ class AgentStepExecutor:
             tool_constraints=tool_constraints,
             tool_forbidden=tool_forbidden,
             loan=dict(borrowed) or None,
+            network=network,
         )
         return Prepared(claim, compose_prompt(ctx, response_format), response_format, bound, dict(subject), dict(agent))
 
@@ -414,13 +465,16 @@ class AgentStepExecutor:
             return StepWaiting("agent_run", agent_run_id=run_id)
         result = (job.get("payload_json") or {}).get("result") or {}
         reservation = self._reservation(ctx)
-        spend = final_spend(self._run_row(run_id), Decimal(str(reservation["reserved_usd"]))) if reservation else None
+        spend = final_spend(self._run_row(run_id)) if reservation else None
         self._settle(ctx, reservation, spend)
         if status == "done":
             refusal = step_refusal(self._run_row(run_id))
             if refusal is not None:
+                from src.workflows import step_network
+
+                what = "a website" if refusal == step_network.WEB_TOOL else "a tool"
                 return StepFailed(
-                    error=f"the step's agent tried a tool this workflow does not allow ({refusal})",
+                    error=f"the step's agent tried {what} this workflow does not allow ({refusal})",
                     retryable=True,
                     agent_run_id=run_id,
                 )
@@ -429,7 +483,14 @@ class AgentStepExecutor:
                 return StepFailed(error="the agent returned no structured output", retryable=True, agent_run_id=run_id)
             self._label(run_id, ctx)
             return StepDone(output=parsed, cost_usd=spend, agent_run_id=run_id)
+        from src.workflows import step_network
+
         error = str(job.get("error") or status or "the agent run failed")[:500]
+        network = step_network.sidecar_problem(error)
+        if network is not None:
+            return StepFailed(
+                error=network, retryable=True, agent_run_id=run_id, error_code=step_network.UNAVAILABLE_CODE
+            )
         return StepFailed(error=error, retryable=True, agent_run_id=run_id)
 
     @staticmethod
@@ -506,7 +567,7 @@ def step_refusal(run: Mapping[str, Any] | None) -> str | None:
     return str(refusal.get("tool") or refusal.get("code") or "unknown tool")
 
 
-def final_spend(run: Mapping[str, Any] | None, reserved: Decimal) -> Decimal | None:
+def final_spend(run: Mapping[str, Any] | None) -> Decimal | None:
     if not run or run.get("status") not in TERMINAL_RUN_STATUSES:
         return None
     if run.get("cancel_requested_at") is not None and run.get("cancel_confirmed_at") is None:
@@ -514,22 +575,18 @@ def final_spend(run: Mapping[str, Any] | None, reserved: Decimal) -> Decimal | N
     session_id = run.get("session_id")
     if not session_id:
         return Decimal(0)
-    figures = [reserved]
-    try:
-        from app.api.broker_agent_policy import shared_session_spend_usd
+    from app.api.broker_agent_policy import shared_session_spend_usd
+    from src.repositories import llm_calls_repo
 
+    try:
         counter = shared_session_spend_usd(str(session_id))
-        if counter is not None:
-            figures.append(Decimal(str(counter)))
+        ledger = llm_calls_repo().session_cost_usd(str(session_id))
     except Exception:
-        logger.warning("workflow step: the spend counter of session %s could not be read", session_id, exc_info=True)
-    try:
-        from src.repositories import llm_calls_repo
-
-        figures.append(Decimal(str(llm_calls_repo().session_cost_usd(str(session_id)))))
-    except Exception:
-        logger.warning("workflow step: the ledger of session %s could not be read", session_id, exc_info=True)
-    return max(figures)
+        logger.warning("workflow step: the spend of session %s could not be read", session_id, exc_info=True)
+        return None
+    if counter is None:
+        return None
+    return max(Decimal(str(counter)), Decimal(str(ledger)))
 
 
 def reconcile_unknown_costs(root_run_id: str, settle: Callable[[str, Decimal], Any]) -> int:
@@ -538,7 +595,7 @@ def reconcile_unknown_costs(root_run_id: str, settle: Callable[[str, Decimal], A
     settled = 0
     for reservation in workflow_engine_repo().unknown_step_reservations(root_run_id):
         run = agent_runs_repo().get(agent_run_id_for(marker_key(root_run_id, reservation["invocation_id"])))
-        spend = final_spend(run, Decimal(str(reservation["reserved_usd"])))
+        spend = final_spend(run)
         if spend is None:
             continue
         settle(reservation["id"], spend)
@@ -562,15 +619,14 @@ def reconcile_due_reservations(
     for reservation in repo.unknown_step_reservations_due(limit):
         checked.append(reservation["id"])
         try:
-            reserved = Decimal(str(reservation["reserved_usd"]))
             key = marker_key(reservation["root_run_id"], reservation["invocation_id"])
             run = agent_runs_repo().get(agent_run_id_for(key))
             if run is None:
                 if current - reservation["created_at"] >= MISSING_RUN_GRACE:
-                    settle(reservation["id"], reserved)
+                    settle(reservation["id"], Decimal(0))
                     settled += 1
                 continue
-            spend = final_spend(run, reserved)
+            spend = final_spend(run)
             if spend is None:
                 continue
             settle(reservation["id"], spend)

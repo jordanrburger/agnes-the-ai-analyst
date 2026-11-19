@@ -7,8 +7,8 @@ import sqlalchemy as sa
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-_PREV = "0587_directory_changes"
-_THIS = "0588_directory_main_source"
+_PREV = "0601_directory_changes"
+_THIS = "0602_directory_main_source"
 
 
 def _cfg(db_url: str):

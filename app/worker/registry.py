@@ -149,6 +149,7 @@ JOB_MAX_ATTEMPTS_BY_KIND: dict[str, int] = {
     "private-session-batch-purge": 10,
     "workflow-run": 25,
     "route-compare": 1,
+    "memory-use-judge": 1,
 }
 
 

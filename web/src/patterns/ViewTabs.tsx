@@ -460,20 +460,24 @@ function ViewTabsBody({
             style={{ borderLeft: '1px solid var(--ds-border)' }}
           />
         )}
-        {places.map((place) => (
-          <Tab
-            key={place.id}
-            href={place.href}
-            active={activeId === null && place.id === activePlaceId}
-            icon={place.icon}
-            label={compact ? place.label : undefined}
-            hint={place.hint}
-            place={lookNext}
-            onOpen={placeOpener(place)}
-          >
-            {compact ? null : place.label}
-          </Tab>
-        ))}
+        {places.map((place) => {
+          const active = activeId === null && place.id === activePlaceId
+          const iconOnly = compact && !(active && lookNext)
+          return (
+            <Tab
+              key={place.id}
+              href={place.href}
+              active={active}
+              icon={place.icon}
+              label={iconOnly ? place.label : undefined}
+              hint={place.hint}
+              place={lookNext}
+              onOpen={placeOpener(place)}
+            >
+              {iconOnly ? null : place.label}
+            </Tab>
+          )
+        })}
       </div>
       <div
         aria-hidden

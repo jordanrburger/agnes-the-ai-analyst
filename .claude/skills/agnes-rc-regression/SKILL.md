@@ -60,7 +60,8 @@ C1 or C8: for example C1, C2, C4 first, then C3, C6, C7, then C5, C8.
 an open note wins over the skill text it names (step 11).
 
 **Setup**, before step 1: one directory per run, outside the repository, and
-one CLI sign-in per instance that the operator approves in their browser:
+one CLI sign-in per instance, approved in the operator's signed-in browser by
+the QA session itself (no need to wait for the operator):
 
 ```bash
 RUN=~/agnes-rc-runs/$(date -u +%Y%m%dT%H%M%SZ)-<rc>
@@ -105,7 +106,7 @@ check its version; every agent runs this executable, never the operator's
 ```
 
 The setup block runs in a subshell that stops at the first failure: an existing run
-directory (`mkdir` without `-p`), a sign-in the operator did not approve, a
+directory (`mkdir` without `-p`), a sign-in that was not approved, a
 profile whose saved server is not the instance asked for, or a missing token.
 Nothing after the failure runs, and `CURRENT` points at the run only when
 everything succeeded.

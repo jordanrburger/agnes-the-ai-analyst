@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from src.repositories import audit_repo, mcp_sources_repo, tool_registry_repo, user_groups_repo
 from src.repositories.tool_registry import PASSTHROUGH
 
@@ -85,3 +87,31 @@ def test_unchanged_value_is_not_reported_as_changed(seeded_app_both):
     assert r.status_code == 200, r.text
     rows, _ = audit_repo().query(action="mcp_tool.update", limit=10)
     assert _obj(rows[0]["params"])["after"]["changed_fields"] == []
+
+
+def test_a_workflow_reads_with_a_tool_only_once_an_admin_marks_it_read_only(seeded_app_both, state_backend):
+    if state_backend != "pg":
+        pytest.skip("workflows keep their state in Postgres")
+    from app.services.mcp_member_access import register_discovered_tools
+    from src.repositories import user_group_members_repo, workflows_repo
+    from src.workflows import rights
+
+    client = seeded_app_both["client"]
+    mcp_sources_repo().upsert(id="upd-src", name="upd-src-name", transport="http", url="https://upstream.example.com/u")
+    [tool_id] = register_discovered_tools(
+        "upd-src", [{"name": "list_accounts", "read_only": True, "input_schema": SCHEMA}], source_name="upd-src-name"
+    )
+    everyone = user_groups_repo().get_by_name("Everyone")["id"]
+    user_group_members_repo().add_member("analyst1", everyone, source="system_seed")
+    tool_registry_repo().add_grant(tool_id, everyone)
+
+    def gap():
+        with workflows_repo().engine.connect() as conn:
+            return rights.read_tool_gap(conn, "upd-src", "analyst1", "list_accounts")
+
+    assert tool_registry_repo().get(tool_id)["mutating"] is False
+    assert "not marked read-only by an admin" in gap()
+    for mutating, readable in ((False, True), (True, False)):
+        r = client.put(f"/api/admin/mcp-tools/{tool_id}", json={"mutating": mutating}, headers=_hdr(seeded_app_both))
+        assert r.status_code == 200, r.text
+        assert (gap() is None) is readable

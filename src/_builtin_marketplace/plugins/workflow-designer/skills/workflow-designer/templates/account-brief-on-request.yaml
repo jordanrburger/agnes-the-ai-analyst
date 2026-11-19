@@ -1,0 +1,29 @@
+template:
+  title: Account brief on request
+  department: Sales
+  summary: A seller fills in a short form with an account name; the workflow searches the notes collection and writes a one-page brief for the next call.
+definition:
+  workflow: account-brief-on-request
+  goal: "A seller gets a one-page brief on an account from what the company already knows, a few minutes after asking"
+  trigger:
+    form:
+      fields: {account: string, "meeting_goal?": string}
+  bindings:
+    researcher: {agent: your-account-researcher}
+    notes: {collection: "your-account-notes-collection"}
+    brief: {artifact: "your-account-brief-artifact-id"}
+  budget: {usd: 1}
+  do:
+    - notes_found:
+        call: agnes.search_collection
+        input: {collection: $bindings.notes, query: "$run.input.account", top_k: 8}
+    - write:
+        agent: $bindings.researcher
+        task: "Write a one-page brief on the account for the next meeting: who they are to us, open topics, risks and three questions to ask. Quote the notes you rely on."
+        input: {account: $run.input.account, goal: $run.input.meeting_goal, passages: $notes_found.output.results}
+        output_schema: {markdown: string}
+        budget: {usd: 0.5, tokens: 50000, minutes: 5}
+    - save:
+        call: artifact.update
+        input: {artifact: $bindings.brief, markdown: $write.output.markdown}
+        approval: none

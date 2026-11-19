@@ -15,6 +15,8 @@ ARMS = {
     "C": "Graph with the aggregate tool",
     "D": "Perfect graph",
     "E": "Facts in a table",
+    "P": "Plain Claude, same context",
+    "J": "Judge controls",
 }
 TIER_ORDER = ("narrow", "medium", "wide")
 HEADLINE_TIERS = frozenset({"medium", "wide"})

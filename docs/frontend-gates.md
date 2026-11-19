@@ -31,6 +31,11 @@ on GKE that `ci.yml` uses: `decide` on `agnes-ci-4gb-1cpu`, each gate shard on
 need the 2 CPUs; a shard peaks at about 3.75 GiB), the `frontend-gates`
 aggregate on `agnes-ci-4gb-1cpu`. The
 check names are the same on either runner.
+On the self-hosted runners Chromium's system libraries come with the runner
+image (`keboola/agnes-github-runner`, `image/Dockerfile`), so the job installs
+only the browser and never runs `apt-get`: an outage of an apt source (the
+image's Ubuntu mirrors, its git, GitHub CLI and Docker repositories) cannot
+fail a gate. GitHub-hosted runners still install them with `--with-deps`.
 
 - **Pull request: selective.** A changed file under `web/src/` is followed up
   the import graph to the file routes that load it, and each route to its

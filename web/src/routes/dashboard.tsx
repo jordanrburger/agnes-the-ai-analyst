@@ -1,5 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { chatPreparation } from '../features/chat/preparedChat'
 import { ALL_FEATURES, homeDashboardApi } from '../features/dashboard/api'
 import { Composer } from '../features/dashboard/HomeAsk'
 import { CustomizeLink, HomeArrangeBar } from '../features/dashboard/HomeCustomize'
@@ -39,6 +40,8 @@ function DashboardRoute() {
     [api, features.artifacts, features.agents, guidedAdd],
   )
   const home = useHomeSummary(api, client, !!bootstrap.user.is_admin)
+  const prewarm = bootstrap.switches?.copilot_conversation_prewarm === true
+  const preparation = useMemo(() => (prewarm ? chatPreparation(api) : null), [api, prewarm])
   const remote = useMemo(
     () => ({ load: client.layout, save: client.saveLayout, clear: client.resetLayout }),
     [client],
@@ -107,6 +110,7 @@ function DashboardRoute() {
             summary={home.summary}
             day={daySignals(home, layout)}
             draft={draft}
+            preparation={preparation}
           />
         ) : undefined
       }
