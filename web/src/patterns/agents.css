@@ -1477,7 +1477,19 @@
 
 .agent-panel-field {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1);
+}
+
+.agent-panel-field [role='combobox'] {
+  min-width: 0;
+}
+
+.agent-panel-field [role='combobox'] > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .agent-panel-field__label {

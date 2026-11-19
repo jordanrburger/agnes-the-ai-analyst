@@ -62,7 +62,7 @@ _PURGE_LOCK_TIMEOUT_SECONDS = 5
 _PURGE_LOCK_TIMEOUT_MAX_SECONDS = 600
 _LOCK_NOT_AVAILABLE = "55P03"
 _PURGE_DELETE_CHUNK = 500
-_ROW_KEY = "part = :part and session_id = :session_id and event_key = :event_key"
+_MERGE_CHUNK = 1000
 _ANALYSIS_PENDING = (
     "from client_sessions s left join session_processor_state p "
     "on p.processor_name = :ledger and p.session_file = s.legacy_key "
@@ -434,23 +434,6 @@ _RECEPTION_OF_USERS = sa.text(
         people="u.id = any(cast(:ids as text[]))",
     )
 )
-_LOCK_EVENT_SOURCE = sa.text(f"select source from client_session_events where {_ROW_KEY} for update")
-_REPLACE_EVENT = _with_attrs(
-    sa.text(
-        "update client_session_events set "
-        + ", ".join(f"{c} = :{c}" for c in (*_EVENT_COLUMNS, "source", "received_at"))
-        + f" where {_ROW_KEY}"
-    )
-)
-_FILL_EVENT = _with_attrs(
-    sa.text(
-        "update client_session_events set "
-        + ", ".join(f"{c} = coalesce({c}, :{c})" for c in _FILLABLE)
-        + f", attrs = :attrs || attrs where {_ROW_KEY} and ("
-        + " or ".join(f"coalesce({c}, :{c}) is distinct from {c}" for c in _FILLABLE)
-        + " or (:attrs || attrs) is distinct from attrs) returning 1"
-    )
-)
 _ROW_TYPES = {
     "part": "date",
     "session_id": "text",
@@ -474,6 +457,20 @@ _ROW_TYPES = {
     "content": "text",
 }
 _EVENT_RECORD = ", ".join(f"{c} {_ROW_TYPES[c]}" for c in _ROW_COLUMNS)
+_MERGE_ROWS = f"from jsonb_to_recordset(cast(:rows as jsonb)) as v({_EVENT_RECORD}) "
+_MERGE_KEY = "e.part = cast(:part as date) and e.session_id = :session_id and e.event_key = v.event_key"
+_REPLACE_EVENTS = sa.text(
+    "update client_session_events e set "
+    + ", ".join(f"{c} = v.{c}" for c in (*_EVENT_COLUMNS, "source", "received_at"))
+    + f" {_MERGE_ROWS}where {_MERGE_KEY} and e.source = 'telemetry' returning e.event_key"
+)
+_FILL_EVENTS = sa.text(
+    "update client_session_events e set "
+    + ", ".join(f"{c} = coalesce(e.{c}, v.{c})" for c in _FILLABLE)
+    + f", attrs = v.attrs || e.attrs {_MERGE_ROWS}where {_MERGE_KEY} and e.source <> :kept_source and ("
+    + " or ".join(f"coalesce(e.{c}, v.{c}) is distinct from e.{c}" for c in _FILLABLE)
+    + " or (v.attrs || e.attrs) is distinct from e.attrs) returning e.event_key"
+)
 _GROUP_UPSERT_EVENTS = sa.text(
     f"with v as materialized (select * from jsonb_to_recordset(cast(:rows as jsonb)) as x({_EVENT_RECORD})), "
     f"inserted as (insert into client_session_events ({', '.join(_ROW_COLUMNS)}) "
@@ -913,28 +910,25 @@ class ClientSessionsPgRepository:
                 {"p": part, "sid": sid},
             ).rowcount
         inserted = replaced = filled = 0
-        rows = [_event_row(event, part, sid, source, now) for event in events]
+        rows: dict[str, dict[str, Any]] = {}
+        for event in events:
+            _fold_event(rows, _event_row(event, part, sid, source, now))
         existing = {
             key
             for (key,) in conn.execute(
-                _EXISTING_EVENT_KEYS,
-                {"part": part, "session_id": sid, "keys": [row["event_key"] for row in rows]},
+                _EXISTING_EVENT_KEYS, {"part": part, "session_id": sid, "keys": list(rows)}
             ).all()
         }
-        fresh: list[dict[str, Any]] = []
-        for row in rows:
-            if row["event_key"] not in existing:
-                existing.add(row["event_key"])
-                fresh.append(row)
+        fresh = [row for key, row in rows.items() if key not in existing]
         if fresh:
             inserted = self._insert_events(conn, fresh)
-        fresh_ids = {id(row) for row in fresh}
-        for row in rows:
-            if id(row) in fresh_ids:
-                continue
-            outcome = self._merge_event(conn, row, source)
-            replaced += outcome == "replaced"
-            filled += outcome == "filled"
+        known = [row for key, row in rows.items() if key in existing]
+        for start in range(0, len(known), _MERGE_CHUNK):
+            chunk = {"part": part, "session_id": sid, "rows": _jsonb(known[start : start + _MERGE_CHUNK])}
+            if source == "file":
+                replaced += len(conn.execute(_REPLACE_EVENTS, chunk).all())
+            kept_source = "file" if source == "telemetry" else "telemetry"
+            filled += len(conn.execute(_FILL_EVENTS, {**chunk, "kept_source": kept_source}).all())
         refs = sorted({e.ref for e in events if e.ref})
         anchored = self._anchor(conn, part, sid, refs) if refs else 0
         changed = bool(inserted + replaced + filled + removed + anchored) or resolved != current
@@ -985,16 +979,6 @@ class ClientSessionsPgRepository:
 
     def _insert_events(self, conn: Connection, rows: list[dict[str, Any]]) -> int:
         return conn.execute(_INSERT_EVENT, rows).rowcount
-
-    def _merge_event(self, conn: Connection, row: dict[str, Any], source: str) -> str:
-        existing = conn.execute(_LOCK_EVENT_SOURCE, row).scalar_one()
-        if source == "telemetry" and existing == "file":
-            return "kept"
-        if source == "file" and existing == "telemetry":
-            conn.execute(_REPLACE_EVENT, row)
-            return "replaced"
-        filled = conn.execute(_FILL_EVENT, row).first()
-        return "filled" if filled is not None else "kept"
 
     def _anchor(self, conn: Connection, part: date, sid: str, refs: list[str]) -> int:
         return conn.execute(

@@ -270,6 +270,131 @@ class TestCapabilities:
             assert (r.status_code, r.json()["detail"]["error"]) == (409, "people_disabled"), path
         assert "capabilities" not in client.get("/api/v1/agents/ag_x", headers=auth["a"]).json()
 
+    def _as_agent(self, client, agent_id: str, call):
+        from app.auth.dependencies import get_current_user
+        from app.auth.session_principal import AgentPrincipal
+
+        client.app.dependency_overrides[get_current_user] = lambda: AgentPrincipal(
+            session_id=f"sess-{agent_id}",
+            agent_id=agent_id,
+            owner_user_id="analyst1",
+            owner_email="analyst@test.com",
+            intersection={},
+        )
+        try:
+            return call()
+        finally:
+            client.app.dependency_overrides.pop(get_current_user, None)
+
+    def test_an_agent_session_sees_only_its_own_agents_capability_details(self, world):
+        from datetime import UTC, datetime
+
+        import sqlalchemy as sa
+
+        from src.db_pg import get_engine
+        from src.repositories import agents_repo, capabilities_repo, capability_evidence_repo
+
+        client, auth = world["client"], world["auth"]
+        with get_engine().begin() as conn:
+            for node, level, parent in (
+                ("theme1", "theme", None),
+                ("cat1", "category", "theme1"),
+                ("t1", "topic", "cat1"),
+            ):
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO session_taxonomy_nodes (id, level, parent_id, name, status, created_at, updated_at) "
+                        "VALUES (:id, :level, :parent, :name, 'active', now(), now())"
+                    ),
+                    {"id": node, "level": level, "parent": parent, "name": node},
+                )
+        now = datetime.now(UTC)
+        made: dict[tuple[str, str], str] = {}
+        for agent_id in ("ag_a", "ag_b"):
+            agents_repo().create(
+                id=agent_id, owner_user_id="analyst1", name=agent_id, slug=agent_id.replace("_", "-"), status="ready"
+            )
+            for state in ("declared", "proposed"):
+                row = capabilities_repo().create(
+                    {
+                        "holder_kind": "agent",
+                        "holder_id": agent_id,
+                        "name": f"Refunds {state} {agent_id}",
+                        "topic_id": "t1",
+                        "state": state,
+                        "confirmed_by_holder_at": now if state == "declared" else None,
+                    }
+                )
+                capability_evidence_repo().record(
+                    {
+                        "evidence_key": f"key-{row['id']}",
+                        "capability_id": row["id"],
+                        "holder_kind": "agent",
+                        "holder_id": agent_id,
+                        "kind": "help_recorded",
+                        "ref": "ref",
+                        "receiver_user_id": "petra1",
+                        "receiver_confirmed_at": now,
+                        "occurred_at": now,
+                    }
+                )
+                made[(agent_id, state)] = row["id"]
+
+        mine, sibling, found = self._as_agent(
+            client,
+            "ag_a",
+            lambda: (
+                client.get(self.MINE),
+                client.get(self.MINE, params={"agent_id": "ag_b"}),
+                client.get(self.FIND, params={"q": "refunds"}),
+            ),
+        )
+        assert {i["id"] for i in mine.json()["data"]} == {made[("ag_a", "declared")], made[("ag_a", "proposed")]}
+        assert all(
+            i["mine"] and i["topic"]["id"] == "t1" and i["kinds"] == ["help_recorded"] for i in mine.json()["data"]
+        )
+        assert (sibling.status_code, sibling.json()["detail"]["error"]) == (403, "capability_holder_forbidden")
+        seen = {i["id"]: i for i in found.json()["data"]}
+        assert set(seen) == {made[("ag_a", "declared")], made[("ag_b", "declared")]}
+        assert (seen[made[("ag_a", "declared")]]["topic"] or {}).get("id") == "t1"
+        other = seen[made[("ag_b", "declared")]]
+        assert (other["mine"], other["topic"], other["kinds"]) == (False, None, [])
+
+        own = client.get(self.MINE, headers=auth["a"]).json()["data"]
+        assert {i["id"] for i in own} == set(made.values())
+        owner_found = {
+            i["id"]: i for i in client.get(self.FIND, params={"q": "refunds"}, headers=auth["a"]).json()["data"]
+        }
+        assert owner_found[made[("ag_b", "declared")]]["kinds"] == ["help_recorded"]
+        assert owner_found[made[("ag_b", "declared")]]["mine"] is True
+
+    def test_an_agent_session_reads_a_persons_job_description_and_capabilities(self, world):
+        from src.repositories import agents_repo
+
+        client, auth = world["client"], world["auth"]
+        written = client.put(
+            "/api/directory/me/job-description",
+            json={"text": "I reconcile Stripe.", "responsibilities": [{"text": "Stripe payouts"}]},
+            headers=auth["c"],
+        )
+        assert written.status_code == 200, written.text
+        self._confirmed("carl1", "Stripe reconciliation")
+        agents_repo().create(id="ag_a", owner_user_id="analyst1", name="Agent A", slug="agent-a", status="ready")
+
+        card = self._as_agent(
+            client, "ag_a", lambda: client.get("/api/directory/person", params={"email": "carl@test.com"})
+        )
+        assert card.status_code == 200, card.text
+        body = card.json()
+        assert body["job_description"] == "I reconcile Stripe."
+        assert [r["text"] for r in body["responsibilities"]] == ["Stripe payouts"]
+        assert [c["name"] for c in body["capabilities"]] == ["Stripe reconciliation"]
+        assert body["is_self"] is False
+
+        own = self._as_agent(client, "ag_a", lambda: client.get("/api/directory/person")).json()
+        assert own["is_self"] is True
+        assert [a["id"] for a in own["agents"]] == ["ag_a"]
+
 
 EVIDENCE = "/api/v1/capability-evidence"
 HELP = "/api/v1/help-records"
