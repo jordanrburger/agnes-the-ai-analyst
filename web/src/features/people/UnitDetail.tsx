@@ -35,6 +35,7 @@ import {
 } from './model'
 import { AgentBadge } from './PeopleTable'
 import { chartFocusHref } from './peopleView'
+import { PeopleSearchRows, QuickFilterRows } from './QuickFilter'
 import { AgentLedBadge, UnitTitle, unitCounts } from './UnitTreePane'
 
 interface UnitDetailProps {
@@ -56,6 +57,21 @@ function chartLink(email: string | undefined, agentId?: string): ReactNode {
       <AppLink href={href}>Open in chart</AppLink>
     </Button>
   )
+}
+
+const AGENTS = { one: 'agent', other: 'agents' }
+const PEOPLE = { one: 'person', other: 'people' }
+const UNITS = { one: 'sub-unit', other: 'sub-units' }
+
+const isAgent = (row: PeopleSearchRow) => row.kind === 'agent'
+
+function agentText(row: PeopleSearchRow): string[] {
+  return [
+    rowName(row),
+    row.agent?.role ?? '',
+    row.under?.name ?? '',
+    row.accountable ? personName(row.accountable) : '',
+  ]
 }
 
 function groupByAccountable(rows: readonly PeopleSearchRow[]) {
@@ -112,6 +128,32 @@ function AgentList({ rows }: { rows: readonly PeopleSearchRow[] }) {
   )
 }
 
+function UnitAgents({
+  param,
+  data,
+  partialNote,
+}: {
+  param: string
+  data: PeopleSearchAll
+  partialNote: ReactNode
+}) {
+  const ordered = groupByAccountable(data.items.filter(isAgent)).flatMap((group) => group.rows)
+  return (
+    <PeopleSearchRows
+      loaded={{ ...data, items: ordered }}
+      query={unitSearch(param)}
+      pick={isAgent}
+      urlParam="agents"
+      noun={AGENTS}
+      searchText={agentText}
+      nothingFound="No agent in this unit matches your search."
+      partialNote={partialNote}
+    >
+      {(rows) => <AgentList rows={rows} />}
+    </PeopleSearchRows>
+  )
+}
+
 function Loaded<T>({
   query,
   loading,
@@ -139,8 +181,12 @@ function Loaded<T>({
   return <>{children(query.data)}</>
 }
 
+function unitSearch(param: string) {
+  return { unit: param, includeAgents: true }
+}
+
 function useUnitRows(param: string) {
-  const search = { unit: param, includeAgents: true }
+  const search = unitSearch(param)
   return useQuery({
     queryKey: [...peopleKey(search), 'all'],
     queryFn: () => searchAll(search),
@@ -149,16 +195,27 @@ function useUnitRows(param: string) {
 
 function SubUnits({ units }: { units: readonly UnitNode[] }) {
   return (
-    <>
-      {units.map((child) => (
-        <ListRow
-          key={child.unit_path.join('/')}
-          href={unitHref(child.unit_path)}
-          title={<UnitTitle unit={child} />}
-          sub={unitCounts(child)}
-        />
-      ))}
-    </>
+    <QuickFilterRows
+      rows={units}
+      noun={UNITS}
+      searchText={(child) => [
+        child.name,
+        child.lead?.name ?? '',
+        child.accountable ? personName(child.accountable) : '',
+      ]}
+      nothingFound="No sub-unit matches your search."
+    >
+      {(visible) =>
+        visible.map((child) => (
+          <ListRow
+            key={child.unit_path.join('/')}
+            href={unitHref(child.unit_path)}
+            title={<UnitTitle unit={child} />}
+            sub={unitCounts(child)}
+          />
+        ))
+      }
+    </QuickFilterRows>
   )
 }
 
@@ -172,7 +229,7 @@ function AgentLedDetail({
   backHref: string | undefined
 }) {
   const rows = useUnitRows(param)
-  const agents = (rows.data?.items ?? []).filter((row) => row.kind === 'agent')
+  const agents = (rows.data?.items ?? []).filter(isAgent)
   const more = rows.data?.more ?? 0
   const lead = node.lead
   const accountable = node.accountable
@@ -182,16 +239,17 @@ function AgentLedDetail({
       title: 'Agents',
       frame: false,
       body:
-        agents.length > 0 ? (
-          <>
-            <AgentList rows={agents} />
-            {more > 0 && (
+        rows.data && (agents.length > 0 || more > 0) ? (
+          <UnitAgents
+            param={param}
+            data={rows.data}
+            partialNote={
               <ListRow
                 interactive={false}
-                title={`Showing ${formatNumber(agents.length)} of ${formatNumber(agents.length + more)}. Search People for the rest.`}
+                title={`Showing ${formatNumber(agents.length)} of ${formatNumber(agents.length + more)}. Search to find the rest.`}
               />
-            )}
-          </>
+            }
+          />
         ) : (
           <StateView
             state="empty"
@@ -261,14 +319,15 @@ function PeopleUnitDetail({ api, param, node, backHref }: UnitDetailProps) {
   const rows = useUnitRows(param)
   const more = rows.data?.more ?? 0
   const shown = rows.data?.items.length ?? 0
-  const moreRow =
+  const partialRow = (rest: string) =>
     more > 0 ? (
       <ListRow
         interactive={false}
-        title={`Showing ${formatNumber(shown)} of ${formatNumber(shown + more)}. Search People for the rest.`}
+        title={`Showing ${formatNumber(shown)} of ${formatNumber(shown + more)}. ${rest}`}
       />
     ) : null
-  const agents = (rows.data?.items ?? []).filter((row) => row.kind === 'agent')
+  const moreRow = partialRow('Search People for the rest.')
+  const agents = (rows.data?.items ?? []).filter(isAgent)
   const children = node?.children ?? []
 
   const listSections = (found: DirectoryUnit): DetailSection[] => [
@@ -278,16 +337,23 @@ function PeopleUnitDetail({ api, param, node, backHref }: UnitDetailProps) {
       frame: false,
       body:
         found.direct_members.length > 0 ? (
-          <>
-            {found.direct_members.map((member) => (
-              <ListRow
-                key={member.email}
-                href={personHref(member.email)}
-                title={personName({ name: member.name ?? null, email: member.email })}
-                sub={member.title ?? undefined}
-              />
-            ))}
-          </>
+          <QuickFilterRows
+            rows={found.direct_members}
+            noun={PEOPLE}
+            searchText={(member) => [member.name ?? '', member.email, member.title ?? '']}
+            nothingFound="Nobody in this unit matches your search."
+          >
+            {(visible) =>
+              visible.map((member) => (
+                <ListRow
+                  key={member.email}
+                  href={personHref(member.email)}
+                  title={personName({ name: member.name ?? null, email: member.email })}
+                  sub={member.title ?? undefined}
+                />
+              ))
+            }
+          </QuickFilterRows>
         ) : (
           <StateView state="empty" message="Nobody sits directly in this unit." />
         ),
@@ -298,14 +364,13 @@ function PeopleUnitDetail({ api, param, node, backHref }: UnitDetailProps) {
       frame: false,
       body: (
         <Loaded query={rows} loading="Loading agents" failed="The agents could not be loaded.">
-          {() =>
-            agents.length > 0 ? (
-              <>
-                <AgentList rows={agents} />
-                {moreRow}
-              </>
-            ) : more > 0 ? (
-              moreRow
+          {(data) =>
+            agents.length > 0 || more > 0 ? (
+              <UnitAgents
+                param={param}
+                data={data}
+                partialNote={partialRow('Search to find the rest.')}
+              />
             ) : (
               <StateView state="empty" message="No agents work in this unit." />
             )
