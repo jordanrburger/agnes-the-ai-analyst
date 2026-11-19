@@ -272,11 +272,18 @@ def delegated_answer_may_return(parent_id: str, child_id: str) -> bool:
 def hidden_under_view_as(session: object, user: object) -> bool:
     if session is None:
         return False
-    if getattr(session, "private_since", None) is not None:
-        from src.source_access.principal import is_view_as
+    from src.source_access.principal import is_view_as
 
-        return is_view_as(user)
-    return str(getattr(session, "id", "") or "") in hidden_ids_under_view_as([session], user)
+    if not is_view_as(user):
+        return False
+    if getattr(session, "private_since", None) is not None:
+        return True
+    chat_id = str(getattr(session, "id", "") or "")
+    if not chat_id or not isinstance(user, dict):
+        return False
+    from app.auth.session_sensitivity import sensitivity_on, visibility
+
+    return sensitivity_on() and visibility(user, "chat", chat_id, via="view_as").kind != "full"
 
 
 def hidden_ids_under_view_as(sessions: Sequence[object], user: object) -> set[str]:

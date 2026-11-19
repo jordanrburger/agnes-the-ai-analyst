@@ -283,7 +283,9 @@ def chats_shown_in_full(actor: dict, chat_ids: Iterable[str | None], *, via: str
 
 
 def _seen_whole(row: Mapping[str, Any] | None, session: Any) -> bool:
-    seen = (row or {}).get("content_seen_at")
+    if row is None or row.get("rated_at") is None or row.get("error_mark"):
+        return False
+    seen = row.get("content_seen_at")
     last = getattr(session, "last_message_at", None)
     return seen is not None and (last is None or last <= seen)
 

@@ -165,3 +165,7 @@ def test_view_as_decides_as_the_real_actor(world, monkeypatch):
     world["reaches"] = True
     assert session_audience.hidden_ids_under_view_as([seen], {"id": "owner"}) == set()
     assert world["audit"] == []
+    assert not session_audience.hidden_under_view_as(seen, {"id": "owner"})
+    assert [(entry["action"], entry["params"]) for entry in world["audit"]] == [
+        ("session_analysis.restricted_read", {"via": "view_as"})
+    ]
