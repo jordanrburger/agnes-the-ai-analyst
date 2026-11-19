@@ -573,43 +573,42 @@ def link_directory_person(
         raise _invalid("directory_link_nothing_to_set", "Send user_id, unmatched_id or both.")
     found = _find_person(person, create=True)
     repo = directory_repo()
+    account_ref = None
     if body.user_id:
         account_ref = body.user_id.strip()
         if "@" in account_ref:
             account = users_repo().get_by_email_ci(normalize_email(account_ref))
             account_ref = str(account["id"]) if account else account_ref
-        outcome = repo.link_account(found["id"], account_ref)
-        if outcome == "user_not_found":
-            raise HTTPException(
-                status_code=404,
-                detail={"error": "directory_user_not_found", "message": f"No account has the id {body.user_id!r}."},
-            )
-        if outcome == "user_already_linked":
-            raise HTTPException(
-                status_code=409,
-                detail={
-                    "error": "directory_user_already_linked",
-                    "message": "Another person in the directory already has that account.",
-                },
-            )
-    if body.unmatched_id:
-        outcome = repo.link_unmatched(found["id"], body.unmatched_id)
-        if outcome == "unmatched_not_found":
-            raise HTTPException(
-                status_code=404,
-                detail={
-                    "error": "directory_unmatched_not_found",
-                    "message": "That record is not waiting in the unmatched list.",
-                },
-            )
-        if outcome == "identity_taken":
-            raise HTTPException(
-                status_code=409,
-                detail={
-                    "error": "directory_identity_taken",
-                    "message": "The provider's id already belongs to another person.",
-                },
-            )
+    outcome = repo.link(found["id"], account_ref, body.unmatched_id)
+    if outcome == "user_not_found":
+        raise HTTPException(
+            status_code=404,
+            detail={"error": "directory_user_not_found", "message": f"No account has the id {body.user_id!r}."},
+        )
+    if outcome == "user_already_linked":
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "directory_user_already_linked",
+                "message": "Another person in the directory already has that account.",
+            },
+        )
+    if outcome == "unmatched_not_found":
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "error": "directory_unmatched_not_found",
+                "message": "That record is not waiting in the unmatched list.",
+            },
+        )
+    if outcome == "identity_taken":
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "directory_identity_taken",
+                "message": "The provider's id already belongs to another person.",
+            },
+        )
     log_safe(
         user_id=user.get("id"),
         action="directory.link",

@@ -3460,7 +3460,7 @@ JOB_POSTURE: dict[str, str] = {
     "push-maintenance": "job.run",
     "knowledge-repository-relabel-sweep": "job.run",
     "capability-evidence": "job.run",
-    "directory-sweep": "job.run",
+    "directory-sweep": "directory.sweep",
     "knowledge-repository-share-writeback": "job.run",
 }
 
