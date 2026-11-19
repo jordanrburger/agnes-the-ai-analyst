@@ -3488,6 +3488,11 @@ def register_foundation_tools(
     async def collections_search(query: str, k: int = 10, collection_id: str = "", path_prefix: str = "") -> dict:
         """Hybrid search across your accessible file Collections (RBAC-filtered). Matching is whole word, there is no wildcard, and file names are a fallback, consulted only when no passage explains the question better — so an empty result is a wording miss far more often than an access problem; read the response's ``hint`` before concluding anything from it.
 
+        Search with 2 to 4 distinctive keywords, not a whole sentence. Every extra
+        word adds a pass over the corpus, and on a very large collection a long
+        sentence can run out of time and come back with few or no results; then
+        retry with fewer, more specific words (names, identifiers, rare terms).
+
         Returns ranked chunks with citations (``filename``, ``ordinal``, ``text``,
         ``score``). Optionally restrict to one collection via ``collection_id``.
         The response's ``retrieval`` field says how results were ranked:
@@ -3623,8 +3628,9 @@ def register_foundation_tools(
         Collections leg of this fan-out is not gated by Stack membership
         either — see ``collections_search``'s note.
 
-        The chunk leg carries the same three surprises as
-        ``collections_search``: matching is whole
+        The chunk leg carries the same surprises as
+        ``collections_search``, including its time limit: send 2 to 4 distinctive
+        keywords, not a whole sentence. Matching is whole
         word, and there is no wildcard. An empty result is not evidence that
         you lack access — it carries ``searched_collections``,
         ``searched_tables`` and a ``hint`` saying which of the two it is;
