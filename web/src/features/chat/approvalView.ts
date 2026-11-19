@@ -145,16 +145,17 @@ const oneInvocation = (command: string) => {
 
 const WRITES = /\b(insert|update|delete|create|drop|alter|truncate|copy|attach|merge|replace)\b/i
 
-const WRAPPER = 'sudo|doas|env|command|nice|nohup|time|exec|eval|timeout|stdbuf|xargs'
+const WRAPPER =
+  'sudo|doas|env|command|nice|ionice|nohup|setsid|time|exec|eval|timeout|stdbuf|busybox|xargs'
 
 const WRAPPER_ARGUMENT = `(?:\\s+(?!(?:${WRAPPER})\\b)[A-Za-z_/.~{][\\w./~{}-]*)?`
 
 const WRAPPERS = `(?:(?:${WRAPPER})(?:\\s+(?:-\\S+${WRAPPER_ARGUMENT}|\\d\\S*|[A-Za-z_]\\w*=\\S*))*\\s+)*`
 
-const COMMAND_START = `(?:^|[;&|(){!\`]|(?:^|[\\s;&|({\`])(?:then|do|else|-exec|-execdir)\\s)\\s*(?:\\w+=\\S*\\s+)*${WRAPPERS}(?:\\S*/)?`
+const COMMAND_START = `(?:^|[;&|(){!\`]|(?:^|[\\s;&|({\`])(?:(?:then|do|else|-exec|-execdir)\\s|(?=xargs\\s)))\\s*(?:\\w+=\\S*\\s+)*${WRAPPERS}(?:\\S*/)?`
 
 const DELETES_FILES = new RegExp(
-  `${COMMAND_START}(?:rm|rmdir|shred|truncate)\\s|\\s-delete\\b`,
+  `${COMMAND_START}(?:rm|rmdir|shred|truncate)(?:\\s|$)|\\s-delete\\b`,
   'm',
 )
 

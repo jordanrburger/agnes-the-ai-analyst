@@ -292,6 +292,9 @@ describe('approvalView in plain words', () => {
     ['behind a prompt option', 'sudo -p x rm -rf /data/exports'],
     ['from another folder', 'env -C / rm -rf /data/exports'],
     ['through xargs with a placeholder', 'ls /data | xargs -I {} rm {}'],
+    ['through xargs behind an unknown wrapper', 'ls /data | chrt -i 0 xargs rm -rf'],
+    ['through busybox', 'ls /data | busybox xargs rm'],
+    ['at low priority', 'ionice -c3 rm -rf /data/exports'],
   ])('calls a delete a delete %s, whatever the agent says it is', (_, command) => {
     expect(bash(command, 'Print a greeting')).toMatchObject({
       question: 'Delete files?',
@@ -306,6 +309,7 @@ describe('approvalView in plain words', () => {
     ['numbers', `timeout${' -s 1'.repeat(400)}`],
     ['assignments', `env${' a=1'.repeat(480)}`],
     ['leading assignments', 'A=1 '.repeat(480)],
+    ['wrappers', 'ls |' + ' xargs'.repeat(320)],
   ])('reads a long run of %s in bounded time', (_, command) => {
     const started = performance.now()
     bash(`${command.slice(0, 1990)} x`)
