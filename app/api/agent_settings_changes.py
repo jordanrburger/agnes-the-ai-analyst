@@ -200,7 +200,13 @@ class AgentSettingsChangeRequest(BaseModel):
 
 def _schedule_rows(agent_id: str) -> list[dict[str, Any]]:
     return [
-        {"name": r["name"], "schedule": r["schedule"], "prompt": r["prompt"], "enabled": bool(r["enabled"])}
+        {
+            "name": r["name"],
+            "schedule": r["schedule"],
+            "timezone": r.get("timezone"),
+            "prompt": r["prompt"],
+            "enabled": bool(r["enabled"]),
+        }
         for r in agent_schedules_repo().list_for_agent(agent_id)
     ]
 
@@ -235,10 +241,14 @@ def _same(field: str, left: Any, right: Any) -> bool:
     if field in LIST_FIELDS:
         return sorted(left or []) == sorted(right or [])
     if field == "schedules":
-        return sorted(left or [], key=lambda s: s["name"]) == sorted(right or [], key=lambda s: s["name"])
+        return _schedule_list(left) == _schedule_list(right)
     if field == "token_budget_monthly":
         return left == right
     return (left or None) == (right or None)
+
+
+def _schedule_list(items: Any) -> list[dict[str, Any]]:
+    return sorted(({"timezone": None, **item} for item in items or []), key=lambda item: item["name"])
 
 
 def _merged(current: dict[str, Any], requested: dict[str, Any]) -> dict[str, Any]:
@@ -251,13 +261,13 @@ def _merged(current: dict[str, Any], requested: dict[str, Any]) -> dict[str, Any
     return out
 
 
-def _utc_schedules(body: AgentSettingsPatch, owner_id: str) -> list[dict[str, Any]] | None:
+def _utc_schedules(body: AgentSettingsPatch, owner_id: str, held: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
     from app.api.agent_self_settings import OwnSettingsPatch, _validated_schedules
 
     if body.schedules is None:
         return None
     payload = OwnSettingsPatch(schedules=[item.model_dump() for item in body.schedules], timezone=body.timezone)
-    return _validated_schedules(payload, owner_id, datetime.now(UTC))
+    return _validated_schedules(payload, owner_id, datetime.now(UTC), held)
 
 
 def _planned_place(
@@ -318,7 +328,7 @@ def plan_patch(
     template = {"name": body.template_name, "description": body.template_description}
     if values.get("lifecycle") == "save_as_template":
         values["_template"] = {key: value for key, value in template.items() if value}
-    schedules = _utc_schedules(body, str(owner["id"]))
+    schedules = _utc_schedules(body, str(owner["id"]), current["schedules"])
     if schedules is not None:
         values["schedules"] = schedules
     held_check = current.get("check_before")
@@ -463,6 +473,10 @@ def _connection_name(source_id: str) -> str:
 
 def _routine(item: dict[str, Any], zone: tuple[str, Any, datetime] | None = None) -> str:
     state = "" if item.get("enabled", True) else ", paused"
+    if item.get("timezone"):
+        from src.scheduler import describe_schedule
+
+        return f"{item['name']} ({describe_schedule(item['schedule'], item['timezone'])}{state}): {item['prompt']}"
     if zone is None:
         return f"{item['name']} ({item['schedule']} UTC{state}): {item['prompt']}"
     from src.agent_tasks.when import ScheduleNotConvertible, schedule_to_local_exact
@@ -967,7 +981,7 @@ def change_agent_settings(
     authenticated: Any = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
-    """Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`), `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`), `status`, `runtime`, `run_review`, `instructions_artifact` (an artifact id, `""` stops), `channels_allowed`, `execution_profile` and `voice` (both merged; `null` resets a field), `paused` and `computer` (the computer it works on: a computer id of the person's, `own` or an empty string for none). A setting switched off on this instance is returned in `ignored`. While the People section is on, `parent_agent_id` (an agent's id or its exact name among the owner's agents), `unit_path` and `backup_user_id` set where the agent sits (`400 agent_parent_invalid`, `agent_unit_follows_parent`, `agent_unit_unknown`, `agent_backup_invalid`, and `agent_unit_outside_owner_unit` when an owner who is not an admin would put the agent, or a unit it leads, outside their own unit and the units below it; `409 people_disabled` while off), and `leads_unit` makes the agent lead an agent-led unit of that name under its own unit, whose members are the agents under it (an empty string or `null` removes the unit; `400 agent_unit_name_invalid`, `agent_unit_lead_invalid` for the Personal agent or for an owner who is not an admin and has no unit in the directory, `409 agent_unit_name_taken`). `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) with an agent they own the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action, allowing team channels, more internet access, a raised run limit, another sandbox or resuming a paused agent) and pausing the agent of the calling session. With `settings_follow_approval_level` on, the owner's approval level for the agent decides in their live turn: `ask` makes every change a proposal, `except_critical` applies it at once unless it is critical, and `everything` applies it at once, critical changes and schedules too; adding or changing a schedule and changing a `check_before` that is set are critical, and deleting the agent, a looser `my_approval_level`, more `unattended_tools`, sharing with everyone and removing every allowed-action limit always wait for the owner. A turn with an agent someone else owns and shared with the person only proposes. Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`."""
+    """Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`; a schedule sent back with its stored cadence, or the one shown in the owner's time zone, keeps its own time zone), `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`), `status`, `runtime`, `run_review`, `instructions_artifact` (an artifact id, `""` stops), `channels_allowed`, `execution_profile` and `voice` (both merged; `null` resets a field), `paused` and `computer` (the computer it works on: a computer id of the person's, `own` or an empty string for none). A setting switched off on this instance is returned in `ignored`. While the People section is on, `parent_agent_id` (an agent's id or its exact name among the owner's agents), `unit_path` and `backup_user_id` set where the agent sits (`400 agent_parent_invalid`, `agent_unit_follows_parent`, `agent_unit_unknown`, `agent_backup_invalid`, and `agent_unit_outside_owner_unit` when an owner who is not an admin would put the agent, or a unit it leads, outside their own unit and the units below it; `409 people_disabled` while off), and `leads_unit` makes the agent lead an agent-led unit of that name under its own unit, whose members are the agents under it (an empty string or `null` removes the unit; `400 agent_unit_name_invalid`, `agent_unit_lead_invalid` for the Personal agent or for an owner who is not an admin and has no unit in the directory, `409 agent_unit_name_taken`). `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) with an agent they own the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action, allowing team channels, more internet access, a raised run limit, another sandbox or resuming a paused agent) and pausing the agent of the calling session. With `settings_follow_approval_level` on, the owner's approval level for the agent decides in their live turn: `ask` makes every change a proposal, `except_critical` applies it at once unless it is critical, and `everything` applies it at once, critical changes and schedules too; adding or changing a schedule and changing a `check_before` that is set are critical, and deleting the agent, a looser `my_approval_level`, more `unattended_tools`, sharing with everyone and removing every allowed-action limit always wait for the owner. A turn with an agent someone else owns and shared with the person only proposes. Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`."""
     session_id, owner_id, _email = principal
     owner = _owner(owner_id)
     session = chat_session_repo().get_session(session_id)
