@@ -68,6 +68,7 @@ function DocumentationRoute() {
     isPending: q.isPending,
     isError: q.isError,
     error: q.error,
+    refetch: q.refetch,
   }
   const brandShort = bootstrap.instance.brand_short ?? bootstrap.instance.brand
   const failed = q.error instanceof Error ? `Failed to load: ${q.error.message}` : 'Failed to load.'

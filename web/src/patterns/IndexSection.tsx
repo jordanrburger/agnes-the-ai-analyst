@@ -121,7 +121,12 @@ export function IndexSection<T>({
   const state = sectionState(query, rows, narrowed, narrowedOnServer)
   const showEmpty = state === 'empty' && empty !== undefined
   const loading = state === 'loading'
-  const showToolbar = !shared && (loading || state === 'ready' || state === 'nothing_found')
+  const showToolbar =
+    !shared &&
+    (loading ||
+      state === 'ready' ||
+      state === 'nothing_found' ||
+      (state === 'failed' && narrowedOnServer))
   const belowTable = state === 'nothing_found' && nothingFound !== undefined
   const clearable =
     !shared &&
