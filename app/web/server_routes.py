@@ -774,6 +774,10 @@ def profile_session_download(
         except ValueError:
             raise HTTPException(status_code=404, detail="Not found")
         if target.is_file():
+            if _viewed_as_with_sensitivity(user):
+                from services.session_pipeline.lib import parse_jsonl
+
+                return _viewed_session(user, parse_jsonl(target), filename, headers)
             return FileResponse(path=str(target), filename=filename, media_type="application/x-ndjson", headers=headers)
 
     session = None
@@ -781,7 +785,26 @@ def profile_session_download(
         session = owned_stored_session((f"telemetry/{filename}", f"{user_id}/{filename}"), user_id)
     if session is None:
         raise HTTPException(status_code=404, detail="Not found")
+    if _viewed_as_with_sensitivity(user):
+        return _viewed_session(user, stored_session_turns(session), filename, headers)
     payload = "".join(json.dumps(turn, ensure_ascii=False) + "\n" for turn in stored_session_turns(session))
+    return Response(content=payload.encode("utf-8"), media_type="application/x-ndjson", headers=headers)
+
+
+def _viewed_as_with_sensitivity(user: dict) -> bool:
+    from app.auth.session_sensitivity import sensitivity_on
+    from src.source_access.principal import is_view_as
+
+    return sensitivity_on() and is_view_as(user)
+
+
+def _viewed_session(user: dict, turns: list[dict], filename: str, headers: dict) -> Response:
+    from app.auth.session_sensitivity import visible_turns
+
+    vis, shown = visible_turns(user, turns, owner_id=str(user["id"]), via="profile_session", name=filename)
+    if vis.kind == "none":
+        raise HTTPException(status_code=404, detail="Not found")
+    payload = "".join(json.dumps(turn, ensure_ascii=False) + "\n" for turn in shown)
     return Response(content=payload.encode("utf-8"), media_type="application/x-ndjson", headers=headers)
 
 

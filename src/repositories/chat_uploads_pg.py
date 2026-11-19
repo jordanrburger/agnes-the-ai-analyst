@@ -152,6 +152,17 @@ class ChatUploadsPgRepository:
                 {"id": upload_id, "owner_email": owner_email},
             )
 
+    def owned_by_chat(self, chat_id: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(f"SELECT * FROM chat_uploads WHERE owner_chat_id = :chat_id {_ORDER}"), {"chat_id": chat_id}
+                )
+                .mappings()
+                .all()
+            )
+        return [_row_to_dict(r) for r in rows]
+
     def visible_uploads(self, owner_email: str, chat_id: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = (

@@ -90,6 +90,8 @@ class SessionRow(BaseModel):
     identity: str | None = None
     identity_id: str | None = None
     identity_kind: str | None = None
+    sensitivity: str | None = None
+    content_hidden: bool = False
     outcome: SessionOutcome | None = None
     annotation: SessionAnnotation | None = None
     match: str | None = None

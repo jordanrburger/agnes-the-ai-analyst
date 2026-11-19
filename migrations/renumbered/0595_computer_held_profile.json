@@ -1,0 +1,9 @@
+{
+  "apply": [
+    "0595_session_classification",
+    "0596_session_owner_restricted",
+    "0597_session_sensitivity_ratings",
+    "0598_session_classification_seen"
+  ],
+  "stamp": "0599_computer_held_profile"
+}
