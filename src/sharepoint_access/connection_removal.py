@@ -91,16 +91,13 @@ def _release_collections(connection_id: str, config: dict[str, Any]) -> dict[str
         collection = file_corpora_repo().get(collection_id, include_deleted=True)
         if collection is None:
             continue
-        has_files = collection.get("deleted_at") is None and corpus_files_repo().list_for_corpus(
-            collection_id, limit=1
-        )
-        if has_files:
-            _schedule_content_purge(collection_id, sharepoint_only=True)
-        if has_files and corpus_files_repo().list_ids_outside_sharepoint(collection_id):
+        if collection.get("deleted_at") is None and corpus_files_repo().list_ids_outside_sharepoint(collection_id):
+            _schedule_content_purge(collection_id, "sharepoint")
             outcome["kept_collections"].append(collection_id)
         else:
             _schedule_derived_purge(collection_id)
             file_corpora_repo().soft_delete(collection_id)
+            _schedule_content_purge(collection_id)
             outcome["retired_collections"].append(collection_id)
         for grant in grants.list_all(resource_type=ResourceType.COLLECTION.value):
             if grant.get("resource_id") == collection_id and (grant.get("assigned_by") or "") == ACL_SYNC_SENTINEL:

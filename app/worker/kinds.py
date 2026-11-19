@@ -519,16 +519,16 @@ def _run_collections_purge(payload: dict) -> None:
             f"{corpus_id} carries an access policy; an admin must clear it before the file "
             "can be re-ingested"
         )
-    sharepoint_only = bool(payload.get("sharepoint_only"))
+    content = payload.get("purge_content")
     if file_id:
         _purge_derived_tabular_row_for_file(corpus_id, file_id)
-    elif not sharepoint_only:
+    elif not content:
         _purge_derived_tabular_rows(corpus_id)
 
-    if payload.get("purge_content"):
-        from app.api.collections import _purge_collection_content
+    if content:
+        from connectors.sharepoint.site_registration import purge_collection_files
 
-        _purge_collection_content(corpus_id, sharepoint_only=sharepoint_only)
+        purge_collection_files(corpus_id, trigger="collection_purge", sharepoint_only=content == "sharepoint")
 
     if payload.get("reingest_after_purge") and file_id:
         from src.ingest.runner import ingest_file

@@ -125,7 +125,7 @@ def mark_granted(connection_id: str, source_scope_id: str) -> None:
     source_connections_repo().config_transform_key(connection_id, "scopes", _granted)
 
 
-def purge_collection_files(collection_id: str, *, trigger: str) -> int:
+def purge_collection_files(collection_id: str, *, trigger: str, sharepoint_only: bool = False) -> int:
     from app.api.collections import (
         _corpus_file_write_lock,
         _purge_file_row_with_event,
@@ -143,6 +143,8 @@ def purge_collection_files(collection_id: str, *, trigger: str) -> int:
             break
         for listed in batch:
             seen.add(listed["id"])
+            if sharepoint_only and listed.get("sp_origin") != "sharepoint":
+                continue
             source_stable_id = _resolve_source_stable_id(listed["id"])
             with _corpus_file_write_lock:
                 row = files.get(listed["id"])

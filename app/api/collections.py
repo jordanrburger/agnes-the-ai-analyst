@@ -82,7 +82,6 @@ GRANT_SOURCE = "collection_create"
 
 logger = logging.getLogger(__name__)
 _corpus_file_write_lock = threading.Lock()
-_COLLECTION_PURGE_BATCH = 200
 
 router = APIRouter(prefix="/api/collections", tags=["collections"])
 
@@ -1142,9 +1141,7 @@ def delete_collection(
 # ---------------------------------------------------------------------------
 
 
-def _purge_file_row(
-    collection_id: str, row: dict, *, keep_blob_path: str | None = None, purge_derived: bool = True
-) -> None:
+def _purge_file_row(collection_id: str, row: dict, *, keep_blob_path: str | None = None) -> None:
     """Remove a file (and any bundle children) plus their blobs, derived
     tables, chunks, and ``corpus_files`` rows.
 
@@ -1178,8 +1175,7 @@ def _purge_file_row(
     blob_paths = {r.get("storage_path") for r in to_delete if r.get("storage_path")}
 
     for r in to_delete:
-        if purge_derived:
-            _schedule_derived_purge(collection_id, r["id"])
+        _schedule_derived_purge(collection_id, r["id"])
         chunks_repo.delete_for_file(r["id"])
         cf_repo.delete(r["id"])
 
@@ -1192,35 +1188,13 @@ def _purge_file_row(
             delete_corpus_file(blob)
 
 
-def _purge_collection_content(collection_id: str, *, sharepoint_only: bool = False) -> int:
-    cf_repo = corpus_files_repo()
-    purged = 0
-    skipped = 0
-    while True:
-        rows = cf_repo.list_for_corpus(collection_id, limit=_COLLECTION_PURGE_BATCH, offset=skipped)
-        if not rows:
-            break
-        for row in rows:
-            if sharepoint_only and row.get("sp_origin") != "sharepoint":
-                skipped += 1
-                continue
-            if cf_repo.get(row["id"]) is None:
-                continue
-            _purge_file_row(collection_id, row, purge_derived=sharepoint_only)
-            purged += 1
-    if purged:
-        _sweep_facts_orphans_after_delete(trigger="collection_purge")
-    return purged
-
-
-def _schedule_content_purge(collection_id: str, *, sharepoint_only: bool = False) -> None:
+def _schedule_content_purge(collection_id: str, mode: str = "all") -> None:
     from src.repositories import jobs_repo
 
-    suffix = "sharepoint" if sharepoint_only else "all"
     jobs_repo().enqueue(
         "collections-purge",
-        payload={"corpus_id": collection_id, "purge_content": True, "sharepoint_only": sharepoint_only},
-        idempotency_key=f"collections-purge:{collection_id}:content:{suffix}",
+        payload={"corpus_id": collection_id, "purge_content": mode},
+        idempotency_key=f"collections-purge:{collection_id}:content:{mode}",
     )
 
 
