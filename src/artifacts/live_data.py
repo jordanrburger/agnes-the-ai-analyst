@@ -1918,6 +1918,29 @@ class LiveDataService:
             return _TIME_BOUND_TEXT
         return None
 
+    def shared_data_since(self, artifact: dict) -> datetime | None:
+        manifest = self.manifest(artifact)
+        rows = self._current_rows(artifact, manifest)
+        stamps = [
+            stamp
+            for name in manifest.names
+            if (stamp := _aware((rows.get(name) or {}).get("refreshed_at"))) is not None
+        ]
+        return min(stamps) if stamps else None
+
+    def shared_withheld_since(self, artifact: dict, since: Any) -> bool:
+        manifest = self.manifest(artifact)
+        rows = self._current_rows(artifact, manifest)
+        if any(self._shared_time_withheld(manifest.get(name), rows[name]) for name in manifest.names if name in rows):
+            return True
+        if since is None:
+            return False
+        tables: list[str] = []
+        for name in manifest.names:
+            found = self._tables_of(manifest.get(name))
+            tables.extend(found if found is not None else [str(r.get("id") or "") for r in self.catalog.list_all()])
+        return self._time_bound_passed(tables, since)
+
     def _shared_time_withheld(self, query: Any, row: dict) -> bool:
         if not row.get("object_key"):
             return False

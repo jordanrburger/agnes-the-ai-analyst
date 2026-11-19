@@ -138,7 +138,17 @@ def _reader_origin() -> tuple[str, str]:
     return host, artifacts_origin(host)
 
 
-def _spec(artifact: dict, number: int, lease_token: str) -> dict[str, Any]:
+def capture_authority(artifact: dict) -> dict[str, Any]:
+    from src.artifacts.previews import authority_of, shared_data_since
+
+    authority = authority_of(artifact)
+    authority["data_since"] = shared_data_since(artifact) if authority["data_mode"] == "shared" else None
+    return authority
+
+
+def _spec(artifact: dict, number: int, lease_token: str, authority: dict[str, Any]) -> dict[str, Any]:
+    from src.artifacts.previews import AUTHORITY_FIELDS
+
     from src.repositories import artifacts_repo
 
     cfg = preview_settings()
@@ -152,6 +162,7 @@ def _spec(artifact: dict, number: int, lease_token: str) -> dict[str, Any]:
         number=number,
         html_sha256=str(version.get("html_sha256") or ""),
         lease_token=lease_token,
+        authority={field: authority[field] for field in AUTHORITY_FIELDS},
         host=host,
         ttl_s=cfg.timeout_seconds + GRANT_SLACK_S,
     )
@@ -269,9 +280,15 @@ def process(row: dict[str, Any]) -> str:
         repo.close(artifact_id, number, lease, status=status, outcome=skip)
         _log(row, outcome=skip)
         return skip
+    try:
+        authority = capture_authority(artifact)  # type: ignore[arg-type]
+    except Exception:  # noqa: BLE001
+        logger.warning("artifact previews: could not read the data of %s", artifact_id, exc_info=True)
+        _retry(row, "data_unreadable", None, None)
+        return "retry"
     started = time.monotonic()
     try:
-        spec = _spec(artifact, number, lease)  # type: ignore[arg-type]
+        spec = _spec(artifact, number, lease, authority)  # type: ignore[arg-type]
         result = runner_client.preview_shot(spec, timeout=spec["timeout_s"] + RUNNER_SLACK_S)
     except (RenderRefused, runner_client.RenderRunnerError) as exc:
         code = str(getattr(exc, "code", "runner_error"))
@@ -298,10 +315,10 @@ def process(row: dict[str, Any]) -> str:
             _recycle(problem or "no_screenshot")
         _retry(row, problem or "no_screenshot", render_s, generation)
         return "retry"
-    return _store(row, png, render_s, generation)
+    return _store(row, png, render_s, generation, authority)
 
 
-def _store(row: dict[str, Any], png: bytes, render_s: float, generation: Any) -> str:
+def _store(row: dict[str, Any], png: bytes, render_s: float, generation: Any, authority: dict[str, Any]) -> str:
     from src.artifacts import covers, previews
     from src.artifacts.secrets import password_active
     from src.artifacts.store import artifacts_object_store
@@ -338,11 +355,12 @@ def _store(row: dict[str, Any], png: bytes, render_s: float, generation: Any) ->
             or version.get("cover_key")
             or (artifact.get("data_mode") or "none") not in ("none", "shared")
             or password_active(artifact)
+            or not previews.authority_matches(authority, artifact)
         ):
             outcome = "discarded_changed"
         else:
             replaced = _repo().complete_in(
-                conn, artifact_id, number, lease, cover_key=key, cover_sha256=normalized.sha256
+                conn, artifact_id, number, lease, cover_key=key, cover_sha256=normalized.sha256, authority=authority
             )
             arepo.enqueue_blob_deletions(conn, artifact_id, replaced)
     if outcome != "rendered":

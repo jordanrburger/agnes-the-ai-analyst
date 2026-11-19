@@ -33,7 +33,7 @@ def project_reader_index(
         member = authorized.get(member_id)
         if member is None or member.artifact.get("index_head_state") != "live":
             return None
-        artifact = {k: v for k, v in member.artifact.items() if not k.startswith("preview_cover_")}
+        artifact = {k: v for k, v in member.artifact.items() if not k.startswith("preview_")}
         cover = apply_rendered(
             {**member.artifact, "head_cover_key": member.artifact.get("index_head_cover_key")}, audience=audience
         )

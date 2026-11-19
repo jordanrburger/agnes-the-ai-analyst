@@ -70,13 +70,25 @@ def _publish(app, artifact_id: str, base: int) -> None:
     assert r.status_code in (200, 201), r.text
 
 
-def _render_next() -> str:
+def _render_next(*, before_store=None) -> str:
     from app.render import previews
-    from src.repositories import artifact_previews_repo
+    from src.repositories import artifact_previews_repo, artifacts_repo
 
     row = artifact_previews_repo().claim(lease_s=120, max_attempts=previews.MAX_ATTEMPTS)
     assert row is not None
-    return previews._store(row, _page_png(), 1.0, 1)
+    authority = previews.capture_authority(artifacts_repo().get(row["artifact_id"]))
+    if before_store is not None:
+        before_store(row["artifact_id"])
+    return previews._store(row, _page_png(), 1.0, 1, authority)
+
+
+def _bump_data_generation(artifact_id: str) -> None:
+    from src.repositories import artifacts_repo
+
+    with artifacts_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifacts SET data_generation = data_generation + 1 WHERE id = :a"), {"a": artifact_id}
+        )
 
 
 def _cover_source(app, artifact_id: str) -> str:
@@ -173,3 +185,37 @@ def test_deleting_a_version_deletes_its_agnes_picture(state_backend, seeded_app_
     assert _rows(row["id"])[1] == ("deleted", key)
     assert _artifacts_env.get_bytes(key) is None
     assert _cover_source(seeded_app_both, row["id"]) == "generated"
+
+
+@pytest.mark.pg_only
+def test_a_picture_belongs_to_the_data_authority_it_was_taken_under(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    row = _create(seeded_app_both)
+    assert _render_next(before_store=_bump_data_generation) == "discarded_changed"
+    assert _rows(row["id"])[1] == ("cancelled", None)
+
+    _publish(seeded_app_both, row["id"], 1)
+    assert _render_next() == "rendered"
+    assert _cover_source(seeded_app_both, row["id"]) == "rendered"
+    _bump_data_generation(row["id"])
+    assert _cover_source(seeded_app_both, row["id"]) == "generated"
+
+
+@pytest.mark.parametrize("withheld", [True, False, RuntimeError("catalog down")])
+def test_shared_data_withheld_now_or_unknown_shows_no_picture(monkeypatch, withheld):
+    from src.artifacts import previews
+
+    class _Live:
+        def shared_withheld_since(self, artifact, since):
+            if isinstance(withheld, Exception):
+                raise withheld
+            return withheld
+
+    monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: _Live())
+    monkeypatch.setattr("src.artifacts.audience.live_audience_covers", lambda artifact: True)
+    artifact = {"id": "a1", "data_mode": "shared", "status": "draft", "password_hash": None, "data_generation": 2}
+    captured = {**previews.authority_of(artifact), "data_since": None}
+
+    shown = previews.rendered_visible(artifact, audience=previews.MEMBER, captured=captured)
+
+    assert shown is (withheld is False)

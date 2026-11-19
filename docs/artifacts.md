@@ -2757,7 +2757,11 @@ read, in order:
    data check: a signed-in reader the backing account's audience check, an
    anonymous reader (the public cover route and `og:image`) also
    `public_snapshot_allowed` for `shared` data; anyone else gets the generated
-   card. While the head version's row is queued or running the previous
+   card. The data authority must still be the one the picture was taken under
+   (data generation, mode, backing account, public snapshot), and for `shared`
+   data no result may be withheld now by a time-bound access rule that has
+   passed since the shown rows were computed; when that cannot be checked the
+   generated card is served. While the head version's row is queued or running the previous
    version's screenshot is shown; after `failed` none is. `GET
    /api/artifacts/{id}/cover` serves it with `private, no-cache`.
 4. **generated** - a card Agnes draws from the title, the head summary, the

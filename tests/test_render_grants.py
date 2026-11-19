@@ -238,8 +238,10 @@ class _Previews:
         return self.held and artifact_id == ARTIFACT["id"] and number == 1 and token == "lease1"
 
 
-@pytest.mark.parametrize("change", ["none", "viewer", "trashed", "sha", "lease", "reuse"])
+@pytest.mark.parametrize("change", ["none", "viewer", "trashed", "sha", "lease", "reuse", "authority"])
 def test_a_preview_grant_opens_one_version_once_and_never_viewer_data(world, monkeypatch, change):
+    from src.artifacts.previews import authority_of
+
     previews = _Previews()
     monkeypatch.setattr("src.repositories.artifact_previews_repo", lambda: previews)
     token = grants.mint_preview(
@@ -248,6 +250,7 @@ def test_a_preview_grant_opens_one_version_once_and_never_viewer_data(world, mon
         number=1,
         html_sha256="other" if change == "sha" else "abc",
         lease_token="lease1",
+        authority=authority_of(ARTIFACT),
         host=HOST,
         ttl_s=60,
     )
@@ -258,6 +261,8 @@ def test_a_preview_grant_opens_one_version_once_and_never_viewer_data(world, mon
         artifact["status"] = "trashed"
     elif change == "lease":
         previews.held = False
+    elif change == "authority":
+        artifact["data_generation"] = 7
     elif change == "reuse":
         grants.redeem_preview(token, share_id=SHARE, number=1, host=HOST)
 

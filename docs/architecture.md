@@ -1894,7 +1894,11 @@ more (30 s, then 2 min), then `failed`. A usable picture is made a 1200x630
 JPEG and stored at `artifacts/{id}/v{n}/rendered-{lease}.jpg`, then one
 transaction locks the artifact row and the lease, re-checks every condition and
 records it; on any change the file is deleted and the row closes
-`discarded_changed`. A completed picture retires the artifact's older rendered
+`discarded_changed`. The row, the grant and the stored picture are bound to the
+data authority read before the render (`data_generation`, `data_mode`,
+`data_identity_user_id`, `public_snapshot_allowed`, and for `shared` data the
+oldest `refreshed_at` of the rows the page could show); completion discards the
+picture when any of them moved. A completed picture retires the artifact's older rendered
 pictures. When apps-runner is unreachable, rows go back to the queue without
 spending a try and the worker waits a minute.
 
@@ -1925,7 +1929,8 @@ error). A new one starts on the next shot. A reconcile pass at start and every
 minute removes preview containers and networks that are not the current one.
 
 **Deletion.** Setting a password (or making a link with a stored password
-public), switching data to `viewer`, or purging the artifact cancels its pending
+public), any change of the data mode, backing account, `remote_allowed` or
+public snapshot, deleting the version, or purging the artifact cancels its pending
 rows and marks every rendered picture `deleted` in the transaction that saves
 the change; the files go through the deletion outbox and are deleted right
 after the commit. Trash and narrowed sharing only hide the picture through the

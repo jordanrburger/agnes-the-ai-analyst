@@ -378,7 +378,7 @@ class Spaces:
                 {**member, "head_cover_key": member.get("index_head_cover_key")}, audience=MEMBER
             )
             return {
-                **{k: v for k, v in member.items() if not k.startswith("preview_cover_")},
+                **{k: v for k, v in member.items() if not k.startswith("preview_")},
                 "summary": member.get("index_summary"),
                 "thumb": thumb_of.get(member_id),
                 "cover_source": cover_source_of(cover),

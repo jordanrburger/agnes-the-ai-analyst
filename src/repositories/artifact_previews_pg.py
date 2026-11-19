@@ -21,7 +21,10 @@ REQUEUEABLE_SQL = (
 
 RENDERED_LATERAL_SQL = """
 LEFT JOIN LATERAL (
-  SELECT pr.cover_key AS preview_cover_key, pr.cover_sha256 AS preview_cover_sha256
+  SELECT pr.cover_key AS preview_cover_key, pr.cover_sha256 AS preview_cover_sha256,
+         pr.data_generation AS preview_data_generation, pr.data_mode AS preview_data_mode,
+         pr.data_identity_user_id AS preview_data_identity_user_id,
+         pr.public_snapshot_allowed AS preview_public_snapshot_allowed, pr.data_since AS preview_data_since
     FROM artifact_previews pr
    WHERE pr.artifact_id = {alias}.id AND pr.status = 'done' AND pr.cover_key IS NOT NULL
      AND (pr.version_number = {alias}.head_version
@@ -69,7 +72,9 @@ class ArtifactPreviewsPgRepository:
                 "VALUES (:a, :n, 'queued', :r) "
                 "ON CONFLICT (artifact_id, version_number) DO UPDATE SET status = 'queued', reason = EXCLUDED.reason, "
                 "outcome = NULL, attempts = 0, lease_token = NULL, lease_until = NULL, run_after = NULL, "
-                "cover_key = NULL, cover_sha256 = NULL, queued_at = now(), started_at = NULL, finished_at = NULL "
+                "cover_key = NULL, cover_sha256 = NULL, data_generation = NULL, data_mode = NULL, "
+                "data_identity_user_id = NULL, public_snapshot_allowed = NULL, data_since = NULL, "
+                "queued_at = now(), started_at = NULL, finished_at = NULL "
                 f"WHERE {REQUEUEABLE_SQL} "
                 "RETURNING 1"
             ),
@@ -185,15 +190,36 @@ class ArtifactPreviewsPgRepository:
         return str(row[0]) if row is not None else None
 
     def complete_in(
-        self, conn: Connection, artifact_id: str, version_number: int, token: str, *, cover_key: str, cover_sha256: str
+        self,
+        conn: Connection,
+        artifact_id: str,
+        version_number: int,
+        token: str,
+        *,
+        cover_key: str,
+        cover_sha256: str,
+        authority: dict[str, Any],
     ) -> list[str]:
         conn.execute(
             sa.text(
                 "UPDATE artifact_previews SET status = 'done', outcome = 'rendered', cover_key = :k, "
-                "cover_sha256 = :h, lease_token = NULL, lease_until = NULL, finished_at = now() "
+                "cover_sha256 = :h, data_generation = :dg, data_mode = :dm, data_identity_user_id = :di, "
+                "public_snapshot_allowed = :dp, data_since = :ds, "
+                "lease_token = NULL, lease_until = NULL, finished_at = now() "
                 "WHERE artifact_id = :a AND version_number = :n AND status = 'running' AND lease_token = :t"
             ),
-            {"a": artifact_id, "n": int(version_number), "t": token, "k": cover_key, "h": cover_sha256},
+            {
+                "a": artifact_id,
+                "n": int(version_number),
+                "t": token,
+                "k": cover_key,
+                "h": cover_sha256,
+                "dg": int(authority["data_generation"]),
+                "dm": str(authority["data_mode"]),
+                "di": authority.get("data_identity_user_id"),
+                "dp": bool(authority["public_snapshot_allowed"]),
+                "ds": authority.get("data_since"),
+            },
         )
         return [
             str(k)
@@ -256,7 +282,7 @@ class ArtifactPreviewsPgRepository:
             )
         if row is None or not row.get("preview_cover_key"):
             return None
-        return {"preview_cover_key": row["preview_cover_key"], "preview_cover_sha256": row["preview_cover_sha256"]}
+        return dict(row)
 
     def missing_heads(self, *, limit: int, recent_s: int) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:

@@ -643,7 +643,7 @@ class ArtifactsPgRepository:
                     f"SELECT a.*, {_ends.ended_columns('a.id')}, h.state AS index_head_state, "
                     "h.summary AS index_summary, h.cover_key AS index_head_cover_key, "
                     "h.cover_sha256 AS index_head_cover_sha256, "
-                    "rendered.preview_cover_key, rendered.preview_cover_sha256 FROM artifacts a "
+                    "rendered.* FROM artifacts a "
                     "LEFT JOIN artifact_versions h ON h.artifact_id = a.id AND h.number = a.head_version "
                     f"{rendered_lateral('a')} "
                     "WHERE a.id = ANY(:ids) AND a.import_state IS NULL"
@@ -1348,8 +1348,7 @@ class ArtifactsPgRepository:
                    hv.source_type AS head_source_type,
                    hv.cover_key AS head_cover_key,
                    hv.cover_sha256 AS head_cover_sha256,
-                   rendered.preview_cover_key,
-                   rendered.preview_cover_sha256,
+                   rendered.*,
                    {original_dates.CONTENT_EDITED_SQL} AS content_edited_at,
                    {_VERIFIABLE_NUMBERS_SQL} AS verifiable_numbers,
                    ag.name AS created_by_agent_name,

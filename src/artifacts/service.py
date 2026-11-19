@@ -2821,9 +2821,23 @@ class ArtifactsService:
             removed: list[str] = []
             if patch.get("data_mode") == "viewer":
                 guard = self._with_preview_revoke(artifact_id, guard, previews.DELETED_VIEWER_DATA, removed)
+            elif self._changes_data_authority(artifact, patch):
+                guard = self._with_preview_revoke(artifact_id, guard, previews.DELETED_DATA_SETTINGS, removed)
             self.repo.set_data_settings(artifact_id, guard=guard, **patch)
         previews.after_change(artifact_id, removed)
         return artifact
+
+    @staticmethod
+    def _changes_data_authority(artifact: dict, patch: dict[str, Any]) -> bool:
+        current = {**previews.authority_of(artifact), "remote_allowed": bool(artifact.get("remote_allowed"))}
+        proposed = {
+            **current,
+            **{k: v for k, v in patch.items() if k in current},
+        }
+        proposed["data_mode"] = proposed["data_mode"] or "none"
+        proposed["public_snapshot_allowed"] = bool(proposed["public_snapshot_allowed"])
+        proposed["remote_allowed"] = bool(proposed["remote_allowed"])
+        return proposed != current
 
     def _with_preview_revoke(
         self,

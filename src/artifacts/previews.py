@@ -86,7 +86,48 @@ def after_change(artifact_id: str, removed_keys: list[str]) -> None:
             log.warning("artifact previews: could not delete %s; the deletion job retries", key, exc_info=True)
 
 
-def rendered_visible(artifact: Mapping[str, Any], *, audience: str | None) -> bool:
+AUTHORITY_FIELDS = ("data_generation", "data_mode", "data_identity_user_id", "public_snapshot_allowed")
+DELETED_DATA_SETTINGS = "deleted_data_settings"
+
+
+def authority_of(artifact: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "data_generation": int(artifact.get("data_generation") or 0),
+        "data_mode": artifact.get("data_mode") or "none",
+        "data_identity_user_id": artifact.get("data_identity_user_id"),
+        "public_snapshot_allowed": bool(artifact.get("public_snapshot_allowed")),
+    }
+
+
+def authority_matches(captured: Mapping[str, Any] | None, artifact: Mapping[str, Any]) -> bool:
+    if not captured or captured.get("data_mode") is None or captured.get("data_generation") is None:
+        return False
+    current = authority_of(artifact)
+    return all(
+        (bool(captured.get(field)) if field == "public_snapshot_allowed" else captured.get(field)) == current[field]
+        for field in AUTHORITY_FIELDS
+    )
+
+
+def shared_data_since(artifact: Mapping[str, Any]) -> Any:
+    from src.artifacts.live_data import live_data_service
+
+    return live_data_service().shared_data_since(dict(artifact))
+
+
+def shared_withheld(artifact: Mapping[str, Any], since: Any) -> bool:
+    try:
+        from src.artifacts.live_data import live_data_service
+
+        return bool(live_data_service().shared_withheld_since(dict(artifact), since))
+    except Exception:
+        log.warning("artifact previews: could not check withheld data of %s", artifact.get("id"), exc_info=True)
+        return True
+
+
+def rendered_visible(
+    artifact: Mapping[str, Any], *, audience: str | None, captured: Mapping[str, Any] | None = None
+) -> bool:
     from src.artifacts.secrets import password_active
 
     if audience not in (SYSTEM, MEMBER, PUBLIC):
@@ -96,17 +137,32 @@ def rendered_visible(artifact: Mapping[str, Any], *, audience: str | None) -> bo
         return False
     if "password_hash" not in artifact or password_active(dict(artifact)):
         return False
-    if mode == "none" or audience == SYSTEM:
-        return True
-    from src.artifacts.audience import live_audience_covers
-
-    if not live_audience_covers(dict(artifact)):
+    if not authority_matches(captured, artifact):
         return False
-    if audience == MEMBER:
+    if mode == "none":
         return True
-    from app.artifacts.reader_auth import public_snapshot_allowed
+    if audience != SYSTEM:
+        from src.artifacts.audience import live_audience_covers
 
-    return public_snapshot_allowed(dict(artifact))
+        if not live_audience_covers(dict(artifact)):
+            return False
+        if audience == PUBLIC:
+            from app.artifacts.reader_auth import public_snapshot_allowed
+
+            if not public_snapshot_allowed(dict(artifact)):
+                return False
+    return not shared_withheld(artifact, (captured or {}).get("data_since"))
+
+
+_PREVIEW_FIELDS = (
+    "preview_cover_key",
+    "preview_cover_sha256",
+    "preview_data_generation",
+    "preview_data_mode",
+    "preview_data_identity_user_id",
+    "preview_public_snapshot_allowed",
+    "preview_data_since",
+)
 
 
 def load_into(row: dict[str, Any]) -> dict[str, Any]:
@@ -117,16 +173,15 @@ def load_into(row: dict[str, Any]) -> dict[str, Any]:
     except Exception:
         log.warning("artifact previews: could not read the rendered picture of %s", row.get("id"), exc_info=True)
         found = None
-    row.update(found or {"preview_cover_key": None, "preview_cover_sha256": None})
+    row.update({field: (found or {}).get(field) for field in _PREVIEW_FIELDS})
     return row
 
 
 def apply_rendered(row: dict[str, Any], *, audience: str | None) -> dict[str, Any]:
-    key = row.pop("preview_cover_key", None)
-    digest = row.pop("preview_cover_sha256", None)
+    preview = {field[len("preview_") :]: row.pop(field, None) for field in _PREVIEW_FIELDS}
     row.pop("rendered_cover_key", None)
     row.pop("rendered_cover_sha256", None)
-    if key and rendered_visible(row, audience=audience):
-        row["rendered_cover_key"] = key
-        row["rendered_cover_sha256"] = digest
+    if preview["cover_key"] and rendered_visible(row, audience=audience, captured=preview):
+        row["rendered_cover_key"] = preview["cover_key"]
+        row["rendered_cover_sha256"] = preview["cover_sha256"]
     return row

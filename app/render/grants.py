@@ -147,6 +147,7 @@ class RedeemedPreview:
     artifact: dict
     number: int
     lease_token: str
+    authority: dict
 
 
 def preview_grant_key(token: str) -> str:
@@ -158,7 +159,15 @@ def is_preview_token(token: str) -> bool:
 
 
 def mint_preview(
-    *, artifact_id: str, share_id: str, number: int, html_sha256: str, lease_token: str, host: str, ttl_s: int
+    *,
+    artifact_id: str,
+    share_id: str,
+    number: int,
+    html_sha256: str,
+    lease_token: str,
+    authority: dict[str, Any],
+    host: str,
+    ttl_s: int,
 ) -> str:
     from app.coordination.factory import coordination
 
@@ -169,6 +178,7 @@ def mint_preview(
         "number": int(number),
         "html_sha256": str(html_sha256),
         "lease": str(lease_token),
+        "authority": dict(authority),
         "host": host,
     }
     coordination().kv_set(preview_grant_key(token), json.dumps(payload), ttl_s=int(ttl_s))
@@ -187,6 +197,7 @@ def preview_artifact_allowed(artifact: dict) -> bool:
 
 def redeem_preview(token: str, *, share_id: str, number: int, host: str) -> RedeemedPreview | str:
     from app.coordination.factory import coordination
+    from src.artifacts.previews import authority_matches
     from src.repositories import artifact_previews_repo, artifacts_repo
 
     refused = "sign_in"
@@ -213,6 +224,9 @@ def redeem_preview(token: str, *, share_id: str, number: int, host: str) -> Rede
         return refused
     if not preview_artifact_allowed(artifact) or artifact.get("head_version") != bound_number:
         return refused
+    bound_authority = ticket.get("authority")
+    if not isinstance(bound_authority, dict) or not authority_matches(bound_authority, artifact):
+        return refused
     version = artifacts_repo().get_version(str(artifact["id"]), bound_number)
     if version is None or version.get("state") != "live":
         return refused
@@ -220,7 +234,9 @@ def redeem_preview(token: str, *, share_id: str, number: int, host: str) -> Rede
         return refused
     if not artifact_previews_repo().lease_holds(str(artifact["id"]), bound_number, str(ticket["lease"])):
         return refused
-    return RedeemedPreview(artifact=artifact, number=bound_number, lease_token=str(ticket["lease"]))
+    return RedeemedPreview(
+        artifact=artifact, number=bound_number, lease_token=str(ticket["lease"]), authority=bound_authority
+    )
 
 
 def preview_binding(redeemed: RedeemedPreview) -> dict[str, Any]:
@@ -229,10 +245,12 @@ def preview_binding(redeemed: RedeemedPreview) -> dict[str, Any]:
         "art": str(redeemed.artifact["id"]),
         "ver": int(redeemed.number),
         "lease": redeemed.lease_token,
+        "auth": dict(redeemed.authority),
     }
 
 
 def preview_binding_holds(binding: Any, artifact: dict) -> bool:
+    from src.artifacts.previews import authority_matches
     from src.repositories import artifact_previews_repo
 
     if not isinstance(binding, dict) or binding.get("sb") != "preview":
@@ -242,6 +260,8 @@ def preview_binding_holds(binding: Any, artifact: dict) -> bool:
     except (TypeError, ValueError):
         return False
     if str(binding.get("art") or "") != str(artifact.get("id")) or not preview_artifact_allowed(artifact):
+        return False
+    if not isinstance(binding.get("auth"), dict) or not authority_matches(binding["auth"], artifact):
         return False
     try:
         return bool(artifact_previews_repo().lease_holds(str(artifact["id"]), number, str(binding.get("lease") or "")))
