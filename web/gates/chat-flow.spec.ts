@@ -65,7 +65,7 @@ test.describe('chat on the scripted engine', () => {
   test('an approval card holds the turn until it is approved', async ({ page }) => {
     await openChat(page)
     await send(page, 'approval')
-    const allow = page.getByRole('button', { name: 'Run', exact: true })
+    const allow = page.getByRole('button', { name: 'Delete', exact: true })
     await expect(allow).toBeVisible({ timeout: 30_000 })
     await expect(page.getByText('Done — scratch space cleared.')).toBeHidden()
     await allow.click()
