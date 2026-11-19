@@ -207,6 +207,10 @@ class ComposedArtifacts:
             )
 
     def build(self, parts: model.Parts, title: str) -> Built:
+        parts = parts.with_(
+            design=model.canonical_value(parts.design),
+            data={name: model.canonical_value(value) for name, value in parts.data.items()},
+        )
         self.check_bindings(parts)
         model.check_sizes(parts)
         design = model.resolve_design(parts.design, self.artifacts.design_systems, self.artifacts.store)

@@ -23,7 +23,6 @@ import {
 } from '../../../features/improvement/loop-columns'
 import { EmbeddingsNote } from '../../../features/improvement/EmbeddingsNote'
 import {
-  fiveTabsOn,
   HEALTH_PATH,
   improvementTabs,
   REVIEW_GUIDE_MENU,
@@ -31,13 +30,9 @@ import {
 } from '../../../features/improvement/paths'
 import { UnclampedSubtitle } from '../../../features/improvement/UnclampedSubtitle'
 
-const HEALTH_DAYS = 7
-const MERGED_DAYS = 14
+const DEFAULT_DAYS = 14
 
 const SUBTITLE =
-  'Whether the improvement loop is running and what it costs. Numbers cover the last 7, 14 or 30 days unless they say otherwise.'
-
-const MERGED_SUBTITLE =
   'Is it running: the jobs, signals and cost of the improvement loop. Is it helping: proposals approved, checks passed, items delivered, and how conversations an item reached went. Numbers cover the last 7, 14 or 30 days unless they say otherwise.'
 
 function termSearch(raw: Record<string, unknown>): { q?: string } {
@@ -59,9 +54,7 @@ function HealthRoute() {
   const navigate = Route.useNavigate()
   const routed = Route.useSearch()
   const search = useMemo(() => validateSearch(routed), [routed])
-  const merged = fiveTabsOn(bootstrap)
-  const defaultDays = merged ? MERGED_DAYS : HEALTH_DAYS
-  const days = search.days ?? defaultDays
+  const days = search.days ?? DEFAULT_DAYS
   const [unbackedSearch, setUnbackedSearch] = useState('')
   const pipeline = useQuery({
     queryKey: ['improvement', 'pipeline', days],
@@ -70,7 +63,6 @@ function HealthRoute() {
   const impact = useQuery({
     queryKey: ['improvement', 'impact', days],
     queryFn: () => client.impact(days),
-    enabled: merged,
   })
   const data = pipeline.data
   const failed = pipeline.error ? 'Failed to load: ' + pipeline.error.message : undefined
@@ -86,27 +78,24 @@ function HealthRoute() {
     <IndexPage
       header={{
         title: 'Improvement',
-        subtitle: <UnclampedSubtitle text={merged ? MERGED_SUBTITLE : SUBTITLE} />,
+        subtitle: <UnclampedSubtitle text={SUBTITLE} />,
         menu: REVIEW_GUIDE_MENU,
       }}
       tabs={<SectionTabs items={improvementTabs(bootstrap, HEALTH_PATH)} />}
       views={
         <ViewTabs
-          views={windowTabs(HEALTH_PATH, defaultDays, { q: search.q })}
+          views={windowTabs(HEALTH_PATH, DEFAULT_DAYS, { q: search.q })}
           activeId={String(days)}
           onSelect={(id) =>
             void navigate({
               resetScroll: false,
               search: (prev) => ({
                 ...prev,
-                days: Number(id) === defaultDays ? undefined : Number(id),
+                days: Number(id) === DEFAULT_DAYS ? undefined : Number(id),
               }),
             })
           }
         />
-      }
-      intro={
-        data && !merged ? <FactStrip label="Loop health" facts={healthFacts(data, days)} /> : null
       }
       notice={
         data ? (
@@ -118,19 +107,17 @@ function HealthRoute() {
       }
       sections={
         <>
-          {merged ? (
-            <IndexSection
-              title="Is it running"
-              anchorId={RUNNING_ANCHOR}
-              meta={`last ${days} days`}
-              query={slice(pipeline, (d) => [d])}
-              body={{
-                results: ([d]) =>
-                  d ? <FactStrip label="Is it running" facts={healthFacts(d, days)} /> : null,
-                messages: { loading: 'Loading loop health', empty: 'No loop health yet.', failed },
-              }}
-            />
-          ) : null}
+          <IndexSection
+            title="Is it running"
+            anchorId={RUNNING_ANCHOR}
+            meta={`last ${days} days`}
+            query={slice(pipeline, (d) => [d])}
+            body={{
+              results: ([d]) =>
+                d ? <FactStrip label="Is it running" facts={healthFacts(d, days)} /> : null,
+              messages: { loading: 'Loading loop health', empty: 'No loop health yet.', failed },
+            }}
+          />
           <IndexSection
             title="Jobs"
             meta={`last ${days} days`}
@@ -250,16 +237,14 @@ function HealthRoute() {
               },
             }}
           />
-          {merged ? (
-            <HelpingSections
-              impact={impact}
-              failed={impactFailed}
-              fixShown={data ? !data.embeddings.available : false}
-              days={days}
-              term={search.q ?? ''}
-              onTermChange={setTerm}
-            />
-          ) : null}
+          <HelpingSections
+            impact={impact}
+            failed={impactFailed}
+            fixShown={data ? !data.embeddings.available : false}
+            days={days}
+            term={search.q ?? ''}
+            onTermChange={setTerm}
+          />
         </>
       }
     />

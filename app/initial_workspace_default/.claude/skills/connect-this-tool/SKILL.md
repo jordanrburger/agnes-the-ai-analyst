@@ -49,9 +49,10 @@ skill walks, and the one for a setup that cannot finish a browser sign-in:
 2. **An `Authorization: Bearer <token>` header**, using a token they generate
    at **/mcp-connect** (shown once; generating again revokes the previous one).
 
-**A client that asks for an OAuth Client ID and Client Secret** cannot
-connect to Agnes today. See *Gemini, and clients that want a Client ID*
-below; do not hand such a client the header recipe, it has nowhere to put it.
+**A client that asks for an OAuth Client ID and Client Secret**, such as
+Gemini Enterprise, connects once someone registers it with Agnes by hand. See
+*Gemini, and clients that want a Client ID* below; do not hand such a client
+the header recipe, it has nowhere to put it.
 
 ## Step 1 — ask which tool
 
@@ -132,27 +133,35 @@ for.
   inventing one, and offer the shape above as the thing to translate.
 - **Only a URL, then a sign-in**: give them `<BASE_URL>/api/mcp/http` with no
   token, as for Claude Desktop.
-- **An OAuth Client ID and Client Secret**: it cannot connect to Agnes today.
-  Say so, with the reason below, and stop.
+- **An OAuth Client ID and Client Secret**: see *Gemini, and clients that
+  want a Client ID* below.
 
 ## Gemini, and clients that want a Client ID
 
-Ask what the client's connector form asks for, and answer from that. Do not
-offer the header recipe to a client with no header field, and do not invent
-a setting or a config path.
+Ask which product they mean and what its connector form asks for, and answer
+from that. Do not offer the header recipe to a client with no header field,
+and do not invent a setting or a config path.
 
-- **An OAuth Client ID and Client Secret**: say plainly that it cannot
-  connect to Agnes today, and why. Such a client expects an administrator to
-  register it with Agnes by hand and to enter the id and secret it was given.
-  Agnes accepts only clients that register themselves when they connect, so
-  there is no Client ID or Secret to give them.
+- **Gemini Enterprise** (a custom MCP server data store, set up in Google
+  Cloud, whose form asks for a Client ID and Client Secret): it can connect.
+  Whoever manages Gemini Enterprise for their company registers it with Agnes
+  once and enters the two values in that form; after that each person signs
+  in with their own Agnes account. Send them to
+  **/documentation/connect-your-tools#gemini-enterprise**, which has the one-off
+  command and every field of the form. Do not retype the command from
+  memory.
+- **Another client that asks for a Client ID and Client Secret**: the same
+  one-off registration can work, but only when that client's callback
+  address is allowed on this instance, which is an admin setting; see *When
+  it does not work*. Say you have not confirmed that client, point to the
+  Gemini Enterprise page as the pattern, and do not promise it works.
 - **Only a URL, then a sign-in**: give them `<BASE_URL>/api/mcp/http` with no
   token, as for Claude Desktop. If the sign-in is refused because the
   redirect is not allowed, that is an admin setting; see *When it does not
   work*.
-- **The Gemini app** is not in the connector picker at **/home#connect**:
-  Google offers custom servers in it only on some personal Google accounts,
-  not on work (Workspace) accounts, so most people at work cannot add one.
+- **The Gemini app** (gemini.google.com) is not Gemini Enterprise. Google
+  offers custom connectors in it only to personal Google accounts in the US,
+  so a work account cannot add Agnes there.
 
 When it cannot connect, offer a client that works: Claude Desktop, claude.ai
 or ChatGPT with the connector URL, or Claude Code, Cursor or VS Code.

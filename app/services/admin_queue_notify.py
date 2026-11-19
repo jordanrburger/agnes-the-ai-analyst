@@ -56,9 +56,7 @@ class RolledUpQueue:
     body: Callable[[int], str] | None = None
 
     def text(self, count: int) -> tuple[str, str | None]:
-        from app.services.improvement_waiting import one_count_on
-
-        if self.name and self.body and one_count_on():
+        if self.name and self.body:
             return self.name, self.body(count)
         return self.title(count), None
 
@@ -82,10 +80,8 @@ def _open_proposals(target_kind: str) -> Callable[[], int | None]:
 
 
 def _memory_review_count() -> int | None:
-    from app.services.improvement_waiting import one_count_on, review_waiting
+    from app.services.improvement_waiting import review_waiting
 
-    if not one_count_on():
-        return _open_proposals("memory")()
     waiting = review_waiting()
     return None if waiting is None else waiting.total
 
@@ -311,11 +307,32 @@ def _certification_card(row: dict) -> dict:
     }
 
 
+def _hint_place(row: dict) -> str | None:
+    hint = row.get("source_hint")
+    if not isinstance(hint, dict):
+        return None
+    from app.api.cant_answer import hints_enabled
+
+    if not hints_enabled():
+        return None
+    place = " / ".join(str(hint.get(key)) for key in ("system", "location") if hint.get(key))
+    report = str(hint.get("report") or "")
+    if place and report:
+        return f"In {place}, used by {report}"
+    if place:
+        return f"In {place}"
+    return f"Used by {report}" if report else None
+
+
 def _data_request_card(row: dict) -> dict:
     people = int(row.get("people") or 0)
     return {
         "title": _shorten(row.get("what")) or "Data request",
-        "body": _join("Data isn't in Agnes", f"{people} {'person' if people == 1 else 'people'}" if people else None),
+        "body": _join(
+            "Data isn't in Agnes",
+            f"{people} {'person' if people == 1 else 'people'}" if people else None,
+            _shorten(_hint_place(row), 100) or None,
+        ),
         "url": "/admin/improvement/data-requests",
     }
 
@@ -453,13 +470,19 @@ def outcome_text(queue_key: str, state: dict | None) -> str:
     return builder(state.get("actor")) if builder else "Handled"
 
 
+COUNTED_IN_REVIEW_QUEUE_KEYS = ("semantic_findings",)
+
+
 def _decision_queue_keys() -> list[str]:
     from app.web.admin_signals import ZONE_NEEDS_YOU, signals_for_zone
 
     return [
-        spec.key
-        for spec in signals_for_zone(ZONE_NEEDS_YOU)
-        if spec.severity == "action" and spec.key not in ROLLED_UP_QUEUE_KEYS
+        *(
+            spec.key
+            for spec in signals_for_zone(ZONE_NEEDS_YOU)
+            if spec.severity == "action" and spec.key not in ROLLED_UP_QUEUE_KEYS
+        ),
+        *COUNTED_IN_REVIEW_QUEUE_KEYS,
     ]
 
 

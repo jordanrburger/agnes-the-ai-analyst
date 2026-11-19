@@ -1,5 +1,5 @@
 import { Button, Checkbox, TextInput } from '@keboola/design'
-import { LayersIcon, Plus, X } from '@keboola/design/icons'
+import { FolderIcon, Plus, X } from '@keboola/design/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
@@ -443,7 +443,7 @@ export function AddToSpaceDialog({
         >
           <span className="space-picker__name">
             <KindTile kind="page" size={24}>
-              <LayersIcon aria-hidden size={13} />
+              <FolderIcon aria-hidden size={13} />
             </KindTile>
             <span className="space-picker__text">
               <span className="space-picker__title">{option.name}</span>

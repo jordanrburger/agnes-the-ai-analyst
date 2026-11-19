@@ -14,6 +14,7 @@ export function AdminPersonPicker({
   taken,
   placeholder,
   blockInactive = false,
+  disabled,
 }: {
   api: ApiClient
   id: string
@@ -23,6 +24,7 @@ export function AdminPersonPicker({
   taken?: (person: PersonOption) => string | null
   placeholder?: string
   blockInactive?: boolean
+  disabled?: boolean
 }) {
   const client = useMemo(() => handoverApi(api), [api])
   const search = useCallback(
@@ -44,6 +46,7 @@ export function AdminPersonPicker({
       search={search}
       value={value}
       onChange={onChange}
+      disabled={disabled}
       taken={(person) =>
         taken?.(person) ??
         (blockInactive && (person as FoundPerson).active === false ? 'Deactivated' : null)

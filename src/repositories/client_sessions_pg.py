@@ -247,6 +247,12 @@ def _delete_projection(
         conn.execute(sa.text(f"delete from {quote_ident(table)} where session_file = any(:keys)"), {"keys": keys})
 
 
+_UNASSIGNED_SESSIONS = (
+    "select identity_id, count(*) as n from client_sessions "
+    "where owner_user_id is null and identity_id is not null group by identity_id"
+)
+
+
 def identity_of(owner_source: str | None, owner_user_id: str | None) -> str:
     if owner_user_id is None:
         return "unassigned"
@@ -402,20 +408,32 @@ _EXISTING_EVENT_KEYS = sa.text(
     "select event_key from client_session_events "
     "where part = :part and session_id = :session_id and event_key = any(cast(:keys as text[]))"
 )
-_RECEPTION_SELECT = (
+_RECEPTION_SQL = (
     "with tokens as (select t.user_id, min(t.created_at) as token_minted_at from personal_access_tokens t "
     "where t.scopes = :scope and t.revoked_at is null and t.agent_id is null "
-    "and (t.expires_at is null or t.expires_at > :now) group by t.user_id) "
-    "select u.id as user_id, u.email, u.name, k.token_minted_at, "
-    "(select max(s.last_telemetry_at) from client_sessions s where s.owner_user_id = u.id) as last_received_at, "
-    "(select max(a.timestamp) from audit_log a where a.user_id = u.id and a.action = 'session.upload' "
-    "and a.timestamp >= :since) as last_upload_at "
-    "from users u left join tokens k on k.user_id = u.id "
+    "and (t.expires_at is null or t.expires_at > :now) group by t.user_id), "
+    "received as (select s.owner_user_id as user_id, max(s.last_telemetry_at) as last_received_at "
+    "from client_sessions s where s.owner_user_id is not null {sessions_of} group by s.owner_user_id), "
+    "uploads as (select a.user_id, max(a.timestamp) as last_upload_at from audit_log a "
+    "where a.action = 'session.upload' and a.timestamp >= :since {uploads_of} group by a.user_id) "
+    "select u.id as user_id, u.email, u.name, k.token_minted_at, r.last_received_at, p.last_upload_at "
+    "from users u left join tokens k on k.user_id = u.id left join received r on r.user_id = u.id "
+    "left join uploads p on p.user_id = u.id where {people} order by u.email"
 )
 _RECEPTION_OF_HOLDERS = sa.text(
-    _RECEPTION_SELECT + "where k.user_id is not null and u.active and u.kind = 'human' order by u.email"
+    _RECEPTION_SQL.format(
+        sessions_of="and s.owner_user_id in (select user_id from tokens)",
+        uploads_of="",
+        people="k.user_id is not null and u.active and u.kind = 'human'",
+    )
 )
-_RECEPTION_OF_USERS = sa.text(_RECEPTION_SELECT + "where u.id = any(cast(:ids as text[])) order by u.email")
+_RECEPTION_OF_USERS = sa.text(
+    _RECEPTION_SQL.format(
+        sessions_of="and s.owner_user_id = any(cast(:ids as text[]))",
+        uploads_of="and a.user_id = any(cast(:ids as text[]))",
+        people="u.id = any(cast(:ids as text[]))",
+    )
+)
 _LOCK_EVENT_SOURCE = sa.text(f"select source from client_session_events where {_ROW_KEY} for update")
 _REPLACE_EVENT = _with_attrs(
     sa.text(
@@ -1924,29 +1942,124 @@ class ClientSessionsPgRepository:
             "identities": [dict(row) for row in identities],
         }
 
-    def list_identities(self, *, unassigned_only: bool, limit: int) -> list[dict]:
+    def hint_accounts(self, emails: list[str], *, named: bool) -> list[dict]:
+        if not emails and not named:
+            return []
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
                     sa.text(
-                        "select i.*, (select count(*) from client_sessions s where s.identity_id = i.id) as sessions "
-                        "from client_identities i where (:all or i.user_id is null) "
-                        "order by i.last_seen_at desc, i.id limit :limit"
+                        "select id, email, name from users where active and kind = 'human' "
+                        "and (lower(email) = any(cast(:emails as varchar[])) or (:named and name is not null))"
                     ),
-                    {"all": not unassigned_only, "limit": limit},
+                    {"emails": emails, "named": named},
                 )
                 .mappings()
                 .all()
             )
-        return [dict(r) for r in rows]
+        return [dict(row) for row in rows]
+
+    def identities_to_announce(self, since: datetime, threshold: int, *, hints: bool) -> list[str]:
+        with self._engine.connect() as conn:
+            return list(
+                conn.execute(
+                    sa.text(
+                        "select i.id from client_identities i join (select identity_id, count(*) as sessions "
+                        "from client_sessions where owner_user_id is null and last_received_at >= :since "
+                        "and identity_id is not null group by identity_id) s on s.identity_id = i.id "
+                        "where i.user_id is null and i.admin_notified_at is null and (s.sessions >= :threshold "
+                        "or (:hints and (i.hint_user_email is not null or i.hint_agnes_user is not null))) "
+                        "order by i.id"
+                    ),
+                    {"since": since, "threshold": threshold, "hints": hints},
+                ).scalars()
+            )
+
+    def announced_identities_waiting(self, since: datetime) -> int:
+        with self._engine.connect() as conn:
+            return int(
+                conn.execute(
+                    sa.text(
+                        "select count(*) from client_identities i where i.user_id is null "
+                        "and i.admin_notified_at is not null and exists (select 1 from client_sessions s "
+                        "where s.identity_id = i.id and s.owner_user_id is null and s.last_received_at >= :since)"
+                    ),
+                    {"since": since},
+                ).scalar_one()
+            )
+
+    def mark_identities_announced(self, identity_ids: list[str]) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "update client_identities set admin_notified_at = now() "
+                    "where id = any(cast(:ids as varchar[])) and admin_notified_at is null"
+                ),
+                {"ids": identity_ids},
+            )
+
+    def list_identities(
+        self,
+        *,
+        unassigned_only: bool,
+        unassigned_sessions_only: bool = False,
+        limit: int,
+        after: tuple | None = None,
+        paged: bool = False,
+    ) -> tuple[list[dict], int | None]:
+        params: dict[str, Any] = {"all": not unassigned_only, "limit": limit}
+        scope = "where (:all or i.user_id is null)"
+        sessions = "(select count(*) from client_sessions s where s.identity_id = i.id) as sessions"
+        if not paged:
+            with self._engine.connect() as conn:
+                rows = (
+                    conn.execute(
+                        sa.text(
+                            f"select i.*, {sessions} from client_identities i {scope} "
+                            "order by i.last_seen_at desc, i.id limit :limit"
+                        ),
+                        params,
+                    )
+                    .mappings()
+                    .all()
+                )
+            return [dict(r) for r in rows], None
+        later = "i.last_seen_at < :ts or (i.last_seen_at = :ts and i.id > :id)"
+        if unassigned_sessions_only:
+            join, order = "join", "w.n desc, i.last_seen_at desc, i.id"
+            keyset = f"w.n < :n or (w.n = :n and ({later}))"
+            keys: tuple[str, ...] = ("n", "ts", "id")
+        else:
+            join, order, keyset, keys = "left join", "i.last_seen_at desc, i.id", later, ("ts", "id")
+        page_filter = ""
+        if after:
+            params.update(zip(keys, after, strict=True))
+            page_filter = f" and ({keyset})"
+        source = f"from client_identities i {join} ({_UNASSIGNED_SESSIONS}) w on w.identity_id = i.id {scope}"
+        with self._engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"select i.*, {sessions}, coalesce(w.n, 0) as unassigned_sessions "
+                        f"{source}{page_filter} order by {order} limit :limit"
+                    ),
+                    params,
+                )
+                .mappings()
+                .all()
+            )
+            counted = source if unassigned_sessions_only else f"from client_identities i {scope}"
+            total = conn.execute(sa.text(f"select count(*) {counted}"), {"all": not unassigned_only}).scalar_one()
+        return [dict(r) for r in rows], int(total)
 
     def get_identity(self, identity_id: str) -> dict | None:
         with self._engine.connect() as conn:
             row = (
                 conn.execute(
                     sa.text(
-                        "select i.*, (select count(*) from client_sessions s where s.identity_id = i.id) as sessions "
-                        "from client_identities i where i.id = :id"
+                        "select i.*, c.sessions, c.unassigned_sessions from client_identities i, "
+                        "(select count(*) as sessions, count(*) filter (where owner_user_id is null) "
+                        "as unassigned_sessions from client_sessions where identity_id = :id) c where i.id = :id"
                     ),
                     {"id": identity_id},
                 )
@@ -2019,8 +2132,8 @@ class ClientSessionsPgRepository:
             _lock_identities(conn, [identity_id])
             found = conn.execute(
                 sa.text(
-                    "update client_identities set user_id = null, assigned_by = null, assigned_at = null "
-                    "where id = :id returning id"
+                    "update client_identities set user_id = null, assigned_by = null, assigned_at = null, "
+                    "admin_notified_at = null where id = :id returning id"
                 ),
                 {"id": identity_id},
             ).first()

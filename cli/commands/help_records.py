@@ -44,6 +44,10 @@ def _fail(resp) -> None:
     raise typer.Exit(1)
 
 
+def _source() -> None:
+    typer.echo("source: server")
+
+
 def _who(ref: dict) -> str:
     return ref.get("name") or ref.get("email") or ref.get("user_id") or "?"
 
@@ -63,7 +67,11 @@ def list_records(
     cursor: str | None = typer.Option(None, "--cursor", help="next_cursor of the previous page"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ) -> None:
-    """List the Help Records you are a party to, newest first."""
+    """List the Help Records you are a party to, newest first.
+
+    Help Records live only on the server, so there is no local copy to choose; the output ends with
+    `source: server`.
+    """
     params = {"as": role.value}
     if cursor:
         params["cursor"] = cursor
@@ -78,11 +86,13 @@ def list_records(
         return
     if not body["data"]:
         typer.echo("No Help Records.")
+        _source()
         return
     for item in body["data"]:
         typer.echo(_line(item))
     if body["has_more"]:
         typer.echo(f"{len(body['data'])} of {body['total']} shown; more: add --cursor {body['next_cursor']}")
+    _source()
 
 
 @help_records_app.command("decide")

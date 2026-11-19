@@ -1,6 +1,6 @@
 ---
 name: artifact-publisher
-description: Publish HTML/Markdown documents to Agnes Artifacts — a self-contained document service with a stable reader-host link, versions, Reader/Commenter/Editor roles, sharing with groups or named people, public links, comments, HTML/Markdown Pages with their own reader links, published Spaces with authored or generated index homepages, atomic curation, explicit agent content editing grants and design systems. Use when the user wants to share a document, report, diagram or dashboard as a link, publish a new version, change who can open it, or apply a design system — including when the artifact should contain a chart, dashboard, map, 3D visual, data table, network diagram, or formula. Also use to change text, a sentence, a number, a name or a link label in an existing artifact without touching its look.
+description: Publish HTML/Markdown documents to Agnes Artifacts — a self-contained document service with a stable reader-host link, versions, Reader/Commenter/Editor roles, sharing with groups or named people, public links, comments, HTML/Markdown Pages with their own reader links, published Spaces with authored or generated index homepages, atomic curation, explicit agent content editing grants and design systems. Use when the user asks for a dashboard or report (an artifact, not a hosted data app, unless they ask for an app), or wants to share a document, report, diagram or dashboard as a link, publish a new version, change who can open it, or apply a design system — including when the artifact should contain a chart, dashboard, map, 3D visual, data table, network diagram, or formula. Also use to change text, a sentence, a number, a name or a link label in an existing artifact without touching its look.
 ---
 
 # Agnes Artifacts
@@ -15,6 +15,16 @@ Content stays on the instance unless the owner makes a public link.
 The feature is off by default. If every call answers `501
 requires_postgres_backend`, or the tools report Artifacts as unavailable,
 tell the user Artifacts is not turned on for this instance; do not retry.
+
+## Artifact or data app?
+
+A dashboard or a report is an artifact by default, with live data queries
+(skill `artifact-live-data`) when the numbers must stay current. A hosted data
+app runs its own container and costs many times more. Build a data app only
+when the person asks for an app, or the need is something an artifact cannot
+do: its own code or backend, a multi-step workflow, writing its own stored
+records, or input that must be saved. When unsure, build the artifact, and
+mention that an app is possible only if one clearly fits.
 
 ## Edit an existing artifact (change words or numbers)
 

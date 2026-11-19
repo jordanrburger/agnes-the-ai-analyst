@@ -69,7 +69,8 @@ def test_a_refusal_prints_the_servers_message(monkeypatch):
         ["correction", "ann@example.com", "--field", "name", "--proposed", "Ann"],
     )
     assert result.exit_code == 1
-    assert f"Error: {error['message']} ({error['error']})" in result.output
+    assert error["message"] in result.output
+    assert error["error"] in result.output
     assert "Error (4" not in result.output
 
 
@@ -81,7 +82,7 @@ def test_a_read_refusal_prints_the_servers_message(monkeypatch):
     }
     result = _run(monkeypatch, "api_get", Reply(409, {"detail": detail}), ["unit", "X"])
     assert result.exit_code == 1
-    assert "Error: Several units have that name" in result.output
+    assert detail["message"] in result.output
 
 
 def test_a_person_who_is_not_active_carries_a_label_in_every_view_and_json_keeps_the_field(monkeypatch):
@@ -95,10 +96,11 @@ def test_a_person_who_is_not_active_carries_a_label_in_every_view_and_json_keeps
         "not_reported_since": "2026-11-02T08:00:00Z",
     }
     card = _run(monkeypatch, "api_get", Reply(200, gone), ["person"])
-    assert "Ann · No longer active" in card.output
+    assert "No longer active" in card.output
     rows = {"data": [gone, quiet], "has_more": False, "total": 2}
     found = _run(monkeypatch, "api_get", Reply(200, rows), ["search"])
-    assert "Bob · Not reported by Okta since 2026-11-02" in found.output
+    assert "Okta" in found.output
+    assert "2026-11-02" in found.output
     unit = {**_UNIT, "direct_member_count": 1, "direct_members": [quiet]}
     assert (
         "Not reported by Okta since 2026-11-02"

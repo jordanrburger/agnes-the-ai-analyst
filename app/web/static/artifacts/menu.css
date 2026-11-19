@@ -299,6 +299,17 @@ html.agnes-presenting .pubspace-return { display: none; }
 .pubchip:hover { opacity: .9; }
 .pubchip:focus-visible { outline: 2px solid var(--pubmenu-ink); outline-offset: 2px; }
 html.agnes-presenting .pubchip { display: none; }
+.pubchips {
+  position: fixed;
+  z-index: 2147483101;
+  display: inline-flex;
+  flex-wrap: wrap;
+  max-width: calc(100vw - 1rem);
+  gap: .4rem;
+}
+.pubchips[hidden] { display: none; }
+.pubchips .pubchip { position: static; }
+html.agnes-presenting .pubchips { display: none; }
 @media (max-width: 600px) {
   .pubchip { min-height: 44px; padding: .5rem 1rem; }
 }

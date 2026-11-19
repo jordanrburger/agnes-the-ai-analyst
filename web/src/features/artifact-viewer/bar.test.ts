@@ -64,6 +64,49 @@ describe('space menu item', () => {
   })
 })
 
+describe('offer ownership menu item', () => {
+  it('opens the offer dialog for the owner', () => {
+    const open = vi.fn()
+    const items = viewerMenu(
+      artifact,
+      { level: 'owner' } as never,
+      handlers({ offer: { open, review: vi.fn(), waiting: false } }),
+    )
+    const item = items.find((i) => i.label === 'Offer ownership…')
+    item?.onSelect?.()
+    expect(open).toHaveBeenCalled()
+  })
+
+  it('opens Settings › Ownership while an offer waits', () => {
+    const open = vi.fn()
+    const review = vi.fn()
+    const items = viewerMenu(
+      artifact,
+      { level: 'owner' } as never,
+      handlers({ offer: { open, review, waiting: true } }),
+    )
+    expect(labels(items)).not.toContain('Offer ownership…')
+    const item = items.find((i) => i.label === 'Ownership offer waiting…')
+    expect(item?.disabled).toBeFalsy()
+    item?.onSelect?.()
+    expect(review).toHaveBeenCalled()
+    expect(open).not.toHaveBeenCalled()
+  })
+
+  it('stays out of the menu without a handler or in the trash', () => {
+    const none = labels(viewerMenu(artifact, { level: 'owner' } as never, handlers()))
+    expect(none).not.toContain('Offer ownership…')
+    const trashed = labels(
+      viewerMenu(
+        { ...artifact, status: 'trashed' } as ArtifactView,
+        { level: 'owner' } as never,
+        handlers({ offer: { open: vi.fn(), review: vi.fn(), waiting: false } }),
+      ),
+    )
+    expect(trashed).not.toContain('Offer ownership…')
+  })
+})
+
 describe('edit entry for a Sheet', () => {
   it('opens the Sheet editor instead of the document editor', () => {
     const edit = { state: 'edit', route: 'sheet' } as Parameters<typeof editHref>[0]
