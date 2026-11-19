@@ -1,0 +1,33 @@
+template:
+  title: Incident follow-up
+  department: Engineering
+  summary: After an incident someone fills in what happened; an agent proposes follow-up actions and, once the incident lead approves, each becomes a Jira issue.
+definition:
+  workflow: incident-follow-up
+  goal: "Every incident ends with agreed follow-up actions tracked in Jira"
+  trigger:
+    form:
+      fields: {incident: string, what_happened: string}
+  bindings:
+    reviewer: {agent: your-incident-reviewer}
+    lead: {person: incident-lead@example.com}
+    tracker: {jira_project: "your-site-id/OPS/Task"}
+    jira: {connection: "your-jira-connection"}
+  budget: {usd: 1}
+  do:
+    - propose:
+        agent: $bindings.reviewer
+        task: "From the incident description propose up to five follow-up actions, each with a short title and why it prevents a repeat."
+        input: {incident: $run.input.incident, description: $run.input.what_happened}
+        output_schema: {actions: [{title: string, why: string}]}
+        budget: {usd: 0.5, tokens: 40000, minutes: 5}
+    - track:
+        for:
+          in: $propose.output.actions
+          as: action
+          max_iterations: 5
+          do:
+            - issue:
+                call: jira.create_issue
+                input: {project: $bindings.tracker, summary: $action.title, description: $action.why}
+                approval: person($bindings.lead)

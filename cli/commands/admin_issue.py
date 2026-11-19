@@ -369,7 +369,8 @@ def triage_health(as_json: bool = typer.Option(False, "--json", help="Emit raw J
 
 def _move_line(m: dict) -> str:
     went = f"{m['from_name']} -> {m['to_name']}" if m.get("from_name") else m["to_name"]
-    by = f" by {m['actor']}" if m.get("actor") else ""
+    actor = m.get("actor_email") or m.get("actor")
+    by = f" by {actor}" if actor else ""
     return f"  {m['created_at']}  #{m['number']:<6} {m['move']:<18} {went}{by}"
 
 

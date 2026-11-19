@@ -10,7 +10,7 @@ from cli.client import api_delete, api_get, api_post, api_put
 from cli.commands.workflow import _fail, _resolve, workflow_app
 
 consent_app = typer.Typer(
-    help="Lend your own connection to a workflow, list consents, withdraw one.", no_args_is_help=True
+    help="Lend a connection to a workflow, list consents, withdraw one, ask lenders.", no_args_is_help=True
 )
 deputy_app = typer.Typer(help="Name, list and remove a workflow's deputies.", no_args_is_help=True)
 workflow_app.add_typer(consent_app, name="consent", rich_help_panel="People")
@@ -31,6 +31,7 @@ _WORKFLOW = typer.Argument(
     ..., metavar="WORKFLOW", callback=_resolve, help="The workflow's artifact id, share id, or link."
 )
 _STATUS_MARK = {"ok": "ok", "red": "RED", "unknown": "UNKNOWN"}
+_NOTED_OK = frozenset({"disclosure_acknowledged", "tool_changed_since_activation"})
 
 
 def _print(body: Any, as_json: bool) -> bool:
@@ -101,7 +102,7 @@ def _echo_readiness(body: dict[str, Any]) -> None:
         if changes["other"]:
             typer.echo(f"    other settings changed: {', '.join(changes['other'])}")
     for check in body["checks"]:
-        if check["status"] != "ok" or check["code"] == "disclosure_acknowledged":
+        if check["status"] != "ok" or check["code"] in _NOTED_OK:
             where = f" {check['path']}" if check["path"] else ""
             typer.echo(f"  {_STATUS_MARK[check['status']]}{where}: {check['message']} [{check['code']}]")
             _echo_fix(check)
@@ -231,7 +232,7 @@ def workflow_resume(artifact_id: str = _WORKFLOW, as_json: bool = typer.Option(F
 @workflow_app.command("handover", rich_help_panel="Run and own")
 def workflow_handover(
     artifact_id: str = _WORKFLOW,
-    new_owner: str = typer.Option(..., "--to", help="The new owner's user id."),
+    new_owner: str = typer.Option(..., "--to", help="The new owner's email or user id."),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Hand a workflow to another person (owner only)."""
@@ -265,6 +266,54 @@ def consent_list(artifact_id: str = _WORKFLOW, as_json: bool = typer.Option(Fals
         )
     if not body["data"]:
         typer.echo("No consents.")
+
+
+@consent_app.command("asked")
+def consent_asked(artifact_id: str = _WORKFLOW, as_json: bool = typer.Option(False, "--json")):
+    """Show what a workflow asks you to lend; works without access to the workflow."""
+    resp = api_get(f"/api/workflows/{artifact_id}/consent-request")
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if _print(body, as_json):
+        return
+    owner = body.get("owner_name") or body.get("owner_email") or "its owner"
+    typer.echo(f"{body.get('workflow_title') or artifact_id}, owned by {owner}")
+    for ask in body["asks"]:
+        what = f"your agent {ask['name']}" if ask["kind"] == "agent" else f"your connection {ask['name']}"
+        steps = ", ".join(step["label"] for step in ask["steps"]) or "-"
+        consent = ask.get("consent")
+        state = f"lent ([{consent['id']}])" if consent else "not lent"
+        typer.echo(f"- {what}: {state}; steps {steps}")
+        typer.echo(
+            f"  lend: --connection {ask['connection']} " + " ".join(f"--operation {op}" for op in ask["operations"])
+        )
+        typer.echo(f"  {ask['disclosure']}")
+    for row in body.get("other_consents") or []:
+        typer.echo(f"- [{row['id']}] you still lend {row['connection_ref']}, which it no longer asks for")
+
+
+@consent_app.command("ask")
+def consent_ask(
+    artifact_id: str = _WORKFLOW,
+    version: int | None = typer.Option(
+        None, "--version", min=1, help="The version to check; the active one, else the latest."
+    ),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Ask the people a workflow still waits for to lend it (owner only)."""
+    resp = api_post(f"/api/workflows/{artifact_id}/consent-asks", json={} if version is None else {"version": version})
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if _print(body, as_json):
+        return
+    if body["asked"]:
+        typer.echo(
+            f"Asked {body['asked']} for version {body['version_number']}; someone already asked is not notified twice."
+        )
+    else:
+        typer.echo(f"Version {body['version_number']} waits for no consent or lent agent.")
 
 
 @consent_app.command("grant")
@@ -366,7 +415,7 @@ def deputy_list(artifact_id: str = _WORKFLOW, as_json: bool = typer.Option(False
 @deputy_app.command("add")
 def deputy_add(
     artifact_id: str = _WORKFLOW,
-    deputy: str = typer.Argument(..., metavar="USER", help="The deputy's user id."),
+    deputy: str = typer.Argument(..., metavar="USER", help="The deputy's email or user id."),
     until: str = typer.Option(..., "--until", help="ISO timestamp when the grant ends (at most 366 days ahead)."),
     as_json: bool = typer.Option(False, "--json"),
 ):
@@ -382,7 +431,7 @@ def deputy_add(
 @deputy_app.command("remove")
 def deputy_remove(
     artifact_id: str = _WORKFLOW,
-    deputy: str = typer.Argument(..., metavar="USER", help="The deputy's user id."),
+    deputy: str = typer.Argument(..., metavar="USER", help="The deputy's email or user id."),
 ):
     """End a deputy grant (owner only)."""
     resp = api_delete(f"/api/workflows/{artifact_id}/deputies/{deputy}")
@@ -544,8 +593,10 @@ def _echo_webhook_trigger(body: dict[str, Any]) -> None:
     typer.echo(f"Limits: {body['rate_limit_per_hour']} an hour, {body['max_concurrent_runs']} open at once")
     typer.echo(
         f"Last 24 hours: accepted {body['accepted_24h']}, ignored {body['ignored_24h']}, "
-        f"over the limit {body['rate_limited_24h'] + body['rejected_24h']}"
+        f"over the hourly limit {body['rate_limited_24h']}, "
+        f"turned away (too many open runs or an old address) {body['rejected_24h']}"
     )
+    typer.echo("Calls with a wrong signature or an old timestamp are not counted; the audit log has them.")
     if body.get("last_delivery_at"):
         typer.echo(f"Last delivery: {body['last_delivery_at']}")
 

@@ -7,8 +7,10 @@ import httpx
 import pytest
 import sqlalchemy as sa
 
+from app.api.v2_cache import TTLCache
 from connectors.sharepoint import content_delta, crawler, graph_client
 from connectors.sharepoint.access.http import AccessHttp
+from connectors.sharepoint.drive_paths import ITEM_REL_PATH_SELECT
 from connectors.sharepoint.settings import SharePointSettings
 from src.repositories import (
     corpus_file_sources_repo,
@@ -52,6 +54,7 @@ class FakeGraph:
         self.next_cursor = f"{DELTA}?token=c1"
         self.delta_urls: list[str] = []
         self.items: dict[str, dict] = {}
+        self.rel_path_lookups: list[str] = []
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         path = urlsplit(str(request.url)).path
@@ -65,6 +68,8 @@ class FakeGraph:
             return httpx.Response(200, content=b"bytes")
         if path.startswith(ITEM_PREFIX):
             item_id = path.removeprefix(ITEM_PREFIX)
+            if request.url.params.get("$select") == ITEM_REL_PATH_SELECT:
+                self.rel_path_lookups.append(item_id)
             bodies = {
                 "folder-a": {
                     "id": "folder-a",
@@ -167,6 +172,7 @@ def _rows(engine, sql: str) -> list[tuple]:
 def env(pg_env, monkeypatch):  # noqa: F811
     from src.repositories import sharepoint_acl_repo
 
+    monkeypatch.setattr(content_delta, "_ROUTE_CACHE", TTLCache(maxsize=16, ttl_seconds=3600))
     _seed_uploader("uploader1")
     _seed_collection(collection_id="col_a", created_by="uploader1")
     source_connections_repo().create(
@@ -232,6 +238,28 @@ def test_a_run_and_a_deferral_are_logged_without_item_names(env, pg_env, caplog)
     for event in ("finished", "deferred"):
         assert any(f": {event} connection=conn1 drive={DRIVE} " in m for m in events), event
     assert not any("item-new" in m or "folder-a" in m for m in events)
+
+
+def test_scope_routes_are_resolved_once_and_again_after_the_scope_changes(env, pg_env):  # noqa: F811
+    content_delta.run_content_delta("conn1", DRIVE)
+    assert env.rel_path_lookups == ["folder-a"]
+    content_delta.run_content_delta("conn1", DRIVE)
+    assert env.rel_path_lookups == ["folder-a"]
+    source_connections_repo().update(
+        "conn1",
+        config={
+            "scopes": [
+                {
+                    "source_scope_id": "folder-a",
+                    "drive_id": DRIVE,
+                    "collection_id": "col_a",
+                    "excluded_subtrees": [{"kind": "folder", "item_id": "folder-x"}],
+                }
+            ]
+        },
+    )
+    content_delta.run_content_delta("conn1", DRIVE)
+    assert env.rel_path_lookups == ["folder-a", "folder-a", "folder-x"]
 
 
 def test_file_moved_out_of_every_scope_is_deleted(env, pg_env):  # noqa: F811
@@ -317,6 +345,21 @@ def test_first_activation_seeds_the_latest_cursor_and_asks_for_the_catch_up_once
     assert [u for u in env.delta_urls if "token=seed" in u] != []
     assert not any(u.endswith("token=c0") for u in env.delta_urls)
     assert _rows(pg_env, "SELECT content_read_at IS NOT NULL FROM sp_drives") == [(True,)]
+
+
+def test_a_drive_prepared_for_its_first_listing_is_listed_from_its_start_without_a_catch_up(env, pg_env):  # noqa: F811
+    with pg_env.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE sp_drives SET content_cursor = :c, content_completed_gen = 0"),
+            {"c": content_delta.first_listing_cursor(DRIVE)},
+        )
+    env.page = [_file("item-old", "folder-a")]
+    seen = []
+    result = content_delta.run_content_delta("conn1", DRIVE, on_activation=lambda: seen.append(1))
+    assert result["status"] == "done" and result["new"] == 1
+    assert seen == [] and env.downloads == ["item-old"]
+    assert len(env.delta_urls) == 1 and "token=" not in env.delta_urls[0]
+    assert _rows(pg_env, "SELECT content_cursor FROM sp_drives") == [(f"{DELTA}?token=c1",)]
 
 
 def test_a_connection_never_deletes_a_file_another_connection_of_the_collection_tracks(env, pg_env):  # noqa: F811

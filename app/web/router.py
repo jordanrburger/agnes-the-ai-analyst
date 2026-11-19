@@ -652,14 +652,13 @@ def _memory_review_main_nav(user: dict | None) -> dict[str, int] | None:
         from app.auth.access import is_admin_session
         from app.services.memory_queue_counts import cached_count
         from src.corporate_memory.curation import (
-            curator_tools_on,
             explicit_curated_domain_ids,
             memory_review_reachable,
             metric_owner_scope,
         )
         from src.corporate_memory.curator_queue import open_memory_proposals, ready_count
 
-        if not curator_tools_on() or is_admin_session(user):
+        if is_admin_session(user):
             return None
         if memory_review_reachable(user):
             if _curator_work_in_knowledge(user):

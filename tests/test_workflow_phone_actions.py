@@ -237,7 +237,7 @@ def _definition_with_a_read() -> dict:
 
 @pytest.fixture
 def phone_switches(monkeypatch):
-    monkeypatch.setattr("app.switches.switch_value", lambda name: name in {"workflow_phone_calls", "voice_calls"})
+    monkeypatch.setattr("app.switches.switch_value", lambda name: name == "voice_calls")
 
 
 def test_a_phone_is_a_disclosure_destination_that_needs_an_acknowledgement(phone_switches, monkeypatch):

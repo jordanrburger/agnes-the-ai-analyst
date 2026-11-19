@@ -11,9 +11,7 @@ const routes = import.meta.glob(
 
 const PREDATES_THE_GUARD = new Set([
   'routes/admin/extraction.tsx',
-  'routes/admin/improvement/conflicts.tsx',
   'routes/admin/improvement/health.tsx',
-  'routes/admin/improvement/impact.tsx',
   'routes/admin/improvement/index.tsx',
   'routes/admin/improvement/items/index.tsx',
   'routes/admin/improvement/questions.tsx',
@@ -23,9 +21,9 @@ const PREDATES_THE_GUARD = new Set([
 
 const DECIDED: Record<string, string> = {
   'features/people/usePeopleChartPage.tsx':
-    'D78: The People chart keeps the view tabs (Reporting lines, Everyone, Units) and its views (People, People and agents).',
+    'D79: The People chart keeps the view tabs (Reporting lines, Everyone, Units) and its views (People, People and agents).',
   'features/people/usePeopleListPage.tsx':
-    'D78: The People list keeps the view tabs and its views (Everyone, My unit, Leads, Agents), as the approved People design draws them.',
+    'D79: The People list keeps the view tabs and its views (Everyone, My unit, Leads, Agents), as the approved People design draws them.',
 }
 
 const withBoth = () =>

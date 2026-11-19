@@ -29,7 +29,9 @@ export interface ContentsTreeProps {
     items: { id: string; label: string; href: string; icon?: ReactNode }[]
   }
   notice?: string
-  link?: { label: string; href: string; external?: boolean }
+  link?:
+    | { label: string; href: string; external?: boolean }
+    | { label: string; onSelect: () => void }
   onNavigate?: (href: string) => void
   footer?: ReactNode
 }
@@ -64,13 +66,17 @@ function Row({
   const name = item.locked ? (
     <span className="contents-tree__name contents-tree__name--locked">
       <LockIcon aria-hidden size={12} />
-      <span className="contents-tree__text">{item.label}</span>
+      <span className="contents-tree__text" title={item.label}>
+        {item.label}
+      </span>
       <span className="tw:sr-only">, you can’t open it</span>
     </span>
   ) : !item.current && item.onSelect ? (
     <button type="button" className="contents-tree__name" title={item.meta} onClick={item.onSelect}>
       {item.icon}
-      <span className="contents-tree__text">{item.label}</span>
+      <span className="contents-tree__text" title={item.label}>
+        {item.label}
+      </span>
     </button>
   ) : item.current || !item.href ? (
     <span
@@ -79,7 +85,9 @@ function Row({
       tabIndex={item.current ? -1 : undefined}
     >
       {item.icon}
-      <span className="contents-tree__text">{item.label}</span>
+      <span className="contents-tree__text" title={item.label}>
+        {item.label}
+      </span>
     </span>
   ) : (
     <AppLink
@@ -95,7 +103,9 @@ function Row({
       {...(item.external ? { target: '_blank', rel: 'noopener' } : {})}
     >
       {item.alias ? <Link2Icon aria-hidden size={14} /> : item.icon}
-      <span className="contents-tree__text">{item.label}</span>
+      <span className="contents-tree__text" title={item.label}>
+        {item.label}
+      </span>
       {item.alias && <span className="tw:sr-only">, also here</span>}
     </AppLink>
   )
@@ -223,16 +233,21 @@ export function ContentsTree({
         </section>
       )}
       {notice && <p className="contents-tree__notice">{notice}</p>}
-      {link && (
-        <AppLink
-          className="contents-tree__link"
-          href={link.href}
-          {...(link.external ? { target: '_blank', rel: 'noopener' } : {})}
-        >
-          {link.label}
-          {link.external ? ' ↗' : ''}
-        </AppLink>
-      )}
+      {link &&
+        ('onSelect' in link ? (
+          <button type="button" className="contents-tree__link" onClick={link.onSelect}>
+            {link.label}
+          </button>
+        ) : (
+          <AppLink
+            className="contents-tree__link"
+            href={link.href}
+            {...(link.external ? { target: '_blank', rel: 'noopener' } : {})}
+          >
+            {link.label}
+            {link.external ? ' ↗' : ''}
+          </AppLink>
+        ))}
     </nav>
   )
 }

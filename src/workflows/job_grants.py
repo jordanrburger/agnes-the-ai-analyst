@@ -8,6 +8,7 @@ NOT_INSTANCE_WORKFLOW = "not_instance_workflow"
 JOB_NOT_GRANTED = "job_not_granted"
 SERVICE_ACCOUNT_INACTIVE = "service_account_inactive"
 SERVICE_ACCOUNT_CHANGED = "service_account_changed"
+JOB_HAS_SCHEDULE = "job_has_schedule"
 
 
 class GrantRefused(WorkflowError):
@@ -29,7 +30,19 @@ def check_job_start(artifact_id: str, app_id: str, job_name: str) -> str | None:
     grant = job_grant(artifact_id)
     if grant is None or grant["app_id"] != app_id or grant["job_name"] != job_name:
         return JOB_NOT_GRANTED
+    if _own_schedule(app_id, job_name) is not None:
+        return JOB_HAS_SCHEDULE
     return _account_problem(data_apps_repo().get(app_id), grant["service_account_id"])
+
+
+def _own_schedule(app_id: str, job_name: str) -> str | None:
+    from src.data_apps.jobs import MANUAL
+    from src.repositories import data_app_jobs_repo
+
+    job = data_app_jobs_repo().get_job(app_id, job_name)
+    if job is None or job["schedule"] == MANUAL:
+        return None
+    return str(job["schedule"])
 
 
 def _account_problem(app: dict[str, Any] | None, granted_account_id: str) -> str | None:
@@ -60,6 +73,12 @@ def grant_job(*, actor: Any, actor_user_id: str, artifact_id: str, app_slug: str
         raise GrantRefused(f"no app {app_slug!r}")
     if data_app_jobs_repo().get_job(app["id"], job_name) is None:
         raise GrantRefused(f"the app {app_slug!r} declares no job {job_name!r}")
+    schedule = _own_schedule(app["id"], job_name)
+    if schedule is not None:
+        raise GrantRefused(
+            f"the job {job_name!r} still starts on its own schedule ({schedule}); set its schedule to manual in "
+            "agnes-config/jobs.json and deploy the app, so only this workflow starts it"
+        )
     ref = service_account_of(app)
     account = active_service_account(ref) if ref else None
     if account is None:

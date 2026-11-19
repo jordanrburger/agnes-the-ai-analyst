@@ -104,9 +104,11 @@ itself (it cannot start, it crashes) is a retryable service error, never a verdi
 verdict about input that was never checked is false, and replayed under an `Idempotency-Key`
 it is permanent (`EvaluatorUnavailable`, `503 evaluator_unavailable`).
 
-Whose schema it is does not matter, only that it is not ours. The two callers today are a
-`response_format` schema (`app/chat/structured_output.py`) and an upstream MCP server's tool
-`outputSchema`, which the MCP SDK checks with `jsonschema.validate` in the calling process
+Whose schema it is does not matter, only that it is not ours. The callers today are a
+`response_format` schema (`app/chat/structured_output.py`), a workflow step's arguments against the
+upstream tool's registered `input_schema` (`src/workflows/actions/tools.py::_check_arguments`: a mismatch or
+an unevaluable schema refuses the step, an evaluator that is down blocks the run for a retry) and an upstream
+MCP server's tool `outputSchema`, which the MCP SDK checks with `jsonschema.validate` in the calling process
 unless told otherwise (`mcp/client/session.py::_validate_tool_result`, default registry, on the
 event loop): every session the connector opens is a
 `connectors/mcp/bounded_session.py::BoundedClientSession`, whose one override hands that check

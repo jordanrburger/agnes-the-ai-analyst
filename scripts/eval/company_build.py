@@ -7,7 +7,7 @@ import re
 import time
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -992,6 +992,44 @@ def load_saved(
     return ingest_and_verify(driver, fixture, build, collections, log=log, source_status=source_status)
 
 
+@dataclass
+class Ingest:
+    written: int = 0
+    rejected: list[dict[str, Any]] = field(default_factory=list)
+    pruned: int = 0
+    pruned_rejections: list[dict[str, Any]] = field(default_factory=list)
+    resolution: dict[str, Counter[str]] = field(default_factory=lambda: defaultdict(Counter))
+
+
+def ingest_rows(
+    driver: Driver,
+    fixture: Fixture,
+    rows: Sequence[dict[str, Any]],
+    collections: Mapping[str, str],
+    *,
+    prune: bool = False,
+    source_status: bool = False,
+) -> Ingest:
+    documents = {d.id: d for d in fixture.documents}
+    ingest = Ingest()
+    for row in rows:
+        document = documents[str(row["doc_id"])]
+        report = ingest_document(driver, document, row, collections, source_status=source_status)
+        rejected = list(report.get("claims_rejected") or [])
+        if rejected and prune:
+            ingest.pruned_rejections += [
+                {"doc_id": row["doc_id"], "reason": r.get("reason"), "row": r.get("row")} for r in rejected
+            ]
+            ingest.pruned += prune_rejected(row, rejected)
+            add_resolution(ingest.resolution, report)
+            report = ingest_document(driver, document, row, collections, source_status=source_status)
+            rejected = list(report.get("claims_rejected") or [])
+        ingest.written += int(report.get("claims_written") or 0)
+        ingest.rejected += [dict(r) | {"doc_id": row["doc_id"]} for r in rejected]
+        add_resolution(ingest.resolution, report)
+    return ingest
+
+
 def ingest_and_verify(
     driver: Driver,
     fixture: Fixture,
@@ -1001,15 +1039,21 @@ def ingest_and_verify(
     log: Callable[[str], None] = print,
     source_status: bool = False,
 ) -> dict[str, Any]:
-    documents = {d.id: d for d in fixture.documents}
-    written = 0
-    rejected: list[dict[str, Any]] = []
-    resolution: dict[str, Counter[str]] = defaultdict(Counter)
-    for row in build.extracted:
-        report = ingest_document(driver, documents[str(row["doc_id"])], row, collections, source_status=source_status)
-        written += int(report.get("claims_written") or 0)
-        rejected += [dict(r) | {"doc_id": row["doc_id"]} for r in report.get("claims_rejected") or []]
-        add_resolution(resolution, report)
+    ingest = ingest_rows(driver, fixture, build.extracted, collections, source_status=source_status)
+    return verify_ingest(driver, fixture, build, ingest, log=log)
+
+
+def verify_ingest(
+    driver: Driver,
+    fixture: Fixture,
+    build: SavedBuild,
+    ingest: Ingest,
+    *,
+    log: Callable[[str], None] = print,
+) -> dict[str, Any]:
+    written = ingest.written
+    rejected = ingest.rejected
+    resolution = ingest.resolution
     resolved = {key: dict(sorted(counts.items())) for key, counts in sorted(resolution.items())}
     if resolved:
         log(f"build: resolution {json.dumps(resolved, sort_keys=True)}")
@@ -1411,18 +1455,7 @@ def build_company(
         log=log,
     )
 
-    documents = {d.id: d for d in fixture.documents}
-    pruned = 0
-    written = 0
-    rejections: list[dict[str, Any]] = []
-    for row in extracted:
-        report = ingest_document(driver, documents[str(row["doc_id"])], row, collections)
-        rejected = list(report.get("claims_rejected") or [])
-        if rejected:
-            rejections += [{"doc_id": row["doc_id"], "reason": r.get("reason"), "row": r.get("row")} for r in rejected]
-            pruned += prune_rejected(row, rejected)
-            report = ingest_document(driver, documents[str(row["doc_id"])], row, collections)
-        written += int(report.get("claims_written") or 0)
+    ingest = ingest_rows(driver, fixture, extracted, collections, prune=True)
     usage_cost = round(budget.spent(), 4)
     manifest = {
         **summary,
@@ -1431,9 +1464,9 @@ def build_company(
         "ontology_model": ontology_model,
         "lock_version": lock.raw.get("version"),
         "documents": len(fixture.documents),
-        "claims_written": written,
-        "claims_pruned_after_rejection": pruned,
-        "rejections": rejections,
+        "claims_written": ingest.written,
+        "claims_pruned_after_rejection": ingest.pruned,
+        "rejections": ingest.pruned_rejections,
         "cost_usd": usage_cost,
         "ontology_provenance": {
             "input_documents": [d.id for d in train],
@@ -1444,7 +1477,7 @@ def build_company(
     }
     write_build(out, ontology_text, extracted, manifest)
     build = read_build(out)
-    outcome = ingest_and_verify(driver, fixture, build, collections, log=log)
+    outcome = verify_ingest(driver, fixture, build, ingest, log=log)
     log(f"build: saved to {out}; cost ${usage_cost:.2f}")
     return manifest | {"verified": outcome, "out": str(out), "tree_sha256": tree_digest(out)}
 
