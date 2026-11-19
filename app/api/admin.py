@@ -4733,6 +4733,8 @@ def _validate_extraction_section(sections: dict[str, dict[str, Any]]) -> None:
             ("max_documents_per_pass", 0, 10_000_000),
             ("table_part_rows", 1, 100_000),
             ("table_part_chars", 1, 10_000_000),
+            ("table_reask_max_per_document", 1, 100_000),
+            ("table_reask_max_per_run", 1, 10_000_000),
             ("empty_reply_min_chars", 1, 10_000_000),
         ):
             value = facts.get(key)
@@ -10613,6 +10615,41 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "Reads a table row as a statement: a row naming the source and target of an "
                         "ontology relationship type yields that relationship, quoting the row (the "
                         "extraction_facts_table_relationships switch). Off: no relationship from a row."
+                    ),
+                },
+                "table_row_edges_enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("extraction", "facts", "table_row_edges_enabled"), False),
+                    "hint": (
+                        "Reads a table row with the revised rule: a relationship type that records something "
+                        "negative or not adopted is used only when the text says so, and a row with exactly one "
+                        "other fitting type states it (the extraction_facts_table_row_edges switch). Off: the "
+                        "prompt is unchanged."
+                    ),
+                },
+                "table_reask_enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("extraction", "facts", "table_reask_enabled"), False),
+                    "hint": (
+                        "Asks once more about a table part whose reply ties under half the rows of its tables "
+                        "that can state a fact (the extraction_facts_table_reask switch). Needs "
+                        "extraction_facts_table_parts. Off: only a part with no fact from its rows is asked again."
+                    ),
+                },
+                "table_reask_max_per_document": {
+                    "kind": "int",
+                    "default": 2,
+                    "hint": (
+                        "Most table parts of one document asked again while extraction_facts_table_reask is on. "
+                        "Read on every pass."
+                    ),
+                },
+                "table_reask_max_per_run": {
+                    "kind": "int",
+                    "default": 200,
+                    "hint": (
+                        "Most table parts asked again in one extraction pass while extraction_facts_table_reask "
+                        "is on; further short replies are counted in table_reasks_capped. Read on every pass."
                     ),
                 },
                 "coverage_manifest_enabled": {

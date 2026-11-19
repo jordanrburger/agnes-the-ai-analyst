@@ -1244,6 +1244,64 @@ override too, and switching it changes the prompt fingerprint: new and
 changed documents get it, and documents already done are read again only by
 a run an admin starts. The switch is read on every pass.
 
+#### The revised table row rule
+
+With the rule above on, Test B's two builds still lost 709 table facts. The
+cached replies showed why: the ontology there has two relationship types
+between a product and a material, one for the adopted material and one for
+a material trialled and not adopted. A `| Product | Material |` header names
+neither, and "never fall back to the closest type" left the model no
+sanctioned choice. It emitted no edge on 108 and 121 sheets, every one of them
+without trial wording, and typed every row as the not-adopted type on others.
+
+The `extraction_facts_table_row_edges` switch (off by default,
+`extraction.facts.table_row_edges_enabled`) replaces that rule with a revised
+one, whether or not `extraction_facts_table_relationships` is on:
+
+- A column header that names only the kind of entity its column holds fits
+  every relationship type between those entity types.
+- A relationship type that records something negative, ended, trialled,
+  rejected, former, replaced, proposed, alternative, competing or compared is
+  used for a row only when the row, its header or the document's own words
+  about that row say exactly that.
+- Setting those aside, when exactly one relationship type joins the row's
+  entity types, the row states it. When two or more remain, such as a
+  project's lead and a project's members, and the header does not choose,
+  the model emits no edge, as before.
+
+Off, the prompt and its fingerprint are byte-identical to before.
+
+#### Short table replies asked again
+
+A table part whose reply was not empty but covered 1 of its 50 rows was never
+asked again, and a table too short to split had no check at all. The
+`extraction_facts_table_reask` switch (off by default,
+`extraction.facts.table_reask_enabled`, needs `extraction_facts_table_parts`)
+widens the empty-part retry:
+
+- A table can state a fact when its header names, by the ontology's own type
+  and attribute names, the source and target entity types of a relationship
+  type, or an entity type and one of its attributes. Other tables are never
+  the reason for a re-ask.
+- A row is tied when one kept fact names two of its cells, as the coverage
+  manifest measures it, so an entity with its attribute value ties a row as
+  an edge does.
+- A part whose reply ties under half the rows of those tables (and at least
+  two rows) is asked once more, with a note saying how many rows yielded
+  facts. A document whose tables fit in one part is checked the same way: its
+  first call is the same message with the same cache key, and nothing more
+  is sent unless the check fires. A document long enough for the empty reply
+  guard keeps that guard instead.
+- At most `extraction.facts.table_reask_max_per_document` (default 2) parts
+  of a document and `extraction.facts.table_reask_max_per_run` (default 200)
+  parts of a pass are asked again, and every call counts toward the pass's
+  own spend limits. The run report counts `table_parts_reasked` and
+  `table_reasks_capped`.
+
+The read-only coverage replay estimates the re-ask rate of a corpus before
+the switch is turned on: `python -m scripts.eval.coverage_check replay
+--table-reask` adds a `table_reask_dry_run` block to its summary.
+
 ### Coverage manifest
 
 Nothing used to record what a document said that extraction didn't keep. A
