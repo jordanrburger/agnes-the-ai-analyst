@@ -1,0 +1,1 @@
+{"file": "tests/db_pg/test_alembic_people_section_downgrade_keeps_data.py", "exception": "new_feature"}
