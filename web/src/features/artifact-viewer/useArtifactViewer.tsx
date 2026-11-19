@@ -1897,7 +1897,8 @@ export function useArtifactViewer(
                 resourceId: id,
                 title: data.title || 'Untitled artifact',
                 editPeople: true,
-                linkUrl: data.url ?? null,
+                linkUrl: data.share_url ?? data.url ?? null,
+                linkTitle: data.title || 'Untitled artifact',
               }}
               extraDirty={shareExtraDirty}
               ownership={ownership}

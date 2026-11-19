@@ -13,7 +13,7 @@ import {
 import type { ApiClient } from '../../api/client'
 import { agentsListApi } from '../agents-list/api'
 import { toast } from '../../patterns/toast'
-import { copyText } from '../../patterns/useCopy'
+import { copyText, copyTitledLink } from '../../patterns/useCopy'
 import { dialogOpener, useDiscardGuard } from '../../patterns/DialogShell'
 import { IconButton, Note, PersonAvatar } from '../../patterns'
 import {
@@ -938,10 +938,25 @@ export function ShareDialog({
               <Button
                 type="button"
                 variant="secondary"
-                onClick={() => void copyText(request.linkUrl ?? '', { copied: 'Link copied' })}
+                onClick={() =>
+                  void (request.linkTitle === undefined
+                    ? copyText(request.linkUrl ?? '', { copied: 'Link copied' })
+                    : copyTitledLink(request.linkUrl ?? '', request.linkTitle, {
+                        copied: 'Link copied',
+                      }))
+                }
               >
                 <LinkIcon aria-hidden size={16} />
                 Copy link
+              </Button>
+            )}
+            {request.linkUrl && request.linkTitle !== undefined && (
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => void copyText(request.linkUrl ?? '', { copied: 'Address copied' })}
+              >
+                Copy address only
               </Button>
             )}
             <span

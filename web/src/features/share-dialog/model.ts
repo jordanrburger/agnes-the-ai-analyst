@@ -68,6 +68,7 @@ export interface OpenRequest {
   isAdmin?: boolean
   usable?: boolean
   linkUrl?: string | null
+  linkTitle?: string | null
   publicLinks?: boolean
   instanceName?: string | null
   editPeople?: boolean
