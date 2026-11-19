@@ -862,8 +862,11 @@ def _add_thumbs(user: Any, rows: list[dict], svc: Any) -> None:
         row["thumb"] = None
     if not rows or not thumbs.enabled():
         return
-    levels = effective_levels(user, {row["id"]: row for row in rows}, repo=svc.repo)
-    thumbs.thumb_fields(user, rows, levels)
+    stored = [row for row in rows if covers.cover_source_of(row) in thumbs.STORED_SOURCES]
+    if not stored:
+        return
+    levels = effective_levels(user, {row["id"]: row for row in stored}, repo=svc.repo)
+    thumbs.thumb_fields(user, stored, levels)
 
 
 def _spaces_on() -> bool:
