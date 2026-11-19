@@ -91,6 +91,13 @@ def test_retired_key_can_still_be_cleared_with_null(seeded_app):
         "issue_withdraw",
         "issue_relink",
         "support_pull_inbound",
+        "issue_responders",
+        "issue_responder_reply_items",
+        "issue_duplicates",
+        "issue_participants",
+        "issue_awaiting_reporter",
+        "issue_connectors",
+        "issue_answer_first",
     ],
 )
 def test_a_retired_feature_switch_left_in_the_overlay_is_ignored_hidden_and_clearable(seeded_app, key):

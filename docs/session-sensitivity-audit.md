@@ -48,8 +48,12 @@ switch off and on again does not move it.
 
 ## When a session is rated
 
-A rating run starts every 10 minutes, rates sessions one after another within
-an 8-minute budget, at most 500 per run, and only one run works at a time. A
+A rating run starts every 10 minutes, at most 500 sessions per run, and only
+one run works at a time. It makes at most `concurrency` (8) provider calls at
+once, shared by all due sessions: a built-in chunk call each, or one HTTP
+request per session. New calls start for 8 minutes; a call already running may
+finish until nine minutes into the run, and each session is saved as soon as
+its calls are done. A
 session is due when any of these holds (defaults, all set in `instance.yaml`
 under `session_analysis.sensitivity.triggers`):
 
@@ -85,9 +89,9 @@ A session counts as ended once it has been quiet for `quiet_minutes`.
    a category with no action at all, gives `restrict`; otherwise `normal`.
    Actions `record` and `off` never change the decision. Shipped actions:
    `personal` and `pii_high` erase, `mnpi` restricts.
-5. While the session is running (not quiet), its decision never becomes less
-   strict. Once it is quiet and its whole content is rated, the decision of
-   the last rating stands.
+5. While the session is running (not quiet), or when the rating covers only
+   part of it, its decision never becomes less strict. Once it is quiet and
+   its whole content is rated, the decision of the last rating stands.
 6. Agnes stores the rating, the checked part and the provider's per-chunk
    details, and withdraws memory signals and improvement-proposal evidence
    already taken from a session that is now `restrict` or `erase`.
@@ -130,7 +134,22 @@ person's chat live (the admin live tail) while the switch is on, because live
 content is never rated.
 
 Session analysis (facets, topics, memory capture, the corpus push) uses only
-sessions decided `normal` whose whole content is checked. The corpus push
+sessions decided `normal` whose whole content is checked. So do the readers
+built on it, which show counts, titles and question wording but never session
+text:
+
+- the memory use report (counts per memory item and item titles) and the memory
+  use judge, which sends a chat's task summary and last answer to the session
+  analysis model only while the chat's whole content is checked;
+- the session analysis history and saved snapshots (counts per week and per
+  Theme; a snapshot keeps the counts of the day it was taken);
+- the owner digest and the Decision Owners' lists (open question wording,
+  proposal and request titles; proposal evidence quotes stay withheld from a
+  Decision Owner who does not curate the domain);
+- the question inbox and the open questions offered in chat (question wording
+  only, matched against the reader's own message).
+
+The corpus push
 sends chats in order and stops at the first chat still waiting for a rating;
 during a provider outage a chat can wait through its whole error backoff
 (days), and the push waits with it. That is deliberate: nothing unrated
@@ -153,6 +172,11 @@ of the override.
 | Chat: every message's text and parts (replaced by a placeholder), the title (replaced), its agent runs' prompt, summary and outcome, its turn outputs, uploads and exported transcript | Chat: message rows with role, time and token usage, the chat row, agent run metadata and usage records |
 | Facets, memory signals and proposal evidence of the session | The rating: scores, decisions, versions, chunk hashes and sizes, the checked event keys and hashes, rating history |
 | The provider's per-chunk details and extras | |
+
+The built-in provider's answer cache (`session_sensitivity_answers`) is kept
+too: it holds, per chunk SHA-256, model and questions version, only the scores
+and the time the answer was stored, never text or a session id, so it reveals
+no content of an erased session. It has no expiry.
 
 A chat's text is replaced before its exported transcript is deleted, and the
 transcript exporter writes nothing for a chat that is erased or due for
@@ -181,11 +205,20 @@ category the configuration needs. A failure:
   error mark: only a super admin reads it, and it is retried once a day;
 - is cleared by the next successful rating.
 
-One rating round, the HTTP provider's retries and waits included, never runs
-past the rating run's budget; a round cut short is a failure like any other.
+No provider call, the HTTP provider's retries and waits included, runs past
+nine minutes into the rating run; an HTTP round cut short is a failure like any
+other. A built-in round whose chunk call failed or was cut short is saved as a
+partial rating when the answered chunks, counted from the start of the
+session, cover more events than the stored checked part (or the stored rating came
+from another provider, model or questions version): the checked part
+ends at the last event they cover, the chunks' answers are kept so the next
+run asks only the rest, and everything after it stays hidden. Otherwise it is
+a failure (backoff and error mark apply), and a session never rated keeps its
+answered chunks for the next run. A partial answer of an HTTP provider that
+covers no more than the stored checked part is a failure too.
 An HTTP provider's answer larger than 5 MB is a failure too.
 
-No failure, timeout or bad answer makes anything readable.
+No failure, timeout or bad answer makes anything readable that was not rated.
 
 ## Reproducing a rating
 
@@ -267,3 +300,8 @@ due still runs.
 - Rows left by the earlier, unreleased version of this feature (on an
   instance that ran a build of it) keep their old state: they stay `pending`,
   or `erase` without a due date, and are neither rated again nor erased.
+- Question wording copied out of a session before it was restricted stays
+  where it was copied: in a settled question ask, a Decision Request made from
+  the question and its notifications, like the title of a proposal. The
+  memory signal it came from is withdrawn, so the open question itself and
+  any ask still waiting disappear.

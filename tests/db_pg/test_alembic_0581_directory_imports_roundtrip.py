@@ -6,8 +6,8 @@ import sqlalchemy as sa
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-_PREV = "0604_directory_source_rows"
-_THIS = "0605_directory_imports"
+_PREV = "0605_directory_source_rows"
+_THIS = "0606_directory_imports"
 
 _INSERT = (
     "INSERT INTO directory_imports (id, source, mode, status, base_version, content_sha256, summary, changes, guards, "

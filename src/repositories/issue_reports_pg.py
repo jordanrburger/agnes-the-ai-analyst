@@ -67,7 +67,6 @@ from src.issue_participants import (
     EVENT_SKIPPED,
     MAX_PARTICIPANTS,
     may_see,
-    participants_on,
 )
 from src.issue_responders import ResponderScope
 from src.issue_triage import (
@@ -1645,9 +1644,9 @@ class IssueReportsPgRepository:
             if triage is not None:
                 write_initial_triage(conn, issue_id, triage)
             if requests_threads(source_surface=source_surface, page_url=page_url):
-                from src.repositories import issue_connectors_repo
+                from src.repositories.issue_connectors_pg import request_threads as request_connector_threads
 
-                issue_connectors_repo().request_threads(conn, issue_id)
+                request_connector_threads(conn, issue_id)
             if in_transaction is not None:
                 in_transaction(conn, issue_id)
         if triage is not None and triage.state == "waiting":
@@ -2227,7 +2226,7 @@ class IssueReportsPgRepository:
                     "current": current,
                     "declined": False,
                 }
-                if participants is not None and released_key is not None and participants_on():
+                if participants is not None and released_key is not None:
                     outcome["skipped_participants"], outcome["participants_added"] = self._apply_tracker_participants(
                         conn, issue_id, str(released_key), participants
                     )

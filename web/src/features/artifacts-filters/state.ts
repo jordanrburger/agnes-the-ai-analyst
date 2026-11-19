@@ -353,6 +353,19 @@ export function listQuery(search: FiltersSearch): ListQuery {
   return query
 }
 
+export const ARTIFACT_LIST_PAGE_SIZE = 50
+export const ARTIFACT_DISPLAY_STORAGE_KEY = 'agnes.artifacts-filters.display'
+
+export function pagedListQuery(search: FiltersSearch, spacesFirst: boolean): ListQuery {
+  const query = listQuery(search)
+  if (isFiltered(search)) return query
+  return {
+    ...query,
+    limit: ARTIFACT_LIST_PAGE_SIZE,
+    sort: spacesFirst ? 'spaces_first' : query.sort,
+  }
+}
+
 export function originFacetQuery(query: ListQuery): FacetQuery {
   const facetQuery: FacetQuery = { ...query }
   delete facetQuery.origin

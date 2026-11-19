@@ -6333,8 +6333,7 @@ overwrites who actually fixed it.
 default `true`) moves an open report to `awaiting_customer` and notifies its
 reporter and participants, or with `false` moves it back to `open`. `409
 externally_managed` for a report the support tracker holds, `409
-report_resolved`, `409 already_awaiting`, `409 not_awaiting`; `404 not_found`
-while the `issue_awaiting_reporter` switch is off. A reply from the reporter or
+report_resolved`, `409 already_awaiting`, `409 not_awaiting`. A reply from the reporter or
 a participant moves it back to `open`. Audited `issue.awaiting_reporter`. CLI
 `agnes admin issue await-reporter`; MCP `issue_await_reporter`. See
 `docs/issue-reporting.md` → *Waiting on the reporter*.
@@ -6343,12 +6342,11 @@ a participant moves it back to `open`. Audited `issue.awaiting_reporter`. CLI
 a person on a report held for an automated answer: the report goes to its
 responder at once, and one waiting on its reporter returns to `open`. Answers
 `200 {report}`; `409 not_held` with the hold's `outcome` once the report is with
-a person; `404 not_found` while the `issue_answer_first` switch is off or for a
-report the caller cannot ask about. `GET /api/issues/{issue_id}` carries the hold
-as `answer_hold`: `{state, can_escalate}`, plus `connector`, `answer_by`,
-`resolve_after` and `outcome` for its responders and admins; null without a hold
-or with the switch off. Audited `issue.escalated`. CLI `agnes issue escalate`;
-MCP `issue_escalate`.
+a person; `404 not_found` for a report the caller cannot ask about.
+`GET /api/issues/{issue_id}` carries the hold as `answer_hold`:
+`{state, can_escalate}`, plus `connector`, `answer_by`, `resolve_after` and `outcome` for
+its responders and admins; null without a hold. Audited `issue.escalated`. CLI
+`agnes issue escalate`; MCP `issue_escalate`.
 
 `POST /api/admin/issues/{issue_id}/unlink-external` (admin, `{reason}`)
 releases a report from the external support tracker that owns its status —
@@ -6434,15 +6432,14 @@ was withdrawn to the support tracker sends it to support again (`relinked_key` n
 released key; `409 withdraw_pending` while a withdraw waits for its answer,
 `409 relink_pending` for a move while the relink waits). A responder of
 the report, and an admin, also gets its staff-only `triage` block on `GET
-/api/issues/{issue_id}`. All answer `404` while the `issue_responders`
-switch, `issue_triage` or the rubric is off. CLI: `agnes issue assigned`,
+/api/issues/{issue_id}`. All answer `404` while `issue_triage` or the rubric
+is off. CLI: `agnes issue assigned`,
 `agnes issue resolve`, `agnes issue reassign`. MCP (HTTP server only, like
 the admin queue tools): `assigned_issues_list`, `resolve_assigned_issue`,
 `issue_reassign`, hidden from `tools/list` while responder queues are off.
 See `docs/issue-reporting.md` (Responder queues).
 
-Participants, behind the `issue_participants` switch (all `404` while it is
-off). `POST /api/issues/{issue_id}/participants` with `{email}` adds a user of
+Participants. `POST /api/issues/{issue_id}/participants` with `{email}` adds a user of
 this instance to a report, by the reporter, a responder of the report or an
 admin, answering `{added, participant}` (`added: false` when they already take
 part); `403 cannot_add_participants` for anyone else who can see the report,
@@ -6454,12 +6451,11 @@ part); `403 cannot_add_participants` for anyone else who can see the report,
 responder or an admin (`403 cannot_remove_participants`),
 `404 participant_not_found` when they take no part. A participant reads the
 report through `GET /api/issues/{issue_id}`, which carries `participants`
-(`people`, `max`, `can_invite`, `can_remove`) while the switch is on and, for
+(`people`, `max`, `can_invite`, `can_remove`) and, for
 responders and admins only, `participant_history`; comments with
 `author_kind: participant`. `GET /api/issues/shared` lists the reports the
 caller takes part in, as `/api/issues/mine` lists their own (audited
-`issue.shared_read`); `/api/issues/mine` says `shared_with_me: true` while the
-switch is on. `GET /api/issues/{issue_id}/participant-search?q=` is the type-ahead
+`issue.shared_read`). `GET /api/issues/{issue_id}/participant-search?q=` is the type-ahead
 behind the web picker, for who may add people to the report (`403
 cannot_add_participants` otherwise): `q` 2-64 characters (`422 invalid_query`),
 `limit` default and cap 10, 30 people searches a minute per user
@@ -6471,11 +6467,10 @@ on or off. Audited `issue.participant_search`, `issue.participant_added` and
 `issue.participant_removed`.
 CLI: `agnes issue shared`, `agnes issue participants list|add|remove|leave`.
 MCP (HTTP server only): `shared_issues_list`, `issue_participant_add`,
-`issue_participant_remove`, hidden from `tools/list` while the switch is off.
+`issue_participant_remove`.
 See `docs/issue-reporting.md` (Participants).
 
-Duplicates, behind the `issue_duplicates` switch, which also needs responder
-queues and `issue_participants` on (`404 not_found` otherwise). `POST
+Duplicates, with responder queues on (`404 not_found` otherwise). `POST
 /api/issues/{issue_id}/duplicate` with `{of, reason, version}` (`reason` at most 700
 characters, so it reaches the support tracker whole) marks a report a
 duplicate of the original `of` (a number or an id), by a responder of the
@@ -6496,8 +6491,8 @@ the other report), and a duplicate the support tracker holds is withdrawn from i
 `id` for a viewer who cannot open the original) for a marked report, `replies_open: false`, and `triage.marks_duplicate` for staff; a comment or
 file on a marked report answers `409 marked_duplicate`. Audited
 `issue.marked_duplicate`. CLI: `agnes issue duplicate`. MCP (HTTP server only):
-`issue_mark_duplicate`, hidden from `tools/list` while the switch or responder
-queues are off. See `docs/issue-reporting.md` (Duplicates).
+`issue_mark_duplicate`, hidden from `tools/list` while responder queues are
+off. See `docs/issue-reporting.md` (Duplicates).
 
 `/admin/issues` offers it, in the detail drawer's **External tracker** panel,
 and the required reason is what keeps it deliberate: the Clear button ships
@@ -6885,9 +6880,8 @@ and a chat or ticketing tool. Each connector is its own service account. It
 calls `/api/issue-connector/v1/` with a token carrying the server-minted
 `write:issue-connector` scope, which no other route admits (`401
 pat_scope_forbidden`) and the hand-mint path refuses (`422
-token_scope_invalid`). Every route here needs the `issue_connectors` switch
-(off: `404 not_found`) and Postgres app-state. Errors are `{"error",
-"message"}` under `detail`.
+token_scope_invalid`). Every route here needs Postgres app-state. Errors are
+`{"error", "message"}` under `detail`.
 
 **Admin routes** (`require_admin`; CLI `agnes admin issue connector
 create|list|show|update|rotate-token|resync`; MCP `issue_connector_list` and
@@ -6919,9 +6913,8 @@ credentials):
   `answers_first` makes this connector the instance's answer-first connector,
   which answers each report before it is routed (`docs/issue-reporting.md`,
   "Automated answers"), and `answer_timeout_minutes` (1 to 120, default 15) is
-  how long a report waits for it. Turning `answers_first` on or setting the
-  timeout needs the `issue_answer_first` switch (`409 answer_first_off`); a
-  second answer-first connector is `409 answers_first_taken`.
+  how long a report waits for it. A second answer-first connector is `409
+  answers_first_taken`.
   Audited as `issue_connector.update` with the changed field names.
 - `POST /api/admin/issue-connectors/{connector_id}/token` — body
   `{expires_in_days?}`. Mints a new token, revokes every earlier one, and
@@ -6995,9 +6988,8 @@ still answers the original.
   marked `automated`; `solved` moves the report to `awaiting_customer`, and
   `escalate` sends it on to its responder. Answers `200 {report: {id, number,
   url, status}, comment_id, verdict, replayed: false}`; the same `message_id`,
-  or with no body the same verdict, answers `replayed: true`. `404 not_found`
-  while the `issue_answer_first` switch is off, `404 unknown_thread`, `409
-  not_held` with the hold's `outcome` (the hold ended, or is another
+  or with no body the same verdict, answers `replayed: true`. `404
+  unknown_thread`, `409 not_held` with the hold's `outcome` (the hold ended, or is another
   connector's), `409 already_answered`, `409 message_id_taken`. Audited as
   `issue.connector_answered` with `verdict` and `has_body`.
 
@@ -7094,7 +7086,7 @@ from MCP (`artifact_*`, `design_system_*`, `admin_artifacts_*`) — see the
 CLI cheat sheet and MCP tool table in `docs/artifacts.md`. The
 browser-only routes are `embed-codes` (the compare modal's visual side-by-side and the chat's docked artifact frame) and `people` (the "Add person" sharing picker's type-ahead).
 
-- /api/artifacts — `GET` lists one page for the caller: `view=mine|shared|all|instance` (default `all`; `instance` is admin-only, and super-admin-only while super admin mode is on: `403 super_admin_required` for a Content admin, with a `message` and a `hint` pointing to `GET /api/me/super-admins`; `403 admin_required` for anyone else), `q` (title, owner name/email, the caller's own tags, the head version's summary and keywords, the text of the head document and the artifact's recorded decisions (title, statement, rationale); ranked, with a `search_snippet` per row), `tag` (one of the caller's tags), `keyword` (one keyword of the head version, exact; `400 invalid_content` when over 40 characters), `owner` (exact `owner_user_id` — unlike `q`, never a name/email substring; an unknown id or one with nothing visible to the caller returns the same empty page, never `404`), `status`, `has_live_data`, `include_trashed`, `sort=updated|created|opens|title|relevance` (default `relevance` with `q`), `limit`/`offset`. Returns `{data, total, limit, offset, view}`; each row adds `owner_name`, `owner_email`, `via_group_ids` (the caller's groups it is reachable through, `everyone` for everyone-scoped/instance-wide), `open_comments`, `open_proposals`, `opens_total`/`opens_unique` (`null` unless readership is on and the caller is owner, manager or admin; with the rollout switch `open_counts` on, set on every row for every caller), `my_tags` and `head_summary`/`head_keywords`/`head_summary_source` (the head version's summary). `POST` creates; it and the version submit below accept optional `summary` (≤2000 characters) and `keywords` (≤20, each ≤40; trimmed, lower-cased, de-duplicated) for the new version — `400 invalid_content` over a bound. `GET /api/artifacts/{artifact_id}` adds the same three `head_*` fields. Every artifact row and page item also carries `original_created_at`, `original_updated_at`, `last_edited_at` (null unless the artifact was imported) and `effective_created_at`, `effective_updated_at`: with the rollout switch `confluence_import` on, the dates the list sorts and shows (an imported artifact keeps its source dates until a real publish moves `last_edited_at`); with it off they equal `created_at` and `updated_at`. Also `id` (one exact artifact id, still subject to the caller's visibility), `origin` (`person`, `agent`, `confluence` or `notion`; `404 confluence_import_disabled` while the rollout switch `confluence_import` is off; every row carries its `origin`, and `GET /api/artifacts/facets` adds `origins` counts that ignore `origin`, absent while the switch is off), `agent` (exact creating-agent id), `made_by_agents` (the caller's own artifacts made by an agent) and `watching` (artifacts the caller watches) and `report` (only reports: artifacts whose current version holds at least one query bound to an approved metric or certified query; ignored while metric governance is off); `keyword` matches the normalized topic. Each row adds `head_topics` (up to two), `access_label` (`only_owner`, `selected`, `everyone`, `public`) and `created_by_agent_name`, `verifiable_numbers` (the count of the current version's bound queries; `0` while metric governance is off), and `capabilities` (`{edit, share, ask_agnes}`: the caller may change the artifact's settings, may change who can open it, and the instance allows Ask Agnes in artifacts). An agent or shared-session credential gets `400 person_only_filter` for `tag`, `watching` and `made_by_agents`.
+- /api/artifacts — `GET` lists one page for the caller: `view=mine|shared|all|instance` (default `all`; `instance` is admin-only, and super-admin-only while super admin mode is on: `403 super_admin_required` for a Content admin, with a `message` and a `hint` pointing to `GET /api/me/super-admins`; `403 admin_required` for anyone else), `q` (title, owner name/email, the caller's own tags, the head version's summary and keywords, the text of the head document and the artifact's recorded decisions (title, statement, rationale); ranked, with a `search_snippet` per row), `tag` (one of the caller's tags), `keyword` (one keyword of the head version, exact; `400 invalid_content` when over 40 characters), `owner` (exact `owner_user_id` — unlike `q`, never a name/email substring; an unknown id or one with nothing visible to the caller returns the same empty page, never `404`), `status`, `has_live_data`, `include_trashed`, `sort=updated|created|opens|title|relevance|spaces_first` (default `relevance` with `q`). The web list requests `spaces_first` for the default browse order; it sorts Spaces first and then sorts each group by update time, falling back to `updated` where Spaces are disabled, `limit`/`offset`. Returns `{data, total, limit, offset, view}`; each row adds `owner_name`, `owner_email`, `via_group_ids` (the caller's groups it is reachable through, `everyone` for everyone-scoped/instance-wide), `open_comments`, `open_proposals`, `opens_total`/`opens_unique` (`null` unless readership is on and the caller is owner, manager or admin; with the rollout switch `open_counts` on, set on every row for every caller), `my_tags` and `head_summary`/`head_keywords`/`head_summary_source` (the head version's summary). `POST` creates; it and the version submit below accept optional `summary` (≤2000 characters) and `keywords` (≤20, each ≤40; trimmed, lower-cased, de-duplicated) for the new version — `400 invalid_content` over a bound. `GET /api/artifacts/{artifact_id}` adds the same three `head_*` fields. Every artifact row and page item also carries `original_created_at`, `original_updated_at`, `last_edited_at` (null unless the artifact was imported) and `effective_created_at`, `effective_updated_at`: with the rollout switch `confluence_import` on, the dates the list sorts and shows (an imported artifact keeps its source dates until a real publish moves `last_edited_at`); with it off they equal `created_at` and `updated_at`. Also `id` (one exact artifact id, still subject to the caller's visibility), `origin` (`person`, `agent`, `confluence` or `notion`; `404 confluence_import_disabled` while the rollout switch `confluence_import` is off; every row carries its `origin`, and `GET /api/artifacts/facets` adds `origins` counts that ignore `origin`, absent while the switch is off), `agent` (exact creating-agent id), `made_by_agents` (the caller's own artifacts made by an agent) and `watching` (artifacts the caller watches) and `report` (only reports: artifacts whose current version holds at least one query bound to an approved metric or certified query; ignored while metric governance is off); `keyword` matches the normalized topic. Each row adds `head_topics` (up to two), `access_label` (`only_owner`, `selected`, `everyone`, `public`) and `created_by_agent_name`, `verifiable_numbers` (the count of the current version's bound queries; `0` while metric governance is off), and `capabilities` (`{edit, share, ask_agnes}`: the caller may change the artifact's settings, may change who can open it, and the instance allows Ask Agnes in artifacts). An agent or shared-session credential gets `400 person_only_filter` for `tag`, `watching` and `made_by_agents`.
 - /api/artifacts/facets — `GET` the counts behind the list sidebar, under the same filters as `GET /api/artifacts`, including `report` (`view=instance` stays admin-only on a full-surface credential, and super-admin-only while super admin mode is on: `403 super_admin_required` for a Content admin, `403 admin_required` for anyone else, a `surface='stack'` admin credential included): `{status: {draft, final, trashed}, topics: [{topic, count}] (top 20, per distinct artifact), owners: [{user_id, name, count}], agents: [{agent_id, name, count}], made_by_my_agents, my_labels: [{tag, count}] | null, total}`. The `status` counts ignore `status` and `include_trashed`; every other count honours all filters, so a count equals the total paging returns with that value added as a filter. `my_labels` is the caller's private labels over the visible, filtered rows and is `null` for an agent or shared-session credential. CLI `agnes artifact facets [--json]`, MCP `artifact_facets`.
 - Semantic artifact search (rollout switch `better_search`): with `q` ranked by relevance, `GET /api/artifacts` adds `search_mode` to the response: `semantic` when the embedding model configured under `search.embeddings` ranked the results by meaning (best section similarity among the artifacts the caller may list, fused with word matching, then optionally re-ranked by `search.reranker`; paging covers at most 200 results, and a row may carry `best_section: {heading, snippet, page_id, page_title}`, where `page_id` names the artifact Page the section came from and is null for the home document), `degraded` when the model is not configured, not reachable or slower than `search.deadline_ms` and the list fell back to word matching. A `semantic` answer also carries `reranked`: `false` when the re-ranking model is not configured, failed or ran out of time and the results keep the fused order. Both modes carry `partial`: `true` when the search deadline or a busy model slot skipped or cut a stage (the meaning ranking, re-ranking or the match snippets). With the switch off, none of these fields appears. CLI `agnes artifact list <query>` prints the best section's Page title and heading under a row; MCP `artifact_list` returns the same fields.
 - /api/artifacts/tags — `GET` the caller's own private tags with artifact counts.
@@ -9428,6 +9420,16 @@ now takes `?limit=` (default 25, max 200), returns claims newest first and a
 `agnes graph neighbors --claims K`, `agnes graph claims --limit N`. MCP:
 `graph_edges`, plus `include_claims` on `graph_search`/`graph_neighbors` and
 `limit` on `graph_claims`.
+
+**Dependents the graph does not record** (`graph_record_unknown_sources`, off
+by default) — when a `neighbors` or `edges` answer holds a table or a metric
+node, it also carries `"not_tracked": [{kind, label, dependents: "unknown",
+reason}]`, one entry per kind of dependent the Record Route does not record
+(data apps, and pipelines that run outside Agnes), so a caller reports them as
+unknown rather than reading their absence as none. The REST routes, `agnes graph
+neighbors|edges` (one line per kind after the table) and the MCP `graph_neighbors`
+and `graph_edges` tools all carry it. A kind leaves the list the day the Record
+Route covers it.
 
 **Exact answers** (`graph_exact_answers`, off by default) — `POST /api/graph/aggregate`
 `{metric: "count"|"sum"|"avg"|"median"|"min"|"max", type? | edge_type?, src_type?,
@@ -14043,7 +14045,7 @@ Event vocabulary on this stream:
 | `TEXT_MESSAGE_END` | `content` | no |
 | `TOOL_CALL_START` | `name`, `args`, `tool_use_id?` | no |
 | `TOOL_CALL_END` | `result`, `name?` (the tool name, as in `TOOL_CALL_START`), `tool_use_id?` | no |
-| `APPROVAL_REQUEST` | `request_id`, `tool`, `command`, `reason`, `timeout_seconds`, `plan?`, `tool_use_id?` | no |
+| `APPROVAL_REQUEST` | `request_id`, `tool`, `command`, `reason`, `timeout_seconds`, `command_cut?` (`true` when `command` holds only the first 2,000 characters of the call; approving runs all of it), `plan?`, `tool_use_id?` | no |
 | `APPROVAL_RESOLVED` | `request_id`, `decision` (`allow`\|`allow_session`\|`deny`\|`timeout`\|`cancelled`\|`unattended`), `reason?`, `remembered?`, `tool_use_id?` | no |
 | `QUESTION_REQUEST` | `request_id`, `questions[]`, `timeout_seconds` | no |
 | `QUESTION_RESOLVED` | `request_id`, `decision` (`answered`\|`dismissed`\|`timeout`\|`cancelled`\|`unattended`), `answers?`, `reason?` | no |

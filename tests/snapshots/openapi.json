@@ -80476,7 +80476,7 @@
       },
       "IssueDetail": {
         "additionalProperties": true,
-        "description": "One report and its comment thread, as ``GET /api/issues/{id}`` returns it.\n\n``participants`` is set while participants are on; ``participant_history`` (every add and removal) only for\nthe report's responders and admins.",
+        "description": "One report and its comment thread, as ``GET /api/issues/{id}`` returns it.\n\n``participant_history`` (every add and removal) is set only for the report's responders and admins.",
         "properties": {
           "answer_hold": {
             "anyOf": [
@@ -80487,7 +80487,7 @@
                 "type": "null"
               }
             ],
-            "description": "The report's automated-answer hold, while automated answers are on; null without one."
+            "description": "The report's automated-answer hold; null without one."
           },
           "awaiting_reporter": {
             "anyOf": [
@@ -80502,7 +80502,7 @@
                 "type": "null"
               }
             ],
-            "description": "What the caller can do now with the report waiting on its reporter: `mark` an open report, `undo` one that waits. Null when neither: not staff, the switch is off, the support tracker holds it, or it is resolved.",
+            "description": "What the caller can do now with the report waiting on its reporter: `mark` an open report, `undo` one that waits. Null when neither: not staff, the support tracker holds it, or it is resolved.",
             "title": "Awaiting Reporter"
           },
           "body": {
@@ -81457,17 +81457,6 @@
             ],
             "title": "Responder Queue"
           },
-          "shared_with_me": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Shared With Me"
-          },
           "truncated": {
             "anyOf": [
               {
@@ -82134,17 +82123,6 @@
               }
             ],
             "title": "Responder Queue"
-          },
-          "shared_with_me": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Shared With Me"
           },
           "truncated": {
             "anyOf": [
@@ -122437,7 +122415,7 @@
           },
           "sensitive": {
             "default": false,
-            "description": "Its reports skip the answer-first hold and go straight to it (`issue_answer_first`).",
+            "description": "Its reports skip the answer-first hold and go straight to it.",
             "title": "Sensitive",
             "type": "boolean"
           }
@@ -157793,7 +157771,7 @@
                 "type": "null"
               }
             ],
-            "description": "Minutes a held report waits for the answer before it is routed. Needs `issue_answer_first`.",
+            "description": "Minutes a held report waits for the answer before it is routed.",
             "title": "Answer Timeout Minutes"
           },
           "answers_first": {
@@ -157805,7 +157783,7 @@
                 "type": "null"
               }
             ],
-            "description": "Answer each report before it is routed; one connector per instance. Needs `issue_answer_first`.",
+            "description": "Answer each report before it is routed; one connector per instance.",
             "title": "Answers First"
           },
           "comment_cap_per_min": {
@@ -184219,7 +184197,7 @@
         ]
       },
       "patch": {
-        "description": "Change a connector's name, enabled, opens_threads, shares_people, email domains, caps, answers_first or\nanswer_timeout_minutes; `resume_filing: true` clears a filing pause. A field left out stays as it is.\n`409 answers_first_taken` when another connector already answers first, `409 answer_first_off` for turning\nanswers_first on or setting answer_timeout_minutes while the `issue_answer_first` switch is off.",
+        "description": "Change a connector's name, enabled, opens_threads, shares_people, email domains, caps, answers_first or\nanswer_timeout_minutes; `resume_filing: true` clears a filing pause. A field left out stays as it is.\n`409 answers_first_taken` when another connector already answers first.",
         "operationId": "update_issue_connector_api_admin_issue_connectors__connector_id__patch",
         "parameters": [
           {
@@ -184888,7 +184866,7 @@
     },
     "/api/admin/issues/{issue_id}/awaiting-reporter": {
       "post": {
-        "description": "Mark an open report as waiting on its reporter, or take that back (admin only).\n\nThe reporter and the participants are notified when it is marked, not when it is taken back. A reply from the\nreporter or a participant returns it to open. `409 externally_managed` for a report the support tracker holds\n(the tracker sets its status), `409 report_resolved`, `409 already_awaiting`, `409 not_awaiting`. Needs the\nswitch on (`404 not_found`).",
+        "description": "Mark an open report as waiting on its reporter, or take that back (admin only).\n\nThe reporter and the participants are notified when it is marked, not when it is taken back. A reply from the\nreporter or a participant returns it to open. `409 externally_managed` for a report the support tracker holds\n(the tracker sets its status), `409 report_resolved`, `409 already_awaiting`, `409 not_awaiting`.",
         "operationId": "mark_awaiting_reporter_api_admin_issues__issue_id__awaiting_reporter_post",
         "parameters": [
           {
@@ -217534,7 +217512,8 @@
                     "created",
                     "opens",
                     "title",
-                    "relevance"
+                    "relevance",
+                    "spaces_first"
                   ],
                   "type": "string"
                 },
@@ -247355,7 +247334,7 @@
     },
     "/api/issue-connector/v1/answer": {
       "post": {
-        "description": "Answer a report held for this answer-first connector, once, with a verdict. `solved` needs a body and moves\nthe report to waiting on its reporter; `escalate` routes it to its responder. The body is stored as a staff\ncomment marked `automated`. A repeat of the same answer answers `replayed: true`. `404 not_found` while the\n`issue_answer_first` switch is off; `404 unknown_thread`, `409 not_held` (with the hold's `outcome`),\n`409 already_answered`, `409 message_id_taken`.",
+        "description": "Answer a report held for this answer-first connector, once, with a verdict. `solved` needs a body and moves\nthe report to waiting on its reporter; `escalate` routes it to its responder. The body is stored as a staff\ncomment marked `automated`. A repeat of the same answer answers `replayed: true`.\n`404 unknown_thread`, `409 not_held` (with the hold's `outcome`), `409 already_answered`, `409 message_id_taken`.",
         "operationId": "answer_connector_report_api_issue_connector_v1_answer_post",
         "parameters": [
           {
@@ -248231,7 +248210,7 @@
     },
     "/api/issues/shared": {
       "get": {
-        "description": "The reports the caller takes part in as a participant, newest activity first.\n\nSomeone else filed them and added the caller, or a responder or an admin did. Needs participants on\n(`404 not_found` otherwise). Restricted reports are filtered by the caller's rights, as on the admin queue.",
+        "description": "The reports the caller takes part in as a participant, newest activity first.\n\nSomeone else filed them and added the caller, or a responder or an admin did. Restricted reports are\nfiltered by the caller's rights, as on the admin queue.",
         "operationId": "list_shared_issues_api_issues_shared_get",
         "parameters": [
           {
@@ -248450,7 +248429,7 @@
     },
     "/api/issues/{issue_id}/awaiting-reporter": {
       "post": {
-        "description": "Mark a report assigned to a responder group the caller is in as waiting on its reporter, or take that back.\n\nThe admin route with the responder grant and the same refusals. `version` is the `triage.version` the caller\nread: a report that moved since answers `409 changed_meanwhile`. Needs the switch and responder queues on\n(`404 not_found`); `404 issue_not_found` for a report the caller does not respond to.",
+        "description": "Mark a report assigned to a responder group the caller is in as waiting on its reporter, or take that back.\n\nThe admin route with the responder grant and the same refusals. `version` is the `triage.version` the caller\nread: a report that moved since answers `409 changed_meanwhile`. Needs responder queues on\n(`404 not_found`); `404 issue_not_found` for a report the caller does not respond to.",
         "operationId": "mark_assigned_awaiting_reporter_api_issues__issue_id__awaiting_reporter_post",
         "parameters": [
           {
@@ -248697,7 +248676,7 @@
     },
     "/api/issues/{issue_id}/duplicate": {
       "post": {
-        "description": "Mark a report a duplicate of another, the original, with a reason, on the record.\n\nA member of the responder group that has the report, or an admin, who can also see the original. `version` is\nthe `triage.version` the caller read (`409 changed_meanwhile` when it moved since). In one transaction the\nduplicate is resolved here (its reporter reads \"Tracked in #N\", and replies on it answer `409 marked_duplicate`),\nand its reporter and participants join the original as participants up to its 20: whoever would pass the limit\n(`limit`) or cannot see the original (`no_access`) is left out, listed in `left_out` and in the original's\nparticipant history. A duplicate the support tracker holds on a ticket is withdrawn from it (`withdrawn_key`):\nthe ticket is closed as withdrawn with a reason naming the original, and the report moves to the coordinators.\nThe mark and its reason are in both reports' responder history. Refusals: `400 missing_reason`,\n`403 cannot_add_participants` (the caller may not add people to the original: only its reporter, its\nresponders and admins can), `404 issue_not_found` (either report), `409 same_report`,\n`409 original_is_duplicate` (mark it a duplicate of that report's original instead), `409 has_duplicates` (other\nreports are tracked in it: mark the original a duplicate of it instead), `409 original_resolved`,\n`409 withdraw_not_available` (it is linked to a ticket but not with the support tracker), `409 relink_pending`,\n`409 not_triaged`, `409 report_resolved`. Needs responder queues, participants and duplicates on\n(`404 not_found`).",
+        "description": "Mark a report a duplicate of another, the original, with a reason, on the record.\n\nA member of the responder group that has the report, or an admin, who can also see the original. `version` is\nthe `triage.version` the caller read (`409 changed_meanwhile` when it moved since). In one transaction the\nduplicate is resolved here (its reporter reads \"Tracked in #N\", and replies on it answer `409 marked_duplicate`),\nand its reporter and participants join the original as participants up to its 20: whoever would pass the limit\n(`limit`) or cannot see the original (`no_access`) is left out, listed in `left_out` and in the original's\nparticipant history. A duplicate the support tracker holds on a ticket is withdrawn from it (`withdrawn_key`):\nthe ticket is closed as withdrawn with a reason naming the original, and the report moves to the coordinators.\nThe mark and its reason are in both reports' responder history. Refusals: `400 missing_reason`,\n`403 cannot_add_participants` (the caller may not add people to the original: only its reporter, its\nresponders and admins can), `404 issue_not_found` (either report), `409 same_report`,\n`409 original_is_duplicate` (mark it a duplicate of that report's original instead), `409 has_duplicates` (other\nreports are tracked in it: mark the original a duplicate of it instead), `409 original_resolved`,\n`409 withdraw_not_available` (it is linked to a ticket but not with the support tracker), `409 relink_pending`,\n`409 not_triaged`, `409 report_resolved`. Needs responder queues on (`404 not_found`).",
         "operationId": "mark_duplicate_api_issues__issue_id__duplicate_post",
         "parameters": [
           {
@@ -248772,7 +248751,7 @@
     },
     "/api/issues/{issue_id}/escalate": {
       "post": {
-        "description": "Ask for a person: send a report held for an automated answer to its responder at once.\n\nFor the reporter or a participant, while the report waits for an automated answer or on its reporter after one;\na report waiting on its reporter returns to open. `409 not_held` (with the hold's `outcome`) once the report is\nwith a person; `404 not_found` while automated answers are off or for a report the caller cannot ask about.",
+        "description": "Ask for a person: send a report held for an automated answer to its responder at once.\n\nFor the reporter or a participant, while the report waits for an automated answer or on its reporter after one;\na report waiting on its reporter returns to open. `409 not_held` (with the hold's `outcome`) once the report is\nwith a person; `404 not_found` for a report the caller cannot ask about.",
         "operationId": "escalate_issue_api_issues__issue_id__escalate_post",
         "parameters": [
           {
@@ -248837,7 +248816,7 @@
     },
     "/api/issues/{issue_id}/participant-search": {
       "get": {
-        "description": "Type-ahead behind the report's Add a participant picker: active users of this instance whose name or email\ncontains `q`, as `{data: [{user_id, email, name}]}`, leaving out the caller, the reporter and anyone who cannot\nsee the report.\n\nOnly for who may add people to the report (the reporter, a responder of the report or an admin;\n`403 cannot_add_participants` for anyone else who can see it), with their own credential\n(`403 principal_not_supported` for an agent or a shared session). `q` must be 2-64 characters after trimming\n(`422 invalid_query`); `limit` defaults to and is capped at 10; 30 people searches a minute per user\n(`429 rate_limited`). Needs participants on (`404 not_found` otherwise).",
+        "description": "Type-ahead behind the report's Add a participant picker: active users of this instance whose name or email\ncontains `q`, as `{data: [{user_id, email, name}]}`, leaving out the caller, the reporter and anyone who cannot\nsee the report.\n\nOnly for who may add people to the report (the reporter, a responder of the report or an admin;\n`403 cannot_add_participants` for anyone else who can see it), with their own credential\n(`403 principal_not_supported` for an agent or a shared session). `q` must be 2-64 characters after trimming\n(`422 invalid_query`); `limit` defaults to and is capped at 10; 30 people searches a minute per user\n(`429 rate_limited`).",
         "operationId": "search_participant_candidates_api_issues__issue_id__participant_search_get",
         "parameters": [
           {
@@ -248923,7 +248902,7 @@
     },
     "/api/issues/{issue_id}/participants": {
       "post": {
-        "description": "Add a user of this instance to a report as a participant.\n\nThe reporter, a responder of the report or an admin may add one; anyone else who can see the report gets\n`403 cannot_add_participants`. The participant sees the report as the reporter does (its comments, page and\nscreenshot), replies on it, gets its reply and status notifications and finds it under Shared with me.\n`404 participant_user_not_found` for an email no active user has; `409 participant_is_reporter` for the\nreporter; `409 participant_cannot_see` when the report needs an access right the user lacks;\n`409 participants_full` past 20 participants. Adding someone already on the report answers\n`added: false`. Needs participants on (`404 not_found` otherwise).",
+        "description": "Add a user of this instance to a report as a participant.\n\nThe reporter, a responder of the report or an admin may add one; anyone else who can see the report gets\n`403 cannot_add_participants`. The participant sees the report as the reporter does (its comments, page and\nscreenshot), replies on it, gets its reply and status notifications and finds it under Shared with me.\n`404 participant_user_not_found` for an email no active user has; `409 participant_is_reporter` for the\nreporter; `409 participant_cannot_see` when the report needs an access right the user lacks;\n`409 participants_full` past 20 participants. Adding someone already on the report answers\n`added: false`.",
         "operationId": "add_participant_api_issues__issue_id__participants_post",
         "parameters": [
           {
@@ -248998,7 +248977,7 @@
     },
     "/api/issues/{issue_id}/participants/{participant}": {
       "delete": {
-        "description": "Take a participant off a report: their user id or email.\n\nA participant can leave (name yourself, or `me`); the reporter, a responder of the report or an admin can\nremove anyone else (`403 cannot_remove_participants` otherwise). `404 participant_not_found` when that person\ndoes not take part in the report. Every add and removal stays in the history responders and admins see. Needs\nparticipants on (`404 not_found` otherwise).",
+        "description": "Take a participant off a report: their user id or email.\n\nA participant can leave (name yourself, or `me`); the reporter, a responder of the report or an admin can\nremove anyone else (`403 cannot_remove_participants` otherwise). `404 participant_not_found` when that person\ndoes not take part in the report. Every add and removal stays in the history responders and admins see.",
         "operationId": "remove_participant_api_issues__issue_id__participants__participant__delete",
         "parameters": [
           {

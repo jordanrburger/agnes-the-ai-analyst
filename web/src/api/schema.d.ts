@@ -38919,7 +38919,6 @@ export interface components {
             data: components["schemas"]["IssueQueueRow"][];
             mirror_gap?: components["schemas"]["IssueMirrorGap"][] | null;
             responder_queue?: boolean | null;
-            shared_with_me?: boolean | null;
             truncated?: components["schemas"]["IssueQueueTruncated"] | null;
         };
         IssueQueueRow: {
@@ -39013,7 +39012,6 @@ export interface components {
             data: components["schemas"]["IssueStaffQueueRow"][];
             mirror_gap?: components["schemas"]["IssueMirrorGap"][] | null;
             responder_queue?: boolean | null;
-            shared_with_me?: boolean | null;
             truncated?: components["schemas"]["IssueQueueTruncated"] | null;
         };
         IssueStaffQueueRow: {
@@ -81782,7 +81780,7 @@ export interface operations {
                 include_trashed?: boolean;
                 space?: string | null;
                 is_space?: boolean | null;
-                sort?: ("updated" | "created" | "opens" | "title" | "relevance") | null;
+                sort?: ("updated" | "created" | "opens" | "title" | "relevance" | "spaces_first") | null;
                 limit?: number;
                 offset?: number;
             };
