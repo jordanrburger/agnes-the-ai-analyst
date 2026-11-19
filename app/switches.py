@@ -3840,6 +3840,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="extraction_facts_attribute_detail",
+        purpose="rollout",
+        introduced="2026-11-18",
+        issue=7751,
+        config_keys=("extraction", "facts", "attribute_detail_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Fact extraction shows the model every attribute of an entity type on its own line, with its type, "
+            "its allowed values and its description, the same in the ontology builder's dry run. An attribute "
+            "that names a list under the ontology's controlled_vocabularies shows that list's values, and the "
+            "list leaves the conventions block. Values outside an attribute's allowed values are kept and "
+            "counted per attribute as facts_off_vocabulary in the run report. Changes the prompt fingerprint. "
+            "Off: attributes are listed by name only and nothing is counted."
+        ),
+    ),
+    Switch(
         name="extraction_facts_coverage_manifest",
         purpose="rollout",
         introduced="2026-11-12",
@@ -6960,32 +6981,6 @@ SWITCHES: tuple[Switch, ...] = (
             "per identity. Off: the page "
             "lists the identities without actions or suggestions and no notification is sent. Postgres only. "
             "Read on every request and run."
-        ),
-    ),
-    Switch(
-        name="vertex_request_labels",
-        purpose="rollout",
-        issue=7621,
-        introduced="2026-11-17",
-        config_keys=("features", "vertex_request_labels"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="operations",
-        editable=True,
-        description=(
-            "Vertex billing labels: every Claude call to Vertex AI, from the chat broker and from server-side "
-            "clients, carries the X-Vertex-AI-Labels header with agnes_instance (instance.slug, else "
-            "product_events.instance_slug, else the host of server.public_url), agnes_workload when the call has a "
-            "workload, agnes_hostname (the host of server.public_url), gcp_project_id and gcp_project_number (read "
-            "once from the GCE metadata server; left out where there is none), and the static labels in "
-            "ai.vertex.request_labels, plus one x-goog-agent-platform-observability-label-<key> header "
-            "per label for Vertex's inference request log; Gemini calls through the Vertex SDK carry the labels in the "
-            "request body, so the Cloud Billing export splits one Vertex project's spend per instance. Chat "
-            "models on Vertex's OpenAI-compatible endpoint stay unlabelled. A label that breaks Vertex's rules is "
-            "cleaned or dropped, never sent. Off: no label is added. The broker drops a sandbox's own "
-            "X-Vertex-AI-Labels header either way. Read on every call."
         ),
     ),
     Switch(

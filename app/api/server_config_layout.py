@@ -3234,6 +3234,15 @@ FIELDS: dict[str, _Field] = {
         "unit": "parts",
         "help": "Most table parts asked again in one extraction pass.",
     },
+    "extraction.facts.attribute_detail_enabled": {
+        "label": "Attribute types and allowed values",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "help": "Shows the model each attribute's type, allowed values and description, "
+        "and counts values outside the allowed ones in the run report.",
+        "control": "toggle",
+    },
     "extraction.facts.coverage_manifest_enabled": {
         "label": "Coverage manifest",
         "area": "knowledge",
@@ -6142,22 +6151,12 @@ FIELDS: dict[str, _Field] = {
         "help": "Send a specific model to a different region when the main region does "
         "not offer it, for example an older Claude model.",
     },
-    "features.vertex_request_labels": {
-        "label": "Vertex billing labels",
-        "area": "ai",
-        "group": "AI provider",
-        "tier": "advanced",
-        "help": "Tag Vertex AI calls with this instance's name and the kind of work, so Google's billing "
-        "export shows each instance's spend. Chat models on Vertex's OpenAI-compatible endpoint are not "
-        "tagged. Off: calls go out without labels.",
-        "control": "toggle",
-    },
     "ai.vertex.request_labels": {
         "label": "Extra billing labels",
         "area": "ai",
         "group": "AI provider",
         "tier": "advanced",
-        "help": "Your own fixed labels added to Vertex calls while Vertex billing labels is on, such as a "
+        "help": "Your own fixed labels added to the billing labels that Claude calls and Gemini generation calls on Vertex carry, such as a "
         "cost centre. Setting agnes_instance here replaces the instance's name.",
     },
     "ai.tiers": {
