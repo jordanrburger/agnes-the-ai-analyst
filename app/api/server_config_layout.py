@@ -3981,6 +3981,16 @@ FIELDS: dict[str, _Field] = {
         "header. Off by default because addresses leak into logs and "
         "browser history.",
     },
+    "mcp.refresh_reuse_ends_grant": {
+        "label": "Disconnect a tool that reuses an old token",
+        "area": "integrations",
+        "group": "MCP access",
+        "tier": "advanced",
+        "help": "When an AI tool presents a refresh token it already exchanged, more than a minute later, "
+        "disconnect that tool for that person. The attempt is always refused and recorded in the audit "
+        "log. Off by default because tools running several sessions on one sign-in can trip it in "
+        "normal use.",
+    },
     "mcp.passthrough_max_chars": {
         "label": "Largest MCP tool result",
         "area": "integrations",

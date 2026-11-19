@@ -3115,6 +3115,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="mcp_refresh_reuse_ends_grant",
+        purpose="config",
+        config_keys=("mcp", "refresh_reuse_ends_grant"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "What happens when an AI tool connected over MCP presents a refresh token it already exchanged "
+            "for a new one, more than a minute after the exchange: a sign that the token was copied, or of a "
+            "tool that keeps an old token. The attempt is always refused and recorded in the audit log as "
+            "mcp_oauth.refresh_reuse. On: it also disconnects that tool for that person, who signs the tool "
+            "in again. Off: nothing else changes. Tools that run several sessions on one sign-in can "
+            "present old tokens in normal use, so read the audit log before turning this on. Requires a "
+            "Postgres-backed instance; on DuckDB reuse is neither recorded nor acted on."
+        ),
+    ),
+    Switch(
         name="kai_broker_mcp_enabled",
         purpose="config",
         config_keys=("kai", "broker_mcp_enabled"),
