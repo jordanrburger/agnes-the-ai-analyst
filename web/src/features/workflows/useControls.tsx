@@ -23,6 +23,7 @@ export type InstanceOperation =
   | 'start_run'
   | 'test_run'
   | 'save_version'
+  | 'grant_job'
 
 export function roleOf(show: WorkflowShow | undefined, viewerId: string | null): Role {
   if (show?.owner_user_id && show.owner_user_id === viewerId) return 'owner'

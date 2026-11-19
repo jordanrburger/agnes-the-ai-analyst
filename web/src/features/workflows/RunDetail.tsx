@@ -42,6 +42,7 @@ import {
   stepMark,
   stepState,
   stepName,
+  stepPathText,
   startedBy,
   inReworkRound,
   runProblem,
@@ -49,6 +50,7 @@ import {
   sentBackSteps,
 } from './runs'
 import type {
+  RerunState,
   RunInvocation,
   RunPaths,
   RunStep,
@@ -245,10 +247,27 @@ function PathsFacts({ paths }: { paths: RunPaths }) {
   return <FactList facts={facts} layout="properties" label="What this run covered" />
 }
 
+function openRunFact(
+  label: string,
+  text: string,
+  runId: string,
+  onOpen: (id: string) => void,
+): Fact {
+  return {
+    label,
+    value: (
+      <Button type="button" variant="inline" onClick={() => onOpen(runId)}>
+        {text}
+      </Button>
+    ),
+  }
+}
+
 function runFacts(
   run: WorkflowRun,
   initiatorName: string | null | undefined,
   onOpen: (id: string) => void,
+  rerunRunId: string | null | undefined,
 ): Fact[] {
   const mark = runMark(run)
   return [
@@ -294,6 +313,12 @@ function runFacts(
       : run.trigger_kind === 'replay'
         ? [{ label: 'Replays', value: 'The run it replayed no longer exists' }]
         : []),
+    ...(run.rerun_of_run_id
+      ? [openRunFact('Runs again', 'Open the failed run', run.rerun_of_run_id, onOpen)]
+      : run.trigger_kind === 'rerun' && run.mode === 'live'
+        ? [{ label: 'Runs again', value: 'The failed run no longer exists' }]
+        : []),
+    ...(rerunRunId ? [openRunFact('Run again as', 'Open the new run', rerunRunId, onOpen)] : []),
     ...(eventTime(run)
       ? [
           {
@@ -310,6 +335,37 @@ function runFacts(
         ]
       : []),
   ]
+}
+
+function RerunBody({ steps, takesOver }: { steps: RunStep[]; takesOver: string[] }) {
+  const kept = new Set(takesOver)
+  const taken = steps.filter((step) => kept.has(step.id))
+  if (taken.length === 0) {
+    return (
+      <span>
+        No step finished in this run, so the new live run starts from the beginning. Its steps ask
+        for their approvals as usual.
+      </span>
+    )
+  }
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-2">
+      <span>
+        A new live run takes over these steps from this run, without sending or approving them
+        again:
+      </span>
+      <ul className="tw:m-0 tw:pl-5">
+        {taken.map((step) => (
+          <li key={step.id} title={stepPathText(step)}>
+            {stepName(step)}
+          </li>
+        ))}
+      </ul>
+      <span>
+        It runs the step that failed and everything after it; those ask for their approvals again.
+      </span>
+    </div>
+  )
 }
 
 function eventTime(run: WorkflowRun): string | null {
@@ -339,6 +395,8 @@ export function RunDetail({
   const id = show.artifact_id
   const [cancelling, setCancelling] = useState(false)
   const [problem, setProblem] = useState<string | undefined>()
+  const [confirmRerun, setConfirmRerun] = useState(false)
+  const [rerunProblem, setRerunProblem] = useState<string | undefined>()
   const [settleProblem, setSettleProblem] = useState<string | undefined>()
   const [settling, setSettling] = useState<{
     invocation: RunInvocation
@@ -408,6 +466,21 @@ export function RunDetail({
       onOpen(run.id)
     },
     onError: (error: unknown) => toast.error(workflowError(error)),
+  })
+
+  const runAgain = useMutation({
+    mutationFn: () => client.rerunRun(runId),
+    onSuccess: async (run) => {
+      setConfirmRerun(false)
+      setRerunProblem(undefined)
+      toast.success('Running it again from the failed step')
+      await Promise.all([
+        refresh(),
+        queryClient.invalidateQueries({ queryKey: RUN_KEY(id, runId) }),
+      ])
+      onOpen(run.id)
+    },
+    onError: (error: unknown) => setRerunProblem(workflowError(error)),
   })
 
   const replay = useMutation({
@@ -526,6 +599,9 @@ export function RunDetail({
           : ''
       }`
     : undefined
+  const rerunState: RerunState | null =
+    run.id === runId && detail.console?.rerun?.allowed === true ? detail.console.rerun : null
+  const canRunAgain = rerunState != null && rerunState.run_id == null && rerunState.problem == null
   const blockedChecks = detail.console?.blocked_checks ?? []
   const versionTest = detail.console?.version_test === true
   const notAcknowledged = detail.console?.disclosure_not_acknowledged ?? []
@@ -597,6 +673,19 @@ export function RunDetail({
         title={modeLabel(run)}
         actions={
           <>
+            {canRunAgain && (
+              <Button
+                type="button"
+                variant="primary"
+                size="small"
+                onClick={() => {
+                  setRerunProblem(undefined)
+                  setConfirmRerun(true)
+                }}
+              >
+                Run again from the failed step
+              </Button>
+            )}
             {canReplay && (
               <Button
                 type="button"
@@ -629,8 +718,18 @@ export function RunDetail({
           </>
         }
       >
+        {rerunState?.problem && rerunState.run_id == null && (
+          <Note tone="neutral" heading="Run again from the failed step is not offered">
+            {rerunState.problem.message}
+          </Note>
+        )}
         <FactList
-          facts={runFacts(run, detail.console?.initiator_name, onOpen)}
+          facts={runFacts(
+            run,
+            detail.console?.initiator_name,
+            onOpen,
+            detail.console?.rerun?.run_id,
+          )}
           layout="properties"
           label="About this run"
         />
@@ -673,6 +772,21 @@ export function RunDetail({
         )}
       </SectionCard>
       {settleDialog}
+      <ConfirmAction
+        open={confirmRerun}
+        title="Run again from the failed step?"
+        body={<RerunBody steps={steps} takesOver={rerunState?.takes_over ?? []} />}
+        tone="primary"
+        confirmLabel="Run again"
+        busyLabel="Starting…"
+        busy={runAgain.isPending}
+        error={rerunProblem}
+        onCancel={() => {
+          setConfirmRerun(false)
+          setRerunProblem(undefined)
+        }}
+        onConfirm={() => runAgain.mutate()}
+      />
       <ConfirmAction
         open={cancelling}
         title="Cancel this run?"
