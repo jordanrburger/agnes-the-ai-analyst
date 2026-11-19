@@ -29,6 +29,7 @@ import {
 } from './api'
 import { attentionSection, type AttentionContext } from './attention'
 import { AuditTiles, CheckTabs, FlaggedTable, useAudit } from './audit'
+import { sensitivitySections, useSensitivity } from './sensitivity'
 import {
   AudienceChips,
   AudienceFilter,
@@ -108,6 +109,7 @@ const VIEW_LABELS: Record<View, string> = {
   overview: 'Overview',
   conversations: 'Conversations',
   audit: 'Audit',
+  sensitivity: 'Sensitivity',
 }
 
 export interface PageContext {
@@ -123,6 +125,7 @@ export interface PageContext {
   audience: ConversationFilters
   conversations: ReturnType<typeof useConversations>
   audit: ReturnType<typeof useAudit>
+  sensitivity: ReturnType<typeof useSensitivity>
   topics: ReturnType<typeof useTopics>
   openKey: string | null
   onOpen: (row: FacetRow) => void
@@ -314,15 +317,20 @@ function windowSection(summary: Summary, ctx: PageContext): DetailSection {
         <AudienceChips filters={ctx.audience} />
         <KpiTiles label="Session analysis metrics" tiles={headlineTiles(summary)} columns={4} />
         <ViewTabs
-          views={(['overview', 'conversations', 'audit'] as View[]).map((view) => ({
-            id: view,
-            label: VIEW_LABELS[view],
-            href: hrefFor({
-              ...search,
-              view: view === 'overview' ? undefined : view,
-              page: undefined,
-            }),
-          }))}
+          views={(['overview', 'conversations', 'audit', 'sensitivity'] as View[])
+            .filter(
+              (view) =>
+                view !== 'sensitivity' || ctx.status?.sensitivity_enabled || resolved.view === view,
+            )
+            .map((view) => ({
+              id: view,
+              label: VIEW_LABELS[view],
+              href: hrefFor({
+                ...search,
+                view: view === 'overview' ? undefined : view,
+                page: undefined,
+              }),
+            }))}
           activeId={resolved.view}
           onSelect={(id) =>
             setSearch({ view: id === 'overview' ? undefined : (id as Exclude<View, 'overview'>) })
@@ -695,6 +703,8 @@ export function sessionAnalysisSections(summary: Summary, ctx: PageContext): Det
       ? conversationSections(ctx)
       : ctx.resolved.view === 'audit'
         ? auditSections(ctx)
-        : overviewSections(summary, ctx)
+        : ctx.resolved.view === 'sensitivity'
+          ? sensitivitySections(ctx)
+          : overviewSections(summary, ctx)
   return [windowSection(summary, ctx), ...rest]
 }

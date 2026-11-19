@@ -146,6 +146,8 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/store/submissions/{submission_id}/rescan": "store.submission.rescan",
     "POST /api/admin/store/submissions/{submission_id}/retry": "store.submission.retry",
     "PUT /api/admin/registry/{table_id}": "update_table",
+    "PUT /api/admin/session-analysis/sensitivity/provider-key": "sensitivity.provider_key.update",
+    "DELETE /api/admin/session-analysis/sensitivity/provider-key": "sensitivity.provider_key.update",
     "PUT /api/admin/ai/key": "ai.key.update",
     "DELETE /api/admin/ai/key": "ai.key.update",
     "PUT /api/admin/ai/providers/{name}/key": "ai.key.update",
@@ -261,6 +263,9 @@ POSTURE: dict[str, str] = {
     # re-ran which conversation, and what it cost, is worth keeping.
     "POST /api/admin/session-analysis/facets/{source}/{thread_id}/reextract": "session_analysis.reextract",
     "POST /api/admin/session-analysis/facets/chat/{thread_id}/capture": "session_analysis.capture.run",
+    "PUT /api/admin/session-analysis/sensitivity/{source}/{thread_id}/override": "session_analysis.sensitivity_override",
+    "POST /api/admin/session-analysis/sensitivity/backfill/estimate": "exempt:ui_support",
+    "POST /api/admin/session-analysis/sensitivity/backfill": "session_analysis.sensitivity_backfill",
     # Enqueues a session-topics-fit job under the shared FIT_IDEMPOTENCY_KEY.
     # The handler writes nothing itself — AuditFallbackMiddleware emits this
     # action on its behalf, same shape as `run` immediately above.
@@ -484,6 +489,11 @@ POSTURE: dict[str, str] = {
     "DELETE /api/admin/group-sources/okta/bindings/{user_id}": "group_source.binding_unlink",
     "PUT /api/admin/group-sources/okta/state": "group_source.state_change",
     "PUT /api/admin/directory/sources/{source}": "directory.import",
+    "DELETE /api/admin/directory/sources/{source}": "directory.source_remove",
+    "PUT /api/directory/me/job-description": "directory.job_description_update",
+    "POST /api/directory/corrections": "directory.correction_report",
+    "POST /api/admin/directory/corrections/{correction_id}/decide": "directory.correction_decide",
+    "POST /api/admin/directory/sync/run": "directory.sync_run",
     "POST /api/admin/group-sources/okta/key": "group_source.key_rotate",
     "POST /api/admin/group-sources/okta/test": "group_source.test",
     "PUT /api/admin/group-sources/okta/config": "group_source.config_update",
@@ -1200,6 +1210,7 @@ POSTURE: dict[str, str] = {
     # -- app.api.upload --------------------------------------------------------
     "DELETE /api/upload/sessions/{filename}": "session.retract",
     "PUT /api/upload/private-sessions/{session_id}": "session.private",
+    "PUT /api/upload/restricted-sessions/{session_id}": "session.restricted_by_owner",
     "POST /api/upload/artifacts": "artifact.upload",
     "POST /api/upload/audit-events": "audit_events.upload",
     "POST /api/upload/local-md": "local_md.upload",
@@ -1581,6 +1592,13 @@ POSTURE: dict[str, str] = {
     "PUT /api/admin/kai/e2b-key": "kai.e2b_key.set",
     "DELETE /api/admin/kai/e2b-key": "kai.e2b_key.clear",
     "PUT /api/admin/kai/e2b-domain": "instance_config.update",
+    "POST /api/v1/help-records": "help_record.record",
+    "POST /api/v1/help-records/{record_id}/decide": "help_record.decide",
+    "POST /api/directory/me/capabilities": "capability.declare",
+    "PUT /api/directory/me/capabilities/{capability_id}": "capability.update",
+    "DELETE /api/directory/me/capabilities/{capability_id}": "capability.retire",
+    "POST /api/v1/capability-evidence/{evidence_key}/confirm": "capability_evidence.confirm",
+    "POST /api/v1/capability-evidence/{evidence_key}/decline": "capability_evidence.decline",
 }
 
 
@@ -1788,6 +1806,8 @@ READ_POSTURE: dict[str, str] = {
     # one reconstructs and returns a CLIPPED TRANSCRIPT of another user's
     # conversation, not just its summary fields.
     "GET /api/admin/session-analysis/facets/{source}/{thread_id}/extraction": "session_analysis.extraction_view",
+    "GET /api/admin/session-analysis/sensitivity": "exempt:ui_support",
+    "GET /api/admin/session-analysis/sensitivity/ratings": "session_analysis.sensitivity_rating.list_view",
     "GET /api/admin/session-analysis/status": "exempt:ui_support",
     "GET /api/admin/session-analysis/summary": "exempt:ui_support",
     "GET /api/admin/session-analysis/taxonomy/health": "exempt:ui_support",
@@ -1904,6 +1924,7 @@ READ_POSTURE: dict[str, str] = {
     # `split-plan` above; same disclosure class (folder counts, never
     # document content).
     "GET /api/admin/sharepoint/connections/{connection_id}/shard-plan": "sharepoint_connection.shard_plan_read",
+    "GET /api/admin/session-analysis/sensitivity/provider-key": "sensitivity.provider_key.read",
     "GET /api/admin/ai/key": "ai.key.read",
     "GET /api/admin/ai/providers/{name}/key": "ai.key.read",
     "GET /api/admin/ai/chat-gateway/key": "ai.key.read",
@@ -1978,6 +1999,13 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/directory/sources": "directory.sources_read",
     "GET /api/directory/person": "directory.person_read",
     "GET /api/directory/unit": "directory.unit_read",
+    "GET /api/directory/people": "directory.people_read",
+    "GET /api/directory/units": "directory.units_read",
+    "GET /api/directory/reporting-lines": "directory.reporting_lines_read",
+    "GET /api/directory/me/job-description": "directory.job_description_read",
+    "GET /api/admin/directory/corrections": "directory.corrections_read",
+    "GET /api/admin/directory/orphans": "directory.orphans_read",
+    "GET /api/admin/directory/sync": "directory.sync_status_read",
     "GET /api/admin/group-sources/okta/bindings": "group_source.bindings_read",
     "GET /api/admin/group-sources/entra": "group_source.read",
     "GET /api/admin/group-sources/google": "group_source.read",
@@ -2449,6 +2477,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.me_stats --
     "GET /api/me/stats/queries": "exempt:self",
     "GET /api/me/stats/sessions": "exempt:self",
+    "GET /api/me/sessions/ratings": "exempt:self",
     "GET /api/me/stats/summary": "usage.leaderboard_view",
     "GET /api/me/stats/sync": "exempt:self",
     "GET /api/me/stats/tokens": "exempt:self",
@@ -2864,6 +2893,7 @@ READ_POSTURE: dict[str, str] = {
     # Ask Agnes in Artifacts phase 1 (Task 2): main-origin content and
     # per-query data reads, the same action as every other artifact read.
     "GET /api/artifacts/{artifact_id}/content": "artifact.read",
+    "GET /api/artifacts/{artifact_id}/markdown": "artifact.read",
     "GET /api/artifacts/{artifact_id}/sheet": "artifact.sheet.read",
     "GET /api/artifacts/{artifact_id}/sheet/workbook": "artifact.sheet.read",
     "GET /api/artifacts/{artifact_id}/sheet/range": "artifact.sheet.read",
@@ -3021,6 +3051,10 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/telemetry/worker-load": "telemetry.worker_load.read",
     "GET /api/me/telemetry": "exempt:self",
     "GET /{full_path:path}": "exempt:ui_support",
+    "GET /api/v1/help-records": "help_record.list_read",
+    "GET /api/directory/capabilities": "capability.list_read",
+    "GET /api/directory/me/capabilities": "capability.mine_read",
+    "GET /api/v1/capability-evidence/{evidence_key}": "capability_evidence.read",
 }
 
 
@@ -3387,6 +3421,7 @@ JOB_POSTURE: dict[str, str] = {
     "product-events-flush": "job.run",
     "product-events-prune": "job.run",
     "jobs-prune": "job.run",
+    "session-sensitivity-rate": "job.run",
     "product-events-unfinished-turns": "job.run",
     "product-events-backfill": "job.run",
     "ops-export": "job.run",
@@ -3418,6 +3453,7 @@ JOB_POSTURE: dict[str, str] = {
     "push-deliver": "job.run",
     "push-maintenance": "job.run",
     "knowledge-repository-relabel-sweep": "job.run",
+    "capability-evidence": "job.run",
     "knowledge-repository-share-writeback": "job.run",
 }
 
@@ -3651,6 +3687,8 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "admin_store_lint_findings": "exempt:ui_support",
     "admin_session_taxonomy": "exempt:ui_support",
     "admin_session_analysis_status": "exempt:ui_support",
+    "session_ratings": "exempt:self",
+    "admin_session_sensitivity_backfill_estimate": "exempt:ui_support",
     "admin_session_analysis_history": "exempt:ui_support",
     "admin_store_lint_audit": "run_store_lint_audit",
     "admin_store_lint_dismiss": "dismiss_store_lint_finding",
@@ -3659,6 +3697,17 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "documentation_get": "exempt:static",  # GET /api/documentation/{slug}
     "directory_person": "directory.person_read",
     "directory_unit": "directory.unit_read",
+    "admin_directory_sync_status": "directory.sync_status_read",
+    "admin_directory_sync_run": "directory.sync_run",
+    "directory_search": "directory.people_read",
+    "directory_units": "directory.units_read",
+    "directory_reporting_lines": "directory.reporting_lines_read",
+    "directory_job_description": "directory.job_description_read",
+    "directory_job_description_set": "directory.job_description_update",
+    "directory_correction_report": "directory.correction_report",
+    "admin_directory_corrections": "directory.corrections_read",
+    "admin_directory_correction_decide": "directory.correction_decide",
+    "admin_directory_orphans": "directory.orphans_read",
     "tool_docs": "exempt:static",  # reads TOOL_DOCS in-process, no self-call
     "list_contributed_skills": "exempt:ui_support",
     "contribute_skill": "contributed_skill.create",
@@ -4055,6 +4104,13 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "collaborative_session_get": "collaborative_session.read",
     "collaborative_session_guard_rails_get": "exempt:self",
     "collaborative_session_questions": "collaborative_session.questions_read",
+    "record_help": "help_record.record",
+    "help_records_list": "help_record.list_read",
+    "help_record_decide": "help_record.decide",
+    "find_capability": "capability.list_read",
+    "capabilities_list": "capability.mine_read",
+    "capability_declare": "capability.declare",
+    "capability_confirm": "capability_evidence.confirm",
 }
 
 # Slack (`/agnes`, `/agnes-new`, `/agnes-status`) and Telegram (`/start`,

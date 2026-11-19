@@ -512,6 +512,21 @@ def _close_with_engine_error(world, run_id, code="engine_error"):
     return world.runs.get(run_id)
 
 
+def _engine_end_reasons(world, run_id):
+    from src.agent_runs import end_reason
+
+    session_id = f"sess_{run_id}"
+    detail = {"engine": "copilot", "final": True, "terminal_observed": True, "is_error": True}
+    _run(
+        world,
+        "UPDATE agent_runs SET session_id = :s, end_detail = CAST(:d AS JSON) WHERE id = :r",
+        s=session_id,
+        d=json.dumps({**detail, "terminal_reason": "aborted_streaming"}),
+        r=run_id,
+    )
+    return end_reason(world.runs.get(run_id)), end_reason(world.runs.latest_run_ends([session_id])[session_id])
+
+
 def test_a_run_yielded_on_a_question_is_not_recorded_as_failed(world):
     run_id, task = _hold(world)
     assert _add_contact(world).status_code == 200
@@ -523,6 +538,7 @@ def test_a_run_yielded_on_a_question_is_not_recorded_as_failed(world):
     assert row["report_kind"] == "question"
     assert row["error_code"] is None
     assert _task_state(world, task["task_id"]) == "waiting_for_answer"
+    assert _engine_end_reasons(world, run_id) == ("waiting_for_input", "waiting_for_input")
 
 
 def test_a_yielded_run_closed_by_recovery_is_a_question_and_keeps_earlier_failures(world):
@@ -592,6 +608,7 @@ def test_a_run_that_delivered_its_result_is_not_recorded_as_failed(world):
     assert row["report_kind"] == "findings"
     assert row["error_code"] is None
     assert _task_state(world, task["task_id"]) == "done"
+    assert _engine_end_reasons(world, run_id) == ("completed", "completed")
 
 
 @pytest.mark.parametrize("code", ["engine_error", "task_yielded"])
@@ -632,6 +649,7 @@ def test_a_run_that_did_not_yield_still_fails_on_an_engine_error(world):
     assert row["status"] == "failed"
     assert row["error_code"] == "engine_error"
     assert row["report_kind"] == "problem"
+    assert _engine_end_reasons(world, run_id) == ("error", "error")
 
 
 def test_a_copilot_failure_after_a_wait_yield_still_fails(world):

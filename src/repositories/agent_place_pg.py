@@ -64,6 +64,43 @@ def detach_on(conn: Connection, agent_id: str) -> dict[str, Any]:
     }
 
 
+def _places_on(conn: Connection, agent_ids: list[str]) -> dict[str, dict[str, Any]]:
+    places: dict[str, dict[str, Any]] = {}
+    asked: set[str] = set()
+    wanted = _ids(agent_ids)
+    for _ in range(_MAX_DEPTH):
+        if not wanted:
+            break
+        asked.update(wanted)
+        rows = (
+            conn.execute(
+                sa.text("SELECT id, parent_agent_id, unit_path FROM agents WHERE id = ANY(:ids)"), {"ids": wanted}
+            )
+            .mappings()
+            .all()
+        )
+        for r in rows:
+            places[r["id"]] = {"parent_agent_id": r["parent_agent_id"], "unit_path": _path(r["unit_path"])}
+        wanted = _ids(p["parent_agent_id"] for p in places.values() if p["parent_agent_id"] not in asked)
+    return places
+
+
+def _inherited_units_on(conn: Connection, agent_id: str) -> dict[str, list[str]]:
+    from src.people.place import inherited_unit
+
+    children = [
+        r[0]
+        for r in conn.execute(
+            sa.text("SELECT id FROM agents WHERE parent_agent_id = :a AND deleted_at IS NULL AND id <> :a"),
+            {"a": agent_id},
+        ).all()
+    ]
+    if not children:
+        return {}
+    places = _places_on(conn, children)
+    return {child: path for child in children if (path := inherited_unit(child, places))}
+
+
 def _ancestors_on(conn: Connection, agent_id: str) -> list[str]:
     rows = conn.execute(
         sa.text(
@@ -160,10 +197,22 @@ class AgentPlacePgRepository:
 
         assert_unmanaged(agent_id)
         with self._engine.connect() as conn, conn.begin() as tx:
+            conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"agent_place:{from_user_id}"})
+            kept = _inherited_units_on(conn, agent_id)
             place = detach_on(conn, agent_id)
             if not transfer_owner_on(conn, agent_id, from_user_id=from_user_id, to_user_id=to_user_id, slug=slug):
                 tx.rollback()
                 return None
+            for child in place["children"]:
+                path = kept.get(child["id"])
+                if path:
+                    conn.execute(
+                        sa.text(
+                            "UPDATE agents SET unit_path = CAST(:u AS jsonb) "
+                            "WHERE id = :c AND parent_agent_id IS NULL AND unit_path IS NULL"
+                        ),
+                        {"c": child["id"], "u": json.dumps(path)},
+                    )
             conn.execute(
                 sa.text("UPDATE agents SET unit_path = NULL WHERE id = :a AND unit_path IS NOT NULL"), {"a": agent_id}
             )

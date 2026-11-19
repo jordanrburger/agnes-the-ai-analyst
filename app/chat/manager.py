@@ -39,6 +39,7 @@ from app.chat import (
     crash_recovery,
     early_admission,
     inbound,
+    memory_state_notes,
     routing,
     runner,
     runtime_handoff,
@@ -1172,6 +1173,7 @@ class LiveSession:
     sharing_approvals: set = field(default_factory=set)
     critical_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     artifact_states_told: dict = field(default_factory=dict)
+    memory_notes_told: dict = field(default_factory=dict)
     standing_instructions_version: str | None = None
     own_settings_version: str | None = None
     tool_set_fingerprint: str | None = None
@@ -10450,7 +10452,9 @@ class ChatManager:
         await self._sync_native_uploads(live)
         await self._refuse_cancelled_delivery(live, turn_id)
         mark_delivery("freshness_complete")
-        artifact_states = await self._artifact_states(live)
+        recent_messages = await self._recent_messages(live)
+        artifact_states = await self._artifact_states(live, recent_messages)
+        note_states = await self._memory_note_states(live, recent_messages)
         routed_runner = await self._wait_for_routing_readiness(
             live,
             (
@@ -10494,6 +10498,7 @@ class ChatManager:
                 text = await self._plugin_command_text(live, text)
                 artifact_states = await self._fresh_artifact_states(live, artifact_states)
                 text, states_to_tell = self._with_artifact_state_note(live, text, artifact_states)
+                text, notes_to_tell = self._with_memory_state_note(live, text, note_states)
                 text, posts_consumed_upto = await self._with_agent_posts_note(live, text)
                 # Turn bookkeeping runs INSIDE the lock, immediately before
                 # the write it describes. `LiveSession` holds exactly one
@@ -10630,6 +10635,7 @@ class ChatManager:
                 if setup_version is not None:
                     live.own_settings_version = setup_version
                 live.artifact_states_told.update(states_to_tell)
+                live.memory_notes_told.update(notes_to_tell)
                 if computer_notice:
                     self._computer_notices.pop(live.chat_id, None)
                 await self._durable.mark_delivered(live, queued_turn_id)
@@ -11449,19 +11455,48 @@ class ChatManager:
             return False
         return True
 
-    async def _artifact_states(self, live: LiveSession) -> list[tuple[str, str, str]]:
+    async def _recent_messages(self, live: LiveSession) -> list[Any] | None:
+        try:
+            return await asyncio.to_thread(self._repo.list_recent_messages, live.chat_id)
+        except Exception:
+            logger.warning("recent messages unavailable for session %s", live.chat_id, exc_info=True)
+            return None
+
+    async def _artifact_states(self, live: LiveSession, messages: list[Any] | None) -> list[tuple[str, str, str]]:
+        if messages is None:
+            return []
         engine = self._is_kai_session(live) is True
         try:
-            recent = await asyncio.to_thread(
-                lambda: artifact_state_notes.chat_artifact_ids(
-                    self._repo.list_recent_messages(live.chat_id), engine=engine
-                )
-            )
+            recent = await asyncio.to_thread(artifact_state_notes.chat_artifact_ids, messages, engine=engine)
             live.artifact_ids_seen.extend(i for i in dict.fromkeys(recent) if i not in live.artifact_ids_seen)
             return await asyncio.to_thread(artifact_state_notes.current_states, list(live.artifact_ids_seen))
         except Exception:
             logger.warning("artifact state note failed for session %s", live.chat_id, exc_info=True)
             return []
+
+    async def _memory_note_states(self, live: LiveSession, messages: list[Any] | None) -> tuple[dict, dict]:
+        if messages is None or getattr(live, "channel_seat", False) or not live.agent_id:
+            return {}, {}
+        engine = self._is_kai_session(live) is True
+        try:
+            written = await asyncio.to_thread(memory_state_notes.chat_note_states, messages, engine=engine)
+            current = await asyncio.to_thread(
+                memory_state_notes.current_states, live.chat_id, str(live.agent_id), written
+            )
+        except Exception:
+            logger.warning("memory note state failed for session %s", live.chat_id, exc_info=True)
+            return {}, {}
+        told = {note_id: state for note_id, (state, _replaces) in written.items()}
+        told.update({k: v for k, v in live.memory_notes_told.items() if k in told})
+        return told, current
+
+    @staticmethod
+    def _with_memory_state_note(live: LiveSession, text: str, states: tuple[dict, dict]) -> tuple[str, dict]:
+        told, current = states
+        changes = memory_state_notes.unsaid(current, told)
+        if not changes:
+            return text, {}
+        return memory_state_notes.note_for(changes) + text, {note_id: now for note_id, _before, now in changes}
 
     async def _fresh_artifact_states(
         self, live: LiveSession, snapshot: list[tuple[str, str, str]]

@@ -377,6 +377,8 @@ def check_section_pattern(rule: Rule, ctx: Context) -> Verdict:
     name = _section_name(rule)
     content = _section(ctx, name)
     if content is None:
+        if rule.params.get("optional"):
+            return NOT_APPLICABLE, f"optional '## {name}' section omitted"
         return FAIL, f"no '## {name}' section"
     if _search(rule.params["pattern"], content):
         return PASS, f"'## {name}' matches {rule.params['pattern']!r}"
@@ -697,6 +699,9 @@ def _validate_lint_rule(rule: Rule) -> None:
         value = rule.params.get(name)
         if value is not None and (not isinstance(value, int) or isinstance(value, bool) or value < 1):
             raise LintConfigError(f"rule {rule.id}: {name} must be a positive integer")
+    optional = rule.params.get("optional")
+    if optional is not None and not isinstance(optional, bool):
+        raise LintConfigError(f"rule {rule.id}: optional must be true or false")
     min_words, max_words = rule.params.get("min_words"), rule.params.get("max_words")
     if min_words is not None and max_words is not None and min_words > max_words:
         raise LintConfigError(f"rule {rule.id}: min_words is larger than max_words")

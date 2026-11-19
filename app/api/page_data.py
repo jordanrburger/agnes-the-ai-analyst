@@ -114,6 +114,11 @@ class NotSharedReason(BaseModel):
     name: str
 
 
+class ArtifactUnavailableReason(BaseModel):
+    kind: Literal["artifact_unavailable"]
+    share: str
+
+
 class BridgeReason(BaseModel):
     kind: Literal["bridge"]
     href: str
@@ -144,7 +149,15 @@ class ErrorPage(BaseModel):
     title: str
     explain: str
     tone: Literal["gone", "locked", "broken", "wait"]
-    reason: NotSharedReason | BridgeReason | ViewAsSelfReason | ViewAsReason | AdminElevationPausedReason | None
+    reason: (
+        NotSharedReason
+        | ArtifactUnavailableReason
+        | BridgeReason
+        | ViewAsSelfReason
+        | ViewAsReason
+        | AdminElevationPausedReason
+        | None
+    )
     request_id: str | None
     debug: ErrorDebug | None
 

@@ -8,4 +8,4 @@ Describe the problem and the resulting behavior.
 
 ## Validation
 
-Describe the checks run and their results.
+For a behavior change, give the candidate revision, environment, requested scenario and observed result. Use a local run when it reproduces the relevant conditions, or a test deployment when the behavior depends on that environment. List other checks run and their results.

@@ -1015,11 +1015,9 @@ whatever template it comes from, override mode included (TEAG-375, #3613):
 An operator template whose `settings.json` is not a JSON object is shipped
 untouched, as for plugin hooks, and gets neither rail.
 
-Delivery is gated by `chat.bootstrap_marketplace` (the
-`chat_bootstrap_marketplace` switch), **on** by default. Turning it off also
-removes marketplace entries from the slash menu — the menu never offers what
-nothing delivers, which is the bug this replaced: it listed skills while nothing
-installed them, so picking one answered `Unknown command: /<skill>`. The earlier
+Delivery is always on, and the slash menu offers exactly what is delivered. It
+replaced a menu that listed skills while nothing installed them, so picking one
+answered `Unknown command: /<skill>`. The earlier
 attempt ran `agnes refresh-marketplace --bootstrap` *inside* the sandbox to
 clone the marketplace, which cannot work from there — the git endpoint is
 PAT-gated, the sandbox deliberately holds no PAT, and the in-sandbox relay
@@ -1347,7 +1345,14 @@ result inline with Open and Undo. Before each user message reaches the
 runner, the manager checks the artifacts this conversation created or
 updated (`app/chat/artifact_state_notes.py`) and prepends a one-time note
 when one was moved to the trash or restored since the agent was last told;
-the note is not persisted and not shown in the transcript. Artifact conversations, agent-API runs and
+the note is not persisted and not shown in the transcript. The same check covers
+the memory notes the agent saved in this conversation with `remember`
+(`app/chat/memory_state_notes.py`): when the person undid, edited, saved,
+declined or suggested one on the line under the answer or on their notes page,
+the next message carries a one-time note saying so. Both read what the agent
+was told from the transcript and the current state from the database, so a
+runner respawn between the change and the next message loses nothing (the note
+is then repeated once). Artifact conversations, agent-API runs and
 narrowed identities keep every card. No answer within `chat.approval_timeout_seconds`
 (default 300), a Stop, or the operator kill-switch (`chat.approvals_enabled:
 false`, which the manager passes to the sandbox as `AGNES_APPROVALS=off`) all
