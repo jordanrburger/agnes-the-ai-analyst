@@ -1215,12 +1215,12 @@ class ReadScope:
             files += self._execute(sa.text(bound), {**params, **bound_params})[0][0]
         return float(files) * float(per_file)
 
-    def search_candidates(self, filter_count: int, withheld_sql: str, type_sql: str) -> tuple[Sql, Sql]:
+    def search_candidates(self, filter_count: int, withheld_sql: str) -> tuple[Sql, Sql]:
         if filter_count:
             if self.all_evidence:
                 return Sql("nodes"), Sql(withheld_sql)
             return Sql("nodes"), self._filter_value_narrowing(withheld_sql, filter_count)
-        return self._search_node_source(type_sql), self.node_visible("f.id")
+        return self._search_node_source(), self.node_visible("f.id")
 
     def _filter_value_narrowing(self, withheld_sql: str, filter_count: int) -> Sql:
         clauses = [withheld_sql]
@@ -1235,7 +1235,7 @@ class ReadScope:
             )
         return Sql(" AND ".join(clauses), params)
 
-    def _search_node_source(self, type_sql: str) -> Sql:
+    def _search_node_source(self) -> Sql:
         superset = self.readable_subject_superset()
         readable_claims = None if superset is None else self.readable_claims_estimate()
         narrowed = superset is not None and readable_claims is not None and readable_claims <= SUPERSET_MAX_CLAIMS
@@ -1246,9 +1246,10 @@ class ReadScope:
         )
         if not narrowed or superset is None:
             return Sql("nodes")
-        node_type = type_sql.replace("f.type", "n.type")
         return Sql(
-            f"(SELECT n.id, n.type FROM nodes n WHERE n.id IN ({superset}) AND {node_type} OFFSET 0)", superset.params
+            "(SELECT n.id, n.type FROM nodes n WHERE n.id IN"
+            f" ({superset}) AND (CAST(:type AS TEXT) IS NULL OR n.type = :type) OFFSET 0)",
+            superset.params,
         )
 
     def readable_subject_superset(self) -> Sql | None:
