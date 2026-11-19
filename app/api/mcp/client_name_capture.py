@@ -169,14 +169,15 @@ def _remember(
         return
     key = client_names.credential_key_for_token(bearer)
     stored = (client_names.lookup(key) or {}).get("client_name") if fallback_only else None
+    settled = True
     if not fallback_only or (normalise_client(None, user_agent) and not stored):
-        client_names.remember(
+        settled = client_names.remember(
             credential_key=key,
             client_name=name,
             client_version=version,
             user_agent=user_agent,
         )
-    if memo is not None:
+    if memo is not None and settled:
         _mark_remembered(memo)
 
 
