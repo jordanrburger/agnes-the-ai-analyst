@@ -18,6 +18,7 @@ import pytest
 from app.chat.runner import (
     MAX_CONSECUTIVE_HUMAN_TIMEOUTS,
     QUESTION_DISMISSED_MESSAGE,
+    QUESTION_SKIPPED_ANSWER,
     UNATTENDED,
     QuestionGate,
     TurnStopSignal,
@@ -64,6 +65,21 @@ def test_an_answer_that_lands_while_the_request_is_being_emitted_is_not_dropped(
         assert answered == [True], "the gate did not know its own request id when the answer arrived"
         assert (outcome, answers) == ("answered", {"Which color?": "Red"})
         assert gate.awaiting_answer() is False
+
+    asyncio.run(_run())
+
+
+def test_a_question_the_user_skipped_reaches_the_model_as_skipped_while_the_card_keeps_only_answers():
+    async def _run():
+        emitted: list[dict] = []
+        gate = QuestionGate(emitted.append, timeout_seconds=5)
+        tool_input = {"questions": [*_tool_input()["questions"], *_tool_input("Which size?")["questions"]]}
+        task = asyncio.create_task(gate.ask(tool_input))
+        assert await _wait_until(lambda: bool(emitted))
+        gate.resolve(emitted[0]["request_id"], {"Which color?": "Red"})
+
+        assert await task == ("answered", {"Which color?": "Red", "Which size?": QUESTION_SKIPPED_ANSWER})
+        assert emitted[-1]["answers"] == {"Which color?": "Red"}
 
     asyncio.run(_run())
 
