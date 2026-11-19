@@ -58256,34 +58256,261 @@
         "title": "DigestOut",
         "type": "object"
       },
-      "DirectoryImport": {
-        "description": "Every person one source knows. It replaces what an earlier import from the same source stored.",
+      "DirectoryDifference": {
         "properties": {
+          "admin_value": {
+            "description": "What the admin edit says; a unit is its path as a list.",
+            "title": "Admin Value"
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "field": {
+            "enum": [
+              "unit",
+              "manager_email",
+              "title",
+              "name"
+            ],
+            "title": "Field",
+            "type": "string"
+          },
+          "person_id": {
+            "title": "Person Id",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The source that gives `source_value`, also when it says the field is empty; `null` when no source speaks for the field.",
+            "title": "Source"
+          },
+          "source_value": {
+            "description": "What the sources alone would give; `null` when they give no value.",
+            "title": "Source Value"
+          }
+        },
+        "required": [
+          "person_id",
+          "email",
+          "field",
+          "admin_value",
+          "source_value",
+          "source"
+        ],
+        "title": "DirectoryDifference",
+        "type": "object"
+      },
+      "DirectoryDifferences": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/DirectoryDifference"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "data",
+          "has_more"
+        ],
+        "title": "DirectoryDifferences",
+        "type": "object"
+      },
+      "DirectoryEdit": {
+        "properties": {
+          "field": {
+            "enum": [
+              "unit",
+              "manager_email",
+              "title",
+              "name",
+              "hidden"
+            ],
+            "title": "Field",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "report_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The correction report this edit applied, if any.",
+            "title": "Report Id"
+          },
+          "set_at": {
+            "format": "date-time",
+            "title": "Set At",
+            "type": "string"
+          },
+          "set_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set By"
+          },
+          "value": {
+            "description": "For `unit` an object with `unit` and `unit_path`; `null` means the admin says the field is empty; `true` for `hidden`.",
+            "title": "Value"
+          }
+        },
+        "required": [
+          "field",
+          "value",
+          "set_at"
+        ],
+        "title": "DirectoryEdit",
+        "type": "object"
+      },
+      "DirectoryImport": {
+        "description": "Every person one source knows. In the default mode `replace` it replaces what an earlier import from the same source stored.",
+        "properties": {
+          "accept": {
+            "description": "Guard codes to accept, for example `mass_removal`; a guard that trips and is not listed refuses the import.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 8,
+            "title": "Accept",
+            "type": "array"
+          },
+          "columns": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Map from a CSV header to a field, or to `null` to leave the column out; the source's saved map when left out.",
+            "title": "Columns"
+          },
+          "csv": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The text of a CSV file with a header row, read on the server like `rows`.",
+            "title": "Csv"
+          },
           "dry_run": {
             "default": false,
-            "description": "Validate the import exactly as a real one would, write nothing and answer who would be added and removed.",
+            "description": "Plan the import exactly as a real one would, write nothing and answer who would be added and removed.",
             "title": "Dry Run",
             "type": "boolean"
           },
           "generated_at": {
-            "description": "When the source produced the rows.",
-            "format": "date-time",
-            "title": "Generated At",
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the source produced the rows, read as UTC when it has no offset; the time of the request when left out.",
+            "title": "Generated At"
+          },
+          "mode": {
+            "default": "replace",
+            "description": "`replace`: the rows are everyone the source holds. `upsert`: add or update these people, keep the rest. `delete`: remove the people these rows name from this source only.",
+            "enum": [
+              "replace",
+              "upsert",
+              "delete"
+            ],
+            "title": "Mode",
             "type": "string"
           },
           "rows": {
-            "items": {
-              "$ref": "#/components/schemas/DirectoryRowIn"
-            },
-            "maxItems": 100000,
-            "title": "Rows",
-            "type": "array"
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DirectoryRowIn"
+                },
+                "maxItems": 100000,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The rows. Send `rows` or `csv`, not both.",
+            "title": "Rows"
+          },
+          "unit_path_separator": {
+            "anyOf": [
+              {
+                "maxLength": 8,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Splits a `unit_path` cell of the CSV into levels; `/` when left out.",
+            "title": "Unit Path Separator"
           }
         },
-        "required": [
-          "generated_at",
-          "rows"
-        ],
         "title": "DirectoryImport",
         "type": "object"
       },
@@ -58294,6 +58521,26 @@
             "default": true,
             "title": "Dry Run",
             "type": "boolean"
+          },
+          "guards": {
+            "description": "Guards that would refuse the import.",
+            "items": {
+              "$ref": "#/components/schemas/ImportGuard"
+            },
+            "title": "Guards",
+            "type": "array"
+          },
+          "notices": {
+            "items": {
+              "$ref": "#/components/schemas/ImportNotice"
+            },
+            "title": "Notices",
+            "type": "array"
+          },
+          "plan_id": {
+            "description": "The plan this dry run made; apply it with `POST /sources/{source}/imports/{id}/apply`.",
+            "title": "Plan Id",
+            "type": "string"
           },
           "source": {
             "title": "Source",
@@ -58346,6 +58593,7 @@
         },
         "required": [
           "source",
+          "plan_id",
           "would_add",
           "would_remove",
           "would_keep",
@@ -58364,6 +58612,28 @@
             "description": "People the source did not hold before and holds now.",
             "title": "Added Count",
             "type": "integer"
+          },
+          "columns": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The saved map from a file header to a field (`null`: left out), used when an upload names none.",
+            "title": "Columns"
           },
           "dry_run": {
             "const": false,
@@ -58402,9 +58672,51 @@
             "title": "Kind",
             "type": "string"
           },
+          "mass_removal_threshold": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Percent of the source's people an import may remove before the `mass_removal` guard trips; `null` means 20.",
+            "title": "Mass Removal Threshold"
+          },
           "matched_count": {
             "title": "Matched Count",
             "type": "integer"
+          },
+          "no_change": {
+            "default": false,
+            "description": "True when the import changed nothing and wrote nothing.",
+            "title": "No Change",
+            "type": "boolean"
+          },
+          "notices": {
+            "items": {
+              "$ref": "#/components/schemas/ImportNotice"
+            },
+            "title": "Notices",
+            "type": "array"
+          },
+          "plan_id": {
+            "description": "The import plan this import applied; see `GET /sources/{source}/imports/{id}`.",
+            "title": "Plan Id",
+            "type": "string"
+          },
+          "rank": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Position in the source order, 1 first; only imported sources have one.",
+            "title": "Rank"
           },
           "removed_count": {
             "description": "People the source held before and no longer holds.",
@@ -58444,6 +58756,24 @@
             "title": "Source",
             "type": "string"
           },
+          "stale": {
+            "default": false,
+            "description": "Whether the source was last imported longer ago than `stale_after_hours`.",
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "stale_after_hours": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Hours after the last import when the source counts as stale; `null` means never.",
+            "title": "Stale After Hours"
+          },
           "unmatched_count": {
             "title": "Unmatched Count",
             "type": "integer"
@@ -58454,6 +58784,12 @@
             },
             "title": "Unmatched Emails",
             "type": "array"
+          },
+          "version": {
+            "default": 0,
+            "description": "How many times the source was imported.",
+            "title": "Version",
+            "type": "integer"
           }
         },
         "required": [
@@ -58464,6 +58800,7 @@
           "row_count",
           "matched_count",
           "unmatched_count",
+          "plan_id",
           "unmatched_emails",
           "added_count",
           "kept_count",
@@ -58472,6 +58809,170 @@
           "removed_truncated"
         ],
         "title": "DirectoryImportResult",
+        "type": "object"
+      },
+      "DirectoryJobImportResult": {
+        "properties": {
+          "added_count": {
+            "title": "Added Count",
+            "type": "integer"
+          },
+          "columns": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The saved map from a file header to a field (`null`: left out), used when an upload names none.",
+            "title": "Columns"
+          },
+          "generated_at": {
+            "format": "date-time",
+            "title": "Generated At",
+            "type": "string"
+          },
+          "imported_at": {
+            "format": "date-time",
+            "title": "Imported At",
+            "type": "string"
+          },
+          "imported_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported By"
+          },
+          "kept_count": {
+            "title": "Kept Count",
+            "type": "integer"
+          },
+          "kind": {
+            "default": "import",
+            "title": "Kind",
+            "type": "string"
+          },
+          "mass_removal_threshold": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Percent of the source's people an import may remove before the `mass_removal` guard trips; `null` means 20.",
+            "title": "Mass Removal Threshold"
+          },
+          "matched_count": {
+            "title": "Matched Count",
+            "type": "integer"
+          },
+          "no_change": {
+            "default": false,
+            "title": "No Change",
+            "type": "boolean"
+          },
+          "plan_id": {
+            "title": "Plan Id",
+            "type": "string"
+          },
+          "rank": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Position in the source order, 1 first; only imported sources have one.",
+            "title": "Rank"
+          },
+          "removed_count": {
+            "title": "Removed Count",
+            "type": "integer"
+          },
+          "renamed_from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The name this source had before the migration renamed it because that name became reserved.",
+            "title": "Renamed From"
+          },
+          "row_count": {
+            "title": "Row Count",
+            "type": "integer"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "stale": {
+            "default": false,
+            "description": "Whether the source was last imported longer ago than `stale_after_hours`.",
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "stale_after_hours": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Hours after the last import when the source counts as stale; `null` means never.",
+            "title": "Stale After Hours"
+          },
+          "unmatched_count": {
+            "title": "Unmatched Count",
+            "type": "integer"
+          },
+          "version": {
+            "default": 0,
+            "description": "How many times the source was imported.",
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "source",
+          "generated_at",
+          "imported_at",
+          "imported_by",
+          "row_count",
+          "matched_count",
+          "unmatched_count",
+          "plan_id",
+          "added_count",
+          "kept_count",
+          "removed_count"
+        ],
+        "title": "DirectoryJobImportResult",
         "type": "object"
       },
       "DirectoryPerson": {
@@ -58936,14 +59437,275 @@
         "title": "DirectoryPersonCard",
         "type": "object"
       },
-      "DirectoryRowIn": {
-        "description": "One person as the directory has them. `unit_path` lists the units from the top of the company down to the person's own unit; `unit` alone names just that unit.",
+      "DirectoryPersonOut": {
         "properties": {
+          "edits": {
+            "items": {
+              "$ref": "#/components/schemas/DirectoryEdit"
+            },
+            "title": "Edits",
+            "type": "array"
+          },
           "email": {
-            "maxLength": 320,
-            "minLength": 1,
             "title": "Email",
             "type": "string"
+          },
+          "hidden": {
+            "title": "Hidden",
+            "type": "boolean"
+          },
+          "person_id": {
+            "title": "Person Id",
+            "type": "string"
+          },
+          "record": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DirectoryRecord"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the directory shows for the person now; `null` while the person is hidden or no source knows them."
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          }
+        },
+        "required": [
+          "person_id",
+          "email",
+          "status",
+          "hidden",
+          "record",
+          "edits"
+        ],
+        "title": "DirectoryPersonOut",
+        "type": "object"
+      },
+      "DirectoryPersonPatch": {
+        "description": "The fields to set as admin edits. Only the fields present in the body are touched; a present `null` is an edit that says the field is empty.",
+        "properties": {
+          "hidden": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`true` removes the person from the directory; `false` releases that edit.",
+            "title": "Hidden"
+          },
+          "manager_email": {
+            "anyOf": [
+              {
+                "maxLength": 320,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manager Email"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          },
+          "unit_path": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 16,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Path"
+          }
+        },
+        "title": "DirectoryPersonPatch",
+        "type": "object"
+      },
+      "DirectoryRecord": {
+        "properties": {
+          "filled_from": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Per field, the source it came from when that is not `source`; `admin` for an admin edit.",
+            "title": "Filled From"
+          },
+          "manager_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manager Email"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          },
+          "unit_path": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Path"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "source"
+        ],
+        "title": "DirectoryRecord",
+        "type": "object"
+      },
+      "DirectoryRowIn": {
+        "additionalProperties": true,
+        "description": "One person as a source has them. `unit_path` lists the units from the top of the company down to the person's own unit; `unit` alone names just that unit. A key you leave out of a row means the source says nothing about that field; a key sent as `null` or empty means the source says the field is empty. Other keys, such as `department` or a header you map with `columns`, are kept and read by the same column mapping as a CSV file.",
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "maxLength": 320,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
           },
           "manager_email": {
             "anyOf": [
@@ -59012,14 +59774,33 @@
             "title": "Unit Path"
           }
         },
-        "required": [
-          "email"
-        ],
         "title": "DirectoryRowIn",
         "type": "object"
       },
       "DirectorySource": {
         "properties": {
+          "columns": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The saved map from a file header to a field (`null`: left out), used when an upload names none.",
+            "title": "Columns"
+          },
           "generated_at": {
             "format": "date-time",
             "title": "Generated At",
@@ -59046,9 +59827,33 @@
             "title": "Kind",
             "type": "string"
           },
+          "mass_removal_threshold": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Percent of the source's people an import may remove before the `mass_removal` guard trips; `null` means 20.",
+            "title": "Mass Removal Threshold"
+          },
           "matched_count": {
             "title": "Matched Count",
             "type": "integer"
+          },
+          "rank": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Position in the source order, 1 first; only imported sources have one.",
+            "title": "Rank"
           },
           "renamed_from": {
             "anyOf": [
@@ -59070,8 +59875,32 @@
             "title": "Source",
             "type": "string"
           },
+          "stale": {
+            "default": false,
+            "description": "Whether the source was last imported longer ago than `stale_after_hours`.",
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "stale_after_hours": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Hours after the last import when the source counts as stale; `null` means never.",
+            "title": "Stale After Hours"
+          },
           "unmatched_count": {
             "title": "Unmatched Count",
+            "type": "integer"
+          },
+          "version": {
+            "default": 0,
+            "description": "How many times the source was imported.",
+            "title": "Version",
             "type": "integer"
           }
         },
@@ -59087,8 +59916,82 @@
         "title": "DirectorySource",
         "type": "object"
       },
+      "DirectorySourcePatch": {
+        "description": "Settings of one imported source. Only the fields present in the body are changed; a present `null` clears `columns`, `stale_after_hours` or `mass_removal_threshold`.",
+        "properties": {
+          "columns": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Map from a file header (any case) to `email`, `unit`, `unit_path`, `manager_email`, `title` or `name`, or `null` to leave the column out.",
+            "title": "Columns"
+          },
+          "mass_removal_threshold": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Percent of the source's people an import may remove before it is refused.",
+            "title": "Mass Removal Threshold"
+          },
+          "rank": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The new 1-based position among the imported sources.",
+            "title": "Rank"
+          },
+          "stale_after_hours": {
+            "anyOf": [
+              {
+                "maximum": 2160.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stale After Hours"
+          }
+        },
+        "title": "DirectorySourcePatch",
+        "type": "object"
+      },
       "DirectorySourceRemoved": {
         "properties": {
+          "plan_id": {
+            "description": "The removal plan, applied at once; revert it with `POST /sources/{source}/imports/{id}/revert`.",
+            "title": "Plan Id",
+            "type": "string"
+          },
           "removed_count": {
             "title": "Removed Count",
             "type": "integer"
@@ -59112,6 +60015,7 @@
         },
         "required": [
           "source",
+          "plan_id",
           "removed_count",
           "removed_emails",
           "removed_truncated"
@@ -59121,6 +60025,14 @@
       },
       "DirectorySources": {
         "properties": {
+          "removed": {
+            "description": "Sources that were removed and whose removal can still be reverted from their history.",
+            "items": {
+              "$ref": "#/components/schemas/RemovedDirectorySource"
+            },
+            "title": "Removed",
+            "type": "array"
+          },
           "sources": {
             "items": {
               "$ref": "#/components/schemas/DirectorySource"
@@ -76517,6 +77429,21 @@
         "title": "ImpactOut",
         "type": "object"
       },
+      "ImportApplyRequest": {
+        "properties": {
+          "accept": {
+            "description": "Guard codes to accept, each as the plan's `accept` says.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 8,
+            "title": "Accept",
+            "type": "array"
+          }
+        },
+        "title": "ImportApplyRequest",
+        "type": "object"
+      },
       "ImportBody": {
         "properties": {
           "project_ids": {
@@ -76570,6 +77497,48 @@
         "title": "ImportBundleResponse",
         "type": "object"
       },
+      "ImportChange": {
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "fields": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/ImportFieldChange"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fields"
+          },
+          "has_account": {
+            "title": "Has Account",
+            "type": "boolean"
+          },
+          "kind": {
+            "enum": [
+              "added",
+              "changed",
+              "removed"
+            ],
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "kind",
+          "has_account"
+        ],
+        "title": "ImportChange",
+        "type": "object"
+      },
       "ImportExamplesResponse": {
         "properties": {
           "conflicts": {
@@ -76610,6 +77579,669 @@
           "skipped"
         ],
         "title": "ImportExamplesResponse",
+        "type": "object"
+      },
+      "ImportFieldChange": {
+        "properties": {
+          "after": {
+            "title": "After"
+          },
+          "before": {
+            "title": "Before"
+          },
+          "speaks": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when only whether the source speaks for the field changed.",
+            "title": "Speaks"
+          }
+        },
+        "title": "ImportFieldChange",
+        "type": "object"
+      },
+      "ImportGuard": {
+        "properties": {
+          "accept": {
+            "description": "The value to pass in `accept` to import anyway.",
+            "title": "Accept",
+            "type": "string"
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "detail": {
+            "additionalProperties": true,
+            "title": "Detail",
+            "type": "object"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "accept"
+        ],
+        "title": "ImportGuard",
+        "type": "object"
+      },
+      "ImportHistory": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ImportHistoryItem"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "data",
+          "has_more"
+        ],
+        "title": "ImportHistory",
+        "type": "object"
+      },
+      "ImportHistoryItem": {
+        "properties": {
+          "applied_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Applied At"
+          },
+          "applied_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Applied By"
+          },
+          "channel": {
+            "enum": [
+              "web",
+              "cli",
+              "mcp",
+              "job"
+            ],
+            "title": "Channel",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "guards": {
+            "items": {
+              "$ref": "#/components/schemas/ImportGuard"
+            },
+            "title": "Guards",
+            "type": "array"
+          },
+          "mode": {
+            "enum": [
+              "replace",
+              "upsert",
+              "delete"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "plan_id": {
+            "title": "Plan Id",
+            "type": "string"
+          },
+          "revertable": {
+            "title": "Revertable",
+            "type": "boolean"
+          },
+          "reverts": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reverts"
+          },
+          "status": {
+            "enum": [
+              "planned",
+              "applied",
+              "refused",
+              "expired",
+              "reverted",
+              "superseded"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/ImportSummary"
+          },
+          "superseded_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a `superseded` import: the revert plan that discarded it.",
+            "title": "Superseded By"
+          }
+        },
+        "required": [
+          "plan_id",
+          "mode",
+          "status",
+          "channel",
+          "created_at",
+          "revertable",
+          "summary",
+          "guards"
+        ],
+        "title": "ImportHistoryItem",
+        "type": "object"
+      },
+      "ImportNotice": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "detail": {
+            "additionalProperties": true,
+            "title": "Detail",
+            "type": "object"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "ImportNotice",
+        "type": "object"
+      },
+      "ImportPlanOut": {
+        "properties": {
+          "applied_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Applied At"
+          },
+          "applied_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Applied By"
+          },
+          "base_version": {
+            "title": "Base Version",
+            "type": "integer"
+          },
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/ImportChange"
+            },
+            "title": "Changes",
+            "type": "array"
+          },
+          "changes_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pass as `cursor` to read the next page of changes.",
+            "title": "Changes Cursor"
+          },
+          "channel": {
+            "enum": [
+              "web",
+              "cli",
+              "mcp",
+              "job"
+            ],
+            "title": "Channel",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "generated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generated At"
+          },
+          "guards": {
+            "items": {
+              "$ref": "#/components/schemas/ImportGuard"
+            },
+            "title": "Guards",
+            "type": "array"
+          },
+          "has_more_changes": {
+            "default": false,
+            "title": "Has More Changes",
+            "type": "boolean"
+          },
+          "mode": {
+            "enum": [
+              "replace",
+              "upsert",
+              "delete"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "no_change": {
+            "title": "No Change",
+            "type": "boolean"
+          },
+          "notices": {
+            "items": {
+              "$ref": "#/components/schemas/ImportNotice"
+            },
+            "title": "Notices",
+            "type": "array"
+          },
+          "plan_id": {
+            "title": "Plan Id",
+            "type": "string"
+          },
+          "reverts": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The import this plan undoes.",
+            "title": "Reverts"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "planned",
+              "applied",
+              "refused",
+              "expired",
+              "reverted",
+              "superseded"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/ImportSummary"
+          },
+          "superseded_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a `superseded` import: the revert plan that discarded it.",
+            "title": "Superseded By"
+          }
+        },
+        "required": [
+          "plan_id",
+          "source",
+          "mode",
+          "status",
+          "base_version",
+          "created_at",
+          "expires_at",
+          "channel",
+          "no_change",
+          "summary",
+          "guards",
+          "notices"
+        ],
+        "title": "ImportPlanOut",
+        "type": "object"
+      },
+      "ImportPlanRequest": {
+        "description": "What to plan. Send `rows` (a list of row objects) or `csv` (the text of a CSV file with a header row), not both.",
+        "properties": {
+          "columns": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Map from a file header to `email`, `unit`, `unit_path`, `manager_email`, `title` or `name`, or to `null` to leave that column out; the source's saved map, then the header names, when left out. The map used is saved on the source when the plan is applied.",
+            "title": "Columns"
+          },
+          "csv": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The CSV text; the header is matched case-insensitively.",
+            "title": "Csv"
+          },
+          "generated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the source produced the rows, read as UTC when it has no offset; the time of the request when left out.",
+            "title": "Generated At"
+          },
+          "mode": {
+            "default": "replace",
+            "description": "`replace`: the rows are everyone the source holds. `upsert`: add or update these people, keep the rest. `delete`: remove the people these rows name from this source only.",
+            "enum": [
+              "replace",
+              "upsert",
+              "delete"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "rows": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "maxItems": 100000,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rows"
+          },
+          "unit_path_separator": {
+            "anyOf": [
+              {
+                "maxLength": 8,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Splits a `unit_path` cell into levels; `/` when left out. Never applied to `unit`.",
+            "title": "Unit Path Separator"
+          }
+        },
+        "title": "ImportPlanRequest",
+        "type": "object"
+      },
+      "ImportSummary": {
+        "properties": {
+          "accepted": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Accepted",
+            "type": "array"
+          },
+          "added": {
+            "default": 0,
+            "title": "Added",
+            "type": "integer"
+          },
+          "changed": {
+            "default": 0,
+            "title": "Changed",
+            "type": "integer"
+          },
+          "changes_without_account": {
+            "default": 0,
+            "description": "Added or changed people without an account: what `kind=without_account` lists.",
+            "title": "Changes Without Account",
+            "type": "integer"
+          },
+          "columns": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Columns"
+          },
+          "discards": {
+            "default": 0,
+            "description": "On a revert plan: the later applied imports of the source that applying it discards.",
+            "title": "Discards",
+            "type": "integer"
+          },
+          "duplicates": {
+            "default": 0,
+            "title": "Duplicates",
+            "type": "integer"
+          },
+          "invalid_email": {
+            "default": 0,
+            "title": "Invalid Email",
+            "type": "integer"
+          },
+          "joins_directory": {
+            "default": 0,
+            "description": "Added people no other source, sync or admin edit holds.",
+            "title": "Joins Directory",
+            "type": "integer"
+          },
+          "leaves_directory": {
+            "default": 0,
+            "description": "Removed people no other source, sync or admin edit holds.",
+            "title": "Leaves Directory",
+            "type": "integer"
+          },
+          "mode": {
+            "title": "Mode",
+            "type": "string"
+          },
+          "no_change": {
+            "default": false,
+            "title": "No Change",
+            "type": "boolean"
+          },
+          "not_held": {
+            "default": 0,
+            "description": "In mode `delete`: named people the source did not hold.",
+            "title": "Not Held",
+            "type": "integer"
+          },
+          "removed": {
+            "default": 0,
+            "title": "Removed",
+            "type": "integer"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "After apply: the source's `version` and counts.",
+            "title": "Result"
+          },
+          "rows_received": {
+            "default": 0,
+            "title": "Rows Received",
+            "type": "integer"
+          },
+          "rows_valid": {
+            "default": 0,
+            "title": "Rows Valid",
+            "type": "integer"
+          },
+          "source_rows_before": {
+            "default": 0,
+            "title": "Source Rows Before",
+            "type": "integer"
+          },
+          "unchanged": {
+            "default": 0,
+            "description": "People the source holds before and after with nothing changed.",
+            "title": "Unchanged",
+            "type": "integer"
+          },
+          "unmapped_columns": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unmapped Columns",
+            "type": "array"
+          },
+          "without_account": {
+            "default": 0,
+            "description": "People the source holds after the import who have no account.",
+            "title": "Without Account",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "mode"
+        ],
+        "title": "ImportSummary",
         "type": "object"
       },
       "ImprovedDecisionOut": {
@@ -118542,6 +120174,37 @@
           "files_purged"
         ],
         "title": "RemoveSiteResult",
+        "type": "object"
+      },
+      "RemovedDirectorySource": {
+        "properties": {
+          "plan_id": {
+            "description": "The import that removed the source; revert it to bring the source back.",
+            "title": "Plan Id",
+            "type": "string"
+          },
+          "removed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Removed At"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "plan_id"
+        ],
+        "title": "RemovedDirectorySource",
         "type": "object"
       },
       "RemovedOut": {
@@ -177141,7 +178804,7 @@
     },
     "/api/admin/directory/corrections/{correction_id}/decide": {
       "post": {
-        "description": "Apply or decline one correction report. `apply` writes the proposal as an `admin` value of that one field (a manager must be an email address, a unit may be a path with ` / ` between the levels): no later import or sync overwrites it, while the person's other fields keep their source and keep updating. A person the directory did not know yet becomes a row of source `admin`, which no import overwrites or deletes; a person an import supplied still leaves the directory when a later import of that source no longer lists them. A manager who is the person themselves (`422 correction_manager_is_self`) or is nobody in the directory and has no account (`422 correction_manager_unknown`) is refused and the report stays open. A report about something `other` cannot be applied here (`409 correction_not_applicable`): change it in the source and decline the report. The reporter gets an Inbox update either way. `404 directory_correction_not_found`, `409 directory_correction_decided` for a report already decided. While the People section is switched off it answers `409 people_disabled`.",
+        "description": "Apply or decline one correction report. `apply` writes the proposal as an `admin` value of that one field (a manager must be an email address, a unit may be a path with ` / ` between the levels): it is stored as an admin edit that names the report, no later import or sync overwrites it, and it stays until released with `DELETE /api/admin/directory/people/{person}/edits/{field}`, while the person's other fields keep their source and keep updating. A person the directory did not know yet becomes a row of source `admin`; the edit survives an import that no longer lists the person. A manager who is the person themselves (`422 correction_manager_is_self`) or is nobody in the directory and has no account (`422 correction_manager_unknown`) is refused and the report stays open. A report about something `other` cannot be applied here (`409 correction_not_applicable`): change it in the source and decline the report. The reporter gets an Inbox update either way. `404 directory_correction_not_found`, `409 directory_correction_decided` for a report already decided. While the People section is switched off it answers `409 people_disabled`.",
         "operationId": "decide_directory_correction_api_admin_directory_corrections__correction_id__decide_post",
         "parameters": [
           {
@@ -177215,6 +178878,92 @@
         ]
       }
     },
+    "/api/admin/directory/differences": {
+      "get": {
+        "description": "The admin edits whose value differs from what the sources alone would give, by email and field, a page of `limit` (at most 200) paged by `cursor` from `next_cursor`. Each item has the person, the `field`, the `admin_value`, the `source_value` the sources give without the edit (`null` when they give no value) and the `source` that gives it (`null` when no source speaks for the field). Release an edit with `DELETE /api/admin/directory/people/{person}/edits/{field}` to take the source value. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "operationId": "list_directory_differences_api_admin_directory_differences_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "`next_cursor` of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` of the previous page.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryDifferences"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Directory Differences",
+        "tags": [
+          "admin-directory"
+        ]
+      }
+    },
     "/api/admin/directory/orphans": {
       "get": {
         "description": "Agents whose owner was deactivated, oldest deactivation first, each with who could take it over: the agent's backup, then the former owner's manager from the directory, each only while they have an active account. A person's own Chief of Staff is not listed. Transfer each agent with `POST /api/admin/agents/{agent_id}/transfer-ownership` (`agnes admin agents transfer`). While the People section is switched off it answers `409 people_disabled`.",
@@ -177271,9 +179020,169 @@
         ]
       }
     },
+    "/api/admin/directory/people/{person}": {
+      "patch": {
+        "description": "Set fields of one person directly as admin edits: `unit` and `unit_path` (the path from the top of the company down, whose last level is the unit), `manager_email`, `title`, `name`, and `hidden` (`true` removes the person from the directory, `false` releases that edit). Only the fields present in the body are set; a present `null` is an edit saying the field is empty. `reason` (at most 500 characters) is stored with each edit. Per field, an admin edit wins; otherwise the first source in source order that speaks for the field (a column present in its rows, even when a cell is empty) wins; otherwise directory sync fills what is still empty. An admin edit survives every import and sync, and stays until released with `DELETE /api/admin/directory/people/{person}/edits/{field}`. `{person}` is an email or a person id; an email nobody in the directory has is accepted when an account has it, otherwise `404 directory_person_not_found`. `422 directory_manager_invalid`, `422 directory_rows_inconsistent`, `422 directory_person_nothing_to_set`. Answers the person's `record` as the directory shows it now plus all their `edits`. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "operationId": "set_directory_person_api_admin_directory_people__person__patch",
+        "parameters": [
+          {
+            "description": "The person's email or directory person id.",
+            "in": "path",
+            "name": "person",
+            "required": true,
+            "schema": {
+              "description": "The person's email or directory person id.",
+              "title": "Person",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DirectoryPersonPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryPersonOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Directory Person",
+        "tags": [
+          "admin-directory"
+        ]
+      }
+    },
+    "/api/admin/directory/people/{person}/edits/{field}": {
+      "delete": {
+        "description": "Release one admin edit of a person, so the field follows the sources again: the first source in source order that speaks for it, then directory sync. `{person}` is an email or a person id (`404 directory_person_not_found`); `404 directory_edit_not_found` when the person has no admin edit of that field. Answers the person's `record` as the directory shows it now plus the `edits` that remain. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "operationId": "release_directory_edit_api_admin_directory_people__person__edits__field__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "field",
+            "required": true,
+            "schema": {
+              "enum": [
+                "unit",
+                "manager_email",
+                "title",
+                "name",
+                "hidden"
+              ],
+              "title": "Field",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person's email or directory person id.",
+            "in": "path",
+            "name": "person",
+            "required": true,
+            "schema": {
+              "description": "The person's email or directory person id.",
+              "title": "Person",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryPersonOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Release Directory Edit",
+        "tags": [
+          "admin-directory"
+        ]
+      }
+    },
     "/api/admin/directory/sources": {
       "get": {
-        "description": "The sources the directory was imported from, one row each: when the source produced its rows, when they were imported, how many people it holds now and how many of them have an account today (counted at read time, so a person who signed in after the import counts as visible). While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "description": "The sources the directory was imported from, one row each, imported sources first in source order (`rank` 1 wins a field first): when the source produced its rows, when they were imported, how many people it holds now and how many of them have an account today (counted at read time, so a person who signed in after the import counts as visible). `admin` counts the people with an admin edit. While the directory is switched off on the instance it answers `409 directory_disabled`.",
         "operationId": "list_directory_sources_api_admin_directory_sources_get",
         "parameters": [
           {
@@ -177329,7 +179238,7 @@
     },
     "/api/admin/directory/sources/{source}": {
       "delete": {
-        "description": "Remove an imported source and the people it holds, with the same effect as an import that no longer lists any of them: each person leaves the directory unless directory sync still reports them, and a field an admin corrected leaves with them. Answers `removed_count` and `removed_emails` (sorted, at most 200, `removed_truncated` when cut). `404 directory_source_not_found` for a source that does not exist or is not an import; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`). While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "description": "Remove an imported source and the people it holds as an import plan that applies at once, with the same effect as an import that no longer lists any of them: each person leaves the directory unless another source, directory sync or an admin edit still holds them, and the fields the other sources speak for stay. Admin edits are never removed. The remaining sources close up the source order. The removal is explicit, so the `mass_removal` guard does not apply, and it can be reverted with `POST /sources/{source}/imports/{plan_id}/revert` (which brings back the people, the settings and the place in the order). Answers `plan_id`, `removed_count` and `removed_emails` (sorted, at most 200, `removed_truncated` when cut). `404 directory_source_not_found` for a source that does not exist or is not an import; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`). While the directory is switched off on the instance it answers `409 directory_disabled`.",
         "operationId": "remove_directory_source_api_admin_directory_sources__source__delete",
         "parameters": [
           {
@@ -177341,6 +179250,22 @@
               "description": "Name of the imported source to remove.",
               "title": "Source",
               "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Agnes-Channel",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Agnes-Channel"
             }
           },
           {
@@ -177393,8 +179318,83 @@
           "admin-directory"
         ]
       },
+      "patch": {
+        "description": "Change one imported source. `rank` moves it to a position in the source order (1 is first): the source in front wins a field before the ones behind it, and the other sources close up around it; a position past the last one means last. Per field, an admin edit wins; otherwise the first source in source order that speaks for the field (a column present in its rows, even when a cell is empty) wins; otherwise directory sync fills what is still empty. `columns` saves the map from a file header to a field that uploads without their own map use. `stale_after_hours` (1 to 2160) sets when the source shows as stale in the list, and `mass_removal_threshold` (1 to 100) the percent of the source's people an import may remove before the `mass_removal` guard refuses it (20 when unset). Only the fields present in the body change; a present `null` clears `columns`, `stale_after_hours` or `mass_removal_threshold`. `404 directory_source_not_found` for a source that does not exist or is not an import; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`); `422 import_columns_invalid`, `422 directory_source_nothing_to_set`. A change of settings is audited as `directory.source_settings` with the changed fields, a move as `directory.source_rank`; a request that does both writes both rows. Answers the sources in their new order. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "operationId": "rank_directory_source_api_admin_directory_sources__source__patch",
+        "parameters": [
+          {
+            "description": "Name of the imported source to change.",
+            "in": "path",
+            "name": "source",
+            "required": true,
+            "schema": {
+              "description": "Name of the imported source to change.",
+              "title": "Source",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DirectorySourcePatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectorySources"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rank Directory Source",
+        "tags": [
+          "admin-directory"
+        ]
+      },
       "put": {
-        "description": "Replace what `source` knows about people with `rows`: each person's unit, the path of units above it (whose last entry must be the unit itself, else `422 directory_rows_inconsistent` names the rows), their manager's email, their title and their name. Every row is stored, keyed by email, whether or not that person has an account yet; `unmatched_emails` lists the ones without an account today, so you can tell how much of the import is visible. The answer also says how many were added (`added_count`), kept (`kept_count`) and who left: `removed_count` and `removed_emails` (sorted, at most 200, `removed_truncated` when cut) name the people the source held before and the import no longer lists. An import that names nobody with an email is refused with `409 directory_import_empty`, because it would remove everyone the source holds; remove a source on purpose with `DELETE /api/admin/directory/sources/{source}`. With `dry_run: true` the import is validated exactly the same way and nothing is written; the answer is `would_add`, `would_remove`, `would_keep`, `unmatched_count` and the sorted emails (`would_add_emails`, `would_remove_emails`, at most 200 each, with `would_add_truncated` and `would_remove_truncated`). A person appears once across all sources: the latest import that names them wins, except a person an admin corrected (source `admin`), whom no import overwrites; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`). Which unit the Activity center groups people by is decided by the `instance.activity_leaderboard_teams` setting, not by whether an import exists. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "description": "Plan and apply an import of `source` in one call, the shorthand for `POST /sources/{source}/imports` followed by `POST /sources/{source}/imports/{id}/apply`. `rows` give each person's unit, the path of units above it (whose last entry must be the unit itself, else `422 directory_rows_inconsistent` names the rows), their manager's email, their title and their name; every row is stored, keyed by email, whether or not that person has an account yet, and `unmatched_emails` lists the ones without an account today. `mode` is `replace` (default: the rows are everyone the source holds), `upsert` or `delete` (see the plan route). The answer says how many people were added (`added_count`), kept (`kept_count`) and who left (`removed_count`, `removed_emails` sorted and at most 200, `removed_truncated` when cut), and carries `plan_id`, `no_change` and `notices`. Guards are always on: an import that names nobody with an email, removes more than 20 percent of the source's people (more than 10; the source's `mass_removal_threshold` replaces the 20), carries an older `generated_at` than the stored one, or has rows with no valid email is refused with `409 import_guard_not_accepted`, which lists the guards and the `plan_id`; nothing changes. Send the guard codes in `accept` to import anyway, or apply the kept plan with `POST /sources/{source}/imports/{id}/apply`. With `dry_run: true` the import is planned and nothing is written; the answer is `would_add`, `would_remove`, `would_keep`, `unmatched_count`, the sorted emails (`would_add_emails`, `would_remove_emails`, at most 200 each, with `would_add_truncated` and `would_remove_truncated`), the `guards` that would refuse it and the `plan_id`. Each field of a person is decided on its own: an admin edit wins, then the first source in source order (`GET /api/admin/directory/sources`, reorder with `PATCH /api/admin/directory/sources/{source}`) that speaks for the field, then directory sync fills what is still empty. A source speaks for the fields whose key its rows carry, even when a row sends `null` for it (an empty value in a present column clears the field); a key left out says nothing, so a file with only `title` changes only titles. A new source goes last in the source order, and an import never removes or overwrites another source's data or an admin edit; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`). Which unit the Activity center groups people by is decided by the `instance.activity_leaderboard_teams` setting, not by whether an import exists. While the directory is switched off on the instance it answers `409 directory_disabled`.",
         "operationId": "replace_directory_source_api_admin_directory_sources__source__put",
         "parameters": [
           {
@@ -177406,6 +179406,22 @@
               "description": "Name of the directory the rows come from, such as `hr` or `workspace`.",
               "title": "Source",
               "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Agnes-Channel",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Agnes-Channel"
             }
           },
           {
@@ -177472,6 +179488,570 @@
           }
         },
         "summary": "Replace Directory Source",
+        "tags": [
+          "admin-directory"
+        ]
+      }
+    },
+    "/api/admin/directory/sources/{source}/imports": {
+      "get": {
+        "description": "The history of imports of `source`, newest first: each plan with its status (`planned`, `applied`, `refused`, `expired`, `reverted`, or `superseded` for an applied import that a later revert of an older import discarded, with `superseded_by` naming that revert plan), the channel it came by (`web`, `cli`, `mcp`, `job`), who made and applied it, its summary and guards, and whether it can be reverted. The last 20 applied imports of a source are kept. A removed source keeps its history, so its removal can be reverted. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "operationId": "list_imports_api_admin_directory_sources__source__imports_get",
+        "parameters": [
+          {
+            "description": "Name of the imported source.",
+            "in": "path",
+            "name": "source",
+            "required": true,
+            "schema": {
+              "description": "Name of the imported source.",
+              "title": "Source",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "`next_cursor` of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` of the previous page.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "description": "Only imports whose mode, channel, status or creation date contain every word; case and accents are ignored.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only imports whose mode, channel, status or creation date contain every word; case and accents are ignored.",
+              "title": "Q"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportHistory"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Imports",
+        "tags": [
+          "admin-directory"
+        ]
+      },
+      "post": {
+        "description": "Plan an import of `source` and write nothing. Send JSON: `mode` (`replace`, the default, makes the rows everyone the source holds; `upsert` adds or updates the people named and keeps the rest; `delete` removes the people named from this source only), `generated_at` (when the source produced the rows; now when left out), and either `rows` (row objects) or `csv` (the text of a CSV file with a header row, matched case-insensitively, a byte order mark ignored). `columns` maps file headers to `email`, `unit`, `unit_path`, `manager_email`, `title` and `name`; left out, the source's saved map and then the usual header names apply, and the map used is saved on the source when the plan is applied. `unit_path_separator` (default `/`) splits a `unit_path` cell into levels and is never applied to `unit`, so `Sales/Marketing` in `unit` stays one unit. A source speaks for the columns present in the file, and an empty cell in a present column clears that field. The answer is `201` with a plan: a `summary` (added, changed, removed, unchanged, how many have no account, duplicates, rows with no valid email), `changes` per person and per field (a page of 100, more with `changes_cursor` or `GET /sources/{source}/imports/{id}`), `guards` that refuse the import until accepted (`empty`, `mass_removal`, `older_snapshot`, `invalid_email`, each with the `accept` value to send), `notices` that do not block (`agent_owner_removed`, `manager_unknown`), and `plan_id`. A plan whose `no_change` is true changes nothing when applied. A plan expires after 24 hours. Only an admin plans; an agent run gets `403`. Apply with `POST /sources/{source}/imports/{id}/apply`. `422 directory_rows_inconsistent`, `422 import_columns_invalid`, `422 import_email_column_missing`, `422 import_body_invalid`; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`); `404 directory_source_not_found` for mode `delete` on a source that does not exist. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "operationId": "create_import_plan_api_admin_directory_sources__source__imports_post",
+        "parameters": [
+          {
+            "description": "Name of the directory the rows come from, such as `hr` or `workspace`.",
+            "in": "path",
+            "name": "source",
+            "required": true,
+            "schema": {
+              "description": "Name of the directory the rows come from, such as `hr` or `workspace`.",
+              "title": "Source",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Agnes-Channel",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Agnes-Channel"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportPlanRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportPlanOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Import Plan",
+        "tags": [
+          "admin-directory"
+        ]
+      }
+    },
+    "/api/admin/directory/sources/{source}/imports/{import_id}": {
+      "get": {
+        "description": "One import plan or applied import with its summary, guards, notices and a page of per-person, per-field `changes`, optionally only one `kind`, paged by `changes_cursor`. A plan that was not applied within 24 hours reads as `expired`. `404 import_plan_not_found`. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "operationId": "get_import_api_admin_directory_sources__source__imports__import_id__get",
+        "parameters": [
+          {
+            "description": "Name of the imported source.",
+            "in": "path",
+            "name": "source",
+            "required": true,
+            "schema": {
+              "description": "Name of the imported source.",
+              "title": "Source",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The import plan's id.",
+            "in": "path",
+            "name": "import_id",
+            "required": true,
+            "schema": {
+              "description": "The import plan's id.",
+              "title": "Import Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only the changes of this kind; `without_account` lists the added and changed people without an account.",
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "added",
+                    "changed",
+                    "removed",
+                    "without_account"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only the changes of this kind; `without_account` lists the added and changed people without an account.",
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "`changes_cursor` of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`changes_cursor` of the previous page.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "description": "Only the people whose email contains every word; case and accents are ignored.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only the people whose email contains every word; case and accents are ignored.",
+              "title": "Q"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportPlanOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Import",
+        "tags": [
+          "admin-directory"
+        ]
+      }
+    },
+    "/api/admin/directory/sources/{source}/imports/{import_id}/apply": {
+      "post": {
+        "description": "Apply an import plan: write the rows, derive the directory and bump the source's version. `accept` lists the guard codes to accept; a guard the plan lists and `accept` does not is `409 import_guard_not_accepted` with the guards still unaccepted, and nothing changes. `409 import_plan_stale` when the source changed since the plan was made, `409 import_plan_expired` after 24 hours; plan again. Applying a plan that is already applied answers it unchanged, and a repeated `Idempotency-Key` returns the first result, so a retry never applies twice. Only a person who is an admin can apply; an agent run gets `403`. `404 import_plan_not_found`. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "operationId": "apply_import_api_admin_directory_sources__source__imports__import_id__apply_post",
+        "parameters": [
+          {
+            "description": "Name of the imported source.",
+            "in": "path",
+            "name": "source",
+            "required": true,
+            "schema": {
+              "description": "Name of the imported source.",
+              "title": "Source",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The import plan's id.",
+            "in": "path",
+            "name": "import_id",
+            "required": true,
+            "schema": {
+              "description": "The import plan's id.",
+              "title": "Import Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ImportApplyRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportPlanOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Apply Import",
+        "tags": [
+          "admin-directory"
+        ]
+      }
+    },
+    "/api/admin/directory/sources/{source}/imports/{import_id}/revert": {
+      "post": {
+        "description": "Make a new plan that brings `source` back to the state before an applied import: the rows it held then, as a `replace`. Nothing is written until the new plan is applied with `POST /sources/{source}/imports/{id}/apply`; the guards apply to it as to any plan, and applying it marks the original import `reverted`. Reverting the first import of a source plans the removal of the source, and reverting a source's removal plans bringing it back with its settings and place in the source order. `409 import_not_revertable` for an import that is not applied, was reverted already, was discarded by the revert of an older import (revert that revert first), or belongs to a removed source whose removal is not reverted yet; `404 import_plan_not_found`. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "operationId": "revert_import_api_admin_directory_sources__source__imports__import_id__revert_post",
+        "parameters": [
+          {
+            "description": "Name of the imported source.",
+            "in": "path",
+            "name": "source",
+            "required": true,
+            "schema": {
+              "description": "Name of the imported source.",
+              "title": "Source",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The applied import to undo.",
+            "in": "path",
+            "name": "import_id",
+            "required": true,
+            "schema": {
+              "description": "The applied import to undo.",
+              "title": "Import Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Agnes-Channel",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Agnes-Channel"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportPlanOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revert Import",
         "tags": [
           "admin-directory"
         ]
@@ -243085,6 +245665,91 @@
           }
         },
         "summary": "Get Reporting Lines",
+        "tags": [
+          "directory"
+        ]
+      }
+    },
+    "/api/directory/sources/{source}": {
+      "put": {
+        "description": "Refresh one directory source from a scheduled job. Only a service account token carrying the token scope `directory-import:<source>` for exactly this source may call it; any other caller, source or route is refused, and a person, an admin included, is `403 token_scope_required` and uses `PUT /api/admin/directory/sources/{source}`. The body, the plan and the always-on guards are the admin shorthand's (`mode`, `accept`, `dry_run`; `409 import_guard_not_accepted` lists the guards that refused it), recorded in the source's history as channel `job`, but the answer carries counts only, never emails. Grants, access policies and group membership never change. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "operationId": "replace_directory_source_from_job_api_directory_sources__source__put",
+        "parameters": [
+          {
+            "description": "Name of the directory source the token may refresh.",
+            "in": "path",
+            "name": "source",
+            "required": true,
+            "schema": {
+              "description": "Name of the directory source the token may refresh.",
+              "title": "Source",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DirectoryImport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/DirectoryJobImportResult"
+                    },
+                    {
+                      "$ref": "#/components/schemas/DirectoryImportDryRun"
+                    }
+                  ],
+                  "title": "Response Replace Directory Source From Job Api Directory Sources  Source  Put"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Replace Directory Source From Job",
         "tags": [
           "directory"
         ]

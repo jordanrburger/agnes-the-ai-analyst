@@ -52,7 +52,7 @@ apiGroupSync -> apiDirectorySync "Runs the directory read on the same staleness 
 apiDirectorySync -> entra "User profile and manager" "Microsoft Graph"
 apiDirectorySync -> oidcIdp "Okta user profile" "HTTPS"
 apiDirectorySync -> googleWorkspace "Directory users.get" "HTTPS"
-apiDirectorySync -> appState "directory_sync_rows, user_org_attributes and org_sources" "SQL"
+apiDirectorySync -> appState "directory_sync_rows, directory_people, user_org_attributes and org_sources" "SQL"
 
 apiPatResolver -> apiAgentAuthority "Builds the AgentPrincipal intersection per request" "in-process"
 apiPatResolver -> apiGrants "Owner and viewer intersection for data-app viewers" "in-process"
@@ -610,7 +610,7 @@ apiMcp -> apiSharedKnowledge "shared_with_me, shared_knowledge_search and _read,
 apiSharedKnowledge -> appState "knowledge_repository_files, _chunks and _links filtered by effective federation_scope; chat_sessions.shared_reads" "SQL"
 apiSharedKnowledge -> stateDisk "Reads shared notes and live labels at the owner's latest commit" "git"
 
-apiDirectory -> appState "org_sources and user_org_attributes; reads users" "SQL"
+apiDirectory -> appState "org_sources, directory_source_rows, directory_imports, directory_admin_edits and directory_people, and the user_org_attributes read model derived from them; reads users" "SQL"
 apiDirectory -> apiConfig "The directory switch" "in-process"
 apiDirectory -> apiPeople "While the people switch is on, enriches a person with their Job Description, agents, help counts and what else they own, and hides a hidden person from everyone else" "in-process"
 apiPeople -> apiDirectory "Where people sit, their managers and Units, and whether a Unit path exists; an applied Correction Report becomes an admin row" "in-process"

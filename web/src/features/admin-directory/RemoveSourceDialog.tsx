@@ -33,7 +33,7 @@ export function RemoveSourceDialog({ source, people, onClose }: RemoveSourceDial
       title={`Remove ${source}?`}
       body={
         people > 0
-          ? `${pluralize(people, 'person', 'people')} leave the directory, unless directory sync still reports them, and the fields an admin corrected for them go too. This cannot be undone; import the file again to bring them back.`
+          ? `${pluralize(people, 'person', 'people')} leave the directory, unless directory sync still reports them. Admin edits stay. The removal is kept in the source’s history; find it under Removed sources to revert it.`
           : `${source} holds nobody, so nobody leaves. The source is removed from the list.`
       }
       confirmLabel={`Remove ${source}`}
