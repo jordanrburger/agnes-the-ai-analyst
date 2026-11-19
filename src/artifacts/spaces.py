@@ -350,6 +350,7 @@ class Spaces:
         from app.artifacts.access import effective_levels
         from app.instance_config import artifacts_config
         from src.artifacts.space_index import project_index, validate_memberships
+        from src.artifacts import thumbs
         from src.artifacts.covers import cover_extension, cover_source_of
         from src.artifacts.service import reader_urls_for
 
@@ -357,6 +358,13 @@ class Spaces:
         metadata = self.artifacts.get_many_with_heads([row["member_artifact_id"] for row in memberships])
         levels = effective_levels(user, metadata, repo=self.artifacts)
         config = artifacts_config()
+        thumb_rows = [
+            {**member, "head_cover_key": member.get("index_head_cover_key")}
+            for member_id, member in metadata.items()
+            if member.get("status") != "trashed" and levels.get(member_id) is not None
+        ]
+        thumbs.thumb_fields(user, thumb_rows, levels)
+        thumb_of = {row["id"]: row.get("thumb") for row in thumb_rows}
 
         def resolve(member_id: str) -> dict | None:
             member = metadata.get(member_id)
@@ -368,6 +376,7 @@ class Spaces:
             return {
                 **member,
                 "summary": member.get("index_summary"),
+                "thumb": thumb_of.get(member_id),
                 "cover_source": cover_source_of({**member, "head_cover_key": member.get("index_head_cover_key")}),
                 "cover_url": f"{url}/cover.{cover_extension({**member, 'head_cover_key': member.get('index_head_cover_key')})}"
                 if url

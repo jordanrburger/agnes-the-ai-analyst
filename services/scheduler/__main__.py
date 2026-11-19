@@ -769,6 +769,18 @@ def _artifact_follow_maintenance_schedule() -> "str | None":
     return "every 1h"
 
 
+def _artifact_thumbs_fill_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no artifact-thumbs-fill row")
+        return None
+    return "every 5m"
+
+
 def _issue_connector_maintenance_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -1373,6 +1385,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "artifact-follow-maintenance": {
         "kind": "artifact-follow-maintenance",
         "idempotency_key": "artifact-follow-maintenance",
+    },
+    "artifact-thumbs-fill": {
+        "kind": "artifact-thumbs-fill",
+        "idempotency_key": "artifact-thumbs-fill",
     },
     "issue-connector-maintenance": {
         "kind": "issue-connector-maintenance",
@@ -2189,6 +2205,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["artifact-follow-maintenance"],
+            )
+        )
+
+    thumbs_fill_sched = _artifact_thumbs_fill_schedule()
+    if thumbs_fill_sched is not None:
+        jobs.append(
+            (
+                "artifact-thumbs-fill",
+                thumbs_fill_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["artifact-thumbs-fill"],
             )
         )
 

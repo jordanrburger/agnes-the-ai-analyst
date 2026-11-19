@@ -1,0 +1,135 @@
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable
+from typing import Any
+
+import sqlalchemy as sa
+from sqlalchemy.engine import Engine
+
+
+class ArtifactThumbsPgRepository:
+    def __init__(self, engine: Engine) -> None:
+        self.engine = engine
+
+    def replace(self, artifact_id: str, rows: list[dict[str, Any]], still_current: Callable[[], bool]) -> bool:
+        with self.engine.begin() as conn:
+            conn.execute(
+                sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
+                {"k": f"artifact_thumbs:{artifact_id}"},
+            )
+            if not still_current():
+                return False
+            conn.execute(sa.text("DELETE FROM artifact_thumbs WHERE artifact_id = :a"), {"a": artifact_id})
+            if rows:
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO artifact_thumbs "
+                        "(artifact_id, width, sha256, version_number, source, placeholder, webp, updated_at) "
+                        "SELECT :a, :w, :s, :v, :src, :p, :webp, now() "
+                        "WHERE EXISTS (SELECT 1 FROM artifacts WHERE id = :a)"
+                    ),
+                    [
+                        {
+                            "a": artifact_id,
+                            "w": int(row["width"]),
+                            "s": row["sha256"],
+                            "v": row.get("version_number"),
+                            "src": row["source"],
+                            "p": row["placeholder"],
+                            "webp": row["webp"],
+                        }
+                        for row in rows
+                    ],
+                )
+        return True
+
+    def delete(self, artifact_id: str) -> None:
+        with self.engine.begin() as conn:
+            conn.execute(sa.text("DELETE FROM artifact_thumbs WHERE artifact_id = :a"), {"a": artifact_id})
+
+    def summaries(self, artifact_ids: Iterable[str]) -> dict[str, list[dict[str, Any]]]:
+        ids = sorted(set(artifact_ids))
+        if not ids:
+            return {}
+        with self.engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT artifact_id, width, sha256, version_number, source, placeholder "
+                        "FROM artifact_thumbs WHERE artifact_id = ANY(:ids) ORDER BY artifact_id, width DESC"
+                    ),
+                    {"ids": ids},
+                )
+                .mappings()
+                .all()
+            )
+        out: dict[str, list[dict[str, Any]]] = {}
+        for row in rows:
+            out.setdefault(row["artifact_id"], []).append(dict(row))
+        return out
+
+    def hashes(self, artifact_ids: Iterable[str], width: int) -> dict[str, dict[str, Any]]:
+        ids = sorted(set(artifact_ids))
+        if not ids:
+            return {}
+        with self.engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT artifact_id, sha256, source FROM artifact_thumbs "
+                        "WHERE artifact_id = ANY(:ids) AND width = :w"
+                    ),
+                    {"ids": ids, "w": int(width)},
+                )
+                .mappings()
+                .all()
+            )
+        return {row["artifact_id"]: dict(row) for row in rows}
+
+    def images(self, wanted: dict[str, str], width: int) -> dict[str, bytes]:
+        if not wanted:
+            return {}
+        ids = sorted(wanted)
+        with self.engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT artifact_id, sha256, webp FROM artifact_thumbs WHERE artifact_id = ANY(:ids) AND width = :w"
+                ),
+                {"ids": ids, "w": int(width)},
+            ).all()
+        return {row[0]: bytes(row[2]) for row in rows if wanted.get(row[0]) == row[1]}
+
+    def get(self, artifact_id: str, width: int) -> dict[str, Any] | None:
+        with self.engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT artifact_id, width, sha256, version_number, source, webp "
+                        "FROM artifact_thumbs WHERE artifact_id = :a AND width = :w"
+                    ),
+                    {"a": artifact_id, "w": int(width)},
+                )
+                .mappings()
+                .first()
+            )
+        if row is None:
+            return None
+        return {**dict(row), "webp": bytes(row["webp"])}
+
+    def needing_refresh(self, limit: int, exclude: Iterable[str] = ()) -> list[str]:
+        with self.engine.connect() as conn:
+            return list(
+                conn.execute(
+                    sa.text(
+                        "SELECT a.id FROM artifacts a "
+                        "LEFT JOIN artifact_versions v ON v.artifact_id = a.id AND v.number = a.head_version "
+                        "WHERE a.import_state IS NULL AND NOT (a.id = ANY(:ex)) "
+                        "AND (a.cover_key IS NOT NULL OR v.cover_key IS NOT NULL) "
+                        "AND NOT EXISTS (SELECT 1 FROM artifact_thumbs t WHERE t.artifact_id = a.id "
+                        "AND t.source = CASE WHEN a.cover_key IS NOT NULL THEN 'author' ELSE 'extracted' END "
+                        "AND (a.cover_key IS NOT NULL OR t.version_number = a.head_version)) "
+                        "ORDER BY a.updated_at DESC NULLS LAST, a.id LIMIT :n"
+                    ),
+                    {"n": int(limit), "ex": sorted(set(exclude))},
+                ).scalars()
+            )

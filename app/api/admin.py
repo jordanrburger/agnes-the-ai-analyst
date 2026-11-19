@@ -7312,6 +7312,22 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 256,
             "hint": "Size of the browser container's temporary space, in MiB (64-4096). Read on every call.",
         },
+        "previews": {
+            "kind": "object",
+            "hint": "Artifact card pictures.",
+            "fields": {
+                "sizes": {
+                    "kind": "array",
+                    "item_kind": "int",
+                    "default": [480, 240],
+                    "hint": (
+                        "Widths in pixels of the small WebP copies of each artifact's cover that cards load, at "
+                        "most 4, each 64-1200; other values are ignored. A change applies to covers stored after "
+                        "it and to older ones as the background fill reaches them. Read on every call."
+                    ),
+                },
+            },
+        },
     },
     "computers": {
         "backend": {

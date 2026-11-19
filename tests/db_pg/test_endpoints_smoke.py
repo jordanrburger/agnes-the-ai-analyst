@@ -277,6 +277,53 @@ class TestRecentArtifactsSmoke:
 
 
 @pytest.mark.pg_only
+class TestArtifactThumbsSmoke:
+    def test_list_thumb_and_bundle_revalidation(self, seeded_app_both, monkeypatch):
+        import base64
+        from io import BytesIO
+
+        from PIL import Image
+
+        from app import switches
+        from tests.artifacts.fakes import FakeObjectStore
+
+        store = FakeObjectStore()
+        real = switches.switch_value
+        monkeypatch.setattr(
+            switches, "switch_value", lambda name: True if name == "artifact_static_previews" else real(name)
+        )
+        monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+        monkeypatch.setenv("AGNES_ARTIFACTS_HOST", "hub.agnes.example.com")
+        monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: store)
+        buffer = BytesIO()
+        Image.new("RGB", (1200, 630), (40, 120, 200)).save(buffer, format="PNG")
+        cover = "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode()
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        made = c.post("/api/artifacts", json={"markdown": "# Smoke", "cover": cover}, headers=h)
+        assert made.status_code == 201, made.text
+        artifact_id = made.json()["id"]
+        row = next(r for r in c.get("/api/artifacts", headers=h).json()["data"] if r["id"] == artifact_id)
+        assert row["thumb"]["widths"] == [480, 240]
+        assert row["thumb"]["placeholder"].startswith("data:image/webp;base64,")
+        bundle = c.get("/api/artifacts/thumbs", params={"w": 480, "ids": f"{artifact_id},{artifact_id},missing"}, headers=h)
+        assert bundle.status_code == 200, bundle.text
+        assert set(bundle.json()) == {artifact_id}
+        assert bundle.headers["cache-control"] == "private, no-cache"
+        assert bundle.json()[artifact_id]["sha"] == row["thumb"]["sha"]["480"]
+        assert base64.b64decode(bundle.json()[artifact_id]["webp"])[8:12] == b"WEBP"
+        again = c.get(
+            "/api/artifacts/thumbs",
+            params={"w": 480, "ids": f"missing,{artifact_id}"},
+            headers={**h, "If-None-Match": bundle.headers["etag"]},
+        )
+        assert again.status_code == 304 and again.content == b""
+        anonymous = c.get("/api/artifacts/thumbs", params={"w": 480, "ids": artifact_id})
+        assert anonymous.status_code == 401 and anonymous.headers["cache-control"] == "no-store"
+        cover_copy = c.get(f"/api/artifacts/{artifact_id}/cover", params={"w": 480}, headers=h)
+        assert cover_copy.headers["content-type"] == "image/webp"
+
+
+@pytest.mark.pg_only
 class TestArtifactViewerStateSmoke:
     def test_viewer_state_routes_answer(self, seeded_app_both, monkeypatch):
         from app import switches
