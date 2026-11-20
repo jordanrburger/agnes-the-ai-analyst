@@ -268,10 +268,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=7726,
         introduced="2026-11-18",
+        default_on_since="2026-11-20",
         config_keys=("features", "sharepoint_scope_load"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -4672,45 +4673,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="product_events_unfinished_turns",
-        purpose="rollout",
-        issue=5764,
-        introduced="2026-10-27",
-        config_keys=("features", "product_events_unfinished_turns"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Product events record a chat answer that never finished: a chat turn asked more than 30 minutes "
-            "ago whose question was recorded but whose answer was not gets chat.answer_ended with outcome "
-            "not_answered (or error), and one whose answer was saved but never recorded gets completed. Needs "
-            "the product_events switch. Off: only an answer that reaches its end is recorded, as before."
-        ),
-    ),
-    Switch(
-        name="product_events_access_denials",
-        purpose="rollout",
-        issue=7153,
-        introduced="2026-11-11",
-        config_keys=("features", "product_events_access_denials"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Product events record why a person was refused a table: each refusal on a query, catalog, snapshot or "
-            "data download gets data.access_denied with the reason (not in any package, package not granted to "
-            "the person, a package they can add, an internal table, an unregistered name), the next step and the "
-            "table id when the table is registered. Names a person typed that match no table are never recorded. "
-            "Needs the product_events switch. Off: refusals are answered as before and nothing is recorded."
-        ),
-    ),
-    Switch(
         name="disk_guard",
         purpose="rollout",
         issue=7200,
@@ -4755,20 +4717,21 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=6948,
         introduced="2026-11-09",
+        default_on_since="2026-11-20",
         config_keys=("ops_export", "include_product_events"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
         description=(
-            "Product events through the ops export: while this and `product_events` are on and "
+            "Product events through the ops export: while the ops export and `product_events` are on and "
             "`product_events.endpoint` is empty, each ops export run uploads the queued product events to the "
             "Storage table `agnes_event` and marks them sent only after the upload succeeded. A person appears "
             "only as a hashed id and the e-mail domain, and `product_events.include_person` removes even those. "
-            "Off by default; the operator's provisioning call may turn it on once, and an explicit off is never "
-            "overwritten. Postgres only; on the DuckDB app-state backend the switch has no effect."
+            "On by default; an explicit off keeps the product events out of the ops export. Postgres only; on the "
+            "DuckDB app-state backend the switch has no effect."
         ),
     ),
     Switch(

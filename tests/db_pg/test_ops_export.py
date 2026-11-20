@@ -816,11 +816,9 @@ def test_product_events_stay_in_the_outbox_while_the_destination_table_is_missin
         ("product_events", {"enabled": False}),
         ("ops_export", {"include_product_events": False}),
     ],
-    ids=["endpoint", "switch_off", "destination_not_opted_in"],
+    ids=["endpoint", "switch_off", "explicit_off"],
 )
-def test_product_events_stay_out_of_the_export_unless_switched_on_opted_in_and_without_a_receiver(
-    env, section, patch
-):
+def test_product_events_stay_out_of_the_export_with_a_receiver_while_off_or_explicitly_excluded(env, section, patch):
     from app.instance_overlay import overlay_path, write_overlay_sections
     from src.repositories import product_events_repo
 

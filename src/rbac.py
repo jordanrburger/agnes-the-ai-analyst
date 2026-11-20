@@ -218,10 +218,9 @@ def deny_table(
 
 def _record_denial(user, denial: TableDenial, surface: str) -> None:
     try:
-        from app.switches import switch_value
         from src.product_events import emit as product_events
 
-        if not (product_events.enabled() and switch_value("product_events_access_denials")):
+        if not product_events.enabled():
             return
         product_events.record(
             "data.access_denied",
