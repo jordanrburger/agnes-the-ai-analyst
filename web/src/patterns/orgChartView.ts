@@ -25,6 +25,7 @@ export const MIN_ZOOM = 0.15
 export const MAX_ZOOM = 2
 export const ZOOM_STEP = 1.25
 export const FIT_PAD = 32
+export const READABLE_ZOOM = 0.6
 export const KEEP_IN_VIEW = 96
 export const REVEAL_PAD = 40
 
@@ -60,6 +61,12 @@ export function fitView(content: Size, viewport: Size): ChartView {
     x: (viewport.width - content.width * k) / 2,
     y: Math.max(FIT_PAD / 2, (viewport.height - content.height * k) / 2),
   }
+}
+
+export function fitReadable(content: Size, viewport: Size): ChartView {
+  const fitted = fitView(content, viewport)
+  if (fitted.k >= READABLE_ZOOM) return { ...fitted, y: FIT_PAD / 2 }
+  return { k: READABLE_ZOOM, x: FIT_PAD / 2, y: FIT_PAD / 2 }
 }
 
 export function flyView(box: Rect, viewport: Size, k: number, down = 0.4): ChartView {

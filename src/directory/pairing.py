@@ -7,6 +7,7 @@ from typing import Any
 
 import sqlalchemy as sa
 
+from src.directory.changes import record
 from src.directory.sync import (
     LIST_FIELDS,
     SUSPENDED_IS_LEAVER,
@@ -518,4 +519,11 @@ def recompute_departure(conn: sa.Connection, person_ids: set[str]) -> dict[str, 
         ),
         {"ids": sorted(person_ids), "suspended": sorted(SUSPENDED_IS_LEAVER)},
     ).all()
-    return {r[0]: r[1] for r in rows}
+    flips = {r[0]: r[1] for r in rows}
+    gone = sorted(p for p, status in flips.items() if status == "departed")
+    if gone:
+        emails = conn.execute(
+            sa.text("SELECT lower(primary_email) FROM directory_people WHERE id = ANY(:ids)"), {"ids": gone}
+        ).all()
+        record(conn, [{"email": r[0], "kind": "left", "source": "directory_sync"} for r in emails])
+    return flips

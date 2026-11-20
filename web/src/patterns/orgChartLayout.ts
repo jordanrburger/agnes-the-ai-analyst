@@ -19,6 +19,9 @@ export interface OrgChartNode {
   subtitle?: string
   note?: string
   noteTone?: 'warning' | 'danger'
+  muted?: boolean
+  heat?: 1 | 2 | 3
+  matchesBelow?: number
   tooltip?: string
   href?: string
   onOpen?: () => void
@@ -30,7 +33,6 @@ export interface OrgChartNode {
   groupLabel: string
   loadingLabel: string
   moreLabel: string
-  stubLabel?: string
 }
 
 export interface OrgChartTree {
@@ -116,7 +118,7 @@ export interface OrgChartInput {
   tree: LayoutTree
   isOpen: (id: string) => boolean
   hasMoreAtTop: boolean
-  stubs?: ReadonlyMap<string, string>
+  stubs?: ReadonlyMap<string, readonly string[]>
   density?: OrgChartDensity
 }
 
@@ -147,21 +149,35 @@ export function stubId(id: string): string {
   return `stub:${id}`
 }
 
-export function stubCount(node: Pick<LayoutNode, 'childCount'>): number {
-  return Math.max(0, node.childCount - 1)
+export function stubCount(node: Pick<LayoutNode, 'childCount'>, kept: number): number {
+  return Math.max(0, node.childCount - kept)
 }
 
 export function stubPlan(
   tree: LayoutTree,
-  chain: readonly string[],
+  chains: readonly (readonly string[])[],
   expanded: ReadonlySet<string>,
-): Map<string, string> {
-  const plan = new Map<string, string>()
-  chain.slice(0, -1).forEach((id, index) => {
+): Map<string, readonly string[]> {
+  const kept = new Map<string, Set<string>>()
+  for (const chain of chains)
+    chain.slice(0, -1).forEach((id, index) => {
+      const next = chain[index + 1]
+      if (next) kept.set(id, (kept.get(id) ?? new Set()).add(next))
+    })
+  const plan = new Map<string, readonly string[]>()
+  for (const [id, set] of kept) {
     const node = tree.nodes.get(id)
-    const next = chain[index + 1]
-    if (node && next && node.childCount > 1 && !expanded.has(id)) plan.set(id, next)
-  })
+    if (!node || set.size >= node.childCount || expanded.has(id)) continue
+    const order = tree.children.get(id) ?? []
+    const rank = (child: string) => {
+      const at = order.indexOf(child)
+      return at === -1 ? order.length : at
+    }
+    plan.set(
+      id,
+      [...set].sort((a, b) => rank(a) - rank(b)),
+    )
+  }
   return plan
 }
 
@@ -263,9 +279,7 @@ function place(
   const shown = !open
     ? []
     : stubbed
-      ? tree.nodes.has(kept)
-        ? [kept]
-        : []
+      ? kept.filter((child) => tree.nodes.has(child))
       : (tree.children.get(id) ?? [])
   let children: Sub[] = []
   for (const child of shown) {

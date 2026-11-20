@@ -96,6 +96,8 @@ function line(
     children_included: included,
     has_photo: false,
     agent: null,
+    highlight_match: false,
+    highlight_below: 0,
   }
 }
 
@@ -103,6 +105,8 @@ const answer = (nodes: LinesNode[]): LinesAnswer => ({
   nodes,
   root_ids: [],
   roots_total: 0,
+  highlight_total: 0,
+  highlight_revealed: 0,
   focus_id: null,
   total: nodes.length,
   outside_directory_count: 0,

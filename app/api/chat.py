@@ -3915,6 +3915,7 @@ def _agent_question_cards(rows: list[Any], user: dict) -> dict[str, dict]:
             "answered": q["answered_at"] is not None,
             "answered_late": q["late_answer_at"] is not None,
             "for_owner": bool(q.get("for_owner")),
+            "why": q.get("why"),
             "exchange": _exchange_card(q["id"], user) if q.get("for_owner") else None,
         }
         for message_id, q in found.items()

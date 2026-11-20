@@ -3,6 +3,7 @@ import { PersonPicker, type PersonOption } from '../../patterns/PersonPicker'
 import { peopleApi } from '../people/api'
 
 const PICKER_LIMIT = 10
+const BROWSE_LIMIT = 200
 
 export function DirectoryPersonPicker({
   id,
@@ -18,7 +19,7 @@ export function DirectoryPersonPicker({
   disabled?: boolean
 }) {
   const search = useCallback(async (term: string): Promise<PersonOption[]> => {
-    const found = await peopleApi.search({ q: term, limit: PICKER_LIMIT })
+    const found = await peopleApi.search({ q: term, limit: term ? PICKER_LIMIT : BROWSE_LIMIT })
     return found.data.flatMap((row) =>
       row.kind === 'person' && row.email
         ? [{ id: row.email, email: row.email, name: row.name }]
@@ -34,6 +35,7 @@ export function DirectoryPersonPicker({
       value={value}
       onChange={onChange}
       disabled={disabled}
+      browse
     />
   )
 }

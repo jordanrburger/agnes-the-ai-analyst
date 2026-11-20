@@ -3,6 +3,7 @@ import { ApiError, errorCode, fieldErrors, rawDetail, unwrap } from '../../api/e
 import type { components } from '../../api/schema'
 import { sessionFetch } from '../../api/sessionExpiry'
 import type {
+  AgentBrief,
   CorrectionIn,
   CorrectionOut,
   DirectoryPerson,
@@ -61,6 +62,7 @@ export interface PeopleQuery {
 export const peopleKey = (query: PeopleQuery) => [...PEOPLE_KEY, 'search', query] as const
 export const unitsKey = [...PEOPLE_KEY, 'units'] as const
 export const personKey = (email: string) => [...PEOPLE_KEY, 'person', email] as const
+export const agentKey = (id: string) => [...PEOPLE_KEY, 'agent', id] as const
 export const unitKey = (unit: string) => [...PEOPLE_KEY, 'unit', unit] as const
 export const jobDescriptionKey = [...PEOPLE_KEY, 'job-description'] as const
 
@@ -80,6 +82,15 @@ export const peopleApi = {
   units: (): Promise<UnitTree> => call('GET', '/api/directory/units'),
   person: (email: string): Promise<DirectoryPerson> =>
     call('GET', `/api/directory/person?email=${encodeURIComponent(email)}`),
+  unit: (name: string, responsibilities?: string): Promise<DirectoryUnit> =>
+    call(
+      'GET',
+      `/api/directory/unit?name=${encodeURIComponent(name)}${
+        responsibilities ? `&responsibilities=${encodeURIComponent(responsibilities)}` : ''
+      }`,
+    ),
+  agent: (id: string): Promise<AgentBrief> =>
+    call('GET', `/api/v1/agents/${encodeURIComponent(id)}`),
   jobDescription: (): Promise<JobDescriptionOut> =>
     call('GET', '/api/directory/me/job-description'),
   saveJobDescription: (body: JobDescriptionIn): Promise<JobDescriptionOut> =>
@@ -96,6 +107,10 @@ export interface LinesQuery {
   focus?: string
   includeAgents?: boolean
   rootsOffset?: number
+  highlight?: string
+  unit?: string
+  reveal?: boolean
+  revealOffset?: number
 }
 
 export const linesKey = (query: LinesQuery) => [...PEOPLE_KEY, 'reporting-lines', query] as const
@@ -107,6 +122,10 @@ function linesPath(query: LinesQuery): string {
   if (query.focus) params.set('focus', query.focus)
   if (query.includeAgents) params.set('include_agents', 'true')
   if (query.rootsOffset) params.set('roots_offset', String(query.rootsOffset))
+  if (query.highlight) params.set('highlight', query.highlight)
+  if (query.unit) params.set('unit', query.unit)
+  if (query.reveal) params.set('reveal', 'true')
+  if (query.revealOffset) params.set('reveal_offset', String(query.revealOffset))
   return `/api/directory/reporting-lines?${params.toString()}`
 }
 

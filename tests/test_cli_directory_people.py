@@ -112,6 +112,173 @@ def test_a_person_who_is_not_active_carries_a_label_in_every_view_and_json_keeps
     assert raw["status"] == "not_reported" and raw["not_reported_by"] == "Okta"
 
 
+def test_reporting_lines_names_a_bad_lens_instead_of_blaming_the_root(monkeypatch):
+    invalid = Reply(422, {"detail": [{"loc": ["query", "highlight"], "msg": "Input should be 'my_unit'"}]})
+    out = _run(
+        monkeypatch,
+        "api_get",
+        invalid,
+        ["reporting-lines", "--highlight", "lead", "--root", "a@x.com", "--focus", "b@x.com"],
+    ).output
+    assert "not under" not in out
+    assert "my_unit, leads, agents, needs_fixing, operations or coverage" in out
+    outside = Reply(422, {"detail": {"error": "reporting_lines_focus_outside_root", "message": "x"}})
+    out = _run(monkeypatch, "api_get", outside, ["reporting-lines", "--root", "a@x.com", "--focus", "b@x.com"]).output
+    assert "b@x.com is not under a@x.com" in out
+
+
+def test_reporting_lines_passes_the_lens_and_marks_matches(monkeypatch):
+    body = {
+        "nodes": [
+            {"id": "person:a@x.com", "name": "Ann", "level": 0, "highlight_match": True, "highlight_below": 0},
+            {
+                "id": "person:b@x.com",
+                "name": "Bob",
+                "level": 1,
+                "highlight_match": False,
+                "highlight_below": 3,
+                "fix_reason": None,
+            },
+        ],
+        "total": 2,
+        "highlight_total": 4,
+        "highlight_revealed": 0,
+    }
+    sent: dict = {}
+
+    def fake(path, params=None, **kwargs):
+        sent.update(params or {})
+        return Reply(200, body)
+
+    monkeypatch.setattr("cli.commands.directory.api_get", fake)
+    args = ["reporting-lines", "--highlight", "leads", "--unit", "Eng / Platform", "--reveal", "--reveal-offset", "200"]
+    out = CliRunner().invoke(directory_app, args).output
+    assert sent["highlight"] == "leads"
+    assert sent["unit"] == "Eng / Platform"
+    assert sent["reveal"] == "true"
+    assert sent["reveal_offset"] == 200
+    assert "* Ann" in out
+    assert "3 matching below" in out
+    assert "4 match" in out
+    as_json = CliRunner().invoke(directory_app, [*args, "--json"]).output
+    assert json.loads(as_json)["nodes"][1]["highlight_below"] == 3
+
+
+def test_route_prints_who_answers_the_agent_and_the_line_above(monkeypatch):
+    body = {
+        "topic": "stripe",
+        "answers_for": {
+            "person": {"email": "ann@example.com", "name": "Ann"},
+            "title": "Controller",
+            "why": "Responsibility: Stripe reconciliation",
+            "source": {"by": "self", "updated_at": None},
+        },
+        "can_do_now": {
+            "agent": {"id": "a1", "name": "Ledger"},
+            "accountable": {"email": "ann@example.com", "name": "Ann"},
+        },
+        "backup": {"person": {"email": "bo@example.com", "name": "Bo"}, "after_hours": 4},
+        "escalation": [{"email": "cy@example.com", "name": "Cy"}],
+        "sources": {},
+        "near": [],
+    }
+    shown = _run(monkeypatch, "api_get", Reply(200, body), ["route", "stripe"])
+    assert shown.exit_code == 0, shown.output
+    for line in (
+        "Answers for it: Ann",
+        "Responsibility: Stripe reconciliation",
+        "agent Ledger",
+        "Backup: Bo after 4 working hours",
+        "Escalation: Cy",
+        "source: server",
+    ):
+        assert line in shown.output
+    unknown = _run(monkeypatch, "api_get", Reply(200, {**body, "answers_for": None, "near": []}), ["route", "stripe"])
+    assert "Nobody has a Responsibility" in unknown.output
+    raw = json.loads(_run(monkeypatch, "api_get", Reply(200, body), ["route", "stripe", "--json"]).output)
+    assert raw["topic"] == "stripe"
+
+
+def test_unit_shows_the_lead_and_the_unit_home_sections(monkeypatch):
+    home = {
+        **_UNIT,
+        "lead": {
+            "person": {"email": "ann@example.com", "name": "Ann"},
+            "why": "Reports to someone outside the unit.",
+            "candidates": [],
+        },
+        "agent_count": 1,
+        "agents": [{"id": "a1", "name": "Ledger", "owner": {"email": "bob@example.com", "name": "Bob"}}],
+        "responsibility_count": 1,
+        "responsibilities": [{"text": "Forecasts", "person": {"email": "bob@example.com", "name": "Bob"}}],
+        "operations": {"questions": 3, "people_asked": 1, "median_answer_seconds": 600.0},
+        "coverage": [{"reason": "agent_no_backup", "person": None, "agent": {"id": "a1", "name": "Ledger"}}],
+        "owned": [{"kind": "artifact", "id": "x", "name": "Plan"}],
+        "owned_hidden_count": 2,
+    }
+    out = _run(monkeypatch, "api_get", Reply(200, home), ["unit", "Eng"]).output
+    assert "lead: Ann" in out and "agent Ledger · Bob" in out and "Forecasts · Bob" in out
+    assert "3 questions to 1 person in 7 days, median answer 10 min" in out
+    assert "gap: Ledger has no backup" in out and "owns: 1 you may open, 2 you may not" in out
+
+
+def test_resolve_prints_the_person_and_why_and_a_refusal_exits_nonzero(monkeypatch):
+    body = {
+        "address": "lead:Finance",
+        "kind": "lead",
+        "person": {"email": "ann@example.com", "name": "Ann"},
+        "since": "2026-11-01T08:00:00Z",
+        "why": "Leads Finance.",
+    }
+    shown = _run(monkeypatch, "api_get", Reply(200, body), ["resolve", "lead:Finance"])
+    assert shown.exit_code == 0, shown.output
+    for line in ("lead:Finance is Ann", "since 2026-11-01", "Leads Finance.", "source: server"):
+        assert line in shown.output
+    refused = _run(
+        monkeypatch,
+        "api_get",
+        Reply(404, {"detail": {"error": "role_unresolved", "message": "nobody active leads Finance."}}),
+        ["resolve", "lead:Finance"],
+    )
+    assert refused.exit_code == 1
+
+
+def test_changes_prints_one_line_per_change_and_turns_7d_into_a_time(monkeypatch):
+    body = {
+        "since": "2026-11-09T00:00:00Z",
+        "data": [
+            {
+                "email": "bo@example.com",
+                "name": "Bo",
+                "kind": "title",
+                "before": "Analyst",
+                "after": "Lead",
+                "at": "2026-11-12T09:00:00Z",
+            },
+            {
+                "email": "cy@example.com",
+                "name": None,
+                "kind": "joined",
+                "before": None,
+                "after": {"unit": "Finance"},
+                "at": "2026-11-10T09:00:00Z",
+            },
+        ],
+    }
+    seen: dict = {}
+
+    def fake(path, params=None):
+        seen.update(params or {})
+        return Reply(200, body)
+
+    monkeypatch.setattr("cli.commands.directory.api_get", fake)
+    shown = CliRunner().invoke(directory_app, ["changes", "--since", "7d"])
+    assert shown.exit_code == 0, shown.output
+    assert "2026-11-12 Bo title: Analyst -> Lead" in shown.output
+    assert "2026-11-10 cy@example.com joined" in shown.output
+    assert seen["since"].endswith("+00:00") or seen["since"].endswith("Z")
+
+
 def test_a_unit_answered_without_the_people_section_lists_its_members(monkeypatch):
     unit = {"unit": "Eng", "unit_path": ["Eng"], "sub_units": [], "member_count": 1, "members": [_CARD]}
     result = _run(monkeypatch, "api_get", Reply(200, unit), ["unit", "Eng"])

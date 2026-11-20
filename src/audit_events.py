@@ -5007,6 +5007,12 @@ CATALOG: dict[str, AuditEvent] = {
         "A workflow run ended: the run, its workflow version, who it ran as, who activated it, the result and the "
         "references of what it sent (for example the job run it started). Kept after the run's detail is pruned.",
     ),
+    "workflow.role.resolve": AuditEvent(
+        "workflow.role.resolve",
+        "system",
+        "A workflow run turned a role address in a binding (for example lead:Finance / Controlling) into the person "
+        "it asked: the run, the step, the binding, the address and the person's email.",
+    ),
     "workflow.run.cancel": AuditEvent(
         "workflow.run.cancel",
         "mutation",
@@ -5549,6 +5555,11 @@ CATALOG: dict[str, AuditEvent] = {
     "directory.units_read": AuditEvent("directory.units_read", "read", "Someone read the tree of units."),
     "directory.reporting_lines_read": AuditEvent(
         "directory.reporting_lines_read", "read", "Someone read a part of the reporting lines tree."
+    ),
+    "directory.route_read": AuditEvent("directory.route_read", "read", "Someone asked who handles a topic."),
+    "directory.resolve_read": AuditEvent("directory.resolve_read", "read", "Someone asked who holds a role."),
+    "directory.changes_read": AuditEvent(
+        "directory.changes_read", "read", "Someone read what changed in the directory."
     ),
     "directory.job_description_read": AuditEvent(
         "directory.job_description_read", "read", "Someone read their own Job Description."

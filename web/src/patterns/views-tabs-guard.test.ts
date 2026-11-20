@@ -21,9 +21,9 @@ const PREDATES_THE_GUARD = new Set([
 
 const DECIDED: Record<string, string> = {
   'features/people/usePeopleChartPage.tsx':
-    'D79: The People chart keeps the view tabs (Reporting lines, Everyone, Units) and its views (People, People and agents).',
+    'D84: The People chart keeps the tabs (Org chart, List) and its views (Everyone, My unit, Leads, Agents, Needs fixing), which highlight on the chart.',
   'features/people/usePeopleListPage.tsx':
-    'D79: The People list keeps the view tabs and its views (Everyone, My unit, Leads, Agents), as the approved People design draws them.',
+    'D84: The People list keeps the tabs and its views (Everyone, My unit, Leads, Agents), which filter the list.',
 }
 
 const withBoth = () =>
