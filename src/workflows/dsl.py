@@ -730,7 +730,7 @@ def editor_catalogue(contracts: Iterable[ActionContract] = ()) -> dict[str, Any]
                     step,
                     "fork",
                     "Branches",
-                    ("add_branch", "remove_branch", "rename_branch"),
+                    ("add_branch", "remove_branch"),
                 )
             ],
             [],

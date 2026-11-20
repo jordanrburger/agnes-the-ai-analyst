@@ -25919,6 +25919,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workflows/{artifact_id}/edits/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["preview_workflow_edits_api_workflows__artifact_id__edits_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workflows/{artifact_id}/event-webhook": {
         parameters: {
             query?: never;
@@ -52162,6 +52178,123 @@ export interface components {
             ends_at: string;
             granted_at: string;
             granted_by?: string | null;
+        };
+        WorkflowEditAddBranch: {
+            branch: string;
+            kind?: ("agent" | "call" | "human" | "workflow" | "by" | "switch" | "fork" | "for" | "rework" | "do") | null;
+            op: "add_branch";
+            step: string;
+        };
+        WorkflowEditAddCase: {
+            at?: number | null;
+            op: "add_case";
+            step: string;
+            when?: string | boolean | null;
+        };
+        WorkflowEditChanges: {
+            other: string[];
+            steps: components["schemas"]["WorkflowEditStepChange"][];
+        };
+        WorkflowEditDelete: {
+            op: "delete";
+            step: string;
+        };
+        WorkflowEditInsert: {
+            kind: "agent" | "call" | "human" | "workflow" | "by" | "switch" | "fork" | "for" | "rework" | "do";
+            name?: string | null;
+            op: "insert";
+            slot: components["schemas"]["WorkflowEditSlot"];
+            title?: string | null;
+        };
+        WorkflowEditList: {
+            owner?: string | null;
+            part: string;
+        };
+        WorkflowEditMove: {
+            op: "move";
+            slot: components["schemas"]["WorkflowEditSlot"];
+            step: string;
+        };
+        WorkflowEditOpResult: {
+            applied: boolean;
+            index: number;
+            name?: string | null;
+            reason?: string | null;
+        };
+        WorkflowEditPreviewIn: {
+            base_version?: number | null;
+            definition?: {
+                [key: string]: unknown;
+            } | null;
+            ops?: (components["schemas"]["WorkflowEditSet"] | components["schemas"]["WorkflowEditSetBinding"] | components["schemas"]["WorkflowEditRemoveBinding"] | components["schemas"]["WorkflowEditInsert"] | components["schemas"]["WorkflowEditMove"] | components["schemas"]["WorkflowEditDelete"] | components["schemas"]["WorkflowEditAddCase"] | components["schemas"]["WorkflowEditRemoveCase"] | components["schemas"]["WorkflowEditAddBranch"] | components["schemas"]["WorkflowEditRemoveBranch"])[];
+            scope_for?: string[];
+            yaml?: string | null;
+        };
+        WorkflowEditPreviewOut: {
+            base_version: number;
+            changes: components["schemas"]["WorkflowEditChanges"];
+            definition: {
+                [key: string]: unknown;
+            };
+            errors: components["schemas"]["IssueOut"][];
+            head_version: number;
+            ops: components["schemas"]["WorkflowEditOpResult"][];
+            scope: {
+                [key: string]: components["schemas"]["WorkflowEditScope"] | null;
+            };
+            valid: boolean;
+            warnings: components["schemas"]["IssueOut"][];
+            yaml: string;
+        };
+        WorkflowEditRemoveBinding: {
+            name: string;
+            op: "remove_binding";
+        };
+        WorkflowEditRemoveBranch: {
+            branch: string;
+            op: "remove_branch";
+            step: string;
+        };
+        WorkflowEditRemoveCase: {
+            index: number;
+            op: "remove_case";
+            step: string;
+        };
+        WorkflowEditScope: {
+            bindings: components["schemas"]["WorkflowEditScopeBinding"][];
+            loop: components["schemas"]["WorkflowEditScopeEntry"][];
+            rework: boolean;
+            run: components["schemas"]["WorkflowEditScopeEntry"][];
+            steps: components["schemas"]["WorkflowEditScopeEntry"][];
+        };
+        WorkflowEditScopeBinding: {
+            kind: string;
+            name: string;
+        };
+        WorkflowEditScopeEntry: {
+            fields: string[];
+            name: string;
+        };
+        WorkflowEditSet: {
+            field: string;
+            op: "set";
+            step?: string | null;
+            value?: unknown;
+        };
+        WorkflowEditSetBinding: {
+            name: string;
+            op: "set_binding";
+            value: {
+                [key: string]: unknown;
+            };
+        };
+        WorkflowEditSlot: {
+            after?: string | null;
+            list: components["schemas"]["WorkflowEditList"];
+        };
+        WorkflowEditStepChange: {
+            change: "added" | "removed" | "changed";
+            name: string;
         };
         WorkflowEditorCatalogue: {
             insertable: components["schemas"]["WorkflowEditorInsertable"][];
@@ -139479,6 +139612,53 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_workflow_edits_api_workflows__artifact_id__edits_preview_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkflowEditPreviewIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowEditPreviewOut"];
+                };
             };
             401: {
                 headers: {

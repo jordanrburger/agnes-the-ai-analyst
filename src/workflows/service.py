@@ -3,8 +3,15 @@ from __future__ import annotations
 from typing import Any
 
 from src.workflows import contracts as contract_registry
-from src.workflows.canonical import DefinitionParseError, parse_definition_text, to_yaml
-from src.workflows.dsl import DSL_VERSION, editor_catalogue, workflow_json_schema
+from src.workflows import edits
+from src.workflows.canonical import DefinitionParseError, canonical_json, parse_definition_text, to_yaml
+from src.workflows.dsl import (
+    DSL_VERSION,
+    MAX_DEFINITION_BYTES,
+    MAX_DOCUMENT_DEPTH,
+    editor_catalogue,
+    workflow_json_schema,
+)
 from src.workflows.validator import (
     ResolvedWorkflow,
     ValidationContext,
@@ -28,6 +35,12 @@ class BadInput(Exception):
     pass
 
 
+class InputRefused(BadInput):
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+
+
 class VersionNotFound(Exception):
     pass
 
@@ -41,6 +54,62 @@ def parse_input(definition: Any, yaml_text: str | None) -> Any:
         except DefinitionParseError as exc:
             raise BadInput(str(exc)) from exc
     return definition
+
+
+def parse_edit_start(definition: Any, yaml_text: str | None) -> dict[str, Any] | None:
+    if definition is None and yaml_text is None:
+        return None
+    if definition is not None and yaml_text is not None:
+        raise BadInput("send at most one of definition or yaml")
+    start = parse_input(definition, yaml_text)
+    if not isinstance(start, dict):
+        raise BadInput("a workflow definition is an object")
+    if edits.too_deep(start):
+        raise InputRefused("too_deep", f"a definition nests at most {MAX_DOCUMENT_DEPTH} levels")
+    if len(canonical_json(start)) > MAX_DEFINITION_BYTES:
+        raise InputRefused("too_large", f"a definition is at most {MAX_DEFINITION_BYTES // 1024} KB")
+    return start
+
+
+def preview_edits(
+    *,
+    actor: dict[str, Any],
+    artifact_id: str,
+    base_version: int | None,
+    start: dict[str, Any] | None,
+    ops: list[dict[str, Any]],
+    scope_for: list[str],
+) -> dict[str, Any]:
+    from src.repositories import workflows_repo
+    from src.workflows.changes import step_changes
+
+    if any(edits.too_deep(op) for op in ops):
+        raise InputRefused("too_deep", "an operation nests too deeply")
+    if len(canonical_json(ops)) > MAX_DEFINITION_BYTES:
+        raise InputRefused("too_large", f"the operations are at most {MAX_DEFINITION_BYTES // 1024} KB")
+    repo = workflows_repo()
+    workflow = repo.get(artifact_id)
+    if workflow is None:
+        raise NotAWorkflow(artifact_id)
+    head = repo.latest_version(artifact_id)
+    base = head if base_version is None else repo.get_version(artifact_id, base_version)
+    if head is None or base is None:
+        raise VersionNotFound(base_version)
+    edited, results = edits.apply_edits(base["definition"] if start is None else start, ops)
+    result = validate(edited, owner_user_id=workflow["owner_user_id"], artifact_id=artifact_id, actor=actor)
+    shown = result.normalized if result.normalized is not None else edited
+    return {
+        "base_version": int(base["version_number"]),
+        "head_version": int(head["version_number"]),
+        "definition": shown,
+        "valid": result.valid,
+        "errors": [issue.public() for issue in result.errors],
+        "warnings": [issue.public() for issue in result.warnings],
+        "yaml": to_yaml(shown),
+        "changes": step_changes(base["definition"], shown),
+        "ops": results,
+        "scope": edits.scopes_at(edited, scope_for),
+    }
 
 
 def _resolver(actor: dict[str, Any] | None):
