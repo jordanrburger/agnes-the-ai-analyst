@@ -190,9 +190,10 @@ def edge_page(
     dst_type: str | None,
     conn: Any,
 ) -> Sql:
+    if node_pin is None and _endpoint_types_match_nothing(conn, edge_type, src_type, dst_type):
+        return _NO_EDGES
     if node_pin is None and _type_first_plan(scope, conn, edge_type, src_type, dst_type):
-        typed = _endpoint_types_match_nothing(conn, edge_type, src_type, dst_type)
-        page = _type_first_edge_page(scope, edge_type, gate, endpoint_visible, src_type, dst_type, typed=typed)
+        page = _type_first_edge_page(scope, edge_type, gate, endpoint_visible, src_type, dst_type)
         return Sql(page.text, {**page.params, "edge_type": edge_type})
     visible = gate(node_pin)
     src_ok, dst_ok = endpoint_visible("e.src"), endpoint_visible("e.dst")
@@ -221,6 +222,13 @@ def _endpoint_types_match_nothing(conn: Any, edge_type: str, src_type: str | Non
         return False
     typed = with_endpoint_types(edges_of_type(edge_type), src_type, dst_type)
     return not conn.execute(sa.text(f"SELECT EXISTS ({typed})"), typed.params).scalar()
+
+
+_NO_EDGES = Sql(
+    "SELECT e.id, e.src, e.dst, e.type, e.type AS src_type, e.type AS dst_type, FALSE AS revealed "
+    "FROM edges e WHERE FALSE LIMIT :limit_plus_one",
+    {},
+)
 
 
 def _type_first_plan(scope: ReadScope, conn: Any, edge_type: str, src_type: str | None, dst_type: str | None) -> bool:
@@ -252,11 +260,8 @@ def _type_first_edge_page(
     endpoint_visible: Callable[[str], Sql],
     src_type: str | None,
     dst_type: str | None,
-    *,
-    typed: bool,
 ) -> Sql:
-    endpoint_types = {"src_type": src_type, "dst_type": dst_type} if typed else {}
-    visible = gate(scope.edges_of_type_candidates(edge_type, None, None, **endpoint_types))
+    visible = gate(scope.edges_of_type_candidates(edge_type, None, None))
     late = not scope.sp_active
     selected = gated_edges_select(None, None) if late else gated_edges_select(src_type, dst_type)
     src_ok, dst_ok = endpoint_visible("g.src"), endpoint_visible("g.dst")
@@ -1244,16 +1249,8 @@ class ReadScope:
         second = second_hops_at(edges_of_type(edge_type, src_id, dst_id), via_type, from_side, far_id)
         return Sql(f"{first} UNION {second}", merge_params(first, second))
 
-    def edges_of_type_candidates(
-        self,
-        edge_type: str,
-        src_id: str | None,
-        dst_id: str | None,
-        *,
-        src_type: str | None = None,
-        dst_type: str | None = None,
-    ) -> Sql:
-        pin = with_endpoint_types(edges_of_type(edge_type, src_id, dst_id), src_type, dst_type)
+    def edges_of_type_candidates(self, edge_type: str, src_id: str | None, dst_id: str | None) -> Sql:
+        pin = edges_of_type(edge_type, src_id, dst_id)
         narrowing = self._edge_narrowing("e.id")
         if narrowing is None:
             return pin
