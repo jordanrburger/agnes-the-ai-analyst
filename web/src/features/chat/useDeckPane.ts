@@ -36,7 +36,8 @@ export const useDeckPane = (chatId: string | null, sidePane: SidePane): DeckPane
           : [...decks, { path: file.path, name: file.name, version: saveStamp(file) }],
       }
       if (auto) {
-        if (dismissed.current.has(dismissalKey(next)) || smallScreen()) return
+        if (!sidePane.isOpen('deck') || dismissed.current.has(dismissalKey(next)) || smallScreen())
+          return
       } else {
         dismissed.current.delete(dismissalKey(next))
       }

@@ -1,3 +1,5 @@
+import { Button } from '@keboola/design'
+import { ExternalLink } from '@keboola/design/icons'
 import { StateView } from '../../patterns'
 import { SidePanel } from '../../patterns/SidePanel'
 import type { AppPreview } from './useAppPreview'
@@ -17,7 +19,24 @@ export const AppPreviewPane = ({ preview }: { preview: AppPreview }) => {
     >
       <div className="tw:flex tw:h-full tw:min-h-0 tw:flex-col">
         {state.error ? (
-          <StateView state="failed" message={state.error} />
+          <StateView
+            state="empty"
+            size="page"
+            title="Can't show a preview here"
+            message={state.href ? 'Open the app in a new tab to use it.' : state.error}
+            action={
+              state.href ? (
+                <Button
+                  variant="primary"
+                  onClick={() => window.open(state.href ?? '', '_blank', 'noopener')}
+                  aria-label="Open in new tab (opens a new tab)"
+                >
+                  Open in new tab
+                  <ExternalLink aria-hidden size={14} />
+                </Button>
+              ) : undefined
+            }
+          />
         ) : state.url ? (
           <iframe
             key={state.reload}

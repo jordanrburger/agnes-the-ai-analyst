@@ -8,3 +8,6 @@
 - The chat you're in shows its running ring in the sidebar as soon as you send.
 - Steps that didn't work are shown at full contrast with an amber mark, and "didn't work" is always amber.
 - When Agnes needs your account, the connect card sits after the sentence that leads to it, with Connect as the main button, and the step is no longer shown as a failure. An answer with nothing to copy no longer shows the copy and rating row.
+- Files, apps and decks made in an answer open beside the chat only when you click them; a pane you already have open still updates. When an app can't be previewed, the pane says so calmly and offers Open in new tab.
+- Found documents show one count ("7 files · 6 with links") and mark the file without a link.
+- After a decision the thread says what you chose ("You chose Don't delete"), a plan you decided on stays readable behind "Show the plan", and an answered question leaves one line with your answer. Raw builder output no longer shows in the answer.

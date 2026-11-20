@@ -31,6 +31,15 @@ const STATUS: Readonly<Record<ApprovalDecision, Status>> = {
 
 const SESSION_LABEL = 'Allow for this chat'
 
+const choiceRecord = (decision: ApprovalDecision, view: ApprovalView) =>
+  decision === 'allow'
+    ? `You chose ${view.allowLabel}`
+    : decision === 'allow_session'
+      ? `You chose ${SESSION_LABEL}`
+      : decision === 'deny'
+        ? `You chose ${view.denyLabel}`
+        : APPROVAL_RECORD[decision]
+
 const PENDING: Readonly<Record<ApprovalChoice, ToolCallApprovalAction>> = {
   allow: 'approve',
   allow_session: 'extra',
@@ -107,13 +116,22 @@ export const ApprovalDecisionView = ({
 }) => {
   const view = approvalView(card, brand)
   if (card.decision) {
-    return (
+    const record = (
       <ToolCallApproval
         status={STATUS[card.decision]}
-        statusLabel={APPROVAL_RECORD[card.decision]}
+        statusLabel={choiceRecord(card.decision, view)}
         density="record"
         title={view.question.replace(/\?$/, '')}
       />
+    )
+    if (!view.plan) return record
+    return (
+      <div className="tw:flex tw:flex-col tw:gap-1">
+        {record}
+        <DetailsToggle label="Show the plan">
+          <AnswerMarkdown text={view.plan} streaming={false} />
+        </DetailsToggle>
+      </div>
     )
   }
   if (quick && view.plan) {
