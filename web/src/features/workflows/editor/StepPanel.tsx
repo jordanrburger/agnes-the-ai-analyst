@@ -1,6 +1,6 @@
 import { Button } from '@keboola/design'
 import { useCallback, useEffect, useMemo, useRef } from 'react'
-import { SidePanel, StateView } from '../../../patterns'
+import { SidePanel, SidePanelSection, StateView } from '../../../patterns'
 import type { FormSections, FormValues } from '../../../patterns/FormPage'
 import { stepKind, stepLabel, type Obj } from '../present'
 import type { ContractView, Definition, EditOp, EditPreview, EditorCatalogue } from '../types'
@@ -10,7 +10,9 @@ import {
   changedFields,
   initialValues,
   stepControls,
+  stepGroups,
   workflowControls,
+  workflowGroups,
   type Control,
   type FieldChange,
 } from './fields'
@@ -136,7 +138,11 @@ export function StepPanel({
       ? workflowControls(catalogue, ctx)
       : shownControls(body, stepControls(catalogue, kind, body, ctx))
   }, [catalogue, body, kind, definition, contracts, placed, stepName, scope, bindings])
-  const shown = useMemo(() => withYamlEdit(controls, onEditAsYaml), [controls, onEditAsYaml])
+  const groups = useMemo(() => {
+    const shown = withYamlEdit(controls, onEditAsYaml)
+    if (kind === null) return workflowGroups(shown)
+    return stepGroups(shown, catalogue?.kinds[kind]?.fields ?? [])
+  }, [controls, onEditAsYaml, kind, catalogue])
   const { apply } = editor
   const onChange = useCallback(
     (change: FieldChange) =>
@@ -180,18 +186,31 @@ export function StepPanel({
           }
         />
       ) : (
-        <PanelForm
-          key={`${targetKey(target)}:${editor.revision}:${structure?.key ?? ''}`}
-          sectionId={sectionId}
-          title={title}
-          controls={shown}
-          source={body}
-          forms={forms}
-          focus={
-            target.kind === 'step' && target.focus === 'approval' ? 'approval-mode' : undefined
-          }
-          onChange={onChange}
-        />
+        groups.map((group) => {
+          const form = (
+            <PanelForm
+              key={`${targetKey(target)}:${group.id}:${editor.revision}:${structure?.key ?? ''}`}
+              sectionId={group.title === null ? sectionId : `${sectionId}-${group.id}`}
+              title={group.title ?? title}
+              controls={group.controls}
+              source={body}
+              forms={forms}
+              focus={
+                group.title === null && target.kind === 'step' && target.focus === 'approval'
+                  ? 'approval-mode'
+                  : undefined
+              }
+              onChange={onChange}
+            />
+          )
+          return group.title === null ? (
+            form
+          ) : (
+            <SidePanelSection key={group.id} title={group.title} description={group.description}>
+              {form}
+            </SidePanelSection>
+          )
+        })
       )}
       {catalogueState === 'ready' ? structure?.node : null}
       {stepName === null && bindings && catalogueState === 'ready' ? (

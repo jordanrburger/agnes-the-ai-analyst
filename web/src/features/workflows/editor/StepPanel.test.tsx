@@ -12,7 +12,10 @@ const CATALOGUE: EditorCatalogue = {
       { key: 'goal', label: 'Goal', help: 'The one sentence.', control: 'text', required: true },
     ],
     structure: [],
-    yaml_only: [],
+    yaml_only: [
+      { key: 'workflow', label: 'Workflow name' },
+      { key: 'dsl', label: 'Language version' },
+    ],
   },
   kinds: {
     agent: {
@@ -42,6 +45,14 @@ const CATALOGUE: EditorCatalogue = {
           required: false,
         },
         {
+          key: 'tools',
+          label: 'What the agent may use',
+          help: 'The agent only reads with these.',
+          control: 'select',
+          required: false,
+          options: [{ value: 'linear.read_issues', label: 'Read Linear issues' }],
+        },
+        {
           key: 'budget.usd',
           label: 'Budget (USD)',
           help: 'The most this step may spend.',
@@ -53,10 +64,27 @@ const CATALOGUE: EditorCatalogue = {
       yaml_only: [{ key: 'retry', label: 'Retry' }],
     },
   },
-  insertable: [{ kind: 'agent', label: 'Agent' }],
+  insertable: [
+    { kind: 'agent', label: 'Agent', category: 'An agent', icon: 'agent', description: 'Works.' },
+  ],
 }
 
+const CONTRACTS = new Map<string, ContractView>([
+  [
+    'linear.read_issues',
+    {
+      name: 'linear.read_issues',
+      title: 'Read Linear issues',
+      effect: 'read',
+      description: 'Lists the issues of a Linear project.',
+      inputs: [],
+      destinations: [],
+    },
+  ],
+])
+
 const DEFINITION = {
+  dsl: 1,
   workflow: 'support-watch',
   goal: 'Tell finance',
   bindings: { writer: { agent: 'default' }, boss: { person: 'boss@example.com' } },
@@ -66,6 +94,7 @@ const DEFINITION = {
         title: 'Draft summary',
         agent: '$bindings.writer',
         task: 'Draft it',
+        tools: ['linear.read_issues'],
         budget: { usd: 9 },
         retry: { attempts: 2 },
       },
@@ -91,7 +120,7 @@ function Harness({ apply, target }: { apply: (op: EditOp) => void; target: Panel
       target={target}
       editor={{ preview: { definition: DEFINITION }, revision: 0, apply }}
       catalogue={CATALOGUE}
-      contracts={new Map<string, ContractView>()}
+      contracts={CONTRACTS}
       placed={PLACED}
       forms={forms}
       catalogueState="ready"
@@ -117,6 +146,9 @@ describe('StepPanel', () => {
     )
     expect(within(panel).getByText('Retry')).toBeInTheDocument()
     expect(within(panel).getByText('{"attempts":2}')).toBeInTheDocument()
+    const tools = within(panel).getByRole('region', { name: 'What the agent may use' })
+    expect(within(tools).getByRole('switch', { name: /Read Linear issues/ })).toBeChecked()
+    expect(within(tools).getByText('Lists the issues of a Linear project.')).toBeInTheDocument()
 
     await userEvent.type(title, '!')
     expect(apply).toHaveBeenLastCalledWith({
@@ -128,9 +160,12 @@ describe('StepPanel', () => {
     expect(apply).toHaveBeenCalledTimes(1)
   })
 
-  it('shows the workflow’s own fields for the start card', () => {
+  it('shows the workflow’s own fields for the start card, grouped, without what Agnes sets', () => {
     render(<Harness apply={vi.fn()} target={{ kind: 'workflow' }} />)
     const panel = screen.getByRole('region', { name: 'Workflow' })
-    expect(within(panel).getByRole('textbox', { name: /Goal/ })).toHaveValue('Tell finance')
+    const about = within(panel).getByRole('region', { name: 'About' })
+    expect(within(about).getByRole('textbox', { name: /Goal/ })).toHaveValue('Tell finance')
+    expect(within(about).getByText('support-watch')).toBeInTheDocument()
+    expect(within(panel).queryByText('Language version')).not.toBeInTheDocument()
   })
 })

@@ -485,9 +485,9 @@ def _workflow_part(schema: dict[str, Any]) -> dict[str, Any]:
             _field(
                 schema,
                 "trigger",
-                "Starts",
-                "How a run starts: by hand, on a schedule (every N minutes or hours, a cron expression, or N minutes "
-                "after the previous run) or when another system calls its webhook.",
+                "How a run starts",
+                "By hand, on a schedule (every N minutes or hours, a cron expression, or N minutes after the previous "
+                "run) or when another system calls its webhook.",
                 "trigger",
                 options=[
                     {"value": "manual", "label": "By hand"},

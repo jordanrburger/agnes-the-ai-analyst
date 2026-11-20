@@ -114,6 +114,8 @@ export type EditorField = components['schemas']['WorkflowEditorField']
 export type EditorKind = components['schemas']['WorkflowEditorKind']
 export type EditorPart = components['schemas']['WorkflowEditorPart']
 export type EditorKey = components['schemas']['WorkflowEditorKey']
+export type EditorIcon = components['schemas']['WorkflowEditorInsertable']['icon']
+export type EditorUnavailableAction = components['schemas']['WorkflowEditorUnavailableAction']
 export type EditPreviewRequest = components['schemas']['WorkflowEditPreviewIn']
 export type EditPreview = components['schemas']['WorkflowEditPreviewOut']
 export type EditOp = NonNullable<EditPreviewRequest['ops']>[number]
@@ -145,6 +147,9 @@ export interface ContractView {
   name: string
   title: string
   provider?: string
+  service?: string
+  service_icon?: EditorIcon
+  description?: string
   effect: string
   via?: string
   inputs: ContractInput[]

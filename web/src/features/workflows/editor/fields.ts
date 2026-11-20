@@ -330,28 +330,61 @@ function bindingControl(
   )
 }
 
+const CONNECTION_TOOL = /^\$bindings\.([a-z][a-z0-9_]*)\.(.+)$/
+
+function connectionTools(chosen: readonly string[], known: ReadonlySet<string>): FormField[] {
+  const shown = chosen
+    .filter((tool) => !known.has(tool))
+    .map((tool) => {
+      const match = CONNECTION_TOOL.exec(tool)
+      return match ? `${match[2]} of ${humanize(match[1]!)}` : tool
+    })
+  if (shown.length === 0) return []
+  return [
+    {
+      kind: 'readonly',
+      name: fieldName('ro-tools-elsewhere'),
+      label: 'Tools of a connection',
+      value: shown.join('; '),
+      help: YAML_ONLY_HELP,
+    },
+  ]
+}
+
 function toolsControl(field: EditorField, current: unknown, ctx: ControlContext): Control {
   const options = field.options ?? []
+  const chosen = list(current).filter((item): item is string => typeof item === 'string')
+  const known = new Set(options.map((option) => option.value))
   if (options.length === 0) {
-    const chosen = list(current).filter((item): item is string => typeof item === 'string')
-    return readonly(
-      field.key,
-      field.label,
-      chosen.length > 0 ? chosen.join(', ') : 'None',
-      'This Agnes offers no read-only tools to choose from.',
-    )
+    return {
+      key: field.key,
+      fields: [
+        {
+          kind: 'readonly',
+          name: fieldName(`ro-${field.key}`),
+          label: 'Tools',
+          value: chosen.length > 0 ? 'Only tools of a connection' : 'None',
+          help: 'This Agnes offers no read-only tools to choose from.',
+        },
+        ...connectionTools(chosen, known),
+      ],
+      read: () => ({}),
+    }
   }
   const names = options.map((_, index) => fieldName(`${field.key}-${index}`))
   const problems = ctx.problems(field.key)
   return {
     key: field.key,
-    fields: options.map((option, index) => ({
-      kind: 'toggle',
-      name: names[index]!,
-      label: `${field.label}: ${option.label}`,
-      help: index === 0 ? field.help : undefined,
-      problems: index === 0 ? problems : NO_PROBLEMS,
-    })),
+    fields: [
+      ...options.map((option, index): FormField => ({
+        kind: 'toggle',
+        name: names[index]!,
+        label: option.label,
+        help: ctx.contracts.get(option.value)?.description,
+        problems: index === 0 ? problems : NO_PROBLEMS,
+      })),
+      ...connectionTools(chosen, known),
+    ],
     read: (source) => {
       const chosen = list(valueAt(source, field.key))
       return Object.fromEntries(
@@ -793,6 +826,60 @@ export function workflowControls(catalogue: EditorCatalogue, ctx: ControlContext
   return [
     ...part.fields.flatMap((field) => fieldControls(field, ctx.definition, ctx)),
     ...yamlOnlyControls(part.yaml_only, ctx.definition, ctx.definition),
+  ]
+}
+
+export interface ControlGroup {
+  id: string
+  title: string | null
+  description?: string
+  controls: Control[]
+}
+
+const SET_BY_AGNES: ReadonlySet<string> = new Set(['dsl', 'version', 'owner'])
+
+const WORKFLOW_GROUPS: readonly {
+  id: string
+  title: string
+  description?: string
+  keys: string[]
+}[] = [
+  { id: 'about', title: 'About', keys: ['workflow', 'goal', 'description'] },
+  { id: 'starts', title: 'Starts', keys: ['trigger'] },
+  {
+    id: 'limits',
+    title: 'Limits',
+    description: 'What one run may use, and when the workflow pauses itself.',
+    keys: ['budget.usd', 'budget.tokens', 'budget.minutes', 'watch.max_failures'],
+  },
+]
+
+export function workflowGroups(controls: readonly Control[]): ControlGroup[] {
+  const shown = controls.filter((control) => !SET_BY_AGNES.has(control.key))
+  const placed = new Set(WORKFLOW_GROUPS.flatMap((group) => group.keys))
+  return WORKFLOW_GROUPS.map((group) => ({
+    id: group.id,
+    title: group.title,
+    description: group.description,
+    controls: [
+      ...group.keys.flatMap((key) => shown.filter((control) => control.key === key)),
+      ...(group.id === 'about' ? shown.filter((control) => !placed.has(control.key)) : []),
+    ],
+  })).filter((group) => group.controls.length > 0)
+}
+
+export function stepGroups(
+  controls: readonly Control[],
+  fields: readonly EditorField[],
+): ControlGroup[] {
+  const tools = fields.find((field) => field.key === 'tools')
+  const own = controls.filter((control) => control.key !== 'tools')
+  const used = controls.filter((control) => control.key === 'tools')
+  return [
+    { id: 'step', title: null, controls: own },
+    ...(tools && used.length > 0
+      ? [{ id: 'tools', title: tools.label, description: tools.help, controls: used }]
+      : []),
   ]
 }
 
