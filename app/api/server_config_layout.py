@@ -1387,9 +1387,9 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Ops export",
         "tier": "advanced",
-        "help": "Off by default. Turn on to send the queued product events to the table agnes_event while "
+        "help": "On by default. Sends the queued product events to the table agnes_event while "
         "product events are on and have no receiver endpoint. A person appears only as a hashed id, and "
-        "product_events.include_person removes even that.",
+        "product_events.include_person removes even that. Turn off to keep them out of the ops export.",
     },
     "artifacts.download_mode": {
         "label": "Raw download delivery",
@@ -3905,24 +3905,6 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "An action whose success the page declares (saving a session annotation, starting a cache "
         "warmup) confirms with a short success message. Off by default.",
-        "control": "toggle",
-    },
-    "features.product_events_unfinished_turns": {
-        "label": "Report chat answers that never finish",
-        "area": "integrations",
-        "group": "Product events",
-        "tier": "advanced",
-        "help": "A chat question still unanswered after 30 minutes is reported as not answered, so a crash or a "
-        "restart mid-answer shows in the product events. Needs product events turned on. Off by default.",
-        "control": "toggle",
-    },
-    "features.product_events_access_denials": {
-        "label": "Report why a table was refused",
-        "area": "integrations",
-        "group": "Product events",
-        "tier": "advanced",
-        "help": "A refused table read is reported with the reason and the next step, so the product events show "
-        "where people are blocked. Needs product events turned on. Off by default.",
         "control": "toggle",
     },
     "features.keboola_precision_notice": {
