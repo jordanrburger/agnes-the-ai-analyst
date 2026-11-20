@@ -41,12 +41,14 @@ This page is the how-to.
   `to_thread_drain_on_cancel` (`app/api/health_probes.py`). Its wait is bounded
   by the shared shutdown budget and then abandons the thread, so a resource it
   closes afterwards must survive a call that is still running.
-- Work that holds the GIL for more than 10 ms at a stretch starves the loop
-  from a worker thread too: a long `re` match, dulwich pack generation, a one-shot
-  `json.dumps` of a very large object (the C encoder keeps the GIL for the
-  whole call). Run it as a subprocess, bound the algorithm, or encode in
-  steps (`app/marketplace_server/git_router.py`,
-  `app/chat/structured_output.py`).
+- A single native call that holds the GIL for more than 10 ms starves the loop
+  from a worker thread too, because the server's 1 ms GIL switch interval
+  (`app/main.py`) cannot interrupt it: a long `re` match
+  (`app/chat/structured_output.py`), a one-shot `json.dumps` of a very large
+  object. Run it as a subprocess, bound the algorithm, or encode in steps.
+  Heavy CPU work in a thread can still starve the loop in practice: dulwich
+  pack generation did, and moved to a `git http-backend` subprocess
+  (`app/marketplace_server/git_router.py`).
 - FastAPI serializes and renders a response on the loop even for a `def`
   route. A route that returns a materialized body large enough to take more
   than 10 ms to encode produces the final response bytes off the loop

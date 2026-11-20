@@ -379,9 +379,9 @@ an offload — and:
 and also flag:
 
 - an offload to a thread of work that holds the GIL for more than 10 ms at a
-  stretch (a long `re` match over input the caller controls, pure-Python pack
-  generation, a one-shot `json.dumps` of a very large object), which still
-  starves the loop;
+  stretch (a long `re` match over input the caller controls, a one-shot
+  `json.dumps` of a very large object: single native calls that the server's
+  1 ms GIL switch interval cannot interrupt), which still starves the loop;
 - an offload added without the PR description stating, for each guarantee the
   loop gave that applies (atomicity between awaits, ordering, lock scope, where
   a wait blocks, cancellation, context), how it holds after the move or what
@@ -406,4 +406,5 @@ blocking call in the body of a plain `def` HTTP route or dependency, which
 FastAPI already runs in the threadpool (the GIL, context, response and on-loop
 serialization checks above still apply there); code that never runs on a
 uvicorn server loop (CLI, scheduler, a job body the worker runs in a thread or
-subprocess, connectors, scripts); a line the diff does not add or change.
+subprocess, scripts, and connector code reached only that way; a connector
+helper a route awaits does run on the loop); a line the diff does not add or change.
