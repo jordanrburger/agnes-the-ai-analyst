@@ -711,11 +711,11 @@ def _call_workflow(svc, text):
 
 def test_a_draft_may_not_change_a_call_step_or_its_approval(svc, pg_engine, model):
     from src.repositories import workflows_repo
-    from tests.db_pg.test_workflows_engine_pg import APPROVED, BASIC
+    from tests.db_pg.test_workflows_engine_pg import BASIC
 
     for text, change in (
         (BASIC, lambda step: step["input"].update({"text": "something else"})),
-        (APPROVED, lambda step: step.update({"approval": "none"})),
+        (BASIC, lambda step: step.update({"approval": ["agent($bindings.reviewer)", "person"]})),
     ):
         saved, _ = _call_workflow(svc, text)
         _age_items(pg_engine)

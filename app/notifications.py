@@ -59,6 +59,7 @@ _REASONS: dict[str, str] = {
     "report_action_outcome": "You ran this report action",
     "artifact_expiry": "You own or edit this artifact",
     "artifact_access_end": "You own this artifact",
+    "artifact_public_link_admin_off": "You own this artifact",
     "workflow_task": "A workflow step is waiting for your answer",
     "workflow_approval": "A workflow action is waiting for your approval",
     "workflow_consent_request": "A workflow asks you to lend your agent or connection",
@@ -116,9 +117,10 @@ _REASONS: dict[str, str] = {
     "memory_curator_role": "Your group was given curation of this memory area",
     "issue_responder": "Your group responds to this report",
     "issue_responder_reply": "Your group responds to this report",
-    "help_record": "An agent recorded that it helped you",
+    "help_record": "Agnes asks whether an agent helped you",
     "directory_correction_decided": "You reported a correction to the directory",
-    "capability_evidence": "Someone did work for you and Agnes asks whether it helped",
+    "directory_correction_confirm": "Someone reported a wrong place in the directory for a person on your team",
+    "capability_evidence": "Agnes asks whether someone who did work for you helped",
     "capability_proposal": "People confirmed work you did, so Agnes proposes a Capability",
     "issue_connector_paused": "You are an admin on this instance",
     "monitoring_finding": "You follow this indicator",
@@ -160,6 +162,7 @@ NEEDS_YOU_KINDS: frozenset[str] = frozenset(
         "help_record",
         "capability_evidence",
         "capability_proposal",
+        "directory_correction_confirm",
         "monitoring_finding",
     }
 )

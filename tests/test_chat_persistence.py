@@ -270,12 +270,20 @@ def test_workdir_repeated_upsert_same_key_updates_in_place(repo: ChatRepository)
     assert n == 1
 
 
-def test_daily_anthropic_tokens(repo: ChatRepository):
+def test_daily_usage_by_model(repo: ChatRepository):
     s = repo.create_session(user_email="u@x", surface=Surface.WEB)
     repo.append_message(session_id=s.id, role="assistant", content="x", tokens_in=100, tokens_out=50)
     repo.append_message(session_id=s.id, role="assistant", content="y", tokens_in=200, tokens_out=80)
-    tin, tout = repo.daily_anthropic_tokens("u@x")
-    assert tin == 300 and tout == 130
+    assert repo.daily_usage_by_model("u@x") == [
+        {
+            "model": None,
+            "tokens_in": 300,
+            "tokens_out": 130,
+            "cache_read_tokens": 0,
+            "cache_creation_tokens": 0,
+            "spend_usd": 0.0,
+        }
+    ]
 
 
 def test_v69_flags_default_false_and_sender_email_roundtrip(tmp_path):

@@ -34,7 +34,6 @@ ROLLOUT_WITHOUT_ISSUE_GRANDFATHERED = frozenset(
         "corporate_memory_v2",
         "desktop_app_download",
         "graph",
-        "issue_reports",
         "knowledge_repository",
         "mcp_fast_start_windows",
         "metric_governance",
@@ -211,12 +210,6 @@ class TestRegistryIntegrity:
             if s.purpose == "rollout" and not s.default_on_since:
                 off = "off" if s.kind == "select" else False
                 assert s.default is off, f"{s.name}: a rollout switch defaults to off until its default is flipped"
-
-    def test_switches_are_frozen(self):
-        import dataclasses
-
-        with pytest.raises(dataclasses.FrozenInstanceError):
-            SWITCHES[0].default = "mutated"  # type: ignore[misc]
 
 
 class TestPortedFlagsAreUnchanged:

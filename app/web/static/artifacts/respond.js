@@ -12,6 +12,17 @@
     return decodeURIComponent(percent);
   }
 
+  var HEX32 = /^[0-9a-f]{32}$/;
+  var PAGE = /^[A-Za-z0-9_-]{1,128}$/;
+
+  function validFields(fields) {
+    if (!fields || typeof fields !== "object" || Array.isArray(fields)) { return false; }
+    var keys = Object.keys(fields);
+    return keys.length <= 200 && keys.every(function (key) {
+      return key.length > 0 && key.length <= 256 && typeof fields[key] === "string" && HEX32.test(fields[key]);
+    });
+  }
+
   function decodePayload(fragment) {
     var raw = String(fragment || "").replace(/^#/, "");
     if (!raw) { return null; }
@@ -23,11 +34,20 @@
       if (data.version !== null && data.version !== undefined && (typeof data.version !== "number" || data.version % 1 !== 0)) {
         return null;
       }
-      return {
+      var answer = {
         title: data.title || null,
         body: data.body,
         version: typeof data.version === "number" ? data.version : null
       };
+      if (data.ref !== undefined) {
+        if (typeof data.ref !== "string" || !HEX32.test(data.ref) || answer.version === null) { return null; }
+        if (data.page !== undefined && data.page !== "" && (typeof data.page !== "string" || !PAGE.test(data.page))) { return null; }
+        if (data.fields !== undefined && !validFields(data.fields)) { return null; }
+        answer.ref = data.ref;
+        answer.page = data.page || "";
+        if (data.fields !== undefined) { answer.fields = data.fields; }
+      }
+      return answer;
     } catch (err) {
       return null;
     }
@@ -57,7 +77,26 @@
     container.appendChild(body);
   }
 
-  window.AgnesRespondCore = { decodePayload: decodePayload, renderPreview: renderPreview };
+  function request(answer, reader) {
+    var body = { title: answer.title, body: answer.body, version: answer.version };
+    var headers = { "content-type": "application/json", "accept": "application/json" };
+    if (answer.ref) {
+      body.ref = answer.ref;
+      body.page = answer.page;
+      if (answer.fields) { body.fields = answer.fields; }
+      headers["x-agnes-draft-reader"] = reader;
+    }
+    return { method: "POST", credentials: "same-origin", headers: headers, body: JSON.stringify(body) };
+  }
+
+  var REFUSALS = {
+    version_unavailable: "This version of the document no longer takes answers. Your answers are still kept on the page.",
+    ref_conflict: "This answer was already sent with different content. Send it again from the page.",
+    reader_mismatch: "You signed in as someone else since the page was opened. Reload the page and send again.",
+    sign_in_required: "You are no longer signed in here. Sign in again on the page and send from there."
+  };
+
+  window.AgnesRespondCore = { decodePayload: decodePayload, renderPreview: renderPreview, request: request };
 
   var root = document.getElementById("rs-root");
   if (!root) { return; }
@@ -65,6 +104,7 @@
   var share = root.getAttribute("data-share") || "";
   var maxBytes = parseInt(root.getAttribute("data-max-bytes") || "0", 10);
   var ready = root.getAttribute("data-state") === "ready";
+  var reader = root.getAttribute("data-reader") || "";
   var fragment = window.location.hash;
   if (fragment) {
     window.history.replaceState(null, "", window.location.pathname);
@@ -93,21 +133,21 @@
   }
   renderPreview(byId("rs-preview"), answer);
   byId("rs-preview").hidden = false;
+  if (answer.ref && !reader) {
+    show("rs-status", REFUSALS.sign_in_required);
+    return;
+  }
 
   var send = byId("rs-send");
   send.hidden = false;
   send.addEventListener("click", function () {
     send.disabled = true;
     byId("rs-status").hidden = true;
-    fetch("/p/" + encodeURIComponent(share) + "/responses", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "content-type": "application/json", "accept": "application/json" },
-      body: JSON.stringify({ title: answer.title, body: answer.body, version: answer.version })
-    }).then(function (response) {
+    fetch("/p/" + encodeURIComponent(share) + "/responses", request(answer, reader)).then(function (response) {
       return response.json().catch(function () { return {}; }).then(function (data) {
         if (!response.ok) {
-          throw new Error((data && data.message) || "The answer could not be saved (" + response.status + ").");
+          var code = data && typeof data.error === "string" ? data.error : "";
+          throw new Error(REFUSALS[code] || (data && data.message) || "The answer could not be saved (" + response.status + ").");
         }
         byId("rs-lead").hidden = true;
         send.hidden = true;

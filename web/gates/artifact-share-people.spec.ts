@@ -48,7 +48,7 @@ test('an owner adds two people with roles in the Share dialog and they stay list
     await page.getByRole('option', { name: person.role, exact: true }).click()
   }
   await dialog.getByRole('button', { name: 'Save', exact: true }).click()
-  await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
+  await expect(dialog.getByRole('button', { name: 'Done', exact: true })).toBeVisible()
   await dialog.getByRole('button', { name: 'Done', exact: true }).click()
   await expect(dialog).toBeHidden()
 
@@ -70,5 +70,5 @@ test('an owner adds two people with roles in the Share dialog and they stay list
       person.role,
     )
   }
-  await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
+  await expect(dialog.getByRole('button', { name: 'Done', exact: true })).toBeVisible()
 })

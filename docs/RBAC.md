@@ -167,9 +167,6 @@ The tables are server-side only: `agnes pull` never downloads them, and the
 sync API refuses to sign their parquet URLs, so a package grant is a query
 grant and nothing more.
 
-The aggregate `agnes_ops_*` tables are deliberately **not** members of this
-package; see [Maintainer ops tables](#maintainer-ops-tables-the-agnes-ops-package).
-
 **Upgrade step (breaking change).** Before this change every authenticated
 user could read their own usage rows implicitly. After upgrading, an admin
 must grant `agnes-usage` to the groups that should keep that access:
@@ -185,10 +182,6 @@ group (mark it **Required** to land it in stacks without a subscribe step).
 Granting it to `Everyone` restores the previous behaviour exactly, since the
 row filter was — and remains — the thing that kept one user out of another's
 rows.
-
-### Maintainer ops tables: the `agnes-ops` package
-
-The aggregate tables `agnes_ops_*` (Postgres views over the last 90 UTC days, 30 for analysed conversations: daily totals, counts, sums, rates and percentiles, plus lists of the most recent calls, sessions and failures carrying opaque ids, with no account id, e-mail, prompt, message, title, body or query-text column; on an instance with one active person a day's numbers are that person's numbers, and text labels pass a short identifier-like filter, some of them reported by clients), carry instance-wide operating numbers for a seeded `Maintainer` group. They are a third row model, `filter_kind='aggregate'` in `connectors/internal/access.py`: no owner to filter on, so every caller the `agnes-ops` package grant admits reads the same rows. They are never members of `agnes-usage`, and chat and agent principals are refused them outright (the carve-out above does not cover an aggregate table). The `Maintainer` group is a system group created without members; membership is an admin action. All of it sits behind the `maintainer_ops` switch (`features.maintainer_ops`, off by default, Postgres only; turning it off blocks queries at once, admins included, and the tables are unregistered after the next restart; turning it on needs a restart). The ops export reads the same views server-side under its own `ops_export` switch, so turning `maintainer_ops` off does not stop it.
 
 ### A third layer: row and column access policies
 
@@ -1271,7 +1264,7 @@ The one editor rule has two deliberate exceptions, both *transposes* rather than
 ### CLI
 
 ```bash
-agnes admin add-user alice@example.com --name "Alice" --invite
+agnes admin add-user alice@example.com --name "Alice" --invite   # refused for an address outside auth.allowed_domain: confirm that account on People in the web UI
 agnes admin reset-password alice@example.com   # setup link for an existing account
 agnes admin set-name alice@example.com "Alice Novak"   # change the display name; `agnes auth set-name` renames yourself
 
@@ -1481,11 +1474,12 @@ narrow: RBAC still runs on the account's own grants.
 | `read:user-lookup` | `POST /api/users/lookup` only: a job finds the user ids of active people by exact id, email or linked identity. A job right, server-minted only, like `write:own-groups` |
 | `write:service-problems` | `PUT /api/service-problems` only: a service app job tells every admin about its current problems (see `docs/api-reference.md`). A job right, server-minted only (`SERVER_MINTED_SCOPES`), like `write:own-groups` |
 | `write:access-policies` | `PUT /api/access-policies/{table_id}` only: a service app job replaces a table's access policy through the same checks as an admin's `PUT /api/admin/registry/{table_id}` (see `docs/api-reference.md`), on the tables an admin allowed the account to write. A job right, server-minted only, like `write:own-groups` |
+| `directory-import:<source>` | `PUT /api/directory/sources/<source>` only, for that exact source: a scheduled job refreshes one directory source, planned and applied in one step with the always-on import guards (see `docs/api-reference.md`). Value-scoped and admin-mintable (the source is 1-64 characters, not `admin` or starting `sync:`); the route also requires the caller to be a service account carrying it, so a person, an admin included, gets `403 token_scope_required` |
 | `write:issue-connector` | `/api/issue-connector/v1/` and below: an Issue Connector's token, minted only by `POST /api/admin/issue-connectors` and its token rotation (see `docs/api-reference.md`). Not a job right; the routes also require the caller to be the service account of an enabled connector |
 | `write:sharepoint-sites:<connection-id>` | `GET`, `POST` and `DELETE` on `/api/sharepoint/connections/<connection-id>/sites` only, never another connection's: a Site registrar's token, minted only by `POST /api/admin/sharepoint/connections/{id}/site-registration/tokens` (see `docs/api-reference.md`). Not a job right; the routes also require the caller to be a service account the connection names in `config.site_registration` |
 | `data-app:<slug>` | the hosted-app data surface (`/api/query`, the catalog, semantic models, metrics, glossary, v2 catalog, schema and sample, data downloads) and the tables and files routes of app `<slug>` only, never another app's. Only on a job run token; never minted by hand |
 
-Only `read:data` can be minted by hand; anything else, the server-minted scopes and `data-app:<slug>` included, is `422 token_scope_invalid`,
+Only `read:data` and `directory-import:<source>` can be minted by hand; anything else, the server-minted scopes and `data-app:<slug>` included, is `422 token_scope_invalid`,
 and `scopes` on `POST /auth/tokens` (a person's own token) is `422
 token_scopes_service_accounts_only`. Audit rows of a request made with a
 scoped token carry `token_scopes` in `params`. A service account's token

@@ -203,6 +203,8 @@ Google account, connect yours once. See
   (it's also in the account menu) and look under **Personal access
   tokens**. You can see every token you've created, when each was last used
   and when it expires. You can also revoke any token you no longer need.
+  A token's name is plain text of at most 200 characters: line breaks, tabs
+  and invisible formatting characters are refused.
 - **Revoke right away if a token might have leaked.** Then generate a new
   one and update your tools.
 - **A Cowork setup bundle** is exchanged for a token named

@@ -235,7 +235,10 @@ class FakeArtifactsRepo:
 
     def rotate_share_id(self, artifact_id: str) -> str:
         new_id = self._new_id("shr_")
-        self._pubs[artifact_id]["share_id"] = new_id
+        row = self._pubs[artifact_id]
+        row["share_id"] = new_id
+        row["share_generation"] = int(row.get("share_generation") or 0) + 1
+        row["password_epoch"] = int(row.get("password_epoch") or 0) + 1
         return new_id
 
     def delete_in(self, conn, artifact_id: str) -> list[str]:
@@ -461,6 +464,7 @@ class FakeCommentsRepo:
         page_id=None,
         before_insert=None,
         link_assets=None,
+        with_thread=None,
     ) -> dict:
         thread_id = self._new_id("pct_")
         row = {
@@ -1700,6 +1704,8 @@ def test_space_preview_names_only_members_the_caller_can_open_in_space_order(mon
     api._add_space_fields(object(), rows, svc)
     assert (rows[0]["space_member_count"], rows[0]["space_locked_count"]) == (5, 1)
     assert rows[0]["space_preview"] == ["Budget", "Travel", "Expenses"]
+    assert [item["id"] for item in rows[0]["space_preview_items"]] == ["b", "a", "e"]
+    assert all(item["thumb"] is None for item in rows[0]["space_preview_items"])
 
 
 def test_space_member_count_includes_locked_members_and_says_how_many(monkeypatch):

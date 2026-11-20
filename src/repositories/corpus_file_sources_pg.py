@@ -25,6 +25,8 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 from sqlalchemy.pool import NullPool
 
+from src.sharepoint_access.collection_fence import ensure_collection_accepts_writes
+
 if TYPE_CHECKING:
     from src.sharepoint_access.scope import ReadScope
 
@@ -99,6 +101,7 @@ class CorpusFileSourcesPgRepository:
             with lock_engine.connect() as conn:
                 conn.execute(sa.text("SET lock_timeout = '60s'"))
                 conn.execute(sa.text("SELECT pg_advisory_lock(hashtextextended(:k, 0))"), key)
+                ensure_collection_accepts_writes(corpus_id)
                 with self._engine.connect() as read_conn:
                     stored = read_conn.execute(
                         sa.text(

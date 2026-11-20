@@ -1128,6 +1128,7 @@ def delete_collection(
         file_corpora_repo().soft_delete(collection_id)
     try:
         _schedule_derived_purge(collection_id)
+        _schedule_content_purge(collection_id)
     except Exception:
         file_corpora_repo().restore(collection_id)
         raise
@@ -1185,6 +1186,16 @@ def _purge_file_row(collection_id: str, row: dict, *, keep_blob_path: str | None
             continue
         if cf_repo.count_by_storage_path(collection_id, blob) == 0:
             delete_corpus_file(blob)
+
+
+def _schedule_content_purge(collection_id: str, mode: str = "all", release: dict | None = None) -> None:
+    from src.repositories import jobs_repo
+
+    jobs_repo().enqueue(
+        "collections-purge",
+        payload={"corpus_id": collection_id, "purge_content": mode, **(release or {})},
+        idempotency_key=f"collections-purge:{collection_id}:content:{mode}",
+    )
 
 
 def _sweep_facts_orphans_after_delete(*, trigger: str) -> None:

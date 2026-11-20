@@ -140,7 +140,7 @@ from connectors.sharepoint.facts_counts import count_pending_documents, facts_do
 from connectors.sharepoint.facts_ledger import is_up_to_date
 from connectors.sharepoint.facts_exclusions import collection_ids_for, included_files
 from connectors.sharepoint.facts_model import model as _model
-from connectors.sharepoint.facts_transport import default_transport, pass_resolves_to_batch
+from connectors.sharepoint.facts_transport import DEFAULT_TRANSPORT, pass_resolves_to_batch
 from connectors.sharepoint import facts_coverage as coverage, facts_second_pass as second_pass
 from connectors.sharepoint import facts_empty_reply as empty_reply, facts_table_parts as table_parts
 from connectors.sharepoint.facts_ontology import attribute_detail_on, gate_report, ontology_vocabulary, render_ontology
@@ -939,8 +939,7 @@ def resolve_concurrency() -> Tuple[int, str]:
 def _transport_mode() -> str:
     from app.instance_config import get_value
 
-    fallback = default_transport()
-    raw = get_value("extraction", "facts", "transport", default=fallback)
+    raw = get_value("extraction", "facts", "transport", default=DEFAULT_TRANSPORT)
     value = str(raw or "").strip().lower()
     if value in ("sync", "batch"):
         return value
@@ -948,9 +947,9 @@ def _transport_mode() -> str:
         logger.warning(
             "facts extraction: extraction.facts.transport=%r is neither sync nor batch — using %s",
             raw,
-            fallback,
+            DEFAULT_TRANSPORT,
         )
-    return fallback
+    return DEFAULT_TRANSPORT
 
 
 def _retry_transport_mode() -> str:
@@ -5818,13 +5817,12 @@ def maybe_run_after_crawl(
     ``on_progress`` is passed straight through to :func:`run_facts_extraction`
     — see its docstring for the liveness contract.
     """
-    if not facts_extraction_enabled():
-        return None
-    if not facts_surface_enabled():
-        logger.info(
-            "facts extraction: extraction.facts.enabled is on but graph.enabled is off — "
-            "skipping the pass rather than writing claims no surface can serve"
-        )
+    from connectors.sharepoint.facts_gate import chained_pass_skip
+
+    skip = chained_pass_skip()
+    if skip is not None:
+        if skip:
+            logger.info(skip)
         return None
     connection_id = str(connection["id"])
     from connectors.sharepoint.state_store import FactsPassLocked, facts_pass_lock

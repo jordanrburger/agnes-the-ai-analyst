@@ -269,3 +269,14 @@ def test_counts_by_provenance_counts_invalid_documents_too(repo):
     _upsert(repo, id="m2", slug="broken", source="ossie_git", source_ref="ss_a", status="invalid")
 
     assert repo.counts_by_provenance()[("ossie_git", "ss_a")] == 2
+
+
+def test_translator_version_staleness(repo):
+    _upsert(repo, id="git/repo-a/m1", slug="m1")
+    assert repo.list_stale_translator(1) == []
+    repo.stamp_translator_version("git/repo-a/m1", 2)
+    from src.repositories.semantic_models_pg import SemanticModelsPgRepository
+
+    if isinstance(repo, SemanticModelsPgRepository):
+        assert repo.list_stale_translator(3)[0]["id"] == "git/repo-a/m1"
+        assert repo.list_stale_translator(2) == []

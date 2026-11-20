@@ -1,57 +1,18 @@
-export type DirectorySyncProviderKey = 'entra' | 'okta' | 'google'
+import type { components } from '../../api/schema'
 
-export type DirectorySyncSourceName = 'sync:entra' | 'sync:okta' | 'sync:google'
+export type DirectorySyncProvider = components['schemas']['DirectorySyncProvider']
+export type DirectorySyncStatus = components['schemas']['DirectorySyncStatus']
+export type DirectorySyncCounts = components['schemas']['DirectorySyncCounts']
+export type DirectorySyncRunIn = components['schemas']['DirectorySyncRunIn']
+export type DirectorySyncRunProvider = components['schemas']['DirectorySyncRunProvider']
+export type DirectorySyncRunResult = components['schemas']['DirectorySyncRunResult']
+export type SyncPart = components['schemas']['SyncPart']
+export type SyncReport = components['schemas']['SyncReport']
+export type DirectorySyncProviderKey = DirectorySyncProvider['provider']
 
-export type DirectorySyncScope = 'ok' | 'missing' | 'unknown'
-
-export interface DirectorySyncCounts {
-  people: number
-  stale: number
-  owned: number
-  filled: number
-  shadowed: number
-}
-
-export interface DirectorySyncProvider {
-  provider: DirectorySyncProviderKey
-  source: DirectorySyncSourceName
-  label: string
-  configured: boolean
-  scope: DirectorySyncScope
-  missing_scope: string | null
-  hint: string | null
-  last_run_at: string | null
-  last_success_at: string | null
-  last_error: string | null
-  last_error_at: string | null
-  counts: DirectorySyncCounts
-}
-
-export interface DirectorySyncStatus {
-  providers: DirectorySyncProvider[]
-}
-
-export interface DirectorySyncRunIn {
-  provider?: DirectorySyncProviderKey | null
-  limit?: number
-}
-
-export interface DirectorySyncRunProvider {
-  provider: string
-  skipped: boolean
-  read: number
-  updated: number
-  unchanged: number
-  gone: number
-  failed: number
-  not_eligible: number
-  remaining: number
-  missing_scope: string | null
-}
-
-export interface DirectorySyncRunResult {
-  providers: DirectorySyncRunProvider[]
-  timed_out: boolean
+export interface DirectorySyncState {
+  status: DirectorySyncStatus | null
+  off: boolean
 }
 
 export const SYNC_RUN_LIMIT = 100

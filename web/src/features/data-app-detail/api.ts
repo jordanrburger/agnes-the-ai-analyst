@@ -17,6 +17,7 @@ import type {
   DataAppLogs,
   DataAppPatchPayload,
   DataAppPatchResult,
+  DataAppPushAddress,
   DataAppReadiness,
   DataAppSecretsList,
   DataAppSecretSetResult,
@@ -138,6 +139,10 @@ export function dataAppDetailApi(api: ApiClient) {
       ),
     stop: (slug: string): Promise<DataAppStopResult> =>
       unwrap(api.POST('/api/data-apps/{slug}/stop', { params: { path: { slug } } })),
+    pushAddress: (slug: string): Promise<DataAppPushAddress> =>
+      unwrap(
+        api.POST('/api/data-apps/{slug}/git-credential', { params: { path: { slug } } }),
+      ) as Promise<DataAppPushAddress>,
     logs: (slug: string, tail = 200): Promise<DataAppLogs> =>
       unwrap(
         api.GET('/api/data-apps/{slug}/logs', {

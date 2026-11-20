@@ -257,6 +257,14 @@ def test_a_crawled_spreadsheet_is_stored_as_markdown_and_never_becomes_a_table(p
 
     _seed_uploader("uploader1")
     _seed_collection(collection_id="col_sp", created_by="uploader1")
+    from src.repositories import source_connections_repo
+
+    source_connections_repo().create(
+        id="conn-1",
+        name="c",
+        source_type="sharepoint",
+        config={"scopes": [{"source_scope_id": "folder-a", "collection_id": "col_sp"}]},
+    )
     monkeypatch.setattr(
         crawler,
         "convert_to_markdown",

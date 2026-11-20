@@ -155,8 +155,10 @@ conversations with them by the agent (and by their last message where the
 agents list shows it), and, from two characters, words from your earlier plain
 chats with {{ brand }}; conversations with other agents are found by the agent,
 not by their words. Results come in three groups, **Agents**, **Conversations** and
-**Messages**; use the arrow keys to move through all of them and **Enter** to
-open one. An agent opens on the Agents page, and a conversation or a message
+**Messages**, followed by **Ask {{ brand }}: …** with what you typed; use the
+arrow keys to move through all of them and **Enter** to open one, or on the
+last row to start a new chat that asks your question. The dialog is called
+**Ask or search** when you can chat. An agent opens on the Agents page, and a conversation or a message
 opens the conversation it belongs to. Messages are not searched when you chose
 **Don't remember** in your memory settings or personal memory is off on your
 instance; quick search then says so under **Messages**.

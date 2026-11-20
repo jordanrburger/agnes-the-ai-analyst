@@ -300,12 +300,12 @@ export function quickPlan(
   if (agentsFailed)
     return {
       kind: 'none',
-      summary: 'Agents can’t run on this instance, so pick a URL under More options.',
+      summary: 'Inbox notes aren’t available on this instance, so pick a URL under More options.',
     }
   const agent = agents.find((a) => /^Artifact watcher( \d+)?$/.test(a.name))
   return {
     kind: 'new',
     agentId: agent?.id ?? null,
-    summary: `${agent ? `Your agent “${agent.name}”` : 'A watcher agent Agnes sets up for you'} reads each new version and comment and leaves you a short note in your Inbox, ${digestLabel(QUICK_DIGEST)}. ${agent ? BECOMES_DEFAULT : 'Agnes creates this agent and makes it your default for future watches.'}`,
+    summary: `${agent ? `“${agent.name}”` : 'Agnes'} leaves you a short note in your Inbox when this changes, at most one every ${QUICK_DIGEST} minutes. ${agent ? BECOMES_DEFAULT : 'It’s set up for you and used for future notifications too.'}`,
   }
 }
