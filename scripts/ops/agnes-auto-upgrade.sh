@@ -1112,6 +1112,15 @@ recreate_role_split() {
         fi
         logger -t agnes-auto-upgrade "rolling recreate: $svc ready, proceeding"
     done
+    converge_proxy_alone
+}
+
+converge_proxy_alone() {
+    local services
+    services=$(docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} config --services 2>/dev/null) || return 0
+    grep -qx caddy <<<"$services" || return 0
+    docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d --no-deps caddy \
+        || logger -t agnes-auto-upgrade "WARN: converging caddy on its own failed; the full converge below retries it"
 }
 
 # sync_or_refresh_busy: populates the DEFER_REASON array (global) and
