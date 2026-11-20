@@ -187,7 +187,11 @@ function RefInput({
           label={`Insert a value into ${label}`}
           align="end"
           items={menuItems(groups, insert)}
-          trigger={<ButtonInline type="button">Insert a value</ButtonInline>}
+          trigger={
+            <ButtonInline type="button" aria-label={`Insert a value into ${label}`}>
+              Insert a value
+            </ButtonInline>
+          }
         />
       }
     >
