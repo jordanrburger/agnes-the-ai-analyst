@@ -264,8 +264,6 @@ SWEEP: dict[str, SweptFlag] = {
     "extraction_facts_coverage_manifest": SweptFlag(("extraction", "facts", "coverage_manifest_enabled")),
     "extraction_facts_coverage_second_pass": SweptFlag(("extraction", "facts", "coverage_second_pass_enabled")),
     "extraction_facts_table_parts": SweptFlag(("extraction", "facts", "table_parts_enabled")),
-    "chat_vertex_background_default": SweptFlag(("chat", "vertex_background_default")),
-    "extraction_facts_batch_default": SweptFlag(("extraction", "facts", "batch_by_default")),
     "extraction_facts_ledger_rows": SweptFlag(("extraction", "facts", "ledger_rows_enabled")),
     "extraction_facts_empty_reply_guard": SweptFlag(("extraction", "facts", "empty_reply_guard_enabled")),
     "extraction_facts_canonical_id_prefix": SweptFlag(("extraction", "facts", "canonical_id_prefix_enabled")),

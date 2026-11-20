@@ -5674,7 +5674,6 @@ _KEY_EFFECT: dict[tuple[str, ...], str] = {
     ("chat", "concurrency_per_user"): "live",
     ("chat", "max_message_chars"): "live",
     ("chat", "vertex_background_model"): "live",
-    ("chat", "vertex_background_default"): "live",
     ("chat", "copilot"): "live",
     ("chat", "slack_recheck_seconds"): "live",
     ("chat", "companion_copy_stale_after_seconds"): "live",
@@ -6088,25 +6087,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
             },
         },
-        "vertex_background_default": {
-            "kind": "bool",
-            "default": _flag_default("chat", "vertex_background_default", True),
-            "hint": (
-                "Chat on Vertex AI only: when chat.vertex_background_model is blank, the chat CLI's "
-                "background work runs on the latest Haiku instead of its own default, "
-                "an older Sonnet, which answers 404 in a project that has not enabled it. Haiku "
-                "must be enabled in the project. A saved chat.vertex_background_model still wins. Read when a "
-                "chat session starts."
-            ),
-        },
         "vertex_background_model": {
             "kind": "string",
             "default": "",
             "hint": (
                 "Chat on Vertex AI only: the Vertex model id the chat CLI uses for its background work "
                 "(reading a web page it fetched and the like), for example claude-haiku-5-5. Blank uses the "
-                "latest Haiku while chat.vertex_background_default is on; with it off, the CLI's own default, "
-                "an older Sonnet, answers 404 in a project that has not enabled it. The model must be enabled in the project; an agent with a "
+                "latest Haiku, which must be enabled in the project; the CLI's own default, "
+                "an older Sonnet, answers 404 in a project that has not enabled it. A saved model must be enabled in the project; an agent with a "
                 "pinned model must also list it in chat.agent_api_utility_models. Read when a chat "
                 "session starts, so a save applies to the next session without a restart."
             ),
@@ -11243,16 +11231,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "(immediate, bound by the model account's per-minute token limit) or "
                         "'batch' (Anthropic Batches API: no per-minute ceiling, half the price, "
                         "hours of latency — the right choice for a bulk pass over a large "
-                        "corpus). A connection can override it on its source card."
-                    ),
-                },
-                "batch_by_default": {
-                    "kind": "bool",
-                    "default": _flag_default_path(("extraction", "facts", "batch_by_default"), True),
-                    "hint": (
-                        "Use the Anthropic Batches API for extraction when no transport is saved: half the "
-                        "price per document, with up to 24 hours of latency per batch. A saved transport on "
-                        "the instance or a connection still wins, and a pass on Vertex AI stays on sync."
+                        "corpus). A connection can override it on its source card. Unset means 'batch'; a pass on "
+                        "Vertex AI stays on sync, as the Batches API has no Vertex equivalent."
                     ),
                 },
                 "retry_mode": {
@@ -15544,6 +15524,14 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
     ("features", "new_version_notice"): (
         "it is ignored; telling a tab left open across an upgrade that a new version is live is on "
         "every instance. Send null to remove a leftover value."
+    ),
+    ("chat", "vertex_background_default"): (
+        "it is ignored; chat on Vertex AI always runs the command line's background work on the latest Haiku "
+        "while chat.vertex_background_model is blank. Send null to remove a leftover value."
+    ),
+    ("extraction", "facts", "batch_by_default"): (
+        "it is ignored; fact extraction uses the Anthropic Batches API wherever extraction.facts.transport is not "
+        "set. Send null to remove a leftover value."
     ),
 }
 
