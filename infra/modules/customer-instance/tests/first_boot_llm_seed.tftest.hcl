@@ -86,12 +86,13 @@ run "a_seed_without_chat_or_models_leaves_them_out" {
   }
 }
 
-run "chat_enabled_without_a_chat_runtime_is_refused" {
+run "chat_enabled_without_docker_chat_is_refused" {
   command = plan
 
   variables {
     prod_instance = {
-      name = "agnes-prod"
+      name              = "agnes-prod"
+      kai_agent_enabled = true
       llm_vertex = {
         project_id   = "shared-vertex"
         region       = "eu"

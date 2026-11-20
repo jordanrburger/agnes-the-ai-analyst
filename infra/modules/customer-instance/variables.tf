@@ -41,13 +41,15 @@ variable "prod_instance" {
     becomes `ai` and `chat.llm` on the `vertex` provider for the named project
     and region, with `model` in both where set, `background_model` as
     `chat.vertex_background_model`, and `chat.enabled: true` when
-    `chat_enabled = true`, which needs a chat runtime on the VM (`chat_provider =
-    "docker"` or `kai_agent_enabled`) and no dispatcher; `false` or leaving it
-    out writes no `chat.enabled`, and web chat stays off. An empty
-    `instance_slug`, `model` or `background_model` means "leave it out". These
-    are the sections `POST /auth/llm/provision` writes, so a new instance with
-    `chat_enabled = true` answers its first chat without that call and the
-    restart it needs. The seeded models win over a
+    `chat_enabled = true`, accepted only beside `chat_provider = "docker"` and
+    without the dispatcher; `false` or leaving it out writes no `chat.enabled`
+    and leaves it to the usual resolution (off unless something else turns it
+    on). An empty `instance_slug`, `model` or `background_model` means "leave it
+    out". These are the settings `POST /auth/llm/provision` stores, so a call
+    that asks for the same values afterwards changes nothing and needs no
+    restart. The seed only configures: the VM still needs permission to call
+    Vertex in that project.
+    The seeded models win over a
     static `instance.yaml` default, where that call fills a model only while it
     is unset. Unset, these inputs add nothing to the seed, and they are written
     only when the overlay file does not exist yet.
@@ -494,8 +496,8 @@ variable "prod_instance" {
   }
 
   validation {
-    condition     = !try(var.prod_instance.llm_vertex.chat_enabled, false) || ((var.prod_instance.chat_provider == "docker" || var.prod_instance.kai_agent_enabled) && !var.prod_instance.dispatcher_enabled)
-    error_message = "prod_instance.llm_vertex.chat_enabled = true needs a chat runtime on the same VM (chat_provider = \"docker\" or kai_agent_enabled = true) and no dispatcher, or web chat refuses to start."
+    condition     = !try(var.prod_instance.llm_vertex.chat_enabled, false) || (var.prod_instance.chat_provider == "docker" && !var.prod_instance.dispatcher_enabled)
+    error_message = "prod_instance.llm_vertex.chat_enabled = true needs chat_provider = \"docker\" and no dispatcher on the same VM. On the engine, turn chat on after the first boot instead."
   }
 
   # The app resolves an unknown chat.provider by REFUSING the ChatManager at
@@ -704,8 +706,8 @@ variable "dev_instances" {
   }
 
   validation {
-    condition     = alltrue([for d in var.dev_instances : !try(d.llm_vertex.chat_enabled, false) || ((d.chat_provider == "docker" || d.kai_agent_enabled) && !d.dispatcher_enabled)])
-    error_message = "dev_instances[*].llm_vertex.chat_enabled = true needs a chat runtime on the same VM (chat_provider = \"docker\" or kai_agent_enabled = true) and no dispatcher, or web chat refuses to start."
+    condition     = alltrue([for d in var.dev_instances : !try(d.llm_vertex.chat_enabled, false) || (d.chat_provider == "docker" && !d.dispatcher_enabled)])
+    error_message = "dev_instances[*].llm_vertex.chat_enabled = true needs chat_provider = \"docker\" and no dispatcher on the same VM. On the engine, turn chat on after the first boot instead."
   }
 
   # Same failure as prod_instance: an alias equal to the domain gives Caddy two
