@@ -173,6 +173,7 @@ def _expiry_email(title: str, phase: str, expires_at: Any, now: datetime, link: 
         until = f"the end of {when}" if whole_day else when
         note = f"It stays available until {until}. Change the date if people still need it."
     text, html_body = compose_email(
+        kind="Reminder",
         preheader=note,
         heading=subject,
         blocks=[Text(note, html.escape(note))],

@@ -67,6 +67,7 @@ def _email_body(artifact: dict, sharer_name: str, title: str, role: str) -> tupl
     role_phrase = _ROLE_PHRASES.get(role, f"Your role is {role}")
     summary = " ".join(str(artifact.get("summary") or "").split())
     return compose_email(
+        kind="Shared with you",
         preheader=f"{role_phrase}.",
         heading=_email_subject(sharer_name, title),
         blocks=[
