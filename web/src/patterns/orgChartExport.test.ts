@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   EXPORT_MAX_SIDE,
   escapeXml,
+  exportExtent,
   exportSize,
   fitText,
   initialsOf,
@@ -9,6 +10,7 @@ import {
   cropLayout,
   exportChoiceProblem,
   exportSelection,
+  type ExportCard,
   type ExportChoice,
   type ExportPalette,
 } from './orgChartExport'
@@ -79,6 +81,49 @@ describe('export', () => {
     expect(svg).toContain('Name &lt;a&gt;')
     expect(svg).toContain('Lines &amp; people')
     expect(svg.match(/stroke="#06f" stroke-width="2.5"/g)).toHaveLength(1)
+  })
+
+  it('draws the dots of a card in their slots and a key under the chart only when given', () => {
+    const layout = layoutOrgChart({ tree, isOpen: () => true, hasMoreAtTop: false })
+    const source = {
+      layout,
+      density: 'detailed' as const,
+      palette,
+      frames: new Map(),
+      more: new Map(),
+      ink: new Set<string>(),
+      title: 'Chart',
+    }
+    const plain = new Map<string, ExportCard>(
+      ['a', 'b', 'c'].map((id) => [id, { title: id, initials: id }]),
+    )
+    const bare = layoutToSvg({ ...source, cards: plain })
+    expect(bare).not.toMatch(/r="(4|3\.5)"/)
+    expect(bare).not.toContain('Groups')
+    expect(bare).toContain(`height="${layout.height}"`)
+    const cards = new Map([
+      ...plain,
+      ['a', { title: 'a', initials: 'a', dots: ['#f00', null, '#0f0'] }],
+    ])
+    const svg = layoutToSvg({
+      ...source,
+      cards,
+      key: {
+        title: 'Groups',
+        rows: [
+          { label: 'Platform guild', colour: '#f00', detail: '12 members' },
+          { label: 'CS leads', colour: '#0f0' },
+        ],
+      },
+    })
+    expect(svg.match(/<circle [^>]*fill="#f00"/g)).toHaveLength(2)
+    expect(svg.match(/<circle [^>]*fill="#0f0"/g)).toHaveLength(2)
+    expect(svg).toMatch(/<circle [^>]*fill="none" stroke="#ccc"/)
+    expect(svg).toContain('Platform guild<tspan fill="#666"> · 12 members</tspan>')
+    expect(svg).toContain('>CS leads</text>')
+    const { height } = exportExtent(layout, { rows: [0, 1] })
+    expect(height).toBeGreaterThan(layout.height)
+    expect(svg).toContain(`height="${height}" viewBox="0 0 ${layout.width} ${height}"`)
   })
 
   it('escapes, shortens and takes initials', () => {

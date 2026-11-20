@@ -76,7 +76,7 @@ function displaySummary(search: PeopleSearch, isAdmin: boolean): string {
     .join(' · ')
 }
 
-function displayChanged(search: PeopleSearch, isAdmin: boolean, chart: boolean): boolean {
+export function displayChanged(search: PeopleSearch, isAdmin: boolean, chart: boolean): boolean {
   return (
     search.who !== DEFAULT_PEOPLE_WHO ||
     search.agents === false ||
@@ -85,7 +85,7 @@ function displayChanged(search: PeopleSearch, isAdmin: boolean, chart: boolean):
   )
 }
 
-const DISPLAY_DEFAULTS: Partial<PeopleSearch> = {
+export const DISPLAY_DEFAULTS: Partial<PeopleSearch> = {
   who: DEFAULT_PEOPLE_WHO,
   unit: undefined,
   agents: undefined,

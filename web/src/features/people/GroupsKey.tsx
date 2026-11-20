@@ -1,6 +1,6 @@
 import { Badge } from '@keboola/design'
 import { useEffect } from 'react'
-import { OrgChartDots } from '../../patterns/OrgChart'
+import { OrgChartDots, type OrgChartKey } from '../../patterns/OrgChart'
 import { formatNumber } from '../../patterns/numberFormat'
 import { pluralWord } from '../../patterns/pluralize'
 import { OwnGroupsFailed, membersText } from './GroupsControls'
@@ -8,6 +8,25 @@ import { groupDots } from './orgChartNodes'
 import { ownGroupsFailed, type GroupsLayer, type LayerGroup } from './useGroupsLayer'
 
 const bySlot = (a: LayerGroup, b: LayerGroup) => (a.slot ?? 0) - (b.slot ?? 0)
+
+export function groupsExportKey(layer: GroupsLayer): OrgChartKey | undefined {
+  const rows = layer.groups
+    .filter((group) => group.on && group.label !== undefined)
+    .sort(bySlot)
+    .flatMap((group) =>
+      group.colour
+        ? [
+            {
+              label: group.label ?? '',
+              main: group.colour.main,
+              mainDark: group.colour.mainDark,
+              detail: membersText(group),
+            },
+          ]
+        : [],
+    )
+  return rows.length > 0 ? { title: 'Groups', rows } : undefined
+}
 
 function emptyText(layer: GroupsLayer): string {
   return layer.own
