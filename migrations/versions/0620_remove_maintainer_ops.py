@@ -1,7 +1,7 @@
 """Remove the agnes-ops package and demote the Maintainer group seeded by the retired maintainer_ops switch.
 
 Revision ID: 0620_remove_maintainer_ops
-Revises: 0618_directory_person_read_error
+Revises: 0619_chat_message_spend_usd
 """
 
 from __future__ import annotations

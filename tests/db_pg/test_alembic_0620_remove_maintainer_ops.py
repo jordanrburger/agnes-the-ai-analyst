@@ -9,7 +9,7 @@ pytestmark = pytest.mark.pg_only
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-_PREV = "0618_directory_person_read_error"
+_PREV = "0619_chat_message_spend_usd"
 _THIS = "0620_remove_maintainer_ops"
 
 
