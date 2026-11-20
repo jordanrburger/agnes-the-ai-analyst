@@ -172,6 +172,7 @@ class TestTheDuckDbSideFailsClean:
         _assert_typed_501(owner_client.post(f"{_ATTENTION}/acknowledge"))
         _assert_typed_501(owner_client.post(f"{_ATTENTION}/acknowledge", json={"schedule_id": "sch_1"}))
 
+
 class TestDismissAllIsAPersonsGesture:
     """`POST /agent-runs/attention/acknowledge` clears every notice the owner
     has. Like the per-run acknowledge it has no CLI or MCP surface
