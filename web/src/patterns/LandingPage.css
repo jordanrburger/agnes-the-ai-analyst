@@ -2846,56 +2846,11 @@
   }
 }
 
-.stage-brief-slot {
-  min-height: 57px;
-}
-
-.home-story {
-  max-width: 64ch;
-  min-height: calc(2 * 1.5em);
-  margin: 0;
-  font-size: var(--fs-19, 19px);
-  line-height: 1.5;
-  color: var(--ds-text-secondary);
-  text-wrap: pretty;
-}
-
-.home-story__pending {
-  color: var(--ds-text-muted);
-}
-
-.home-story__link {
-  padding: 0;
-  border: 0;
-  border-bottom: 1px solid color-mix(in srgb, var(--ds-text-primary) 28%, transparent);
-  background: none;
-  color: var(--ds-text-primary);
-  font: inherit;
-  font-weight: var(--fw-500, 500);
-  text-decoration: none;
-  cursor: pointer;
-}
-
-.home-story__link:hover {
-  border-bottom-color: currentColor;
-}
-
-.home-story__link:focus-visible {
-  outline: var(--ds-focus-outline);
-  outline-offset: 2px;
-  border-radius: 2px;
-}
-
-.home-story__link[data-tone='bad'] {
-  color: var(--ds-accent-danger-ink);
-  border-bottom-color: color-mix(in srgb, var(--ds-accent-danger-ink) 40%, transparent);
-}
-
 .whats-next {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
   gap: 16px;
-  align-items: start;
+  align-items: stretch;
 }
 
 .whats-next-frame {
@@ -2904,7 +2859,17 @@
 
 .whats-next > .landing-section,
 .whats-next__side > .landing-section {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
+}
+
+.whats-next__side > .landing-section {
+  flex: 1 1 auto;
+}
+
+.whats-next .landing-section > .whats-next__lane {
+  flex: 1 1 auto;
 }
 
 .whats-next__connect {
@@ -3297,13 +3262,15 @@
 }
 
 @media (hover: hover) {
-  .whats-next
+  .landing-page[data-variant='column']
+    [data-triage]
     .list-row[data-action-reveal]:is(:hover, :focus-within)
     :is(.list-row__title, .list-row__sub) {
     padding-inline-end: 112px;
   }
 
-  .whats-next
+  .landing-page[data-variant='column']
+    [data-triage]
     .list-row[data-action-reveal]:has(.list-row__action :is(button, a) ~ :is(button, a)):is(
       :hover,
       :focus-within
@@ -3311,4 +3278,10 @@
     :is(.list-row__title, .list-row__sub) {
     padding-inline-end: 216px;
   }
+}
+
+.landing-page[data-variant='column'] .whats-next .list-row__title {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }

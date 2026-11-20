@@ -5692,17 +5692,6 @@ button.resource-chip:active {
   height: 52px;
 }
 
-.page-skeleton__home-head,
-.page-skeleton__home-story {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.page-skeleton__home-story {
-  max-width: 640px;
-}
-
 .page-skeleton__date {
   display: flex;
   width: 110px;

@@ -4,7 +4,7 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { createPortal } from 'react-dom'
 import type { ApiClient } from '../../api/client'
 import { ApiError, unwrap } from '../../api/errors'
-import { AppLink, ListRow, Timestamp, relativeAgo, toDate } from '../../patterns'
+import { AppLink, ListRow, Timestamp, relativeAgo } from '../../patterns'
 import { formatNumber } from '../../patterns/numberFormat'
 import { pluralize, pluralWord } from '../../patterns/pluralize'
 import { LandingList, LandingSection } from '../../patterns/LandingPage'
@@ -20,7 +20,6 @@ import { bodyParts } from '../notifications/panels/panelFor'
 import { NotificationResolve } from '../notifications/ResolveActions'
 import { inlineKind, useInboxResolve, type InboxResolve } from '../notifications/useInboxResolve'
 import { upcomingItems, type DayGroup, type DayItem } from './dayModel'
-import { STAGE_BRIEF_ID } from './model'
 import { taskFact } from './rowFacts'
 import { LoadingRows, NeedItemRow } from './YourDay'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
@@ -42,7 +41,7 @@ export const UP_NEXT_ID = 'home-up-next'
 export const WAITING_ID = 'home-waiting'
 export const TODAY_ID = 'home-today'
 
-export type Tier = 'needs' | 'today' | 'later' | 'upkeep'
+export type Tier = 'needs' | 'today' | 'upkeep'
 
 const ROW_KIND: Partial<Record<DayItem['kind'], string>> = {
   agent: 'Your agent',
@@ -96,24 +95,14 @@ function needRank(item: DayItem, now: Date): number {
     const age = item.at ? now.getTime() - Date.parse(item.at) : 0
     return inlineKind(item.item) && !(age > STALE_ASK_MS) ? 2 : 4
   }
+  if (item.kind === 'task') return taskFact(item, now)?.kind === 'overdue' ? 3 : 5
   return 6
 }
 
-function forToday(item: DayItem, now: Date) {
+function dueNow(item: DayItem, now: Date) {
   if (item.kind !== 'task') return false
   const kind = taskFact(item, now)?.kind
-  return kind === 'overdue' || kind === 'due-today' || kind === 'meeting'
-}
-
-function weekEnd(now: Date) {
-  const days = (7 - now.getDay()) % 7
-  return new Date(now.getFullYear(), now.getMonth(), now.getDate() + days + 1).getTime()
-}
-
-function dueThisWeek(item: DayItem, now: Date) {
-  if (item.kind !== 'task' || !item.due || item.status === 'blocked') return false
-  const due = toDate(item.due)
-  return !!due && due.getTime() > now.getTime() && due.getTime() < weekEnd(now)
+  return kind === 'overdue' || kind === 'due-today'
 }
 
 const ready = (group: DayGroup | undefined) => (group?.state === 'ready' ? group.items : [])
@@ -138,29 +127,20 @@ export function triage({
   isAdmin?: boolean
   inDone?: ReadonlySet<string>
 }): Record<Tier, DayItem[]> {
-  const taskItems = ready(tasks)
   const elsewhere = (item: DayItem) =>
     item.kind === 'agent' &&
     runOnly(item) &&
     (!!inDone?.has(item.agent.id) ||
       (!isAdmin && item.agent.stuck && !item.agent.failed && !item.urgent))
   return {
-    needs: ready(needs)
-      .filter((item) => !isWorkspaceItem(item) && !elsewhere(item))
+    needs: [
+      ...ready(needs).filter((item) => !isWorkspaceItem(item) && !elsewhere(item)),
+      ...ready(tasks).filter((item) => dueNow(item, now)),
+    ]
       .map((item, index) => ({ item, index }))
       .sort((a, b) => needRank(a.item, now) - needRank(b.item, now) || a.index - b.index)
       .map(({ item }) => item),
-    today: [
-      ...upcomingItems(ready(meetings), now),
-      ...taskItems.filter((item) => forToday(item, now)),
-    ],
-    later: taskItems
-      .filter((item) => !forToday(item, now) && dueThisWeek(item, now))
-      .sort(
-        (a, b) =>
-          (toDate((a as { due: string }).due)?.getTime() ?? 0) -
-          (toDate((b as { due: string }).due)?.getTime() ?? 0),
-      ),
+    today: upcomingItems(ready(meetings), now),
     upkeep: isAdmin ? ready(needs).filter(isWorkspaceItem) : [],
   }
 }
@@ -705,7 +685,6 @@ interface TriageState {
   pending: boolean
   asked: DayItem[]
   today: DayItem[]
-  later: DayItem[]
   upkeep: { key: string; label: string; href: string; queue?: string }[]
   needsFailed: boolean
   todayFailed: boolean
@@ -867,10 +846,9 @@ export function Triage({
       (doneShown && weekQuery === undefined),
     asked,
     today,
-    later: tiers.later,
     upkeep: upkeepLinks(tiers.upkeep),
     needsFailed: needs.state === 'error' || !!needs.agentsFailed,
-    todayFailed: meetings?.state === 'error' || tasks?.state === 'error',
+    todayFailed: meetings?.state === 'error',
     needs,
     meetings,
     tasks,
@@ -906,14 +884,6 @@ export function Triage({
       >
         {rows(today, 'Everything for today', !opened)}
       </Drawer>
-      <Drawer
-        open={drawer === 'later'}
-        onClose={() => setDrawer(null)}
-        title="Later this week"
-        count={tiers.later.length}
-      >
-        {rows(tiers.later, 'Due later this week', !opened)}
-      </Drawer>
       <NeedPanel api={api} day={opened} resolve={resolve} onClose={() => setPicked(null)} />
       <SidePanel
         open={!!asking}
@@ -937,124 +907,6 @@ export function Triage({
         )}
       </SidePanel>
     </TriageContext.Provider>
-  )
-}
-
-function StoryLink({
-  href,
-  plain = false,
-  children,
-}: {
-  href: string
-  plain?: boolean
-  children: ReactNode
-}) {
-  if (plain) return <>{children}</>
-  return (
-    <AppLink className="home-story__link" href={href}>
-      {children}
-    </AppLink>
-  )
-}
-
-export function HomeStory() {
-  const { pending: triagePending, asked, today, week, now, doneShown } = useTriage()
-  const monitoring = useMonitoringHome()
-  const pending = triagePending || week === undefined
-  const [slot, setSlot] = useState<HTMLElement | null>(null)
-  useEffect(() => setSlot(document.getElementById(STAGE_BRIEF_ID)), [])
-  if (!slot) return null
-  const findings = asked.filter(isFinding) as InboxDay[]
-  const rest = asked.length - findings.length
-  const tally = week ? weekTally(week.dots) : undefined
-  const first = findings[0]
-  const firstName =
-    first?.item.target_id && monitoring?.describeFinding(first.item.target_id)
-      ? first.title.replace(/ needs attention$/, '')
-      : undefined
-  const when = now.getDay() === 1 ? 'Today' : 'Since Monday'
-  const due = today.filter((item) => {
-    const kind = item.kind === 'task' ? taskFact(item, now)?.kind : undefined
-    return kind === 'overdue' || kind === 'due-today'
-  }).length
-  const story = pending ? (
-    <span className="home-story__pending">Catching up on your day…</span>
-  ) : (
-    <>
-      {tally && tally.runs > 0 && (
-        <>
-          {when} your agents ran{' '}
-          <StoryLink href={`#${DONE_ID}`} plain={!doneShown}>
-            {week?.truncated
-              ? `more than ${pluralize(tally.runs, 'time', 'times')}`
-              : pluralize(tally.runs, 'time', 'times')}
-          </StoryLink>
-          {tally.reports > 0 && (
-            <>
-              {' '}
-              and sent you{' '}
-              <StoryLink href={`#${DONE_ID}`} plain={!doneShown}>
-                {pluralize(tally.reports, 'report', 'reports')}
-              </StoryLink>
-            </>
-          )}
-          .{' '}
-        </>
-      )}
-      {first && firstName && rest === 0 && (
-        <>
-          <AppLink
-            className="home-story__link"
-            data-tone="bad"
-            href={`/dashboard?monitoring_finding=${encodeURIComponent(first.item.target_id ?? '')}`}
-          >
-            {firstName}
-          </AppLink>{' '}
-          needs attention
-          {findings.length > 1 &&
-            `, and ${pluralize(findings.length - 1, 'other number', 'other numbers')} too`}
-          .{' '}
-        </>
-      )}
-      {rest > 0 ? (
-        <>
-          <StoryLink href={`#${WAITING_ID}`}>
-            {pluralize(asked.length, 'thing', 'things')}
-          </StoryLink>{' '}
-          {pluralWord(asked.length, 'waits', 'wait')} on you
-          {first && firstName ? (
-            <>
-              , starting with{' '}
-              <AppLink
-                className="home-story__link"
-                data-tone="bad"
-                href={`/dashboard?monitoring_finding=${encodeURIComponent(first.item.target_id ?? '')}`}
-              >
-                {firstName}
-              </AppLink>
-              .
-            </>
-          ) : (
-            '.'
-          )}
-        </>
-      ) : (
-        findings.length === 0 && 'Nothing waits on you right now.'
-      )}
-      {due > 0 && (
-        <>
-          {' '}
-          <StoryLink href={`#${TODAY_ID}`}>{pluralize(due, 'task', 'tasks')}</StoryLink>{' '}
-          {pluralWord(due, 'is', 'are')} due.
-        </>
-      )}
-    </>
-  )
-  return createPortal(
-    <p className="home-story" aria-busy={pending || undefined}>
-      {story}
-    </p>,
-    slot,
   )
 }
 
@@ -1119,7 +971,6 @@ export function WhatsNext({
     showDrawer,
     onPage,
     today,
-    later,
     todayFailed,
     meetings,
     tasks,
@@ -1149,6 +1000,9 @@ export function WhatsNext({
             )}
             {needs.agentsFailed && (
               <SectionFailed title="Your agents couldn’t be loaded" onRetry={onRetryNeeds} />
+            )}
+            {tasks?.state === 'error' && (
+              <SectionFailed title="Your tasks couldn’t be loaded" onRetry={onRetryTasks} />
             )}
             {pending ? (
               (remembered ?? 3) > 0 && <LoadingRows count={remembered ?? 3} />
@@ -1183,9 +1037,6 @@ export function WhatsNext({
               {meetings?.state === 'error' && (
                 <SectionFailed title="Your meetings couldn’t be loaded" onRetry={onRetryMeetings} />
               )}
-              {tasks?.state === 'error' && (
-                <SectionFailed title="Your tasks couldn’t be loaded" onRetry={onRetryTasks} />
-              )}
               {pending ? (
                 <LoadingRows count={Math.max(lastShape('today') ?? 2, 1)} />
               ) : (
@@ -1195,7 +1046,9 @@ export function WhatsNext({
                     : !todayFailed &&
                       !canConnect && (
                         <p className="whats-next__quiet">
-                          {calendarOn ? 'No more meetings or tasks today.' : 'No tasks due today.'}
+                          {calendarOn
+                            ? 'No more meetings today.'
+                            : 'Your meetings show here once your workspace connects a calendar.'}
                         </p>
                       )}
                   {todayExtra.length > 0 && (
@@ -1209,16 +1062,6 @@ export function WhatsNext({
                     </Button>
                   )}
                   {connect}
-                  {later.length > 0 && (
-                    <Button
-                      variant="invisible"
-                      size="small"
-                      className="up-next__more"
-                      onClick={() => showDrawer('later')}
-                    >
-                      Later this week: {pluralize(later.length, 'task', 'tasks')}
-                    </Button>
-                  )}
                 </>
               )}
             </div>

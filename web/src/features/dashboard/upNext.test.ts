@@ -88,7 +88,7 @@ describe('Home triage', () => {
     expect(tiers.upkeep).toEqual([])
   })
 
-  it('splits what waits on you, today, and workspace upkeep', () => {
+  it('splits what waits on you, today’s meetings, and workspace upkeep', () => {
     const tiers = triage({
       needs: group('agent', [
         inbox('decision', 'decision_request_routed'),
@@ -106,13 +106,12 @@ describe('Home triage', () => {
       ]),
       now,
     })
-    expect(tiers.needs.map((item) => item.id)).toEqual(['finding', 'decision'])
-    expect(tiers.today.map((item) => item.id)).toEqual(['later', 'overdue'])
-    expect(tiers.later.map((item) => item.id)).toEqual(['friday'])
+    expect(tiers.needs.map((item) => item.id)).toEqual(['finding', 'overdue', 'decision'])
+    expect(tiers.today.map((item) => item.id)).toEqual(['later'])
     expect(tiers.upkeep.map((item) => item.id)).toEqual(['queue'])
   })
 
-  it('keeps tasks out of what waits on you, and leaves blocked, undated and distant tasks to Linear', () => {
+  it('keeps tasks out of Today, and leaves blocked, undated and later tasks to Linear', () => {
     const tiers = triage({
       needs: group('agent', [inbox('report', 'knowledge_report')]),
       tasks: group('task', [
@@ -124,7 +123,6 @@ describe('Home triage', () => {
     })
     expect(tiers.needs.map((item) => item.id)).toEqual(['report'])
     expect(tiers.today).toEqual([])
-    expect(tiers.later).toEqual([])
   })
 
   it('folds repeated admin upkeep of one kind into one link', () => {

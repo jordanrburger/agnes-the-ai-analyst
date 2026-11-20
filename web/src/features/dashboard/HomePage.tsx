@@ -29,7 +29,7 @@ import { ConnectGroupTile, NeedsYouCard, TasksCard, TodayCard } from './YourDay'
 import { DayPanelProvider } from './DayPanel'
 import { AskPrompts } from '../../patterns/AskBar'
 import { artifactStarters } from './artifactStarters'
-import { HomeStory, Triage, TriageWeek, WhatsNext, WorkspaceUpkeep } from './UpNext'
+import { Triage, TriageWeek, WhatsNext, WorkspaceUpkeep } from './UpNext'
 import { DoneForYou } from './DoneForYou'
 import { connectionGroup, withFeed, withMentions, type DayGroup } from './dayModel'
 import { useNeedsYou } from './needsYouSource'
@@ -909,7 +909,6 @@ export function HomeColumn({
         schedules={summary.schedules}
         doneShown={!!blocks.done}
       >
-        <HomeStory />
         {!editing && <WhatsNext newcomer={newcomer} brand={brand} />}
         {items.length > 0 || editing ? (
           <LandingArrange

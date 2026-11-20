@@ -98,12 +98,11 @@ describe('Waiting on you', () => {
     ).toBeInTheDocument()
   })
 
-  it('puts an overdue task under Today, not under Waiting on you', () => {
+  it('puts an overdue task under Waiting on you and keeps Today for meetings', () => {
     show({ tasks: [overdue('1')] })
-    expect(screen.getByRole('heading', { name: /Waiting on you/ })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: /^Today/ })).toBeInTheDocument()
-    expect(screen.getByRole('list', { name: 'Today' })).toHaveTextContent('Task 1')
-    expect(screen.queryByRole('list', { name: 'Waiting on you' })).not.toBeInTheDocument()
+    expect(screen.getByRole('list', { name: 'Waiting on you' })).toHaveTextContent('Task 1')
+    expect(screen.queryByRole('list', { name: 'Today' })).not.toBeInTheDocument()
   })
 })
 
