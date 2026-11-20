@@ -31,7 +31,12 @@ import {
 } from '../../patterns'
 import { durationText } from '../../patterns/moment'
 import { SectionCard } from '../../patterns/SectionCard'
-import { FINISHED_WORD, STATUS_WORDS, type StatusTone } from '../../patterns/statusWords'
+import {
+  FINISHED_WORD,
+  SETTLED_TONES,
+  STATUS_WORDS,
+  type StatusTone,
+} from '../../patterns/statusWords'
 import {
   SECTIONS,
   WINDOWS,
@@ -196,6 +201,7 @@ function StateTable({
       header: 'State',
       cell: (row) => {
         const word = labelled(map, row.state)
+        if (SETTLED_TONES.has(word.tone)) return word.label
         return <StatusMark tone={word.tone} label={word.label} />
       },
     },
@@ -536,9 +542,10 @@ function ExposurePanel({ ctx }: { ctx: OverviewContext }) {
   const query = useSection(ctx.api, 'exposure', ctx.window, ctx.page)
   const [turningOff, setTurningOff] = useState<OutsideArtifact | null>(null)
   const exposure = query.data
-  const lastPage = exposure
-    ? Math.max(1, Math.ceil(exposure.outside_total / exposure.outside_page_size))
-    : null
+  const lastPage =
+    exposure && !query.isFetching
+      ? Math.max(1, Math.ceil(exposure.outside_total / exposure.outside_page_size))
+      : null
   const { onPageChange } = ctx
   useEffect(() => {
     if (lastPage !== null && ctx.page > lastPage) onPageChange(lastPage)
