@@ -136,7 +136,7 @@ median time to an answer), **Coverage gaps**, the people, sub-units and agents,
 and what they **own** that you may open (artifacts, data apps, Metric Owner
 metrics, decision and curated domains); what you may not open is only counted.
 A click on a row moves the panel to that person, agent or unit, and **Filter by
-this unit** sets **Who** to that unit. The open unit is part of the address. A unit an agent leads opens the same way, names its lead agent and the agent-led units below it, and a bare name that several units share asks you to choose by path. The search box over a unit's Responsibilities looks through all of them, also when the panel lists only the first 100. When a list in the panel has more than six entries it has a search box. An agent session sees only what it may open itself.
+this unit** at the top of the panel sets **Who** to that unit. The open unit is part of the address. A unit an agent leads opens the same way, names its lead agent and the agent-led units below it, and a bare name that several units share asks you to choose by path. The search box over a unit's Responsibilities looks through all of them, also when the panel lists only the first 100. When a list in the panel has more than six entries it has a search box. An agent session sees only what it may open itself.
 
 ### The person panel
 
@@ -148,17 +148,19 @@ to them and who shares their manager (their colleagues, up to 20), and the agent
 for; **Show all N** opens the rest of a list in place, and a list of more than six has a search
 box. If the colleagues of someone cannot be read, the panel says so and a click tries again.
 Click a name in the panel to move
-to that person. **Open profile** opens their full page, **Start chart here**
-starts the chart from them (only for someone in the directory), and **Report a
-correction** opens the correction form right there. Esc or × closes the
+to that person. The actions sit at the top of the panel, beside ×: **Ask ‹agent›**
+when they have an agent shared with you, the **Open profile** icon for their
+full page, and in **⋯** **Start chart here** (only for someone in the
+directory) and **Report a correction…**, which opens the correction form right
+there. Esc or × closes the
 panel; the open person is part of the address, so a link or Back brings it back.
 
 An agent's card or row opens the agent's panel the same way: what it is for,
 who answers for it, the agent it sits under, the unit it leads and the agents
 under it (a click moves the panel to that person or agent) and its first
-Responsibilities. **Ask** it and **Open agent** show only for an agent that is
-yours or shared with you; for any other the panel says who can ask it, and an
-admin gets **Manage in Admin**. When someone has an agent shared with you,
+Responsibilities. **Ask** it and the **Open agent** icon, at the top of the
+panel, show only for an agent that is yours or shared with you; for any other
+the panel says who can ask it, and an admin gets **Manage in Admin** in **⋯**. When someone has an agent shared with you,
 their panel offers **Ask** it too, and their agents open in the panel.
 
 **My card** in the header opens your own card. A **private agents** number shows

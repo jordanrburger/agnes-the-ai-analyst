@@ -1,6 +1,6 @@
 import { Button, Card, Switch } from '@keboola/design'
 import { useState, type ReactNode } from 'react'
-import { CollapsibleList, SectionTitle, SkeletonBlock, StateView } from '../../patterns'
+import { CollapsibleList, SkeletonBlock, StateView } from '../../patterns'
 import { OrgChartDots } from '../../patterns/OrgChart'
 import { formatNumber } from '../../patterns/numberFormat'
 import { pluralize } from '../../patterns/pluralize'
@@ -71,7 +71,7 @@ export function GroupsLegend({
     <aside aria-label={label}>
       <Card bordered padding="small">
         <div className="tw:flex tw:flex-col tw:gap-3">
-          <SectionTitle>Groups</SectionTitle>
+          <h3 className="tw:m-0 tw:text-sm tw:font-semibold">Groups</h3>
           {layer.deciding ? (
             <StateView state="loading" message="Loading your groups" />
           ) : layer.groups.length === 0 ? (
@@ -127,7 +127,14 @@ export function GroupsLegend({
                   initialCount={OVERLAPS_SHOWN}
                   items={layer.overlaps.map((overlap) => {
                     const text = `${overlap.first} ∩ ${overlap.second} · ${formatNumber(overlap.count)}`
-                    return { id: overlap.key, summary: <span title={text}>{text}</span> }
+                    return {
+                      id: overlap.key,
+                      summary: (
+                        <span className="tw:text-xs" title={text}>
+                          {text}
+                        </span>
+                      ),
+                    }
                   })}
                 />
               )}

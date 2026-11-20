@@ -163,7 +163,6 @@ function Home({
   onPick,
   onPickAgent,
   onPickUnit,
-  onFilter,
   unitHref,
 }: {
   unit: DirectoryUnit
@@ -173,7 +172,6 @@ function Home({
   onPick: (email: string) => void
   onPickAgent: (id: string) => void
   onPickUnit: (path: string) => void
-  onFilter: (path: string) => void
 }) {
   const responsibilities = unit.responsibilities ?? []
   const agents = unit.agents ?? []
@@ -362,11 +360,6 @@ function Home({
           )}
         </SidePanelSection>
       )}
-      <SidePanelSection title="Next">
-        <Button variant="primary" onClick={() => onFilter(unitParam(path))}>
-          Filter by this unit
-        </Button>
-      </SidePanelSection>
     </>
   )
 }
@@ -376,7 +369,6 @@ export function UnitPanel({
   onPick,
   onPickAgent,
   onPickUnit,
-  onFilter,
   unitHref,
 }: {
   unit: string
@@ -384,7 +376,6 @@ export function UnitPanel({
   onPick: (email: string) => void
   onPickAgent: (id: string) => void
   onPickUnit: (path: string) => void
-  onFilter: (path: string) => void
 }) {
   const query = useQuery({ queryKey: unitKey(unit), queryFn: () => peopleApi.unit(unit) })
   if (query.isPending) return <StateView state="loading" message="Loading the unit" />
@@ -404,7 +395,6 @@ export function UnitPanel({
       onPick={onPick}
       onPickAgent={onPickAgent}
       onPickUnit={onPickUnit}
-      onFilter={onFilter}
       unitHref={unitHref}
     />
   )

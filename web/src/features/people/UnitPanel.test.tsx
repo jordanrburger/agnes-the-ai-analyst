@@ -1,7 +1,6 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import { UnitPanel } from './UnitPanel'
+import { mountAside } from './testing/asideHarness'
 
 const person = (email: string, name: string) => ({ email, name, user_id: null })
 
@@ -39,20 +38,8 @@ vi.mock('../../api/sessionExpiry', () => ({
 }))
 
 function mount() {
-  const handlers = {
-    onPick: vi.fn(),
-    onPickAgent: vi.fn(),
-    onPickUnit: vi.fn(),
-    onFilter: vi.fn(),
-  }
-  render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
-      <UnitPanel unit="Finance / Treasury" {...handlers} />
-    </QueryClientProvider>,
-  )
-  return handlers
+  const handlers = mountAside({ unit: 'Finance / Treasury' })
+  return { ...handlers, onFilter: handlers.onFilterUnit }
 }
 
 describe('the unit panel', () => {
@@ -73,7 +60,7 @@ describe('the unit panel', () => {
     expect(handlers.onPickAgent).toHaveBeenCalledWith('ag1')
     fireEvent.click(screen.getByText('Cash'))
     expect(handlers.onPickUnit).toHaveBeenCalledWith('Finance / Treasury / Cash')
-    fireEvent.click(screen.getAllByRole('button').at(-1)!)
+    fireEvent.click(screen.getByRole('button', { name: 'Filter by this unit' }))
     expect(handlers.onFilter).toHaveBeenCalledWith('Finance / Treasury')
   })
 })
