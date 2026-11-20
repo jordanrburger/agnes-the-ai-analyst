@@ -392,6 +392,7 @@ def overview(
         "attention", "--section", help="attention, usage, exposure, live_data, reading or services"
     ),
     window: int = typer.Option(30, "--window", help="Window in days: 7, 30 or 90"),
+    page: int = typer.Option(1, "--page", min=1, help="Page of the exposure list, 20 a page"),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Instance-wide artifacts overview, one section at a time.
@@ -404,7 +405,7 @@ def overview(
     if window not in (7, 30, 90):
         typer.echo("Error: --window must be 7, 30 or 90", err=True)
         raise typer.Exit(2)
-    resp = api_get(f"{_BASE}/overview", params={"section": section, "window": window})
+    resp = api_get(f"{_BASE}/overview", params={"section": section, "window": window, "page": page})
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -420,8 +421,9 @@ def public_link_off(
     reason: str = typer.Option(..., "--reason", help="Why (required; the owner sees it)"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Turn off one artifact's public link; sharing with groups, people and guests stays.
+    """Turn off one artifact's public link.
 
+    Sharing with groups, people and guests stays.
     The owner is notified with the reason and can turn the link back on (a new
     link). Calls `POST /api/admin/artifacts/{id}/public-link/off`."""
     resp = api_post(f"{_BASE}/{artifact_id}/public-link/off", json={"reason": reason})

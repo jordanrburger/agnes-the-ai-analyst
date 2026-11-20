@@ -22514,6 +22514,7 @@ def register_foundation_tools(
     async def admin_artifacts_overview(
         section: Literal["attention", "usage", "exposure", "live_data", "reading", "services"] = "attention",
         window: Literal[7, 30, 90] = 30,
+        page: int = 1,
     ) -> dict:
         """One section of the instance-wide artifacts overview — admin only.
 
@@ -22525,16 +22526,20 @@ def register_foundation_tools(
             section: ``attention`` (default), ``usage``, ``exposure``,
                 ``live_data``, ``reading`` or ``services``.
             window:  Days counted as "in window": 7, 30 (default) or 90.
+            page:    Page of the exposure list ("Open outside the company"),
+                20 artifacts a page; ``outside_total`` says how many there are.
 
         Returns the same JSON as Admin > Activity > Artifacts. Mirrors
         ``GET /api/admin/artifacts/overview`` and ``agnes admin artifacts
         overview``.
         """
         return await _artifact_call(
-            "get", "/api/admin/artifacts/overview", params={"section": section, "window": int(window)}
+            "get",
+            "/api/admin/artifacts/overview",
+            params={"section": section, "window": int(window), "page": max(1, int(page))},
         )
 
-    @tool(read_only=False, destructive=True, title="Turn Off an Artifact's Public Link (Admin)")
+    @tool(read_only=False, destructive=True, title="Revoke an Artifact's Public Link (Admin)")
     async def admin_artifacts_public_link_off(artifact_id: str, reason: str) -> dict:
         """Admin only: turn off one artifact's public link.
 
@@ -22556,7 +22561,7 @@ def register_foundation_tools(
             "post", f"/api/admin/artifacts/{_path_segment(artifact_id)}/public-link/off", json={"reason": reason}
         )
 
-    @tool(read_only=False, idempotent=True, title="Retry Failed Artifact Previews (Admin)")
+    @tool(read_only=False, idempotent=True, title="Run Failed Artifact Previews Again (Admin)")
     async def admin_artifacts_previews_retry(reason: str) -> dict:
         """Admin only: queue failed previews of current versions again, at most 500 per call.
 
