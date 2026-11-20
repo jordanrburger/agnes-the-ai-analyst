@@ -282,10 +282,12 @@ class PreviewRetryResponse(_Out):
     cap: int
 
 
-def _require_pg() -> None:
+def _gate(user: Any = Depends(require_admin)) -> None:
+    from app.artifacts.access import ensure_artifacts_enabled
     from src.repositories import artifacts_overview_repo
 
     artifacts_overview_repo()
+    ensure_artifacts_enabled()
 
 
 def _reason(text: str) -> str:
@@ -295,13 +297,12 @@ def _reason(text: str) -> str:
     return stripped
 
 
-@router.get("/overview", response_model=OverviewResponse)
+@router.get("/overview", response_model=OverviewResponse, dependencies=[Depends(_gate)])
 def artifacts_overview(
     section: Section = Query("attention"),
     window: int = Query(30, description="Days counted as in window: 7, 30 or 90."),
     page: int = Query(1, ge=1, le=10000, description="Page of the exposure list, 20 artifacts a page."),
     user: Any = Depends(require_admin),
-    _pg: None = Depends(_require_pg),
 ) -> dict:
     """One section of the instance-wide artifacts overview (Admin > Activity >
     Artifacts): counts, sizes, owners and states, never content. Titles follow
@@ -309,10 +310,8 @@ def artifacts_overview(
     section and window is reused for ``artifacts.admin_overview.cache_seconds``
     (default 60). The exposure list is paged with ``page``, 20 a page. A condition that
     could not be checked has ``count: null`` and ``status: could_not_check``."""
-    from app.artifacts.access import ensure_artifacts_enabled
     from app.services.artifacts_overview import WINDOWS, overview
 
-    ensure_artifacts_enabled()
     if window not in WINDOWS:
         raise HTTPException(
             status_code=422, detail={"error": "invalid_window", "message": "window must be 7, 30 or 90 days"}
@@ -352,12 +351,11 @@ def _toast_owner(owner_id: str, artifact_id: str, notice: dict[str, Any]) -> Non
         logger.warning("artifacts: live public link off notice failed for %s", artifact_id, exc_info=True)
 
 
-@router.post("/{artifact_id}/public-link/off", response_model=PublicLinkOffResponse)
+@router.post("/{artifact_id}/public-link/off", response_model=PublicLinkOffResponse, dependencies=[Depends(_gate)])
 def turn_off_public_link(
     artifact_id: str,
     body: AdminArtifactReasonBody,
     user: Any = Depends(require_admin_not_agent_token),
-    _pg: None = Depends(_require_pg),
 ) -> dict:
     """Turn off one artifact's public link (admin). The link token is replaced,
     so the old link stops working; group, people and guest sharing stays as it
@@ -370,9 +368,6 @@ def turn_off_public_link(
     from src.artifacts.service import service
     from src.repositories import artifacts_repo
 
-    from app.artifacts.access import ensure_artifacts_enabled
-
-    ensure_artifacts_enabled()
     reason = _reason(body.reason)
     repo = artifacts_repo()
     pub = repo.get(artifact_id)
@@ -411,21 +406,17 @@ def turn_off_public_link(
     }
 
 
-@router.post("/previews/retry-failed", response_model=PreviewRetryResponse)
-def retry_failed_previews(
-    body: AdminArtifactReasonBody, user: Any = Depends(require_admin), _pg: None = Depends(_require_pg)
-) -> dict:
+@router.post("/previews/retry-failed", response_model=PreviewRetryResponse, dependencies=[Depends(_gate)])
+def retry_failed_previews(body: AdminArtifactReasonBody, user: Any = Depends(require_admin)) -> dict:
     """Queue failed previews of current versions again (admin), at most
     ``artifacts.admin_overview.retry_cap`` (default 500) per call; repeating is
     safe and deletes nothing. Every preview security check still runs when the
     preview renders. Returns how many were queued and how many failed ones
     remain. The audit row ``artifact.preview.admin_retry`` stores the reason's
     length and a reference, never its text."""
-    from app.artifacts.access import ensure_artifacts_enabled
     from app.services.artifacts_overview import reset_cache, retry_cap
     from src.repositories import artifact_previews_repo
 
-    ensure_artifacts_enabled()
     reason = _reason(body.reason)
     cap = retry_cap()
     result = artifact_previews_repo().retry_failed(limit=cap)

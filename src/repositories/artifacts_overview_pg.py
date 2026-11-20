@@ -33,7 +33,19 @@ _SHARED = (
 )
 _ACTIVE_GUEST = "(g.revoked_at IS NULL AND g.expires_at > now())"
 _LIVE_ARTIFACT = "a.status <> 'trashed' AND a.import_state IS NULL"
+_OUTSIDE = (
+    "WITH out AS (SELECT a.id, a.owner_user_id, a.password_hash IS NOT NULL AS password,"
+    " COALESCE(a.data_mode, 'none') AS data_mode,"
+    " {public} AS public_active,"
+    " a.id IN (SELECT g.artifact_id FROM artifact_guests g WHERE {guest})"
+    " AS guests FROM artifacts a WHERE {live}),"
+    " picked AS (SELECT * FROM out WHERE public_active OR guests)"
+)
 _PUBLISH_ACTIONS = ("artifact.create", "artifact.version.submit", "artifact.working_copy.publish")
+
+
+def _outside_sql() -> str:
+    return _OUTSIDE.format(public=_PUBLIC_ACTIVE, guest=_ACTIVE_GUEST, live=_LIVE_ARTIFACT)
 
 
 def _int(value: Any) -> int:
@@ -277,17 +289,12 @@ class ArtifactsOverviewPgRepository:
         outside = (
             conn.execute(
                 sa.text(
-                    "WITH out AS (SELECT a.id, a.owner_user_id, a.password_hash IS NOT NULL AS password,"
-                    " COALESCE(a.data_mode, 'none') AS data_mode,"
-                    f" {_PUBLIC_ACTIVE} AS public_active,"
-                    f" a.id IN (SELECT g.artifact_id FROM artifact_guests g WHERE {_ACTIVE_GUEST})"
-                    f" AS guests FROM artifacts a WHERE {_LIVE_ARTIFACT}),"
-                    " picked AS (SELECT * FROM out WHERE public_active OR guests),"
+                    f"{_outside_sql()},"
                     " reads AS (SELECT r.artifact_id, count(*) AS read_events,"
                     " count(*) FILTER (WHERE r.anonymous) AS anonymous_read_events FROM artifact_reads r"
                     " WHERE r.read_at >= :since AND r.artifact_id IN (SELECT id FROM picked) GROUP BY r.artifact_id),"
                     " top AS (SELECT p.*, COALESCE(rd.read_events, 0) AS read_events,"
-                    " COALESCE(rd.anonymous_read_events, 0) AS anonymous_read_events, count(*) OVER () AS total"
+                    " COALESCE(rd.anonymous_read_events, 0) AS anonymous_read_events"
                     " FROM picked p LEFT JOIN reads rd ON rd.artifact_id = p.id"
                     " ORDER BY COALESCE(rd.read_events, 0) DESC, p.id LIMIT :limit OFFSET :offset)"
                     " SELECT top.*, u.name AS owner_name, u.email AS owner_email,"
@@ -304,6 +311,7 @@ class ArtifactsOverviewPgRepository:
             .mappings()
             .all()
         )
+        total = conn.execute(sa.text(f"{_outside_sql()} SELECT count(*) FROM picked")).scalar_one()
         return {
             "tiles": {**{k: _int(v) for k, v in tiles.items()}, **{k: _int(v) for k, v in guests.items()}},
             "outside": [
@@ -326,7 +334,7 @@ class ArtifactsOverviewPgRepository:
                 }
                 for row in outside
             ],
-            "outside_total": _int(outside[0]["total"]) if outside else 0,
+            "outside_total": _int(total),
         }
 
     @staticmethod

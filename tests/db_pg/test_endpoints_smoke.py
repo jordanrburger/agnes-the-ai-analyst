@@ -1683,6 +1683,11 @@ class TestArtifactsHandoverSmoke:
 class TestArtifactsOverviewSmoke:
     _BASE = "/api/admin/artifacts"
 
+    @pytest.fixture(autouse=True)
+    def _artifacts_on(self, monkeypatch):
+        monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+        monkeypatch.setenv("AGNES_ARTIFACTS_HOST", "hub.agnes.example.com")
+
     def test_overview_and_interventions_answer_on_both_backends(self, seeded_app_both):
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
         pg = seeded_app_both["backend"] != "duckdb"

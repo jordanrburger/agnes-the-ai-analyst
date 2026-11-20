@@ -20,9 +20,34 @@ HIDDEN_TITLE = "Hidden artifact"
 WEEKS_SHOWN = 12
 
 _lock = threading.Lock()
-_cache: dict[tuple[str, int, int], tuple[float, dict[str, Any]]] = {}
-_failed: dict[tuple[str, int, int], tuple[float, BaseException]] = {}
-_inflight: dict[tuple[str, int, int], threading.Event] = {}
+FLIGHT_WAIT_S = 60.0
+
+SectionKey = tuple[str, int, int]
+
+
+class _Flight:
+    __slots__ = ("done", "error", "generation", "value")
+
+    def __init__(self, generation: int) -> None:
+        self.done = threading.Event()
+        self.generation = generation
+        self.value: dict[str, Any] | None = None
+        self.error: BaseException | None = None
+
+
+class _Outcome:
+    __slots__ = ("at", "error", "generation", "value")
+
+    def __init__(self, generation: int, value: dict[str, Any] | None, error: BaseException | None) -> None:
+        self.at = time.monotonic()
+        self.generation = generation
+        self.value = value
+        self.error = error
+
+
+_generation = 0
+_latest: dict[SectionKey, _Outcome] = {}
+_flights: dict[SectionKey, _Flight] = {}
 
 CONDITIONS: tuple[tuple[str, str, str, str], ...] = (
     (
@@ -330,55 +355,63 @@ def _compute(section: str, window: int, page: int) -> dict[str, Any]:
     }
 
 
-def _settled(key: tuple[str, int, int], ttl: float) -> dict[str, Any] | None:
-    hit = _cache.get(key)
-    if hit is not None and time.monotonic() - hit[0] < ttl:
-        return hit[1]
-    failure = _failed.get(key)
-    if failure is not None and time.monotonic() - failure[0] < FAILURE_TTL_S:
-        raise failure[1]
+def _settled(key: SectionKey, ttl: float) -> _Outcome | None:
+    outcome = _latest.get(key)
+    if outcome is None or outcome.generation != _generation:
+        return None
+    age = time.monotonic() - outcome.at
+    if outcome.error is None and age < ttl:
+        return outcome
+    if outcome.error is not None and age < FAILURE_TTL_S:
+        return outcome
     return None
+
+
+def _result(value: dict[str, Any] | None, error: BaseException | None) -> dict[str, Any]:
+    if error is not None:
+        raise error
+    if value is None:
+        raise RuntimeError("artifacts overview section has no result")
+    return value
 
 
 def cached_section(section: str, window: int, page: int = 1) -> dict[str, Any]:
     key = (section, window, page if section == "exposure" else 1)
     ttl = float(cache_seconds())
-    while True:
-        with _lock:
-            hit = _settled(key, ttl)
-            if hit is not None:
-                return hit
-            pending = _inflight.get(key)
-            if pending is None:
-                done = threading.Event()
-                _inflight[key] = done
-                break
-        pending.wait(30)
-        with _lock:
-            hit = _settled(key, max(ttl, FAILURE_TTL_S))
-            if hit is not None:
-                return hit
+    with _lock:
+        settled = _settled(key, ttl)
+        if settled is not None:
+            return _result(settled.value, settled.error)
+        flight = _flights.get(key)
+        leader = flight is None
+        if flight is None:
+            flight = _Flight(_generation)
+            _flights[key] = flight
+    if not leader:
+        if not flight.done.wait(FLIGHT_WAIT_S):
+            raise TimeoutError("artifacts overview section is still being computed")
+        return _result(flight.value, flight.error)
     try:
-        value = _compute(section, window, key[2])
+        flight.value = _compute(section, window, key[2])
     except Exception as exc:
-        with _lock:
-            _failed[key] = (time.monotonic(), exc)
+        flight.error = exc
         raise
-    else:
-        with _lock:
-            _failed.pop(key, None)
-            _cache[key] = (time.monotonic(), value)
-        return value
     finally:
         with _lock:
-            _inflight.pop(key, None)
-        done.set()
+            if _generation == flight.generation and (flight.value is not None or flight.error is not None):
+                _latest[key] = _Outcome(flight.generation, flight.value, flight.error)
+            if _flights.get(key) is flight:
+                del _flights[key]
+        flight.done.set()
+    return _result(flight.value, None)
 
 
 def reset_cache() -> None:
+    global _generation
     with _lock:
-        _cache.clear()
-        _failed.clear()
+        _generation += 1
+        _latest.clear()
+        _flights.clear()
 
 
 def _with_titles(actor: Any, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
