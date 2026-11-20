@@ -1,10 +1,3 @@
-"""Who may widen the audience of a Service app, and what they are told.
-
-A Service app reads data with its service account's grants, so everyone who
-opens it sees what the account may see. Only an admin binds an app to an
-account, so only an admin widens who opens it, and only after confirming.
-"""
-
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping

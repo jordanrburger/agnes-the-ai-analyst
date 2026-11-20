@@ -281,3 +281,15 @@ def test_a_service_app_is_shared_only_by_an_admin_who_confirms(env):
         "erp": None,
         "sync": "Sync HR",
     }
+
+
+def test_a_share_and_a_bind_of_one_app_take_turns(env):
+    from app.api.data_apps import audience_lease
+
+    client, owner, admin = env["client"], env["owner"], env["admin"]
+    with audience_lease("sync"):
+        shared = client.put("/api/sharing/data_app/sync", json={"group_ids": []}, headers=owner)
+        bound = client.patch("/api/data-apps/sync", json={"data_identity": "service_account:sync-hr"}, headers=admin)
+    assert (shared.status_code, shared.json()["detail"]) == (409, "operation_in_progress")
+    assert (bound.status_code, bound.json()["detail"]) == (409, "operation_in_progress")
+    assert client.put("/api/sharing/data_app/sync", json={"group_ids": []}, headers=owner).status_code == 200

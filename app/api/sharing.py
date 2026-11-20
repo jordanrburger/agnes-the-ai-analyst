@@ -919,9 +919,6 @@ def _guard_data_app_broad_share(resource_id: str, group_ids: list[str], confirme
 
 
 def _guard_service_app_share(resource_id: str, group_ids: list[str], confirmed: bool, user: dict) -> dict | None:
-    """Refuse a non-admin and ask an admin to confirm before a Service app
-    reaches a group it did not reach before: everyone in that group then sees
-    what the app's service account may see. Narrowing is never refused."""
     from app.auth.access import is_admin_session
     from src.data_apps import service_sharing
     from src.data_apps.identity import service_account_of
@@ -1578,6 +1575,20 @@ def _after_share_commit(resource_id: str, diff: GrantDiff | None, sharer: dict, 
         logger.warning("sharing: could not schedule the new-grantee notification for %s", resource_id, exc_info=True)
 
 
+@contextmanager
+def _data_app_audience_lock(
+    resource_type: str, resource_id: str, payload: SetSharesRequest, user: dict
+) -> Iterator[None]:
+    if resource_type != "data_app":
+        yield
+        return
+    from app.api.data_apps import audience_lease
+
+    with audience_lease(resource_id):
+        _guard_service_app_share(resource_id, payload.group_ids or [], payload.confirm_broad_share, user)
+        yield
+
+
 def _locked_validate_and_write_shares(
     resource_type: str,
     resource_id: str,
@@ -1587,7 +1598,10 @@ def _locked_validate_and_write_shares(
     admin: bool,
     artifact_read_groups: list[str] | None = None,
 ) -> tuple[dict, GrantDiff | None]:
-    with _artifact_reach_lock(resource_type, resource_id):
+    with (
+        _artifact_reach_lock(resource_type, resource_id),
+        _data_app_audience_lock(resource_type, resource_id, payload, user),
+    ):
         return _validate_and_write_shares(
             resource_type, resource_id, payload, artifact_levels, user, admin, artifact_read_groups
         )

@@ -57,6 +57,7 @@ import subprocess
 import time
 import unicodedata
 import uuid
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
@@ -425,6 +426,38 @@ def require_op_lease(slug: str) -> str:
         if attempt < _OP_LEASE_RETRIES - 1:
             time.sleep(_OP_LEASE_RETRY_DELAY_S)
     raise HTTPException(status_code=409, detail="operation_in_progress")
+
+
+def _audience_lease_name(slug: str) -> str:
+    return f"dataapp:audience:{slug}"
+
+
+@contextlib.contextmanager
+def audience_lease(slug: str) -> Iterator[None]:
+    from app.coordination.base import CoordinationUnavailable
+    from app.coordination.factory import coordination
+    from app.coordination.leases import default_holder_id
+
+    holder = default_holder_id()
+    name = _audience_lease_name(slug)
+    acquired = False
+    try:
+        for attempt in range(_OP_LEASE_RETRIES):
+            acquired = coordination().lease_acquire(name, holder, ttl_s=op_lease_ttl_s())
+            if acquired:
+                break
+            if attempt < _OP_LEASE_RETRIES - 1:
+                time.sleep(_OP_LEASE_RETRY_DELAY_S)
+        else:
+            raise HTTPException(status_code=409, detail="operation_in_progress")
+    except CoordinationUnavailable:
+        logger.warning("data app %s: audience lease unavailable, proceeding unserialized", slug, exc_info=True)
+    try:
+        yield
+    finally:
+        if acquired:
+            with contextlib.suppress(CoordinationUnavailable):
+                coordination().lease_release(name, holder)
 
 
 def _effective_config() -> dict:
@@ -2921,7 +2954,11 @@ async def patch_data_app(
         op_lease_holder = require_op_lease(slug)
         row = repo.get_by_slug(slug) or row
 
+    audience = contextlib.ExitStack()
     try:
+        if payload.data_identity is not None:
+            audience.enter_context(audience_lease(slug))
+            row = repo.get_by_slug(slug) or row
         if _runtime_settings_requested(payload):
             runtime_updates, runtime_changes, redeploy_fields = _plan_runtime_settings(row, payload, user)
 
@@ -3170,6 +3207,7 @@ async def patch_data_app(
                 },
             )
     finally:
+        audience.close()
         if op_lease_holder is not None:
             release_op_lease(slug, op_lease_holder)
 

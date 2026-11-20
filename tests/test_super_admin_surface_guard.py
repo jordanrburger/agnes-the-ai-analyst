@@ -215,6 +215,8 @@ ADMIN_CHECKS_WITHOUT_PRIVATE_CONTENT: dict[str, str] = {
     "app/api/sharing.py:_refuse_if_trashed_data_app": "refuses a share change on a trashed app, no content returned",
     "app/api/sharing.py:_locked_groups": "group names on an item _require_owned admitted",
     "app/api/sharing.py:put_share_state": "share targets after _require_owned applied the reach rule",
+    "app/api/sharing.py:_guard_service_app_share": "only refuses a non-admin who adds a group to a Service app "
+    "_require_owned already admitted; returns no content",
     "app/api/store.py:list_owners": "admin_listing_scope applies the reach rule",
     "app/api/store.py:list_entities": "store_audience leaves out private items",
     "app/api/store.py:entity_detail_payload": "after _enforce_visibility applied the reach rule",

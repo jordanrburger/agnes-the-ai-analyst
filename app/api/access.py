@@ -1720,7 +1720,7 @@ def _check_create_grant(payload: CreateGrantRequest, user: dict) -> tuple[Resour
         from src.data_apps.identity import service_account_of
         from src.repositories import data_apps_repo
 
-        app_row = data_apps_repo().get_by_slug(payload.resource_id)
+        app_row = data_apps_repo().get_by_slug(payload.resource_id, include_trashed=True)
         if app_row is not None and service_account_of(app_row) is not None:
             raise HTTPException(
                 status_code=422,
