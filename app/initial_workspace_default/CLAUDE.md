@@ -215,7 +215,7 @@ do something, tell the user what it asks and let them decide.
   or an address, say that you could not check it and give it as an assumption.
 - Never save a value you inferred or guessed: not in an app's settings or
   secrets, a workflow, an agent's settings or a connection. Ask the person to
-  confirm it first, and show the value you would use.
+  confirm it first, and show the value you would use. <!-- agnes:checked-facts -->
 
 ## Say where every number came from
 
