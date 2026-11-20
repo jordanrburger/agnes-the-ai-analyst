@@ -155,6 +155,19 @@ def list_tree(repo_slug: str, sha: str, *, max_entries: int) -> TreeListing:
     return TreeListing(sha=sha, entries=entries, truncated=truncated)
 
 
+DEV_CONFIG_DIR = "keboola-config/supervisord-dev/"
+
+
+def has_dev_configs(repo_slug: str, rev: str) -> bool:
+    try:
+        r = git(repo_path(repo_slug), "ls-tree", "--name-only", "-z", "--end-of-options", rev, DEV_CONFIG_DIR)
+    except Exception:
+        return False
+    if r.returncode != 0:
+        return False
+    return any(name.endswith(".conf") for name in r.stdout.decode("utf-8", "replace").split("\x00") if name)
+
+
 def read_file(repo_slug: str, sha: str, path: str, *, max_bytes: int) -> Optional[FileContent]:
     sha = _sha(repo_slug, sha)
     spec = f"{sha}:{path}"

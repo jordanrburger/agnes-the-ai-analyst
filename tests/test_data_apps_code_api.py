@@ -421,3 +421,48 @@ def test_update_route_env_conflict_has_no_text_and_take_live_resolves(api_env, c
     assert r.status_code == 400 and r.json()["detail"] == "env_file_refused"
     r = client_as_user.post(url, json={"base": base, "main": main, "resolutions": {".env.example": {"take": "live"}}})
     assert r.status_code == 200, r.text
+
+
+def _draft_row_and_spec(api_env, client_as_user, files):  # noqa: F811
+    from src.data_apps.git_repos import fast_forward_live
+    from src.data_apps.spec import build_container_spec
+    from src.repositories import data_apps_repo
+
+    data_dir = api_env["data_dir"]
+    _seed_app_with_commit(data_dir, slug="wdev")
+    fast_forward_live("wdev")
+    d = client_as_user.post("/api/data-apps/wdev/drafts", json={"branch": "zs"}).json()
+    if files:
+        _commit_on(data_dir, "wdev", "zs", files, "dev configs")
+    row = data_apps_repo().get(d["id"])
+    defaults = {"runtime_image": "img:1", "default_mem_limit": "1g", "default_cpus": 1.0}
+    return build_container_spec(row, defaults=defaults, data_dir=str(data_dir))["env"]
+
+
+def test_draft_with_dev_configs_gets_kbc_app_mode_dev(api_env, client_as_user):  # noqa: F811
+    env = _draft_row_and_spec(
+        api_env, client_as_user, {"keboola-config/supervisord-dev/app.conf": "[program:app]\ncommand=true\n"}
+    )
+    assert env["KBC_APP_MODE"] == "dev"
+
+
+def test_draft_without_dev_configs_has_no_kbc_app_mode(api_env, client_as_user):  # noqa: F811
+    env = _draft_row_and_spec(api_env, client_as_user, {"keboola-config/supervisord/services/app.conf": "x"})
+    assert "KBC_APP_MODE" not in env
+
+
+def test_reload_draft_is_hot_only_when_the_previous_head_also_had_dev_configs(api_env, client_as_user):  # noqa: F811
+    from src.data_apps.git_repos import fast_forward_live
+    from src.repositories import data_apps_repo
+    from app.services.data_app_code import _runs_hot
+
+    data_dir = api_env["data_dir"]
+    _seed_app_with_commit(data_dir, slug="whot")
+    fast_forward_live("whot")
+    d = client_as_user.post("/api/data-apps/whot/drafts", json={"branch": "zs"}).json()
+    conf = {"keboola-config/supervisord-dev/app.conf": "[program:app]\ncommand=true\n"}
+    assert _runs_hot(data_apps_repo().get(d["id"])) is False
+    _commit_on(data_dir, "whot", "zs", conf, "add dev config")
+    assert _runs_hot(data_apps_repo().get(d["id"])) is False
+    _commit_on(data_dir, "whot", "zs", {"app.py": "print(2)"}, "edit", tag="w2")
+    assert _runs_hot(data_apps_repo().get(d["id"])) is True

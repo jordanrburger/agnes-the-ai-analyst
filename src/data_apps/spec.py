@@ -286,6 +286,23 @@ def build_job_spec(app_row: dict, job: Mapping[str, Any], *, run_id: str, defaul
     }
 
 
+def draft_runs_dev_mode(app_row: dict) -> bool:
+    if not app_row.get("is_draft") or not app_row.get("parent_app_id"):
+        return False
+    try:
+        from src.data_apps.code_store import has_dev_configs
+        from src.data_apps.git_repos import resolve_ref
+        from src.repositories import data_apps_repo
+
+        parent = data_apps_repo().get(app_row["parent_app_id"])
+        if not parent or not app_row.get("draft_branch"):
+            return False
+        head = resolve_ref(parent["slug"], f"refs/heads/{app_row['draft_branch']}")
+        return bool(head) and has_dev_configs(parent["slug"], head)
+    except Exception:
+        return False
+
+
 def build_container_spec(app_row: dict, *, defaults: dict, data_dir: str) -> dict:
     slug = app_row["slug"]
     try:
@@ -304,6 +321,9 @@ def build_container_spec(app_row: dict, *, defaults: dict, data_dir: str) -> dic
     # `X-Agnes-Viewer-Token` and the app should query with it.
     env["AGNES_DATA_IDENTITY"] = data_identity_of(app_row)
     env["AGNES_RUN_MODE"] = "draft" if app_row.get("is_draft") else "live"
+    env.pop("KBC_APP_MODE", None)
+    if draft_runs_dev_mode(app_row):
+        env["KBC_APP_MODE"] = "dev"
     env.update(egress_env(defaults))
     image = defaults["runtime_image"]
     if app_row.get("runtime_tag"):

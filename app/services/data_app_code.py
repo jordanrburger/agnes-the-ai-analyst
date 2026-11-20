@@ -27,7 +27,23 @@ def _redeploy_in_background(row: dict, slug: str, holder: str) -> None:
         release_op_lease(slug, holder)
 
 
+def _runs_hot(draft_row: dict) -> bool:
+    try:
+        from src.data_apps.code_store import has_dev_configs
+        from src.data_apps.git_repos import resolve_ref
+
+        parent = data_apps_repo().get(draft_row["parent_app_id"]) if draft_row.get("parent_app_id") else None
+        head = resolve_ref(parent["slug"], f"refs/heads/{draft_row.get('draft_branch') or ''}") if parent else None
+        if not head:
+            return False
+        return has_dev_configs(parent["slug"], head) and has_dev_configs(parent["slug"], f"{head}^")
+    except Exception:
+        return False
+
+
 def reload_draft(draft_row: dict, *, actor_id: str) -> Literal["hot", "restart"]:
+    if _runs_hot(draft_row) and (data_apps_repo().get(draft_row["id"]) or draft_row).get("state") == "running":
+        return "hot"
     try:
         from app.api.data_apps import REACHABLE_STATES, release_op_lease, try_acquire_op_lease
 
