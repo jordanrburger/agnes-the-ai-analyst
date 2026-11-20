@@ -241,7 +241,7 @@ def test_only_an_admin_unbinds_also_with_the_switch_off_and_the_account_token_is
     assert (again.status_code, again.json()["detail"]["error"]) == (409, "data_app_service_identity_disabled")
 
 
-def test_a_service_app_is_shared_only_by_an_admin_who_confirms_and_leaves_the_default_list(env):
+def test_a_service_app_is_shared_only_by_an_admin_who_confirms(env):
     from src.repositories import user_groups_repo
 
     client, owner, admin = env["client"], env["owner"], env["admin"]
@@ -276,11 +276,8 @@ def test_a_service_app_is_shared_only_by_an_admin_who_confirms_and_leaves_the_de
     audited = [params for _actor, params in _audit("data_app.broad_share_confirmed")]
     assert [p.get("service_account_id") for p in audited] == [env["account"]["id"]] * 2
 
-    def slugs(headers: dict, view: str | None = None) -> list[str]:
-        listed = client.get("/api/data-apps", params={"view": view} if view else None, headers=headers)
-        assert listed.status_code == 200, listed.text
-        return sorted(app["slug"] for app in listed.json())
-
-    assert slugs(owner) == slugs(owner, "mine") == ["erp"]
-    assert slugs(owner, "service") == ["sync"]
-    assert slugs(admin, "instance") == ["erp", "sync"]
+    listed = client.get("/api/data-apps", headers=owner).json()
+    assert {app["slug"]: (app["service_account"] or {}).get("name") for app in listed} == {
+        "erp": None,
+        "sync": "Sync HR",
+    }

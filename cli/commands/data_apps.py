@@ -554,10 +554,7 @@ def list_apps(
     limit: int = typer.Option(20, "--limit", min=1, help="Max results"),
     linked: bool = typer.Option(False, "--linked", help="Show only linked (externally-hosted) apps"),
     view: str = typer.Option(
-        "all",
-        "--view",
-        help="mine | shared | all | service | instance (service = apps that run as a service account; "
-        "instance = every app, admins only)",
+        "all", "--view", help="mine | shared | all | instance (instance = every app, admins only)"
     ),
     label: str = typer.Option("", "--label", help="Only apps carrying this one of your private labels"),
     scope: str = typer.Option("auto", "--scope", help="auto | trash (trash = the apps you moved to trash)"),
@@ -565,16 +562,15 @@ def list_apps(
 ):
     """List the apps you can see; an admin sees every app, marked as such.
 
-    You see apps you own, collaborate on or were granted access to. Service apps, which run as a service
-    account, are listed only with --view service (or --view instance). --scope trash lists the apps you
-    moved to trash.
+    You see apps you own, collaborate on or were granted access to. An app that runs as a service account
+    reads ``hosted (service app)`` in KIND. --scope trash lists the apps you moved to trash.
     """
     if scope not in ("auto", "trash"):
         typer.echo("Error: --scope must be one of auto, trash", err=True)
         raise typer.Exit(2)
     trashed = scope == "trash"
-    if view not in ("mine", "shared", "all", "service", "instance"):
-        typer.echo("Error: --view must be one of mine, shared, all, service, instance", err=True)
+    if view not in ("mine", "shared", "all", "instance"):
+        typer.echo("Error: --view must be one of mine, shared, all, instance", err=True)
         raise typer.Exit(2)
     params = {
         **({"kind": "linked"} if linked else {}),
@@ -614,12 +610,12 @@ def list_apps(
         )
         return
 
-    typer.echo(f"{'SLUG':20s} {'NAME':20s} {'KIND':8s} {'STATE':13s} {'VISIBILITY':16s} URL")
+    typer.echo(f"{'SLUG':20s} {'NAME':20s} {'KIND':20s} {'STATE':13s} {'VISIBILITY':16s} URL")
     for a in apps:
-        kind = "service" if a.get("service_account") else a.get("kind", "")
+        kind = f"{a.get('kind', '')} (service app)" if a.get("service_account") else a.get("kind", "")
         typer.echo(
             f"{a.get('slug', ''):20s} {a.get('name', ''):20s} "
-            f"{kind:8s} {_state_word(a):13s} "
+            f"{kind:20s} {_state_word(a):13s} "
             f"{'Visible as admin' if a.get('visible_as_admin') else '':16s} {a.get('url', '')}"
         )
 

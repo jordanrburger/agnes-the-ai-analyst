@@ -14820,7 +14820,7 @@ def register_foundation_tools(
     async def data_apps_list(
         kind: Literal["", "hosted", "linked"] = "",
         query: str = "",
-        view: Literal["mine", "shared", "all", "service", "instance"] = "all",
+        view: Literal["mine", "shared", "all", "instance"] = "all",
         label: str = "",
         trashed: bool = False,
     ) -> dict:
@@ -14845,11 +14845,10 @@ def register_foundation_tools(
             view: ``"all"`` (default: everything you can see; for an admin
                   every app, with ``visible_as_admin`` on the ones only
                   an admin sees), ``"mine"`` (you own or collaborate on),
-                  ``"shared"`` (reachable through a grant only),
-                  ``"service"`` (only Service apps, which run as a service
-                  account and carry ``service_account``; every other view
-                  leaves them out) or ``"instance"`` (every app, Service apps
-                  included, admins only).
+                  ``"shared"`` (reachable through a grant only) or
+                  ``"instance"`` (every app, admins only; same as ``all`` for an admin).
+                  An app that runs as a service account (a Service app)
+                  carries ``service_account``.
             label: Optional one of YOUR private labels (see ``data_app_label``); only apps carrying it.
             trashed: List the apps in trash instead (yours; an admin sees all); each carries ``trashed_at``.
 

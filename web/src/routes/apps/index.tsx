@@ -12,6 +12,7 @@ import {
   VIEW_DESCRIPTIONS,
   VIEW_IDS,
   VIEW_LABELS,
+  appType,
   inView,
   sortApps,
   splitList,
@@ -45,16 +46,6 @@ const DISABLED_MESSAGE = {
   ),
 }
 
-const NO_SERVICE_APPS_MESSAGE = {
-  title: 'No service apps',
-  message: (
-    <>
-      An admin runs an app as a service account from the app’s Data identity section. The{' '}
-      <AppLink href="/documentation/service-accounts">Service accounts guide</AppLink> shows how.
-    </>
-  ),
-}
-
 const NO_APPS_MESSAGE = {
   title: 'No apps yet',
   message: (
@@ -76,10 +67,6 @@ function AppsIndexRoute() {
   const search = Route.useSearch()
   const navigate = Route.useNavigate()
   const page = useQuery({ queryKey: ['data-apps'], queryFn: () => client.list() })
-  const serviceApps = useQuery({
-    queryKey: ['data-apps', 'service'],
-    queryFn: () => client.listServiceApps(),
-  })
   const { term, setTerm } = useUrlSearchTerm()
   const [layout, setLayout] = useState<IndexView>('cards')
   const [creating, setCreating] = useState<NewAppKind | null>(null)
@@ -90,19 +77,14 @@ function AppsIndexRoute() {
   const view: ViewId = search.view ?? 'all'
   const sort: SortId = search.sort ?? 'deployed'
   const all = page.data?.apps
-  const service = serviceApps.data
-  const listQuery = view === 'service' ? serviceApps : page
   const inScope = useMemo(
-    () => (view === 'service' ? service : all)?.filter((row) => inView(view, row, userId)),
-    [all, service, view, userId],
+    () => all?.filter((row) => inView(view, row, userId)),
+    [all, view, userId],
   )
-  const selected =
-    all?.find((row) => row.slug === search.sel) ??
-    service?.find((row) => row.slug === search.sel) ??
-    null
   const rows = useMemo(() => (inScope ? sortApps(inScope, sort) : undefined), [inScope, sort])
   const selection: FacetSelection = {
     state: splitList(search.state),
+    type: splitList(search.type),
   }
   const update = (patch: Partial<AppsSearch>, replace = false) =>
     void navigate({
@@ -110,11 +92,7 @@ function AppsIndexRoute() {
       replace,
       search: (prev: AppsSearch) => ({ ...prev, ...patch }),
     })
-  const viewCount = (id: ViewId) =>
-    id === 'service' ? service?.length : all?.filter((row) => inView(id, row, userId)).length
-  const shownViews = VIEW_IDS.filter(
-    (id) => id !== 'service' || view === 'service' || (service?.length ?? 0) > 0,
-  )
+  const viewCount = (id: ViewId) => all?.filter((row) => inView(id, row, userId)).length
 
   const menuFor = (row: DataAppRow): OverflowMenuItem[] => {
     const items: OverflowMenuItem[] = []
@@ -148,7 +126,7 @@ function AppsIndexRoute() {
       }}
       views={
         <ViewTabs
-          views={shownViews.map((id) => ({
+          views={VIEW_IDS.map((id) => ({
             id,
             label: VIEW_LABELS[id],
             count: viewCount(id),
@@ -175,11 +153,17 @@ function AppsIndexRoute() {
             label: 'State',
             values: (row: DataAppRow) => (row.kind === 'linked' ? [] : [stateLabel(row)]),
           },
+          {
+            key: 'type',
+            label: 'Type',
+            values: (row: DataAppRow) => [appType(row)],
+          },
         ],
         selection,
         onChange: (next: FacetSelection) =>
           update({
             state: (next.state ?? []).join(',') || undefined,
+            type: (next.type ?? []).join(',') || undefined,
           }),
       }}
       display={
@@ -204,29 +188,24 @@ function AppsIndexRoute() {
       }}
       query={{
         data: rows,
-        isPending: listQuery.isPending,
-        isError: listQuery.isError,
-        error: listQuery.error,
+        isPending: page.isPending,
+        isError: page.isError,
+        error: page.error,
       }}
       body={{
         columns: dataAppColumns,
         rowKey: (r) => r.slug,
         messages: {
           loading: 'Loading apps…',
-          empty:
-            page.data?.enabled === false
-              ? DISABLED_MESSAGE
-              : view === 'service'
-                ? NO_SERVICE_APPS_MESSAGE
-                : NO_APPS_MESSAGE,
-          failed: listQuery.error ? 'Failed to load: ' + listQuery.error.message : undefined,
+          empty: page.data?.enabled === false ? DISABLED_MESSAGE : NO_APPS_MESSAGE,
+          failed: page.error ? 'Failed to load: ' + page.error.message : undefined,
         },
       }}
     >
       <AppDetailsPanel
         api={api}
-        row={selected}
-        canManage={selected?.can_edit === true}
+        row={all?.find((row) => row.slug === search.sel) ?? null}
+        canManage={all?.find((row) => row.slug === search.sel)?.can_edit === true}
         onClose={() => update({ sel: undefined })}
         onShare={(row) => setSharing(row)}
       />

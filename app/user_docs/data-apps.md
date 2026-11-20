@@ -37,12 +37,11 @@ everyone else). On the detail page you open the app and, as its owner, deploy,
 stop it, read its logs and change who can see it. If Artifacts is turned off
 on your instance, apps have their own [Apps](/apps) page instead.
 
-Apps that run as a service account (see *Running an app as a service account*
-below) are not mixed in with the others. They carry a **Service app** mark and
-the name of the account they run as, every other list leaves them out, and
-they have their own view, [Service apps](/apps?view=service), which the Apps
-page shows once you can see at least one. `agnes app list --view service`
-lists them in the terminal.
+An app that runs as a service account (see *Running an app as a service
+account* below) is still a hosted app, and it carries a second mark, **Service
+app**, with the name of the account it runs as. On the [Apps](/apps) page,
+**Filter → Type → Service app** shows only those apps and **Not a service app**
+hides them. `agnes app list` shows such an app as `hosted (service app)`.
 
 ## Who can build one
 
@@ -310,9 +309,7 @@ the admin sees only because they are an admin carry a "Visible as admin" mark.
 `agnes app list` shows the same mark in its **VISIBILITY** column; apps you
 own, collaborate on or were granted access to have no mark.
 `agnes app list --view mine` and `--view shared` narrow it to the apps the admin
-owns, collaborates on or was given access to. Service apps are left out of
-these lists too: `--view service` lists them, and `--view instance` lists
-every app on the instance, service apps included.
+owns, collaborates on or was given access to.
 
 ## Moving an app to trash
 

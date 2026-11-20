@@ -567,8 +567,8 @@ A question is always answerable: Answer starts a new chat with the agent that qu
 **Why:** Groups explain who sits where without competing with Units, and the two People tabs stay the places people already know.
 **Source:** product owner, 2026-11-18; `docs/superpowers/specs/2026-11-18-people-groups-design.md`
 
-### D87: Where does a list show records that are not for everyone, such as Service apps?
+### D87: How does a list mark a record that is a special case of its kind, such as a Service app?
 
-**Answer:** In a view of their own, left out of every other view. On `/apps`, apps that run as a service account carry a `Service app` kind `Badge` (with "Runs as <account>" on the card) and appear only under the **Service apps** view (`?view=service`, fed by `GET /api/data-apps?view=service`); All, My work, Sent to me, Hosted and the Artifacts list leave them out, and the tab shows only while the reader can see at least one or has it open. This amends D22's "view tabs pick places, never kinds" for this one set.
-**Why:** a nightly sync or a rules import is infrastructure an admin runs, not something people browse; mixing it into the lists made it look like an app to open and share (product owner, 2026-11-20).
-**Source:** `web/src/features/data-apps-index/state.ts`, `web/src/routes/apps/index.tsx`, `app/api/data_apps.py` (`list_data_apps`)
+**Answer:** With a second soft `Badge` next to the kind's own, never by replacing the kind or moving the record into a view of its own. A Service app stays **Hosted** and adds a `Service app` badge (with "Runs as <account>" on the card); it is listed wherever the reader can see it, and the Filter menu's **Type** facet (`Service app`, `Not a service app`, `?type=` in the URL) shows or hides it.
+**Why:** a first build gave Service apps their own view and left them out of the others, so "All I can see" hid apps the reader could see and a hosted app lost its Hosted badge (product owner, 2026-11-20).
+**Source:** `web/src/features/data-apps-index/columns.tsx`, `web/src/features/data-apps-index/state.ts` (`appType`), `web/src/routes/apps/index.tsx`

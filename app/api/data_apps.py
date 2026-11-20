@@ -2608,12 +2608,10 @@ async def list_data_apps(
             raise _invalid_label(exc) from exc
     if kind is not None and kind not in ("hosted", "linked"):
         raise HTTPException(status_code=400, detail="invalid_kind")
-    if view not in (None, "", "mine", "shared", "all", "instance", "service"):
+    if view not in (None, "", "mine", "shared", "all", "instance"):
         raise HTTPException(status_code=400, detail="invalid_view")
     caller_is_admin = is_user_admin(user["id"])
     instance_view = view == "instance"
-    service_view = view == "service"
-    lists_service_apps = instance_view or trashed
     if instance_view and not caller_is_admin:
         raise HTTPException(
             status_code=403,
@@ -2653,11 +2651,6 @@ async def list_data_apps(
         if r.get("state") == "linked_hidden":
             continue  # soft-deleted linked app — not shown
         if trashed and not _trash_visible_to(user, r):
-            continue
-        is_service_app = service_account_of(r) is not None
-        if service_view and not is_service_app:
-            continue
-        if is_service_app and not (service_view or lists_service_apps):
             continue
         collaborates = r["id"] in collaborating_ids
         mine = collaborates or r["owner_user_id"] == user["id"]

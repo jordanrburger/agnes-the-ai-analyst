@@ -20,14 +20,6 @@ export function dataAppsApi(api: ApiClient) {
         throw e
       }
     },
-    listServiceApps: async (): Promise<DataAppRow[]> => {
-      try {
-        return await unwrap(api.GET('/api/data-apps', { params: { query: { view: 'service' } } }))
-      } catch (e) {
-        if (e instanceof ApiError && e.status === 404) return []
-        throw e
-      }
-    },
     setLabels: (slug: string, body: { add?: string[]; remove?: string[] }) =>
       unwrap(api.PUT('/api/data-apps/{slug}/labels', { params: { path: { slug } }, body })),
   }

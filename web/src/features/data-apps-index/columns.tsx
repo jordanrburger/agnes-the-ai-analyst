@@ -18,22 +18,17 @@ import { opensOf, ownerOf, type DataAppRow } from './types'
 import { StatusMark } from '../../patterns/StatusMark'
 import { pluralize } from '../../patterns/pluralize'
 
-type KindWord = 'Linked' | 'Hosted' | 'Service app'
-
-const KIND_COLOR = {
-  Linked: 'gray-inverse',
-  Hosted: 'blue-inverse',
-  'Service app': 'teal-inverse',
-} as const
-
-function kindWord(row: DataAppRow): KindWord {
-  if (row.kind === 'linked') return 'Linked'
-  return row.service_account ? 'Service app' : 'Hosted'
-}
-
 function kindBadge(row: DataAppRow) {
-  const word = kindWord(row)
-  return <Badge color={KIND_COLOR[word]}>{word}</Badge>
+  return (
+    <span className="tw:inline-flex tw:flex-wrap tw:gap-1">
+      {row.kind === 'linked' ? (
+        <Badge color="gray-inverse">Linked</Badge>
+      ) : (
+        <Badge color="blue-inverse">Hosted</Badge>
+      )}
+      {row.service_account && <Badge color="teal-inverse">Service app</Badge>}
+    </span>
+  )
 }
 
 function runsAs(row: DataAppRow): string | null {
@@ -132,7 +127,6 @@ export function dataAppCard(
   const opens = opensOf(row)
   const owner = ownerOf(row)
   const account = runsAs(row)
-  const word = kindWord(row)
   const meta: ReactNode[] = [
     ...(account ? [account] : []),
     ...(owner ? [owner] : []),
@@ -156,17 +150,18 @@ export function dataAppCard(
           ) : (
             <AppArt name={row.name} slug={row.slug} description={row.effective_description} />
           )}
-          <span className="tw:absolute tw:left-2 tw:bottom-2">
-            <Badge color={KIND_COLOR[word]}>
+          <span className="tw:absolute tw:left-2 tw:bottom-2 tw:inline-flex tw:gap-1">
+            <Badge color={row.kind === 'linked' ? 'gray-inverse' : 'blue-inverse'}>
               <span className="tw:inline-flex tw:items-center tw:gap-1">
                 {row.kind === 'linked' ? (
                   <Link2 aria-hidden size={12} />
                 ) : (
                   <Server aria-hidden size={12} />
                 )}
-                {word}
+                {row.kind === 'linked' ? 'Linked' : 'Hosted'}
               </span>
             </Badge>
+            {row.service_account && <Badge color="teal-inverse">Service app</Badge>}
           </span>
         </div>
       }
