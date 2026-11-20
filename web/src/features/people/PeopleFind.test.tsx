@@ -86,7 +86,7 @@ describe('the People find box', () => {
     expect(onUnit).toHaveBeenCalledExactlyOnceWith('Analytics / Anatomy lab')
 
     await user.keyboard('{ArrowUp}{Enter}')
-    expect(onGroup).toHaveBeenCalledExactlyOnceWith('g1')
+    expect(onGroup).toHaveBeenCalledExactlyOnceWith('g1', 'Analysts')
   })
 
   it('closes on Escape and keeps the focus in the box', async () => {

@@ -25,7 +25,7 @@ export function PeopleToolbar({
   hovered?: string
   onHover?: (id: string | undefined) => void
   onFindPerson: (email: string) => void
-  onGroup: (id: string) => void
+  onGroup: (id: string, label: string) => void
 }) {
   const navigate = useNavigate()
   const units = useQuery({ queryKey: unitsKey, queryFn: peopleApi.units })

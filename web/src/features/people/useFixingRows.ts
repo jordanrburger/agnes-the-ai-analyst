@@ -4,6 +4,8 @@ import type { LinesNode, PeopleSearchRow } from './model'
 
 const FIXING_BOUND = 2000
 
+const AGENT_PREFIX = 'agent:'
+
 export interface FixingRows {
   rows: PeopleSearchRow[]
   reasons: ReadonlyMap<string, LinesNode>
@@ -11,7 +13,46 @@ export interface FixingRows {
   truncated: boolean
 }
 
+export const rowReasonKey = (row: Pick<PeopleSearchRow, 'kind' | 'key'>): string =>
+  `${row.kind}:${row.key.toLowerCase()}`
+
+function rowOfAgent(node: LinesNode): PeopleSearchRow {
+  return {
+    kind: 'agent',
+    key: node.id.slice(AGENT_PREFIX.length),
+    name: node.name ?? null,
+    email: null,
+    user_id: null,
+    in_directory: true,
+    title: node.title ?? null,
+    unit: node.unit ?? null,
+    unit_path: node.unit_path ?? null,
+    manager: null,
+    accountable: node.agent?.accountable
+      ? {
+          email: node.agent.accountable.email,
+          name: node.agent.accountable.name ?? null,
+          user_id: node.agent.accountable.user_id ?? null,
+        }
+      : null,
+    under: null,
+    responsibilities: [],
+    matched_responsibility: null,
+    agent_count: 0,
+    agent: node.agent
+      ? {
+          status: node.agent.status,
+          needs: node.agent.needs ?? null,
+          role: node.title ?? null,
+          description: null,
+          trust: null,
+        }
+      : null,
+  }
+}
+
 export function rowOfNode(node: LinesNode): PeopleSearchRow {
+  if (node.kind === 'agent') return rowOfAgent(node)
   const email = node.email ?? node.id.slice('person:'.length)
   return {
     kind: 'person',
@@ -22,7 +63,7 @@ export function rowOfNode(node: LinesNode): PeopleSearchRow {
     in_directory: true,
     title: node.title ?? null,
     unit: node.unit ?? null,
-    unit_path: null,
+    unit_path: node.unit_path ?? null,
     manager: null,
     accountable: null,
     under: null,
@@ -38,9 +79,17 @@ export function rowOfNode(node: LinesNode): PeopleSearchRow {
 
 const AT_ONCE = 3
 
-export function useFixingRows({ enabled, unit }: { enabled: boolean; unit: string | undefined }) {
+export function useFixingRows({
+  enabled,
+  unit,
+  includeAgents,
+}: {
+  enabled: boolean
+  unit: string | undefined
+  includeAgents: boolean
+}) {
   return useQuery({
-    queryKey: [...PEOPLE_KEY, 'fixing', unit ?? ''],
+    queryKey: [...PEOPLE_KEY, 'fixing', unit ?? '', includeAgents],
     enabled,
     queryFn: async (): Promise<FixingRows> => {
       const page = (offset: number) =>
@@ -48,6 +97,7 @@ export function useFixingRows({ enabled, unit }: { enabled: boolean; unit: strin
           depth: 0,
           highlight: 'needs_fixing',
           reveal: true,
+          includeAgents,
           ...(unit && { unit }),
           ...(offset > 0 && { revealOffset: offset }),
         })
@@ -63,17 +113,18 @@ export function useFixingRows({ enabled, unit }: { enabled: boolean; unit: strin
       const matched = new Map<string, LinesNode>()
       pages.forEach((answer) =>
         answer.nodes.forEach((node) => {
-          if (node.highlight_match && node.kind === 'person') matched.set(node.id, node)
+          if (
+            node.highlight_match &&
+            (node.kind === 'person' || (includeAgents && node.fix_reason))
+          )
+            matched.set(node.id, node)
         }),
       )
       const revealed = pages.reduce((sum, answer) => sum + (answer.highlight_revealed ?? 0), 0)
-      const nodes = [...matched.values()]
-      const rows = nodes.map(rowOfNode)
+      const found = [...matched.values()].map((node) => ({ node, row: rowOfNode(node) }))
       return {
-        rows,
-        reasons: new Map(
-          nodes.map((node, index) => [(rows[index]?.email ?? '').toLowerCase(), node]),
-        ),
+        rows: found.map(({ row }) => row),
+        reasons: new Map(found.map(({ node, row }) => [rowReasonKey(row), node])),
         total,
         truncated: revealed < total,
       }

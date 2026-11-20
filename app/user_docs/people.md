@@ -61,7 +61,9 @@ default. Display holds, from the top:
 
 On the List, Who narrows the rows and a Highlight keeps only the people it
 picks and adds a column that says why: the groups, how many questions agents
-asked, the gap, or what needs fixing. On the Org chart, a Highlight opens the
+asked, the gap, or what needs fixing. The Groups and Needs fixing lists are
+built from the groups and the reporting lines, so they show only the person,
+the reason and the unit. On the Org chart, a Highlight opens the
 way to them. On the Org chart the search lists matching people, units and
 groups as you type; on the List it lists units and groups and your words narrow
 the rows. Use the arrow keys and Enter to pick one. Picking a unit sets Who,
@@ -193,8 +195,10 @@ in the same place on the card, and cards outside every coloured group fade.
 While Groups is on, cards drop their unit colour, so a colour on a card always
 means a group. In **Display**, under the **Groups** switch, one line says how
 many groups are coloured; **Choose groups** opens the list, where each group has
-its own switch with its colour and member count, and **Add a group…** adds one
-with a search. A slim key under
+its own switch with its colour and member count (with more than six, a search
+box filters them), and **Add a group…** adds one with a search. A group in a
+link that you can no longer see shows as **A group you can’t see**; switch it
+off to stop colouring it. A slim key under
 the toolbar, on both tabs, names each coloured group with its colour and member
 count; on the Org chart, hover a group in it (or move to it with Tab) to light up
 only its members. A group you switch off stays in Display, and the other groups

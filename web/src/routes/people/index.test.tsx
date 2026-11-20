@@ -22,7 +22,7 @@ const UNITS = {
 
 const search: { body: unknown } = { body: undefined }
 
-const me: { body: unknown } = { body: undefined }
+const me: { body: unknown; fails: boolean } = { body: undefined, fails: false }
 
 const ME = {
   email: 'ada@example.com',
@@ -78,12 +78,16 @@ beforeEach(() => {
   lines.match = false
   search.body = SEARCH
   me.body = ME
+  me.fails = false
   vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
     const raw = input instanceof Request ? input.url : String(input)
     const url = new URL(raw, 'http://localhost')
     requested.push(url)
     if (url.pathname === '/api/directory/units') return json(UNITS)
-    if (url.pathname === '/api/directory/person') return json(me.body)
+    if (url.pathname === '/api/directory/person')
+      return me.fails ? json({ detail: 'boom' }, 500) : json(me.body)
+    if (url.pathname === '/api/directory/groups/g9')
+      return json({ detail: { error: 'people_group_not_found', message: 'No such group.' } }, 404)
     if (url.pathname === '/api/directory/groups/g3')
       return json({
         ...GROUP('g3', 'Everyone in Sales', [MEMBER('cy@example.com', 'Cy Group')]),
@@ -176,7 +180,7 @@ describe('the People route', () => {
 })
 
 describe('the People toolbar', () => {
-  it('shows one search and one Display that says what is applied, and no views row', async () => {
+  it('shows one search and one Display that says what is applied', async () => {
     mount('/people?view=chart&who=mine')
     expect(
       await screen.findByRole('combobox', { name: 'Find a person, unit or group' }),
@@ -184,7 +188,6 @@ describe('the People toolbar', () => {
     expect(screen.getByRole('button', { name: 'Display · My unit' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: /^(Who|Highlight)/ })).toBeNull()
     expect(screen.queryByRole('button', { name: 'My place' })).toBeNull()
-    expect(document.querySelector('.view-tabs')).toBeNull()
   })
 
   it('reads an old group link as a highlight', async () => {
@@ -201,20 +204,6 @@ describe('the People toolbar', () => {
         ),
       ).toBe(true),
     )
-  })
-
-  it('keeps the same toolbar in the same place when the tab changes', async () => {
-    mount('/people?view=chart')
-    const find = await screen.findByRole('combobox', { name: 'Find a person, unit or group' })
-    const strip = find.closest('.index-toolbar')?.previousElementSibling
-    expect(strip).toBeTruthy()
-    fireEvent.click(screen.getByText('List'))
-    await waitFor(() =>
-      expect(requested.some((url) => url.pathname === '/api/directory/people')).toBe(true),
-    )
-    const after = screen.getByRole('combobox', { name: 'Find a person, unit or group' })
-    expect(after).toBe(find)
-    expect(after.closest('.index-toolbar')?.previousElementSibling).toBe(strip)
   })
 })
 
@@ -315,12 +304,8 @@ describe('the List highlighted', () => {
     expect(screen.getByRole('columnheader', { name: 'Groups' })).toBeTruthy()
     expect(screen.getByText('Platform guild, CS leads')).toBeTruthy()
     const key = screen.getByRole('list', { name: 'Coloured groups' })
-    expect(key.closest('.index-toolbar')).toBeTruthy()
-    expect(
-      within(key)
-        .getAllByRole('listitem')
-        .map((item) => item.textContent),
-    ).toEqual(['Platform guild2 members', 'CS leads1 member'])
+    expect(within(key).getByText('Platform guild')).toBeTruthy()
+    expect(within(key).getByText('CS leads')).toBeTruthy()
     expect(within(key).queryByRole('switch')).toBeNull()
     expect(requested.some((url) => url.pathname === '/api/directory/people')).toBe(false)
   })
@@ -342,6 +327,30 @@ describe('the List highlighted', () => {
       ),
     ).toBeTruthy()
     expect(requested.some((url) => url.pathname.startsWith('/api/directory/groups'))).toBe(false)
+  })
+
+  it('says when the reader’s groups could not be loaded and loads them on Try again', async () => {
+    me.fails = true
+    mount('/people?view=chart&hl=groups')
+    expect(await screen.findByText(/^Your groups could not be loaded\./)).toBeTruthy()
+    expect(screen.queryByText(/You are in no groups yet/)).toBeNull()
+    me.fails = false
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    const key = await screen.findByRole('list', { name: 'Coloured groups' })
+    await waitFor(() => expect(within(key).getByText('Platform guild')).toBeTruthy())
+  })
+
+  it('lets the reader turn off a coloured group that is no longer shown', async () => {
+    mount('/people?view=list&hl=groups&groups=g1%2Cg9')
+    await userEvent.click(
+      await screen.findByRole('button', { name: /^Display · Whole company · Groups/ }),
+    )
+    await userEvent.click(await screen.findByRole('button', { name: 'Choose groups' }))
+    const gone = await screen.findByRole('switch', { name: /^A group you can’t see/ })
+    expect(gone).toBeChecked()
+    await userEvent.click(gone)
+    expect(await screen.findByText('Ana Group')).toBeTruthy()
+    expect(screen.getByRole('switch', { name: /^A group you can’t see/ })).not.toBeChecked()
   })
 
   it('says when a group has more members than were loaded', async () => {

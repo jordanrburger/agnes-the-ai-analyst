@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react'
 import { IDENTITY_COLORS, type IdentityColor } from '../../patterns/identityColors'
 import { pluralize } from '../../patterns/pluralize'
 import { toast } from '../../patterns/toast'
-import { GROUP_MEMBERS_PAGE, PEOPLE_KEY, peopleApi, personKey } from './api'
+import { GROUP_MEMBERS_PAGE, PEOPLE_KEY, groupGone, peopleApi, personKey } from './api'
 import type { GroupOrigin, PeopleGroupMember } from './model'
 import { effectiveHighlight } from './peopleScope'
 import {
@@ -36,6 +36,7 @@ export interface LayerGroup {
   members: ReadonlySet<string>
   loading: boolean
   failed: boolean
+  gone: boolean
   retry: () => void
 }
 
@@ -151,6 +152,9 @@ function pickLoaded(results: UseQueryResult<LoadedGroup>[]): Loaded[] {
 
 const bySlot = (a: LayerGroup, b: LayerGroup) => (a.slot ?? 0) - (b.slot ?? 0)
 
+export const ownGroupsFailed = (layer: GroupsLayer): boolean =>
+  layer.own && layer.failed && layer.coloured.length === 0
+
 export function useGroupsLayer({
   enabled,
   search,
@@ -170,6 +174,7 @@ export function useGroupsLayer({
     enabled: asksOwn,
   })
   const deciding = asksOwn && own.isPending
+  const ownFailed = asksOwn && own.isError
   const ownGroups = own.data?.groups
   const ownLabels = useMemo(
     () => new Map((ownGroups ?? []).map((group) => [group.id, group.label])),
@@ -220,7 +225,8 @@ export function useGroupsLayer({
           colour: slot !== undefined ? GROUP_PALETTE[slot] : undefined,
           members: new Set((data?.members ?? []).map((member) => member.email.toLowerCase())),
           loading: on && Boolean(query?.pending),
-          failed: on && Boolean(query?.failed),
+          failed: Boolean(query?.failed),
+          gone: Boolean(query?.failed) && groupGone(query?.error),
           retry: () => void query?.refetch(),
         }
       }),
@@ -244,7 +250,7 @@ export function useGroupsLayer({
     })
     return [...seen.values()]
   }, [lit, loaded, listed])
-  const failing = lit.filter((group) => group.failed)
+  const failing = lit.filter((group) => group.failed && !group.gone)
   const full = coloured.length >= MAX_COLOURED_GROUPS
   const toggle = (id: string, on: boolean) => {
     if (!on) return onChange({ groups: groupsParam(coloured.filter((value) => value !== id)) })
@@ -273,13 +279,20 @@ export function useGroupsLayer({
     membership,
     rows,
     loading: deciding || lit.some((group) => group.loading),
-    failed: failing.length > 0,
-    error: failing.length > 0 ? loaded[listed.indexOf(failing[0]?.id ?? '')]?.error : undefined,
+    failed: ownFailed || failing.length > 0,
+    error: ownFailed
+      ? own.error
+      : failing.length > 0
+        ? loaded[listed.indexOf(failing[0]?.id ?? '')]?.error
+        : undefined,
     truncated: lit.some((group) => group.truncated),
     full,
     toggle,
     add,
-    retry: () => failing.forEach((group) => group.retry()),
+    retry: () => {
+      if (ownFailed) void own.refetch()
+      failing.forEach((group) => group.retry())
+    },
   }
 }
 

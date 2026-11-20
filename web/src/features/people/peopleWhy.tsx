@@ -10,6 +10,7 @@ import {
 import { fixWords, groupDots } from './orgChartNodes'
 import type { PeopleHighlight } from './peopleView'
 import type { WhyColumn } from './PeopleTable'
+import { rowReasonKey } from './useFixingRows'
 import type { LayerGroup } from './useGroupsLayer'
 
 export function rowOfMember(member: PeopleGroupMember): PeopleSearchRow {
@@ -65,7 +66,7 @@ export function whyColumn(
     return {
       header: 'Needs fixing',
       cell: (row) => {
-        const node = sources.reasons.get((row.email ?? '').toLowerCase())
+        const node = sources.reasons.get(rowReasonKey(row))
         return node ? (fixWords(node) ?? null) : null
       },
     }

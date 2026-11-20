@@ -1,5 +1,6 @@
 import { Button, ButtonInline, Collapsible, Switch } from '@keboola/design'
 import { useState, type ReactNode } from 'react'
+import { humanError } from '../../api/errorMessages'
 import { SkeletonBlock, StateView } from '../../patterns'
 import { OrgChartDots } from '../../patterns/OrgChart'
 import { formatNumber } from '../../patterns/numberFormat'
@@ -7,9 +8,12 @@ import { pluralize } from '../../patterns/pluralize'
 import { GroupAddPicker } from './GroupAddPicker'
 import { groupDots } from './orgChartNodes'
 import { MAX_COLOURED_GROUPS } from './peopleView'
-import type { GroupsLayer, LayerGroup } from './useGroupsLayer'
+import { QuickFilterRows } from './QuickFilter'
+import { ownGroupsFailed, type GroupsLayer, type LayerGroup } from './useGroupsLayer'
 
 const GROUPS_FULL = `At most ${MAX_COLOURED_GROUPS} groups are coloured at once. Turn one off to colour another.`
+
+const GROUP_NOUN = { one: 'group', other: 'groups' }
 
 const capitalised = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1)
 
@@ -20,7 +24,32 @@ export function membersText(group: LayerGroup): string | undefined {
   return pluralize(group.memberCount, 'member', 'members')
 }
 
+function groupName(group: LayerGroup): string | undefined {
+  if (group.label !== undefined) return group.label
+  if (group.gone) return 'A group you can’t see'
+  if (group.failed) return 'A group that could not be loaded'
+  return undefined
+}
+
+export function OwnGroupsFailed({ layer }: { layer: GroupsLayer }) {
+  return (
+    <StateView
+      state="failed"
+      message={`Your groups could not be loaded. ${humanError(layer.error)}`}
+      action={
+        <Button variant="secondary" onClick={layer.retry}>
+          Try again
+        </Button>
+      }
+    />
+  )
+}
+
 function description(group: LayerGroup): ReactNode {
+  if (group.gone)
+    return group.on
+      ? 'It is not shown in People any more. Turn it off to stop colouring it.'
+      : 'It is not shown in People any more.'
   if (group.failed)
     return (
       <span className="tw:flex tw:items-center tw:gap-2">
@@ -53,14 +82,51 @@ function groupsEmptyText(layer: GroupsLayer): string {
 function foldedSummary(layer: GroupsLayer): string {
   const lit = layer.groups.filter((group) => group.on).length
   if (layer.deciding) return 'Loading your groups'
+  if (ownGroupsFailed(layer)) return 'Your groups could not be loaded'
   if (lit === 0) return 'No group coloured'
   return `${pluralize(lit, 'group', 'groups')} coloured`
+}
+
+function GroupSwitches({ layer }: { layer: GroupsLayer }) {
+  return (
+    <QuickFilterRows
+      rows={layer.groups}
+      noun={GROUP_NOUN}
+      searchText={(group) => groupName(group) ?? ''}
+      nothingFound="No group matches."
+    >
+      {(visible) => (
+        <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-2 tw:p-0">
+          {visible.map((group) => {
+            const name = groupName(group)
+            return (
+              <li key={group.id}>
+                {name === undefined ? (
+                  <SkeletonBlock label="Loading a group" lines={1} />
+                ) : (
+                  <Switch
+                    checked={group.on}
+                    disabled={!group.on && layer.full}
+                    onCheckedChange={(on: boolean) => layer.toggle(group.id, on)}
+                    description={description(group)}
+                  >
+                    {name}
+                  </Switch>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </QuickFilterRows>
+  )
 }
 
 export function GroupsControls({ layer }: { layer: GroupsLayer }) {
   const [picking, setPicking] = useState(false)
   const [open, setOpen] = useState(false)
   const lit = layer.groups.filter((group) => group.on && group.colour)
+  const ownFailed = ownGroupsFailed(layer)
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
       <div className="tw:flex tw:items-center tw:gap-2 tw:pl-3">
@@ -78,27 +144,19 @@ export function GroupsControls({ layer }: { layer: GroupsLayer }) {
         >
           {layer.deciding ? (
             <StateView state="loading" message="Loading your groups" />
-          ) : layer.groups.length === 0 ? (
-            <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">{groupsEmptyText(layer)}</p>
           ) : (
-            <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-2 tw:p-0">
-              {layer.groups.map((group) => (
-                <li key={group.id}>
-                  {group.label === undefined ? (
-                    <SkeletonBlock label="Loading a group" lines={1} />
-                  ) : (
-                    <Switch
-                      checked={group.on}
-                      disabled={!group.on && layer.full}
-                      onCheckedChange={(on: boolean) => layer.toggle(group.id, on)}
-                      description={description(group)}
-                    >
-                      {group.label}
-                    </Switch>
-                  )}
-                </li>
-              ))}
-            </ul>
+            <>
+              {ownFailed && <OwnGroupsFailed layer={layer} />}
+              {layer.groups.length > 0 ? (
+                <GroupSwitches layer={layer} />
+              ) : (
+                !ownFailed && (
+                  <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+                    {groupsEmptyText(layer)}
+                  </p>
+                )
+              )}
+            </>
           )}
           {layer.full && (
             <p className="tw:m-0 tw:text-xs tw:text-muted-foreground">{GROUPS_FULL}</p>

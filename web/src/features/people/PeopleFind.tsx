@@ -45,7 +45,7 @@ export function PeopleFind({
   onQuery: (next: string) => void
   onPerson: (email: string) => void
   onUnit: (unit: string) => void
-  onGroup: (id: string) => void
+  onGroup: (id: string, label: string) => void
 }) {
   const listId = useId()
   const box = useRef<HTMLDivElement>(null)
@@ -102,7 +102,7 @@ export function PeopleFind({
         key: `group:${row.id}`,
         title: row.label,
         sub: pluralize(row.member_count, 'member'),
-        pick: () => onGroup(row.id),
+        pick: () => onGroup(row.id, row.label),
       })),
     },
   ].filter((section) => section.options.length > 0)

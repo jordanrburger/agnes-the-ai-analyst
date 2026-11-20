@@ -207,23 +207,32 @@ export interface WhyColumn {
   cell: (row: PeopleSearchRow) => ReactNode
 }
 
-export function peopleColumns(links: PeopleLinks, why?: WhyColumn): Column<PeopleSearchRow>[] {
+export type PeopleRowFacts = 'all' | 'placement'
+
+export function peopleColumns(
+  links: PeopleLinks,
+  why?: WhyColumn,
+  facts: PeopleRowFacts = 'all',
+): Column<PeopleSearchRow>[] {
+  const person: Column<PeopleSearchRow> = {
+    id: 'person',
+    header: 'Person',
+    cell: (row) => <NameCell row={row} links={links} />,
+  }
+  const reason: Column<PeopleSearchRow>[] = why
+    ? [{ id: 'why', header: why.header, cell: why.cell, col: { width: '260px' } }]
+    : []
+  const unit: Column<PeopleSearchRow> = {
+    id: 'unit',
+    header: 'Unit',
+    cell: (row) => unitLabel(row.unit_path) || row.unit || '',
+    col: { width: '200px' },
+    compact: 'hide',
+  }
+  if (facts === 'placement') return [person, ...reason, unit]
   return [
-    {
-      id: 'person',
-      header: 'Person',
-      cell: (row) => <NameCell row={row} links={links} />,
-    },
-    ...(why
-      ? [
-          {
-            id: 'why',
-            header: why.header,
-            cell: why.cell,
-            col: { width: '260px' },
-          } satisfies Column<PeopleSearchRow>,
-        ]
-      : []),
+    person,
+    ...reason,
     {
       id: 'answers_for',
       header: ANSWERS_HEADER,
@@ -231,13 +240,7 @@ export function peopleColumns(links: PeopleLinks, why?: WhyColumn): Column<Peopl
       col: { width: '280px' },
       compact: 'hide',
     },
-    {
-      id: 'unit',
-      header: 'Unit',
-      cell: (row) => unitLabel(row.unit_path) || row.unit || '',
-      col: { width: '200px' },
-      compact: 'hide',
-    },
+    unit,
     {
       id: 'reports_to',
       header: 'Reports to',

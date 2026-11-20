@@ -3,9 +3,9 @@ import { useEffect } from 'react'
 import { OrgChartDots } from '../../patterns/OrgChart'
 import { formatNumber } from '../../patterns/numberFormat'
 import { pluralWord } from '../../patterns/pluralize'
-import { membersText } from './GroupsControls'
+import { OwnGroupsFailed, membersText } from './GroupsControls'
 import { groupDots } from './orgChartNodes'
-import type { GroupsLayer, LayerGroup } from './useGroupsLayer'
+import { ownGroupsFailed, type GroupsLayer, type LayerGroup } from './useGroupsLayer'
 
 const bySlot = (a: LayerGroup, b: LayerGroup) => (a.slot ?? 0) - (b.slot ?? 0)
 
@@ -27,6 +27,12 @@ export function GroupsKey({
   useEffect(() => () => onHover?.(undefined), [onHover])
   if (layer.deciding) return null
   const lit = layer.groups.filter((group) => group.on && group.label !== undefined).sort(bySlot)
+  if (ownGroupsFailed(layer))
+    return (
+      <div className="tw:basis-full">
+        <OwnGroupsFailed layer={layer} />
+      </div>
+    )
   if (layer.coloured.length === 0)
     return (
       <p className="tw:m-0 tw:basis-full tw:text-sm tw:text-muted-foreground">{emptyText(layer)}</p>

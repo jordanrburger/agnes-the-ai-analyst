@@ -39,6 +39,7 @@ function layerWithAllOff(): GroupsLayer {
         members: new Set(),
         loading: false,
         failed: false,
+        gone: false,
         retry: () => undefined,
       },
     ],

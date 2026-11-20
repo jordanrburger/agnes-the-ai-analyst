@@ -6,7 +6,7 @@ import { ApiError } from '../../api/errors'
 import { AppLink, Note, StateView } from '../../patterns'
 import { formatNumber } from '../../patterns/numberFormat'
 import { pluralize, pluralWord } from '../../patterns/pluralize'
-import { peopleApi, personKey } from './api'
+import { groupGone, peopleApi, personKey } from './api'
 import { linesMissing, linesName, personName, type LinesNode } from './model'
 import { OrgChart, OrgChartReserve, type OrgChartTop } from '../../patterns/OrgChart'
 import {
@@ -49,17 +49,6 @@ function viewUnavailable(error: unknown): boolean {
     detail !== null &&
     'error' in detail &&
     (detail as { error: unknown }).error === 'reporting_lines_view_unavailable'
-  )
-}
-
-function groupGone(error: unknown): boolean {
-  if (!(error instanceof ApiError) || error.status !== 404) return false
-  const detail = error.detail
-  return (
-    typeof detail === 'object' &&
-    detail !== null &&
-    'error' in detail &&
-    (detail as { error: unknown }).error === 'people_group_not_found'
   )
 }
 

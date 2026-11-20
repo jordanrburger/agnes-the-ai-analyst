@@ -456,6 +456,28 @@ export function agentLedUnits(units: readonly UnitNode[]): UnitNode[] {
   return flattenUnits(units).filter((unit) => isAgentLed(unit) && unit.lead)
 }
 
+export function placedUnitPath(
+  entry: { unit?: string | null; unit_path?: readonly string[] | null },
+  units: readonly UnitNode[],
+): string[] | null {
+  const explicit = (entry.unit_path ?? []).filter(Boolean)
+  if (explicit.length > 0) return explicit
+  const name = entry.unit
+  if (!name?.trim()) return null
+  const found = flattenUnits(units)
+    .filter((unit) => !isAgentLed(unit) && unit.unit_path.at(-1) === name)
+    .map((unit) => unit.unit_path)
+  const [only, ...others] = found
+  if (!only) return [name]
+  if (others.length === 0) return [...only]
+  const common: string[] = []
+  for (const [index, part] of only.entries()) {
+    if (!others.every((path) => path[index] === part)) break
+    common.push(part)
+  }
+  return common.length > 0 ? common : null
+}
+
 export type LinesNode = components['schemas']['ReportingLinesNode']
 export type LinesAnswer = components['schemas']['ReportingLines']
 

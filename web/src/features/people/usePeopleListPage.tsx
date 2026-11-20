@@ -4,7 +4,7 @@ import { useNavigate } from '@tanstack/react-router'
 import { useMemo } from 'react'
 import type { IndexPageBase, IndexPageSingle } from '../../patterns'
 import { matchesAllTerms } from '../../patterns/quickFilter'
-import { peopleApi, peopleKey, searchAll, SEARCH_EVERY_BOUND } from './api'
+import { peopleApi, peopleKey, searchAll, SEARCH_EVERY_BOUND, unitsKey } from './api'
 import {
   ACCOUNTS_ONLY,
   AccountsOnlyNote,
@@ -14,7 +14,15 @@ import {
 } from './PeopleIndex'
 import { peopleColumns } from './PeopleTable'
 import { PeopleToolbar } from './PeopleToolbar'
-import { GROUPS_PATH, personHref, unitPathOf, unitParam, type PeopleSearchRow } from './model'
+import {
+  GROUPS_PATH,
+  personHref,
+  placedUnitPath,
+  unitPathOf,
+  unitParam,
+  type PeopleSearchRow,
+  type UnitNode,
+} from './model'
 import {
   NOT_IN_DIRECTORY_PARAM,
   agentPanelHref,
@@ -33,19 +41,31 @@ import { useMineUnit } from './useMineUnit'
 
 function narrow(
   rows: readonly PeopleSearchRow[],
-  { q, unit, outside }: { q: string | undefined; unit: string | undefined; outside: boolean },
+  {
+    q,
+    unit,
+    outside,
+    units,
+  }: {
+    q: string | undefined
+    unit: string | undefined
+    outside: boolean
+    units: readonly UnitNode[]
+  },
 ): PeopleSearchRow[] {
   const prefix = unit && !outside ? unitPathOf(unit) : undefined
   return rows
     .filter((row) => (outside ? !row.in_directory : true))
-    .filter((row) =>
-      prefix ? prefix.every((part, index) => row.unit_path?.[index] === part) : true,
-    )
-    .filter((row) =>
-      q
-        ? matchesAllTerms([row.name ?? '', row.email ?? '', row.title ?? '', row.unit ?? ''], q)
-        : true,
-    )
+    .filter((row) => {
+      const path = placedUnitPath(row, units) ?? []
+      if (prefix && !prefix.every((part, index) => path[index] === part)) return false
+      return q
+        ? matchesAllTerms(
+            [row.name ?? '', row.email ?? '', row.title ?? '', row.unit ?? '', ...path],
+            q,
+          )
+        : true
+    })
     .sort((a, b) => (a.name ?? a.email ?? '').localeCompare(b.name ?? b.email ?? ''))
 }
 
@@ -72,7 +92,11 @@ export function usePeopleListPage({
   const fixing = useFixingRows({
     enabled: enabled && scope.client === 'fixing' && !scope.waiting && !scope.unavailable,
     unit: outside ? undefined : scope.unit,
+    includeAgents: includeAgents(search),
   })
+  const placing = enabled && scope.client === 'groups' && !outside
+  const units = useQuery({ queryKey: unitsKey, queryFn: peopleApi.units, enabled: placing })
+  const unitTree = units.data?.units
   const remote = enabled && scope.client === undefined && !scope.waiting
   const query = {
     q: search.q,
@@ -100,9 +124,9 @@ export function usePeopleListPage({
   const clientRows = scope.unavailable
     ? []
     : scope.client === 'groups'
-      ? narrow(groupRows, { q: search.q, unit: scope.unit, outside })
+      ? narrow(groupRows, { q: search.q, unit: scope.unit, outside, units: unitTree ?? [] })
       : scope.client === 'fixing'
-        ? narrow(fixing.data?.rows ?? [], { q: search.q, unit: undefined, outside })
+        ? narrow(fixing.data?.rows ?? [], { q: search.q, unit: undefined, outside, units: [] })
         : undefined
   const clientTruncated = scope.unavailable
     ? false
@@ -127,7 +151,7 @@ export function usePeopleListPage({
   const clientPending = scope.unavailable
     ? false
     : scope.client === 'groups'
-      ? layer.loading
+      ? layer.loading || (placing && Boolean(scope.unit) && units.isPending)
       : scope.client === 'fixing'
         ? fixing.isPending
         : false
@@ -190,7 +214,7 @@ export function usePeopleListPage({
             resetScroll: false,
           })
         }
-        onGroup={(id) => layer.add(id, undefined, { q: undefined })}
+        onGroup={(id, label) => layer.add(id, label, { q: undefined })}
       />
     ),
     secondaryAction: email ? { label: 'My card', href: personHref(email) } : undefined,
@@ -233,6 +257,7 @@ export function usePeopleListPage({
           person: (picked) => personPanelHref(search, 'list', picked),
         },
         whyColumn(hl, { membership: layer.membership, reasons }),
+        clientRows ? 'placement' : 'all',
       ),
       rowKey: (row: PeopleSearchRow) => `${row.kind}:${row.key}`,
       onRowActivate: open,

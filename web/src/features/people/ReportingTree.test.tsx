@@ -323,6 +323,7 @@ function layerGroup(id: string, label: string, slot: number, members: string[]):
     members: new Set(members),
     loading: false,
     failed: false,
+    gone: false,
     retry: () => undefined,
   }
 }

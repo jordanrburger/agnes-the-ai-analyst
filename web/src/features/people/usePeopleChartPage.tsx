@@ -104,7 +104,7 @@ export function usePeopleChartPage({
         onFindPerson={(focus) =>
           go({ from: undefined, focus, person: focus, agent: undefined, q: undefined }, true)
         }
-        onGroup={(id) => layer.add(id, undefined, { q: undefined })}
+        onGroup={(id, label) => layer.add(id, label, { q: undefined })}
       />
     ),
     aside,

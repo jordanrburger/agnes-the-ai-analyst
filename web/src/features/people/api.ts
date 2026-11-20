@@ -161,6 +161,17 @@ function linesPath(query: LinesQuery): string {
   return `/api/directory/reporting-lines?${params.toString()}`
 }
 
+export function groupGone(error: unknown): boolean {
+  if (!(error instanceof ApiError) || error.status !== 404) return false
+  const detail = error.detail
+  return (
+    typeof detail === 'object' &&
+    detail !== null &&
+    'error' in detail &&
+    (detail as { error: unknown }).error === 'people_group_not_found'
+  )
+}
+
 export const reportingLines = (query: LinesQuery): Promise<LinesAnswer> =>
   call('GET', linesPath(query))
 
