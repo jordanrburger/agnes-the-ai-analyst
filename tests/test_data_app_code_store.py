@@ -97,8 +97,8 @@ def test_git_failures_raise_instead_of_looking_empty(repo):
 def test_commit_message_cannot_forge_a_commit_record(repo):
     a = _commit(repo, {"a.js": b"1\n"}, None, "p@x")
     forged = "x\x1e" + "f" * 40 + "\x1fn\x1f" + code_store.AGENT_GIT_EMAIL + "\x1f2026-01-01T00:00:00+00:00\x1fm\x1f"
-    _commit(repo, {"a.js": b"2\n"}, a, "p@x", message=forged)
-    log = code_store.commits_between(repo, a, "main")
+    b = _commit(repo, {"a.js": b"2\n"}, a, "p@x", message=forged)
+    log = code_store.commits_between(repo, a, b)
     assert len(log) == 1 and log[0].agent is False and log[0].files == ["a.js"]
 
 
@@ -198,4 +198,38 @@ def test_branch_moved_when_ref_update_loses_race(repo, monkeypatch):
 
     monkeypatch.setattr(code_store, "_run", racing)
     with pytest.raises(code_store.BranchMoved):
+        _write(repo, base, [code_store.Put("app.js", b"2\n")])
+
+
+def test_option_like_revisions_are_refused_and_write_nothing(repo, tmp_path):
+    sha = _commit(repo, {"a.js": b"1\n"}, None, "p@x")
+    target = tmp_path / "pwned"
+    bad = f"--output={target}"
+    calls = [
+        lambda: code_store.list_tree(repo, bad, max_entries=5),
+        lambda: code_store.read_file(repo, bad, "a.js", max_bytes=10),
+        lambda: code_store.changes(repo, bad, sha),
+        lambda: code_store.commits_between(repo, bad, sha),
+        lambda: code_store.merge_base(repo, bad, sha),
+        lambda: code_store.is_ancestor(repo, sha, bad),
+        lambda: _write(repo, bad, [code_store.Put("a.js", b"2\n")]),
+        lambda: _write(repo, sha, [code_store.Restore("a.js", bad)]),
+    ]
+    for call in calls:
+        with pytest.raises(code_store.CodeStoreError):
+            call()
+    assert not target.exists()
+
+
+def test_update_ref_fault_is_not_reported_as_branch_moved(repo, monkeypatch):
+    base = _commit(repo, {"app.js": b"1\n"}, None, "p@x")
+    real = code_store.git
+
+    def failing(path, *args, **kw):
+        if args[0] == "update-ref":
+            return subprocess.CompletedProcess(args, 1, b"", b"cannot lock ref")
+        return real(path, *args, **kw)
+
+    monkeypatch.setattr(code_store, "git", failing)
+    with pytest.raises(code_store.CodeStoreError, match="cannot lock ref"):
         _write(repo, base, [code_store.Put("app.js", b"2\n")])

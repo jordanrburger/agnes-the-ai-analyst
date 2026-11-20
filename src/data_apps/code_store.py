@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -91,6 +92,18 @@ def _run(slug: str, *args: str, input: Optional[bytes] = None, env: Optional[dic
     return r.stdout
 
 
+_SHA = re.compile(r"[0-9a-f]{40}")
+
+
+def _sha(slug: str, value: str) -> str:
+    if not isinstance(value, str) or not _SHA.fullmatch(value):
+        raise CodeStoreError("not a commit sha")
+    r = git(repo_path(slug), "rev-parse", "--verify", "--end-of-options", f"{value}^{{commit}}")
+    if r.returncode != 0:
+        raise CodeStoreError(f"unknown revision {value}")
+    return value
+
+
 def _numstat(raw: bytes) -> list[tuple[str, str, str, Optional[str]]]:
     tokens = raw.split(b"\x00")
     rows = []
@@ -112,6 +125,7 @@ def _numstat(raw: bytes) -> list[tuple[str, str, str, Optional[str]]]:
 
 
 def list_tree(repo_slug: str, sha: str, *, max_entries: int) -> TreeListing:
+    sha = _sha(repo_slug, sha)
     ls = _run(repo_slug, "ls-tree", "-r", "-l", "-z", sha)
     selected: list[tuple[str, int]] = []
     truncated = False
@@ -138,9 +152,8 @@ def list_tree(repo_slug: str, sha: str, *, max_entries: int) -> TreeListing:
 
 
 def read_file(repo_slug: str, sha: str, path: str, *, max_bytes: int) -> Optional[FileContent]:
+    sha = _sha(repo_slug, sha)
     spec = f"{sha}:{path}"
-    if git(repo_path(repo_slug), "cat-file", "-e", sha).returncode != 0:
-        raise CodeStoreError(f"unknown revision {sha}")
     size_run = git(repo_path(repo_slug), "cat-file", "-s", spec)
     if size_run.returncode != 0:
         return None
@@ -158,6 +171,8 @@ def read_file(repo_slug: str, sha: str, path: str, *, max_bytes: int) -> Optiona
 
 
 def changes(repo_slug: str, base: str, head: str) -> list[FileChange]:
+    base = _sha(repo_slug, base)
+    head = _sha(repo_slug, head)
     stat = _run(repo_slug, "diff", "--numstat", "-z", "-M", base, head)
     status = _run(repo_slug, "diff", "--name-status", "-z", "-M", base, head)
     tokens = status.split(b"\x00")
@@ -188,7 +203,8 @@ def changes(repo_slug: str, base: str, head: str) -> list[FileChange]:
 
 
 def commits_between(repo_slug: str, base: Optional[str], head: str, *, limit: int = 200) -> list[CommitInfo]:
-    rev = f"{base}..{head}" if base else head
+    head = _sha(repo_slug, head)
+    rev = f"{_sha(repo_slug, base)}..{head}" if base else head
     raw = _run(
         repo_slug,
         "log",
@@ -231,6 +247,8 @@ def commits_between(repo_slug: str, base: Optional[str], head: str, *, limit: in
 
 
 def merge_base(repo_slug: str, a: str, b: str) -> Optional[str]:
+    a = _sha(repo_slug, a)
+    b = _sha(repo_slug, b)
     r = git(repo_path(repo_slug), "merge-base", a, b)
     if r.returncode == 0:
         return r.stdout.decode().strip() or None
@@ -240,6 +258,8 @@ def merge_base(repo_slug: str, a: str, b: str) -> Optional[str]:
 
 
 def is_ancestor(repo_slug: str, a: str, b: str) -> bool:
+    a = _sha(repo_slug, a)
+    b = _sha(repo_slug, b)
     r = git(repo_path(repo_slug), "merge-base", "--is-ancestor", a, b)
     if r.returncode == 0:
         return True
@@ -332,6 +352,10 @@ def write_commit(
 ) -> str:
     for path in _touched(ops):
         safe_path(path)
+    base = _sha(repo_slug, base)
+    for op in ops:
+        if isinstance(op, Restore):
+            _sha(repo_slug, op.from_sha)
     ref = f"refs/heads/{branch}"
     head = _run(repo_slug, "rev-parse", "--verify", f"{ref}^{{commit}}").decode().strip()
     if head != base:
@@ -368,5 +392,8 @@ def write_commit(
         new = _run(repo_slug, "commit-tree", tree, "-p", head, "-m", message, env=env).decode().strip()
     updated = git(repo_path(repo_slug), "update-ref", ref, new, head)
     if updated.returncode != 0:
-        raise BranchMoved(branch)
+        current = git(repo_path(repo_slug), "rev-parse", "--verify", f"{ref}^{{commit}}")
+        if current.returncode == 0 and current.stdout.decode().strip() != head:
+            raise BranchMoved(branch)
+        raise CodeStoreError(updated.stderr.decode("utf-8", "replace").strip() or "git update-ref failed")
     return new
