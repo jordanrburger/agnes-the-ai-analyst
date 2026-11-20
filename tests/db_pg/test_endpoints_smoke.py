@@ -1680,6 +1680,28 @@ class TestArtifactsHandoverSmoke:
         assert c.post(f"{self._BASE}/reassign", json=body, headers=h).status_code == 403
 
 
+class TestArtifactsOverviewSmoke:
+    _BASE = "/api/admin/artifacts"
+
+    def test_overview_and_interventions_answer_on_both_backends(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        pg = seeded_app_both["backend"] != "duckdb"
+        overview = c.get(f"{self._BASE}/overview", params={"section": "services"}, headers=h)
+        retried = c.post(f"{self._BASE}/previews/retry-failed", json={"reason": "smoke"}, headers=h)
+        if pg:
+            assert (overview.status_code, retried.status_code) == (200, 200)
+            assert overview.json()["section"] == "services"
+            assert set(retried.json()) == {"requeued", "remaining", "cap"}
+        else:
+            assert {overview.status_code, retried.status_code} == {501}
+
+    def test_requires_admin(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        assert c.get(f"{self._BASE}/overview", headers=h).status_code == 403
+        assert c.post(f"{self._BASE}/previews/retry-failed", json={"reason": "x"}, headers=h).status_code == 403
+        assert c.post(f"{self._BASE}/missing/public-link/off", json={"reason": "x"}, headers=h).status_code == 403
+
+
 class TestArtifactAccessRequestsSmoke:
     _BASE = "/api/artifacts/access-requests"
 
