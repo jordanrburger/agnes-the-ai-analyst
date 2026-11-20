@@ -4,6 +4,7 @@ import { useId, useState } from 'react'
 import { AppLink, ChatCard, ChatCardActions, ChatCardHead, Note } from '../../patterns'
 import { LeaveGuard } from '../../patterns/leaveGuard'
 import { toast } from '../../patterns/toast'
+import { placeErrors } from '../../api/errorMessages'
 import type { AppSecretCard, AppSecretSaved, SettingsChangesClient, TokenKind } from './api'
 
 type KindCopy = { kind: TokenKind; title: string; tag?: string; description: string; owner: string }
@@ -28,43 +29,10 @@ const KIND: Record<TokenKind, KindCopy> = {
 
 const KINDS: readonly KindCopy[] = [KIND.service, KIND.personal]
 
-type Field = 'owner' | 'value' | 'card'
-
-const ERRORS: Record<string, { field: Field; text: string }> = {
-  forbidden: {
-    field: 'card',
-    text: 'Only the app’s owner, a collaborator or an admin can do this. Ask one of them.',
-  },
-  token_owner_contains_secret: {
-    field: 'owner',
-    text: 'This field holds the token. Type who owns it instead.',
-  },
-  secret_value_too_large: { field: 'value', text: 'The value is longer than 8 KiB.' },
-  too_many_secrets: {
-    field: 'card',
-    text: 'The app already has 64 secrets. Remove one on the app’s page first.',
-  },
-  vault_key_not_configured: {
-    field: 'card',
-    text: 'Agnes cannot store secrets until an admin sets its vault key.',
-  },
-  operation_in_progress: {
-    field: 'card',
-    text: 'The app is busy with another change. Try again in a moment.',
-  },
-  data_app_not_found: { field: 'card', text: 'The app no longer exists.' },
-}
-
-const FAILED = { field: 'card' as Field, text: 'That didn’t work. Try again.' }
-
-const failureOf = (error: unknown): { field: Field; text: string } => {
-  const detail = (error as { detail?: unknown } | null)?.detail
-  if (typeof detail === 'string') return ERRORS[detail.split(':')[0] ?? ''] ?? FAILED
-  if (detail && typeof detail === 'object' && 'message' in detail && detail.message) {
-    return { field: 'card', text: String(detail.message) }
-  }
-  return FAILED
-}
+const FIELD_CODES = {
+  token_owner: ['token_owner_contains_secret'],
+  value: ['secret_value_too_large'],
+} as const
 
 type Step = 'closed' | 'form' | 'saved' | 'deployed'
 
@@ -81,14 +49,19 @@ export function AppSecretOfferCard({
   const [owner, setOwner] = useState('')
   const [value, setValue] = useState('')
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<{ field: Field; text: string } | null>(null)
+  const [error, setError] = useState<unknown>(null)
   const [saved, setSaved] = useState<AppSecretSaved | null>(null)
   const live = useQuery({
     queryKey: ['data-app-secrets', card.app_slug],
     queryFn: () => client.appSecrets(card),
     retry: false,
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
   })
   const chosen = KIND[kind]
+  const placed = placeErrors(error, FIELD_CODES)
+  const ownerError = placed.at('token_owner')
+  const valueError = placed.at('value')
   const stored =
     saved !== null ||
     (live.data ? live.data.secrets.some((entry) => entry.name === card.name) : card.stored)
@@ -102,7 +75,7 @@ export function AppSecretOfferCard({
       },
       (failure: unknown) => {
         setBusy(false)
-        setError(failureOf(failure))
+        setError(failure)
       },
     )
   }
@@ -176,30 +149,36 @@ export function AppSecretOfferCard({
               </RadioGroup.Item>
             ))}
           </RadioGroup>
-          <FormGroup state={error?.field === 'owner' ? 'error' : undefined}>
+          <FormGroup state={ownerError ? 'error' : undefined}>
             <Label htmlFor={ids.owner}>{chosen.owner}</Label>
             <FormGroup.TextInput
               id={ids.owner}
               maxLength={120}
               value={owner}
-              onValueChange={setOwner}
+              onValueChange={(next) => {
+                setOwner(next)
+                if (ownerError) setError(null)
+              }}
             />
-            {error?.field === 'owner' && <FormGroup.Error>{error.text}</FormGroup.Error>}
+            {ownerError && <FormGroup.Error>{ownerError}</FormGroup.Error>}
           </FormGroup>
           {kind === 'personal' && (
             <Note tone="warn">
               {`${card.app_name} will act as ${owner.trim() || 'this person'}. When they leave or lose access, it stops working until someone replaces the token.`}
             </Note>
           )}
-          <FormGroup state={error?.field === 'value' ? 'error' : undefined}>
+          <FormGroup state={valueError ? 'error' : undefined}>
             <Label htmlFor={ids.value}>{card.name}</Label>
             <PasswordInput
               id={ids.value}
               autoComplete="off"
               value={value}
-              onChange={(event) => setValue(event.target.value)}
+              onChange={(event) => {
+                setValue(event.target.value)
+                if (valueError) setError(null)
+              }}
             />
-            {error?.field === 'value' && <FormGroup.Error>{error.text}</FormGroup.Error>}
+            {valueError && <FormGroup.Error>{valueError}</FormGroup.Error>}
           </FormGroup>
           <LeaveGuard dirty={value !== '' || owner.trim() !== ''} />
           <ChatCardActions note="The audit log records who set it and who owns the token, never the value.">
@@ -244,9 +223,9 @@ export function AppSecretOfferCard({
           </AppLink>
         </ChatCardActions>
       )}
-      {error?.field === 'card' && (
+      {placed.rest && (
         <Note tone="neutral" icon="danger">
-          {error.text}
+          {placed.rest}
         </Note>
       )}
     </ChatCard>

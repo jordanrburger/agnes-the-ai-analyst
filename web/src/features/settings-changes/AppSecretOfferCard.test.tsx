@@ -82,7 +82,7 @@ describe('AppSecretOfferCard', () => {
     fill('storage-token-1', 'storage-token-1')
     expect(await screen.findByRole('alert')).toHaveProperty(
       'textContent',
-      'This field holds the token. Type who owns it instead.',
+      'This field holds the token itself. Type who owns the token, such as a team or a technical account.',
     )
     expect(client.deployApp).not.toHaveBeenCalled()
   })
