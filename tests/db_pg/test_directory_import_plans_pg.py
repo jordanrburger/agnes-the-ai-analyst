@@ -135,6 +135,28 @@ def test_the_same_file_twice_is_no_change_and_applying_twice_keeps_the_version(t
     assert _apply(client, admin, first["plan_id"], key="k1").json()["plan_id"] == first["plan_id"]
 
 
+def test_reverting_an_import_that_added_a_person_departs_them_with_the_grace_period(tmp_path, monkeypatch, pg_engine):
+    from src.repositories import directory_repo
+
+    client, admin = _client(tmp_path, monkeypatch, pg_engine)
+    assert client.put(f"{BASE}/hr", json={"generated_at": NEW, "rows": _rows(2)}, headers=admin).status_code == 200
+    added = _plan(client, admin, rows=_rows(3)).json()
+    assert _apply(client, admin, added["plan_id"]).status_code == 200
+    undo = client.post(f"{BASE}/hr/imports/{added['plan_id']}/revert", headers=admin).json()
+    assert _apply(client, admin, undo["plan_id"]).status_code == 200
+    with pg_engine.connect() as conn:
+        marked = conn.execute(
+            sa.text(
+                "SELECT count(*) FROM directory_source_rows WHERE email = 'p2@example.com' AND removed_at IS NOT NULL"
+            )
+        ).scalar()
+    departed, _more = directory_repo().departed(10)
+    assert (marked, _held(client, admin), [d["email"] for d in departed]) == (1, 2, ["p2@example.com"])
+    redo = client.post(f"{BASE}/hr/imports/{undo['plan_id']}/revert", headers=admin).json()
+    assert _apply(client, admin, redo["plan_id"]).status_code == 200
+    assert (_held(client, admin), directory_repo().departed(10)) == (3, ([], False))
+
+
 def test_upsert_changes_one_person_and_delete_removes_one_from_one_source(tmp_path, monkeypatch, pg_engine):
     client, admin = _client(tmp_path, monkeypatch, pg_engine)
     assert client.put(f"{BASE}/hr", json={"generated_at": NEW, "rows": _rows(4)}, headers=admin).status_code == 200
@@ -175,11 +197,14 @@ def test_a_removed_source_comes_back_with_its_place_and_the_first_import_reverts
     assert _apply(client, admin, first["plan_id"]).status_code == 200
     assert client.put(f"{BASE}/lms", json={"generated_at": NEW, "rows": _rows(2)}, headers=admin).status_code == 200
     assert client.patch(f"{BASE}/lms", json={"rank": 1}, headers=admin).status_code == 200
+    assert client.patch(f"{BASE}/lms", json={"held_empty": ["title"]}, headers=admin).status_code == 200
 
     removed = client.delete(f"{BASE}/lms", headers=admin).json()
     assert _held(client, admin, "lms") is None
     back = client.post(f"{BASE}/lms/imports/{removed['plan_id']}/revert", headers=admin).json()
     assert _apply(client, admin, back["plan_id"], source="lms").status_code == 200
+    sources = client.get(BASE, headers=admin).json()["sources"]
+    assert next(s["held_empty"] for s in sources if s["source"] == "lms") == ["title"]
     sources = client.get(BASE, headers=admin).json()["sources"]
     assert [(s["source"], s["rank"], s["row_count"]) for s in sources if s["kind"] == "import"] == [
         ("lms", 1, 2),
@@ -189,6 +214,29 @@ def test_a_removed_source_comes_back_with_its_place_and_the_first_import_reverts
     undo = client.post(f"{BASE}/hr/imports/{first['plan_id']}/revert", headers=admin).json()
     assert _apply(client, admin, undo["plan_id"]).status_code == 200
     assert _held(client, admin) is None
+
+
+def test_a_revert_that_changes_no_row_still_brings_back_the_held_empty_fields(tmp_path, monkeypatch, pg_engine):
+    client, admin = _client(tmp_path, monkeypatch, pg_engine)
+    row = {"email": "p0@example.com", "unit": "Sales", "title": ""}
+    assert client.put(f"{BASE}/hr", json={"generated_at": OLD, "rows": [row]}, headers=admin).status_code == 200
+    lms = {"generated_at": OLD, "rows": [{**row, "title": "Engineer"}]}
+    assert client.put(f"{BASE}/lms", json=lms, headers=admin).status_code == 200
+    changed = _plan(client, admin, rows=[{**row, "unit": "Support"}]).json()
+    assert _apply(client, admin, changed["plan_id"]).status_code == 200
+    assert _apply(client, admin, _plan(client, admin, rows=[row]).json()["plan_id"]).status_code == 200
+
+    def title():
+        return client.get("/api/directory/person?email=p0@example.com", headers=admin).json().get("title")
+
+    assert title() == "Engineer"
+    assert client.patch(f"{BASE}/hr", json={"held_empty": ["title"]}, headers=admin).status_code == 200
+    assert title() in (None, "")
+    undo = client.post(f"{BASE}/hr/imports/{changed['plan_id']}/revert", headers=admin).json()
+    assert _apply(client, admin, undo["plan_id"]).status_code == 200
+    sources = client.get(BASE, headers=admin).json()["sources"]
+    assert next(s["held_empty"] for s in sources if s["source"] == "hr") == []
+    assert title() == "Engineer"
 
 
 def test_a_no_change_import_refreshes_the_source_and_an_old_plan_dies_with_a_removed_source(
@@ -565,3 +613,22 @@ def test_a_revert_plan_counts_the_later_imports_it_discards(tmp_path, monkeypatc
     assert revert.json()["summary"]["discards"] == 2
     last = client.post(f"{BASE}/hr/imports/{ids[2]}/revert", headers=admin)
     assert last.json()["summary"]["discards"] == 0
+
+
+def test_an_unchanged_main_import_still_renames_the_people_it_pairs_by_alias(tmp_path, monkeypatch, pg_engine):
+    from src.directory.sync import ListedUser
+    from src.repositories import directory_repo
+
+    client, admin = _client(tmp_path, monkeypatch, pg_engine)
+    directory_repo().apply_listed(
+        "sync:okta", [ListedUser(external_id="o1", email="ada@x.com", aliases=("ada.l@x.com",))]
+    )
+    rows = [{"email": "ada.l@x.com", "title": "Eng"}]
+    assert _apply(client, admin, _plan(client, admin, rows=rows).json()["plan_id"]).status_code == 200
+    repo = directory_repo()
+    repo.set_main_source("hr", plan_id=repo.main_source_plan("hr")["plan_id"])
+    assert repo.resolve_person("ada.l@x.com")["primary_email"] == "ada@x.com"
+    again = _plan(client, admin, rows=rows).json()
+    assert again["no_change"] is True
+    assert _apply(client, admin, again["plan_id"]).status_code == 200
+    assert directory_repo().resolve_person("ada.l@x.com")["primary_email"] == "ada.l@x.com"

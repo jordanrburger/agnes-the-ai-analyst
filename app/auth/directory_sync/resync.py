@@ -90,16 +90,16 @@ def stalled(tally: dict[str, Any]) -> bool:
 
 
 def _message(tally: dict[str, Any]) -> str | None:
-    parts: list[str] = []
-    if tally["blocked"]:
-        permission = tally["missing_scope"] or "the read permission"
-        parts.append(
-            f"{tally['blocked']} could not be read until {permission} is granted in the provider; "
-            "they are not counted as remaining."
-        )
-        if tally["remaining"] and stalled(tally):
-            parts.append(f"Grant {permission} in the provider first: running it again reads nobody until then.")
-    return " ".join(parts) or None
+    from app.auth.directory_sync.permission import people_permission_for
+
+    count = tally["blocked"]
+    if not count:
+        return None
+    permission = people_permission_for(tally["provider"], tally.get("missing_scope"))
+    parts = [f"{count} could not be read until {permission.name} is granted: {permission.where_to_grant}."]
+    if tally["remaining"] and stalled(tally):
+        parts.append(f"Grant {permission.name} in the provider first: running it again reads nobody until then.")
+    return " ".join(parts)
 
 
 def run_now(
@@ -135,7 +135,6 @@ def run_now(
         else:
             tally = sweep.sweep_provider(name, force_full=True, budget_seconds=remaining)
         timed_out = timed_out or bool(tally.pop("timed_out", False))
-        if not tally.get("message"):
-            tally["message"] = _message(tally)
+        tally["message"] = _message(tally) or tally.get("message")
         tallies.append({k: tally[k] for k in _empty_tally(name, skipped=False)})
     return {"providers": tallies, "timed_out": timed_out}

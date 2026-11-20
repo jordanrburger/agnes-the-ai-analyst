@@ -11,10 +11,16 @@ export type DirectoryUnmatched = components['schemas']['DirectoryUnmatched']
 export type DepartedPerson = components['schemas']['DepartedPerson']
 export type DirectoryDeparted = components['schemas']['DirectoryDeparted']
 export type DirectoryPersonOut = components['schemas']['DirectoryPersonOut']
+export type OnlyInProviderPerson = components['schemas']['OnlyInProviderPerson']
+export type DirectoryOnlyInProvider = components['schemas']['DirectoryOnlyInProvider']
+export type ProviderNotice = components['schemas']['ProviderNotice']
+export type DirectoryProviderNotices = components['schemas']['DirectoryProviderNotices']
 
 export const differencesKey = [...ADMIN_DIRECTORY_KEY, 'differences'] as const
 export const unmatchedKey = [...ADMIN_DIRECTORY_KEY, 'unmatched'] as const
 export const departedKey = [...ADMIN_DIRECTORY_KEY, 'departed'] as const
+export const onlyInProviderKey = [...ADMIN_DIRECTORY_KEY, 'only-in-provider'] as const
+export const providerNoticesKey = [...ADMIN_DIRECTORY_KEY, 'provider-notices'] as const
 
 const BASE = '/api/admin/directory'
 const PAGE = 200
@@ -27,19 +33,35 @@ export const releaseEdit = (person: string, field: string): Promise<unknown> =>
 export const moveSource = (source: string, rank: number): Promise<{ sources: DirectorySource[] }> =>
   call('PATCH', `${BASE}/sources/${encodeURIComponent(source)}`, { rank })
 
-async function everyPage<
-  T extends { data: unknown[]; has_more: boolean; next_cursor?: string | null },
->(path: string): Promise<T['data']> {
+export type HeldField = 'unit' | 'manager_email' | 'title' | 'name'
+
+export const holdEmpty = (
+  source: string,
+  fields: readonly HeldField[],
+): Promise<{ sources: DirectorySource[] }> =>
+  call('PATCH', `${BASE}/sources/${encodeURIComponent(source)}`, { held_empty: fields })
+
+async function pages<T extends { data: unknown[]; has_more: boolean; next_cursor?: string | null }>(
+  path: string,
+): Promise<{ head: T; rows: T['data'] }> {
   const rows: T['data'] = []
+  let head: T | undefined
   let cursor: string | null = null
   for (let page = 0; page < 25; page += 1) {
     const query: string = `limit=${PAGE}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`
     const answer: T = await call<T>('GET', `${path}?${query}`)
+    head ??= answer
     rows.push(...answer.data)
     if (!answer.has_more || !answer.next_cursor) break
     cursor = answer.next_cursor
   }
-  return rows
+  return { head: head as T, rows }
+}
+
+async function everyPage<
+  T extends { data: unknown[]; has_more: boolean; next_cursor?: string | null },
+>(path: string): Promise<T['data']> {
+  return (await pages<T>(path)).rows
 }
 
 export async function unmatched(): Promise<UnmatchedRecord[] | null> {
@@ -84,3 +106,23 @@ export function valueText(value: unknown): string {
   if (typeof value === 'object') return JSON.stringify(value)
   return String(value)
 }
+
+export async function onlyInProvider(): Promise<{
+  mainSource: string | null
+  rows: OnlyInProviderPerson[]
+}> {
+  const { head, rows } = await pages<DirectoryOnlyInProvider>(`${BASE}/only-in-provider`)
+  return { mainSource: head.main_source, rows: rows as OnlyInProviderPerson[] }
+}
+
+export const providerNotices = (): Promise<ProviderNotice[]> =>
+  everyPage<DirectoryProviderNotices>(`${BASE}/provider-notices`) as Promise<ProviderNotice[]>
+
+export const includePerson = (person: string): Promise<unknown> =>
+  call('PATCH', personPath(person), { included: true })
+
+export const ignorePerson = (person: string): Promise<unknown> =>
+  call('PATCH', personPath(person), { ignored: true })
+
+export const markLeft = (person: string): Promise<unknown> =>
+  call('PATCH', personPath(person), { left: true })

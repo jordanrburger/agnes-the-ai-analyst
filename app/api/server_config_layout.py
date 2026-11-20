@@ -4597,8 +4597,9 @@ FIELDS: dict[str, _Field] = {
         "area": "privacy",
         "group": "Optional pages",
         "tier": "advanced",
-        "help": "Per provider (entra, okta or google): the web address of its API when it is not the public one, "
-        "minutes between sweeps (60, or 360 for Google) and its rank. Leave empty to use the defaults.",
+        "help": "Per provider (entra, okta or google): the web address of its API when it is not the public one "
+        "and minutes between sweeps (60, or 360 for Google). Leave empty to use the defaults. "
+        "Their order is set in Directory → Sources.",
     },
     "capabilities.help_counts": {
         "label": "Show helped counts on cards",

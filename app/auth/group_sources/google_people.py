@@ -1,63 +1,46 @@
 from __future__ import annotations
 
+import hashlib
 import json
-from functools import partial
-import logging
+import os
+import threading
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
+from functools import partial
 from typing import Any
 
-
 from app.auth.directory_sync import retry
-from app.auth.group_sources.google_client import GoogleDirectoryClient, GoogleNotFound, GoogleUnavailable
-from src.directory.sync import (
-    MISSING_SCOPE,
-    ListedUser,
-    Listing,
-    ListingError,
-    OrgProfile,
-    ProfileGone,
-    ProfileUnavailable,
-    ReadResult,
-    clean_profile,
-)
+from app.auth.group_sources.google_client import SCOPE, GoogleDirectoryClient, GoogleNotFound, GoogleUnavailable
+from src.directory.sync import ListedUser, Listing, ListingError, ProfileGone, listing_error
 
-logger = logging.getLogger(__name__)
-
-SCOPE = MISSING_SCOPE["google"]
-_FIELDS = "primaryEmail,name(fullName),orgUnitPath,organizations(title,department,primary),relations(value,type)"
-
-_factory: Callable[[str], Any] | None = None
 MAX_PAGES = 5000
 PAGE_SIZE = 500
+KEYLESS_CUSTOM_ADDRESS_CODE = "keyless_custom_address"
+KEYLESS_CUSTOM_ADDRESS = (
+    "A custom address for Google needs a stored service-account key: without one, "
+    "Agnes would send a Google access token to that address. Store the key, or remove the custom address."
+)
+
+_lock = threading.Lock()
+_clients: dict[tuple, GoogleDirectoryClient] = {}
 
 
-def set_service_factory(factory: Callable[[str], Any] | None) -> None:
-    global _factory
-    _factory = factory
+def _close_clients() -> None:
+    for client in _clients.values():
+        client.close()
+    _clients.clear()
 
 
-def _build_client(subject: str, key: dict[str, Any], base_url: str | None) -> GoogleDirectoryClient:
-    return GoogleDirectoryClient(subject, key, base_url=base_url)
+def reset_clients() -> None:
+    with _lock:
+        _close_clients()
 
 
-def _service() -> Any | None:
-    if _factory is not None:
-        return _factory(SCOPE)
-    from app.auth.group_sync import admin_directory_service
-
-    return admin_directory_service(SCOPE)
-
-
-def _status(exc: Exception) -> int | None:
-    status = getattr(exc, "status_code", None)
-    if status is None:
-        status = getattr(getattr(exc, "resp", None), "status", None)
-    try:
-        return int(status) if status is not None else None
-    except (TypeError, ValueError):
-        return None
+def _build_client(
+    subject: str, key: dict[str, Any] | None, base_url: str | None, credentials: Any | None = None
+) -> GoogleDirectoryClient:
+    return GoogleDirectoryClient(subject, key, base_url=base_url, credentials=credentials)
 
 
 def _primary_organization(raw: dict) -> dict:
@@ -86,49 +69,6 @@ def _unit_path(raw: dict, organization: dict) -> list[str] | None:
     if isinstance(department, str) and department.strip():
         return [department]
     return None
-
-
-def profile_from(raw: object, fallback_id: str) -> OrgProfile:
-    record = raw if isinstance(raw, dict) else {}
-    organization = _primary_organization(record)
-    title = organization.get("title")
-    name = record.get("name")
-    full_name = name.get("fullName") if isinstance(name, dict) else None
-    return clean_profile(
-        str(record.get("primaryEmail") or fallback_id),
-        unit_path=_unit_path(record, organization),
-        manager=_manager(record),
-        title=title if isinstance(title, str) else None,
-        name=full_name if isinstance(full_name, str) else None,
-    )
-
-
-def read(user_id: str, email: str) -> ReadResult:
-    try:
-        from google.auth.exceptions import RefreshError
-        from googleapiclient.errors import HttpError
-    except ImportError:
-        return ProfileUnavailable("not_configured")
-    try:
-        service = _service()
-        if service is None:
-            return ProfileUnavailable("not_configured")
-        raw = service.users().get(userKey=email, projection="basic", fields=_FIELDS).execute()
-    except HttpError as exc:
-        status = _status(exc)
-        if status == 404:
-            return ProfileGone()
-        if status == 403:
-            return ProfileUnavailable("forbidden")
-        return ProfileUnavailable("unavailable")
-    except RefreshError as exc:
-        if "unauthorized_client" in str(exc):
-            return ProfileUnavailable("scope_not_granted", MISSING_SCOPE["google"])
-        return ProfileUnavailable("unavailable")
-    except Exception:  # noqa: BLE001 - fail-soft by design
-        logger.warning("google directory sync: profile read failed for user %s", user_id)
-        return ProfileUnavailable("unavailable")
-    return profile_from(raw, email)
 
 
 def _text(value: Any) -> str | None:
@@ -175,19 +115,51 @@ def listed_from(raw: dict, *, deleted: bool = False) -> ListedUser:
 
 
 def _listing_error(exc: GoogleUnavailable) -> ListingError:
-    scope = MISSING_SCOPE["google"] if exc.code == "scope_not_granted" else None
-    return ListingError(exc.code, scope, exc.detail)
+    return listing_error("google", exc.code, exc.detail)
+
+
+def _keyless_credentials(subject: str, sa_email: str) -> Any:
+    from app.auth import group_sync
+
+    try:
+        return group_sync.keyless_credentials(subject, sa_email, SCOPE)
+    except group_sync.GroupFetchUnavailable as exc:
+        raise ListingError("not_configured", None, str(exc)) from exc
 
 
 def _client() -> GoogleDirectoryClient:
+    from app.auth import group_sync
     from app.auth.group_sources import google_config
     from src.directory.sync import source_settings
 
     cfg = google_config.load()
-    key = google_config.service_account_key() if cfg.managed and cfg.enabled else None
-    if not cfg.subject or key is None:
+    if not cfg.enabled or not cfg.subject:
         raise ListingError("not_configured")
-    return _build_client(cfg.subject, key, source_settings("google").base_url)
+    try:
+        subject, key, sa_email = group_sync.directory_settings()
+    except group_sync.GroupFetchUnavailable as exc:
+        raise ListingError("not_configured", None, str(exc)) from exc
+    base_url = source_settings("google").base_url
+    if key is None and base_url:
+        raise ListingError(KEYLESS_CUSTOM_ADDRESS_CODE, None, KEYLESS_CUSTOM_ADDRESS)
+    signer = (
+        ("key", hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()[:16])
+        if key is not None
+        else ("service_account", sa_email)
+    )
+    cache_key = (subject, signer, base_url)
+    with _lock:
+        cached = _clients.get(cache_key)
+    if cached is not None:
+        return cached
+    credentials = None if key is not None else _keyless_credentials(subject, sa_email)
+    with _lock:
+        client = _clients.get(cache_key)
+        if client is None:
+            _close_clients()
+            client = _build_client(subject, key, base_url, credentials)
+            _clients[cache_key] = client
+        return client
 
 
 def _read_pages(
@@ -227,24 +199,36 @@ def list_users(
         removed = _read_pages(client, {"showDeleted": "true"}, deadline, sleep, deleted=True)
     except GoogleUnavailable as exc:
         raise _listing_error(exc) from exc
-    finally:
-        client.close()
     seen = {u.external_id for u in current}
     users = current + [u for u in removed if u.external_id not in seen]
     return Listing(users=users, full=True, cursor=json.dumps({"at": datetime.now(UTC).isoformat()}))
 
 
-def read_person(email: str, external_id: str | None = None) -> ListedUser | ProfileGone:
+def _read_one(email: str, external_id: str | None = None) -> ListedUser | None:
     client = _client()
     try:
         raw = client.get_user(external_id or email)
     except GoogleNotFound:
-        return ProfileGone()
+        return None
     except GoogleUnavailable as exc:
         raise _listing_error(exc) from exc
-    finally:
-        client.close()
-    return listed_from(raw)
+    try:
+        return listed_from(raw)
+    except (KeyError, TypeError) as exc:
+        raise ListingError("bad_response") from exc
+
+
+def read_person(email: str, external_id: str | None = None) -> ListedUser | ProfileGone:
+    found = _read_one(email, external_id)
+    return ProfileGone() if found is None else found
+
+
+def read_for_group_sync(email: str) -> ListedUser | None:
+    from app.auth.group_sources.google_config import MOCK_ENV
+
+    if os.environ.get(MOCK_ENV) is not None:
+        return None
+    return _read_one(email)
 
 
 def read_photo(external_id: str, email: str):
@@ -262,5 +246,3 @@ def read_photo(external_id: str, email: str):
         return None
     except GoogleUnavailable as exc:
         raise _listing_error(exc) from exc
-    finally:
-        client.close()

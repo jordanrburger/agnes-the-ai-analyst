@@ -1026,6 +1026,9 @@ A rollback below `0608_directory_identity_sync` keeps the aliases an admin added
 back: the sync rows' `manager_external_id`, `aliases` and `account_status`, the
 sync cursors and `last_sweep_at`, and the photo cache.
 
+A rollback below `0618_directory_person_read_error` drops the last per-person
+read error, which the next read records again.
+
 Pattern for a new revision: a `STASH_DOWNGRADE` that runs first in
 `downgrade()` and a `DROP_STASH_IF_EMPTY` at its end, a `RESTORE_FROM_STASH` and
 a `DROP_STASH_IF_EMPTY` that run last in `upgrade()`, no import from `src.` or
