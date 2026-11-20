@@ -169215,8 +169215,68 @@
         "title": "WorkflowEditStepChange",
         "type": "object"
       },
+      "WorkflowEditorActionGroup": {
+        "properties": {
+          "actions": {
+            "description": "The action contracts in the group, in menu order.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
+          "description": {
+            "description": "One line on what the group's actions do.",
+            "title": "Description",
+            "type": "string"
+          },
+          "icon": {
+            "enum": [
+              "agent",
+              "person",
+              "action",
+              "decision",
+              "fork",
+              "repeat",
+              "rework",
+              "linear",
+              "slack",
+              "jira",
+              "artifact",
+              "data",
+              "connection",
+              "web",
+              "email",
+              "phone",
+              "app"
+            ],
+            "title": "Icon",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "icon",
+          "description",
+          "actions"
+        ],
+        "title": "WorkflowEditorActionGroup",
+        "type": "object"
+      },
       "WorkflowEditorCatalogue": {
         "properties": {
+          "action_groups": {
+            "description": "The add-a-step menu's action groups, in order; every action it lists is in exactly one.",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowEditorActionGroup"
+            },
+            "title": "Action Groups",
+            "type": "array"
+          },
           "insertable": {
             "items": {
               "$ref": "#/components/schemas/WorkflowEditorInsertable"
@@ -169556,6 +169616,18 @@
       },
       "WorkflowEditorOption": {
         "properties": {
+          "group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The heading the option is listed under, for an action its group.",
+            "title": "Group"
+          },
           "label": {
             "title": "Label",
             "type": "string"

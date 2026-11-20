@@ -152,3 +152,49 @@ export const GroupedWithDescriptions: Story = {
     ],
   },
 }
+
+export const FindInASubmenu: Story = {
+  parameters: {
+    docs: {
+      description: {
+        story:
+          'A submenu of groups with `find`: the groups open their own submenu, and typing in the field lists the matching items under their group, across every group. Escape clears the search first and closes the submenu after. A group whose items are all unavailable sits last with the reason.',
+      },
+    },
+  },
+  args: {
+    label: 'Add a step',
+    items: [
+      {
+        label: 'Action',
+        icon: <SparklesIcon aria-hidden />,
+        description: 'Reads or changes something in another system.',
+        find: 'Find an action',
+        items: [
+          {
+            label: 'Jira',
+            description: 'Create an issue',
+            items: [
+              { label: 'Create a Jira issue', description: 'Creates an issue.', onSelect: fn() },
+            ],
+          },
+          {
+            label: 'Linear',
+            description: 'Read issues and comments, comment',
+            items: [
+              { label: 'Read Linear issues', description: 'Lists issues.', onSelect: fn() },
+              { label: 'Comment on an issue', description: 'Adds a comment.', onSelect: fn() },
+            ],
+          },
+          {
+            label: 'Apps',
+            description: 'Run a job of an app',
+            disabled: true,
+            disabledReason: 'Only an instance workflow runs a job of an app.',
+            items: [{ label: 'Run a job of an app', disabled: true }],
+          },
+        ],
+      },
+    ],
+  },
+}

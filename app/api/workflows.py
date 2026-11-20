@@ -288,6 +288,7 @@ class WorkflowEditorLimits(BaseModel):
 class WorkflowEditorOption(BaseModel):
     value: str
     label: str
+    group: str | None = Field(default=None, description="The heading the option is listed under, for an action its group.")
 
 
 class WorkflowEditorField(BaseModel):
@@ -343,10 +344,21 @@ class WorkflowEditorUnavailableAction(BaseModel):
     reason: str = Field(description="Why the action cannot be added here, and what makes it available.")
 
 
+class WorkflowEditorActionGroup(BaseModel):
+    label: str
+    icon: EditorIcon
+    description: str = Field(description="One line on what the group's actions do.")
+    actions: list[str] = Field(description="The action contracts in the group, in menu order.")
+
+
 class WorkflowEditorCatalogue(BaseModel):
     workflow: WorkflowEditorPart
     kinds: dict[str, WorkflowEditorKind]
     insertable: list[WorkflowEditorInsertable]
+    action_groups: list[WorkflowEditorActionGroup] = Field(
+        default_factory=list,
+        description="The add-a-step menu's action groups, in order; every action it lists is in exactly one.",
+    )
     unavailable_actions: list[WorkflowEditorUnavailableAction] = Field(
         default_factory=list,
         description="Actions the add-a-step menu shows but cannot add for this workflow, each with its reason.",

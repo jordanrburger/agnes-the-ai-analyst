@@ -108,7 +108,7 @@ class ActionContract:
             for shown, field in zip(body["destinations"], self.destinations, strict=True)
         ]
         service, about = _ABOUT[self.name]
-        name, icon = _SERVICES[service]
+        name, icon, _summary = _SERVICES[service]
         return {
             **body,
             "title": self.title,
@@ -119,19 +119,34 @@ class ActionContract:
         }
 
 
-_SERVICES: dict[str, tuple[str, EditorIcon]] = {
-    "linear": ("Linear", "linear"),
-    "slack": ("Slack", "slack"),
-    "jira": ("Jira", "jira"),
-    "artifacts": ("Artifacts", "artifact"),
-    "data": ("Agnes data", "data"),
-    "connections": ("Connections", "connection"),
-    "web": ("Web pages", "web"),
-    "email": ("Email", "email"),
-    "phone": ("Phone", "phone"),
-    "agents": ("Agents", "agent"),
-    "apps": ("Apps", "app"),
+_SERVICES: dict[str, tuple[str, EditorIcon, str]] = {
+    "data": ("Agnes data", "data", "Query tables, find who to contact, search collections"),
+    "connections": ("Connections", "connection", "Call a tool of a connected system"),
+    "email": ("Email", "email", "Send an email, read the replies"),
+    "slack": ("Slack", "slack", "Post a message"),
+    "jira": ("Jira", "jira", "Create an issue"),
+    "linear": ("Linear", "linear", "Read issues and comments, comment"),
+    "artifacts": ("Artifacts", "artifact", "Publish a new version"),
+    "web": ("Web pages", "web", "Read public pages"),
+    "phone": ("Phone", "phone", "Call someone and ask questions"),
+    "agents": ("Agents", "agent", "Hand a task to an agent"),
+    "apps": ("Apps", "app", "Run a job of an app"),
 }
+
+
+def group_label(name: str) -> str:
+    return _SERVICES[_ABOUT[name][0]][0]
+
+
+def action_groups(names: list[str]) -> list[dict[str, Any]]:
+    members: dict[str, list[str]] = {}
+    for name in dict.fromkeys(names):
+        members.setdefault(_ABOUT[name][0], []).append(name)
+    return [
+        {"label": label, "icon": icon, "description": summary, "actions": members[key]}
+        for key, (label, icon, summary) in _SERVICES.items()
+        if key in members
+    ]
 
 _ABOUT: dict[str, tuple[str, str]] = {
     "linear.read_issues": ("linear", "Lists the issues of a Linear project, or only those changed since a time."),

@@ -27,6 +27,23 @@ const CATALOGUE: EditorCatalogue = {
     { kind: 'for', label: 'Repeat', category: 'Flow', icon: 'repeat', description: 'R' },
     { kind: 'rework', label: 'Rework block', category: 'Flow', icon: 'rework', description: 'W' },
   ],
+  action_groups: [
+    { label: 'Agnes data', icon: 'data', description: 'Query tables', actions: ['agnes.query'] },
+    { label: 'Email', icon: 'email', description: 'Send an email', actions: ['email.send'] },
+    {
+      label: 'Slack',
+      icon: 'slack',
+      description: 'Post a message',
+      actions: ['slack.post_message'],
+    },
+    {
+      label: 'Linear',
+      icon: 'linear',
+      description: 'Read issues',
+      actions: ['linear.read_issues'],
+    },
+    { label: 'Apps', icon: 'app', description: 'Run a job of an app', actions: ['app.run_job'] },
+  ],
   unavailable_actions: [
     {
       name: 'app.run_job',
@@ -144,29 +161,29 @@ describe('the kind menu behind a +', () => {
     ])
     expect(menu[0]).toMatchObject({ description: 'A' })
     expect(menu.every((item) => item.icon)).toBe(true)
-    const actions = menu[2]!.items ?? []
-    expect(labels(actions)).toEqual([
-      'Run a fixed query',
+    expect(menu[2]).toMatchObject({ find: 'Find an action' })
+    const groups = menu[2]!.items ?? []
+    expect(labels(groups)).toEqual(['Agnes data', 'Email', 'Slack', 'Linear', 'Apps'])
+    expect(groups.map((item) => item.description)).toEqual([
+      'Query tables',
+      'Send an email',
+      'Post a message',
+      'Read issues',
       'Run a job of an app',
-      'Send an email in a person’s name',
-      'Read Linear issues',
-      'Post a Slack message',
     ])
-    expect(actions.map((item) => item.heading)).toEqual([
-      'Agnes data',
-      'Apps',
-      'Email',
-      'Linear',
-      'Slack',
-    ])
-    expect(actions[1]).toMatchObject({
+    expect(groups.slice(0, 4).every((item) => !item.disabled && item.icon)).toBe(true)
+    expect(groups[4]).toMatchObject({
       disabled: true,
       disabledReason: 'Only an instance workflow runs a job of an app.',
     })
-    expect(actions[2]!.description).toBe('Sends an email. A person approves it before it runs.')
-    expect(actions[3]!.description).toBe('Lists issues.')
-    expect(actions[4]!.description).toBe('Posts a message. Needs an approval before it runs.')
-    actions[4]!.onSelect?.()
+    expect(labels(groups[4]!.items ?? [])).toEqual(['Run a job of an app'])
+    const [email, slack, linear] = [groups[1]!, groups[2]!, groups[3]!].map(
+      (group) => group.items?.[0],
+    )
+    expect(email!.description).toBe('Sends an email. A person approves it before it runs.')
+    expect(linear!.description).toBe('Lists issues.')
+    expect(slack!.description).toBe('Posts a message. Needs an approval before it runs.')
+    slack!.onSelect?.()
     expect(onPick).toHaveBeenLastCalledWith('call', CONTRACTS[0])
     menu[3]!.onSelect?.()
     expect(onPick).toHaveBeenLastCalledWith('switch')
@@ -178,7 +195,7 @@ describe('the kind menu behind a +', () => {
     const base = { catalogue: ready, loading: false, contracts: CONTRACTS, onPick }
     const menu = kindMenu({ ...base, instance: true, root: true })
     expect(labels(menu)).toEqual(['Run a job of an app'])
-    expect(menu[0]).toMatchObject({ heading: 'Apps', description: 'Starts one job.' })
+    expect(menu[0]).toMatchObject({ description: 'Starts one job.' })
     menu[0]!.onSelect?.()
     expect(onPick).toHaveBeenCalledWith('call', CONTRACTS[5])
     expect(kindMenu({ ...base, catalogue: CATALOGUE, instance: true, root: true })).toEqual([

@@ -154,6 +154,24 @@ export interface SelectOption {
   label: string
   hint?: ReactNode
   unavailable?: string
+  group?: string | null
+}
+
+interface SelectGroup {
+  label: string
+  items: SelectOption[]
+}
+
+function grouped(options: readonly SelectOption[]): (SelectOption | SelectGroup)[] {
+  if (!options.some((option) => option.group)) return [...options]
+  const groups: SelectGroup[] = []
+  for (const option of options) {
+    const label = option.group ?? ''
+    const group = groups.find((entry) => entry.label === label)
+    if (group) group.items.push(option)
+    else groups.push({ label, items: [option] })
+  }
+  return groups
 }
 
 export type SecretState = 'set' | 'unset' | 'pinned'
@@ -510,15 +528,16 @@ function SearchableSelect({
 }) {
   const inputId = useId()
   const messages = errors.map(errorText).filter((e): e is string => e !== undefined)
+  const items = useMemo(() => grouped(spec.options), [spec.options])
   return (
     <FormGroup state={messages.length > 0 ? 'error' : 'default'}>
       <Label htmlFor={inputId}>
         {spec.label}
         {spec.required && <Label.Required />}
       </Label>
-      <Combobox<SelectOption>
+      <Combobox<SelectOption, SelectGroup>
         id={inputId}
-        items={spec.options}
+        items={items}
         value={spec.options.find((option) => option.value === value) ?? null}
         allowClear={false}
         filter={(option, query) => matchesAllTerms(option.label, query)}

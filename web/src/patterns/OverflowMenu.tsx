@@ -1,7 +1,16 @@
-import { DropdownMenu } from '@keboola/design'
+import { DropdownMenu, SearchInput } from '@keboola/design'
 import { IconButton } from './IconButton'
 import { EllipsisIcon } from '@keboola/design/icons'
-import { Fragment, useId, useRef, useState, type ReactNode } from 'react'
+import {
+  Fragment,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react'
+import { matchesAllTerms } from './quickFilter'
 
 export interface OverflowMenuItem {
   label: string
@@ -17,6 +26,7 @@ export interface OverflowMenuItem {
   separator?: boolean
   keepFocus?: boolean
   items?: OverflowMenuItem[]
+  find?: string
 }
 
 export interface OverflowMenuProps {
@@ -135,9 +145,18 @@ function Item({
         >
           <ItemText item={item} lineId={lineId} />
         </DropdownMenu.SubTrigger>
-        <DropdownMenu.SubContent className={described(item.items, 'pattern-menu__sub')}>
-          <Entries items={item.items} onKeepFocus={onKeepFocus} onDone={onDone} />
-        </DropdownMenu.SubContent>
+        {item.find ? (
+          <FindContent
+            items={item.items}
+            label={item.find}
+            onKeepFocus={onKeepFocus}
+            onDone={onDone}
+          />
+        ) : (
+          <DropdownMenu.SubContent className={described(item.items, 'pattern-menu__sub')}>
+            <Entries items={item.items} onKeepFocus={onKeepFocus} onDone={onDone} />
+          </DropdownMenu.SubContent>
+        )}
       </DropdownMenu.Sub>
     )
   }
@@ -170,6 +189,88 @@ function Item({
     >
       <ItemText item={item} lineId={lineId} />
     </DropdownMenu.Item>
+  )
+}
+
+function found(items: readonly OverflowMenuItem[], query: string): OverflowMenuItem[] {
+  return items.flatMap((item) => {
+    if (!item.items) {
+      const text = [item.label, item.description ?? '']
+      return matchesAllTerms(text, query) ? [item] : []
+    }
+    const hits = item.items.filter((leaf) =>
+      matchesAllTerms([leaf.label, leaf.description ?? '', item.label], query),
+    )
+    return hits.map((leaf, index) => ({
+      ...leaf,
+      heading: index === 0 ? item.label : undefined,
+      separator: index === 0,
+    }))
+  })
+}
+
+const MENU_ITEM = '[role="menuitem"]:not([data-disabled])'
+
+function FindContent({
+  items,
+  label,
+  onKeepFocus,
+  onDone,
+}: {
+  items: readonly OverflowMenuItem[]
+  label: string
+  onKeepFocus: () => void
+  onDone: () => void
+}) {
+  const [query, setQuery] = useState('')
+  const box = useRef<HTMLDivElement>(null)
+  const field = () => box.current?.querySelector<HTMLInputElement>('input') ?? null
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => field()?.focus())
+    return () => cancelAnimationFrame(frame)
+  }, [])
+  const term = query.trim()
+  const shown = term ? found(items, term) : items
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Escape') return
+    event.stopPropagation()
+    const first = box.current?.parentElement?.querySelector<HTMLElement>(MENU_ITEM)
+    if (event.key === 'ArrowDown') {
+      event.preventDefault()
+      first?.focus()
+    } else if (event.key === 'Enter') {
+      event.preventDefault()
+      if (term) first?.click()
+    } else if (event.key === 'Tab') event.preventDefault()
+  }
+  return (
+    <DropdownMenu.SubContent
+      className={described(items, 'pattern-menu__sub')}
+      onEscapeKeyDown={(event) => {
+        if (!query) return
+        event.preventDefault()
+        setQuery('')
+        field()?.focus()
+      }}
+    >
+      <div ref={box} className="tw:px-1 tw:pb-2" onKeyDown={onKeyDown}>
+        <SearchInput
+          type="search"
+          placeholder={label}
+          aria-label={label}
+          autoComplete="off"
+          value={query}
+          disableDebounce
+          allowClear
+          onValueChange={setQuery}
+        />
+      </div>
+      {shown.length > 0 ? (
+        <Entries items={shown} onKeepFocus={onKeepFocus} onDone={onDone} />
+      ) : (
+        <DropdownMenu.Label>{`Nothing matches “${term}”.`}</DropdownMenu.Label>
+      )}
+    </DropdownMenu.SubContent>
   )
 }
 

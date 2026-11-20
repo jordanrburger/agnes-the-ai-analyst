@@ -4,8 +4,10 @@
   which keeps its size, with the step moved into view beside the panel. Another
   step switches the panel; ✕, Escape or a click on an empty part of the diagram
   closes it. Whoever may save a version changes the fields there, adds a step
-  with **+** (grouped by what it does, with one line each, the actions grouped by
-  service and the ones needing an approval marked), moves or deletes steps,
+  with **+** (grouped by what it does, with one line each; Action lists the
+  systems, such as Jira or Email, each opening its actions with the ones needing
+  an approval marked, and **Find an action** finds one across all of them),
+  moves or deletes steps,
   changes decisions, parallel branches and repeats, and picks values and
   bindings instead of typing references. A bar with Undo, Redo, Show as YAML,
   Edit as YAML, Cancel and **Save as a new version** appears once something

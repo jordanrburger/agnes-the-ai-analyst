@@ -52299,7 +52299,14 @@ export interface components {
             change: "added" | "removed" | "changed";
             name: string;
         };
+        WorkflowEditorActionGroup: {
+            actions: string[];
+            description: string;
+            icon: "agent" | "person" | "action" | "decision" | "fork" | "repeat" | "rework" | "linear" | "slack" | "jira" | "artifact" | "data" | "connection" | "web" | "email" | "phone" | "app";
+            label: string;
+        };
         WorkflowEditorCatalogue: {
+            action_groups?: components["schemas"]["WorkflowEditorActionGroup"][];
             insertable: components["schemas"]["WorkflowEditorInsertable"][];
             kinds: {
                 [key: string]: components["schemas"]["WorkflowEditorKind"];
@@ -52346,6 +52353,7 @@ export interface components {
             pattern?: string | null;
         };
         WorkflowEditorOption: {
+            group?: string | null;
             label: string;
             value: string;
         };

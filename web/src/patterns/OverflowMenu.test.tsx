@@ -86,4 +86,49 @@ describe('OverflowMenu', () => {
       'Runs steps by a condition.',
     )
   })
+
+  it('finds an action across a submenu’s groups, and Escape clears the search before it closes', async () => {
+    const onSelect = vi.fn()
+    const user = userEvent.setup()
+    render(
+      <OverflowMenu
+        label="More actions for Sales orders"
+        items={[
+          {
+            label: 'Action',
+            find: 'Find an action',
+            items: [
+              {
+                label: 'Jira',
+                description: 'Create an issue',
+                items: [{ label: 'Create a Jira issue', description: 'One issue', onSelect }],
+              },
+              {
+                label: 'Email',
+                description: 'Send an email',
+                items: [{ label: 'Send an email', description: 'In a person’s name' }],
+              },
+            ],
+          },
+        ]}
+      />,
+    )
+    await open()
+    await user.keyboard('{ArrowDown}{ArrowRight}')
+    const field = await screen.findByRole('searchbox', { name: 'Find an action' })
+    expect(screen.getByRole('menuitem', { name: 'Jira' })).toBeInTheDocument()
+    await user.click(field)
+    await user.type(field, 'jira')
+    expect(screen.queryByRole('menuitem', { name: 'Jira' })).toBeNull()
+    expect(screen.getByRole('menuitem', { name: 'Create a Jira issue' })).toBeInTheDocument()
+    expect(screen.getByText('Jira')).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'Send an email' })).toBeNull()
+    await user.type(field, 'xyz')
+    expect(screen.getByText('Nothing matches “jiraxyz”.')).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    expect(field).toHaveValue('')
+    expect(screen.getByRole('menuitem', { name: 'Email' })).toBeInTheDocument()
+    await user.type(field, 'jira{Enter}')
+    expect(onSelect).toHaveBeenCalled()
+  })
 })

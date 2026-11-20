@@ -128,3 +128,17 @@ def test_an_app_job_that_cannot_be_added_says_why(monkeypatch):
 def test_dsl_route_model_keeps_the_whole_catalogue():
     body = service.dsl_description()
     assert DslOut.model_validate(body).model_dump(exclude_none=True)["editor"] == body["editor"]
+
+
+def test_every_offered_or_held_action_sits_in_exactly_one_group_with_a_summary():
+    job = contract_registry.REGISTRY[contract_registry.APP_JOB_CONTRACT]
+    catalogue = editor_catalogue(contract_registry.list_contracts(), [(job, "Not here.")])
+    grouped = [name for group in catalogue["action_groups"] for name in group["actions"]]
+    offered = [c.name for c in contract_registry.list_contracts() if c.via == "call"]
+    assert sorted(grouped) == sorted({*offered, job.name})
+    assert len(grouped) == len(set(grouped))
+    for group in catalogue["action_groups"]:
+        assert group["description"] and group["icon"] in EDITOR_ICONS
+    options = next(f for f in catalogue["kinds"]["call"]["fields"] if f["key"] == "call")["options"]
+    labels = {group["label"] for group in catalogue["action_groups"]}
+    assert {option["group"] for option in options} <= labels

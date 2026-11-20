@@ -608,10 +608,13 @@ def editor_catalogue(
     contracts: Iterable[ActionContract] = (),
     unavailable: Iterable[tuple[ActionContract, str]] = (),
 ) -> dict[str, Any]:
+    from src.workflows.contracts import action_groups, group_label
+
     schema = workflow_json_schema()
     step = schema["$defs"]["step_body"]
     offered = [c for c in contracts if c.via == "call"]
-    actions = [{"value": c.name, "label": c.title} for c in offered]
+    held = list(unavailable)
+    actions = [{"value": c.name, "label": c.title, "group": group_label(c.name)} for c in offered]
     tools = [{"value": c.name, "label": c.title} for c in offered if c.effect == "read" and c.mcp_tool]
     steps_of = _STEP_LIST_OPERATIONS
     kinds = {
@@ -866,5 +869,6 @@ def editor_catalogue(
         "workflow": _workflow_part(schema),
         "kinds": kinds,
         "insertable": insertable,
-        "unavailable_actions": [_unavailable(contract, reason) for contract, reason in unavailable],
+        "action_groups": action_groups([c.name for c in offered] + [contract.name for contract, _ in held]),
+        "unavailable_actions": [_unavailable(contract, reason) for contract, reason in held],
     }

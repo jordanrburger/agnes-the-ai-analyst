@@ -29,6 +29,7 @@ import type {
   EditSlot,
   EditorCatalogue,
   EditorIcon,
+  EditorActionGroup,
   EditorUnavailableAction,
 } from '../types'
 import type { Control } from './fields'
@@ -98,22 +99,25 @@ export function actionLine(contract: ContractView, instance: boolean): string {
 }
 
 interface ActionEntry {
+  name: string
   label: string
-  service: string
   icon: EditorIcon | undefined
   item: Pick<OverflowMenuItem, 'description' | 'onSelect' | 'disabled' | 'disabledReason'>
 }
 
+const FIND_ACTION = 'Find an action'
+
 function actionItems(
   contracts: readonly ContractView[],
   held: readonly EditorUnavailableAction[],
+  groups: readonly EditorActionGroup[],
   instance: boolean,
   onPick: KindMenuOptions['onPick'],
 ): OverflowMenuItem[] {
   const entries: ActionEntry[] = [
     ...contracts.map((contract) => ({
+      name: contract.name,
       label: contract.title,
-      service: contract.service || OTHER_SERVICE,
       icon: contract.service_icon,
       item: {
         description: actionLine(contract, instance) || undefined,
@@ -121,25 +125,45 @@ function actionItems(
       },
     })),
     ...held.map((action) => ({
+      name: action.name,
       label: action.label,
-      service: action.service,
       icon: action.service_icon,
       item: { disabled: true, disabledReason: action.reason },
     })),
   ]
-  const services = [...new Set(entries.map((entry) => entry.service))].sort((a, b) =>
-    a.localeCompare(b),
-  )
-  return services.flatMap((service, group) =>
-    entries
-      .filter((entry) => entry.service === service)
-      .map((entry, index): OverflowMenuItem => ({
-        label: entry.label,
-        icon: menuIcon(entry.icon),
-        ...entry.item,
-        ...(index === 0 ? { heading: service, separator: group > 0 } : {}),
-      })),
-  )
+  const byName = new Map(entries.map((entry) => [entry.name, entry]))
+  const placed = new Set(groups.flatMap((group) => group.actions))
+  const stray = entries.filter((entry) => !placed.has(entry.name))
+  const rows = [
+    ...groups.map((group) => ({
+      label: group.label,
+      icon: group.icon as EditorIcon | undefined,
+      description: group.description,
+      entries: group.actions.flatMap((name) => byName.get(name) ?? []),
+    })),
+    ...(stray.length > 0
+      ? [{ label: OTHER_SERVICE, icon: undefined, description: undefined, entries: stray }]
+      : []),
+  ].filter((row) => row.entries.length > 0)
+  const usable = (row: (typeof rows)[number]) => row.entries.some((entry) => !entry.item.disabled)
+  const ordered = [...rows.filter(usable), ...rows.filter((row) => !usable(row))]
+  const leaves = (row: (typeof rows)[number]) =>
+    row.entries.map((entry): OverflowMenuItem => ({
+      label: entry.label,
+      icon: menuIcon(entry.icon),
+      ...entry.item,
+    }))
+  if (ordered.length === 1) return leaves(ordered[0]!)
+  return ordered.map((row): OverflowMenuItem => {
+    const blocked = usable(row) ? undefined : row.entries[0]?.item.disabledReason
+    return {
+      label: row.label,
+      icon: menuIcon(row.icon),
+      description: row.description,
+      items: leaves(row),
+      ...(blocked ? { disabled: true, disabledReason: blocked } : {}),
+    }
+  })
 }
 
 export function kindMenu(options: KindMenuOptions): OverflowMenuItem[] {
@@ -160,7 +184,7 @@ export function kindMenu(options: KindMenuOptions): OverflowMenuItem[] {
       INSTANCE_ACTIONS.has(contract.name) === instance &&
       !heldNames.has(contract.name),
   )
-  const actions = actionItems(offered, held, instance, onPick)
+  const actions = actionItems(offered, held, catalogue.action_groups ?? [], instance, onPick)
   if (instance) {
     if (!root) return unavailable('An instance workflow keeps all its steps in one list.')
     if (actions.length === 0)
@@ -181,7 +205,7 @@ export function kindMenu(options: KindMenuOptions): OverflowMenuItem[] {
     if (kind !== 'call') return { ...base, onSelect: () => onPick(kind) }
     if (actions.length === 0)
       return { ...base, disabled: true, disabledReason: 'This Agnes offers no actions yet.' }
-    return { ...base, items: actions }
+    return { ...base, items: actions, find: FIND_ACTION }
   })
 }
 
