@@ -106,7 +106,7 @@ drafts are **behind**: `main` has commits the draft branch does not contain.
 - **Update draft** merges `main` into the draft branch on the server. Files only one
   side changed merge by themselves, line by line where both changed different parts
   of a file. When nothing conflicts, it writes one merge commit ("Updated the draft
-  from live v5", both parents, author = caller), the preview reloads or restarts, and
+  from live v5", both parents, author = caller), the preview restarts, and
   the banner goes.
 - **Conflicts.** Where both sides changed the same lines, nothing is written. The
   Changes tab shows a panel: "Updating from v5: 1 file needs a decision. 2 files merge
@@ -188,8 +188,11 @@ under Clone.
   live content back. A file the person is editing is never overwritten silently: a
   save whose base no longer matches the branch head for that file answers a conflict
   and the editor offers to reload the file.
-- **Ask about code.** Selecting lines shows **Ask Agnes**; it attaches the path, the
-  line range and the text to the chat composer as a removable chip.
+- **Ask about code.** Selecting lines shows **Add to Agnes context**, which attaches
+  the path, the line range and the text to the chat composer as a removable chip; the
+  question is asked in the one chat input, never a separate box. The context kind
+  `code` is its own kind, separate from `data_app` (PR #7914, which adds asking about
+  a running app).
 - **Add files and folders** (decided 2026-11-20). A **+** in the tree's header
   offers New file, New folder, Upload files and Upload folder, and the same items
   sit in a folder row's ⋯.
@@ -202,8 +205,8 @@ under Clone.
     is written, an **Add to draft** dialog lists every path with New or Replaces, the
     size, and what is skipped and why: `node_modules/`, `.git/`, `.DS_Store`,
     anything over the limits, and `.env` files ("Put secrets in Variables & secrets,
-    not in code"). **Add N files** writes them all as one commit; the preview reloads
-    or restarts, and Agnes sees the upload in her next turn as she sees an edit.
+    not in code"). **Add N files** writes them all as one commit; the preview
+    restarts, and Agnes sees the upload in her next turn as she sees an edit.
   - Images, fonts and other binary files upload too. They are not edited in the
     browser; the editor shows an image's preview, or the name and size.
 - **Rename, move and delete** from a row's ⋯ (a folder renames or deletes with
@@ -266,6 +269,12 @@ dashboard scaffold's dev config does not rebuild its compiled output, so a hot-r
 preview would not change after a save. The builder templates keep their
 `keboola-config/supervisord-dev/` files; turning dev mode on is a follow-up after a
 runtime check on a test instance.
+
+**Framing.** The draft preview does not depend on #7914's security headers: proxied
+app responses carry no `frame-ancestors` today, so the chat pane frames drafts
+already. After #7914 an app on its own subdomain may be framed only by the main
+origin, where the chat pane runs; a draft slug is a single DNS label, so #7914's
+own-origin check covers it.
 
 **What a draft is not** (unchanged rules the preview must show plainly):
 
@@ -360,7 +369,7 @@ The repository is a normal git remote, and the web and a local clone stay in ste
   `agnes-live` marks the deployed commit and only a deploy moves it.
 - **Round trip:** commits saved in the web arrive with `git pull`; a commit pushed to
   a draft's branch shows up in the Code tab, Changes and the preview the way a web
-  save does (the git route triggers the same reload or restart); a push to `main`
+  save does (the git route triggers the same restart); a push to `main`
   shows in Changes as "On main, not live" until someone publishes.
 - **Two changes on the git route:** it refuses pushes to `agnes-live` (today nothing
   refuses them, so a push there would reach the app at its next restart without a
@@ -369,6 +378,13 @@ The repository is a normal git remote, and the web and a local clone stay in ste
   draft's branch and the credential choices.
 - An external-repo app: the Code tab names the repository and links to it.
 - A linked app: no Code tab; nothing runs here.
+
+### Relation to #7914 (agents read apps, apps open in Agnes)
+
+#7914 changes the same places (the app detail page, its new `/apps/view/{slug}` page
+with an Ask bar, the chat context kinds, shared registries and docs) but adds
+different abilities. The two do not exclude each other. #7914 merges first and this
+work rebases onto it; nothing in #7914 is replaced.
 
 ### Server surface
 
