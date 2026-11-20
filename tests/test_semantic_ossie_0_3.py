@@ -50,19 +50,24 @@ datasets:
 DOC_0_2 = "version: 0.2.0.dev0\nsemantic_model:\n  - name: m\n    datasets:\n      - {name: d, source: x}\n"
 
 
+def _config(enabled):
+    def get_value(*keys, default=None):
+        if keys == ("semantic_layer", "ossie_0_3_enabled"):
+            return enabled
+        return default
+
+    return patch("app.instance_config.get_value", get_value)
+
+
 @pytest.fixture
 def switch_on():
-    with (
-        patch.object(dv, "ossie_0_3_enabled", return_value=True),
-        patch("src.semantic.dialect.definition_only_enabled", return_value=True),
-        patch("src.semantic.projection.definition_only_enabled", return_value=True),
-    ):
+    with _config(True):
         yield
 
 
 @pytest.fixture
 def switch_off():
-    with patch.object(dv, "ossie_0_3_enabled", return_value=False):
+    with _config(False):
         yield
 
 
@@ -121,9 +126,9 @@ def test_stored_0_3_document_validates_with_switch_off(switch_off):
 
 def test_flat_document_labelled_0_2_is_read_as_0_3():
     flat = DOC_0_3.replace("version: 0.3.0.dev0", "version: 0.2.0.dev0")
-    with patch.object(dv, "ossie_0_3_enabled", return_value=False):
+    with _config(False):
         assert not dv.validate_document(flat).ok
-    with patch.object(dv, "ossie_0_3_enabled", return_value=True):
+    with _config(True):
         result = dv.validate_document(flat)
     assert result.ok, result.errors
     assert result.spec_version == "0.3.0.dev0"

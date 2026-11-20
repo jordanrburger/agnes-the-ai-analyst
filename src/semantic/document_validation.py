@@ -67,12 +67,6 @@ def current_spec_version() -> str:
 
 
 def validate_document(text: str, accept_all_versions: bool = False) -> ValidationResult:
-    """Parse and schema-check one Ossie document.
-
-    Never raises on bad input — a malformed document is a result with
-    ``ok=False``, because every caller stores the failure rather than
-    aborting a whole sync over one bad file.
-    """
     try:
         parsed = yaml.safe_load(text)
     except yaml.YAMLError as exc:
