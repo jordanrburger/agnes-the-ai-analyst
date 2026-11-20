@@ -3535,8 +3535,7 @@ class _Ingestor:
         with self._sources_repo.document_write_lock(collection_id, stable_id) as stored_modified_at:
             current_id = self._sources_repo.resolve(collection_id, stable_id)
             if not _collection_accepts_writes(collection_id):
-                logger.info("sharepoint ingest: collection %s was released, nothing written", collection_id)
-                return current_id or "", False
+                raise CollectionReleased(f"collection {collection_id} was released; the document was not written")
             if current_id is not None and is_older_revision(modified_at, stored_modified_at):
                 logger.info("sharepoint ingest: a revision older than the stored one was not written")
                 return current_id, False
@@ -3666,6 +3665,10 @@ def _ingest_retry_sleep(seconds: float) -> None:
     else this crawl is doing.
     """
     time.sleep(seconds)
+
+
+class CollectionReleased(RuntimeError):
+    pass
 
 
 def _collection_accepts_writes(collection_id: str) -> bool:

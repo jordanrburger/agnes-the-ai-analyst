@@ -89,6 +89,28 @@ def holds_foreign_files(collection: dict[str, Any]) -> bool:
     )
 
 
+def restore_scope(connection_id: str, scope: dict[str, Any], collection_id: str) -> None:
+    from src.repositories import file_corpora_repo, source_connections_repo
+
+    scope_id = scope.get("source_scope_id")
+
+    def _with_scope(rows: Any) -> list[Any] | None:
+        current = rows if isinstance(rows, list) else []
+        if any(isinstance(r, dict) and r.get("source_scope_id") == scope_id for r in current):
+            return None
+        return [*current, scope]
+
+    def _without_tombstone(retired: Any) -> dict[str, Any] | None:
+        if not isinstance(retired, dict) or scope_id not in retired:
+            return None
+        return {k: v for k, v in retired.items() if k != scope_id}
+
+    connections = source_connections_repo()
+    connections.config_transform_key(connection_id, "scopes", _with_scope)
+    connections.config_transform_key(connection_id, "retired_scope_collections", _without_tombstone)
+    file_corpora_repo().restore(collection_id)
+
+
 def release_collection(collection: dict[str, Any], *, kept: bool, release: dict[str, Any]) -> None:
     from app.api.collections import _schedule_content_purge, _schedule_derived_purge
     from src.repositories import file_corpora_repo

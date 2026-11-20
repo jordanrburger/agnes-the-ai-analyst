@@ -11068,19 +11068,19 @@ class TestIngestorFencesAReleasedCollection:
             "app.api.collections._upsert_corpus_file", lambda *a, **kw: written.append(1) or ("cf", False, 0)
         )
 
-        result = ingestor.ingest(
-            collection_id="c",
-            stable_id="s",
-            path="p",
-            filename="f.md",
-            markdown="x",
-            source_sha256="a" * 64,
-            image_count=0,
-            source_url=None,
-            modified_at=None,
-        )
+        with pytest.raises(crawler.CollectionReleased):
+            ingestor.ingest(
+                collection_id="c",
+                stable_id="s",
+                path="p",
+                filename="f.md",
+                markdown="x",
+                source_sha256="a" * 64,
+                image_count=0,
+                source_url=None,
+                modified_at=None,
+            )
 
-        assert result == ("", False)
         assert written == []
 
 

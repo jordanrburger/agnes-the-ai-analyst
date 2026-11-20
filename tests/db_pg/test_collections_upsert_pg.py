@@ -901,10 +901,11 @@ def test_removing_a_connection_retires_a_synced_collection_and_keeps_one_with_a_
     _add_synced_or_manual_file(pg_repos_facts, CORPUS_ID, "synced")
     _add_synced_or_manual_file(pg_repos_facts, "col_other", "manual", origin="non_sharepoint")
 
-    outcome = _release_collections("conn-gone", {"scopes": [{"collection_id": CORPUS_ID}, {"collection_id": "col_other"}]})
+    outcome = _release_collections(
+        "conn-gone", {"scopes": [{"collection_id": CORPUS_ID}, {"collection_id": "col_other"}]}
+    )
 
     assert outcome == {"retired_collections": [CORPUS_ID], "kept_collections": ["col_other"]}
-
 
 
 def test_a_pending_purge_does_nothing_once_the_collection_is_routed_or_restored_again(pg_repos_facts):
@@ -926,3 +927,24 @@ def test_a_pending_purge_does_nothing_once_the_collection_is_routed_or_restored_
     pg_repos_facts.source_connections_repo().delete("conn-1")
     _purge_released_content({"corpus_id": CORPUS_ID}, "sharepoint")
     assert files.get(synced) is None
+
+
+def test_a_failed_release_puts_the_scope_back_so_the_removal_can_be_retried(pg_repos_facts):
+    from src.sharepoint_access.connection_removal import restore_scope
+
+    scope = {"source_scope_id": "folder-a", "collection_id": CORPUS_ID}
+    connections = pg_repos_facts.source_connections_repo()
+    connections.create(
+        id="conn-1",
+        name="c",
+        source_type="sharepoint",
+        config={"scopes": [], "retired_scope_collections": {"folder-a": {"collection_id": CORPUS_ID}}},
+    )
+    pg_repos_facts.file_corpora_repo().soft_delete(CORPUS_ID)
+
+    restore_scope("conn-1", scope, CORPUS_ID)
+
+    config = connections.get("conn-1")["config"]
+    assert config["scopes"] == [scope]
+    assert "folder-a" not in config["retired_scope_collections"]
+    assert pg_repos_facts.file_corpora_repo().get(CORPUS_ID) is not None
