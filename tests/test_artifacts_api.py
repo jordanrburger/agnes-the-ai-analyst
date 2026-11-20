@@ -1704,6 +1704,64 @@ def test_space_preview_names_only_members_the_caller_can_open_in_space_order(mon
     api._add_space_fields(object(), rows, svc)
     assert (rows[0]["space_member_count"], rows[0]["space_locked_count"]) == (5, 1)
     assert rows[0]["space_preview"] == ["Budget", "Travel", "Expenses"]
+    assert [item["id"] for item in rows[0]["space_preview_items"]] == ["b", "a", "e"]
+    assert all(item["thumb"] is None for item in rows[0]["space_preview_items"])
+
+
+def test_space_preview_items_carry_member_pictures_under_the_viewers_levels(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.api import artifacts as api
+    from src.artifacts import thumbs
+
+    stored = {
+        "s": {"id": "s", "title": "Handbook", "status": "final"},
+        "b": {"id": "b", "title": "Budget", "status": "final"},
+        "x": {"id": "x", "title": "Salaries", "status": "final"},
+        "a": {"id": "a", "title": "Travel", "status": "final"},
+    }
+    heads = {
+        "b": {"id": "b", "cover_key": "covers/b.png"},
+        "a": {"id": "a"},
+        "x": {"id": "x", "cover_key": "covers/x.png"},
+    }
+    spaces_repo = SimpleNamespace(
+        list_summaries=lambda ids: {"spaces": {"s"}, "counts": {"s": ["b", "x", "a"]}, "memberships": {}}
+    )
+    monkeypatch.setattr("src.repositories.artifact_spaces_repo", lambda: spaces_repo)
+    monkeypatch.setattr(
+        "app.artifacts.access.effective_levels",
+        lambda user, artifacts, repo=None: {key: None if key == "x" else "read" for key in artifacts},
+    )
+    monkeypatch.setattr(thumbs, "enabled", lambda: True)
+    asked: list[list[str]] = []
+    seen_levels: dict = {}
+
+    def thumb_fields(user, rows, levels=None):
+        seen_levels.update(levels or {})
+        for row in rows:
+            row["thumb"] = {"widths": [240], "sha": {"240": f"sha-{row['id']}"}, "placeholder": "data:"}
+
+    monkeypatch.setattr(thumbs, "thumb_fields", thumb_fields)
+
+    def get_many_with_heads(ids):
+        asked.append(list(ids))
+        return {i: heads[i] for i in ids if i in heads}
+
+    svc = SimpleNamespace(
+        repo=SimpleNamespace(
+            get_many=lambda ids: {i: stored[i] for i in ids if i in stored},
+            get_many_with_heads=get_many_with_heads,
+        )
+    )
+    rows = [{"id": "s"}]
+    api._add_space_fields(object(), rows, svc)
+    assert asked == [["a", "b"]]
+    assert seen_levels["x"] is None
+    items = {item["id"]: item for item in rows[0]["space_preview_items"]}
+    assert set(items) == {"b", "a"}
+    assert items["b"]["thumb"]["sha"] == {"240": "sha-b"}
+    assert items["a"]["thumb"] is None
 
 
 def test_space_member_count_includes_locked_members_and_says_how_many(monkeypatch):

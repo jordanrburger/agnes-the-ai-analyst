@@ -752,7 +752,9 @@ def list_artifacts(
     ``is_space``, ``space_member_count`` (every member that isn't trashed,
     including the ones the caller can't open), ``space_locked_count`` (how many
     of those the caller can't open), ``space_preview`` (the titles of a space's
-    first three members the caller can read, in the space's order) and
+    first three members the caller can read, in the space's order),
+    ``space_preview_items`` (the same members as ``{id, title, thumb}``, ``thumb``
+    set under the same rules as a row's own) and
     ``spaces`` (the spaces it sits in that the caller can read, as ``{id, title}``).
     """
     route_wall = time.perf_counter()
@@ -909,11 +911,40 @@ def _add_space_fields(user: Any, rows: list[dict], svc: Any) -> None:
             if row["is_space"]
             else None
         )
+        row["space_preview_items"] = (
+            [
+                {"id": member, "title": str(live[member].get("title") or "Untitled artifact"), "thumb": None}
+                for member in opened[:SPACE_PREVIEW_SIZE]
+            ]
+            if row["is_space"]
+            else None
+        )
         row["spaces"] = [
             {"id": space, "title": str(live[space].get("title") or "Untitled space")}
             for space in summary["memberships"].get(row["id"], [])
             if readable(space)
         ]
+    _add_member_thumbs(user, [item for row in rows for item in row["space_preview_items"] or []], svc, levels)
+
+
+def _add_member_thumbs(user: Any, items: list[dict], svc: Any, levels: dict[str, str | None]) -> None:
+    from src.artifacts import thumbs
+
+    if not items or not thumbs.enabled():
+        return
+    ids = sorted({item["id"] for item in items})
+    heads: dict[str, dict] = {}
+    for start in range(0, len(ids), 1000):
+        heads.update(svc.repo.get_many_with_heads(ids[start : start + 1000]))
+    stored = [
+        thumbs.index_cover_row(row)
+        for row in heads.values()
+        if thumbs.stored_source(thumbs.index_cover_row(row)) in thumbs.STORED_SOURCES
+    ]
+    thumbs.thumb_fields(user, stored, levels)
+    found = {row["id"]: row.get("thumb") for row in stored}
+    for item in items:
+        item["thumb"] = found.get(item["id"])
 
 
 def _readable_space(user: Any, svc: Any, space: str | None) -> bool:

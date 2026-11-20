@@ -28,6 +28,21 @@ describe('SpaceFolderCard', () => {
     )
   })
 
+  it('draws a member picture on its sheet and keeps the title sheet for a member without one', () => {
+    const { container } = render(
+      <SpaceFolderCard
+        seed="s"
+        titles={['Travel rules', 'Budget']}
+        pictures={['data:image/webp;base64,AAAA', null]}
+      />,
+    )
+    const sheets = container.querySelectorAll('.space-folder-card__sheet')
+    expect(sheets[0]?.querySelector('img')?.getAttribute('src')).toBe('data:image/webp;base64,AAAA')
+    expect(sheets[0]?.querySelector('img')?.hasAttribute('srcset')).toBe(false)
+    expect(sheets[1]?.querySelector('img')).toBeNull()
+    expect(sheets[1]?.textContent).toContain('Budget')
+  })
+
   it('shows an empty sheet outline for a space with no artifacts', () => {
     const { container } = render(<SpaceFolderCard seed="s" titles={[]} />)
     expect(container.querySelector('.space-folder-card__ghost')).not.toBeNull()

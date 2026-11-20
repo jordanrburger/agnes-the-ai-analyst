@@ -4,6 +4,7 @@ import './SpaceStack.css'
 export interface SpaceStackCover {
   id: string
   title: string
+  picture?: string | null
 }
 
 export interface SpaceStackProps {
@@ -24,13 +25,28 @@ export function SpaceStack({ covers, ratio = '16 / 10' }: SpaceStackProps) {
         <span className="space-folder__back" />
         <span className="space-folder__papers">
           {shown.map((cover, index) => (
-            <span key={cover.id} className="space-folder__paper page-sheet" data-slot={index}>
-              <span className="page-sheet__heading" />
-              <span className="page-sheet__lines">
-                {sheetLines(cover.id, 3).map((width, line) => (
-                  <span key={line} className="page-sheet__line" style={{ width: `${width}%` }} />
-                ))}
-              </span>
+            <span
+              key={cover.id}
+              className="space-folder__paper page-sheet"
+              data-slot={index}
+              data-picture={cover.picture ? '' : undefined}
+            >
+              {cover.picture ? (
+                <img src={cover.picture} alt="" loading="lazy" decoding="async" />
+              ) : (
+                <>
+                  <span className="page-sheet__heading" />
+                  <span className="page-sheet__lines">
+                    {sheetLines(cover.id, 3).map((width, line) => (
+                      <span
+                        key={line}
+                        className="page-sheet__line"
+                        style={{ width: `${width}%` }}
+                      />
+                    ))}
+                  </span>
+                </>
+              )}
             </span>
           ))}
         </span>
