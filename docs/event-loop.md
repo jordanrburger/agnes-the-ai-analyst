@@ -21,7 +21,9 @@ This page is the how-to.
   dependency is fine (`get_current_user` does it). Before turning an
   `async def` route into `def`, find its direct Python callers: one that
   awaits it or passes it to `asyncio.run` breaks (`update_agent` in
-  `app/api/agents_admin.py` has three). A sync `yield` dependency runs its
+  `app/api/agents_admin.py` has three). FastAPI offloads a `def` route or
+  dependency only when it invokes it; async code that calls one directly runs
+  it on the loop and needs its own offload (`app/api/computers_view.py`). A sync `yield` dependency runs its
   setup and its teardown in separate worker calls, so it keeps a thread-affine
   resource (a `threading.RLock`, a thread-local) inside one of them.
 - FastAPI reads, decodes and validates a JSON request body on the loop,

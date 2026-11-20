@@ -402,8 +402,9 @@ and also flag:
 a short string, a small dict already in memory, a page whose item count and
 per-item size are both capped small) or that the PR measured under 10 ms on
 production-size input; a synchronous wait or other
-blocking call in the body of a plain `def` HTTP route or dependency, which
-FastAPI already runs in the threadpool (the GIL, context, response and on-loop
+blocking call in the body of a plain `def` HTTP route or dependency when
+FastAPI invokes it, since FastAPI runs it in the threadpool (a direct call from
+async code runs it on the loop and is judged like any other line; the GIL, context, response and on-loop
 serialization checks above still apply there); code that never runs on a
 uvicorn server loop (CLI, scheduler, a job body the worker runs in a
 subprocess, scripts, and connector code reached only that way; a connector

@@ -226,8 +226,8 @@ Not comments in this sense, and still allowed:
 ## Keep the event loop free
 
 Every uvicorn server process (`app`, `api`, `gateway`, and the `worker` role,
-which serves its own `/readyz` and renews job leases from coroutines) runs one
-asyncio event loop, and the default instance is a single
+which serves its own `/readyz` and renews job leases from coroutines) serves
+requests on one asyncio event loop, and the default instance is a single
 process ([runtime shape](docs/architecture.md#runtime-shape)).
 While synchronous code runs on that loop, nothing else scheduled on it moves:
 other requests, health probes, WebSockets, streamed chat and background
