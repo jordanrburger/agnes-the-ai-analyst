@@ -1579,6 +1579,34 @@ def unknown_arguments_message(tool_name: str, schema: Mapping[str, Any], argumen
     return f"{_clip(head, TOOL_ERROR_LIMIT - len(takes) - 1)} {takes}{hint}"
 
 
+_BUILT_IN_ERROR_TYPES = frozenset(
+    {
+        "missing",
+        "literal_error",
+        "enum",
+        "too_short",
+        "too_long",
+        "string_too_short",
+        "string_too_long",
+        "string_pattern_mismatch",
+        "extra_forbidden",
+        "int_from_float",
+        "finite_number",
+        "multiple_of",
+    }
+)
+
+
+def _validation_reason(item: Mapping[str, Any]) -> str:
+    kind = str(item.get("type") or "")
+    built_in = (
+        kind in _BUILT_IN_ERROR_TYPES
+        or kind.endswith(("_type", "_parsing"))
+        or kind.startswith(("greater_than", "less_than", "union_tag_"))
+    )
+    return _clip(str(item.get("msg")), 120) if built_in else "invalid value"
+
+
 def _invalid_arguments_message(tool: Any, error: pydantic.ValidationError) -> str:
     missing: list[str] = []
     invalid: list[str] = []
@@ -1587,7 +1615,7 @@ def _invalid_arguments_message(tool: Any, error: pydantic.ValidationError) -> st
         if item.get("type") == "missing" and len(item.get("loc") or ()) == 1:
             missing.append(where)
         else:
-            invalid.append(f"{_clip(where, _ECHOED_NAME_LIMIT)} ({_clip(str(item.get('msg')), 120)})")
+            invalid.append(f"{_clip(where, _ECHOED_NAME_LIMIT)} ({_validation_reason(item)})")
     name = _clip(tool.name, _ECHOED_NAME_LIMIT)
     parts = []
     if missing:

@@ -1070,8 +1070,59 @@ class TestSurfaceToolFailureReasons:
         is_error, text = self._failure_text(self._wrapped_server(), "lookup", arguments)
         assert is_error is True
         assert text.startswith(f"lookup does not take: {'k' * 63}…, extra0, extra1, extra2, extra3 and 3 more.")
-        assert text.endswith("It takes tool_name (required), verbose.")
         assert len(text) <= 600
+
+    def test_the_it_takes_list_keeps_whole_required_entries_within_the_budget(self):
+        import inspect
+
+        from mcp.server.mcpserver import MCPServer
+
+        from src.mcp_tooling import surface_tool_failure_reasons
+
+        def wide(**kwargs: object) -> str:
+            return "ok"
+
+        keyword = inspect.Parameter.KEYWORD_ONLY
+        optional = [
+            inspect.Parameter(f"optional_{'o' * 50}_{i}", keyword, default=0, annotation=int) for i in range(10)
+        ]
+        required = [inspect.Parameter(f"required_{'r' * 50}_{i}", keyword, annotation=int) for i in range(2)]
+        wide.__signature__ = inspect.Signature(optional + required, return_annotation=str)  # type: ignore[attr-defined]
+        mcp = MCPServer("t")
+        surface_tool_failure_reasons(mcp)
+        mcp.tool()(wide)
+
+        is_error, text = self._failure_text(mcp, "wide", {"bogus": 1})
+        names = [p.name for p in required] + [p.name for p in optional]
+        assert is_error is True
+        assert text.startswith(f"wide does not take: bogus. It takes {names[0]} (required), {names[1]} (required), ")
+        assert text.endswith(f"{', '.join(names[2:8])} and 4 more.")
+        assert len(text) <= 600
+
+    def test_a_custom_validator_message_never_echoes_the_submitted_value(self):
+        from typing import Annotated
+
+        from mcp.server.mcpserver import MCPServer
+        from pydantic import AfterValidator
+
+        from src.mcp_tooling import surface_tool_failure_reasons
+
+        def reject(value: str) -> str:
+            raise ValueError(f"Credential rejected: {value}")
+
+        def connect(token: str) -> str:
+            return "ok"
+
+        connect.__annotations__ = {"token": Annotated[str, AfterValidator(reject)], "return": str}
+        mcp = MCPServer("t")
+        surface_tool_failure_reasons(mcp)
+        mcp.tool()(connect)
+
+        is_error, text = self._failure_text(mcp, "connect", {"token": "sk-SECRET-123"})
+        assert (is_error, text) == (
+            True,
+            "connect got an invalid value for token (invalid value). It takes token (required).",
+        )
 
     @pytest.mark.parametrize(
         ("tool", "arguments", "expected"),
