@@ -136,8 +136,8 @@ describe('the Groups pages', () => {
     expect(href.pathname).toBe('/people')
     expect(Object.fromEntries(href.searchParams)).toEqual({
       view: 'chart',
-      group: 'access_group',
-      access_group: 'g1',
+      hl: 'groups',
+      groups: 'g1',
     })
     fireEvent.click(screen.getByRole('button', { name: /load more/i }))
     await waitFor(() =>

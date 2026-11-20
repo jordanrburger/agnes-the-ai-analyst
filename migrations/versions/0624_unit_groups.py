@@ -1,7 +1,7 @@
 """Unit groups: access groups whose members follow a unit of the directory.
 
-Revision ID: 0623_unit_groups
-Revises: 0622_sp_label_observations
+Revision ID: 0624_unit_groups
+Revises: 0623_artifact_previews_4x3
 """
 
 from __future__ import annotations
@@ -10,8 +10,8 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "0623_unit_groups"
-down_revision: str | None = "0622_sp_label_observations"
+revision: str = "0624_unit_groups"
+down_revision: str | None = "0623_artifact_previews_4x3"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

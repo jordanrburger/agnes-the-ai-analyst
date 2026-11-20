@@ -1,13 +1,9 @@
+import { Button } from '@keboola/design'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useMemo } from 'react'
-import {
-  ViewTabs,
-  type FacetSelection,
-  type IndexPageBase,
-  type IndexPageSingle,
-} from '../../patterns'
-import { useUrlSearchTerm } from '../../patterns/listState'
+import type { IndexPageBase, IndexPageSingle } from '../../patterns'
+import { matchesAllTerms } from '../../patterns/quickFilter'
 import { peopleApi, peopleKey, searchAll, SEARCH_EVERY_BOUND, unitsKey } from './api'
 import {
   ACCOUNTS_ONLY,
@@ -15,65 +11,135 @@ import {
   PEOPLE_SUBTITLE,
   emptyMessage,
   emptyAdminAction,
-  peopleFacets,
-  PEOPLE_VIEWS,
-  peopleGroupHref,
-  viewCount,
 } from './PeopleIndex'
 import { peopleColumns } from './PeopleTable'
-import { PeopleTabs } from './PeopleTabs'
-import { listHelp, viewHint } from './viewHelp'
-import { GROUPS_PATH, personHref, unitParam, type PeopleSearchRow } from './model'
+import { PeopleToolbar } from './PeopleToolbar'
+import {
+  GROUPS_PATH,
+  personHref,
+  placedUnitPath,
+  unitPathOf,
+  unitParam,
+  type PeopleSearchRow,
+  type UnitNode,
+} from './model'
 import {
   NOT_IN_DIRECTORY_PARAM,
-  PEOPLE_GROUPS,
   agentPanelHref,
-  agentsShown,
   peopleHref,
   personPanelHref,
   unitPanelHref,
   type PeopleSearch,
 } from './peopleView'
+import { PeopleTabs } from './PeopleTabs'
+import { effectiveHighlight, includeAgents, listScope } from './peopleScope'
+import { whyColumn, rowOfMember } from './peopleWhy'
 import { usePeopleAside } from './PersonPanel'
+import { useFixingRows } from './useFixingRows'
+import type { GroupsLayer } from './useGroupsLayer'
+import { useMineUnit } from './useMineUnit'
+
+function narrow(
+  rows: readonly PeopleSearchRow[],
+  {
+    q,
+    unit,
+    outside,
+    units,
+  }: {
+    q: string | undefined
+    unit: string | undefined
+    outside: boolean
+    units: readonly UnitNode[]
+  },
+): PeopleSearchRow[] {
+  const prefix = unit && !outside ? unitPathOf(unit) : undefined
+  return rows
+    .filter((row) => (outside ? !row.in_directory : true))
+    .filter((row) => {
+      const path = placedUnitPath(row, units) ?? []
+      if (prefix && !prefix.every((part, index) => path[index] === part)) return false
+      return q
+        ? matchesAllTerms(
+            [row.name ?? '', row.email ?? '', row.title ?? '', row.unit ?? '', ...path],
+            q,
+          )
+        : true
+    })
+    .sort((a, b) => (a.name ?? a.email ?? '').localeCompare(b.name ?? b.email ?? ''))
+}
 
 export function usePeopleListPage({
   search,
   email,
   isAdmin,
   enabled,
+  layer,
 }: {
   search: PeopleSearch
   email: string | null | undefined
   isAdmin: boolean
   enabled: boolean
+  layer: GroupsLayer
 }): IndexPageBase & IndexPageSingle<PeopleSearchRow> {
   const navigate = useNavigate()
-  const { term, setTerm } = useUrlSearchTerm('q', enabled)
-
-  const units = useQuery({ queryKey: unitsKey, queryFn: peopleApi.units, enabled })
-  const outside = search.unit === NOT_IN_DIRECTORY_PARAM
+  const go = (next: PeopleSearch) =>
+    void navigate({ href: peopleHref(next, 'list'), replace: true, resetScroll: false })
+  const hl = effectiveHighlight(search, isAdmin)
+  const mine = useMineUnit(email, enabled && search.who === 'mine')
+  const scope = listScope(search, { isAdmin, mine })
+  const outside = search.who === 'unit' && search.unit === NOT_IN_DIRECTORY_PARAM
+  const fixing = useFixingRows({
+    enabled: enabled && scope.client === 'fixing' && !scope.waiting && !scope.unavailable,
+    unit: outside ? undefined : scope.unit,
+    includeAgents: includeAgents(search),
+  })
+  const placing = enabled && scope.client === 'groups' && !outside
+  const units = useQuery({ queryKey: unitsKey, queryFn: peopleApi.units, enabled: placing })
+  const unitTree = units.data?.units
+  const remote = enabled && scope.client === undefined && !scope.waiting
   const query = {
     q: search.q,
-    view:
-      search.group === 'needs_fixing' || search.group === 'access_group' ? undefined : search.group,
-    unit: outside ? undefined : search.unit,
-    includeAgents: agentsShown(search) || search.group === 'agents' || search.group === 'coverage',
+    view: scope.view,
+    unit: outside ? undefined : scope.unit,
+    includeAgents: includeAgents(search),
   }
   const everyone = useQuery({
     queryKey: [...peopleKey({ q: search.q }), 'outside', SEARCH_EVERY_BOUND],
-    enabled: enabled && outside,
+    enabled: remote && outside,
     queryFn: () => searchAll({ q: search.q }, SEARCH_EVERY_BOUND),
   })
   const list = useInfiniteQuery({
     queryKey: peopleKey(query),
-    enabled: enabled && !outside,
+    enabled: remote && !outside,
     queryFn: ({ pageParam }) => peopleApi.search({ ...query, cursor: pageParam }),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => (last.has_more ? last.next_cursor : undefined),
   })
   const first = list.data?.pages[0]
   const directoryEmpty = first?.directory_empty === true
-  const unavailable = first?.view_unavailable ?? null
+  const noUnit = scope.unavailable === true || first?.view_unavailable === 'not_in_directory'
+  const unavailable = noUnit ? 'not_in_directory' : (first?.view_unavailable ?? null)
+  const groupRows = useMemo(() => layer.rows.map(rowOfMember), [layer.rows])
+  const clientRows = scope.unavailable
+    ? []
+    : scope.client === 'groups'
+      ? narrow(groupRows, { q: search.q, unit: scope.unit, outside, units: unitTree ?? [] })
+      : scope.client === 'fixing'
+        ? narrow(fixing.data?.rows ?? [], { q: search.q, unit: undefined, outside, units: [] })
+        : undefined
+  const clientTruncated = scope.unavailable
+    ? false
+    : scope.client === 'groups'
+      ? layer.truncated
+      : scope.client === 'fixing'
+        ? fixing.data?.truncated === true
+        : false
+  const clientQuery = scope.unavailable
+    ? { isError: false, error: null, refetch: () => undefined }
+    : scope.client === 'groups'
+      ? { isError: layer.failed, error: layer.error, refetch: layer.retry }
+      : { isError: fixing.isError, error: fixing.error, refetch: () => void fixing.refetch() }
   const rows = useMemo<PeopleSearchRow[] | undefined>(
     () =>
       outside
@@ -81,11 +147,23 @@ export function usePeopleListPage({
         : list.data?.pages.flatMap((page) => page.data),
     [list.data, everyone.data, outside],
   )
-  const source = outside ? everyone : list
+  const source = scope.client === 'fixing' ? fixing : outside ? everyone : list
+  const clientPending = scope.unavailable
+    ? false
+    : scope.client === 'groups'
+      ? layer.loading || (placing && Boolean(scope.unit) && units.isPending)
+      : scope.client === 'fixing'
+        ? fixing.isPending
+        : false
   const cut = outside && (everyone.data?.more ?? 0) > 0
+  const narrowed = !noUnit && Boolean(search.q || search.who || hl)
   const nobody =
-    directoryEmpty && rows?.length === 0 && !search.q && !search.unit && !agentsShown(search)
-  const facets = peopleFacets(units.data?.units ?? [], search)
+    directoryEmpty &&
+    rows?.length === 0 &&
+    !search.q &&
+    !search.who &&
+    !hl &&
+    !includeAgents(search)
   const panelOf = (row: PeopleSearchRow) =>
     row.kind === 'person'
       ? personPanelHref(search, 'list', row.email ?? row.key)
@@ -102,18 +180,18 @@ export function usePeopleListPage({
       go({ ...search, person: undefined, agent: picked, unit_panel: undefined }),
     onPickUnit: (picked) =>
       go({ ...search, person: undefined, agent: undefined, unit_panel: picked }),
-    onFilterUnit: (picked) => go({ ...search, unit: picked, unit_panel: undefined }),
+    onFilterUnit: (picked) =>
+      go({
+        ...search,
+        who: picked ? 'unit' : undefined,
+        unit: picked,
+        unit_panel: undefined,
+      }),
     onStartChart: (picked) => void navigate({ href: peopleHref({ from: picked }, 'chart') }),
     unitHref: (path) => unitPanelHref(search, 'list', unitParam(path)),
   })
-  const go = (next: PeopleSearch) =>
-    void navigate({ href: peopleHref(next, 'list'), replace: true, resetScroll: false })
-  const setSelection = (next: FacetSelection) =>
-    go({
-      ...search,
-      unit: next.unit?.[0] ?? undefined,
-      agents: (next.agents ?? []).length > 0 ? undefined : false,
-    })
+  const shown = clientRows ?? rows
+  const reasons = fixing.data?.reasons ?? new Map()
 
   return {
     header: {
@@ -122,48 +200,48 @@ export function usePeopleListPage({
       subtitle: directoryEmpty && !isAdmin && !nobody ? ACCOUNTS_ONLY : PEOPLE_SUBTITLE,
       count: nobody ? undefined : 'auto',
     },
-    tabs: <PeopleTabs active="list" search={search} />,
+    tabs: nobody ? (
+      <PeopleTabs active="list" search={search} />
+    ) : (
+      <PeopleToolbar
+        view="list"
+        search={search}
+        isAdmin={isAdmin}
+        layer={layer}
+        onFindPerson={(picked) =>
+          void navigate({
+            href: personPanelHref({ ...search, q: undefined }, 'list', picked),
+            resetScroll: false,
+          })
+        }
+        onGroup={(id, label) => layer.add(id, label, { q: undefined })}
+      />
+    ),
     secondaryAction: email ? { label: 'My card', href: personHref(email) } : undefined,
     notice: directoryEmpty && isAdmin && !nobody ? <AccountsOnlyNote /> : undefined,
     aside,
-    views: directoryEmpty ? undefined : (
-      <ViewTabs
-        views={PEOPLE_VIEWS.map((view) => ({
-          id: view.id,
-          label: view.label,
-          href: peopleGroupHref(search, view.id),
-          count: viewCount(first?.view_counts, view.id),
-          hint: viewHint(view.id),
-        }))}
-        activeId={search.group ?? 'everyone'}
-        description={listHelp(search.group ?? 'everyone')}
-        onSelect={(id) => go({ ...search, group: PEOPLE_GROUPS.find((value) => value === id) })}
-      />
-    ),
-    chrome: nobody ? 'none' : undefined,
-    search: {
-      label: 'Search people',
-      placeholder: 'Search by name, title, unit or responsibility',
-      value: term,
-      onChange: setTerm,
-      server: true,
-    },
-    facets: {
-      label: 'Filter people',
-      list: facets.list,
-      selection: facets.selection,
-      onChange: setSelection,
-    },
+    chrome: 'none',
     query: {
-      data: rows,
-      isPending: source.isPending,
-      isError: source.isError,
-      error: source.error,
-      refetch: () => void source.refetch(),
-      total: nobody ? undefined : outside ? (cut ? undefined : rows?.length) : first?.total,
-      truncated: outside ? cut : list.hasNextPage,
+      data: shown,
+      isPending: scope.waiting === true || clientPending || (clientRows ? false : source.isPending),
+      isError: clientRows ? clientQuery.isError : source.isError,
+      error: clientRows ? clientQuery.error : source.error,
+      refetch: () => void (clientRows ? clientQuery.refetch() : source.refetch()),
+      narrowed,
+      total: nobody
+        ? undefined
+        : clientRows
+          ? clientTruncated
+            ? undefined
+            : clientRows.length
+          : outside
+            ? cut
+              ? undefined
+              : rows?.length
+            : first?.total,
+      truncated: clientRows ? clientTruncated : outside ? cut : list.hasNextPage,
       more:
-        !outside && list.hasNextPage
+        !clientRows && !outside && list.hasNextPage
           ? {
               busy: list.isFetchingNextPage,
               auto: false,
@@ -173,14 +251,27 @@ export function usePeopleListPage({
           : undefined,
     },
     body: {
-      columns: peopleColumns({
-        row: panelOf,
-        person: (picked) => personPanelHref(search, 'list', picked),
-      }),
+      columns: peopleColumns(
+        {
+          row: panelOf,
+          person: (picked) => personPanelHref(search, 'list', picked),
+        },
+        whyColumn(hl, { membership: layer.membership, reasons }),
+        clientRows ? 'placement' : 'all',
+      ),
       rowKey: (row: PeopleSearchRow) => `${row.kind}:${row.key}`,
       onRowActivate: open,
       sharedCells: true,
-      emptyAction: directoryEmpty && isAdmin ? emptyAdminAction() : undefined,
+      emptyAction: noUnit ? (
+        <Button
+          variant="secondary"
+          onClick={() => go({ ...search, who: undefined, unit: undefined })}
+        >
+          Show the whole company
+        </Button>
+      ) : directoryEmpty && isAdmin ? (
+        emptyAdminAction()
+      ) : undefined,
       messages: {
         loading: 'Loading people…',
         empty: emptyMessage({ directoryEmpty, unavailable }),

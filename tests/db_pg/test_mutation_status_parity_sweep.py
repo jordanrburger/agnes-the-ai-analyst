@@ -82,10 +82,10 @@ _SKIP_SUBSTR = (
 # out of scope for the same construction reason as `claims` above.
 _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "POST /api/admin/unit-groups": (
-        "unit_groups_repo() is Postgres-only (0623_unit_groups, A3 ratchet); the route is refused with the typed 501 on DuckDB"
+        "unit_groups_repo() is Postgres-only (0624_unit_groups, A3 ratchet); the route is refused with the typed 501 on DuckDB"
     ),
     "POST /api/admin/unit-groups/preview": (
-        "unit_groups_repo() is Postgres-only (0623_unit_groups, A3 ratchet); the route is refused with the typed 501 on DuckDB"
+        "unit_groups_repo() is Postgres-only (0624_unit_groups, A3 ratchet); the route is refused with the typed 501 on DuckDB"
     ),
     "POST /api/admin/artifact-guests/challenge-key/rotate": (
         "artifact_guests_repo() is PG-only (0551_artifact_guests, A3 ratchet); a rotation also ends every guest "
