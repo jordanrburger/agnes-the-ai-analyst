@@ -1,6 +1,16 @@
-import { useMemo } from 'react'
-import { ContentsTree, Note, pluralize, type ContentsItem } from '../../patterns'
+import { useCallback, useMemo, useState, type DragEvent, type ReactNode } from 'react'
+import { ConfirmAction, ContentsTree, Note, pluralize, type ContentsItem } from '../../patterns'
+import { humanError } from '../../api/errorMessages'
 import type { CodeEntry } from './api'
+import { AddToDraftDialog, type PlannedUpload } from './AddToDraftDialog'
+import { AddMenu, CloneButton, NameDialog, RowMenu, type TreeAction } from './TreeMenus'
+import {
+  collectDropped,
+  describeCommitError,
+  pickFiles,
+  planUpload,
+  type UploadItem,
+} from './uploads'
 import type { CodeSession } from './useCodeSession'
 
 interface Folder {
@@ -18,18 +28,20 @@ function build(
   openPath: string,
   open: (path: string) => void,
   unsaved: ReadonlySet<string>,
+  menu: (path: string, isFolder: boolean) => ReactNode,
 ): ContentsItem[] {
   const folders = [...folder.folders]
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([name, child]): ContentsItem => {
       const id = `${prefix}${name}/`
-      const children = build(child, id, openPath, open, unsaved)
+      const children = build(child, id, openPath, open, unsaved, menu)
       return {
         id,
         label: name,
         children,
         onPath: openPath.startsWith(id),
         changed: hasChange(child, unsaved),
+        action: menu(id.slice(0, -1), true),
       }
     })
   const files = [...folder.files]
@@ -41,6 +53,7 @@ function build(
       changed: Boolean(entry.status) || unsaved.has(entry.path),
       meta: unsaved.has(entry.path) ? 'Unsaved' : undefined,
       onSelect: () => open(entry.path),
+      action: menu(entry.path, false),
     }))
   return [...folders, ...files]
 }
@@ -52,8 +65,48 @@ function hasChange(folder: Folder, unsaved: ReadonlySet<string>): boolean {
   )
 }
 
+function targetFolder(event: DragEvent<HTMLElement>): string {
+  const id = (event.target as HTMLElement).closest<HTMLElement>('[data-tree-id]')?.dataset.treeId
+  if (!id) return ''
+  if (id.endsWith('/')) return id.slice(0, -1)
+  const slash = id.lastIndexOf('/')
+  return slash < 0 ? '' : id.slice(0, slash)
+}
+
 export function CodeTree({ session }: { session: CodeSession }) {
   const entries = session.tree.data?.entries
+  const [action, setAction] = useState<TreeAction | null>(null)
+  const [plan, setPlan] = useState<PlannedUpload | null>(null)
+  const [dragging, setDragging] = useState(false)
+  const live = useMemo(
+    () => (entries ?? []).filter((entry) => entry.status !== 'D').map((entry) => entry.path),
+    [entries],
+  )
+  const existing = useMemo(() => new Set(live), [live])
+  const limits = session.tree.data?.limits
+  const { resetError } = session
+  const stage = useCallback(
+    (target: string, items: UploadItem[]) => {
+      if (items.length === 0 || !limits) return
+      setPlan(
+        planUpload(target, items, existing, {
+          file: limits.upload_max_file_bytes,
+          total: limits.upload_max_bytes,
+          count: limits.upload_max_files,
+        }),
+      )
+    },
+    [existing, limits],
+  )
+  const onAction = useCallback(
+    (next: TreeAction) => {
+      resetError()
+      if (next.kind === 'upload')
+        void pickFiles(next.directory).then((items) => stage(next.folder, items))
+      else setAction(next)
+    },
+    [resetError, stage],
+  )
   const items = useMemo(() => {
     const root = emptyFolder()
     for (const entry of entries ?? []) {
@@ -69,14 +122,79 @@ export function CodeTree({ session }: { session: CodeSession }) {
       }
       at.files.push(entry)
     }
-    return build(root, '', session.openPath, session.open, new Set(Object.keys(session.buffers)))
-  }, [entries, session.openPath, session.open, session.buffers])
+    return build(
+      root,
+      '',
+      session.openPath,
+      session.open,
+      new Set(Object.keys(session.buffers)),
+      (path, isFolder) =>
+        session.editable ? <RowMenu path={path} isFolder={isFolder} onAction={onAction} /> : null,
+    )
+  }, [entries, session.openPath, session.open, session.buffers, session.editable, onAction])
+  const doomed = action?.kind === 'delete' ? action : null
+  const doomedFiles = doomed
+    ? doomed.isFolder
+      ? live.filter((path) => path.startsWith(`${doomed.path}/`))
+      : [doomed.path]
+    : []
   return (
-    <div className="tw:flex tw:min-w-0 tw:flex-col tw:gap-3">
+    <div
+      className="tw:flex tw:min-w-0 tw:flex-col tw:gap-3"
+      data-dragging={dragging || undefined}
+      onDragOver={(event) => {
+        if (!session.editable || !event.dataTransfer.types.includes('Files')) return
+        event.preventDefault()
+        setDragging(true)
+      }}
+      onDragLeave={() => setDragging(false)}
+      onDrop={(event) => {
+        if (!session.editable || !event.dataTransfer.types.includes('Files')) return
+        event.preventDefault()
+        setDragging(false)
+        const target = targetFolder(event)
+        void collectDropped(event.dataTransfer).then((dropped) => stage(target, dropped))
+      }}
+    >
+      <div className="tw:flex tw:items-center tw:justify-end tw:gap-2">
+        <CloneButton session={session} />
+        {session.editable ? <AddMenu onAction={onAction} /> : null}
+      </div>
       <ContentsTree label="Files" items={items} />
       {session.tree.data?.truncated ? (
         <Note tone="warn">Showing the first {pluralize(entries?.length ?? 0, 'file')}</Note>
       ) : null}
+      {action && action.kind !== 'delete' && action.kind !== 'upload' ? (
+        <NameDialog
+          action={action}
+          session={session}
+          existing={existing}
+          onClose={() => setAction(null)}
+        />
+      ) : null}
+      {plan ? (
+        <AddToDraftDialog plan={plan} session={session} onClose={() => setPlan(null)} />
+      ) : null}
+      <ConfirmAction
+        open={doomed !== null}
+        title={doomed ? `Delete ${doomed.path}${doomed.isFolder ? '/' : ''}?` : 'Delete'}
+        body={
+          doomed?.isFolder
+            ? `This deletes ${pluralize(doomedFiles.length, 'file')} from the draft. Live is not touched until you publish.`
+            : 'This deletes the file from the draft. Live is not touched until you publish.'
+        }
+        confirmLabel="Delete"
+        busy={session.saving}
+        error={session.saveError ? describeCommitError(session.saveError, humanError) : undefined}
+        onCancel={() => setAction(null)}
+        onConfirm={() => {
+          void session
+            .apply(doomedFiles.map((path) => ({ op: 'delete' as const, path })))
+            .then((ok) => {
+              if (ok) setAction(null)
+            })
+        }}
+      />
     </div>
   )
 }

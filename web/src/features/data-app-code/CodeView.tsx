@@ -3,6 +3,7 @@ import { Note, StateView } from '../../patterns'
 import { humanError } from '../../api/errorMessages'
 import { CodeTree } from './CodeTree'
 import { FileEditor } from './FileEditor'
+import { describeCommitError } from './uploads'
 import type { CodeSession } from './useCodeSession'
 
 export function CodeView({ session }: { session: CodeSession }) {
@@ -38,7 +39,7 @@ export function CodeView({ session }: { session: CodeSession }) {
       ) : null}
       {session.saveError ? (
         <Note tone="danger" heading="Couldn't save">
-          {humanError(session.saveError)}
+          {describeCommitError(session.saveError, humanError)}
         </Note>
       ) : null}
       <div className="tw:grid tw:min-w-0 tw:gap-4 tw:md:grid-cols-[minmax(12rem,16rem)_minmax(0,1fr)]">

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -202,6 +202,89 @@ describe('CodeWorkspace', () => {
       await screen.findByText(/Someone changed public\/app\.js after you opened it/),
     ).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Reload' })).toBeTruthy()
+  })
+
+  function recordCommits() {
+    const inner = globalThis.fetch
+    const commits: { manifest: { ops: unknown[] }; parts: Record<string, string> }[] = []
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(new URL(String(input), 'http://localhost'), init)
+      if (new URL(request.url).pathname.endsWith('/code/commit')) {
+        const form = await request.formData()
+        const parts: Record<string, string> = {}
+        for (const [key, value] of form.entries())
+          if (key !== 'manifest') parts[key] = await (value as File).text()
+        commits.push({ manifest: JSON.parse(String(form.get('manifest'))), parts })
+        return json({ sha: 'c'.repeat(40), reload: 'hot' })
+      }
+      return inner(input, init)
+    })
+    return commits
+  }
+
+  it('adds a dropped folder as one commit', async () => {
+    stubServer(TREE)
+    const commits = recordCommits()
+    mount('code', true)
+    await screen.findByRole('textbox', { name: 'Code of public/app.js' })
+    const file = (name: string, text: string) => ({
+      isFile: true,
+      isDirectory: false,
+      name,
+      file: (done: (f: File) => void) => done(new File([text], name)),
+    })
+    const folder = {
+      isFile: false,
+      isDirectory: true,
+      name: 'kit',
+      createReader: () => {
+        let sent = false
+        return {
+          readEntries: (done: (e: unknown[]) => void) => {
+            done(sent ? [] : [file('logo.svg', '<svg/>'), file('.env', 'S=1')])
+            sent = true
+          },
+        }
+      },
+    }
+    const tree = screen.getByRole('tree')
+    fireEvent.drop(tree, {
+      dataTransfer: {
+        types: ['Files'],
+        files: [],
+        items: [{ kind: 'file', webkitGetAsEntry: () => folder }],
+      },
+    })
+    expect(await screen.findByText('kit/logo.svg')).toBeTruthy()
+    expect(screen.getByText('Put secrets in Variables & secrets, not in code')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Add 1 file' }))
+    await waitFor(() => expect(commits).toHaveLength(1))
+    expect(commits[0]?.manifest.ops).toEqual([{ op: 'put', path: 'kit/logo.svg', part: 'p0' }])
+    expect(commits[0]?.parts.p0).toBe('<svg/>')
+  })
+
+  it('deletes a folder after confirming', async () => {
+    stubServer({
+      ...TREE,
+      entries: [
+        { path: 'public/app.js', size: 12, binary: false, status: null },
+        { path: 'public/a.css', size: 1, binary: false, status: null },
+        { path: 'main.py', size: 1, binary: false, status: null },
+      ],
+    })
+    const commits = recordCommits()
+    mount('code', true)
+    await screen.findByRole('textbox', { name: 'Code of public/app.js' })
+    await userEvent.click(screen.getByRole('button', { name: 'Actions for public' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('Delete public/?')).toBeTruthy()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(commits).toHaveLength(1))
+    expect(commits[0]?.manifest.ops).toEqual([
+      { op: 'delete', path: 'public/app.js' },
+      { op: 'delete', path: 'public/a.css' },
+    ])
   })
 
   it('says the draft is gone when the tree answers 404', async () => {

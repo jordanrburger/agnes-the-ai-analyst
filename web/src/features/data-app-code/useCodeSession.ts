@@ -11,8 +11,10 @@ import {
   type CodeFile,
   type CodeTree,
   type CommitManifest,
+  type CommitOp,
   type CommitResult,
 } from './api'
+import { dataAppDetailApi } from '../data-app-detail/api'
 import { draftBranchFor } from './draftBranch'
 import { CODE_CHANGES_KEY, CODE_FILE_KEY, CODE_KEY_ROOT, CODE_TREE_KEY } from './keys'
 
@@ -42,6 +44,10 @@ export interface CodeSession {
   revertFile: (path: string) => Promise<void>
   conflict: CodeConflict | null
   reloadFromServer: () => void
+  apply: (ops: CommitOp[], parts?: Record<string, Blob>, openAfter?: string) => Promise<boolean>
+  resetError: () => void
+  draftBranch: string
+  pushAddress: () => Promise<string>
   gone: boolean
   notice: string | null
   editorVersion: number
@@ -149,7 +155,7 @@ export function useCodeSession({
       const { manifest, parts } = build(base)
       const result = await client.commit(target, { ...manifest, base }, parts)
       const paths = manifest.ops.flatMap((op) =>
-        op.op === 'put' || op.op === 'restore' ? [op.path] : [],
+        op.op === 'put' || op.op === 'restore' ? [op.path] : op.op === 'move' ? [op.to] : [],
       )
       return { target, result, paths }
     },
@@ -226,6 +232,45 @@ export function useCodeSession({
     [baseSha, commit, discard],
   )
 
+  const apply = useCallback(
+    async (ops: CommitOp[], parts: Record<string, Blob> = {}, openAfter?: string) => {
+      try {
+        await commit.mutateAsync((_base) => ({ manifest: { message: null, ops }, parts }))
+      } catch {
+        return false
+      }
+      const removed = new Map<string, string | null>()
+      for (const op of ops) {
+        if (op.op === 'delete') removed.set(op.path, null)
+        if (op.op === 'move') removed.set(op.from, op.to)
+      }
+      setBuffers((current) => {
+        const next = { ...current }
+        for (const path of removed.keys()) delete next[path]
+        return next
+      })
+      setPicked((current) => {
+        if (openAfter) return openAfter
+        if (!removed.has(current)) return current
+        return removed.get(current) ?? ''
+      })
+      setEditorVersion((version) => version + 1)
+      return true
+    },
+    [commit],
+  )
+
+  const resetError = useCallback(() => commit.reset(), [commit])
+
+  const pushAddress = useCallback(
+    async () => (await dataAppDetailApi(api).pushAddress(activeSlug)).git_clone_url,
+    [api, activeSlug],
+  )
+
+  const draftBranch = activeSlug.startsWith(`${liveSlug}--`)
+    ? activeSlug.slice(liveSlug.length + 2)
+    : draftBranchFor(currentEmail())
+
   const reloadFromServer = useCallback(() => {
     const paths = conflict?.paths ?? []
     setBuffers((current) => {
@@ -262,6 +307,10 @@ export function useCodeSession({
     revertFile,
     conflict,
     reloadFromServer,
+    apply,
+    resetError,
+    draftBranch,
+    pushAddress,
     gone,
     notice,
     editorVersion,
