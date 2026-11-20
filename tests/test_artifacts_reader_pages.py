@@ -446,6 +446,18 @@ if (cfg.ownEngine) {
     return { display: hidden ? "none" : "block" };
   };
 }
+if (cfg.zoom) {
+  window.CSS = { supports: (prop) => prop === "zoom" };
+}
+if (cfg.canvas) {
+  window.getComputedStyle = (el) => ({
+    display: "block",
+    aspectRatio: el.classList.contains("slide") || el.tagName === "IMG" ? "16 / 9" : "auto",
+    maxWidth: cfg.maxWidth || "none",
+    overflowX: "visible",
+    overflowY: "visible",
+  });
+}
 const docState = cfg.historyState === undefined ? null : cfg.historyState;
 global.history = {
   state: docState,
@@ -479,6 +491,7 @@ function snapshot() {
     scrolling: html.classList.contains("agnes-present-scroll"),
     htmlClass: html.getAttribute("class"),
     counter: counter ? counter.textContent : null,
+    hint: !!body.descendants().find((d) => d.className === "agnes-present-hint"),
     chromeHidden: chrome ? chrome.hidden : null,
     focused: document.activeElement && document.activeElement !== body ? document.activeElement.textContent : null,
     hidden: html.querySelectorAll("[data-agnes-slide-hidden]").map(describe),
@@ -1072,6 +1085,75 @@ def test_present_fit_overrides_an_author_inline_transform_and_restores_it():
         body, steps=[("style", "s1", "transform", "rotate(5deg)"), ("click", "Exit")], hash="#present"
     )
     assert "transform: rotate(5deg);" in changed["fitted"]["s1"]["style"]
+
+
+def test_present_lays_a_viewport_wide_canvas_slide_out_at_desktop_width_on_a_turned_phone():
+    phone = _slides("s1", "s2", rect=[8, 28, 744, 360])
+    presenting, left = _present(
+        phone, steps=[("click", "Exit")], viewport=(760, 390), hash="#present", canvas=True, zoom=True
+    )
+    style = presenting["fitted"]["s1"]["style"]
+    assert "width: 1253px !important" in style
+    assert "max-width: none !important" in style
+    assert "zoom: " in style
+    assert presenting["fitted"]["s1"]["scaled"] is True
+    assert left["fitted"]["s1"]["style"] is None
+    assert left["fitted"]["s1"]["scaled"] is False
+
+    (desktop,) = _present(
+        _slides("s1", "s2", rect=[130, 28, 1180, 664]), viewport=(1440, 900), hash="#present", canvas=True
+    )
+    assert "width" not in (desktop["fitted"]["s1"]["style"] or "")
+
+    (flowing,) = _present(phone, viewport=(390, 760), hash="#present")
+    assert "width" not in (flowing["fitted"]["s1"]["style"] or "")
+
+
+def test_present_keeps_a_report_with_a_wide_figure_at_its_own_width_on_a_phone():
+    body = [
+        {"tag": "h2", "id": "h-a", "kids": [{"text": "A"}], "rect": [8, 0, 374, 40]},
+        {"tag": "img", "id": "fig", "rect": [8, 40, 374, 210]},
+        {"tag": "p", "id": "p-a", "kids": [{"text": "a"}], "rect": [8, 250, 374, 200]},
+        {"tag": "h2", "id": "h-b", "kids": [{"text": "B"}]},
+    ]
+    (snap,) = _present(body, viewport=(390, 760), hash="#present", canvas=True, zoom=True)
+    assert all("width" not in (snap["fitted"][i]["style"] or "") for i in ("h-a", "fig", "p-a"))
+
+
+def test_present_lays_a_canvas_slide_out_at_the_authors_max_width_when_it_has_one():
+    (snap,) = _present(
+        _slides("s1", "s2", rect=[8, 28, 374, 210]), viewport=(390, 760), hash="#present", canvas=True, zoom=True, maxWidth="960px"
+    )
+    assert "width: 960px !important" in snap["fitted"]["s1"]["style"]
+
+
+def test_present_stacks_a_canvas_deck_into_a_reading_view_on_an_upright_phone():
+    deck = _slides("s1", "s2", "s3", rect=[8, 28, 374, 210])
+    entered, moved, left = _present(
+        deck, steps=[("click", "\u203a"), ("click", "Exit")], viewport=(390, 760), hash="#present", canvas=True, zoom=True
+    )
+    assert entered["hidden"] == []
+    assert entered["scrolling"] is True
+    assert entered["hint"] is True
+    for slide in ("s1", "s2", "s3"):
+        assert "zoom: 0.2983 !important" in entered["fitted"][slide]["style"]
+    assert moved["counter"] == "2 / 3"
+    assert moved["hash"] == "#present=2"
+    assert left["hint"] is False
+    assert left["htmlClass"] is None
+    assert all(left["fitted"][slide]["style"] is None for slide in ("s1", "s2", "s3"))
+
+
+def test_present_keeps_one_slide_at_a_time_when_the_phone_is_turned_or_zoom_is_missing():
+    deck = _slides("s1", "s2", rect=[8, 28, 744, 360])
+    (landscape,) = _present(deck, viewport=(760, 390), hash="#present", canvas=True, zoom=True)
+    assert landscape["hidden"] == ["s2"]
+    assert landscape["hint"] is False
+
+    (no_zoom,) = _present(_slides("s1", "s2", rect=[8, 28, 374, 210]), viewport=(390, 760), hash="#present", canvas=True)
+    assert no_zoom["hidden"] == ["s2"]
+    assert no_zoom["hint"] is False
+    assert "width" not in (no_zoom["fitted"]["s1"]["style"] or "")
 
 
 def test_present_fit_scrolls_when_the_scale_did_not_take_effect():
