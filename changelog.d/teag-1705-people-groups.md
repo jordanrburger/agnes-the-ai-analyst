@@ -3,6 +3,4 @@
 
 ### Fixed
 - Saving `people.hidden_groups` from Instance settings lowercased and split group names, so the people it should hide showed in People. Check the setting and save it again.
-
-### Fixed
 - **Groups.** A group page's member search finds people by their full email and by a unit without a path; `agnes directory group` resolves names containing a slash and follows every page of matches; the org chart's Group view without a chosen group no longer marks a unit's people as members; the Groups list and a group page hide their search while empty.
