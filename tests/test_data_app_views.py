@@ -194,6 +194,45 @@ class TestActionDeclaration:
             assert exc.value.code == "invalid_parameter"
 
 
+class TestAuditSurface:
+    def _principal(self):
+        from app.auth.session_principal import AgentPrincipal
+
+        return AgentPrincipal(
+            session_id="s1",
+            agent_id="ag1",
+            owner_user_id="u1",
+            owner_email="owner@test.com",
+            intersection={},
+            caller_user_id="u1",
+            caller_email="owner@test.com",
+        )
+
+    def test_a_scheduled_run_is_audited_as_cron(self, monkeypatch):
+        from app.api import data_apps_views
+
+        class Runs:
+            def live_run_id_for_session(self, session_id):
+                return "run1" if session_id == "s1" else None
+
+            def get(self, run_id):
+                return {"trigger_kind": "schedule"}
+
+        monkeypatch.setattr("src.repositories.agent_runs_repo", lambda: Runs())
+        assert data_apps_views._surface(self._principal(), "web") == "cron"
+
+    def test_a_chat_session_and_a_person_keep_the_credential_surface(self, monkeypatch):
+        from app.api import data_apps_views
+
+        class Runs:
+            def live_run_id_for_session(self, session_id):
+                return None
+
+        monkeypatch.setattr("src.repositories.agent_runs_repo", lambda: Runs())
+        assert data_apps_views._surface(self._principal(), "web") == "web"
+        assert data_apps_views._surface({"id": "u1"}, "cli") == "cli"
+
+
 class TestAgentAllowlist:
     def test_the_limit_is_saved_before_agent_access_is_turned_on(self, monkeypatch):
         calls: list[str] = []
@@ -771,6 +810,30 @@ class TestAgentAccessRoutes:
         )
         assert r.status_code == 200, r.text
         assert seen["headers"]["x-user-name"] == "Zden%C4%9Bk"
+
+    def test_a_sleeping_app_is_woken_and_the_caller_is_told_to_retry(self, api, monkeypatch):
+        _switch(monkeypatch, True)
+        from src.repositories import data_apps_repo
+
+        app = data_apps_repo().get_by_slug("demo")
+        data_apps_repo().set_state(app["id"], "sleeping")
+        api.manifest[0] = _actions_file()
+        woken: list[str] = []
+
+        async def wake(row):
+            woken.append(row["slug"])
+
+        monkeypatch.setattr("app.api.data_apps_proxy._trigger_wake", wake)
+        h = _auth("u1", "owner@test.com")
+        _open(api, h)
+        r = api.post(
+            "/api/data-apps/demo/actions/post-entry/call",
+            json={"parameters": {"account": "A", "amount": 1}},
+            headers=h,
+        )
+        assert r.status_code == 409 and r.json()["detail"]["error"] == "app_waking"
+        assert r.headers["retry-after"] == "30"
+        assert woken == ["demo"]
 
     def test_an_action_needs_a_running_app_and_a_declared_name(self, api, monkeypatch):
         _switch(monkeypatch, True)

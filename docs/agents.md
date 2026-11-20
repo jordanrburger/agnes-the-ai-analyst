@@ -431,7 +431,7 @@ the `/agents` builder as clients, and run one-shot with
   `X-Agnes-Viewer` assertion for the person plus the identity headers the app declares, filled
   from the verified identity (also carried in the assertion's `hdr` claim), and the agent can
   set none of them. Every read and call is audited with the agent, the person, the identity it
-  ran as and the surface (`data_app.agent_view_read`, `data_app.agent_action_call`), never
+  ran as and the surface (`web`, `cli`, `mcp`, or `cron` for a scheduled run; `data_app.agent_view_read`, `data_app.agent_action_call`), never
   with rows, parameters or answers.
 - **The broker enforces model and budget.** The secret broker holds each agent to its
   pinned model and to `token_budget_monthly` before forwarding to the LLM, refusing an

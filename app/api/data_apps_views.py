@@ -186,6 +186,24 @@ def _access_error(exc: views_service.ViewAccessError) -> HTTPException:
     return HTTPException(status_code=exc.status, detail=detail)
 
 
+_RUN_SURFACES = {"schedule": "cron", "webhook": "trigger", "trigger": "trigger", "handoff": "handoff"}
+
+
+def _surface(user: Any, client_kind: str) -> str:
+    session_id = user.session_id if isinstance(user, AgentPrincipal) else None
+    if not session_id:
+        return client_kind
+    try:
+        from src.repositories import agent_runs_repo
+
+        repo = agent_runs_repo()
+        run_id = repo.live_run_id_for_session(session_id)
+        run = repo.get(run_id) if run_id else None
+    except Exception:
+        return client_kind
+    return _RUN_SURFACES.get((run or {}).get("trigger_kind"), client_kind)
+
+
 def _agent_id(user: Any) -> str | None:
     return user.agent_id if isinstance(user, AgentPrincipal) else None
 
@@ -237,7 +255,12 @@ async def read_data_app_view(
                 user_id=caller_user_id,
                 action="data_app.agent_view_read",
                 resource=f"data_app:{slug}",
-                params={"view": view, "agent_id": _agent_id(user), "surface": client_kind, "refusal": "forbidden"},
+                params={
+                    "view": view,
+                    "agent_id": _agent_id(user),
+                    "surface": _surface(user, client_kind),
+                    "refusal": "forbidden",
+                },
                 result="denied",
                 client_kind=client_kind,
             )
@@ -254,7 +277,7 @@ async def read_data_app_view(
                     "agent_id": _agent_id(user),
                     "caller_user_id": caller_user_id,
                     "data_identity": data_identity_of(row),
-                    "surface": client_kind,
+                    "surface": _surface(user, client_kind),
                     "refusal": exc.code,
                 },
                 result="denied",
@@ -272,7 +295,7 @@ async def read_data_app_view(
             "acting_as": identity.kind,
             "acting_user_id": identity.user_id,
             "data_identity": data_identity_of(row),
-            "surface": client_kind,
+            "surface": _surface(user, client_kind),
             "row_count": result["row_count"],
             "truncated": result["truncated"],
         },
@@ -305,7 +328,7 @@ async def call_data_app_action(
         "action": action,
         "agent_id": _agent_id(user),
         "caller_user_id": caller_user_id,
-        "surface": client_kind,
+        "surface": _surface(user, client_kind),
     }
     try:
         declaration = await run_in_threadpool(views_service.require_agent_ready, row)
@@ -315,6 +338,19 @@ async def call_data_app_action(
     except ViewsError as exc:
         raise _views_error(exc) from exc
     except views_service.ViewAccessError as exc:
+        if exc.code == "app_not_running" and exc.detail.get("state") in ("sleeping", "deploying"):
+            if exc.detail.get("state") == "sleeping":
+                from app.api.data_apps_proxy import _trigger_wake
+
+                await _trigger_wake(row)
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": "app_waking",
+                    "message": "The app was asleep and is starting. Call the action again in about 30 seconds.",
+                },
+                headers={"Retry-After": "30"},
+            ) from exc
         if exc.status in (403, 409, 502):
             log_safe(
                 user_id=caller_user_id,
@@ -433,7 +469,7 @@ async def set_data_app_agent_access(
             "enabled": payload.enabled,
             "status": state["status"],
             "agents": None if allowed is None else len(allowed),
-            "surface": client_kind,
+            "surface": _surface(user, client_kind),
         },
         result="success",
         client_kind=client_kind,
@@ -466,7 +502,7 @@ async def sync_data_app_agent_access(slug: str, user: dict = Depends(require_per
             "view_count": len(state["views"]),
             "metric_count": len(state["metrics"]),
             "chart_count": len(state["charts"]),
-            "surface": client_kind,
+            "surface": _surface(user, client_kind),
         },
         result="success" if ok else "failure",
         client_kind=client_kind,

@@ -743,8 +743,9 @@ with `x-`, never `x-agnes`. Declare up to 20 actions and 10 headers; actions
 need at least one header.
 
 An agent calls an action with `agnes app actions call <slug> <action> --param
-name=value` or the `data_app_action_call` tool; the app has to be running
-(`409 app_not_running` otherwise). The call is audited as
+name=value` or the `data_app_action_call` tool; a sleeping app is started and the
+call answers `409 app_waking`, so the agent calls again after about 30 seconds; a stopped or failed app
+answers `409 app_not_running`. The call is audited as
 `data_app.agent_action_call` without its parameters, and what the app answers
 comes back as untrusted data with the app's status code. Only the agents you
 allowed (**Only some agents**) can call it.
