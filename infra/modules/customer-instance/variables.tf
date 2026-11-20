@@ -36,6 +36,16 @@ variable "prod_instance" {
     sets `lifecycle { ignore_changes = [metadata_startup_script] }` so
     the new script only runs on freshly-created VMs.
 
+    `instance_slug` and `llm_vertex` seed the FIRST-boot instance.yaml, like the
+    branding fields: `instance_slug` becomes `instance.slug`, and `llm_vertex`
+    becomes `ai` and `chat.llm` on the `vertex` provider for the named project
+    and region, with `model` in both where set, `background_model` as
+    `chat.vertex_background_model`, and `chat.enabled: true` when
+    `chat_enabled`. These are the sections `POST /auth/llm/provision` writes, so
+    a new instance answers its first chat without that call and the restart it
+    needs. Unset, the file is byte-for-byte what it was; an existing
+    instance.yaml is never touched.
+
     `capacity_reservation = true` keeps a standing GCE reservation of one VM
     of this `machine_type` in `zone`, which only this VM consumes (specific
     affinity). The capacity stays held while the VM is replaced, so a
@@ -389,6 +399,15 @@ variable "prod_instance" {
     copyright    = optional(string, "")
     favicon      = optional(string, "")
 
+    instance_slug = optional(string, "")
+    llm_vertex = optional(object({
+      project_id       = string
+      region           = string
+      model            = optional(string, "")
+      background_model = optional(string, "")
+      chat_enabled     = optional(bool, false)
+    }))
+
     # theme_colors -> the top-level `theme:` block in instance.yaml. Known color
     # keys recolor the design-system --ds-* tokens (primary -> --ds-primary,
     # background -> --ds-bg, surface -> --ds-surface, border -> --ds-border,
@@ -620,6 +639,15 @@ variable "dev_instances" {
     subtitle     = optional(string, "")
     copyright    = optional(string, "")
     favicon      = optional(string, "")
+
+    instance_slug = optional(string, "")
+    llm_vertex = optional(object({
+      project_id       = string
+      region           = string
+      model            = optional(string, "")
+      background_model = optional(string, "")
+      chat_enabled     = optional(bool, false)
+    }))
     theme_colors = optional(object({
       primary        = optional(string)
       primary_dark   = optional(string)
