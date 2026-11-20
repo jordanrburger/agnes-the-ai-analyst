@@ -117,3 +117,85 @@ def test_safe_path_refuses(bad, code):
     with pytest.raises(code_store.UnsafePath) as err:
         code_store.safe_path(bad)
     assert err.value.code == code
+
+
+def _write(repo, base, ops, branch="main"):
+    return code_store.write_commit(
+        repo,
+        branch,
+        base=base,
+        ops=ops,
+        author_name="Eve",
+        author_email="eve@x",
+        message="edit",
+    )
+
+
+def test_put_keeps_crlf_and_missing_final_newline(repo):
+    base = _commit(repo, {"app.js": b"a\r\nb\r\nc"}, None, "p@x")
+    new = _write(repo, base, [code_store.Put("app.js", b"a\r\nB\r\nc")])
+    assert _git(repo, "rev-parse", "refs/heads/main") == new
+    assert (
+        subprocess.run(
+            ["git", "-C", str(repo_path(repo)), "cat-file", "blob", f"{new}:app.js"], capture_output=True, check=True
+        ).stdout
+        == b"a\r\nB\r\nc"
+    )
+    assert _git(repo, "log", "-1", "--format=%an <%ae> %cn <%ce>", new) == "Eve <eve@x> Eve <eve@x>"
+
+
+def test_commit_leaves_untouched_binary_blobs_identical(repo):
+    base = _commit(repo, {"logo.png": b"\x89PNG\x00\x01", "app.js": b"1\n"}, None, "p@x")
+    before = _git(repo, "rev-parse", f"{base}:logo.png")
+    new = _write(repo, base, [code_store.Put("app.js", b"2\n")])
+    assert _git(repo, "rev-parse", f"{new}:logo.png") == before
+
+
+def test_commit_on_moved_head_applies_when_paths_differ(repo):
+    base = _commit(repo, {"app.js": b"1\n", "README.md": b"r\n"}, None, "p@x")
+    head = _commit(repo, {"app.js": b"1\n", "README.md": b"r2\n"}, base, "q@x")
+    new = _write(repo, base, [code_store.Put("app.js", b"2\n")])
+    assert _git(repo, "rev-parse", f"{new}^") == head
+    assert _git(repo, "show", f"{new}:README.md") == "r2"
+    assert _git(repo, "show", f"{new}:app.js") == "2"
+
+
+def test_commit_on_moved_head_raises_stale_base_for_touched_path(repo):
+    base = _commit(repo, {"app.js": b"1\n"}, None, "p@x")
+    _commit(repo, {"app.js": b"other\n"}, base, "q@x")
+    with pytest.raises(code_store.StaleBase) as exc:
+        _write(repo, base, [code_store.Put("app.js", b"2\n")])
+    assert exc.value.paths == ["app.js"]
+
+
+def test_restore_brings_back_a_deleted_file_and_drops_an_added_one(repo):
+    first = _commit(repo, {"app.js": b"1\n"}, None, "p@x")
+    base = _write(repo, first, [code_store.Delete("app.js"), code_store.Put("new.js", b"n\n")])
+    new = _write(repo, base, [code_store.Restore("app.js", first), code_store.Restore("new.js", first)])
+    assert _git(repo, "ls-tree", "-r", "--name-only", new) == "app.js"
+
+
+def test_move_and_delete_and_unsafe_paths(repo):
+    base = _commit(repo, {"a.js": b"1\n", "b.js": b"2\n"}, None, "p@x")
+    new = _write(repo, base, [code_store.Move("a.js", "src/a.js"), code_store.Delete("b.js")])
+    assert _git(repo, "ls-tree", "-r", "--name-only", new) == "src/a.js"
+    for bad in ("../x", "a/.git/config", ".env.local"):
+        with pytest.raises(code_store.UnsafePath):
+            _write(repo, new, [code_store.Put(bad, b"x")])
+    with pytest.raises(code_store.UnsafePath):
+        _write(repo, new, [code_store.Move("src/a.js", "../b")])
+    assert _git(repo, "rev-parse", "refs/heads/main") == new
+
+
+def test_branch_moved_when_ref_update_loses_race(repo, monkeypatch):
+    base = _commit(repo, {"app.js": b"1\n"}, None, "p@x")
+    real = code_store._run
+
+    def racing(slug, *args, **kw):
+        if args[0] == "commit-tree":
+            _commit(repo, {"x.js": b"x\n"}, base, "q@x")
+        return real(slug, *args, **kw)
+
+    monkeypatch.setattr(code_store, "_run", racing)
+    with pytest.raises(code_store.BranchMoved):
+        _write(repo, base, [code_store.Put("app.js", b"2\n")])

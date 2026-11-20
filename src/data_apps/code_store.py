@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import tempfile
 from dataclasses import dataclass
+from pathlib import Path
 from datetime import datetime
 from typing import Literal, Optional
 
@@ -82,8 +84,8 @@ def safe_path(path: str) -> str:
     return path
 
 
-def _run(slug: str, *args: str) -> bytes:
-    r = git(repo_path(slug), *args)
+def _run(slug: str, *args: str, input: Optional[bytes] = None, env: Optional[dict[str, str]] = None) -> bytes:
+    r = git(repo_path(slug), *args, input=input, env=env)
     if r.returncode != 0:
         raise CodeStoreError(r.stderr.decode("utf-8", "replace").strip() or f"git {args[0]} failed")
     return r.stdout
@@ -244,3 +246,127 @@ def is_ancestor(repo_slug: str, a: str, b: str) -> bool:
     if r.returncode == 1:
         return False
     raise CodeStoreError(r.stderr.decode("utf-8", "replace").strip() or "git merge-base failed")
+
+
+@dataclass
+class Put:
+    path: str
+    data: bytes
+
+
+@dataclass
+class Delete:
+    path: str
+
+
+@dataclass
+class Move:
+    src: str
+    dst: str
+
+
+@dataclass
+class Restore:
+    path: str
+    from_sha: str
+
+
+Op = Put | Delete | Move | Restore
+
+
+class StaleBase(Exception):
+    def __init__(self, paths: list[str]):
+        super().__init__(", ".join(paths))
+        self.paths = paths
+
+
+class BranchMoved(Exception):
+    pass
+
+
+def _touched(ops: list[Op]) -> list[str]:
+    paths: list[str] = []
+    for op in ops:
+        if isinstance(op, Move):
+            paths += [op.src, op.dst]
+        else:
+            paths.append(op.path)
+    return paths
+
+
+def _entry(slug: str, rev: str, path: str, env: Optional[dict[str, str]] = None) -> Optional[tuple[str, str]]:
+    if env is None:
+        raw = _run(slug, "ls-tree", "-z", rev, "--", path, env={"GIT_LITERAL_PATHSPECS": "1"})
+    else:
+        raw = _run(slug, "ls-files", "-s", "-z", "--", path, env=env)
+    for record in raw.split(b"\x00"):
+        if not record:
+            continue
+        meta, _, name = record.partition(b"\t")
+        if name.decode("utf-8", "replace") != path:
+            continue
+        fields = meta.decode().split()
+        if env is None:
+            return (fields[0], fields[2]) if fields[1] == "blob" else None
+        return fields[0], fields[1]
+    return None
+
+
+def _set(slug: str, env: dict[str, str], path: str, entry: Optional[tuple[str, str]]) -> None:
+    if entry is None:
+        _run(slug, "update-index", "-z", "--index-info", input=f"0 {'0' * 40}\t{path}\x00".encode(), env=env)
+    else:
+        mode, sha = entry
+        _run(slug, "update-index", "--add", "--cacheinfo", f"{mode},{sha},{path}", env=env)
+
+
+def write_commit(
+    repo_slug: str,
+    branch: str,
+    *,
+    base: str,
+    ops: list[Op],
+    author_name: str,
+    author_email: str,
+    message: str,
+) -> str:
+    for path in _touched(ops):
+        safe_path(path)
+    ref = f"refs/heads/{branch}"
+    head = _run(repo_slug, "rev-parse", "--verify", f"{ref}^{{commit}}").decode().strip()
+    if head != base:
+        moved = _run(repo_slug, "diff", "--name-only", "-z", "--no-renames", base, head).split(b"\x00")
+        changed = {p.decode("utf-8", "replace") for p in moved if p}
+        clash = sorted(changed & set(_touched(ops)))
+        if clash:
+            raise StaleBase(clash)
+    identity = {
+        "GIT_AUTHOR_NAME": author_name,
+        "GIT_AUTHOR_EMAIL": author_email,
+        "GIT_COMMITTER_NAME": author_name,
+        "GIT_COMMITTER_EMAIL": author_email,
+    }
+    with tempfile.TemporaryDirectory(prefix=".index-", dir=repo_path(repo_slug)) as scratch:
+        env = {"GIT_INDEX_FILE": str(Path(scratch) / "index"), "GIT_LITERAL_PATHSPECS": "1", **identity}
+        _run(repo_slug, "read-tree", head, env=env)
+        for op in ops:
+            if isinstance(op, Put):
+                blob = _run(repo_slug, "hash-object", "-w", "--stdin", input=op.data).decode().strip()
+                existing = _entry(repo_slug, head, op.path, env)
+                _set(repo_slug, env, op.path, (existing[0] if existing else "100644", blob))
+            elif isinstance(op, Delete):
+                _set(repo_slug, env, op.path, None)
+            elif isinstance(op, Move):
+                source = _entry(repo_slug, head, op.src, env)
+                if source is None:
+                    raise CodeStoreError(f"{op.src} does not exist")
+                _set(repo_slug, env, op.src, None)
+                _set(repo_slug, env, op.dst, source)
+            else:
+                _set(repo_slug, env, op.path, _entry(repo_slug, op.from_sha, op.path))
+        tree = _run(repo_slug, "write-tree", env=env).decode().strip()
+        new = _run(repo_slug, "commit-tree", tree, "-p", head, "-m", message, env=env).decode().strip()
+    updated = git(repo_path(repo_slug), "update-ref", ref, new, head)
+    if updated.returncode != 0:
+        raise BranchMoved(branch)
+    return new
