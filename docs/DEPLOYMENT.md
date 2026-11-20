@@ -1443,8 +1443,10 @@ to spare. Separate replicas let Caddy choose a process per request.
 - **Retire the old container**: when the replicas replace an existing `api`
   service, note its container id (`docker compose ps -q api`) before changing
   the compose files. Retire it in this order: every replica answers
-  `/readyz`, the `caddy` service runs with the new `AGNES_API_UPSTREAM`
-  (`docker compose exec caddy printenv AGNES_API_UPSTREAM`), then stop the
+  `/readyz`, the `caddy` service was recreated with the new
+  `AGNES_API_UPSTREAM` and the running proxy lists each replica as an upstream (`docker compose
+  exec caddy wget -qO- http://localhost:2019/config/ | grep -o
+  'api[0-9]*:8000' | sort -u`), then stop the
   old container (`docker stop -t 60 <id>` gives its requests up to 60 seconds
   to finish) and remove it (`docker rm <id>`). `up -d` leaves it running,
   still answering the `api` and `app` aliases with the previous image. While
@@ -1462,7 +1464,8 @@ to spare. Separate replicas let Caddy choose a process per request.
   its first failure. Within `lb_try_duration` the main proxies retry on
   another replica a request of any method whose connection could not be
   opened, and a GET whose upstream failed after connecting but before the
-  response headers; a POST that was already sent is not retried. The parquet
+  response headers; Caddy's load balancer does not fail a POST that was
+  already sent over to another replica. The parquet
   download check and the hosted data apps proxy have no retry window. `AGNES_API_FAIL_DURATION` defaults to `0s`
   (off), and with the default single upstream `least_conn` has nothing to
   choose from, so a deployment without replicas behaves as before.
@@ -2037,7 +2040,9 @@ The `customer-instance` Terraform module's host-side scripts (deployed to
   defer probe also now queries `GET /api/jobs?kind=data-refresh&status=running`
   (authenticated with `SCHEDULER_API_TOKEN`) alongside the existing
   `/api/sync/status` check, so it defers correctly when sync runs in a
-  separate `worker` container.
+  separate `worker` container. Both probes call `localhost:8000` on the host,
+  so they need a service that publishes that port; on a split whose api
+  services publish none they fail open and the upgrade does not defer.
 - **`agnes-watchdog.sh` grows the `/data` filesystem onto its device.** Raising `data_disk_gb` resizes the disk in place; on every 5-minute tick the watchdog compares the ext4 size with the device and, when the device is more than 64 MiB larger, runs `resize2fs` online (it is a no-op otherwise, and skipped when `/data` is not mounted from `/dev/disk/by-id/google-data` or the device is not ext4). A success is an info line, a failure raises `DISK-GROW` with the `disk-grow` marker. The script reaches a VM through its startup script, which the VM resource ignores after creation, so a VM created by an older module version keeps the manual `resize2fs` until it is replaced.
 - **`agnes-watchdog.sh` monitors every role container**, not just a single
   hardcoded `app` — services are enumerated via `docker compose ps`
