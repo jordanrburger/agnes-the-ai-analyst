@@ -51,9 +51,7 @@ export const keyNumberText = (value: number, column: string) => {
     ? formatMoney(value, currency, { digits, minDigits: 0 })
     : formatNumber(value, { digits })
   const shown = compact
-    ? currency
-      ? formatMoney(value, currency, { compact: true, digits: 1, minDigits: 0 })
-      : formatNumber(value, { compact: true, digits: 1 })
-    : exact
-  return { shown, exact }
+    ? formatNumber(value, { compact: true, digits: 1 })
+    : formatNumber(value, { digits })
+  return { shown, unit: currency ? currency.toUpperCase() : null, exact, compacted: compact }
 }

@@ -26,7 +26,11 @@ The shipped configurations add Redis in two opt-in shapes only:
 Other topologies — a hand-built role split that points `AGNES_API_UPSTREAM`
 / `AGNES_GATEWAY_UPSTREAM` at separate services, `UVICORN_WORKERS > 1`, Redis
 on one process — pass the startup guards when their prerequisites hold, but
-nothing in this repository ships them.
+nothing in this repository ships them. A hand-built split that needs several
+api processes runs them as single-process replicas listed in
+`AGNES_API_UPSTREAM`, which Caddy balances per request by requests in flight
+([`DEPLOYMENT.md`](DEPLOYMENT.md#several-single-process-api-replicas)), rather
+than as one container with `UVICORN_WORKERS > 1`.
 
 Text in this document about replicas, takeover or "across processes" applies
 to those opt-in shapes, and cross-gateway forwarding applies only when more

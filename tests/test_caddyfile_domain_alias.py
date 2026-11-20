@@ -337,14 +337,21 @@ def test_alias_proxies_only_the_mcp_and_otlp_surfaces():
     # name (e.g. explaining directive-ordering within the subroute) without
     # that counting as a second proxy.
     directives = "\n".join(ln for ln in block.splitlines() if not ln.strip().startswith("#"))
-    assert directives.count("reverse_proxy") == 2, (
+    outside = directives
+    for name in ("@mcp", "@otlp"):
+        handled = _brace_slice(directives, directives.index(f"handle {name} {{"))
+        assert "reverse_proxy {$AGNES_API_UPSTREAM:app:8000}" in handled
+        outside = outside.replace(handled, "")
+    assert "reverse_proxy" not in outside, (
         "the alias block must proxy only the MCP and OTLP surfaces, whose clients "
         "cannot follow a redirect; another reverse_proxy would widen what's served instead of redirected"
     )
-    for name in ("@mcp", "@otlp"):
-        handled = _brace_slice(block, block.index(f"handle {name} {{"))
-        assert "reverse_proxy {$AGNES_API_UPSTREAM:app:8000}" in handled
     assert "@otlp path /api/otlp/*" in directives
+    mcp_handle = _brace_slice(directives, directives.index("handle @mcp {"))
+    assert "@mcp_sse path /api/mcp/sse /api/mcp/messages/*\n" in mcp_handle
+    sse_proxy = next(ln.strip() for ln in mcp_handle.splitlines() if "reverse_proxy @mcp_sse " in ln)
+    assert sse_proxy == "reverse_proxy @mcp_sse {$AGNES_GATEWAY_UPSTREAM:app:8000} {"
+    assert mcp_handle.index("reverse_proxy @mcp_sse ") < mcp_handle.index("reverse_proxy {$AGNES_API_UPSTREAM:app:8000}")
 
 
 def test_alias_block_has_its_own_security_header_stanza():

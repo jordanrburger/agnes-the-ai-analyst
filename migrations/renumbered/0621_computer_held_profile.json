@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0621_semantic_translator_version"
+    "0621_semantic_translator_version",
+    "0622_sp_label_observations"
   ],
-  "stamp": "0622_computer_held_profile"
+  "stamp": "0623_computer_held_profile"
 }

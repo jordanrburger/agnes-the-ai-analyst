@@ -683,10 +683,13 @@ Ask for the form you need and {{ brand }} delivers it in one of these ways:
   image. A thumbnail that fails to load says so and can be retried by clicking
   it; an animated GIF shows **Animated** and opens in the preview instead.
   The thumbnails are reduced copies; **Download** gives you the original.
-- **As slides:** a PowerPoint deck opens by itself in a pane next to the
-  conversation, showing the slides. Click a slide to enlarge it, use the
+- **As slides:** a PowerPoint deck shows as a chip in the answer. In the
+  new look, click it to open the slides in a pane next to the conversation; a
+  deck pane you already have open updates to the new deck. In the classic
+  look the deck opens by itself in that pane. Click a slide to enlarge it, use the
   arrow keys to page, and **Present** for full screen; Esc steps back. If
-  you close the pane, that deck stays closed, but the next deck still opens.
+  you close the pane in the classic look, that deck stays closed, but the
+  next deck still opens.
   Reopen a deck any time by clicking its name in the chip. When a
   conversation has several decks, switch between them in the pane's title.
   On a phone the pane opens only when you tap the deck.

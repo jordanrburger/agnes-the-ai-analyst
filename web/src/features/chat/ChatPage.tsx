@@ -983,6 +983,15 @@ export const ChatPage = ({
     agent: landingAgent,
     topic: isTopic ? { closed: topicClosed } : null,
   })
+  const inFlight = session.state.turnInFlight
+  useEffect(() => {
+    if (!inFlight) return
+    const later = window.setTimeout(
+      () => void queryClient.invalidateQueries({ queryKey: ['chat', 'sessions'] }),
+      800,
+    )
+    return () => window.clearTimeout(later)
+  }, [inFlight, queryClient])
   const lifecycle = useMemo(() => landingApi(api), [api])
   useRailSync({
     chatId,

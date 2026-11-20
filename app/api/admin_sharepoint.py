@@ -681,7 +681,7 @@ def _sharepoint_connection_or_404(connection_id: str) -> Dict[str, Any]:
 # ids compose a hostname, a GUID and a GUID with commas; some drive ids use
 # `!`). Never a `/` — the one character that would let a value escape its
 # own URL path segment.
-_GRAPH_ID_RE = re.compile(r"^[A-Za-z0-9!_.,:=-]+$")
+_GRAPH_ID_RE = re.compile(r"^(?!\.+$)[A-Za-z0-9!_.,:=-]+$")
 
 
 def _validate_graph_id(value: str, field: str) -> None:
