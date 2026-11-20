@@ -202,7 +202,7 @@ function StateTable({
       cell: (row) => {
         const word = labelled(map, row.state)
         if (SETTLED_TONES.has(word.tone)) return word.label
-        return <StatusMark tone={word.tone} label={word.label} />
+        return <StatusMark tone={word.tone} label={word.label} quiet />
       },
     },
     { id: 'count', header: noun, cell: (row) => formatNumber(row.count) },
