@@ -677,7 +677,7 @@ jobs:
       always() && github.event_name == 'merge_group' && needs.decide.outputs.scope != 'full' &&
       (needs.test-shard.result == 'failure' || needs.test-pg.result == 'failure')
     timeout-minutes: 25
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       actions: read
@@ -768,7 +768,7 @@ jobs:
     if: needs.decide.outputs.cq_plus_main_groups != '[]'
     continue-on-error: true
     timeout-minutes: 45
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
     strategy:
