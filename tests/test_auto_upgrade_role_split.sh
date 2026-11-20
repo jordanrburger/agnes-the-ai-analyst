@@ -551,6 +551,10 @@ l_api2_up=$(line_num "docker compose up -d --no-deps api2")
 [ -n "$l_api2_up" ] || fail "B: api2 recreate line missing"
 [ "$l_wg" -lt "$l_api1_up" ] || fail "B: worker+gateway must recreate BEFORE api1"
 l_api1_ready=$(grep -n -F -- "docker compose exec -T api1 curl" "$transcript" | tail -1 | cut -d: -f1)
+l_api1_first_poll=$(line_num "docker compose exec -T api1 curl")
+l_api2_first_poll=$(line_num "docker compose exec -T api2 curl")
+[ "$l_api1_up" -lt "$l_api1_first_poll" ] || fail "B: api1's readiness must be polled after its own recreate"
+[ "$l_api2_up" -lt "$l_api2_first_poll" ] || fail "B: api2's readiness must be polled after its own recreate"
 [ "$(grep -cF "docker compose exec -T api1 curl" "$transcript")" -ge 2 ] || fail "B: api1 should have been polled until ready (503, 200)"
 [ "$l_api1_ready" -lt "$l_api2_up" ] || fail "B: api1 must finish (incl. its readyz wait) BEFORE api2 is even touched"
 api2_exec_calls=$(grep -cF "docker compose exec -T api2 curl" "$transcript" || true)
