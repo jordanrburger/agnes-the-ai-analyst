@@ -1110,14 +1110,16 @@ recreate_role_split() {
         fi
         logger -t agnes-auto-upgrade "rolling recreate: $svc ready, proceeding"
     done
-    converge_proxy_alone
+    converge_proxy_alone || return 1
 }
 
 converge_proxy_alone() {
     local proxy
     while IFS= read -r proxy; do
-        docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d --no-deps "$proxy" \
-            || logger -t agnes-auto-upgrade "WARN: converging $proxy on its own failed; the full converge below retries it"
+        docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d --no-deps "$proxy" && continue
+        docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d --no-deps "$proxy" && continue
+        send_rollout_alert "agnes-auto-upgrade: ABORTED role-split rollout — docker compose up -d --no-deps $proxy failed twice after the api replicas were rolled; the remaining services were not converged."
+        return 1
     done < <(grep -xE 'caddy|caddy-mtier' <<<"$RESOLVED_SERVICES" || true)
 }
 
@@ -1134,14 +1136,12 @@ converge_proxy_alone() {
 # worse than interrupting a hypothetical sync.
 premigrate_new_image() {
     [ -n "$(docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} ps -q 2>/dev/null | head -1)" ] || return 0
-    local services
-    services=$(docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} config --services 2>/dev/null || true)
-    grep -qx migrate <<<"$services" || return 0
+    grep -qx migrate <<<"$RESOLVED_SERVICES" || return 0
     if [ "$(cat "$PREMIGRATE_FAILED_MARKER" 2>/dev/null || true)" = "$TAG_ID" ]; then
         echo "$(date): pre-migration of $IMAGE ($TAG_ID) failed on an earlier tick - holding the running stack until a new image arrives"
         return 1
     fi
-    if grep -qx postgres <<<"$services"; then
+    if grep -qx postgres <<<"$RESOLVED_SERVICES"; then
         docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d --no-recreate --wait postgres >/dev/null 2>&1 || true
     fi
     if (umask 077 && docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} run --rm --no-deps -T migrate >"$PREMIGRATE_LOG" 2>&1); then
@@ -1188,9 +1188,11 @@ sync_or_refresh_busy() {
 # environment `up`/`ps` below will use. Single-container deployments never
 # define `worker`/`gateway`, so API_REPLICAS is always empty there and the
 # one-shot recreate path is exercised unchanged.
-RESOLVED_SERVICES=$(docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} config --services 2>/dev/null) \
-    || RESOLVED_SERVICES=$(docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} config --services 2>/dev/null) \
-    || RESOLVED_SERVICES=""
+if ! RESOLVED_SERVICES=$(docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} config --services 2>/dev/null) \
+    && ! RESOLVED_SERVICES=$(docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} config --services 2>/dev/null); then
+    logger -t agnes-auto-upgrade "WARN: docker compose config --services failed twice; skipping this tick so the topology is not guessed"
+    exit 0
+fi
 API_REPLICAS=()
 while IFS= read -r _api_svc; do
     [ -n "$_api_svc" ] && API_REPLICAS+=("$_api_svc")

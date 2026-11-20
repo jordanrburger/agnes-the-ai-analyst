@@ -1443,27 +1443,50 @@ to spare. Separate replicas let Caddy choose a process per request.
 - **Retire the old container**: when the replicas replace an existing `api`
   service, note its container id (`docker compose ps -q api`) before changing
   the compose files. With the `mtier` profile the proxy is `caddy-mtier` and
-  its upstreams are written in `Caddyfile.mtier`; otherwise retire it in
-  this order: every replica answers
+  its upstreams are written in both API blocks of `Caddyfile.mtier`, a
+  bind-mounted file the proxy reads only at start, so after editing it run
+  `docker compose --profile mtier up -d --no-deps --force-recreate
+  caddy-mtier`; otherwise retire it in this order: every replica answers
   `/readyz`, the `caddy` service was recreated with the new
   `AGNES_API_UPSTREAM` (`docker compose --profile tls up -d --no-deps caddy`;
   an auto-upgrade run includes Caddy only when the `tls` profile is set in
-  `COMPOSE_PROFILES` or certificate files exist in the state directory, and
-  its own Caddyfile comparison does not notice a change confined to
-  `AGNES_API_UPSTREAM`), and the running proxy routes to the replicas
-  (`docker compose exec caddy wget -qO- http://127.0.0.1:2019/config/ | grep
-  -o '"dial":"[^"]*"' | sort | uniq -c` lists every replica once per api
-  proxy, and `api:8000` no longer appears), then stop the
+  `COMPOSE_PROFILES` or `certs/fullchain.pem`, `certs/privkey.pem` in the
+  state directory and the Caddyfile are all non-empty, and its own Caddyfile
+  comparison does not notice a change confined to `AGNES_API_UPSTREAM`), and
+  each proxy handler of the running Caddy dials what it should: every API
+  handler exactly the replicas, the gateway handlers the gateway, none
+  `api:8000` (one line per handler:
+  `docker compose exec -T caddy wget -qO- http://127.0.0.1:2019/config/ | python3 -c "$PRINT_UPSTREAMS"`
+  with `PRINT_UPSTREAMS` set to the snippet below), then stop the
   old container (`docker stop -t 60 <id>` gives its requests up to 60 seconds
   to finish) and remove it (`docker rm <id>`). `up -d` leaves it running,
   still answering the `api` and `app` aliases with the previous image. While
   both generations run, both hold database pools, so check Postgres
   connection headroom for the overlap first.
-- **Going back to one container** is the reverse: restore the `api` service
-  and `AGNES_API_UPSTREAM=api:8000`, apply, then stop and remove the
-  `api<N>` containers by name, which `up -d` leaves running on the `api`
-  alias. That path recreates Caddy in one batch with the other changed
-  services, so expect the proxy to refuse connections for several seconds.
+
+  ```bash
+  PRINT_UPSTREAMS='
+  import json, sys
+  def walk(o):
+      if isinstance(o, dict):
+          if o.get("handler") == "reverse_proxy":
+              print(sorted(u["dial"] for u in o.get("upstreams", [])))
+          for v in o.values():
+              walk(v)
+      elif isinstance(o, list):
+          for v in o:
+              walk(v)
+  walk(json.load(sys.stdin))
+  '
+  ```
+- **Going back to one container** is the reverse: restore the `api` service,
+  `AGNES_API_UPSTREAM=api:8000` and `AGNES_API_FAIL_DURATION=0s`, apply,
+  wait until `api` answers `/readyz`, recreate Caddy if the run did not
+  (`docker compose --profile tls up -d --no-deps caddy`), check that its API
+  handlers dial only `api:8000`, and only then stop and remove the `api<N>`
+  containers by name, which `up -d` leaves running on the `api` alias. That
+  path recreates Caddy in one batch with the other changed services, so
+  expect the proxy to refuse connections for several seconds.
 - **List the replicas in the proxy's upstream** and turn on passive health
   checks, both on the `caddy` service:
   `AGNES_API_UPSTREAM=api1:8000 api2:8000 … apiN:8000` and
