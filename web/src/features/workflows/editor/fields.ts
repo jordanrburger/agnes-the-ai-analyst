@@ -692,7 +692,8 @@ function same(a: FormValues, b: FormValues): boolean {
     const left = a[name] ?? null
     const right = b[name] ?? null
     if (left === right) continue
-    if ((left === '' && right === null) || (left === null && right === '')) continue
+    if ((left === '' || left === false) && right === null) continue
+    if (left === null && (right === '' || right === false)) continue
     return false
   }
   return true
