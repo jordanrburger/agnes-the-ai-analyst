@@ -3239,12 +3239,6 @@ class ChatManager:
         limiter behavior (traded for statelessness across restarts/replicas
         via the coordination backend) and is a looser, not stricter, bound
         than the sliding window it replaced.
-
-        FLUSHALL / restart story: a lost counter just means the current
-        hour's count restarts at zero — a sender gets a fresh full quota
-        for the rest of the hour rather than losing the entire hour. Same
-        "soft guardrail, briefly looser after a backend hiccup" story as
-        ``daily_spend_usd``.
         """
         hour_bucket = datetime.now(UTC).strftime("%Y%m%d%H")
         return f"chat-msgs:{sender}:{hour_bucket}"
