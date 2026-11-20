@@ -1772,6 +1772,13 @@ is off nothing is measured. It needs a Postgres-backed instance.
   problem by itself. A run recorded as stopped, for example by a time or budget
   limit, counts as a technical failure whatever the model concluded. It costs no AI call and applies to conversations
   analysed from then on; a thumbs up or down still decides first.
+  An agent's task run (a handoff, or a scheduled task picking its work back up) hands its result to the
+  task's topic, so its own conversation often shows only the message that started it. When such a run
+  delivered its result, the model is shown that result as the run's last answer and judges the run by it;
+  a run that failed after delivering still counts as a failure. The result is read only once the topic has
+  been checked for sensitive content, and until then the run waits. Conversations analysed before this
+  change keep their verdict: their panel says the model was shown the conversation differently, and
+  **Re-extract now** analyses them again, one AI call each.
   `agnes admin session-analysis status` shows whether analysis is on, its
   model and schedule, and how many sessions are waiting, with how long the oldest
   has waited. A session waits once it has had no new event for 30 minutes. If

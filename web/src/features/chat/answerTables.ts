@@ -5,6 +5,7 @@ import { plainToolName, readableName, stepLabels } from './stepLabels'
 import type { JsonValue } from '../../api/chatFrames'
 import { textTableOf } from './textTables'
 import { resultView, unwrapped, type ResultRow } from './toolText'
+import { formatAbsolute, formatMonth } from '../../patterns/timeFormat'
 
 export interface AnswerTable {
   key: string
@@ -64,13 +65,55 @@ const wasTruncated = (result: ToolPart['result']) => {
   )
 }
 
-export const isSingleValue = (table: AnswerTable) =>
-  table.rows.length === 1 && table.columns.length === 1
+const UNFORMATTED = /(^|_)(id|year|code|zip|postal|phone)$/i
 
-export const singleValueOf = (table: AnswerTable): number | null => {
-  const column = table.columns[0]
-  const value = column === undefined ? undefined : table.rows[0]?.[column]
-  return typeof value === 'number' && Number.isFinite(value) ? value : null
+const isOneCell = (table: AnswerTable) => table.rows.length === 1 && table.columns.length === 1
+
+const CALENDAR_DAY = /^(\d{4}-\d{2}-\d{2})(?:[ T]00:00(?::00(?:\.0+)?)?(?:Z|[+-]00:?00)?)?$/
+const MOST_LABELS = 3
+
+const MONTH_COLUMN = /month/i
+
+const labelOf = (column: string, value: ResultRow[string]): string | null => {
+  if (value === null || value === undefined || value === '') return null
+  if (typeof value !== 'string') return String(value)
+  const day = CALENDAR_DAY.exec(value.trim())?.[1]
+  if (!day) return value
+  const date = new Date(`${day}T00:00:00Z`)
+  if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== day) return value
+  return MONTH_COLUMN.test(column) && day.endsWith('-01')
+    ? formatMonth(day)
+    : formatAbsolute(day, { dateOnly: true })
+}
+
+export interface KeyNumber {
+  value: number
+  column: string
+  labels: string[]
+}
+
+export const keyNumberOf = (table: AnswerTable): KeyNumber | null => {
+  const row = table.rows[0]
+  if (
+    (table.truncated && table.columns.length > 1) ||
+    table.rows.length !== 1 ||
+    !row ||
+    table.columns.length > MOST_LABELS + 1
+  )
+    return null
+  const measures = table.columns.filter((column) => {
+    const value = row[column]
+    return typeof value === 'number' && Number.isFinite(value) && !UNFORMATTED.test(column)
+  })
+  const column = measures[0]
+  if (measures.length !== 1 || column === undefined) return null
+  const labels = table.columns
+    .filter((other) => other !== column)
+    .flatMap((other) => {
+      const label = labelOf(other, row[other])
+      return label === null ? [] : [label]
+    })
+  return { value: row[column] as number, column, labels }
 }
 
 export const answerTableOf = (part: ToolPart): AnswerTable | null => {
@@ -169,12 +212,18 @@ export const tableFileName = (part: ToolPart) =>
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '') || 'agnes-table'
 
-const UNFORMATTED = /(^|_)(id|year|code|zip|postal|phone)$/i
-
 export type AnswerExtra =
   | { kind: 'documents'; key: string; documents: FoundDocument[] }
   | { kind: 'table'; key: string; table: AnswerTable; name: string; title: string }
-  | { kind: 'number'; key: string; value: number; part: ToolPart; column: string; source: string }
+  | {
+      kind: 'number'
+      key: string
+      value: number
+      part: ToolPart
+      column: string
+      labels: string[]
+      source: string
+    }
 
 const sourceOf = (part: ToolPart) => {
   const past = stepLabels(part.tool, part.args).past
@@ -199,19 +248,18 @@ export const answerExtras = (
         : []
     })
     for (const { part, table } of found) {
-      const column = table.columns[0] ?? ''
-      const value = isSingleValue(table) ? singleValueOf(table) : null
-      if (value !== null) {
-        if (found.length === 1 && isDataLookup(part) && !UNFORMATTED.test(column))
-          shown.push({
-            kind: 'number',
-            key: part.tool_use_id,
-            value,
-            part,
-            column,
-            source: sourceOf(part),
-          })
-      } else if (!isSingleValue(table) && !writtenOut(table, answer)) {
+      const number = found.length === 1 && isDataLookup(part) ? keyNumberOf(table) : null
+      if (number)
+        shown.push({
+          kind: 'number',
+          key: part.tool_use_id,
+          value: number.value,
+          part,
+          column: number.column,
+          labels: number.labels,
+          source: sourceOf(part),
+        })
+      else if (!isOneCell(table) && !writtenOut(table, answer)) {
         shown.push({
           kind: 'table',
           key: part.tool_use_id,

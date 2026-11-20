@@ -55,7 +55,8 @@
     "0619_chat_message_spend_usd",
     "0620_remove_maintainer_ops",
     "0621_semantic_translator_version",
-    "0622_sp_label_observations"
+    "0622_sp_label_observations",
+    "0623_artifact_previews_4x3"
   ],
-  "stamp": "0623_computer_held_profile"
+  "stamp": "0624_computer_held_profile"
 }

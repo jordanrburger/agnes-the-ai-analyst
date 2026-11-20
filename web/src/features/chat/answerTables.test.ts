@@ -2,14 +2,14 @@ import { describe, expect, it } from 'vitest'
 import {
   answerExtras,
   answerTableOf,
-  isSingleValue,
-  singleValueOf,
+  keyNumberOf,
   tableCsv,
   tableFileName,
   tableTsv,
   writtenOut,
 } from './answerTables'
 import type { ToolPart } from './model'
+import { formatAbsolute, formatMonth } from '../../patterns/timeFormat'
 
 const lookup = (result: unknown, extra: Partial<ToolPart> = {}): ToolPart =>
   ({
@@ -42,10 +42,30 @@ describe('answer tables', () => {
     ).not.toBeNull()
   })
 
-  it('treats a one-cell number as a key number, not a table', () => {
-    const table = answerTableOf(lookup({ columns: ['sessions'], rows: [[42]] }))
-    expect(table && isSingleValue(table)).toBe(true)
-    expect(table && singleValueOf(table)).toBe(42)
+  it('reads a key number from one cell or from one row with labels beside it', () => {
+    const cell = answerTableOf(lookup({ columns: ['sessions'], rows: [[42]] }))
+    expect(cell && keyNumberOf(cell)).toEqual({ value: 42, column: 'sessions', labels: [] })
+    const month = answerTableOf(
+      lookup({ columns: ['month', 'mrr'], rows: [['2026-10-01 00:00:00', 997191.41]] }),
+    )
+    expect(month && keyNumberOf(month)).toMatchObject({ value: 997191.41, column: 'mrr' })
+    expect(month && keyNumberOf(month)?.labels).toEqual([formatMonth('2026-10-01')])
+    const day = answerTableOf(lookup({ columns: ['day', 'orders'], rows: [['2026-10-14', 31]] }))
+    expect(day && keyNumberOf(day)?.labels).toEqual([
+      formatAbsolute('2026-10-14', { dateOnly: true }),
+    ])
+    const odd = answerTableOf(lookup({ columns: ['month', 'mrr'], rows: [['2026-13-01', 5]] }))
+    expect(odd && keyNumberOf(odd)?.labels).toEqual(['2026-13-01'])
+    const partial = answerTableOf(
+      lookup({ columns: ['month', 'mrr'], rows: [['2026-10-01', 5]], truncated: true }),
+    )
+    expect(partial && keyNumberOf(partial)).toBeNull()
+    const partialCell = answerTableOf(lookup({ columns: ['n'], rows: [[7]], truncated: true }))
+    expect(partialCell && keyNumberOf(partialCell)).toMatchObject({ value: 7 })
+    const two = answerTableOf(lookup({ columns: ['new', 'churned'], rows: [[12, 3]] }))
+    expect(two && keyNumberOf(two)).toBeNull()
+    const year = answerTableOf(lookup({ columns: ['year', 'deals'], rows: [[2026, 40]] }))
+    expect(year && keyNumberOf(year)).toMatchObject({ value: 40, labels: ['2026'] })
   })
 
   it('skips a table the answer already wrote out', () => {
@@ -69,6 +89,12 @@ describe('answer tables', () => {
     expect(both.get('s1')?.map((extra) => extra.kind)).toEqual(['table'])
     const alone = answerExtras([{ key: 's1', parts: [count] }], 'There are 1,204.')
     expect(alone.get('s1')?.[0]).toMatchObject({ kind: 'number', value: 1204 })
+    const record = lookup(
+      { columns: ['month', 'mrr'], rows: [['2026-10', 5]] },
+      { tool_use_id: 'm' },
+    )
+    const recordWithBreakdown = answerExtras([{ key: 's1', parts: [record, breakdown] }], '')
+    expect(recordWithBreakdown.get('s1')?.map((extra) => extra.kind)).toEqual(['table', 'table'])
   })
 
   it('says when the lookup returned only its first rows', () => {

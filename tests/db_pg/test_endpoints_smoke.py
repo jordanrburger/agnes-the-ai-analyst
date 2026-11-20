@@ -303,7 +303,7 @@ class TestArtifactThumbsSmoke:
         assert made.status_code == 201, made.text
         artifact_id = made.json()["id"]
         row = next(r for r in c.get("/api/artifacts", headers=h).json()["data"] if r["id"] == artifact_id)
-        assert row["thumb"]["widths"] == [480, 240]
+        assert row["thumb"]["widths"] == [720, 480, 240]
         assert row["thumb"]["placeholder"].startswith("data:image/webp;base64,")
         bundle = c.get("/api/artifacts/thumbs", params={"w": 480, "ids": f"{artifact_id},{artifact_id},missing"}, headers=h)
         assert bundle.status_code == 200, bundle.text

@@ -1,7 +1,7 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import { AgentPanel } from './AgentPanel'
+import { mountAside } from './testing/asideHarness'
 
 const reply: { ownership: Record<string, unknown> } = { ownership: { kind: 'mine' } }
 
@@ -31,15 +31,8 @@ vi.mock('../../api/sessionExpiry', () => ({
   ),
 }))
 
-function mount(isAdmin = false, onPick = vi.fn(), onPickAgent = vi.fn()) {
-  render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
-      <AgentPanel id="ag1" isAdmin={isAdmin} onPick={onPick} onPickAgent={onPickAgent} />
-    </QueryClientProvider>,
-  )
-  return { onPick, onPickAgent }
+function mount(isAdmin = false) {
+  return mountAside({ agent: 'ag1', isAdmin })
 }
 
 describe('the agent panel', () => {
@@ -79,8 +72,11 @@ describe('the agent panel', () => {
     ).toBeTruthy()
     expect(screen.queryByRole('link', { name: 'Ask Release Captain' })).toBeNull()
     expect(screen.queryByRole('link', { name: 'Open agent' })).toBeNull()
-    expect(screen.getByRole('link', { name: 'Manage in Admin' }).getAttribute('href')).toBe(
-      '/admin/agents#agent-ag1',
-    )
+    await userEvent.click(screen.getByRole('button', { name: 'More actions' }))
+    expect(
+      (await screen.findByRole('menuitem', { name: 'Manage in Admin' }))
+        .closest('a')
+        ?.getAttribute('href'),
+    ).toBe('/admin/agents#agent-ag1')
   })
 })
