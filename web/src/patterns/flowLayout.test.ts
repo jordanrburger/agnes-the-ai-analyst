@@ -722,4 +722,30 @@ describe('placeLanes', () => {
     expect(x('publish')).toBeGreaterThan(x('draft'))
     expect(x('stop')).toBeGreaterThan(x('publish'))
   })
+
+  it('puts a slot in the lane of the step it leads into, between its neighbours, without adding a lane', () => {
+    const plus: FlowNodeSpec = {
+      id: 'plus',
+      shape: 'slot',
+      tone: 'flow',
+      glyph: 'add',
+      title: 'Add a step after “think”',
+    }
+    const nodes = [
+      card('think', { lane: 'agents' }),
+      plus,
+      card('send', { lane: 'actions', tone: 'action', glyph: 'action' }),
+    ]
+    const edges = [
+      { from: 'think', to: 'plus' },
+      { from: 'plus', to: 'send' },
+    ]
+    const layout = placeLanes(elkLike(nodes), nodes, edges, LANES)
+    const node = (id: string) => layout.nodes.find((n) => n.id === id) as PlacedNode
+    expect(layout.lanes?.map((l) => l.id)).toEqual(['agents', 'actions'])
+    expect(node('plus').lane).toBe('actions')
+    expect(node('plus').x).toBeGreaterThan(node('think').x)
+    expect(node('send').x).toBeGreaterThan(node('plus').x)
+    expect(node('plus').height).toBe(node('send').height)
+  })
 })
