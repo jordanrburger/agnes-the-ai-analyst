@@ -48,12 +48,6 @@ def enabled_switch() -> bool:
     return bool(switch_value(SWITCH))
 
 
-def enabled() -> bool:
-    from src.people.switch import people_enabled
-
-    return enabled_switch() and people_enabled()
-
-
 def _any_group(conn: sa.Connection) -> bool:
     return conn.execute(sa.text("SELECT 1 FROM unit_groups LIMIT 1")).first() is not None
 
@@ -138,7 +132,7 @@ def _log(conn: sa.Connection, *, joined: Iterable[Any], left: Iterable[Any], cau
 
 def sync_members(conn: sa.Connection, person_ids: Iterable[str], *, log: bool = True) -> None:
     wanted = sorted(set(person_ids))
-    if not wanted or not enabled() or not _any_group(conn):
+    if not wanted or not _any_group(conn):
         return
     _reconcile(conn, person_ids=wanted, group_ids=None, log=log)
 

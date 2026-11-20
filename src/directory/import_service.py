@@ -16,10 +16,6 @@ from src.repositories.directory_imports_pg import DirectoryImportError
 
 
 def _unit_groups() -> list[dict[str, Any]]:
-    from src.directory import unit_groups
-
-    if not unit_groups.enabled():
-        return []
     return directory_imports_repo().unit_group_members()
 
 

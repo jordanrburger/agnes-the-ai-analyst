@@ -470,8 +470,11 @@ A unit group is an access group made from a unit of the directory. Its members
 are the accounts of the people who sit in that unit, and by default in every
 unit below it, so "everyone in Sales may read this" is one grant. The members
 follow the directory: the group changes on every import, sync, admin edit,
-departure and account pairing, with no one to maintain it by hand. Unit groups
-need the `unit_groups` rollout switch, on top of the People section.
+departure and account pairing, with no one to maintain it by hand. Creating and
+re-pointing unit groups needs the `unit_groups` rollout switch, on top of the
+People section. A unit group created while the switch was on keeps following
+the directory after it is turned off, until you delete the group, so nobody
+keeps access through a stale membership.
 
 Create one from the CLI, and check it first with `--dry-run`, which shows how
 many accounts would join, a sample of names and how many people in that part of

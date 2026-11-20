@@ -3932,8 +3932,9 @@ SWITCHES: tuple[Switch, ...] = (
             "(`POST /api/admin/unit-groups`, `agnes admin group create --from-unit`), and its members are the "
             "accounts of the people in that unit, and by default every unit below it, kept in step with the "
             "directory on every import, sync, edit, departure and pairing. Needs the `people` switch too. "
-            "Off: the unit-group routes answer `409 unit_groups_disabled`, no membership is recomputed, and "
-            "members already stored stay as they were. Postgres only. Read on every request."
+            "Off: the unit-group routes answer `409 unit_groups_disabled`, so nobody creates or re-points one; "
+            "a unit group created while it was on keeps following the directory, and the import guard still "
+            "protects it, until an admin deletes the group. Postgres only. Read on every request."
         ),
     ),
     Switch(

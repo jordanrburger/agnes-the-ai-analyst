@@ -165,8 +165,14 @@ def test_an_import_that_empties_a_unit_group_waits_until_accepted(tmp_path, monk
     assert _members(client, admin, group) == {"ops0", "ops1"}
 
 
-def test_the_routes_answer_409_while_the_switch_is_off(tmp_path, monkeypatch, pg_engine):
+def test_the_routes_answer_409_while_the_switch_is_off_and_existing_groups_keep_following(
+    tmp_path, monkeypatch, pg_engine
+):
     client, admin, _ = _client(tmp_path, monkeypatch, pg_engine)
+    group = _create(client, admin, "Ops", OPS).json()["id"]
     _features(tmp_path, unit_groups=False)
-    r = _create(client, admin, "Ops", OPS)
+    r = _create(client, admin, "Ops again", OPS)
     assert (r.status_code, r.json()["detail"]["error"]) == (409, "unit_groups_disabled")
+    _, applied = _upsert(client, admin, [{"email": "ops1@example.com", "unit_path": SALES}])
+    assert applied.status_code == 200, applied.text
+    assert _members(client, admin, group) == {"ops0"}
