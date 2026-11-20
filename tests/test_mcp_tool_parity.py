@@ -303,6 +303,7 @@ STDIO_TOOL_NAMES = frozenset(
         "data_app_create",
         "data_app_create_draft",
         "data_app_delete_draft",
+        "data_app_publish_draft",
         "data_app_deploy",
         "data_app_git_credential",
         "data_app_logs",

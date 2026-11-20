@@ -155,7 +155,8 @@ _ERROR_MESSAGES = {
     "app_quota_exceeded": "You've hit your data-app quota for this account. Stop or delete one before creating another.",
     "slug_exists": "That slug is already taken. Pick a different one.",
     "stale_base": "Someone saved the same file in this draft since you read it. Run `agnes app code diff` and try again.",
-    "draft_moved": "The draft changed while you were saving. Try again.",
+    "draft_moved": "The draft changed since you looked. Review it again and retry.",
+    "draft_behind": "Live has changes this draft lacks. Update the draft from live, then publish again.",
     "upload_too_large": "The upload is over the instance limit for one file, one save or the number of files.",
     "env_file_refused": "Put secrets in Variables & secrets, not in code. .env files are not saved.",
     "invalid_slug": "Invalid slug — use lowercase letters, numbers, and hyphens only.",
@@ -1037,6 +1038,38 @@ def draft_delete(
         _fail(resp)
 
     typer.echo(f"Deleted draft {draft_slug}")
+
+
+@draft_app.command("publish")
+def draft_publish(
+    slug: str = typer.Argument(..., help="PROD app slug (the draft's parent)"),
+    draft_slug: str = typer.Argument(..., help="Draft's own slug"),
+    expected_head: str = typer.Option(
+        "", "--expected-head", help="Commit you reviewed; empty publishes the current head"
+    ),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Publish a draft: move live to its head, deploy, remove the draft (owner/Admin).
+
+    Refused when live has commits the draft lacks (update the draft first) or
+    when the draft changed after ``--expected-head``. A failed deploy keeps the
+    draft.
+    """
+    resp = api_post(
+        f"/api/data-apps/{slug}/drafts/{draft_slug}/publish",
+        json={"expected_head": expected_head},
+    )
+    if resp.status_code == 404:
+        _draft_not_found(slug, draft_slug)
+    if resp.status_code != 200:
+        _fail(resp)
+
+    body = resp.json()
+    if json:
+        typer.echo(json_lib.dumps(body, indent=2, default=str))
+        return
+
+    typer.echo(f"Published draft {draft_slug} as {str(body.get('sha', ''))[:7]}")
 
 
 # ---------------------------------------------------------------------------

@@ -13151,6 +13151,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/data-apps/{slug}/drafts/{draft_slug}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["publish_draft_api_data_apps__slug__drafts__draft_slug__publish_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/data-apps/{slug}/files": {
         parameters: {
             query?: never;
@@ -45090,6 +45106,14 @@ export interface components {
             with_live_data: number;
             with_password: number;
             without_password: number;
+        };
+        PublishDraftOut: {
+            deployment_id?: string | null;
+            draft_removed: boolean;
+            sha: string;
+        };
+        PublishDraftRequest: {
+            expected_head: string;
         };
         PublishFileBody: {
             content_system?: string | null;
@@ -98447,6 +98471,54 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    publish_draft_api_data_apps__slug__drafts__draft_slug__publish_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+                draft_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishDraftRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublishDraftOut"];
+                };
             };
             401: {
                 headers: {

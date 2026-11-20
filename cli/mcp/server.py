@@ -1418,6 +1418,35 @@ def data_app_delete_draft(slug: str, draft_slug: str) -> dict:
     return {"status": "deleted"}
 
 
+@tool(read_only=False, destructive=True)
+def data_app_publish_draft(slug: str, draft_slug: str, expected_head: str = "") -> dict:
+    """Publish a draft of a prod data app — app owner or Admin only.
+
+    Moves live to the draft's head (fast-forward only), deploys the app and
+    removes the draft. If live has moved on since the draft was cut, it answers
+    ``draft_behind``: merge ``main`` into the draft branch, push and call again.
+    If the draft changed after you looked, it answers ``draft_moved``. A failed
+    deploy keeps the draft.
+
+    Args:
+        slug:          The PROD app's slug (the draft's parent).
+        draft_slug:    The draft's own slug.
+        expected_head: The commit you reviewed; empty publishes the draft's
+                       current head.
+
+    Returns ``{"sha", "deployment_id", "draft_removed"}``. Mirrors
+    ``POST /api/data-apps/{slug}/drafts/{draft_slug}/publish`` and
+    ``agnes app draft publish``.
+    """
+    try:
+        return api_post_json(
+            f"/api/data-apps/{_app_segment(slug, 'slug')}/drafts/{_app_segment(draft_slug, 'draft_slug')}/publish",
+            {"expected_head": expected_head},
+        )
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_publish_draft({slug})", exc)) from exc
+
+
 @tool(read_only=False)
 def data_app_git_credential(slug: str) -> dict:
     """Get the git clone URL for a data app — app owner or Admin only.

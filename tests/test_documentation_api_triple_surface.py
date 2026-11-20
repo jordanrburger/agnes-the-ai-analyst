@@ -549,6 +549,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     # landed together; all three surfaces now agree.
     "/api/data-apps/{slug}/drafts": ("app draft create", "data_app_create_draft"),
     "/api/data-apps/{slug}/drafts/{draft_slug}": ("app draft delete", "data_app_delete_draft"),
+    "/api/data-apps/{slug}/drafts/{draft_slug}/publish": ("app draft publish", "data_app_publish_draft"),
     "/api/data-apps/{slug}/git-credential": ("app git-credential", "data_app_git_credential"),
     # Node graph over Collections — query surface (build order step 6,
     # docs/superpowers/specs/2026-08-27-fact-graph-over-collections-design.md

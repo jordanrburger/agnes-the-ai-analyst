@@ -2255,6 +2255,16 @@ class CreateDraftRequest(BaseModel):
     branch: str = "init"
 
 
+class PublishDraftRequest(BaseModel):
+    expected_head: str = ""
+
+
+class PublishDraftOut(BaseModel):
+    sha: str
+    deployment_id: str | None = None
+    draft_removed: bool
+
+
 class PatchDataAppRequest(BaseModel):
     """Body of ``PATCH /{slug}``. All fields optional; an empty body is a
     400 ``nothing_to_update`` rather than a silent no-op (or, as before this
@@ -4034,6 +4044,79 @@ async def delete_draft(
         raise HTTPException(status_code=400, detail="not_a_draft")
 
     await _teardown_draft(repo, slug, draft, conn, user["id"])
+
+
+def _load_draft_for_publish(slug: str, draft_slug: str, user: dict):
+    parent = _get_row_or_404(slug, user=user)
+    _require_app_editor(user, parent)
+    repo = data_apps_repo()
+    draft = repo.get_by_slug(draft_slug)
+    if draft is None:
+        raise HTTPException(status_code=404, detail="data_app_not_found")
+    if not draft.get("is_draft") or draft.get("parent_app_id") != parent["id"]:
+        raise HTTPException(status_code=400, detail="not_a_draft")
+    return repo, parent, draft
+
+
+def _latest_deployment_id(app_id: str) -> str | None:
+    from src.repositories import RequiresPostgresBackend, data_app_deployments_repo
+
+    try:
+        latest = data_app_deployments_repo().latest(app_id)
+    except RequiresPostgresBackend:
+        return None
+    except Exception:  # noqa: BLE001
+        return None
+    return latest["id"] if latest else None
+
+
+def _fast_forward_main_to_draft(slug: str, branch: str, expected_head: str) -> tuple[str, str]:
+    from src.data_apps import code_store
+
+    head = resolve_ref(slug, branch)
+    if head is None:
+        raise HTTPException(status_code=404, detail="data_app_not_found")
+    if expected_head and expected_head != head:
+        raise HTTPException(status_code=409, detail="draft_moved")
+    main = resolve_ref(slug, "main")
+    if main is None:
+        raise HTTPException(status_code=409, detail="deploy_empty_repo")
+    if not code_store.is_ancestor(slug, main, head):
+        raise HTTPException(status_code=409, detail="draft_behind")
+    try:
+        code_store.fast_forward_branch(slug, "main", head, expected_old=main)
+    except (code_store.BranchMoved, code_store.CodeStoreError):
+        raise HTTPException(status_code=409, detail="draft_behind")
+    return main, head
+
+
+@router.post("/{slug}/drafts/{draft_slug}/publish", response_model=PublishDraftOut)
+async def publish_draft(
+    slug: str,
+    draft_slug: str,
+    payload: PublishDraftRequest,
+    user: dict = Depends(require_data_app_authoring),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Publish a draft: move ``main`` to the draft's head (fast-forward only),
+    deploy the app, then remove the draft. 409 ``draft_moved`` when the draft
+    is not at ``expected_head``; 409 ``draft_behind`` when ``main`` has
+    commits the draft lacks. A failed deploy keeps the draft and answers with
+    the deploy error and ``draft_removed: false``."""
+    _feature_gate()
+    repo, parent, draft = await run_in_threadpool(_load_draft_for_publish, slug, draft_slug, user)
+    _, head = await run_in_threadpool(_fast_forward_main_to_draft, slug, draft["draft_branch"], payload.expected_head)
+
+    try:
+        await run_recorded_deploy(
+            slug, DeployRequest(sha=head), user, conn, parent, trigger="publish", audit_action="data_app.deploy"
+        )
+    except HTTPException as exc:
+        return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail, "draft_removed": False})
+
+    deployment_id = await run_in_threadpool(_latest_deployment_id, parent["id"])
+    await _teardown_draft(repo, slug, draft, conn, user["id"])
+    return {"sha": head, "deployment_id": deployment_id, "draft_removed": True}
 
 
 @router.post("/{slug}/stop", response_model=DataAppStopOut)

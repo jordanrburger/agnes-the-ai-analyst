@@ -3808,6 +3808,12 @@ CATALOG: dict[str, AuditEvent] = {
         "A hosted data app's draft was updated from live as one merge commit. "
         "Params carry the counts of merged and resolved paths and the new commit id, never file content.",
     ),
+    "data_app.draft_publish": AuditEvent(
+        "data_app.draft_publish",
+        "mutation",
+        "A hosted data app's draft was published: live was fast-forwarded to the draft's head and the app deployed. "
+        "Params carry the draft's slug and the published commit id.",
+    ),
     "data_app.alerts_read": AuditEvent(
         "data_app.alerts_read",
         "read",

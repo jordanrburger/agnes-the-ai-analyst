@@ -403,6 +403,21 @@ def write_commit(
     return new
 
 
+def fast_forward_branch(repo_slug: str, branch: str, new_sha: str, *, expected_old: str) -> str:
+    new = _sha(repo_slug, new_sha)
+    old = _sha(repo_slug, expected_old)
+    if not is_ancestor(repo_slug, old, new):
+        raise CodeStoreError(f"{branch} cannot be fast-forwarded")
+    ref = f"refs/heads/{branch}"
+    updated = git(repo_path(repo_slug), "update-ref", ref, new, old)
+    if updated.returncode != 0:
+        current = git(repo_path(repo_slug), "rev-parse", "--verify", f"{ref}^{{commit}}")
+        if current.returncode == 0 and current.stdout.decode().strip() != old:
+            raise BranchMoved(branch)
+        raise CodeStoreError(updated.stderr.decode("utf-8", "replace").strip() or "git update-ref failed")
+    return new
+
+
 Resolution = Literal["mine", "theirs"] | bytes
 
 _UPDATE_MESSAGE = "Updated the draft from live"

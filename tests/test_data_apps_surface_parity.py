@@ -60,6 +60,11 @@ CAPABILITIES: dict[str, tuple[str, str, str]] = {
     "readiness": ("GET /api/data-apps/{slug}/readiness", "app readiness", "data_app_readiness"),
     "draft_create": ("POST /api/data-apps/{slug}/drafts", "app draft create", "data_app_create_draft"),
     "draft_delete": ("DELETE /api/data-apps/{slug}/drafts/{draft_slug}", "app draft delete", "data_app_delete_draft"),
+    "draft_publish": (
+        "POST /api/data-apps/{slug}/drafts/{draft_slug}/publish",
+        "app draft publish",
+        "data_app_publish_draft",
+    ),
     "git_credential": ("POST /api/data-apps/{slug}/git-credential", "app git-credential", "data_app_git_credential"),
     "preview_grant": (
         "POST /api/data-apps/{slug}/preview-grant",
@@ -179,6 +184,7 @@ UI_SURFACE: dict[str, tuple[str, str]] = {
     "readiness": ("web/src/routes/apps/detail.$slug.tsx", "dda-readiness"),
     "draft_create": ("", "exempt: drafts are created from a coding session, never from the detail page"),
     "draft_delete": ("web/src/routes/apps/detail.$slug.tsx", "dda-delete-btn"),
+    "draft_publish": ("", "exempt: the control lands in Task 14 of the TEAG-2358 plan"),
     "git_credential": ("", "exempt: mints a git credential for a terminal clone, no browser use"),
     "preview_grant": ("", "exempt: mints the in-chat preview iframe cookie, a browser-only artifact"),
     "collaborators_list": ("", "exempt: collaborators are shown and edited in the React share dialog of the app page"),

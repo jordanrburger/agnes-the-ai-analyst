@@ -1570,6 +1570,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     # `agnes app draft create/delete` + `agnes app git-credential`.
     "data_app_create_draft",
     "data_app_delete_draft",
+    "data_app_publish_draft",
     "data_app_git_credential",
     # Linked (externally-hosted) data apps (v108) — set the admin description
     # override on a managed/linked app. Triple-surface with
@@ -1891,6 +1892,7 @@ DATA_APP_TOOL_NAMES: tuple[str, ...] = (
     "data_app_query_cost",
     "data_app_create_draft",
     "data_app_delete_draft",
+    "data_app_publish_draft",
     "data_app_git_credential",
     "data_app_set_description",
     "data_app_share_get",
@@ -15068,6 +15070,36 @@ def register_foundation_tools(
             )
             _raise_for_status_with_detail(r)
             return {"status": "deleted"}
+
+    @tool(read_only=False, destructive=True)
+    async def data_app_publish_draft(slug: str, draft_slug: str, expected_head: str = "") -> dict:
+        """Publish a draft of a prod data app — app owner or Admin only.
+
+        Moves live to the draft's head (fast-forward only), deploys the app and
+        removes the draft. If live has moved on since the draft was cut, it
+        answers ``draft_behind``: merge ``main`` into the draft branch, push and
+        call again. If the draft changed after you looked, it answers
+        ``draft_moved``. A failed deploy keeps the draft.
+
+        Args:
+            slug:          The PROD app's slug (the draft's parent).
+            draft_slug:    The draft's own slug.
+            expected_head: The commit you reviewed; empty publishes the draft's
+                           current head.
+
+        Returns ``{"sha", "deployment_id", "draft_removed"}``. Mirrors
+        ``POST /api/data-apps/{slug}/drafts/{draft_slug}/publish`` and
+        ``agnes app draft publish``.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/drafts/{_app_segment(draft_slug, 'draft_slug')}/publish",
+                headers=headers_fn(),
+                json={"expected_head": expected_head},
+                timeout=300,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
 
     @tool(read_only=False)
     async def data_app_git_credential(slug: str) -> dict:

@@ -10147,7 +10147,7 @@ above), `agnes app set-identity` (below), `agnes app code ls/show/diff`
 list/show/declare/append/delete`. MCP tools (list/show/deploy/logs plus the
 wave 3B AI-authoring flow, matching the view-vs-mutate RBAC split above):
 `data_apps_list`, `data_app_get`, `data_app_deploy`, `data_app_logs`,
-`data_app_create_draft`, `data_app_delete_draft`, `data_app_git_credential`,
+`data_app_create_draft`, `data_app_delete_draft`, `data_app_publish_draft`, `data_app_git_credential`,
 `data_app_share_get`/`data_app_share`, `data_app_set_data_identity`,
 `data_app_tables_list`, `data_app_table_declare`, `data_app_table_append`,
 `data_app_table_delete`, plus the ops-parity set `data_app_set_settings`,
@@ -10284,6 +10284,7 @@ Linked rows come from two places, and which one a row came from is the
 - /api/data-apps/{slug}/deployments/{deployment_id}/rollback
 - /api/data-apps/{slug}/drafts
 - /api/data-apps/{slug}/drafts/{draft_slug}
+- /api/data-apps/{slug}/drafts/{draft_slug}/publish
 - /api/data-apps/{slug}/code/changes
 - /api/data-apps/{slug}/code/commit
 - /api/data-apps/{slug}/code/file
@@ -10655,7 +10656,14 @@ using the caller cases above. Drafts
 are excluded from `GET /api/data-apps`'s default listing and instead
 surface inlined as `"drafts": [...]` on the parent's `GET /{slug}` detail
 response (empty/omitted for a draft's own detail — drafts can't themselves
-be drafted from, 400 `parent_is_draft`). `DELETE /{slug}/drafts/{draft_slug}`
+be drafted from, 400 `parent_is_draft`). `POST /{slug}/drafts/{draft_slug}/publish`
+(`{"expected_head"}`, empty means the current head) publishes a draft: live
+moves to the draft's head by fast-forward only, the app deploys and the draft
+is removed. 409 `draft_moved` when the draft is not at `expected_head`, 409
+`draft_behind` when live has commits the draft lacks; a failed deploy keeps the
+draft and answers with its error and `draft_removed: false`. Returns
+`{sha, deployment_id, draft_removed}`; `agnes app draft publish` and MCP
+`data_app_publish_draft`. `DELETE /{slug}/drafts/{draft_slug}`
 tears one down — owner/Admin of the *parent* — via the same teardown as
 `DELETE /{slug}` (container stop, token revoke, registry row delete) plus
 deleting the draft branch on the parent's repo; 400 `not_a_draft` if

@@ -523,6 +523,24 @@ def test_git_credential_not_found():
 # ---------------------------------------------------------------------------
 
 
+def test_draft_publish_posts_and_reports():
+    fake = _mock_response(200, {"sha": "abcdef1234", "deployment_id": None, "draft_removed": True})
+    with patch("cli.commands.data_apps.api_post", return_value=fake) as mock_post:
+        result = runner.invoke(app, ["app", "draft", "publish", "sapp", "sapp--init", "--expected-head", "abc"])
+    assert result.exit_code == 0, result.output
+    assert "abcdef1" in result.stdout
+    assert mock_post.call_args.args[0] == "/api/data-apps/sapp/drafts/sapp--init/publish"
+    assert mock_post.call_args.kwargs["json"] == {"expected_head": "abc"}
+
+
+def test_draft_publish_behind_friendly_message():
+    fake = _mock_response(409, {"detail": "draft_behind"})
+    with patch("cli.commands.data_apps.api_post", return_value=fake):
+        result = runner.invoke(app, ["app", "draft", "publish", "sapp", "sapp--init"])
+    assert result.exit_code == 1
+    assert "Update the draft" in result.output + str(result.stderr_bytes or b"")
+
+
 def test_draft_create_default_branch():
     fake = _mock_response(
         201,

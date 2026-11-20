@@ -118393,6 +118393,46 @@
         "title": "PublicLinkTiles",
         "type": "object"
       },
+      "PublishDraftOut": {
+        "properties": {
+          "deployment_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deployment Id"
+          },
+          "draft_removed": {
+            "title": "Draft Removed",
+            "type": "boolean"
+          },
+          "sha": {
+            "title": "Sha",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sha",
+          "draft_removed"
+        ],
+        "title": "PublishDraftOut",
+        "type": "object"
+      },
+      "PublishDraftRequest": {
+        "properties": {
+          "expected_head": {
+            "default": "",
+            "title": "Expected Head",
+            "type": "string"
+          }
+        },
+        "title": "PublishDraftRequest",
+        "type": "object"
+      },
       "PublishFileBody": {
         "properties": {
           "content_system": {
@@ -248414,6 +248454,90 @@
           }
         },
         "summary": "Delete Draft",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/drafts/{draft_slug}/publish": {
+      "post": {
+        "description": "Publish a draft: move ``main`` to the draft's head (fast-forward only),\ndeploy the app, then remove the draft. 409 ``draft_moved`` when the draft\nis not at ``expected_head``; 409 ``draft_behind`` when ``main`` has\ncommits the draft lacks. A failed deploy keeps the draft and answers with\nthe deploy error and ``draft_removed: false``.",
+        "operationId": "publish_draft_api_data_apps__slug__drafts__draft_slug__publish_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "draft_slug",
+            "required": true,
+            "schema": {
+              "title": "Draft Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishDraftRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublishDraftOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Publish Draft",
         "tags": [
           "data-apps"
         ]
