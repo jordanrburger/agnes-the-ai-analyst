@@ -1196,3 +1196,14 @@ def test_a_definition_without_titles_keeps_its_digest():
     titled["do"][0]["read"]["title"] = "Read comments"
     assert "title" not in plain.normalized["do"][0]["read"]
     assert validate_definition(titled).digest != plain.digest
+
+
+def test_an_empty_required_field_is_named_in_plain_words():
+    result = validate_definition(
+        {"workflow": "w", "goal": "g", "trigger": "manual", "do": [{"ask": {"human": "", "task": ""}}]}
+    )
+    messages = {issue.path: issue.message for issue in result.errors}
+    assert messages == {
+        "do[0].ask.human": "Pick the person who answers this step",
+        "do[0].ask.task": "Say what this step does",
+    }

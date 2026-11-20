@@ -1785,8 +1785,24 @@ def _schema_issues(definition: Any) -> list[Issue]:
                 "'default' is not a sibling of 'switch'; put it inside the switch list as its last item: "
                 "- default: <step list or end>"
             )
+        elif error.validator == "minLength" and error.instance == "":
+            key = error.absolute_path[-1] if error.absolute_path else None
+            message = _EMPTY_FIELD.get(key, "Fill this in") if isinstance(key, str) else "Fill this in"
         issues.append(Issue("schema", "".join(parts) or "(root)", message))
     return issues
+
+
+_EMPTY_FIELD = {
+    "agent": "Pick the agent that does this step",
+    "human": "Pick the person who answers this step",
+    "task": "Say what this step does",
+    "call": "Pick the action this step takes",
+    "action": "Pick the action this step takes",
+    "when": "Write the condition for this case",
+    "in": "Say what the steps repeat over",
+    "while": "Write the condition the steps repeat while",
+    "goal": "Say what the workflow is for",
+}
 
 
 def _disclosure(walk: _Walk) -> dict[str, Any]:
