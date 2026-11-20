@@ -12380,8 +12380,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "sharepoint_scope_load", False),
             "hint": (
                 "Lets an admin load one SharePoint scope on a library the connection has never walked with "
-                "`agnes admin sharepoint scope load`, without a crawl of the whole connection. OFF by default. "
-                "Takes effect immediately."
+                "`agnes admin sharepoint scope load`, without a crawl of the whole connection. ON by default; turn it off "
+                "to make the route answer 404. Takes effect immediately."
             ),
         },
         "sharepoint_site_registration": {
