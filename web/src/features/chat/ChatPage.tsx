@@ -201,6 +201,7 @@ export interface ChatPageProps {
   backgroundRuns?: boolean
   link: DiscussSearch
   workflow?: string
+  proposeEdits?: boolean
   readerOrigin: string
   publicLinks: boolean
   journeyMetrics: boolean
@@ -322,6 +323,7 @@ export const ChatPage = ({
   backgroundRuns = false,
   link,
   workflow,
+  proposeEdits = false,
   readerOrigin,
   publicLinks,
   journeyMetrics,
@@ -375,7 +377,7 @@ export const ChatPage = ({
   const deckPane = useDeckPane(chatId, sidePane)
   const citationPane = useCitationPane(client, chatId, sidePane)
   const appPreview = useAppPreview(client, chatId, sidePane)
-  const workflowBridge = useWorkflowBridge(workflow)
+  const workflowBridge = useWorkflowBridge(workflow, proposeEdits)
   const saves = useLibrarySaves(client, chatId)
   const touched = useRef(0)
   const artifactsClient = useMemo(() => artifactsApi(api), [api])
@@ -509,7 +511,7 @@ export const ChatPage = ({
     onRestoreContext: (taken) => contextRestore.current(taken),
     onFrame: (frame) => {
       appPreview.onFrame(frame)
-      workflowBridge(frame)
+      workflowBridge.onFrame(frame)
       participants.onFrame(frame)
       if (frame.type === 'tool_call') browserOpener.current(frame.tool)
       if (
@@ -525,6 +527,7 @@ export const ChatPage = ({
         })
       }
     },
+    workingCopy: workflowBridge.workingCopy,
   })
 
   const preparing = session.preparationPending || session.line?.origin === 'startup'

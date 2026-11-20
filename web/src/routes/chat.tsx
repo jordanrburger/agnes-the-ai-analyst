@@ -15,6 +15,7 @@ type ChatSearch = DiscussSearch & {
   channel?: string
   channel_thread?: string
   workflow?: string
+  propose?: string
 }
 
 const KEYS: readonly (keyof ChatSearch)[] = [
@@ -32,6 +33,7 @@ const KEYS: readonly (keyof ChatSearch)[] = [
   'channel',
   'channel_thread',
   'workflow',
+  'propose',
 ]
 
 const text = (value: unknown) => (typeof value === 'string' && value ? value : undefined)
@@ -69,9 +71,11 @@ function ChatRoute() {
   const framed = embedded === true || bootstrap.framed === true
   const search = Route.useSearch()
   const { session, agent, preview, channel, channel_thread: thread, workflow } = search
+  const proposing = framed && !!workflow && search.propose === '1'
+  const pane = workflow ? { workflow, ...(proposing ? { propose: '1' } : {}) } : {}
   const paneAgent = {
     ...(framed && agent ? { agent } : {}),
-    ...(workflow ? { workflow } : {}),
+    ...pane,
   }
   const client = useMemo(() => chatApi(api), [api])
   const designer = useWorkflowSession(client, workflow)
@@ -115,6 +119,7 @@ function ChatRoute() {
     <ChatPage
       api={api}
       workflow={workflow}
+      proposeEdits={proposing}
       chatId={workflow && designer.status === 'ready' ? designer.chatId : (session ?? null)}
       brand={instance.brand_short ?? instance.brand}
       branded={instance.has_logo ?? false}
@@ -146,7 +151,7 @@ function ChatRoute() {
       questionOffers={bootstrap.chat_question_offers === true}
       onCreated={(id) => void navigate({ search: { session: id, ...paneAgent }, replace: true })}
       onOpen={(id) => void navigate({ search: { session: id, ...paneAgent } })}
-      onClearLink={() => void navigate({ search: workflow ? { workflow } : {}, replace: true })}
+      onClearLink={() => void navigate({ search: pane, replace: true })}
       onClearQuestion={() =>
         void navigate({ search: (prev) => withoutKeys(prev, ['q']), replace: true })
       }
