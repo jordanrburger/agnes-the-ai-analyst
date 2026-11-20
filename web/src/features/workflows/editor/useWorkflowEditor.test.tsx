@@ -206,4 +206,17 @@ describe('useWorkflowEditor', () => {
     expect(hook.result.current.from).toBe(8)
     expect(hook.result.current.replayed).toBeNull()
   })
+
+  it('counts a definition handed back from the YAML editor as unsaved changes on a head move', async () => {
+    const stub = stubClient()
+    const start = { head: 7, from: 7, definition: DEFINITION, edited: true }
+    const hook = renderHook(() => useWorkflowEditor({ client: stub.client, id: 'wf-1', start }))
+    expect(stub.calls[0]!.body).toMatchObject({ base_version: 7, ops: [], definition: DEFINITION })
+    await settle(stub.calls[0], previewOf([]))
+    expect(hook.result.current.dirty).toBe(true)
+    act(() => hook.result.current.rebase(9))
+    expect(stub.calls[1]!.body).toMatchObject({ base_version: 9, definition: DEFINITION })
+    expect(hook.result.current.replayed).toEqual({ from: 7, to: 9 })
+    expect(hook.result.current.from).toBe(7)
+  })
 })
