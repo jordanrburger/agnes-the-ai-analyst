@@ -17,6 +17,7 @@ import {
 import { AskDesigner, type DesignerAsk } from './AskDesigner'
 import { stepsOf } from './ops'
 import { problemsAt, type PlacedIssue } from './problems'
+import { readOnlyControls } from './readOnly'
 import { withYamlEdit } from './YamlView'
 import { shownControls, type StructurePanel } from './structure'
 
@@ -100,6 +101,7 @@ export function StepPanel({
   designer,
   structure,
   bindings,
+  readOnly = false,
 }: {
   target: PanelTarget
   editor: StepPanelEditor
@@ -114,6 +116,7 @@ export function StepPanel({
   designer?: DesignerAsk
   structure?: StructurePanel
   bindings?: BindingTools
+  readOnly?: boolean
 }) {
   const definition = useMemo(() => editor.preview?.definition ?? {}, [editor.preview])
   const stepName = target.kind === 'step' ? target.name : null
@@ -136,7 +139,13 @@ export function StepPanel({
       ? workflowControls(catalogue, ctx)
       : shownControls(body, stepControls(catalogue, kind, body, ctx))
   }, [catalogue, body, kind, definition, contracts, placed, stepName, scope, bindings])
-  const shown = useMemo(() => withYamlEdit(controls, onEditAsYaml), [controls, onEditAsYaml])
+  const shown = useMemo(
+    () =>
+      readOnly
+        ? readOnlyControls(controls, body ?? {}, definition)
+        : withYamlEdit(controls, onEditAsYaml),
+    [readOnly, controls, body, definition, onEditAsYaml],
+  )
   const { apply } = editor
   const onChange = useCallback(
     (change: FieldChange) =>
@@ -160,7 +169,7 @@ export function StepPanel({
       subtitle={subtitle}
       closeLabel={stepName === null ? 'Close the workflow’s settings' : 'Close the step’s settings'}
       bar={
-        designer && stepName !== null
+        designer && stepName !== null && !readOnly
           ? { buttons: <AskDesigner designer={designer} name={stepName} title={title} /> }
           : undefined
       }
@@ -193,8 +202,8 @@ export function StepPanel({
           onChange={onChange}
         />
       )}
-      {catalogueState === 'ready' ? structure?.node : null}
-      {stepName === null && bindings && catalogueState === 'ready' ? (
+      {catalogueState === 'ready' && !readOnly ? structure?.node : null}
+      {stepName === null && bindings && catalogueState === 'ready' && !readOnly ? (
         <BindingsSection definition={definition} tools={bindings} placed={placed} />
       ) : null}
     </SidePanel>
