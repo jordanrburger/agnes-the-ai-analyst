@@ -1,6 +1,9 @@
-import type { WorkflowShow } from './types'
+import { stepsOf } from './editor/ops'
+import { stepLabel } from './present'
+import type { Definition, WorkflowShow } from './types'
 
 export const DESIGNER_PARAM = 'designer'
+export const ASK_PARAM = 'ask'
 export const WORKFLOW_SAVED_MESSAGE = 'agnes:workflow-saved'
 export const WORKFLOW_TURN_END_MESSAGE = 'agnes:workflow-turn-end'
 export const DESIGNER_POLL_MS = 10_000
@@ -14,9 +17,23 @@ export function canDesign(show: WorkflowShow | undefined): boolean {
   )
 }
 
-export function designerChatSrc(artifactId: string): string {
+export function designerChatSrc(artifactId: string, question?: string | null): string {
   const params = new URLSearchParams({ embedded: '1', workflow: artifactId })
+  if (question) params.set('q', question)
   return `/chat?${params.toString()}`
+}
+
+export function stepAsk(name: string, title: string): string {
+  return `Change the step “${title}” (\`${name}\`): `
+}
+
+export function askAbout(show: WorkflowShow, name: string): string | null {
+  const body = stepsOf(show.version?.definition as Definition | undefined).get(name)
+  return body ? stepAsk(name, stepLabel(name, body)) : null
+}
+
+export function askedStep(searchStr: string): string | null {
+  return new URLSearchParams(searchStr).get(ASK_PARAM) || null
 }
 
 export function designerRequested(searchStr: string): boolean {
@@ -26,7 +43,24 @@ export function designerRequested(searchStr: string): boolean {
 export function withDesigner(pathname: string, searchStr: string, on: boolean): string {
   const params = new URLSearchParams(searchStr)
   if (on) params.set(DESIGNER_PARAM, '1')
-  else params.delete(DESIGNER_PARAM)
+  else {
+    params.delete(DESIGNER_PARAM)
+    params.delete(ASK_PARAM)
+  }
+  const rest = params.toString()
+  return rest ? `${pathname}?${rest}` : pathname
+}
+
+export function withDesignerAsk(pathname: string, searchStr: string, step: string): string {
+  const params = new URLSearchParams(searchStr)
+  params.set(DESIGNER_PARAM, '1')
+  params.set(ASK_PARAM, step)
+  return `${pathname}?${params.toString()}`
+}
+
+export function withoutAsk(pathname: string, searchStr: string): string {
+  const params = new URLSearchParams(searchStr)
+  params.delete(ASK_PARAM)
   const rest = params.toString()
   return rest ? `${pathname}?${rest}` : pathname
 }

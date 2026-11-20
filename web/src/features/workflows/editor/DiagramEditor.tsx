@@ -17,18 +17,20 @@ import { useFormSections } from '../../../patterns/FormPage'
 import { SectionCard } from '../../../patterns/SectionCard'
 import { toast } from '../../../patterns/toast'
 import { workflowsApi } from '../api'
-import { refusalOf, savedText } from '../DefinitionEditor'
+import { refusalOf, savedText, type EditStart } from '../DefinitionEditor'
 import { definitionProblems, staleBaseHead } from '../definitionCheck'
 import { diagramModel, WORKFLOW_LANES } from '../diagram'
 import { workflowError } from '../errors'
 import { ALL_OF, DSL_KEY, LIST_KEY, READINESS_ALL, SHOW_KEY } from '../keys'
 import type { Definition, EditOp, WorkflowShow } from '../types'
+import { useDesignerAsk, type AskDesignerAbout } from './AskDesigner'
 import { EditBar } from './EditBar'
 import { contractMap, destinationChanged, stepsOf, titleOf } from './ops'
 import { placeIssues, problemMarks, sentence } from './problems'
 import { SaveVersionDialog } from './SaveVersionDialog'
 import { StepPanel, targetKey, type PanelTarget } from './StepPanel'
 import { useWorkflowEditor, type EditorStart } from './useWorkflowEditor'
+import { useYamlHandover } from './YamlView'
 
 const FlowDiagram = lazy(() =>
   import('../../../patterns/FlowDiagram').then((module) => ({ default: module.FlowDiagram })),
@@ -47,6 +49,8 @@ export function DiagramEditor({
   isOwner,
   onCancel,
   onSaved,
+  onEditAsYaml,
+  onAskDesigner,
 }: {
   api: ApiClient
   show: WorkflowShow
@@ -54,6 +58,8 @@ export function DiagramEditor({
   isOwner: boolean
   onCancel: () => void
   onSaved: (version: number) => void
+  onEditAsYaml?: (start: Required<EditStart>) => void
+  onAskDesigner?: AskDesignerAbout
 }) {
   const client = useMemo(() => workflowsApi(api), [api])
   const queryClient = useQueryClient()
@@ -62,6 +68,8 @@ export function DiagramEditor({
   const id = show.artifact_id
   const instance = show.instance === true
   const editor = useWorkflowEditor({ client, id, start })
+  const yaml = useYamlHandover({ api, show, editor, onEditAsYaml })
+  const designer = useDesignerAsk(onAskDesigner, editor.preview)
   const { rebase, flush } = editor
   const head = headOf(show)
   useEffect(() => {
@@ -328,6 +336,8 @@ export function DiagramEditor({
               catalogueState={dsl.isPending ? 'pending' : dsl.isError ? 'failed' : 'ready'}
               onRetryCatalogue={() => void dsl.refetch()}
               onClose={() => setTarget(null)}
+              onEditAsYaml={yaml.editAsYaml}
+              designer={designer}
             />
           </div>
         ) : null}
@@ -357,6 +367,7 @@ export function DiagramEditor({
             canRedo={editor.canRedo}
             saving={save.isPending}
             saveBlocked={saveBlocked}
+            yaml={yaml}
             onUndo={editor.undo}
             onRedo={editor.redo}
             onCancel={cancel}

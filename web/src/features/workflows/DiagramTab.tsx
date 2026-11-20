@@ -8,6 +8,8 @@ import { SectionCard } from '../../patterns/SectionCard'
 import type { ApiClient } from '../../api/client'
 import { workflowsApi } from './api'
 import { diagramModel, stepAnchor, WORKFLOW_LANES } from './diagram'
+import { DefinitionEditor, type EditStart } from './DefinitionEditor'
+import { withDesignerAsk } from './designer'
 import { DEFINITION_KEY } from './keys'
 import { versionChoices } from './runVersion'
 import { workflowError } from './errors'
@@ -16,6 +18,7 @@ import { CollectionName, RunOverlayDiagram } from './RunOverlay'
 import { countSteps, summarizeSteps, triggerText, type StepSummary } from './present'
 import type { Definition, WorkflowShow } from './types'
 import { pluralize } from '../../patterns/pluralize'
+import type { AskDesignerAbout } from './editor/AskDesigner'
 import { DiagramEditor } from './editor/DiagramEditor'
 import type { EditorStart } from './editor/useWorkflowEditor'
 import { SavedVersionNote } from './SavedVersionNote'
@@ -39,6 +42,8 @@ function reveal(anchor: string): void {
 
 const RECIPIENTS = 'agnes.recipients'
 
+type Editing = { mode: 'diagram'; start: EditorStart } | { mode: 'yaml'; start: EditStart }
+
 function collectionOf(step: StepSummary): string | undefined {
   return step.details.find((detail) => detail.collection)?.collection
 }
@@ -52,6 +57,7 @@ export function DiagramTab({
   canEdit = false,
   onActivate,
   blockedReason,
+  onAskDesigner,
 }: {
   show: WorkflowShow
   api: ApiClient
@@ -61,6 +67,7 @@ export function DiagramTab({
   canEdit?: boolean
   onActivate?: (version: number) => void
   blockedReason?: (version: number) => string | undefined
+  onAskDesigner?: AskDesignerAbout
 }) {
   const client = useMemo(() => workflowsApi(api), [api])
   const [previewing, setPreviewing] = useState<string | null>(null)
@@ -73,7 +80,7 @@ export function DiagramTab({
   const basis = `${active}:${head}`
   const [pick, setPick] = useState<{ version: number; basis: string } | null>(null)
   const narrow = useNarrow()
-  const [editing, setEditing] = useState<EditorStart | null>(null)
+  const [editing, setEditing] = useState<Editing | null>(null)
   const [asking, setAsking] = useState<{ shown: number; from: Definition } | null>(null)
   const [saved, setSaved] = useState<number | null>(null)
   const explicit = pick && pick.basis === basis ? pick.version : null
@@ -128,20 +135,43 @@ export function DiagramTab({
     },
     [basis, router],
   )
+  const finish = (next: number) => {
+    setEditing(null)
+    setSaved(next)
+    setSelected(null)
+    setPick({ version: next, basis: `${active}:${next}` })
+  }
+  const askDesigner: AskDesignerAbout | undefined =
+    onAskDesigner ??
+    (onDesign
+      ? (name) => {
+          const { pathname, searchStr } = router.state.location
+          void router.navigate({ href: withDesignerAsk(pathname, searchStr, name) })
+        }
+      : undefined)
+  if (editing?.mode === 'yaml') {
+    return (
+      <DefinitionEditor
+        api={api}
+        show={show}
+        start={editing.start}
+        onCancel={() => setEditing(null)}
+        onSaved={finish}
+        onEditInDiagram={(start) => setEditing({ mode: 'diagram', start })}
+      />
+    )
+  }
   if (editing) {
     return (
       <DiagramEditor
         api={api}
         show={show}
-        start={editing}
+        start={editing.start}
         isOwner={isOwner}
         onCancel={() => setEditing(null)}
-        onSaved={(next) => {
-          setEditing(null)
-          setSaved(next)
-          setSelected(null)
-          setPick({ version: next, basis: `${active}:${next}` })
-        }}
+        onSaved={finish}
+        onEditAsYaml={(start) => setEditing({ mode: 'yaml', start })}
+        onAskDesigner={askDesigner}
       />
     )
   }
@@ -154,12 +184,12 @@ export function DiagramTab({
     )
   }
   const choice = choices.find((entry) => entry.value === wanted)
-  const editable = canEdit && !panel && head !== null
+  const editable = canEdit && head !== null
   const startEdit = (shown: number, from: Definition) => {
     if (head === null) return
     setSaved(null)
     if (shown < head) setAsking({ shown, from })
-    else setEditing({ head, from: head })
+    else setEditing({ mode: 'diagram', start: { head, from: head } })
   }
   const newer = !panel && active !== null && head !== null && head > active && wanted === active
   const picker = (
@@ -331,7 +361,10 @@ export function DiagramTab({
               variant="secondary"
               onClick={() => {
                 setAsking(null)
-                setEditing({ head, from: asking.shown, definition: asking.from })
+                setEditing({
+                  mode: 'diagram',
+                  start: { head, from: asking.shown, definition: asking.from },
+                })
               }}
             >
               {`Start from version ${asking.shown}`}
@@ -340,7 +373,7 @@ export function DiagramTab({
               type="button"
               onClick={() => {
                 setAsking(null)
-                setEditing({ head, from: head })
+                setEditing({ mode: 'diagram', start: { head, from: head } })
               }}
             >
               {`Start from version ${head}`}

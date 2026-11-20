@@ -8,6 +8,7 @@ export interface EditorStart {
   head: number
   from: number
   definition?: Definition
+  edited?: boolean
 }
 
 export interface PreviewClient {
@@ -226,7 +227,10 @@ export function useWorkflowEditor({
         now: true,
         merge: false,
         revision: c.revision + 1,
-        replayed: c.ops.length > 0 ? { from: c.replayed?.from ?? c.start.head, to: head } : null,
+        replayed:
+          c.ops.length > 0 || c.start.edited === true
+            ? { from: c.replayed?.from ?? c.start.head, to: head }
+            : null,
       }
     })
   }, [])
@@ -277,7 +281,7 @@ export function useWorkflowEditor({
     checking: !current && !failed,
     failure: failed ? failure.error : null,
     revision: core.revision,
-    dirty: core.ops.length > 0,
+    dirty: core.ops.length > 0 || core.start.edited === true,
     canUndo: core.ops.length > 0,
     canRedo: core.redo.length > 0,
     conflicts,
