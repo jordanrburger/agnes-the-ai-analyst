@@ -7,7 +7,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
-from app.api.data_apps import _feature_gate, _get_row_or_404, _require_owner_or_admin
+from app.api.data_apps import _feature_gate, _get_row_or_404
+from app.auth.data_app_viewer import can_manage_data_app
 from app.auth.dependencies import get_current_user, reject_keboola_header_credential, require_person_credential
 from app.auth.rate_limit import limiter as _rate_limiter
 from app.auth.session_principal import PRINCIPAL_TYPES, AgentPrincipal
@@ -235,18 +236,13 @@ class _AgentAccessBody(BaseModel):
 
 def _authorize_manage(user: dict, row: dict) -> dict:
     _authorize(user, row)
-    _require_owner_or_admin(user, row)
+    if not can_manage_data_app(user["id"], row):
+        raise HTTPException(status_code=403, detail="forbidden")
     return user
 
 
 def _caller_manages(user: Any, row: dict) -> bool:
-    if not isinstance(user, dict):
-        return False
-    try:
-        _require_owner_or_admin(user, row)
-    except HTTPException:
-        return False
-    return True
+    return isinstance(user, dict) and can_manage_data_app(user["id"], row)
 
 
 @router.get("/{slug}/agent-access", response_model=AgentAccessStateOut)

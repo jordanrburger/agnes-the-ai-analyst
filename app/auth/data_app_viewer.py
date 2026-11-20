@@ -177,6 +177,10 @@ def data_app_role(user_id: str, row: Mapping[str, Any]) -> str:
     return "viewer"
 
 
+def can_manage_data_app(user_id: str, row: Mapping[str, Any]) -> bool:
+    return data_app_role(user_id, row) in ("owner", "admin")
+
+
 def viewer_groups(user_id: str) -> list[str]:
     """Sorted live group names of ``user_id``, cached ``_GROUPS_CACHE_TTL_S``
     seconds per user so an app fetching thirty assets per page load does not
