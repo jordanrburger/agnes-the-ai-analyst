@@ -1515,6 +1515,7 @@ def schema_is_closed(schema: Any) -> bool:
         isinstance(schema, dict)
         and isinstance(schema.get("properties"), dict)
         and schema.get("additionalProperties") in (None, False)
+        and not schema.get("patternProperties")
     )
 
 

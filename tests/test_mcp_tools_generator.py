@@ -90,6 +90,13 @@ def test_an_empty_schema_refuses_any_argument_and_an_open_one_does_not():
     assert tg.passthrough_arguments(None, {"a": 1}, "lookup") == {}
     open_schema = {"type": "object", "properties": {"q": {}}, "additionalProperties": True}
     assert tg.passthrough_arguments(open_schema, {"q": "x", "a": 1}, "lookup") == {"q": "x"}
+    patterned = {
+        "type": "object",
+        "properties": {"x-key": {}},
+        "patternProperties": {"^x-": {}},
+        "additionalProperties": False,
+    }
+    assert tg.passthrough_arguments(patterned, {"x-key": 1, "x-other": 2}, "lookup") == {"x-key": 1, "x-other": 2}
 
 
 def _capture_call_tool_async(monkeypatch):
