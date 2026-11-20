@@ -1,6 +1,15 @@
 import { Button } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import type { ApiClient } from '../../../api/client'
 import {
   ConfirmAction,
@@ -13,7 +22,6 @@ import {
   type NoteItem,
 } from '../../../patterns'
 import { useFormSections } from '../../../patterns/FormPage'
-import { SectionCard } from '../../../patterns/SectionCard'
 import { toast } from '../../../patterns/toast'
 import { useElementWidth } from '../../../patterns/useElementWidth'
 import { workflowsApi } from '../api'
@@ -52,27 +60,56 @@ function headOf(show: WorkflowShow): number | null {
   return show.versions[0]?.version_number ?? show.version?.version_number ?? null
 }
 
-export function DiagramEditor({
+export interface ShownVersion {
+  version: number
+  definition: Definition
+}
+
+export interface EditingHeader {
+  title: string
+  badges?: ReactNode
+  meta?: ReactNode
+  description: string
+  actions?: ReactNode
+}
+
+export interface DiagramEditorView {
+  frame: (node: HTMLDivElement | null) => void
+  live: boolean
+  dirty: boolean
+  definition: Definition | undefined
+  header: EditingHeader | null
+  lead: ReactNode
+  body: ReactNode
+  dialogs: ReactNode
+  restart: (start: EditorStart) => void
+}
+
+export function useDiagramEditor({
   api,
   show,
-  start,
+  head,
+  shown,
+  editing,
+  mayEdit,
   isOwner,
   canActivate,
-  onCancel,
   onSaved,
   onEditAsYaml,
   onAskDesigner,
 }: {
   api: ApiClient
   show: WorkflowShow
-  start: EditorStart
+  head: number | null
+  shown: ShownVersion | null
+  editing: boolean
+  mayEdit: boolean
   isOwner: boolean
   canActivate: boolean
-  onCancel: () => void
   onSaved: (version: number) => void
   onEditAsYaml?: (start: Required<EditStart>) => void
   onAskDesigner?: AskDesignerAbout
-}) {
+}): DiagramEditorView {
   const client = useMemo(() => workflowsApi(api), [api])
   const queryClient = useQueryClient()
   const forms = useFormSections()
@@ -91,16 +128,30 @@ export function DiagramEditor({
     const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
     panelBox.current?.scrollIntoView?.({ block: 'nearest', behavior: calm ? 'auto' : 'smooth' })
   }, [stacked, opened])
+  const [start] = useState<EditorStart>(() => ({ head: head ?? 0, from: head ?? 0 }))
   const editor = useWorkflowEditor({
     client,
     id,
     start,
     scopeFor: target?.kind === 'step' ? [target.name] : [],
+    enabled: editing,
   })
-  const yaml = useYamlHandover({ api, show, editor, onEditAsYaml })
+  const live = editing || editor.dirty
+  const { rebase, flush, restart } = editor
+  const handOver = useCallback(
+    (next: Required<EditStart>) => {
+      restart({ head: next.head, from: next.head })
+      onEditAsYaml?.(next)
+    },
+    [restart, onEditAsYaml],
+  )
+  const yaml = useYamlHandover({
+    api,
+    show,
+    editor,
+    onEditAsYaml: onEditAsYaml ? handOver : undefined,
+  })
   const designer = useDesignerAsk(onAskDesigner, editor.preview)
-  const { rebase, flush } = editor
-  const head = headOf(show)
   useEffect(() => {
     if (head !== null && head > editor.base) rebase(head)
   }, [head, editor.base, rebase])
@@ -109,15 +160,30 @@ export function DiagramEditor({
   }, [onDirtyChange, editor.dirty])
 
   const dsl = useQuery({
-    queryKey: DSL_KEY(instance),
-    queryFn: () => client.dsl(instance),
+    queryKey: DSL_KEY(instance && mayEdit),
+    queryFn: () => client.dsl(instance && mayEdit),
     staleTime: 5 * 60_000,
     retry: false,
+    enabled: live || target !== null,
   })
   const catalogue = dsl.data?.editor
   const contracts = useMemo(() => contractMap(dsl.data?.contracts), [dsl.data])
   const preview = editor.preview
-  const definition = preview?.definition as Definition | undefined
+  const fresh = preview !== null && preview.base_version === editor.base
+  const savedHere = shown !== null && !editor.dirty && shown.version === editor.base
+  const definition: Definition | undefined = !live
+    ? shown?.definition
+    : fresh && (!editor.checking || editor.dirty)
+      ? (preview.definition as Definition)
+      : savedHere
+        ? shown.definition
+        : (preview?.definition as Definition | undefined)
+  const fromPreview = live && preview !== null && definition === preview.definition
+  const scope = fresh ? preview.scope : undefined
+  const panelPreview = useMemo(
+    () => (definition ? { definition, scope } : null),
+    [definition, scope],
+  )
   const bindingEditor = useBindingEditor({
     api,
     definition,
@@ -126,13 +192,15 @@ export function DiagramEditor({
     schema: dsl.data?.json_schema,
   })
   const model = useMemo(
-    () => (definition ? diagramModel(definition, { edit: true }) : null),
-    [definition],
+    () =>
+      definition ? diagramModel(definition, live ? { edit: true } : { selectable: true }) : null,
+    [definition, live],
   )
   const steps = useMemo(() => stepsOf(definition), [definition])
   const placed = useMemo(
-    () => (model && preview ? placeIssues(model, preview.errors, steps, catalogue) : []),
-    [model, preview, steps, catalogue],
+    () =>
+      model && preview && fromPreview ? placeIssues(model, preview.errors, steps, catalogue) : [],
+    [model, preview, fromPreview, steps, catalogue],
   )
   const marks = useMemo(() => (model ? problemMarks(model, placed) : {}), [model, placed])
 
@@ -201,6 +269,8 @@ export function DiagramEditor({
     onSuccess: (saved) => {
       toast.success(savedText(saved.version_number, show.active_version, canActivate))
       refresh()
+      setSaving(false)
+      restart({ head: saved.version_number, from: saved.version_number })
       onSaved(saved.version_number)
     },
     onError: async (error, { yaml }) => {
@@ -228,7 +298,7 @@ export function DiagramEditor({
     },
   })
 
-  const errors = preview?.errors.length ?? 0
+  const errors = fromPreview ? (preview?.errors.length ?? 0) : 0
   const unchanged =
     preview !== null && preview.changes.steps.length === 0 && preview.changes.other.length === 0
   const saveBlocked = save.isPending
@@ -291,7 +361,7 @@ export function DiagramEditor({
         : undefined,
     })
   }
-  for (const [index, warning] of (preview?.warnings ?? []).entries()) {
+  for (const [index, warning] of (fromPreview ? (preview?.warnings ?? []) : []).entries()) {
     items.push({
       id: `warning:${index}`,
       tone: 'warn',
@@ -300,12 +370,14 @@ export function DiagramEditor({
     })
   }
 
+  const discard = () => restart({ head: editor.base, from: editor.base })
   const cancel = () => {
     if (editor.dirty) setDiscarding(true)
-    else onCancel()
+    else discard()
   }
   const startsOlder = editor.from < editor.base
-  let body
+  const changing = live && (editor.dirty || editor.canRedo)
+  let body: ReactNode
   if (!model) {
     body = editor.failure ? (
       <StateView
@@ -326,15 +398,15 @@ export function DiagramEditor({
         <div className="tw:min-w-0 tw:flex-1">
           <Suspense fallback={<StateView state="loading" message="Drawing the workflow…" />}>
             <FlowDiagram
-              label="Workflow diagram, editing"
+              label="Workflow diagram"
               nodes={model.nodes}
               edges={model.edges}
               lanes={WORKFLOW_LANES}
               selectedId={selectedNode}
               onOpen={open}
-              insertMenu={structure.insertMenu}
-              cardMenu={structure.cardMenu}
-              problems={marks}
+              insertMenu={live ? structure.insertMenu : undefined}
+              cardMenu={live ? structure.cardMenu : undefined}
+              problems={live ? marks : undefined}
             />
           </Suspense>
         </div>
@@ -343,18 +415,19 @@ export function DiagramEditor({
             <StepPanel
               key={targetKey(target)}
               target={target}
-              editor={editor}
+              editor={{ preview: panelPreview, revision: editor.revision, apply: editor.apply }}
               catalogue={catalogue}
               contracts={contracts}
               placed={placed}
               forms={forms}
-              structure={structure.panel(target)}
+              structure={live ? structure.panel(target) : undefined}
               catalogueState={dsl.isPending ? 'pending' : dsl.isError ? 'failed' : 'ready'}
               onRetryCatalogue={() => void dsl.refetch()}
               onClose={() => setTarget(null)}
-              onEditAsYaml={yaml.editAsYaml}
-              designer={designer}
-              bindings={bindingEditor.tools}
+              onEditAsYaml={live ? yaml.editAsYaml : undefined}
+              designer={live ? designer : undefined}
+              bindings={live ? bindingEditor.tools : undefined}
+              readOnly={!live}
             />
           </div>
         ) : null}
@@ -380,33 +453,37 @@ export function DiagramEditor({
     />
   )
 
-  return (
-    <div ref={setFrame}>
-      <SectionCard
-        id="workflow-diagram"
-        title={
-          startsOlder ? `Starting from version ${editor.from}` : `Changes to version ${editor.base}`
-        }
-        badges={
-          errors > 0 ? <StatusMark tone="failed" label={pluralize(errors, 'problem')} /> : undefined
-        }
-        meta={editor.checking && preview ? 'Checking your changes…' : undefined}
-        description={
-          startsOlder
-            ? `Saving adds a version after version ${editor.base}. Select a step to change it.`
-            : `Select a step or the start to change it. Saving adds a new version; nothing runs until ${canActivate ? 'you activate' : 'the owner activates'} it.`
-        }
-        actions={stacked ? undefined : bar}
-      >
-        {stacked ? bar : null}
-        {items.length > 0 ? (
-          <Note
-            heading={errors > 0 ? 'Fix these before saving' : undefined}
-            items={byUrgency(items)}
-          />
-        ) : null}
-        {body}
-      </SectionCard>
+  const header: EditingHeader | null = changing
+    ? {
+        title: startsOlder
+          ? `Starting from version ${editor.from}`
+          : `Changes to version ${editor.base}`,
+        badges:
+          errors > 0 ? (
+            <StatusMark tone="failed" label={pluralize(errors, 'problem')} />
+          ) : undefined,
+        meta: editor.checking && preview ? 'Checking your changes…' : undefined,
+        description: startsOlder
+          ? `Saving adds a version after version ${editor.base}. Select a step to change it.`
+          : `Select a step or the start to change it. Saving adds a new version; nothing runs until ${canActivate ? 'you activate' : 'the owner activates'} it.`,
+        actions: stacked ? undefined : bar,
+      }
+    : null
+
+  const lead = changing ? (
+    <>
+      {stacked ? bar : null}
+      {items.length > 0 ? (
+        <Note
+          heading={errors > 0 ? 'Fix these before saving' : undefined}
+          items={byUrgency(items)}
+        />
+      ) : null}
+    </>
+  ) : null
+
+  const dialogs = (
+    <>
       {saving && preview ? (
         <SaveVersionDialog
           base={editor.base}
@@ -426,7 +503,7 @@ export function DiagramEditor({
           }}
         />
       ) : null}
-      {structure.dialog}
+      {live ? structure.dialog : null}
       <ConfirmAction
         open={discarding}
         title="Discard your unsaved changes?"
@@ -439,11 +516,23 @@ export function DiagramEditor({
         onConfirm={() => {
           setDiscarding(false)
           onDirtyChange(DIRTY_ID, false)
-          onCancel()
+          discard()
         }}
       />
       {bindingEditor.dialog}
       {forms.guard}
-    </div>
+    </>
   )
+
+  return {
+    frame: setFrame,
+    live,
+    dirty: editor.dirty,
+    definition,
+    header,
+    lead,
+    body,
+    dialogs,
+    restart,
+  }
 }

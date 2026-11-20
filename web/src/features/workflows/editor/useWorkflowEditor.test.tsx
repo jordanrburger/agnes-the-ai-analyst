@@ -226,7 +226,9 @@ describe('useWorkflowEditor', () => {
     expect(stub.calls).toHaveLength(1)
     expect(stub.calls[0]!.body).toMatchObject({ base_version: 8, ops: [] })
     await settle(stub.calls[0], previewOf([], 8))
-    act(() => hook.result.current.restart({ head: 8, from: 8, definition: DEFINITION, edited: true }))
+    act(() =>
+      hook.result.current.restart({ head: 8, from: 8, definition: DEFINITION, edited: true }),
+    )
     hook.rerender({ enabled: false })
     expect(stub.calls).toHaveLength(2)
     expect(hook.result.current.dirty).toBe(true)

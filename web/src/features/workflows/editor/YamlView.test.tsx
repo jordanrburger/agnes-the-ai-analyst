@@ -1,11 +1,32 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../../api/errors'
 import { handBackProblem, handBackStart } from '../DefinitionEditor'
 import { DEFINITION_V2, SHOW, WF_ID } from '../testing/fixtures'
 import { json, renderAt, requestsTo, stubFetch, type Handler } from '../testing/harness'
 
-vi.mock('../../../patterns/FlowDiagram', () => ({ FlowDiagram: () => null }))
+vi.mock('../../../patterns/FlowDiagram', () => ({
+  FlowDiagram: ({
+    nodes,
+    onOpen,
+  }: {
+    nodes: { id: string; title: string; openable?: boolean }[]
+    onOpen: (id: string) => void
+  }) => (
+    <ul>
+      {nodes.map((node) =>
+        node.openable ? (
+          <li key={node.id}>
+            <button type="button" onClick={() => onOpen(node.id)}>
+              {`Open ${node.id}`}
+            </button>
+          </li>
+        ) : null,
+      )}
+    </ul>
+  ),
+}))
 
 stubFetch()
 
@@ -16,6 +37,15 @@ const WORKING = { ...DEFINITION_V2, goal: 'Tell finance every morning' }
 const WORKING_YAML = 'workflow: support-watch\ngoal: Tell finance every morning\n'
 const CLEAN: Handler = () =>
   json({ valid: true, errors: [], warnings: [], contracts: {}, nested: [] })
+const CATALOGUE = {
+  workflow: {
+    fields: [{ key: 'goal', label: 'Goal', help: 'The one sentence.', control: 'text' }],
+    structure: [],
+    yaml_only: [],
+  },
+  kinds: {},
+  insertable: [],
+}
 
 function previewOf(yaml: string) {
   return {
@@ -41,14 +71,16 @@ async function previewBodies(): Promise<Record<string, unknown>[]> {
 async function editAsYaml(diagramYaml: string, validate: Handler) {
   renderAt(`/workflows/${WF_ID}?tab=diagram`, {
     [`GET /api/workflows/${WF_ID}`]: () => json({ ...SHOW, active_version: 2 }),
-    'GET /api/workflows/dsl': () => json({ contracts: [] }),
+    'GET /api/workflows/dsl': () => json({ contracts: [], editor: CATALOGUE }),
     'POST /api/workflows/validate': validate,
     [`POST ${PREVIEW}`]: async (req) => {
       const body = (await req.json()) as { yaml?: string }
       return json(previewOf(body.yaml ?? diagramYaml))
     },
   })
-  fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Open n:~trigger' }))
+  const panel = await screen.findByRole('region', { name: 'Workflow' })
+  await userEvent.type(await within(panel).findByRole('textbox', { name: /Goal/ }), '!')
   await screen.findByText('Changes to version 2')
   fireEvent.click(await screen.findByRole('button', { name: 'Edit as YAML' }))
   await screen.findByText('Edit the definition')

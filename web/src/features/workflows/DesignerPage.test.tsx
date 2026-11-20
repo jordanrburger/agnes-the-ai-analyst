@@ -62,9 +62,13 @@ describe('Designer chat bridge', () => {
 describe('Designer entry', () => {
   const entry = () => screen.queryAllByRole('button', { name: /designer/i })
 
-  it('is offered to an editor of a live workflow', async () => {
+  it('is offered to an editor of a live workflow in the header menu, not on the diagram', async () => {
     renderAt(`/workflows/${WF_ID}`)
-    expect(await screen.findByRole('button', { name: 'Edit with designer' })).toBeTruthy()
+    const trigger = await screen.findByRole('button', { name: 'More actions for Support watch' })
+    trigger.focus()
+    fireEvent.keyDown(trigger, { key: 'Enter' })
+    expect(await screen.findByRole('menuitem', { name: 'Edit with designer' })).toBeTruthy()
+    expect(entry()).toHaveLength(0)
   })
 
   it.each([
