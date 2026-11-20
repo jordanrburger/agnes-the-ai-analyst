@@ -47,7 +47,7 @@ export const StepGroup = ({
       <Hand aria-hidden size={14} />
       {WAITING_FOR_OK}
     </span>
-  ) : header.problem && !failed ? (
+  ) : header.problem ? (
     <>
       {header.label}
       {' · '}
