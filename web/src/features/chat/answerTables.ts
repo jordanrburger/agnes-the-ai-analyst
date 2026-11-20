@@ -5,7 +5,7 @@ import { plainToolName, readableName, stepLabels } from './stepLabels'
 import type { JsonValue } from '../../api/chatFrames'
 import { textTableOf } from './textTables'
 import { resultView, unwrapped, type ResultRow } from './toolText'
-import { formatAbsolute } from '../../patterns/timeFormat'
+import { formatAbsolute, formatMonth } from '../../patterns/timeFormat'
 
 export interface AnswerTable {
   key: string
@@ -73,19 +73,16 @@ const CALENDAR_DAY = /^(\d{4}-\d{2}-\d{2})(?:[ T]00:00(?::00(?:\.0+)?)?(?:Z|[+-]
 const MOST_LABELS = 3
 
 const MONTH_COLUMN = /month/i
-const monthFormat = new Intl.DateTimeFormat(undefined, {
-  month: 'long',
-  year: 'numeric',
-  timeZone: 'UTC',
-})
 
 const labelOf = (column: string, value: ResultRow[string]): string | null => {
   if (value === null || value === undefined || value === '') return null
   if (typeof value !== 'string') return String(value)
   const day = CALENDAR_DAY.exec(value.trim())?.[1]
   if (!day) return value
+  const date = new Date(`${day}T00:00:00Z`)
+  if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== day) return value
   return MONTH_COLUMN.test(column) && day.endsWith('-01')
-    ? monthFormat.format(new Date(`${day}T00:00:00Z`))
+    ? formatMonth(day)
     : formatAbsolute(day, { dateOnly: true })
 }
 
@@ -97,7 +94,8 @@ export interface KeyNumber {
 
 export const keyNumberOf = (table: AnswerTable): KeyNumber | null => {
   const row = table.rows[0]
-  if (table.rows.length !== 1 || !row || table.columns.length > MOST_LABELS + 1) return null
+  if (table.truncated || table.rows.length !== 1 || !row || table.columns.length > MOST_LABELS + 1)
+    return null
   const measures = table.columns.filter((column) => {
     const value = row[column]
     return typeof value === 'number' && Number.isFinite(value) && !UNFORMATTED.test(column)

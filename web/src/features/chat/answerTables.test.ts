@@ -9,6 +9,7 @@ import {
   writtenOut,
 } from './answerTables'
 import type { ToolPart } from './model'
+import { formatAbsolute, formatMonth } from '../../patterns/timeFormat'
 
 const lookup = (result: unknown, extra: Partial<ToolPart> = {}): ToolPart =>
   ({
@@ -48,19 +49,17 @@ describe('answer tables', () => {
       lookup({ columns: ['month', 'mrr'], rows: [['2026-10-01 00:00:00', 997191.41]] }),
     )
     expect(month && keyNumberOf(month)).toMatchObject({ value: 997191.41, column: 'mrr' })
-    expect(month && keyNumberOf(month)?.labels).toEqual([
-      new Intl.DateTimeFormat(undefined, {
-        month: 'long',
-        year: 'numeric',
-        timeZone: 'UTC',
-      }).format(new Date('2026-10-01T00:00:00Z')),
-    ])
+    expect(month && keyNumberOf(month)?.labels).toEqual([formatMonth('2026-10-01')])
     const day = answerTableOf(lookup({ columns: ['day', 'orders'], rows: [['2026-10-14', 31]] }))
     expect(day && keyNumberOf(day)?.labels).toEqual([
-      new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' }).format(
-        new Date('2026-10-14T00:00:00Z'),
-      ),
+      formatAbsolute('2026-10-14', { dateOnly: true }),
     ])
+    const odd = answerTableOf(lookup({ columns: ['month', 'mrr'], rows: [['2026-13-01', 5]] }))
+    expect(odd && keyNumberOf(odd)?.labels).toEqual(['2026-13-01'])
+    const partial = answerTableOf(
+      lookup({ columns: ['month', 'mrr'], rows: [['2026-10-01', 5]], truncated: true }),
+    )
+    expect(partial && keyNumberOf(partial)).toBeNull()
     const two = answerTableOf(lookup({ columns: ['new', 'churned'], rows: [[12, 3]] }))
     expect(two && keyNumberOf(two)).toBeNull()
     const year = answerTableOf(lookup({ columns: ['year', 'deals'], rows: [[2026, 40]] }))
