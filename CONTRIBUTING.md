@@ -268,10 +268,11 @@ Offload it:
   `app/chat/structured_output.py`).
 - FastAPI serializes and renders a response on the loop even for a `def`
   route. A route that returns megabytes encodes them in the thread and returns
-  a `Response(content=encoded, media_type="application/json")` built there;
-  returning bare `bytes` gets them encoded again as a JSON string. Whatever
-  `response_model` validation or field filtering the route relied on happens
-  before that encoding.
+  a `Response` built there (on a JSON route, bare `bytes` get encoded again as
+  a JSON string). FastAPI returns such a response as is, so the route itself
+  does the `response_model` validation and filtering it relied on and carries
+  over its status code, media type, headers and cookies (a header set on the
+  injected `response` parameter does not reach a returned `Response`).
 
 **Moving work off the loop is a behaviour change.** The PR description lists
 what the loop guaranteed and how each holds after the move:
@@ -281,17 +282,21 @@ what the loop guaranteed and how each holds after the move:
   state shared with those needs its own synchronization or stays on the loop;
 - ordering of its side effects against other tasks;
 - lock scope: an `asyncio.Lock` held across `await run_in_threadpool(...)`
-  still serializes the calls when every caller goes through it and the lock is
-  not released while the thread runs (cancellation releases it), but it does
-  not guard state that other threads touch directly; the loop never waits on a
+  still serializes the calls when every caller goes through it, until the
+  owning task leaves the `async with`. AnyIO shields the wait for a started
+  worker from its own cancel scopes, but a direct `Task.cancel()` can unwind
+  the lock while the worker still runs. The lock does not guard state that
+  other threads touch directly, and the loop never waits on a
   `threading.Lock`;
-- where a wait blocks: Agnes sets the AnyIO threadpool to 200 threads
-  (`AGNES_THREADPOOL_SIZE` in `app/main.py`; AnyIO's own default is 40), and
-  `asyncio.to_thread` has a separate, smaller executor; a full pool queues
-  every later offload to it. A Postgres call moved off the loop also takes a
-  different admission path: off-loop connections wait for a worker slot,
-  because the pool keeps connections reserved for the loop (`src/db_pg.py`),
-  and can now time out there;
+- where a wait blocks: Agnes sets the AnyIO threadpool to 200 threads by
+  default (`AGNES_THREADPOOL_SIZE` in `app/main.py`; AnyIO's own default is
+  40), and `asyncio.to_thread` uses a separately sized executor; a full pool
+  queues every later offload to it. A fresh Postgres checkout moved off the
+  loop waits for a worker slot when the pool keeps connections reserved for
+  the loop (`src/db_pg.py`), and can now time out there. Inside
+  `bound_transaction()` an offloaded call instead borrows the transaction's
+  connection from the inherited context, and the owner can close it while the
+  worker still uses it, so the whole transaction moves into the worker;
 - cancellation: cancelling the awaiting task does not stop the thread, so its
   side effects can land after the caller gave up;
 - context: `ContextVar` values flow into the worker but changes made there do
@@ -304,7 +309,9 @@ through `agnes admin telemetry worker-load`
 ([API worker load](docs/observability.md#api-worker-load)). The
 `worker_load_metrics` switch is off by default and the metrics are
 Postgres-only, so turn it on before the window you want to observe. A
-synchronous wait shows as loop lag even when the route's loop CPU stays low.
+synchronous wait can show as loop lag while the route's loop CPU stays low,
+but lag is sampled every 250 ms, so a short wait between samples may not show
+at all.
 
 Instances of this mistake so far: the first `GET /openapi.json` of each
 process stalled its loop for 20-24 s on a production instance (fix:

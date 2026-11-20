@@ -367,11 +367,11 @@ an offload — and:
   repository method included: the Postgres engine is synchronous), makes an
   HTTP call through a synchronous client, waits on a subprocess, or acquires a
   `threading.Lock` other threads hold;
-- builds or serializes a structure that grows with the data or the API
+- builds or serializes a structure whose total size is not bounded small
   (`jsonable_encoder`, `json.dumps`, `model_dump`, the OpenAPI schema);
 - reads or writes a file, or parses, compresses or hashes content that is not
   bounded small;
-- loops in Python over a collection with no small bound;
+- loops in Python where the total work has no small bound;
 
 and also flag:
 
@@ -381,12 +381,16 @@ and also flag:
 - an offload added without the PR description naming what the loop
   guaranteed (atomicity between awaits, ordering, lock scope, where a wait
   blocks, cancellation, context);
-- a `def` dependency that sets a `ContextVar` later code reads, or a `def`
-  route returning bare encoded `bytes` instead of a `Response`.
+- a `def` dependency that sets a `ContextVar` later code reads; a `def` route
+  returning bare encoded `bytes` on a JSON route; a returned `Response` that
+  drops the route's `response_model` validation or filtering, status code,
+  media type, headers or cookies.
 
-**Do not flag:** cheap in-memory work with a small bound (formatting a short
-string, a page of at most a few dozen items, a small dict already in memory);
-the body of a plain `def` route or dependency, which FastAPI already runs in
-the threadpool, unless its response is large enough that serializing it on
-the loop stalls; code that runs outside the app and api processes (CLI,
-scheduler, connectors, scripts); a line the diff does not add or change.
+**Do not flag:** cheap in-memory work whose total cost is bounded small
+(formatting a short string, a small dict already in memory, a page whose item
+count and per-item size are both capped small); a synchronous wait or other
+blocking call in the body of a plain `def` route or dependency, which FastAPI
+already runs in the threadpool (the GIL, context, response and on-loop
+serialization checks above still apply there); code that runs outside the app
+and api processes (CLI, scheduler, connectors, scripts); a line the diff does
+not add or change.

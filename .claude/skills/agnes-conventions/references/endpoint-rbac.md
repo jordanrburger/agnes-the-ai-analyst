@@ -38,7 +38,8 @@ A handler that reads app-state, touches files or builds a large response is a
 plain `def`, which FastAPI runs in the threadpool. Use `async def` only when it
 awaits something or must set request state on the loop, and then offload every
 blocking or CPU-heavy step. A large response is returned as a `Response` built
-in the thread, never as bare `bytes`
+in the thread that keeps the route's validation, status, headers and cookies,
+never as bare `bytes`
 ([`CONTRIBUTING.md` → "Keep the event loop free"](../../../../CONTRIBUTING.md#keep-the-event-loop-free)).
 
 ## New resource type? (one file: `app/resource_types.py`)
