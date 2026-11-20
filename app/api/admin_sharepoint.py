@@ -2127,11 +2127,9 @@ async def remove_scope(
     shared = bool(collection_id) and _collection_still_referenced(
         collection_id, exclude_connection_id=connection_id, exclude_source_scope_id=source_scope_id
     )
-    kept = False
-    if collection is not None:
-        from src.sharepoint_access.connection_removal import release_collection
+    from src.sharepoint_access.connection_removal import holds_foreign_files, release_collection
 
-        kept = shared or release_collection(collection)
+    kept = collection is not None and (shared or holds_foreign_files(collection))
 
     # See SHAREPOINT_SERVER_WRITTEN_CONFIG_KEYS's docstring above if you are
     # adding a new key here rather than editing this one.
@@ -2141,6 +2139,15 @@ async def remove_scope(
         retired[source_scope_id] = {"collection_id": collection_id, "auto_deleted": not kept}
         new_config["retired_scope_collections"] = retired
     source_connections_repo().update(connection_id, config=new_config)
+
+    if collection is not None and not shared:
+        from connectors.sharepoint.site_registration import scope_state_keys
+
+        release_collection(
+            collection,
+            kept=kept,
+            release={"connection_id": connection_id, "state_keys": scope_state_keys(removed)},
+        )
 
     if collection_id and not shared:
         grants = resource_grants_repo()

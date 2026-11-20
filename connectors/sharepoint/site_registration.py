@@ -5,6 +5,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
+from connectors.sharepoint.drive_paths import scope_kind
+
 logger = logging.getLogger(__name__)
 
 SWITCH = "sharepoint_site_registration"
@@ -125,7 +127,23 @@ def mark_granted(connection_id: str, source_scope_id: str) -> None:
     source_connections_repo().config_transform_key(connection_id, "scopes", _granted)
 
 
-def purge_collection_files(collection_id: str, *, trigger: str, sharepoint_only: bool = False) -> int:
+def scope_state_keys(scope: Dict[str, Any]) -> List[str]:
+    scope_id = str(scope.get("source_scope_id") or "")
+    kind = scope_kind(scope_id) if scope_id else ""
+    if kind == "drive":
+        return [scope_id]
+    if kind == "folder" and scope.get("drive_id"):
+        return [f"{scope['drive_id']}:{scope_id}"]
+    return [str(d) for d in (scope.get(SCOPE_MARKER) or {}).get("drive_ids") or []]
+
+
+def purge_collection_files(
+    collection_id: str,
+    *,
+    trigger: str,
+    sharepoint_only: bool = False,
+    proceed: Optional[Callable[[], bool]] = None,
+) -> int:
     from app.api.collections import (
         _corpus_file_write_lock,
         _purge_file_row_with_event,
@@ -146,7 +164,7 @@ def purge_collection_files(collection_id: str, *, trigger: str, sharepoint_only:
                 for row in files.list_for_corpus(collection_id, limit=_PURGE_BATCH, offset=kept)
                 if row["id"] not in seen
             ]
-            if not batch:
+            if not batch or (proceed is not None and not proceed()):
                 break
             for listed in batch:
                 seen.add(listed["id"])

@@ -905,3 +905,24 @@ def test_removing_a_connection_retires_a_synced_collection_and_keeps_one_with_a_
 
     assert outcome == {"retired_collections": [CORPUS_ID], "kept_collections": ["col_other"]}
 
+
+
+def test_a_pending_purge_does_nothing_once_the_collection_is_routed_or_restored_again(pg_repos_facts):
+    from app.worker.kinds import _purge_released_content
+
+    pg_repos_facts.source_connections_repo().create(
+        id="conn-1",
+        name="c",
+        source_type="sharepoint",
+        config={"scopes": [{"source_scope_id": "folder-a", "collection_id": CORPUS_ID}]},
+    )
+    synced, _ = _add_synced_or_manual_file(pg_repos_facts, CORPUS_ID, "synced")
+    files = pg_repos_facts.corpus_files_repo()
+
+    _purge_released_content({"corpus_id": CORPUS_ID}, "all")
+    _purge_released_content({"corpus_id": CORPUS_ID}, "sharepoint")
+    assert files.get(synced) is not None
+
+    pg_repos_facts.source_connections_repo().delete("conn-1")
+    _purge_released_content({"corpus_id": CORPUS_ID}, "sharepoint")
+    assert files.get(synced) is None

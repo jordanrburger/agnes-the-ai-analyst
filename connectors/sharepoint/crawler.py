@@ -3534,6 +3534,9 @@ class _Ingestor:
 
         with self._sources_repo.document_write_lock(collection_id, stable_id) as stored_modified_at:
             current_id = self._sources_repo.resolve(collection_id, stable_id)
+            if not _collection_accepts_writes(collection_id):
+                logger.info("sharepoint ingest: collection %s was released, nothing written", collection_id)
+                return current_id or "", False
             if current_id is not None and is_older_revision(modified_at, stored_modified_at):
                 logger.info("sharepoint ingest: a revision older than the stored one was not written")
                 return current_id, False
@@ -3663,6 +3666,13 @@ def _ingest_retry_sleep(seconds: float) -> None:
     else this crawl is doing.
     """
     time.sleep(seconds)
+
+
+def _collection_accepts_writes(collection_id: str) -> bool:
+    from src.repositories import file_corpora_repo
+    from src.sharepoint_access.connection_removal import collection_routed
+
+    return file_corpora_repo().get(collection_id) is not None and collection_routed(collection_id)
 
 
 def _ingest_with_retry(ingestor: "_Ingestor", **kwargs: Any) -> Tuple[str, bool]:

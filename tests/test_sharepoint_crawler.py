@@ -255,6 +255,11 @@ class FakeIngestor:
 
 
 @pytest.fixture(autouse=True)
+def _collection_accepts_writes(monkeypatch):
+    monkeypatch.setattr(crawler, "_collection_accepts_writes", lambda collection_id: True)
+
+
+@pytest.fixture(autouse=True)
 def _reset_fake_ingestor():
     """Clear `FakeIngestor`'s CLASS-level registries before every test here.
 
@@ -11044,6 +11049,39 @@ class TestCancelShardChildrenIsPerJob:
 
         assert jobs.cancelled == ["j0", "j2"]
         assert counts["jobs_cancelled"] == 2 and counts["jobs_failed"] == 1
+
+
+class TestIngestorFencesAReleasedCollection:
+    def test_a_document_is_not_written_into_a_collection_that_was_released(self, monkeypatch):
+        class Sources:
+            def document_write_lock(self, *a, **kw):
+                return contextlib.nullcontext(None)
+
+            def resolve(self, collection_id, stable_id):
+                return None
+
+        monkeypatch.setattr(crawler, "_collection_accepts_writes", lambda collection_id: False)
+        ingestor = crawler._Ingestor.__new__(crawler._Ingestor)
+        ingestor._sources_repo = Sources()
+        written = []
+        monkeypatch.setattr(
+            "app.api.collections._upsert_corpus_file", lambda *a, **kw: written.append(1) or ("cf", False, 0)
+        )
+
+        result = ingestor.ingest(
+            collection_id="c",
+            stable_id="s",
+            path="p",
+            filename="f.md",
+            markdown="x",
+            source_sha256="a" * 64,
+            image_count=0,
+            source_url=None,
+            modified_at=None,
+        )
+
+        assert result == ("", False)
+        assert written == []
 
 
 class TestIngestorDatabaseBound:
