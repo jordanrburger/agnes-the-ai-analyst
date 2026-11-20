@@ -1113,19 +1113,24 @@ recreate_role_split() {
     converge_proxy_alone || return 1
 }
 
-proxy_up_and_running() {
+proxy_up_and_serving() {
     docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d --no-deps "$1" || return 1
-    sleep "$PROXY_SETTLE_SECONDS"
-    [ -n "$(docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} ps -q --status running "$1" 2>/dev/null)" ]
+    local waited=0
+    while :; do
+        docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} exec -T "$1" wget -qO /dev/null -T 3 http://127.0.0.1:2019/config/ 2>/dev/null && return 0
+        [ "$waited" -ge "$PROXY_READY_TIMEOUT" ] && return 1
+        sleep 1
+        waited=$((waited + 1))
+    done
 }
 
-PROXY_SETTLE_SECONDS="${AGNES_AUTO_UPGRADE_PROXY_SETTLE:-3}"
+PROXY_READY_TIMEOUT="${AGNES_AUTO_UPGRADE_PROXY_TIMEOUT:-20}"
 converge_proxy_alone() {
     local proxy
     while IFS= read -r proxy; do
-        proxy_up_and_running "$proxy" && continue
-        proxy_up_and_running "$proxy" && continue
-        send_rollout_alert "agnes-auto-upgrade: ABORTED role-split rollout — docker compose up -d --no-deps $proxy failed twice after the api replicas were rolled; the remaining services were not converged."
+        proxy_up_and_serving "$proxy" && continue
+        proxy_up_and_serving "$proxy" && continue
+        send_rollout_alert "agnes-auto-upgrade: ABORTED role-split rollout — $proxy did not come back serving its configuration after two attempts once the api replicas were rolled; the remaining services were not converged."
         return 1
     done < <(grep -xE 'caddy|caddy-mtier' <<<"$RESOLVED_SERVICES" || true)
 }

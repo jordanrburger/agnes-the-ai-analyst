@@ -1442,12 +1442,10 @@ to spare. Separate replicas let Caddy choose a process per request.
   process.
 - **Retire the old container**: when the replicas replace an existing `api`
   service, note its container id (`docker compose ps -q api`) before changing
-  the compose files. With the `mtier` profile the proxy is `caddy-mtier` and
-  its upstreams are written in both API blocks of `Caddyfile.mtier`, a
-  bind-mounted file the proxy reads only at start, so after editing it run
-  `docker compose --profile mtier up -d --no-deps --force-recreate
-  caddy-mtier` and inspect that proxy in the checks below. Retire it in
-  this order: every replica answers
+  the compose files. These steps are for the base `caddy` service; the
+  `mtier` profile writes its replicas into `Caddyfile.mtier`, which
+  `caddy-mtier` reads only at start (`--force-recreate` it after an edit).
+  Retire it in this order: every replica answers
   `/readyz`, the `caddy` service was recreated with the new
   `AGNES_API_UPSTREAM` (`docker compose --profile tls up -d --no-deps caddy`;
   an auto-upgrade run includes Caddy only when the `tls` profile is set in
@@ -1485,8 +1483,7 @@ to spare. Separate replicas let Caddy choose a process per request.
   wait until the restored container itself is ready (`docker compose exec -T
   api curl -fsS http://127.0.0.1:8000/readyz`; the `api` alias would still
   reach the replicas), recreate the proxy if the run did not
-  (`docker compose --profile tls up -d --no-deps caddy`; with `mtier`, edit
-  `Caddyfile.mtier` back and force-recreate `caddy-mtier`), check that its API
+  (`docker compose --profile tls up -d --no-deps caddy`), check that its API
   handlers dial only `api:8000`, and only then stop and remove the `api<N>`
   containers by name, which `up -d` leaves running on the `api` alias. That
   path recreates Caddy in one batch with the other changed services, so

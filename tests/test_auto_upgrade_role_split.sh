@@ -190,8 +190,8 @@ if [ "${1:-}" = "compose" ]; then
             count=$((count + 1))
             echo "$count" > "$counter_file"
 
-            fail_count_var="FAKE_READYZ_FAIL_COUNT_$svc"
-            always_fail_var="FAKE_READYZ_ALWAYS_FAIL_$svc"
+            fail_count_var="FAKE_READYZ_FAIL_COUNT_${svc//[^A-Za-z0-9_]/_}"
+            always_fail_var="FAKE_READYZ_ALWAYS_FAIL_${svc//[^A-Za-z0-9_]/_}"
             fail_count=${!fail_count_var:-0}
             always_fail=${!always_fail_var:-0}
 
@@ -536,7 +536,7 @@ TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
     FAKE_HAS_CADDY=1 \
     FAKE_READYZ_FAIL_COUNT_api1=1 \
     FAKE_READYZ_FAIL_COUNT_api2=2 \
-    AGNES_AUTO_UPGRADE_READYZ_INTERVAL=1 AGNES_AUTO_UPGRADE_PROXY_SETTLE=0 \
+    AGNES_AUTO_UPGRADE_READYZ_INTERVAL=1 AGNES_AUTO_UPGRADE_PROXY_TIMEOUT=0 \
     AGNES_AUTO_UPGRADE_READYZ_TIMEOUT=10 \
     WEBHOOK_URL="" \
     PATH="$fake_bin:$PATH" \
@@ -590,7 +590,7 @@ TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
     FAKE_TOPOLOGY=role_split \
     FAKE_API_REPLICA_LIST=$'api1\napi2\napi3' \
     FAKE_READYZ_ALWAYS_FAIL_api2=1 \
-    AGNES_AUTO_UPGRADE_READYZ_INTERVAL=1 AGNES_AUTO_UPGRADE_PROXY_SETTLE=0 \
+    AGNES_AUTO_UPGRADE_READYZ_INTERVAL=1 AGNES_AUTO_UPGRADE_PROXY_TIMEOUT=0 \
     AGNES_AUTO_UPGRADE_READYZ_TIMEOUT=2 \
     WEBHOOK_URL="https://example.invalid/webhook" \
     PATH="$fake_bin:$PATH" \
@@ -619,7 +619,7 @@ TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
     FAKE_TOPOLOGY=role_split \
     FAKE_API_REPLICA_LIST=$'api1\napi2\napi3' \
     FAKE_COMPOSE_UP_RC_api2=1 \
-    AGNES_AUTO_UPGRADE_READYZ_INTERVAL=1 AGNES_AUTO_UPGRADE_PROXY_SETTLE=0 \
+    AGNES_AUTO_UPGRADE_READYZ_INTERVAL=1 AGNES_AUTO_UPGRADE_PROXY_TIMEOUT=0 \
     AGNES_AUTO_UPGRADE_READYZ_TIMEOUT=2 \
     WEBHOOK_URL="https://example.invalid/webhook" \
     PATH="$fake_bin:$PATH" \
@@ -645,7 +645,7 @@ TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
     FAKE_API_REPLICA_LIST=$'api1\napi2\napi3' \
     FAKE_TAG_ID=sha256:sameimage000 \
     FAKE_RUNNING_IMAGE_ID=sha256:sameimage000 \
-    AGNES_AUTO_UPGRADE_READYZ_INTERVAL=1 AGNES_AUTO_UPGRADE_PROXY_SETTLE=0 \
+    AGNES_AUTO_UPGRADE_READYZ_INTERVAL=1 AGNES_AUTO_UPGRADE_PROXY_TIMEOUT=0 \
     AGNES_AUTO_UPGRADE_READYZ_TIMEOUT=2 \
     WEBHOOK_URL="" \
     PATH="$fake_bin:$PATH" \
@@ -765,7 +765,7 @@ TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
     FAKE_TOPOLOGY=role_split \
     FAKE_API_REPLICA_LIST=$'api1\napi2' \
     FAKE_COMPOSE_UP_RC=1 \
-    AGNES_AUTO_UPGRADE_READYZ_INTERVAL=1 AGNES_AUTO_UPGRADE_PROXY_SETTLE=0 \
+    AGNES_AUTO_UPGRADE_READYZ_INTERVAL=1 AGNES_AUTO_UPGRADE_PROXY_TIMEOUT=0 \
     AGNES_AUTO_UPGRADE_READYZ_TIMEOUT=2 \
     WEBHOOK_URL="https://example.invalid/webhook" \
     PATH="$fake_bin:$PATH" \
