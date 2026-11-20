@@ -41,10 +41,13 @@ variable "prod_instance" {
     becomes `ai` and `chat.llm` on the `vertex` provider for the named project
     and region, with `model` in both where set, `background_model` as
     `chat.vertex_background_model`, and `chat.enabled: true` when
-    `chat_enabled`, which needs a chat runtime on the VM (`chat_provider =
-    "docker"` or `kai_agent_enabled`). These are the sections
-    `POST /auth/llm/provision` writes, so a new instance answers its first chat
-    without that call and the restart it needs. The seeded models win over a
+    `chat_enabled = true`, which needs a chat runtime on the VM (`chat_provider =
+    "docker"` or `kai_agent_enabled`) and no dispatcher; `false` or leaving it
+    out writes no `chat.enabled`, and web chat stays off. An empty
+    `instance_slug`, `model` or `background_model` means "leave it out". These
+    are the sections `POST /auth/llm/provision` writes, so a new instance with
+    `chat_enabled = true` answers its first chat without that call and the
+    restart it needs. The seeded models win over a
     static `instance.yaml` default, where that call fills a model only while it
     is unset. Unset, these inputs add nothing to the seed, and they are written
     only when the overlay file does not exist yet.
@@ -480,10 +483,6 @@ variable "prod_instance" {
     error_message = "prod_instance.theme must be \"\", \"blue\", \"navy\", \"dark\", \"auto\" or \"paper\"."
   }
 
-  # The app resolves an unknown chat.provider by REFUSING the ChatManager at
-  # boot (app/main.py provider allowlist) — loud, but only at runtime on the
-  # VM. Catch the typo (and the engine-less kai-agent pin, which would refuse
-  # every session at mint time) at plan time instead.
   validation {
     condition     = var.prod_instance.instance_slug == "" || can(regex("^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$", var.prod_instance.instance_slug))
     error_message = "prod_instance.instance_slug must be 1-63 lower-case letters, digits and hyphens, starting with a letter and not ending with a hyphen."
@@ -499,6 +498,10 @@ variable "prod_instance" {
     error_message = "prod_instance.llm_vertex.chat_enabled = true needs a chat runtime on the same VM (chat_provider = \"docker\" or kai_agent_enabled = true) and no dispatcher, or web chat refuses to start."
   }
 
+  # The app resolves an unknown chat.provider by REFUSING the ChatManager at
+  # boot (app/main.py provider allowlist) — loud, but only at runtime on the
+  # VM. Catch the typo (and the engine-less kai-agent pin, which would refuse
+  # every session at mint time) at plan time instead.
   validation {
     condition     = contains(["", "docker", "kai-agent"], var.prod_instance.chat_provider)
     error_message = "prod_instance.chat_provider must be \"\", \"docker\" or \"kai-agent\". The \"e2b\" provider was removed in app 0.89.0."
@@ -690,9 +693,6 @@ variable "dev_instances" {
   }))
   default = []
 
-  # Same failure as prod_instance: an alias equal to the domain gives Caddy two
-  # site blocks with one address and it refuses to start, taking the primary
-  # site with it (Devin Review on #1182).
   validation {
     condition     = alltrue([for d in var.dev_instances : d.instance_slug == "" || can(regex("^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$", d.instance_slug))])
     error_message = "Every dev_instances[*].instance_slug must be 1-63 lower-case letters, digits and hyphens, starting with a letter and not ending with a hyphen."
@@ -708,6 +708,9 @@ variable "dev_instances" {
     error_message = "dev_instances[*].llm_vertex.chat_enabled = true needs a chat runtime on the same VM (chat_provider = \"docker\" or kai_agent_enabled = true) and no dispatcher, or web chat refuses to start."
   }
 
+  # Same failure as prod_instance: an alias equal to the domain gives Caddy two
+  # site blocks with one address and it refuses to start, taking the primary
+  # site with it (Devin Review on #1182).
   validation {
     condition = alltrue([
       for i in var.dev_instances : i.domain_alias == "" || i.domain_alias != i.domain
