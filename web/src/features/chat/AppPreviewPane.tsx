@@ -87,6 +87,7 @@ function CodePane({
   onAsk,
   onSendToAgnes,
   handleRef,
+  onDirtyChange,
 }: {
   preview: AppPreview
   state: AppPreviewState
@@ -96,11 +97,18 @@ function CodePane({
   onAsk: (context: AskContext) => void
   onSendToAgnes: (text: string) => void
   handleRef?: MutableRefObject<AppPaneHandle | null>
+  onDirtyChange?: (dirty: boolean) => void
 }) {
   const detailApi = useMemo(() => dataAppDetailApi(api), [api])
-  const session = useCodeSession({ api, app, slug: app.slug, locked: turnInFlight })
-  const turn = useTurnChanges({ api, slug: session.slug, turnInFlight })
   const [tab, setTab] = useState<'preview' | 'code' | 'changes'>('preview')
+  const session = useCodeSession({
+    api,
+    app,
+    slug: app.slug,
+    locked: turnInFlight,
+    active: tab !== 'preview',
+  })
+  const turn = useTurnChanges({ api, slug: session.slug, turnInFlight })
   const [restarting, setRestarting] = useState(false)
   const [restartNonce, setRestartNonce] = useState(0)
   const seenNonce = useRef(0)
@@ -140,6 +148,15 @@ function CodePane({
       handleRef.current = null
     }
   }, [handleRef])
+
+  useEffect(() => {
+    if (!onDirtyChange) return
+    onDirtyChange(session.dirty)
+  }, [onDirtyChange, session.dirty])
+  useEffect(() => {
+    if (!onDirtyChange) return
+    return () => onDirtyChange(false)
+  }, [onDirtyChange])
 
   useEffect(() => {
     if (!session.dirty) return
@@ -310,6 +327,7 @@ export const AppPreviewPane = ({
   onAsk,
   onSendToAgnes,
   handleRef,
+  onDirtyChange,
 }: {
   preview: AppPreview
   api: ApiClient
@@ -317,6 +335,7 @@ export const AppPreviewPane = ({
   onAsk: (context: AskContext) => void
   onSendToAgnes: (text: string) => void
   handleRef?: MutableRefObject<AppPaneHandle | null>
+  onDirtyChange?: (dirty: boolean) => void
 }) => {
   const { state } = preview
   const detailApi = useMemo(() => dataAppDetailApi(api), [api])
@@ -340,6 +359,7 @@ export const AppPreviewPane = ({
         onAsk={onAsk}
         onSendToAgnes={onSendToAgnes}
         handleRef={handleRef}
+        onDirtyChange={onDirtyChange}
       />
     )
   }

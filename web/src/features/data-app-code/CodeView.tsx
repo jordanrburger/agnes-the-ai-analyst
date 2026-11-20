@@ -46,7 +46,6 @@ export function CodeView({
   const [firstConflict] = session.conflict?.paths ?? []
   return (
     <div className="tw:flex tw:min-w-0 tw:flex-col tw:gap-3">
-      {session.notice ? <Note tone="neutral">{session.notice}</Note> : null}
       {session.conflict ? (
         <Note tone="warn" action={{ label: 'Reload', onClick: session.reloadFromServer }}>
           Someone changed {firstConflict ?? 'a file'}

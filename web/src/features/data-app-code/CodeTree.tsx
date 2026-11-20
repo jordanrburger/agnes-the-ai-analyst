@@ -51,9 +51,9 @@ function build(
       label: entry.path.slice(entry.path.lastIndexOf('/') + 1),
       current: entry.path === openPath,
       changed: Boolean(entry.status) || unsaved.has(entry.path),
-      meta: unsaved.has(entry.path) ? 'Unsaved' : undefined,
-      onSelect: () => open(entry.path),
-      action: menu(entry.path, false),
+      meta: unsaved.has(entry.path) ? 'Unsaved' : entry.status === 'D' ? 'Removed' : undefined,
+      onSelect: entry.status === 'D' ? undefined : () => open(entry.path),
+      action: entry.status === 'D' ? null : menu(entry.path, false),
     }))
   return [...folders, ...files]
 }

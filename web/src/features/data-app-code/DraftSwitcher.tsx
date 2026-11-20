@@ -12,14 +12,19 @@ export function viewingWho(session: CodeSession): string {
 export function DraftSwitcher({ session }: { session: CodeSession }) {
   const [open, setOpen] = useState(false)
   const { viewing, draftRefs, summaries, mainAhead, onDraft } = session
-  const mineLabel = onDraft ? 'Your draft' : 'Live'
+  const mineLabel = session.foreignDraft
+    ? `${session.foreignDraft}'s draft`
+    : onDraft
+      ? 'Your draft'
+      : 'Live'
   const unpublished = session.mineChanges.data?.files.length ?? 0
   const others = draftRefs.filter((draft) => !draft.mine)
   const items: OverflowMenuItem[] = [
     {
-      label: onDraft
-        ? `Your draft\n${session.slug}${unpublished ? ` · ${unpublished} unpublished` : ''}`
-        : 'Live',
+      label: mineLabel,
+      description: onDraft
+        ? `${session.slug}${unpublished ? ` · ${unpublished} unpublished` : ''}`
+        : undefined,
       onSelect: () => session.setViewing({ kind: 'mine' }),
     },
     ...others.map((draft): OverflowMenuItem => {
@@ -31,14 +36,16 @@ export function DraftSwitcher({ session }: { session: CodeSession }) {
         'read-only',
       ].filter(Boolean)
       return {
-        label: `${draft.who}'s draft\n${facts.join(' · ')}`,
+        label: `${draft.who}'s draft`,
+        description: facts.join(' · '),
         onSelect: () => session.setViewing({ kind: 'draft', slug: draft.slug, who: draft.who }),
       }
     }),
     ...(onDraft
       ? [
           {
-            label: 'Live\nread-only',
+            label: 'Live',
+            description: 'read-only',
             onSelect: () => session.setViewing({ kind: 'live' }),
           } satisfies OverflowMenuItem,
         ]
@@ -46,7 +53,8 @@ export function DraftSwitcher({ session }: { session: CodeSession }) {
     ...(mainAhead
       ? [
           {
-            label: 'Main\nahead of live · read-only',
+            label: 'Main',
+            description: 'ahead of live · read-only',
             onSelect: () => session.setViewing({ kind: 'main' }),
           } satisfies OverflowMenuItem,
         ]

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type RefObject } from 'react'
 import { ConfirmAction, Note, Segmented, StateView, formatBytes } from '../../patterns'
 import { humanError } from '../../api/errorMessages'
 import type { AskContext } from '../../patterns/askContext'
+import { CompareSelect } from './CompareSelect'
 import { languageFor } from './languageFor'
 import { askId, askLabel, pickedLines, type PickedLines } from './selectionLines'
 import type { CodeSession } from './useCodeSession'
@@ -105,8 +106,9 @@ export function FileEditor({
         if (session.dirty && !session.saving) void session.save()
       }}
     >
-      {canCompare || session.editable || picked ? (
+      {canCompare || session.showDiff || session.editable || picked ? (
         <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-3">
+          {canCompare || session.showDiff ? <CompareSelect session={session} /> : null}
           {canCompare ? (
             <Segmented
               type="single"

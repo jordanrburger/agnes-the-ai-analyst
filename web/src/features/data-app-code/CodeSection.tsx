@@ -1,10 +1,12 @@
 import { useNavigate } from '@tanstack/react-router'
 import { useCallback, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
+import { readBootstrap } from '../../bootstrap'
 import { AppLink, Note, Segmented } from '../../patterns'
 import { LeaveGuard } from '../../patterns/leaveGuard'
 import type { DataAppDetail } from '../data-app-detail/types'
 import { CodeWorkspace } from './CodeWorkspace'
+import { isMyDraftBranch } from './draftBranch'
 import { PublishControl } from './PublishDialog'
 import { useCodeSession } from './useCodeSession'
 
@@ -37,7 +39,23 @@ function ExternalCode({ app }: { app: DataAppDetail }) {
   )
 }
 
-function InternalCode({ api, app }: { api: ApiClient; app: DataAppDetail }) {
+function myEmail(): string {
+  try {
+    return readBootstrap().user.email ?? ''
+  } catch {
+    return ''
+  }
+}
+
+function InternalCode({
+  api,
+  app,
+  active,
+}: {
+  api: ApiClient
+  app: DataAppDetail
+  active: boolean
+}) {
   const navigate = useNavigate()
   const onDraftCreated = useCallback(
     (draftSlug: string, path: string) => {
@@ -50,8 +68,19 @@ function InternalCode({ api, app }: { api: ApiClient; app: DataAppDetail }) {
     [navigate],
   )
   const initialPath = new URLSearchParams(window.location.search).get('file') ?? ''
-  const session = useCodeSession({ api, app, slug: app.slug, initialPath, onDraftCreated })
-  const myDraft = !app.is_draft ? app.drafts?.[0] : undefined
+  const session = useCodeSession({
+    api,
+    app,
+    slug: app.slug,
+    active,
+    othersReadOnly: true,
+    initialPath,
+    onDraftCreated,
+  })
+  const email = myEmail()
+  const myDraft = !app.is_draft
+    ? app.drafts?.find((draft) => isMyDraftBranch(draft.branch, email))
+    : undefined
   const [view, setView] = useState<'code' | 'changes'>('code')
   return (
     <div className="tw:flex tw:min-w-0 tw:flex-col tw:gap-4">
@@ -110,17 +139,19 @@ export function CodeSection({
   api,
   app,
   below,
+  active = true,
 }: {
   api: ApiClient
   app: DataAppDetail
   below?: ReactNode
+  active?: boolean
 }) {
   return (
     <div className="tw:flex tw:min-w-0 tw:flex-col tw:gap-6">
       {app.repo_mode === 'external' ? (
         <ExternalCode app={app} />
       ) : (
-        <InternalCode api={api} app={app} />
+        <InternalCode api={api} app={app} active={active} />
       )}
       {below}
     </div>

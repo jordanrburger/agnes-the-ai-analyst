@@ -82,7 +82,7 @@ function stubServer() {
         undeployed_main: [],
         behind: null,
       })
-    if (pathname.endsWith('/code/commit')) return json({ sha: 'c'.repeat(40), reload: 'hot' })
+    if (pathname.endsWith('/code/commit')) return json({ sha: 'c'.repeat(40), reload: 'none' })
     if (pathname === '/api/data-apps/demo/drafts')
       return json({ slug: 'demo--zs', branch: 'zs' }, 201)
     if (pathname.endsWith('/deploy')) return json({})
@@ -135,13 +135,22 @@ describe('CodeSection', () => {
     expect(await screen.findByText('Page of demo--zs')).toBeTruthy()
   })
 
-  it('tells the person on the live app that they have a draft and links to it', async () => {
-    stubServer()
-    mount({
-      drafts: [{ id: 'd1', slug: 'demo--zs', branch: 'zs', state: 'ready', url: '/x' }],
+  it('points the person on the live app at their own draft and saves into it', async () => {
+    const calls = stubServer()
+    const router = mount({
+      drafts: [
+        { id: 'd0', slug: 'demo--jana', branch: 'jana', state: 'ready', url: '/x' },
+        { id: 'd1', slug: 'demo--draft', branch: 'draft', state: 'ready', url: '/x' },
+      ],
     })
     const link = await screen.findByRole('link', { name: 'Open your draft' })
-    expect(link.getAttribute('href')).toContain('/apps/detail/demo--zs')
-    expect(screen.getByText('You have a draft of this app: demo--zs')).toBeTruthy()
+    expect(link.getAttribute('href')).toContain('/apps/detail/demo--draft')
+    expect(screen.getByText('You have a draft of this app: demo--draft')).toBeTruthy()
+    const editor = await screen.findByRole('textbox', { name: 'Code of public/app.js' })
+    await userEvent.type(editor, 'y')
+    await userEvent.keyboard('{Meta>}s{/Meta}')
+    await waitFor(() => expect(router.state.location.pathname).toBe('/apps/detail/demo--draft'))
+    expect(calls).toContain('POST /api/data-apps/demo--draft/code/commit')
+    expect(calls.some((call) => call.endsWith('/drafts') || call.endsWith('/deploy'))).toBe(false)
   })
 })

@@ -155,13 +155,21 @@ afterEach(() => {
 })
 
 describe('AppPreviewPane tabs', () => {
-  it('shows Preview, Code and Changes tabs with the change count', async () => {
-    mount()
+  it('reads no code until Code opens, then shows the change count', async () => {
+    const reads: string[] = []
+    mount(false, undefined, undefined, undefined, {
+      handle: async (pathname) => {
+        if (pathname.includes('/code/')) reads.push(pathname)
+        return undefined
+      },
+    })
     expect(await screen.findByRole('radio', { name: 'Code' })).toBeTruthy()
     expect(screen.getByRole('radio', { name: 'Preview' })).toBeTruthy()
-    expect(await screen.findByRole('img', { name: '1 changed file' })).toBeTruthy()
-    expect(await screen.findByText('Unpublished changes')).toBeTruthy()
     expect(await screen.findByText(/Live, deployed/)).toBeTruthy()
+    expect(reads).toEqual([])
+    await userEvent.click(screen.getByRole('radio', { name: 'Code' }))
+    expect(await screen.findByRole('img', { name: '1 changed file' })).toBeTruthy()
+    expect((await screen.findAllByText('Unpublished changes')).length).toBeGreaterThan(0)
   })
 
   it('makes the editor read-only while a turn runs', async () => {
@@ -214,7 +222,7 @@ describe('AppPreviewPane tabs', () => {
       handle: async (pathname, request) => {
         if (pathname.endsWith('/code/update')) {
           posted.push(await request.json())
-          return json({ sha: 'h2', merged: [], reload: 'hot' })
+          return json({ sha: 'h2', merged: [], reload: 'none' })
         }
         return undefined
       },
@@ -243,7 +251,7 @@ describe('AppPreviewPane tabs', () => {
         const body = (await request.json()) as { resolutions: Record<string, unknown> }
         posted.push(body)
         if (Object.keys(body.resolutions).length)
-          return json({ sha: 'h2', merged: ['a.js'], reload: 'hot' })
+          return json({ sha: 'h2', merged: ['a.js'], reload: 'none' })
         return json(
           {
             detail: 'update_conflicts',
@@ -296,6 +304,7 @@ describe('AppPreviewPane tabs', () => {
         },
       },
     )
+    await userEvent.click(await screen.findByRole('radio', { name: 'Changes' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Publish' }))
     const dialog = await screen.findByRole('dialog')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Publish' }))
@@ -317,6 +326,7 @@ describe('AppPreviewPane tabs', () => {
             : undefined,
       },
     )
+    await userEvent.click(await screen.findByRole('radio', { name: 'Changes' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Publish' }))
     const dialog = await screen.findByRole('dialog')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Publish' }))

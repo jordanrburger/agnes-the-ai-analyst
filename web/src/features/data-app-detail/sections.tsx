@@ -224,6 +224,8 @@ interface SectionsContext {
   form: FormSections
   canChat: boolean
   openShare?: () => void
+  codeOpen?: boolean | null
+  onCodeOpenChange?: (open: boolean) => void
 }
 
 interface AccessRow {
@@ -1411,19 +1413,24 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
     })
   }
   if (app.kind === 'hosted') {
+    const codeAtFirst =
+      !app.deployed_sha ||
+      Boolean(new URLSearchParams(window.location.search).get('file')) ||
+      window.location.hash === '#code'
+    const codeOpen = ctx.codeOpen ?? codeAtFirst
     sections.push({
       id: 'code',
       icon: <Code aria-hidden size={16} />,
       title: 'Code',
       meta: 'Browse the app’s files and what changed in the draft',
-      collapsible:
-        app.deployed_sha && !new URLSearchParams(window.location.search).get('file')
-          ? 'closed'
-          : 'open',
+      collapsible: codeAtFirst ? 'open' : 'closed',
+      open: ctx.onCodeOpenChange ? codeOpen : undefined,
+      onOpenChange: ctx.onCodeOpenChange,
       body: (
         <CodeSection
           api={ctx.api}
           app={app}
+          active={codeOpen}
           below={
             ctx.canManage && !app.is_draft && app.repo_mode === 'internal' ? (
               <PushAccessSection api={ctx.api} app={app} />

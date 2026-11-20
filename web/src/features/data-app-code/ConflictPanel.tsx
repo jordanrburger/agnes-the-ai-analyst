@@ -59,7 +59,8 @@ function ConflictFile({ conflict, session }: { conflict: UpdateConflict; session
           variant={take === 'mine' ? 'primary' : 'secondary'}
           size="small"
           aria-pressed={take === 'mine'}
-          disabled={session.updating}
+          disabled={session.updating || session.locked}
+          disabledReason={session.locked ? 'Wait until Agnes finishes' : undefined}
           onClick={() => session.resolve(conflict.path, { take: 'mine' })}
         >
           Keep mine
@@ -68,7 +69,8 @@ function ConflictFile({ conflict, session }: { conflict: UpdateConflict; session
           variant={take === 'live' ? 'primary' : 'secondary'}
           size="small"
           aria-pressed={take === 'live'}
-          disabled={session.updating}
+          disabled={session.updating || session.locked}
+          disabledReason={session.locked ? 'Wait until Agnes finishes' : undefined}
           onClick={() => session.resolve(conflict.path, { take: 'live' })}
         >
           Take live

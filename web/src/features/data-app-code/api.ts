@@ -2,7 +2,6 @@ import type { ApiClient } from '../../api/client'
 import { ApiError, unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
 import { sessionFetch } from '../../api/sessionExpiry'
-import { dataAppDetailApi } from '../data-app-detail/api'
 
 export type CodeTree = components['schemas']['CodeTreeOut']
 export type CodeEntry = components['schemas']['CodeEntryOut']
@@ -24,7 +23,7 @@ export interface CommitManifest {
 
 export interface CommitResult {
   sha: string
-  reload: 'hot' | 'restart'
+  reload: 'restart' | 'none'
 }
 
 export type Resolution = { take: 'mine' | 'live' } | { content: string }
@@ -178,9 +177,6 @@ export function dataAppCodeApi(api: ApiClient) {
               body: { branch: candidate },
             }),
           )) as { slug: string; branch: string }
-          await dataAppDetailApi(api)
-            .deploy(created.slug, true)
-            .catch(() => undefined)
           return { slug: created.slug, branch: created.branch }
         } catch (error) {
           if (error instanceof ApiError && error.status === 409 && error.message === 'slug_exists')

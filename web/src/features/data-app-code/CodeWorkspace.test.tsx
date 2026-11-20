@@ -43,18 +43,18 @@ const LIMITS = {
   upload_max_files: 500,
 }
 
-function stubServer(tree: unknown) {
+function stubServer(tree: unknown, text = 'let x = 1\n') {
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
-    const { pathname } = new URL(new Request(input, init).url)
+    const { pathname, searchParams } = new URL(new Request(input, init).url)
     if (pathname.endsWith('/code/tree')) return json(tree)
     if (pathname.endsWith('/code/file'))
       return json({
         path: 'public/app.js',
-        sha: 'f1',
+        sha: searchParams.get('ref') ?? 'f1',
         size: 12,
         binary: false,
         too_large: false,
-        text: 'let x = 1\n',
+        text,
       })
     if (pathname.endsWith('/code/changes'))
       return json({
@@ -98,8 +98,11 @@ function Harness({ view, canEdit = false }: { view: 'code' | 'changes'; canEdit?
   )
 }
 
-function mount(view: 'code' | 'changes', canEdit = false) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+function mount(
+  view: 'code' | 'changes',
+  canEdit = false,
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
   return render(
     <QueryClientProvider client={client}>
       <Harness view={view} canEdit={canEdit} />
@@ -167,7 +170,7 @@ describe('CodeWorkspace', () => {
           manifest: JSON.parse(String(form.get('manifest'))),
           part: await (form.get('p0') as File).text(),
         })
-        return json({ sha: 'c'.repeat(40), reload: 'hot' })
+        return json({ sha: 'c'.repeat(40), reload: 'none' })
       }
       return inner(input, init)
     })
@@ -204,6 +207,49 @@ describe('CodeWorkspace', () => {
     expect(screen.getByRole('button', { name: 'Reload' })).toBeTruthy()
   })
 
+  it('saves against the version the file was opened at after the head moved', async () => {
+    let tree = TREE
+    stubServer(tree)
+    const inner = globalThis.fetch
+    const bases: string[] = []
+    const opened: string[] = []
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost')
+      const request = input instanceof Request ? input : new Request(url, init)
+      if (url.pathname.endsWith('/code/tree')) return json(tree)
+      if (url.pathname.endsWith('/code/file')) opened.push(url.searchParams.get('ref') ?? '')
+      if (url.pathname.endsWith('/code/commit')) {
+        const form = await request.formData()
+        bases.push((JSON.parse(String(form.get('manifest'))) as { base: string }).base)
+        return json({ detail: 'stale_base', paths: ['public/app.js'] }, 409)
+      }
+      return inner(input, init)
+    })
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    mount('code', true, client)
+    const editor = await screen.findByRole('textbox', { name: 'Code of public/app.js' })
+    await userEvent.type(editor, 'y')
+    tree = { ...TREE, sha: 'd'.repeat(40) }
+    await client.invalidateQueries({ queryKey: ['data-app-code'] })
+    await waitFor(() => expect(opened).toContain('d'.repeat(40)))
+    await userEvent.keyboard('{Meta>}s{/Meta}')
+    await waitFor(() => expect(bases).toEqual(['a'.repeat(40)]))
+    expect(
+      await screen.findByText(/Someone changed public\/app\.js after you opened it/),
+    ).toBeTruthy()
+  })
+
+  it('saves a CRLF file with CRLF line endings and no added final newline', async () => {
+    stubServer(TREE, 'let x = 1\r\nlet y = 2')
+    const commits = recordCommits()
+    mount('code', true)
+    const editor = await screen.findByRole('textbox', { name: 'Code of public/app.js' })
+    fireEvent.change(editor, { target: { value: 'let x = 1\nlet y = 3' } })
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(commits).toHaveLength(1))
+    expect(commits[0]?.parts.p0).toBe('let x = 1\r\nlet y = 3')
+  })
+
   function recordCommits() {
     const inner = globalThis.fetch
     const commits: { manifest: { ops: unknown[] }; parts: Record<string, string> }[] = []
@@ -215,7 +261,7 @@ describe('CodeWorkspace', () => {
         for (const [key, value] of form.entries())
           if (key !== 'manifest') parts[key] = await (value as File).text()
         commits.push({ manifest: JSON.parse(String(form.get('manifest'))), parts })
-        return json({ sha: 'c'.repeat(40), reload: 'hot' })
+        return json({ sha: 'c'.repeat(40), reload: 'none' })
       }
       return inner(input, init)
     })

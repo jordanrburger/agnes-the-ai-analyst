@@ -46,6 +46,17 @@ export function CodeWorkspace({
           preview and Publish stay on your draft.
         </Note>
       ) : null}
+      {session.foreignDraft ? (
+        <Note tone="neutral">
+          You are looking at {session.foreignDraft}&apos;s draft. It is read-only.
+        </Note>
+      ) : null}
+      {session.startError ? (
+        <Note tone="danger" actions={[{ label: 'Retry', onClick: session.retryStart }]}>
+          Your draft was created but couldn&apos;t start: {session.startError}
+        </Note>
+      ) : null}
+      {session.notice ? <Note tone="neutral">{session.notice}</Note> : null}
       {session.publishNote ? <Note tone="neutral">{session.publishNote}</Note> : null}
       {viewing.kind === 'mine' ? <BehindNote session={session} /> : null}
       {session.updateError ? (

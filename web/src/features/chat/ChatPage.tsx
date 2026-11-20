@@ -9,6 +9,7 @@ import { PageTitledContext } from '../../patterns/PaneHost'
 import { RecordTitle } from '../../patterns/RecordTitle'
 import type { OverflowMenuItem } from '../../patterns/OverflowMenu'
 import { withAskContext, type AskContext } from '../../patterns/askContext'
+import { LeaveGuard } from '../../patterns/leaveGuard'
 import { toast } from '../../patterns/toast'
 import { ActionNote } from './ActionNote'
 import { AgentPicker } from './AgentPicker'
@@ -374,6 +375,7 @@ export const ChatPage = ({
   const citationPane = useCitationPane(client, chatId, sidePane)
   const appPreview = useAppPreview(client, chatId, sidePane)
   const appPaneRef = useRef<AppPaneHandle | null>(null)
+  const [appPaneDirty, setAppPaneDirty] = useState(false)
   const [codeAsk, setCodeAsk] = useState<AskContext | null>(null)
   const workflowBridge = useWorkflowBridge(workflow)
   const saves = useLibrarySaves(client, chatId)
@@ -1625,12 +1627,23 @@ export const ChatPage = ({
             {sidePane.isOpen('citation') && (
               <CitationPanel pane={citationPane} chatId={chatId} onOpenPreview={setPreview} />
             )}
+            {appPaneDirty && sidePane.isOpen('app') ? (
+              <LeaveGuard
+                dirty
+                copy={{
+                  title: 'Discard unsaved edits?',
+                  body: 'Edits you have not saved will be lost.',
+                  confirmLabel: 'Discard',
+                }}
+              />
+            ) : null}
             {sidePane.isOpen('app') && (
               <AppPreviewPane
                 preview={appPreview}
                 api={api}
                 turnInFlight={session.state.turnInFlight}
                 handleRef={appPaneRef}
+                onDirtyChange={setAppPaneDirty}
                 onSendToAgnes={(text) => submit(text)}
                 onAsk={(context) => {
                   setCodeAsk(context)

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { draftBranchFor } from './draftBranch'
+import { draftBranchFor, isMyDraftBranch } from './draftBranch'
 
 describe('draftBranchFor', () => {
   it('derives a draft branch from the email', () => {
@@ -13,5 +13,16 @@ describe('draftBranchFor', () => {
 
   it('falls back when nothing usable is left', () => {
     expect(draftBranchFor('@x.io')).toBe('draft')
+  })
+
+  it('never names a draft after main or live', () => {
+    expect(draftBranchFor('main@x.io')).toBe('main-draft')
+    expect(draftBranchFor('Agnes.Live@x.io')).toBe('agnes-live-draft')
+  })
+
+  it('counts a numbered second draft as the same person', () => {
+    expect(isMyDraftBranch('ana-novak-2', 'ana.novak@x.io')).toBe(true)
+    expect(isMyDraftBranch('ana-novak-10', 'ana.novak@x.io')).toBe(false)
+    expect(isMyDraftBranch('init', 'ana.novak@x.io')).toBe(false)
   })
 })

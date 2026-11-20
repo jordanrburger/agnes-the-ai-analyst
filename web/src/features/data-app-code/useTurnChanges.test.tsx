@@ -55,7 +55,7 @@ function stub(heads: string[], afterEnd: string[]) {
     }
     if (url.pathname.endsWith('/code/commit')) {
       commits.push(init?.body as FormData)
-      return json({ sha: 'd'.repeat(40), reload: 'hot' })
+      return json({ sha: 'd'.repeat(40), reload: 'none' })
     }
     return json({}, 404)
   })

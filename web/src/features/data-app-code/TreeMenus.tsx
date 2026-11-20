@@ -23,8 +23,8 @@ export type TreeAction =
 
 const PLACEHOLDER = 'PUSH_ADDRESS'
 
-function cloneCommands(address: string, branch: string): string {
-  return [`git clone '${address}'`, `git checkout ${branch}`, 'git push'].join('\n')
+function cloneCommands(address: string, folder: string, branch: string): string {
+  return [`git clone '${address}'`, `cd ${folder}`, `git checkout ${branch}`, 'git push'].join('\n')
 }
 
 export function CloneButton({ session }: { session: CodeSession }) {
@@ -50,7 +50,10 @@ export function CloneButton({ session }: { session: CodeSession }) {
         className="tw:w-96 tw:p-4"
       >
         <div className="tw:flex tw:min-w-0 tw:flex-col tw:gap-3">
-          <CodeBlock code={cloneCommands(shown, session.draftBranch)} label="Commands to clone" />
+          <CodeBlock
+            code={cloneCommands(shown, session.liveSlug, session.draftBranch)}
+            label="Commands to clone"
+          />
           <p className="tw:m-0 tw:text-sm">
             Sign in with a personal access token, or get a push address that works for 24 hours and
             only for this app&apos;s repository.
@@ -70,7 +73,9 @@ export function CloneButton({ session }: { session: CodeSession }) {
                 type="button"
                 variant="secondary"
                 size="small"
-                onClick={() => void copy(cloneCommands(address, session.draftBranch))}
+                onClick={() =>
+                  void copy(cloneCommands(address, session.liveSlug, session.draftBranch))
+                }
               >
                 {copied ? 'Copied' : 'Copy commands'}
               </Button>
