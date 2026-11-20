@@ -39,11 +39,11 @@ export const StepRow = ({
   const command = typeof part.args.command === 'string' ? part.args.command : ''
   const icon =
     next && variant !== 'processing' && !part.stopped ? (
-      <StepKindIcon kind={stepKind(part.tool, command)} />
+      <StepKindIcon kind={stepKind(part.tool, command)} problem={variant === 'error'} />
     ) : undefined
   const detailed = repeats.filter(hasStepDetail)
   return (
-    <div className="chat-step-row">
+    <div className="chat-step-row" data-failed={variant === 'error' || undefined}>
       <InlineStepLabel
         variant={variant}
         icon={icon}

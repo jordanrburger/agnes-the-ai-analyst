@@ -588,14 +588,14 @@ button.chat-agent-chip:focus-visible {
 }
 
 .chat-thinking__label {
-  color: var(--ds-text-muted);
-  font-size: var(--ds-fs-caption, 12px);
-  line-height: var(--ds-lhr-caption);
+  color: var(--ds-text-secondary);
+  font-size: var(--fs-13, 13px);
+  line-height: var(--lhr-13, 18px);
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  animation: chat-thinking-fade-in 0.4s ease-out 1.2s both;
+  animation: chat-thinking-fade-in 0.2s ease-out both;
 }
 
 .chat-thinking[data-moment='searching'] .chat-thinking__label {
@@ -1000,4 +1000,16 @@ button.chat-agent-chip:focus-visible {
   padding: 12px;
   border-radius: var(--ds-radius-md, 8px);
   background: #fff;
+}
+
+.chat-step-row[data-failed] [class~='tw:opacity-50']:has(> .chat-step-problem) {
+  opacity: 1;
+}
+
+.chat-step-problem {
+  color: var(--ds-warn-ink);
+}
+
+.chat-step-row[data-failed] > div > div:first-child > div:nth-child(2) {
+  color: var(--ds-text-primary);
 }
