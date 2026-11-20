@@ -748,6 +748,98 @@ def _resolve_data_disk_low() -> Optional[Signal]:
     )
 
 
+def _artifact_condition(condition: str) -> Optional[int]:
+    from app.services.artifacts_overview import cached_section
+    from app.web.nav_availability import app_state_is_pg, artifacts_enabled
+
+    if not artifacts_enabled() or not app_state_is_pg():
+        return None
+    for row in cached_section("attention", 30)["conditions"]:
+        if row["id"] == condition:
+            if row["status"] != "ok":
+                raise RuntimeError(f"artifact condition {condition} could not be checked")
+            return int(row["count"] or 0) or None
+    return None
+
+
+def _artifact_signal(condition: str, href: str, one: str, many: str) -> Optional[Signal]:
+    count = _artifact_condition(condition)
+    if not count:
+        return None
+    return Signal(count=count, href=href, blurb=f"{count} {_plural(count, one, many)}.")
+
+
+def _resolve_artifact_preview_queue() -> Optional[Signal]:
+    return _artifact_signal(
+        "preview_queue_stalled",
+        "/admin/artifacts?section=services",
+        "preview has waited more than 15 minutes",
+        "previews have waited more than 15 minutes",
+    )
+
+
+def _resolve_artifact_store() -> Optional[Signal]:
+    if not _artifact_condition("store_probe_failing"):
+        return None
+    return Signal(
+        count=1, href="/admin/artifacts?section=services", blurb="The last check of the artifact store failed."
+    )
+
+
+def _resolve_artifact_deactivated_owners() -> Optional[Signal]:
+    return _artifact_signal(
+        "deactivated_owner_artifacts",
+        "/admin/artifact-handover",
+        "artifact belongs to a deactivated account",
+        "artifacts belong to deactivated accounts",
+    )
+
+
+def _resolve_artifact_public_without_password() -> Optional[Signal]:
+    return _artifact_signal(
+        "public_links_without_password",
+        "/admin/artifacts?section=exposure",
+        "public link has no password",
+        "public links have no password",
+    )
+
+
+def _resolve_artifact_public_live_data() -> Optional[Signal]:
+    return _artifact_signal(
+        "public_links_with_live_data",
+        "/admin/artifacts?section=exposure",
+        "public link carries live data",
+        "public links carry live data",
+    )
+
+
+def _resolve_artifact_refresh_failing() -> Optional[Signal]:
+    return _artifact_signal(
+        "shared_refresh_failing",
+        "/admin/artifacts?section=live_data",
+        "shared-data artifact failed its latest refresh",
+        "shared-data artifacts failed their latest refresh",
+    )
+
+
+def _resolve_artifact_viewer_held() -> Optional[Signal]:
+    return _artifact_signal(
+        "viewer_versions_held",
+        "/admin/artifacts?section=live_data",
+        "version's viewer data waits for an admin",
+        "versions' viewer data wait for an admin",
+    )
+
+
+def _resolve_artifact_failed_previews() -> Optional[Signal]:
+    return _artifact_signal(
+        "failed_previews",
+        "/admin/artifacts?section=services",
+        "current version has a failed preview",
+        "current versions have a failed preview",
+    )
+
+
 ADMIN_SIGNALS: list[SignalSpec] = [
     # --- Needs you ---------------------------------------------------------
     SignalSpec(
@@ -942,6 +1034,62 @@ ADMIN_SIGNALS: list[SignalSpec] = [
         zone=ZONE_NEEDS_FIXING,
         severity="warn",
         resolve=_resolve_dangling_grants,
+    ),
+    SignalSpec(
+        key="artifact_preview_queue",
+        title="Artifact previews: queue stalled",
+        zone=ZONE_NEEDS_FIXING,
+        severity="warn",
+        resolve=_resolve_artifact_preview_queue,
+    ),
+    SignalSpec(
+        key="artifact_store",
+        title="Artifact store not reachable",
+        zone=ZONE_NEEDS_FIXING,
+        severity="error",
+        resolve=_resolve_artifact_store,
+    ),
+    SignalSpec(
+        key="artifact_deactivated_owners",
+        title="Artifacts of deactivated owners",
+        zone=ZONE_NEEDS_FIXING,
+        severity="warn",
+        resolve=_resolve_artifact_deactivated_owners,
+    ),
+    SignalSpec(
+        key="artifact_public_without_password",
+        title="Public links without a password",
+        zone=ZONE_NEEDS_FIXING,
+        severity="warn",
+        resolve=_resolve_artifact_public_without_password,
+    ),
+    SignalSpec(
+        key="artifact_public_live_data",
+        title="Public links carrying live data",
+        zone=ZONE_NEEDS_FIXING,
+        severity="warn",
+        resolve=_resolve_artifact_public_live_data,
+    ),
+    SignalSpec(
+        key="artifact_refresh_failing",
+        title="Shared-data refresh failing",
+        zone=ZONE_NEEDS_FIXING,
+        severity="error",
+        resolve=_resolve_artifact_refresh_failing,
+    ),
+    SignalSpec(
+        key="artifact_viewer_held",
+        title="Viewer data held by code review",
+        zone=ZONE_NEEDS_FIXING,
+        severity="warn",
+        resolve=_resolve_artifact_viewer_held,
+    ),
+    SignalSpec(
+        key="artifact_failed_previews",
+        title="Failed artifact previews",
+        zone=ZONE_NEEDS_FIXING,
+        severity="warn",
+        resolve=_resolve_artifact_failed_previews,
     ),
 ]
 

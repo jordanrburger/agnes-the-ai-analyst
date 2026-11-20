@@ -81,6 +81,9 @@ def test_artifact_tools_registered():
         "admin_artifacts_audience",
         "artifact_code_review",
         "admin_artifacts_code_review",
+        "admin_artifacts_overview",
+        "admin_artifacts_public_link_off",
+        "admin_artifacts_previews_retry",
     ):
         assert name in FOUNDATION_TOOL_NAMES
     for gone in (
@@ -730,6 +733,22 @@ _ROUTE_CASES = [
         "post",
         "/api/admin/artifacts/P1/code-review",
         {"decision": "approve", "reason": "false positive", "version": 3},
+    ),
+    (
+        "admin_artifacts_public_link_off",
+        (REF, "leaked link"),
+        {},
+        "post",
+        "/api/admin/artifacts/P1/public-link/off",
+        {"reason": "leaked link"},
+    ),
+    (
+        "admin_artifacts_previews_retry",
+        ("stuck",),
+        {},
+        "post",
+        "/api/admin/artifacts/previews/retry-failed",
+        {"reason": "stuck"},
     ),
     (
         "artifact_settings",

@@ -2890,6 +2890,7 @@ _ARTIFACTS_EDITABLE_TOP_KEYS: frozenset[str] = frozenset(
         "reports",
         "follows",
         "engagement",
+        "admin_overview",
         "live_cursors",
         "handover",
         "readable_link",
@@ -2923,6 +2924,11 @@ _ARTIFACTS_EDITABLE_ENGAGEMENT_KEYS: dict[str, tuple[int, int]] = {
     "close_minutes": (1, 1440),
     "min_active_seconds": (1, 3600),
     "max_new_visits_per_hour": (1, 1000000),
+}
+
+_ARTIFACTS_EDITABLE_ADMIN_OVERVIEW_KEYS: dict[str, tuple[int, int]] = {
+    "retry_cap": (1, 5000),
+    "cache_seconds": (0, 3600),
 }
 
 _ARTIFACTS_EDITABLE_LIVE_CURSORS_KEYS: dict[str, tuple[int, int]] = {
@@ -3207,6 +3213,8 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
         _validate_artifacts_mcp_fetch_tools(patch["mcp_fetch_tools"])
     if "engagement" in patch:
         _validate_artifacts_engagement(patch["engagement"])
+    if "admin_overview" in patch:
+        _validate_artifacts_admin_overview(patch["admin_overview"])
     if "live_cursors" in patch:
         _validate_artifacts_live_cursors(patch["live_cursors"])
     if "handover" in patch:
@@ -3298,6 +3306,25 @@ def _validate_artifacts_engagement(engagement: Any) -> None:
         if value is not None and (isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high):
             raise HTTPException(
                 status_code=422, detail=f"artifacts.engagement.{key} must be an integer from {low} to {high}"
+            )
+
+
+def _validate_artifacts_admin_overview(admin_overview: Any) -> None:
+    if not isinstance(admin_overview, dict):
+        raise HTTPException(status_code=422, detail="artifacts.admin_overview must be an object")
+    for key, value in admin_overview.items():
+        if key not in _ARTIFACTS_EDITABLE_ADMIN_OVERVIEW_KEYS:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"artifacts.admin_overview.{key} cannot be changed here; only "
+                    f"{', '.join(_ARTIFACTS_EDITABLE_ADMIN_OVERVIEW_KEYS)} are."
+                ),
+            )
+        low, high = _ARTIFACTS_EDITABLE_ADMIN_OVERVIEW_KEYS[key]
+        if value is not None and (isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high):
+            raise HTTPException(
+                status_code=422, detail=f"artifacts.admin_overview.{key} must be an integer from {low} to {high}"
             )
 
 
@@ -5441,6 +5468,8 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("engagement", "close_minutes"),
         ("engagement", "min_active_seconds"),
         ("engagement", "max_new_visits_per_hour"),
+        ("admin_overview", "retry_cap"),
+        ("admin_overview", "cache_seconds"),
         ("live_cursors", "max_sockets_per_user"),
         ("live_cursors", "max_sockets_per_room"),
         ("live_cursors", "max_sockets_per_process"),
@@ -7683,8 +7712,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("ops_export", "enabled", False),
             "hint": (
-                "Off by default. On: once a day Agnes writes the operating aggregates (the `agnes_ops_*` "
-                "numbers) to the Storage bucket below. Off, or a cleared token, stops the export and is never "
+                "Off by default. On: once a day Agnes writes the operating aggregates "
+                "to the Storage bucket below. Off, or a cleared token, stops the export and is never "
                 "turned back on by provisioning. Needs the Postgres app-state backend."
             ),
         },
@@ -8734,6 +8763,22 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "int",
                     "default": 500,
                     "hint": "New visits accepted per artifact per hour; above it measuring is skipped.",
+                },
+            },
+        },
+        "admin_overview": {
+            "kind": "object",
+            "hint": "Admin > Activity > Artifacts. Read per call, so a save applies to the next request.",
+            "fields": {
+                "retry_cap": {
+                    "kind": "int",
+                    "default": 500,
+                    "hint": "Failed previews one Retry failed previews call queues again.",
+                },
+                "cache_seconds": {
+                    "kind": "int",
+                    "default": 60,
+                    "hint": "Seconds one computed overview section is reused; 0 computes every request.",
                 },
             },
         },
@@ -13006,18 +13051,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "agent's notebook for its owner. OFF by default. Requires corporate memory and agent profiles."
             ),
         },
-        "maintainer_ops": {
-            "kind": "bool",
-            "default": _flag_default("features", "maintainer_ops", False),
-            "hint": (
-                "Operating numbers for the people who run the instance: agnes_ops_* "
-                "tables in a seeded agnes-ops data package, granted to a seeded "
-                "Maintainer group that starts with no members. Mostly daily totals plus lists of recent "
-                "calls and failures with opaque ids, with no account, e-mail, prompt or message column; "
-                "on a one-person instance they are that person's numbers. OFF by default. Requires a Postgres-backed instance. "
-                "Turning it off blocks queries at once but does not stop the ops export, which has its own switch; turning it on needs the API server restarted."
-            ),
-        },
         "chat_pdf_conversion": {
             "kind": "bool",
             "default": _flag_default("features", "chat_pdf_conversion", True),
@@ -15444,6 +15477,10 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
     ),
     ("features", "data_sync_cancel"): (
         "it is ignored; admins can cancel a queued or running data sync on every instance. Send null to remove a leftover value."
+    ),
+    ("features", "maintainer_ops"): (
+        "it is ignored; the Maintainer operating-number tables are removed. The ops export has its own switch. "
+        "Send null to remove a leftover value."
     ),
     ("features", "slack_rich_replies"): (
         "it is ignored; Slack answers are always posted as native cards. Send null to remove a leftover value."

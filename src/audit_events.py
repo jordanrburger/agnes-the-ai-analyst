@@ -4844,6 +4844,23 @@ CATALOG: dict[str, AuditEvent] = {
         "An admin read the visits, votes and comments collected for an opt-in UI preview.",
     ),
     "artifact.usage": AuditEvent("artifact.usage", "read", "An admin read artifacts storage/usage statistics."),
+    "artifact.admin.overview": AuditEvent(
+        "artifact.admin.overview",
+        "read",
+        "An admin read one section of the instance-wide artifacts overview (counts, owners, states; no content).",
+    ),
+    "artifact.public_link.admin_off": AuditEvent(
+        "artifact.public_link.admin_off",
+        "mutation",
+        "An admin turned off one artifact's public link; params carry the reason's length and a reference, "
+        "the owner was notified with the reason.",
+    ),
+    "artifact.preview.admin_retry": AuditEvent(
+        "artifact.preview.admin_retry",
+        "mutation",
+        "An admin queued failed artifact previews of current versions again (at most 500 per call); params "
+        "carry the counts and the reason's length and a reference.",
+    ),
     # Wave 2 Task 5 (spec §3): readership and change webhooks.
     "artifact.reads.read": AuditEvent(
         "artifact.reads.read", "read", "A manager read an artifact's readership summary and recent reads."

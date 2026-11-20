@@ -17,7 +17,8 @@
     "0616_directory_changes",
     "0617_directory_main_source",
     "0618_directory_person_read_error",
-    "0619_chat_message_spend_usd"
+    "0619_chat_message_spend_usd",
+    "0620_remove_maintainer_ops"
   ],
-  "stamp": "0621_nav_pins"
+  "stamp": "0622_nav_pins"
 }
