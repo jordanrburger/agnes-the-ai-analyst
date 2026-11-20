@@ -456,17 +456,30 @@ export function agentLedUnits(units: readonly UnitNode[]): UnitNode[] {
   return flattenUnits(units).filter((unit) => isAgentLed(unit) && unit.lead)
 }
 
-export function placedUnitPath(
-  entry: { unit?: string | null; unit_path?: readonly string[] | null },
-  units: readonly UnitNode[],
-): string[] | null {
+type UnitEntry = { unit?: string | null; unit_path?: readonly string[] | null }
+
+function unitCandidates(name: string, units: readonly UnitNode[]): string[][] {
+  return flattenUnits(units)
+    .filter((unit) => !isAgentLed(unit) && unit.unit_path.at(-1) === name)
+    .map((unit) => [...unit.unit_path])
+}
+
+export function scopeUnitPath(entry: UnitEntry, units: readonly UnitNode[]): string[] | null {
   const explicit = (entry.unit_path ?? []).filter(Boolean)
   if (explicit.length > 0) return explicit
   const name = entry.unit
   if (!name?.trim()) return null
-  const found = flattenUnits(units)
-    .filter((unit) => !isAgentLed(unit) && unit.unit_path.at(-1) === name)
-    .map((unit) => unit.unit_path)
+  const found = unitCandidates(name, units)
+  if (found.length === 0) return [name]
+  return found.length === 1 ? (found[0] ?? null) : null
+}
+
+export function placedUnitPath(entry: UnitEntry, units: readonly UnitNode[]): string[] | null {
+  const explicit = (entry.unit_path ?? []).filter(Boolean)
+  if (explicit.length > 0) return explicit
+  const name = entry.unit
+  if (!name?.trim()) return null
+  const found = unitCandidates(name, units)
   const [only, ...others] = found
   if (!only) return [name]
   if (others.length === 0) return [...only]

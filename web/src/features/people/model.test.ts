@@ -7,6 +7,7 @@ import {
   personStatusLabel,
   mergeLines,
   placedUnitPath,
+  scopeUnitPath,
   type LinesAnswer,
   type LinesNode,
   rowChips,
@@ -226,5 +227,7 @@ describe('placedUnitPath', () => {
     expect(placedUnitPath({ unit: 'Ops', unit_path: null }, units)).toBeNull()
     expect(placedUnitPath({ unit: 'Legal', unit_path: null }, units)).toEqual(['Legal'])
     expect(placedUnitPath({ unit: '  ', unit_path: null }, units)).toBeNull()
+    expect(scopeUnitPath({ unit: 'Sales', unit_path: null }, units)).toEqual(['Company', 'Sales'])
+    expect(scopeUnitPath({ unit: 'EMEA', unit_path: null }, units)).toBeNull()
   })
 })
