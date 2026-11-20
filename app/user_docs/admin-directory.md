@@ -38,8 +38,8 @@ shows both managers by name, with the email beside it, and a report a manager
 confirmed says "Confirmed by ‹manager›"), the admin edits that differ from what
 the sources say, each with **Release**, and people the directory could not tie
 to exactly one account, each with **Link** (and **Unlink** to take a link back),
-and the people an identity provider reports as having left, with the day they
-drop out of the chart; a row's **Aliases** adds or removes an address that
+and the people who left (no source lists them any more, or an identity provider
+reports them as having left), with the day they drop out of the chart; a row's **Aliases** adds or removes an address that
 reaches the person. **Sync** shows each identity provider, its schedule, its
 last sweep, the age of its change cursor, the people leaving and the ones to
 link, and its last error in the provider's own words. While **Directory sync**
@@ -699,8 +699,8 @@ does), then by the primary email, then by an alias. When it cannot decide, it
 merges nothing. Only the source highest in the source order that knows a person
 sets their primary email; a lower source adds its address as an alias instead, so
 two sources that disagree never rename the person back and forth. The record
-waits in **Unmatched** (Review shows **Unmatched** and **Left** only while
-Directory sync is on or a SCIM source exists):
+waits in **Unmatched** (Review shows **Unmatched** only while Directory sync is
+on or a SCIM source exists):
 
 - `duplicate_email`: another person already holds this email under a different
   id of the same provider, for example two accounts that share a mailbox.

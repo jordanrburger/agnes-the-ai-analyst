@@ -407,7 +407,7 @@ export function DepartedSection({ api, shown = true }: { api: ApiClient; shown?:
       <IndexSection
         anchorId="departed"
         title="Left"
-        meta="People an identity provider reports as having left. They stay in the chart, counts and search until their grace period ends; their records are kept."
+        meta="People no source lists any more, and people an identity provider reports as having left. They stay in the chart, counts and search until their grace period ends; their records are kept."
         query={found}
         toolbarLabel="Search people who left"
         search={{

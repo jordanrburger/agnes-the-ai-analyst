@@ -281,7 +281,7 @@ function AdminDirectoryRoute() {
                   {peopleOn && <OnlyInProviderSection />}
                   {peopleOn && <ProviderNoticesSection />}
                   <UnmatchedSection shown={peopleOn && identityLists} />
-                  <DepartedSection api={api} shown={peopleOn && identityLists} />
+                  <DepartedSection api={api} shown={peopleOn} />
                 </div>
               ),
             },
