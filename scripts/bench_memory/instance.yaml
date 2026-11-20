@@ -2,7 +2,7 @@ config_version: 1
 instance:
   name: "Agnes memory bench"
 auth:
-  allowed_domain: "bench.invalid"
+  allowed_domain: "bench.invalid,outfitters.example"
 data_source:
   type: local
 agent_profiles:

@@ -705,6 +705,35 @@ def test_the_plan_lists_rule_matches_and_write_keys_records_them(pg_env, graph, 
     assert keys == 3
 
 
+def test_reconcile_joins_a_name_whose_words_turn_around_unless_identifiers_differ(pg_env, graph):
+    doc = _doc(
+        "d1",
+        "Grade-B Ripstop Polyester is used. Ripstop Polyester Grade-B costs more. "
+        "Halden Rain Shell has SKU HRS-1. Rain Shell Halden has SKU RSH-2.",
+    )
+    with (
+        _switches("graph_auto_reconcile"),
+        patch("src.repositories.graph_resolution_pg.identity_config", return_value=IDENTITY),
+    ):
+        graph.ingest_batch(
+            nodes=[
+                _node("material:grade-b-ripstop-polyester", doc, "Grade-B Ripstop Polyester is used."),
+                _node("product:halden-rain-shell", doc, "Halden Rain Shell has SKU HRS-1.", sku="HRS-1"),
+            ]
+        )
+        report = graph.ingest_batch(
+            nodes=[
+                _node("material:ripstop-polyester-grade-b", doc, "Ripstop Polyester Grade-B costs more."),
+                _node("product:rain-shell-halden", doc, "Rain Shell Halden has SKU RSH-2.", sku="RSH-2"),
+            ]
+        )
+    owners = _owners(pg_env)
+    assert owners["material:grade-b-ripstop-polyester"] == owners["material:ripstop-polyester-grade-b"]
+    assert owners["product:halden-rain-shell"] != owners["product:rain-shell-halden"]
+    assert report["resolution"]["merged"] == {"word_order": 1}
+    assert report["resolution"]["proposed"] == 1
+
+
 def test_values_of_two_different_identifiers_never_join(pg_env, graph):
     identity = identity_from_mapping({"product": {"sku": True, "serial_number": True}})
     one = _doc("d1", "The Orchard Pack has SKU 42.")

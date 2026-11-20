@@ -463,6 +463,15 @@ def _clusters(
     return _Clusters(roots, dict(component_rules), ambiguous_initials, keys_by_alias, frozenset(held_apart))
 
 
+def resolution_roots(
+    aliases_by_fact: Mapping[str, Sequence[str]],
+    type_by_fact: Mapping[str, str],
+    attrs_by_fact: Mapping[str, Mapping[str, Any]],
+    identity: Mapping[str, TypeIdentity],
+) -> dict[str, str]:
+    return _clusters(aliases_by_fact, type_by_fact, attrs_by_fact, identity).roots
+
+
 def _with_role(identity: TypeIdentity | None, role: str, attr: str) -> TypeIdentity:
     base = identity or TypeIdentity()
     return TypeIdentity(

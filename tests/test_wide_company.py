@@ -13,7 +13,7 @@ from scripts.eval.extraction_score import score_extraction
 from scripts.eval.lock import load_lock, write_lock
 from scripts.eval.wide_company.check import WideCompanyProblem, run_checks
 from scripts.eval.wide_company.collisions import KINDS
-from scripts.eval.wide_company.false_merges import score_lock
+from scripts.eval.wide_company.false_merges import SHIPPED_RESOLVER, score_lock
 from scripts.eval.wide_company.generate import write_fixture
 
 COMMITTED_LOCK = Path(__file__).parent / "fixtures" / "eval" / "outfitters_wide" / "protocol.lock"
@@ -52,8 +52,10 @@ def test_adversarial_variant_rebuilds_its_lock_and_each_rule_merges_the_pairs_it
         "initials_unguarded": {"initial_surname", "initial_surname_one_by_initial_only"},
         "sku_digits": {"sku_digits"},
         "word_order_material": {"material_permutation"},
+        "word_order_rotation": {"reused_former_name", "rotated_product_name_other_sku"},
         "alias supplier.former_name": {"reused_former_name"},
         "identifier product.sku": set(),
+        SHIPPED_RESOLVER: {"initial_surname_one_by_initial_only", "legal_form_only", "reused_former_name"},
     }
     for rule, kinds in expected.items():
         merged = {kind for kind, hit in rows[rule]["planted"].items() if not hit.startswith("0 ")}

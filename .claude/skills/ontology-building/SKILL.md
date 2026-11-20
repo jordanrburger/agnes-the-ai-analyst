@@ -161,7 +161,10 @@ The same company, product or person reaches the graph under several names.
 With `features.graph_write_time_resolution` on, a new name joins its existing
 Node when the names match once case, punctuation, legal forms ("Ltd",
 "GmbH", "Incorporated") and a trailing type word ("Lindenhurst Orchard
-Store") are dropped. "Group", "Holding" and "Holdings" are kept, because a
+Store") are dropped, or when a name of three or more words differs only in
+which word it starts from ("Grade-B Ripstop Polyester" and "Ripstop Polyester
+Grade-B"). A type with an `identity: person_name` attribute never uses that
+word-order match. "Group", "Holding" and "Holdings" are kept, because a
 holding company and its operating company are different entities. Beyond that, the resolver uses only attributes the
 ontology marks with `identity`:
 

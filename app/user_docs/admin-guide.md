@@ -1245,7 +1245,11 @@ from forming in the first place:
 - **Join new names to the Node they belong to.** When extraction writes a name
   the graph has not seen, it joins the existing entity whose name is the same
   once case, punctuation, legal forms ("Ltd", "GmbH", "Incorporated") and a
-  trailing type word ("Store") are dropped. It also joins on an **Identifying
+  trailing type word ("Store") are dropped. A name of three or more words also
+  joins when its words run in the same circular order and only the starting
+  word differs, such as "Grade-B Ripstop Polyester" and "Ripstop Polyester
+  Grade-B"; swapped inner words ("Rubber Cork Grade-B") don't match, and
+  neither does a type whose ontology marks a person's name. It also joins on an **Identifying
   Attribute** the ontology marks (below). A name that matches two entities
   becomes a review item, and so does a name match where the two entities give
   different values for the same Identifying Attribute.

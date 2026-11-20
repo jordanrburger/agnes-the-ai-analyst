@@ -20,6 +20,7 @@ IDENT = "ident"
 PERSON = "person"
 INITIAL_FORM = "person_initial"
 INITIAL_INDEX = "person_initial_full"
+WORDS = "words"
 MERGE = "merge"
 
 RULE_STRICT = "strict_name"
@@ -28,6 +29,7 @@ RULE_IDENTIFIER = "identifier"
 RULE_IDENTIFIER_SUFFIX = "identifier_suffix"
 RULE_ALIAS = "stated_alias"
 RULE_QUALIFIER = "qualifier_order"
+RULE_WORD_ORDER = "word_order"
 RULE_PERSON_ORDER = "person_name_order"
 RULE_PERSON_INITIAL = "person_initial"
 RULE_PERSON_INITIAL_AMBIGUOUS = "person_initial_ambiguous"
@@ -35,6 +37,7 @@ RULE_MERGE = "reviewed_merge"
 
 _TOKEN_SPLIT = re.compile(r"[^0-9a-z]+")
 _MAX_QUALIFIER_TOKENS = 3
+_MIN_ROTATED_WORDS = 3
 _MIN_CORE_CHARS = 3
 _AGNES_VENDOR = "agnes"
 
@@ -84,6 +87,14 @@ def _core_value(words: Sequence[str], type_: str) -> str | None:
 def _name_key(words: Sequence[str], type_: str, rule: str) -> MatchKey | None:
     value = _core_value(words, type_)
     return MatchKey(NAME, value, rule) if value else None
+
+
+def _word_order_key(words: Sequence[str], type_: str) -> MatchKey | None:
+    core = _core(words, type_)
+    if len(core) < _MIN_ROTATED_WORDS or _core_value(words, type_) is None:
+        return None
+    turns = (core[i:] + core[:i] for i in range(len(core)))
+    return MatchKey(WORDS, "-".join(min(turns)), RULE_WORD_ORDER)
 
 
 def _names_something(words: Sequence[str], attr: str, type_: str) -> bool:
@@ -191,6 +202,9 @@ def match_keys(
             continue
         if words[: len(value_words)] == value_words:
             add(_name_key(words[len(value_words) :] + value_words, type_, RULE_QUALIFIER))
+
+    if not identity.person_names:
+        add(_word_order_key(words, type_))
 
     if identity.person_names:
         named = _values(attrs, identity.person_names)
