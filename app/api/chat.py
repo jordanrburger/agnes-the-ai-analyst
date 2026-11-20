@@ -4783,6 +4783,36 @@ def _text_about_day(repo: Any, chat_id: str, user_email: str, raw: Any, text: st
     return day_context.compose(raw, text)
 
 
+_WORKING_COPY_MESSAGES = {
+    "working_copy_invalid": "The diagram's working copy could not be read. Reload the page and send again.",
+    "working_copy_unsupported": (
+        "This conversation does not take the diagram's working copy. Reload the page and send again."
+    ),
+    "working_copy_too_large": "This workflow is too large for the designer to read together with your message.",
+}
+
+
+def _text_with_working_copy(repo: Any, chat_id: str, user_email: str, raw: Any, text: str) -> str:
+    from app.chat import working_copy
+
+    return working_copy.for_session(repo.get_session(chat_id), user_email, raw, text)
+
+
+async def _refuse_working_copy(ws: WebSocket, chat_id: str, client_msg_id: str | None, reason: str) -> None:
+    err: dict[str, Any] = {
+        "type": "error",
+        "kind": reason,
+        "persisted": False,
+        "message": _WORKING_COPY_MESSAGES[reason],
+    }
+    nack: dict[str, Any] = {"type": "user_message_nack", "reason": reason}
+    if client_msg_id:
+        err["client_msg_id"] = client_msg_id
+        nack["client_msg_id"] = client_msg_id
+    await _send_answer_frame(ws, chat_id, err)
+    await _send_answer_frame(ws, chat_id, nack)
+
+
 async def _submit_with_selection(
     ws: WebSocket,
     mgr: Any,
@@ -5265,6 +5295,15 @@ async def _admit_on_socket(
     dispatch: dict[str, JsonValue] = {
         key: frame[key] for key in ("artifacts", "selection", "reply_to_run_id", "about") if frame.get(key) is not None
     }
+    raw_copy = frame.get("working_copy")
+    if raw_copy is not None:
+        from app.chat import working_copy
+
+        copy = working_copy.parse(raw_copy)
+        if copy is None:
+            await _refuse_working_copy(ws, chat_id, client_id, "working_copy_invalid")
+            return
+        dispatch["working_copy"] = working_copy.descriptor(copy)
     try:
         digest = request_digest(text, dispatch)
     except EarlyAdmissionRefused as exc:
@@ -5295,6 +5334,14 @@ async def _admit_on_socket(
                 )
             elif frame.get("about") is not None and frame.get("selection") is None:
                 text = await asyncio.to_thread(_text_about_day, repo, chat_id, user_email, frame["about"], text)
+            if raw_copy is not None:
+                from app.chat.working_copy import WorkingCopyRefused
+
+                try:
+                    text = await asyncio.to_thread(_text_with_working_copy, repo, chat_id, user_email, raw_copy, text)
+                except WorkingCopyRefused as exc:
+                    await _refuse_working_copy(ws, chat_id, client_id, exc.reason)
+                    return
             composed = await _compose_user_msg(
                 ws,
                 repo,
@@ -5489,6 +5536,21 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                         text = await asyncio.to_thread(
                             _text_about_day, ws.app.state.chat_repo, chat_id_v, user_email, frame.get("about"), text
                         )
+                    if frame.get("working_copy") is not None:
+                        from app.chat.working_copy import WorkingCopyRefused
+
+                        try:
+                            text = await asyncio.to_thread(
+                                _text_with_working_copy,
+                                ws.app.state.chat_repo,
+                                chat_id_v,
+                                user_email,
+                                frame["working_copy"],
+                                text,
+                            )
+                        except WorkingCopyRefused as exc:
+                            await _refuse_working_copy(ws, chat_id_v, client_msg_id, exc.reason)
+                            continue
                     # Ask Agnes (C3): a companion page's staged quote rides
                     # as `selection`; grounded server-side or the frame is
                     # refused (`_compose_user_msg`). The composer's

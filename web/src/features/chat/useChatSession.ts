@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
-import type { ClientFrame, ServerFrame } from '../../api/chatFrames'
+import type { ClientFrame, ServerFrame, WorkingCopy } from '../../api/chatFrames'
 import type { ApiClient } from '../../api/client'
 import { toast } from '../../patterns/toast'
 import { isSelectionRefusal, selectionRefusalCopy } from './artifactTarget'
@@ -115,6 +115,7 @@ export interface ChatSessionOptions {
   applyModel?: (chatId: string) => Promise<void>
   onRestoreContext: (taken: ComposerContext) => void
   onFrame?: (frame: ServerFrame) => void
+  workingCopy?: () => Promise<WorkingCopy | null>
   openSocket?: OpenSocket
 }
 
@@ -277,6 +278,7 @@ export const useChatSession = ({
   applyModel,
   onRestoreContext,
   onFrame: onFrameOption,
+  workingCopy,
   openSocket = browserSocket,
 }: ChatSessionOptions): ChatSession => {
   const client = useMemo(() => chatApi(api), [api])
@@ -349,6 +351,7 @@ export const useChatSession = ({
     applyModel,
     onRestoreContext,
     onFrame: onFrameOption,
+    workingCopy,
   })
   const created = useRef<string | null>(null)
   const carried = useRef<ChatNotice | null>(null)
@@ -414,6 +417,7 @@ export const useChatSession = ({
       applyModel,
       onRestoreContext,
       onFrame: onFrameOption,
+      workingCopy,
     }
   })
 
@@ -1344,10 +1348,12 @@ export const useChatSession = ({
           unsent: false,
         },
       ])
+      const copy = (await live.current.workingCopy?.()) ?? null
       await stream.send(clientMsgId, text, extras.artifacts, {
         ...(context.selection ? { selection: context.selection } : {}),
         ...(context.run ? { runId: context.run.runId } : {}),
         ...(context.about ? { about: context.about.about } : {}),
+        ...(copy ? { workingCopy: copy } : {}),
       })
     },
     [stream, handleAccess, notice, ensureChat, uploads],
