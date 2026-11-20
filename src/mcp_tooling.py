@@ -1497,14 +1497,15 @@ def _registered_tool(mcp: Any, name: str) -> Any:
 TOOL_ERROR_LIMIT = 600
 _ECHOED_NAME_LIMIT = 64
 _ECHOED_NAMES_SHOWN = 5
+_TAKES_MIN_BUDGET = 160
 
 
 def _clip(text: str, limit: int) -> str:
     return text if len(text) <= limit else f"{text[: max(limit - 1, 0)]}…"
 
 
-def _listed(names: list[str], separator: str = ", ") -> str:
-    shown = separator.join(_clip(name, _ECHOED_NAME_LIMIT) for name in names[:_ECHOED_NAMES_SHOWN])
+def _listed(names: list[str], separator: str = ", ", limit: int = _ECHOED_NAME_LIMIT) -> str:
+    shown = separator.join(_clip(name, limit) for name in names[:_ECHOED_NAMES_SHOWN])
     hidden = len(names) - _ECHOED_NAMES_SHOWN
     return f"{shown} and {hidden} more" if hidden > 0 else shown
 
@@ -1527,13 +1528,26 @@ def _schema_is_closed(tool: Any) -> bool:
     return not any(p.kind is inspect.Parameter.VAR_KEYWORD for p in signature.parameters.values())
 
 
-def _tool_takes(schema: Mapping[str, Any]) -> str:
+def _tool_takes(schema: Mapping[str, Any], budget: int) -> str:
+    properties = list(schema.get("properties") or {})
     required = set(schema.get("required") or [])
-    names = [
-        f"{_clip(key, _ECHOED_NAME_LIMIT)} (required)" if key in required else _clip(key, _ECHOED_NAME_LIMIT)
-        for key in schema.get("properties") or {}
-    ]
-    return f"It takes {', '.join(names)}." if names else "It takes no arguments."
+    entries = [f"{_clip(key, _ECHOED_NAME_LIMIT)} (required)" for key in properties if key in required]
+    entries += [_clip(key, _ECHOED_NAME_LIMIT) for key in properties if key not in required]
+    if not entries:
+        return "It takes no arguments."
+    shown = 1
+    while shown < len(entries):
+        rest = len(entries) - shown - 1
+        candidate = f"It takes {', '.join(entries[: shown + 1])}{f' and {rest} more' if rest else ''}."
+        if len(candidate) > budget:
+            break
+        shown += 1
+    hidden = len(entries) - shown
+    return f"It takes {', '.join(entries[:shown])}{f' and {hidden} more' if hidden else ''}."
+
+
+def missing_arguments_message(names: list[str]) -> str:
+    return _clip(f"missing required argument(s): {_listed(names)}", TOOL_ERROR_LIMIT)
 
 
 def unknown_arguments_message(tool_name: str, schema: Mapping[str, Any], arguments: Mapping[str, Any]) -> str | None:
@@ -1558,9 +1572,11 @@ def unknown_arguments_message(tool_name: str, schema: Mapping[str, Any], argumen
     hint = ""
     if guesses:
         pairs = [f"{right} instead of {wrong}" for wrong, right in guesses.items()]
-        hint = f" Did you mean {_listed(pairs, ' and ')}?"
-    room = TOOL_ERROR_LIMIT - len(head) - len(hint) - 1
-    return _clip(f"{head} {_clip(_tool_takes(schema), max(room, 0))}{hint}", TOOL_ERROR_LIMIT)
+        hint = f" Did you mean {_listed(pairs, ' and ', limit=TOOL_ERROR_LIMIT)}?"
+    takes = _tool_takes(schema, max(TOOL_ERROR_LIMIT - len(head) - len(hint) - 1, _TAKES_MIN_BUDGET))
+    if len(head) + 1 + len(takes) + len(hint) > TOOL_ERROR_LIMIT:
+        hint = ""
+    return f"{_clip(head, TOOL_ERROR_LIMIT - len(takes) - 1)} {takes}{hint}"
 
 
 def _invalid_arguments_message(tool: Any, error: pydantic.ValidationError) -> str:
@@ -1577,11 +1593,10 @@ def _invalid_arguments_message(tool: Any, error: pydantic.ValidationError) -> st
     if missing:
         parts.append(f"{name} is missing {_listed(missing)}.")
     if invalid:
-        parts.append(f"{name} got an invalid value for {_listed(invalid, '; ')}.")
+        parts.append(f"{name} got an invalid value for {_listed(invalid, '; ', limit=TOOL_ERROR_LIMIT)}.")
     head = " ".join(parts)
-    return _clip(
-        f"{head} {_clip(_tool_takes(tool.parameters), max(TOOL_ERROR_LIMIT - len(head) - 1, 0))}", TOOL_ERROR_LIMIT
-    )
+    takes = _tool_takes(tool.parameters, max(TOOL_ERROR_LIMIT - len(head) - 1, _TAKES_MIN_BUDGET))
+    return f"{_clip(head, TOOL_ERROR_LIMIT - len(takes) - 1)} {takes}"
 
 
 def _argument_model_name(tool: Any) -> str | None:

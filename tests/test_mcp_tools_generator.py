@@ -56,17 +56,31 @@ def test_an_unadvertised_argument_is_refused_naming_what_the_tool_takes():
     assert str(excinfo.value) == "lookup does not take: nn. It takes q, n. Did you mean n instead of nn?"
 
 
-def test_a_missing_required_argument_is_refused_naming_only_the_field():
-    schema = {"type": "object", "properties": {"q": {"type": "string"}}, "required": ["q"]}
+@pytest.mark.parametrize(
+    ("required", "expected"),
+    [
+        pytest.param("q", "missing required argument(s): q", id="short-name"),
+        pytest.param("q" * 1000, f"missing required argument(s): {'q' * 63}…", id="oversized-name-is-clipped"),
+    ],
+)
+def test_a_missing_required_argument_is_refused_naming_only_the_field(required, expected):
+    schema = {"type": "object", "properties": {required: {"type": "string"}, "n": {}}, "required": [required]}
     with pytest.raises(ToolError) as excinfo:
-        tg.passthrough_arguments(schema, {"other": "secret-value"}, "lookup")
-    assert "q" in str(excinfo.value)
-    assert "secret-value" not in str(excinfo.value)
+        tg.passthrough_arguments(schema, {"n": "secret-value"}, "lookup")
+    assert str(excinfo.value) == expected
 
 
-def test_a_schema_with_a_non_identifier_property_passes_arguments_through():
-    schema = {"type": "object", "properties": {"weird-key": {"type": "string"}}}
-    assert tg.passthrough_arguments(schema, {"weird-key": "v", "x": None}, "lookup") == {"weird-key": "v", "x": None}
+def test_a_schema_with_a_non_identifier_property_passes_arguments_through_only_when_open():
+    properties = {"weird-key": {"type": "string"}}
+    open_schema = {"type": "object", "properties": properties, "additionalProperties": True}
+    assert tg.passthrough_arguments(open_schema, {"weird-key": "v", "x": None}, "lookup") == {
+        "weird-key": "v",
+        "x": None,
+    }
+    closed = {"type": "object", "properties": properties, "additionalProperties": False}
+    with pytest.raises(ToolError) as excinfo:
+        tg.passthrough_arguments(closed, {"weird-key": "v", "unknown": "SECRET"}, "lookup")
+    assert str(excinfo.value) == "lookup does not take: unknown. It takes weird-key."
 
 
 def test_an_empty_schema_refuses_any_argument_and_an_open_one_does_not():

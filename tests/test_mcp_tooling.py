@@ -1070,6 +1070,7 @@ class TestSurfaceToolFailureReasons:
         is_error, text = self._failure_text(self._wrapped_server(), "lookup", arguments)
         assert is_error is True
         assert text.startswith(f"lookup does not take: {'k' * 63}…, extra0, extra1, extra2, extra3 and 3 more.")
+        assert text.endswith("It takes tool_name (required), verbose.")
         assert len(text) <= 600
 
     @pytest.mark.parametrize(
