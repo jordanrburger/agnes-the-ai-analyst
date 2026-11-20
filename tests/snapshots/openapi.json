@@ -118395,6 +118395,11 @@
       },
       "PublishDraftOut": {
         "properties": {
+          "deploying": {
+            "default": false,
+            "title": "Deploying",
+            "type": "boolean"
+          },
           "deployment_id": {
             "anyOf": [
               {
@@ -248519,6 +248524,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublishDraftOut"
+                }
+              }
+            },
+            "description": "Accepted"
           },
           "401": {
             "description": "Not authenticated"

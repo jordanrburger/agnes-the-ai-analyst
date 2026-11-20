@@ -45108,6 +45108,7 @@ export interface components {
             without_password: number;
         };
         PublishDraftOut: {
+            deploying: boolean;
             deployment_id?: string | null;
             draft_removed: boolean;
             sha: string;
@@ -98513,6 +98514,14 @@ export interface operations {
         };
         responses: {
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublishDraftOut"];
+                };
+            };
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };

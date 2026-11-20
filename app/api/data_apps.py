@@ -2263,6 +2263,7 @@ class PublishDraftOut(BaseModel):
     sha: str
     deployment_id: str | None = None
     draft_removed: bool
+    deploying: bool = False
 
 
 class PatchDataAppRequest(BaseModel):
@@ -3473,6 +3474,7 @@ async def run_recorded_deploy(
     trigger: str,
     rollback_of: str | None = None,
     audit_action: str = "data_app.deploy",
+    recorded_ids: list | None = None,
 ) -> dict:
     from src.data_apps import deployments
 
@@ -3485,6 +3487,8 @@ async def run_recorded_deploy(
         triggered_by=user.get("email") or user["id"],
         rollback_of=rollback_of,
     )
+    if recorded_ids is not None:
+        recorded_ids.append(deployment_id)
     try:
         with app_alerts.deploy_scope(deployment_id is not None):
             result = await _deploy_locked(
@@ -4058,18 +4062,6 @@ def _load_draft_for_publish(slug: str, draft_slug: str, user: dict):
     return repo, parent, draft
 
 
-def _latest_deployment_id(app_id: str) -> str | None:
-    from src.repositories import RequiresPostgresBackend, data_app_deployments_repo
-
-    try:
-        latest = data_app_deployments_repo().latest(app_id)
-    except RequiresPostgresBackend:
-        return None
-    except Exception:  # noqa: BLE001
-        return None
-    return latest["id"] if latest else None
-
-
 def _fast_forward_main_to_draft(slug: str, branch: str, expected_head: str) -> tuple[str, str]:
     from src.data_apps import code_store
 
@@ -4085,12 +4077,18 @@ def _fast_forward_main_to_draft(slug: str, branch: str, expected_head: str) -> t
         raise HTTPException(status_code=409, detail="draft_behind")
     try:
         code_store.fast_forward_branch(slug, "main", head, expected_old=main)
-    except (code_store.BranchMoved, code_store.CodeStoreError):
+    except code_store.BranchMoved:
+        raise HTTPException(status_code=409, detail="draft_moved")
+    except code_store.CodeStoreError:
         raise HTTPException(status_code=409, detail="draft_behind")
     return main, head
 
 
-@router.post("/{slug}/drafts/{draft_slug}/publish", response_model=PublishDraftOut)
+@router.post(
+    "/{slug}/drafts/{draft_slug}/publish",
+    response_model=PublishDraftOut,
+    responses={202: {"model": PublishDraftOut}},
+)
 async def publish_draft(
     slug: str,
     draft_slug: str,
@@ -4107,15 +4105,52 @@ async def publish_draft(
     repo, parent, draft = await run_in_threadpool(_load_draft_for_publish, slug, draft_slug, user)
     _, head = await run_in_threadpool(_fast_forward_main_to_draft, slug, draft["draft_branch"], payload.expected_head)
 
+    recorded: list = []
+    publish_audit = {"draft": draft_slug, "sha": head}
     try:
-        await run_recorded_deploy(
-            slug, DeployRequest(sha=head), user, conn, parent, trigger="publish", audit_action="data_app.deploy"
+        result = await run_recorded_deploy(
+            slug,
+            DeployRequest(sha=head),
+            user,
+            conn,
+            parent,
+            trigger="publish",
+            audit_action="data_app.deploy",
+            recorded_ids=recorded,
         )
     except HTTPException as exc:
+        _audit(
+            conn,
+            user["id"],
+            "data_app.draft_publish",
+            f"data_app:{slug}",
+            {**publish_audit, "deployment_id": recorded[0] if recorded else None, "draft_removed": False},
+        )
         return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail, "draft_removed": False})
 
-    deployment_id = await run_in_threadpool(_latest_deployment_id, parent["id"])
+    deployment_id = recorded[0] if recorded else None
+    body = json.loads(result.body) if isinstance(result, JSONResponse) else result
+    if not body.get("ready"):
+        _audit(
+            conn,
+            user["id"],
+            "data_app.draft_publish",
+            f"data_app:{slug}",
+            {**publish_audit, "deployment_id": deployment_id, "draft_removed": False},
+        )
+        return JSONResponse(
+            status_code=202,
+            content={"sha": head, "deployment_id": deployment_id, "deploying": True, "draft_removed": False},
+        )
+
     await _teardown_draft(repo, slug, draft, conn, user["id"])
+    _audit(
+        conn,
+        user["id"],
+        "data_app.draft_publish",
+        f"data_app:{slug}",
+        {**publish_audit, "deployment_id": deployment_id, "draft_removed": True},
+    )
     return {"sha": head, "deployment_id": deployment_id, "draft_removed": True}
 
 
