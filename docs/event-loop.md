@@ -45,7 +45,11 @@ This page is the how-to.
   from a worker thread too, because the server's 1 ms GIL switch interval
   (`app/main.py`) cannot interrupt it: a long `re` match
   (`app/chat/structured_output.py`), a one-shot `json.dumps` of a very large
-  object. Run it as a subprocess, bound the algorithm, or encode in steps.
+  object. Run it as a subprocess, bound the algorithm, or encode in steps. A
+  subprocess call (`anyio.to_process.run_sync`) pickles its arguments and
+  unpickles its result in the caller, on the loop, so that transfer counts
+  against the 10 ms too: pass a small input reference and build the large
+  object in the child.
   Heavy CPU work in a thread can still starve the loop in practice: dulwich
   pack generation did, and moved to a `git http-backend` subprocess
   (`app/marketplace_server/git_router.py`).
@@ -58,7 +62,11 @@ This page is the how-to.
   subprocess when one call holds the GIL longer (a one-shot `json.dumps` of a
   very large object does). A streamed response stays streamed, with the
   blocking read or the encoding of each chunk offloaded where the chunk is
-  produced (`app/api/data_apps_proxy.py`).
+  produced (`app/api/data_apps_proxy.py`). The gzip middleware
+  (`app/middleware/gzip.py`) then compresses the body on the loop when the
+  client accepts gzip, so measure the production-size response with gzip
+  negotiated too, and when compression exceeds 10 ms, compress off the loop
+  while keeping content negotiation and streaming.
 - Replacing FastAPI's own request parsing or response handling with your own
   (a raw `Request` instead of a body parameter, a returned `Response` instead
   of a model) is an API contract change, because FastAPI no longer does that
@@ -119,8 +127,10 @@ above 10 ms is worth investigating first, but the figure sums the timed
 stretches of the route's own task (routing, dependencies, handler, response)
 and averages away rare long stalls, while middleware and response work the
 framework runs in a task of its own (a streamed body) can stall the loop
-without raising it; a violation is established by measuring one
-uninterrupted synchronous stretch on production-size input.
+without raising it. A CPU violation is established by measuring one
+uninterrupted synchronous stretch on production-size input; a synchronous
+wait is a violation as soon as it runs on the server loop, whatever its
+measured time.
 
 ## Incidents
 

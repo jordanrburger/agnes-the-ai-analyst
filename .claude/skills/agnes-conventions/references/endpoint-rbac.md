@@ -40,7 +40,8 @@ from the running loop is a plain `def`, which FastAPI runs in the
 threadpool; FastAPI still serializes its return value on the loop, so a large
 materialized response is encoded to its final bytes off the loop (a
 subprocess when one encoder call would hold the GIL past 10 ms) and returned
-as a `Response` of those bytes.
+as a `Response` of those bytes; measure it with gzip negotiated too, since the
+gzip middleware compresses on the loop.
 Before converting an `async def` handler, check that no code awaits it
 directly. A cheap handler, one that awaits
 something, needs the running loop (`asyncio.create_task`), sets a `ContextVar`
