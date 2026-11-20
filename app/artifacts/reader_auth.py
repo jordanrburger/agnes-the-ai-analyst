@@ -1616,6 +1616,43 @@ def public_snapshot_allowed(artifact: dict) -> bool:
     )
 
 
+def _preview_data_context(request: Request, share_id: str) -> DataContext | None:
+    from app.render.grants import preview_binding_holds
+    from src.artifacts.audience import require_audience
+    from src.artifacts.errors import ArtifactError
+    from src.repositories import artifacts_repo
+
+    header = request.headers.get("authorization") or ""
+    if not header.lower().startswith("bearer "):
+        return None
+    claims = read_data_token(header.split(" ", 1)[1].strip())
+    binding = (claims or {}).get("bnd")
+    if not isinstance(binding, dict) or binding.get("sb") != "preview":
+        return None
+    refused = ArtifactError("invalid_data_token", 403, "this data token is not valid (or has expired)")
+    if str((claims or {}).get("sub") or ""):
+        raise refused
+    artifact = artifacts_repo().get_by_share_id(share_id)
+    if artifact is None or artifact.get("status") == "trashed":
+        raise NotFound("no such artifact")
+    if (
+        (artifact.get("data_mode") or "none") != "shared"
+        or str(claims.get("art") or "") != str(artifact["id"])
+        or int(claims.get("gen", -1)) != int(artifact.get("share_generation") or 0)
+        or str(claims.get("qh") or "") != _head_queries_hash(artifact)
+        or not preview_binding_holds(binding, artifact)
+    ):
+        raise refused
+    require_audience(artifact, status_code=403)
+    return DataContext(
+        artifact=artifact,
+        user=None,  # type: ignore[arg-type]
+        level="public",
+        claims=claims,
+        current_version=artifact.get("head_version"),
+    )
+
+
 def verify_data_token_or_public_snapshot(request: Request, share_id: str) -> DataContext:
     """The READ-ONLY data routes' caller: a data token, or -- with NO
     ``Authorization`` header at all -- an anonymous reader of an artifact
@@ -1629,7 +1666,8 @@ def verify_data_token_or_public_snapshot(request: Request, share_id: str) -> Dat
     from src.repositories import artifacts_repo
 
     if (request.headers.get("authorization") or "").strip():
-        return verify_data_token(request, share_id)
+        preview = _preview_data_context(request, share_id)
+        return preview if preview is not None else verify_data_token(request, share_id)
     artifact = artifacts_repo().get_by_share_id(share_id)
     if artifact is None or artifact.get("status") == "trashed":
         raise NotFound("no such artifact")

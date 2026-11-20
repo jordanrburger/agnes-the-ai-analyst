@@ -762,6 +762,19 @@ which carries Chromium; URL renders follow `chat.docker_egress_mode` and
 | `render.browser_tmp_mb` | `256` | In-memory temporary space of one browser container, in MiB (64 to 4096). |
 | `render.previews.sizes` | `[480, 240]` | Widths in pixels of the WebP copies of each artifact's stored cover that cards load (at most 4, each 64 to 1200; other values are ignored). Read by `src.artifacts.thumbs.sizes()` on every call, also while the render switch is off; covered by `artifact_static_previews`. See [`artifacts.md` → Cover images](artifacts.md#cover-images-and-link-previews). |
 
+The preview service ([`architecture.md` → Preview service](architecture.md#preview-service))
+photographs artifact versions without a picture of their own. It uses the
+`render.browser_*` limits above and runs while the `artifact_static_previews`
+switch is on; reader: `app.render.settings.preview_settings()`.
+
+| `instance.yaml` key | Default | Meaning |
+|---|---|---|
+| `render.previews.enabled` | `true` | Off stops new screenshots at once and cancels waiting ones. |
+| `render.previews.timeout_seconds` | `45` | Hard limit for one screenshot (10 to 110); past it the try is a problem. |
+| `render.previews.recycle_after_renders` | `200` | Screenshots before the preview container is started fresh (1 to 10000). |
+| `render.previews.recycle_after_minutes` | `60` | Minutes before the preview container is started fresh (1 to 1440). |
+| `render.previews.backfill_per_hour` | `120` | Older artifacts queued per hour (0 to 3600, 0 stops it); new versions are not limited. |
+
 ### AI model routing
 
 Behind the `llm_model_routing` switch ([`feature-flags.md`](feature-flags.md)).

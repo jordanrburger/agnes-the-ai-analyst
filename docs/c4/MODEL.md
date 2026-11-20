@@ -292,6 +292,7 @@ REST routers, server-rendered pages and the MCP servers. Every router is mounted
   - ← `scheduler` Scheduler — Calls run-\* and other endpoints on offset cadences [HTTP + bearer]
   - ← `stateApplier` DB backend state applier — Stops and recreates the app container around a backend switch [Docker socket]
   - ← `renderEgressProxy` Render egress proxy — Artifact version pages and assets on the reader host, opened with a render grant [HTTPS]
+  - ← `previewEgressProxy` Preview egress proxy — Artifact version pages, assets and shared data snapshots on the reader host, opened with an identity-less preview grant [HTTPS]
   - ← `stepEgressProxy` Workflow step egress proxy — The step sandbox's Agnes API and MCP calls, to the Agnes server's own host and port only [HTTP]
   - ← `appsRunner` apps-runner — Reports data-app container lifecycle events for the audit log [HTTP]
   - ← `sandbox` Chat sandbox — Docker provider: Agnes API and MCP calls over the internal network; model calls through the broker [HTTP]
@@ -1351,14 +1352,17 @@ Versioned HTML or Markdown Pages inherit their parent artifact's permissions; di
 
 *Component · FastAPI, Python*
 
-/api/render-jobs and the artifact_render MCP tool, behind artifact_content_and_design_separation: queues a render of a URL or one artifact version at up to three viewports in Postgres (render_jobs, render_evidence), claims queued jobs under an advisory lock up to render.max_concurrent and runs each on a thread through the apps-runner (a busy runner puts the job back in the queue), then stores per-viewport findings and PNG screenshots bound to the target, version hash, viewport and config. A URL follows the instance's sandbox egress policy and carries no credentials; an artifact version opens through single-use render grants that the reader host checks again against the caller's current access, for an agent or shared session its re-resolved authority intersected with its queued-time scope. Results are readable by the same caller only and deleted after render.retention_minutes. Postgres-only.
+/api/render-jobs and the artifact_render MCP tool, behind artifact_content_and_design_separation: queues a render of a URL or one artifact version at up to three viewports in Postgres (render_jobs, render_evidence), claims queued jobs under an advisory lock up to render.max_concurrent and runs each on a thread through the apps-runner (a busy runner puts the job back in the queue), then stores per-viewport findings and PNG screenshots bound to the target, version hash, viewport and config. A URL follows the instance's sandbox egress policy and carries no credentials; an artifact version opens through single-use render grants that the reader host checks again against the caller's current access, for an agent or shared session its re-resolved authority intersected with its queued-time scope. Results are readable by the same caller only and deleted after render.retention_minutes. Also the preview service, behind artifact_static_previews and render.previews.enabled: a Postgres queue (artifact_previews) of head versions without an author or version picture, filled after each live publish and by render-sweep, worked one row at a time under an expiring lease by one thread per process, which skips viewer data, MCP fetches, passwords and trashed artifacts, opens the version with an identity-less single-use preview grant, keeps only a loaded, non-blank screenshot, stores it as a 1200x630 JPEG and records it as cover source rendered after re-checking every condition in one transaction. Postgres-only.
 
 - Uses:
   - → `appsRunner` apps-runner — Builds the render image and runs one render job [HTTP]
   - → `appState` App state — Render jobs, findings and screenshots [SQL]
   - → `coordination` Coordination backend — Stores single-use render grants [in-process or Redis]
+  - → `appsRunner` apps-runner — Takes one artifact preview screenshot at a time and asks for a recycle after a problem [HTTP]
 - Used by:
   - ← `apiArtifactsReader` Artifacts reader host — Redeems a render grant and holds a render-bound asset token only while the job runs [in-process]
+  - ← `apiArtifactsReader` Artifacts reader host — Redeems an identity-less preview grant; preview-bound data and asset tokens hold only while the preview lease does [in-process]
+  - ← `apiArtifactsService` Artifacts service — Queues a preview after a live publish or head pin, and cancels previews and deletes Agnes screenshots when a password, viewer data or purge is saved [in-process]
 
 ##### Artifacts API — `apiArtifacts`
 
@@ -1428,6 +1432,7 @@ The artifacts.host side, reached only through ArtifactsHostMiddleware: renders /
 
 - Uses:
   - → `apiRender` Render service — Redeems a render grant and holds a render-bound asset token only while the job runs [in-process]
+  - → `apiRender` Render service — Redeems an identity-less preview grant; preview-bound data and asset tokens hold only while the preview lease does [in-process]
   - → `apiArtifactsService` Artifacts service — Audience, secrets and the design kit; renders a working-copy preview with the one Markdown render function that publishing uses, including the pinned design system's colours and bundled fonts [in-process]
   - → `apiArtifactsLiveData` Artifacts live data — Serves live data and queues a refresh [in-process]
   - → `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Reads current curation and bounded hierarchy snapshots using reader-host authority; locked member metadata never grants body or descendant access [in-process]
@@ -1450,6 +1455,7 @@ ArtifactsService, the single place artifact state changes (publish and build, ve
 - Uses:
   - → `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Checks explicit content editing grants and publishes additional page versions [in-process]
   - → `apiWorkflows` Workflows API — Pauses a trashed workflow and refuses to delete or purge what an activation pins [in-process]
+  - → `apiRender` Render service — Queues a preview after a live publish or head pin, and cancels previews and deletes Agnes screenshots when a password, viewer data or purge is saved [in-process]
   - → `apiArtifactsBlobStore` Artifacts blob store — Writes and streams version blobs; presigns raw downloads [in-process]
   - → `apiContentSystems` Content systems — Resolves and pins a version's content system [in-process]
   - → `apiArtifactsLiveData` Artifacts live data — Validates a version's queries.json at publish [in-process]
@@ -2552,7 +2558,7 @@ Durable jobs with lease and heartbeat: the data path (connectors, orchestrator, 
   - → `analytics` Analytics plane — Rebuilds master views under the rebuild mutex [DuckDB]
   - → `coordination` Coordination backend — Singleton leases for some job kinds; publishes notify:{user} [in-process or Redis]
   - → `stateDisk` Instance data disk — Marketplace clones, packaged knowledge, collected sessions [File]
-  - → `appsRunner` apps-runner — Starts, polls, stops and removes App job containers [HTTP]
+  - → `appsRunner` apps-runner — Starts, polls, stops and removes App job containers; checks the preview service and takes queued artifact preview screenshots [HTTP]
 - Used by:
   - ← `api` role: api — Queues jobs [job queue]
   - ← `gateway` role: gateway — Queues agent_response and agent_run jobs [job queue]
@@ -2602,6 +2608,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `apiJiraConnector` Jira connector — jira-refresh updates \_meta; jira-org-refresh rebuilds organizations [in-process]
   - → `apiNotify` Notifications and operator mirrors — admin-queue-notifications, sharepoint-crawl-watch, telemetry-identity-watch and service-account-token-expiry [in-process]
   - → `appsRunner` apps-runner — data-app-jobs-due starts, polls, stops and removes App job containers [HTTP]
+  - → `appsRunner` apps-runner — render-sweep checks the preview service's status and takes queued artifact preview screenshots, one at a time [HTTP]
   - → `wkSpPermissions` SharePoint permission store — sp-acl-walk, sp-membership-refresh [in-process]
   - → `wkSpFreshness` SharePoint freshness — sp-delta, sp-content-delta, sp-acl-refresh, sp-reconcile, sp-freshness-dispatch, sp-directory-delta [in-process]
 - Used by:
@@ -3360,6 +3367,8 @@ The only container with the Docker socket mounted (host-side tooling such as the
   - → `sandbox` Chat sandbox — Creates, pauses, resumes and removes the container; relays stdin, the frame stream and file copies [Docker socket]
   - → `renderBrowser` Render browser — Creates the job network, runs one browser container per render from its own image, removes it, and reconciles leftovers every minute [Docker socket]
   - → `renderEgressProxy` Render egress proxy — Creates the job's egress proxy with its allowlist and removes it with the job [Docker socket]
+  - → `previewBrowser` Preview browser — Creates the preview network and the long-lived preview browser, runs one screenshot per docker exec, recycles it and reconciles leftovers every minute [Docker socket]
+  - → `previewEgressProxy` Preview egress proxy — Creates the preview egress proxy with the reader host allowlist and removes it with the preview browser [Docker socket]
   - → `stepEgressProxy` Workflow step egress proxy — Creates the step's internal network and its egress proxy with the step's hosts, the Agnes address and the lease before the sandbox starts; removes both with the sandbox and sweeps leftovers whose sandbox is gone [Docker socket]
   - → `sandboxMetadataGuard` Sandbox metadata guard — Creates it in the sandbox's network namespace for every sandbox start, waits for its verdict and removes it [Docker socket]
   - → `sandbox` Chat sandbox — Reverse-proxies the kai-agent engine's envd file and command calls to local kai sandboxes [HTTPS]
@@ -3370,14 +3379,16 @@ The only container with the Docker socket mounted (host-side tooling such as the
 - Used by:
   - ← `api` role: api — Data-app container control [HTTP]
   - ← `gateway` role: gateway — Creates the docker sandbox; stdin and frame stream [HTTP]
-  - ← `worker` role: worker — Starts, polls, stops and removes App job containers [HTTP]
+  - ← `worker` role: worker — Starts, polls, stops and removes App job containers; checks the preview service and takes queued artifact preview screenshots [HTTP]
   - ← `kaiAgent` kai-agent engine — E2B-compatible sandbox gateway when sandboxes run locally [HTTP]
   - ← `nativeRuntimeHost` Native runtime host operations — Recreates the pinned runner as part of the selected host topology [Docker socket]
   - ← `apiRender` Render service — Builds the render image and runs one render job [HTTP]
+  - ← `apiRender` Render service — Takes one artifact preview screenshot at a time and asks for a recycle after a problem [HTTP]
   - ← `apiDataApps` Hosted data apps — Up, stop, resume, status and logs; starts an App job run by hand [HTTP]
   - ← `apiInstanceAdmin` Instance admin and operations — Support bundle probes the sidecar [HTTP]
   - ← `gwProvider` Sandbox providers — up, pause, resume, rm and stdin; NDJSON frame stream; file read and write [HTTP + bearer]
   - ← `wkRuntime` Job runtime — data-app-jobs-due starts, polls, stops and removes App job containers [HTTP]
+  - ← `wkRuntime` Job runtime — render-sweep checks the preview service's status and takes queued artifact preview screenshots, one at a time [HTTP]
 
 ### egress-proxy — `egressProxy`
 
@@ -3419,6 +3430,29 @@ One disposable instance of the egress-proxy code (the apps-runner's own image) p
 - Used by:
   - ← `appsRunner` apps-runner — Creates the job's egress proxy with its allowlist and removes it with the job [Docker socket]
   - ← `renderBrowser` Render browser — Every navigation, redirect and subresource [HTTP proxy, CONNECT]
+
+### Preview browser — `previewBrowser`
+
+*Container · Docker, Chromium*
+
+One long-lived container per apps-runner from the Agnes image that photographs artifact versions without a picture of their own, one after another. Its main process only sleeps; each screenshot runs the render driver as a new process with its own Chromium (docker exec under a hard timeout), with the render browser's read-only root, dropped capabilities, tmpfs and CPU, memory and PID limits, on its own internal network. Thrown away after any problem, after render.previews.recycle_after_renders screenshots or recycle_after_minutes, and started again on the next screenshot.
+
+- Uses:
+  - → `previewEgressProxy` Preview egress proxy — Every navigation, redirect and subresource [HTTP proxy, CONNECT]
+- Used by:
+  - ← `appsRunner` apps-runner — Creates the preview network and the long-lived preview browser, runs one screenshot per docker exec, recycles it and reconciles leftovers every minute [Docker socket]
+
+### Preview egress proxy — `previewEgressProxy`
+
+*Container · Python*
+
+A long-lived instance of the egress-proxy code (the apps-runner's own image) for the preview browser, on its internal network and Docker's default bridge, allowing only the reader host and the reader origin's port. Created and thrown away together with the preview browser.
+
+- Uses:
+  - → `api` role: api — Artifact version pages, assets and shared data snapshots on the reader host, opened with an identity-less preview grant [HTTPS]
+- Used by:
+  - ← `appsRunner` apps-runner — Creates the preview egress proxy with the reader host allowlist and removes it with the preview browser [Docker socket]
+  - ← `previewBrowser` Preview browser — Every navigation, redirect and subresource [HTTP proxy, CONNECT]
 
 ### Workflow step egress proxy — `stepEgressProxy`
 
