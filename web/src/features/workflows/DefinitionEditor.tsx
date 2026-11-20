@@ -65,9 +65,9 @@ export function refusalOf(error: unknown): string {
 export function savedText(
   version: number,
   active: number | null | undefined,
-  ownerSaves: boolean,
+  canActivate: boolean,
 ): string {
-  const who = ownerSaves ? 'you activate' : 'the owner activates'
+  const who = canActivate ? 'you activate' : 'the owner activates'
   return active
     ? `Version ${version} saved. Version ${active} still runs until ${who} the new one.`
     : `Version ${version} saved. Nothing runs until ${who} it.`
@@ -77,7 +77,7 @@ export function DefinitionEditor({
   api,
   show,
   start,
-  isOwner,
+  canActivate,
   onCancel,
   onSaved,
   onEditInDiagram,
@@ -85,7 +85,7 @@ export function DefinitionEditor({
   api: ApiClient
   show: WorkflowShow
   start: EditStart
-  isOwner: boolean
+  canActivate: boolean
   onCancel: () => void
   onSaved: (version: number) => void
   onEditInDiagram?: (start: EditorStart) => void
@@ -121,7 +121,7 @@ export function DefinitionEditor({
     mutationFn: (yaml: string) => client.saveVersion(id, yaml, base.version),
     meta: { errorShownInline: true },
     onSuccess: (saved) => {
-      toast.success(savedText(saved.version_number, show.active_version, isOwner))
+      toast.success(savedText(saved.version_number, show.active_version, canActivate))
       refresh()
       onSaved(saved.version_number)
     },

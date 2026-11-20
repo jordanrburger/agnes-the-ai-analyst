@@ -157,7 +157,7 @@ export function DiagramTab({
         api={api}
         show={show}
         start={editing.start}
-        isOwner={isOwner}
+        canActivate={onActivate !== undefined}
         onCancel={() => setEditing(null)}
         onSaved={finish}
         onEditInDiagram={(start) => setEditing({ mode: 'diagram', start })}
@@ -171,6 +171,7 @@ export function DiagramTab({
         show={show}
         start={editing.start}
         isOwner={isOwner}
+        canActivate={onActivate !== undefined}
         onCancel={() => setEditing(null)}
         onSaved={finish}
         onEditAsYaml={(start) => setEditing({ mode: 'yaml', start })}
@@ -403,7 +404,7 @@ export function DiagramTab({
         <SavedVersionNote
           show={show}
           version={saved}
-          ownerSaves={isOwner}
+          canActivate={onActivate !== undefined}
           onActivate={onActivate}
           blockedReason={blockedReason}
           onDismiss={() => setSaved(null)}

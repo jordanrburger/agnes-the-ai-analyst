@@ -52,14 +52,12 @@ export function DefinitionTab({
   onActivate,
   blockedReason,
   canEdit = false,
-  isOwner = false,
 }: {
   api: ApiClient
   show: WorkflowShow
   onActivate?: (version: number) => void
   blockedReason?: (version: number) => string | undefined
   canEdit?: boolean
-  isOwner?: boolean
 }) {
   const client = useMemo(() => workflowsApi(api), [api])
   const [editing, setEditing] = useState<EditStart | null>(null)
@@ -157,7 +155,7 @@ export function DefinitionTab({
       <SavedVersionNote
         show={show}
         version={saved}
-        ownerSaves={isOwner}
+        canActivate={onActivate !== undefined}
         onActivate={onActivate}
         blockedReason={blockedReason}
         onDismiss={() => setSaved(null)}
@@ -170,7 +168,7 @@ export function DefinitionTab({
         api={api}
         show={show}
         start={editing}
-        isOwner={isOwner}
+        canActivate={onActivate !== undefined}
         onCancel={() => setEditing(null)}
         onSaved={(version) => {
           setEditing(null)

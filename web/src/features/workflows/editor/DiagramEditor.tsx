@@ -57,6 +57,7 @@ export function DiagramEditor({
   show,
   start,
   isOwner,
+  canActivate,
   onCancel,
   onSaved,
   onEditAsYaml,
@@ -66,6 +67,7 @@ export function DiagramEditor({
   show: WorkflowShow
   start: EditorStart
   isOwner: boolean
+  canActivate: boolean
   onCancel: () => void
   onSaved: (version: number) => void
   onEditAsYaml?: (start: Required<EditStart>) => void
@@ -197,7 +199,7 @@ export function DiagramEditor({
       client.saveVersion(id, yaml, base, note || null),
     meta: { errorShownInline: true },
     onSuccess: (saved) => {
-      toast.success(savedText(saved.version_number, show.active_version, isOwner))
+      toast.success(savedText(saved.version_number, show.active_version, canActivate))
       refresh()
       onSaved(saved.version_number)
     },
@@ -392,7 +394,7 @@ export function DiagramEditor({
         description={
           startsOlder
             ? `Saving adds a version after version ${editor.base}. Select a step to change it.`
-            : 'Select a step or the start to change it. Saving adds a new version; nothing runs until the owner activates it.'
+            : `Select a step or the start to change it. Saving adds a new version; nothing runs until ${canActivate ? 'you activate' : 'the owner activates'} it.`
         }
         actions={stacked ? undefined : bar}
       >
@@ -410,7 +412,7 @@ export function DiagramEditor({
           base={editor.base}
           changes={preview.changes}
           titles={titles}
-          ownerSaves={isOwner}
+          canActivate={canActivate}
           destinationChanged={destinationChanged(editor.ops, definition, contracts)}
           saving={save.isPending}
           error={saveError}

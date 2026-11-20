@@ -26,7 +26,7 @@ export function SaveVersionDialog({
   base,
   changes,
   titles,
-  ownerSaves,
+  canActivate,
   destinationChanged,
   saving,
   error,
@@ -36,7 +36,7 @@ export function SaveVersionDialog({
   base: number
   changes: EditPreview['changes']
   titles: Titles
-  ownerSaves: boolean
+  canActivate: boolean
   destinationChanged: boolean
   saving: boolean
   error?: string
@@ -104,13 +104,13 @@ export function SaveVersionDialog({
         'workflow-version-note',
       )}
       <p>
-        {ownerSaves
+        {canActivate
           ? 'Nothing runs until you activate the new version.'
           : 'Nothing runs until the owner activates the new version.'}
       </p>
       {destinationChanged ? (
         <p>
-          {ownerSaves
+          {canActivate
             ? 'You changed where data goes, so you confirm the destination again when you activate it.'
             : 'You changed where data goes, so the owner confirms the destination again when activating it.'}
         </p>
